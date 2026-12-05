@@ -910,4 +910,24 @@ fn a_command_stays_open_after_a_run_and_re_run_replaces_its_result() {
     open_panel(&mut harness, "Decimate");
     assert!(!harness.state().dialogs.is_open("Primitives"));
     assert!(harness.state().dialogs.is_open("Decimate"));
+
+    // Escape closes it (the tool has nothing to cancel), F4 opens it again,
+    // and the palette offers it first, then the commands opened last.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(!harness.state().dialogs.is_open("Decimate"));
+    key(&mut harness, Key::F4, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert_eq!(harness.state().dialogs.recent, ["Decimate", "Primitives"]);
+    key(&mut harness, Key::K, Modifiers::COMMAND);
+    harness.run_steps(3);
+    harness.get_by_label("Repeat Decimate");
+    harness.get_by_label("Recent");
+    shot(&mut harness, "palette_repeat_recent");
+    // Escape closes the palette, not the command under it.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(!harness.state().palette.is_open());
+    assert!(harness.state().dialogs.is_open("Decimate"));
 }

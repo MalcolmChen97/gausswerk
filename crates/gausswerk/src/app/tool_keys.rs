@@ -141,6 +141,7 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
         (super::SAVE_PROJECT_AS, "Save Project As"),
         (super::OPEN, "Open"),
         (super::HIDE_PANELS, "Hide Panels"),
+        (super::dialogs::REPEAT, "Repeat the last command"),
         (s(Modifiers::NONE, Key::F1), "Controls"),
         (s(Modifiers::NONE, Key::Escape), "Cancel"),
         (s(Modifiers::NONE, Key::D), "Edit the local axes (held)"),
@@ -156,6 +157,27 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Graphics drivers' overlays (Radeon Software, the GeForce overlay)
+    /// register these keys system-wide: the app never gets them.
+    #[test]
+    fn app_keys_leave_the_overlays_keys_alone() {
+        let alt = |key| KeyboardShortcut::new(Modifiers::ALT, key);
+        let taken = [
+            alt(Key::R),
+            alt(Key::Z),
+            alt(Key::F1),
+            alt(Key::F9),
+            alt(Key::F10),
+            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::O),
+        ];
+        for (shortcut, name) in app_keys() {
+            assert!(
+                !taken.contains(&shortcut),
+                "{name} is on a key the drivers' overlays take"
+            );
+        }
+    }
 
     fn press(key: Key, modifiers: Modifiers) -> Event {
         Event::Key {

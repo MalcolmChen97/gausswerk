@@ -1123,6 +1123,9 @@ impl GausswerkApp {
         if pressed(HIDE_PANELS) {
             self.toggle_panels(ctx);
         }
+        if pressed(dialogs::REPEAT) {
+            self.repeat_command();
+        }
         if pressed(OPEN) {
             self.loader.open_dialog(ctx, LoadMode::Open);
         }
@@ -1147,8 +1150,13 @@ impl GausswerkApp {
                 self.selecting.drop_unfinished();
             } else if self.shared.transform_settings.edit_axes {
                 self.shared.transform_settings.edit_axes = false;
-            } else if let Some(tool) = self.active_tool_mut() {
-                tool.cancel();
+            } else if !self.active_tool_mut().is_some_and(|tool| tool.cancel())
+                // A field being typed in takes it to stop editing.
+                && ctx.memory(|m| m.focused().is_none())
+                && self.dialogs.close_open()
+            {
+                // What the command drew over the viewport goes.
+                ctx.request_repaint();
             }
         }
 

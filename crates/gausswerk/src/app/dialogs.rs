@@ -12,6 +12,10 @@
 //! the history's last step and the layer that was active when it landed is
 //! still active; the action's own button runs anew, adding to what's there
 //! (a second primitive, another round of decimation).
+//!
+//! The command opened last opens again with F4 ([`REPEAT`]), with the
+//! settings it kept; it doesn't run. Escape closes the open one when the
+//! tool has nothing of its own to cancel.
 
 use eframe::egui;
 use gw_core::StepId;
@@ -22,10 +26,24 @@ use super::dock::{self, Tab};
 use super::orientation::{CUBE_AREA, CUBE_MARGIN};
 use super::{GausswerkApp, panel_infos};
 
+/// Opens the command opened last again: F4, Office's Repeat. Free in every
+/// tool: the tools' keys and the fly keys are letters. Not Alt+R, which
+/// Radeon Software's overlay takes system-wide (`tool_keys`' tests list
+/// the drivers' keys), nor Ctrl+R or Ctrl+Shift+R, the browsers' reload.
+pub(super) const REPEAT: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F4);
+
+/// How many of the commands opened last are kept.
+const RECENT_LEN: usize = 5;
+
 /// The open dialog, by panel title.
 #[derive(Default)]
 pub struct Dialogs {
     open: Option<String>,
+    /// The titles of the dialogs opened last, most recent first, kept
+    /// between sessions; one whose plugin isn't loaded stays for when it's
+    /// back.
+    pub recent: Vec<String>,
     /// To bring to the front next frame (it was asked for while open).
     raise: bool,
     /// The open dialog's last run, until it closes.
@@ -54,12 +72,21 @@ impl Dialogs {
         }
     }
 
+    /// Closes the open dialog, if any. True if there was one.
+    pub fn close_open(&mut self) -> bool {
+        self.run = None;
+        self.open.take().is_some()
+    }
+
     fn open(&mut self, title: &str) {
         if !self.is_open(title) {
             self.open = Some(title.to_owned());
             self.run = None;
         }
         self.raise = true;
+        self.recent.retain(|r| r != title);
+        self.recent.insert(0, title.to_owned());
+        self.recent.truncate(RECENT_LEN);
     }
 }
 
@@ -81,6 +108,20 @@ impl GausswerkApp {
                 dock::show_tab(&mut self.dock, Tab::Properties, &panels);
             }
             _ => dock::show_tab(&mut self.dock, tab, &panels),
+        }
+    }
+
+    /// The command opened last whose plugin is loaded, by title.
+    pub(super) fn last_command(&mut self) -> Option<String> {
+        let panels = panel_infos(&mut self.registry);
+        let recent = &self.dialogs.recent;
+        recent.iter().find(|t| dock::is_dialog(&panels, t)).cloned()
+    }
+
+    /// Opens the command opened last again, with the settings it kept.
+    pub(super) fn repeat_command(&mut self) {
+        if let Some(title) = self.last_command() {
+            self.show_tab(Tab::Panel(title));
         }
     }
 

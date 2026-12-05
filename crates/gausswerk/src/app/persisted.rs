@@ -62,6 +62,8 @@ pub(super) struct Persisted {
     pub(super) plugin_approvals: Lenient<plugins::Approvals>,
     /// The commands last run from the command palette, most recent first.
     pub(super) palette_recent: Lenient<Vec<String>>,
+    /// The titles of the dialogs opened last, most recent first.
+    pub(super) dialogs_recent: Lenient<Vec<String>>,
     /// Every workspace, the active one's layout also in `dock` (which
     /// builds from before workspaces read). Empty if saved before them.
     pub(super) workspaces: Lenient<Vec<workspaces::Workspace>>,
@@ -149,6 +151,7 @@ impl GausswerkApp {
             plugin_settings,
             plugin_approvals: _,
             palette_recent,
+            dialogs_recent,
             workspaces,
             workspace,
             recent_files,
@@ -201,6 +204,9 @@ impl GausswerkApp {
             self.registry.load_settings(&settings);
             self.plugin_settings = settings;
         }
+        if let Some(recent) = dialogs_recent.0 {
+            self.dialogs.recent = recent;
+        }
         if let Some(recent) = palette_recent.0 {
             self.palette.recent = recent;
         }
@@ -229,6 +235,7 @@ impl GausswerkApp {
             plugin_settings: plugin_settings.into(),
             plugin_approvals: self.plugin_approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
+            dialogs_recent: self.dialogs.recent.clone().into(),
             workspaces: workspaces.into(),
             workspace: self.workspaces.active.into(),
             recent_files: self.recent_files.clone().into(),

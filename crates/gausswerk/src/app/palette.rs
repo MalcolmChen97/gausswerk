@@ -277,6 +277,41 @@ fn ranked<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a E
     scored.into_iter().map(|(_, e)| e).collect()
 }
 
+/// What the palette lists for `query`, and the headings over its groups
+/// (by the row they go over). With nothing typed: `repeat` first, then
+/// the dialogs opened last (`opened`, by title) under Recent, then all
+/// the others under All; otherwise the entries matching it, best first.
+fn listed<'a>(
+    entries: &'a [Entry],
+    repeat: Option<&'a Entry>,
+    query: &str,
+    run_recently: &[String],
+    opened: &[String],
+) -> (Vec<&'a Entry>, Vec<(usize, &'static str)>) {
+    let mut list: Vec<&Entry> = repeat.into_iter().collect();
+    let mut headings = Vec::new();
+    let ranked = ranked(entries, query, run_recently);
+    if !query.trim().is_empty() {
+        list.extend(ranked);
+        return (list, headings);
+    }
+    let ids: Vec<String> = opened.iter().map(|t| format!("panel/{t}")).collect();
+    let recent: Vec<&Entry> = ids
+        .iter()
+        .filter_map(|id| entries.iter().find(|e| e.id == *id))
+        .collect();
+    if !recent.is_empty() {
+        headings.push((list.len(), "Recent"));
+        list.extend(&recent);
+        headings.push((list.len(), "All"));
+    }
+    list.extend(ranked.into_iter().filter(|e| !ids.contains(&e.id)));
+    (list, headings)
+}
+
+/// The id of the entry that reopens the command opened last.
+const REPEAT_ID: &str = "app/Repeat";
+
 /// Why an entry that needs a scene is greyed out.
 const NO_DOC: &str = "Open a scene first";
 
@@ -693,8 +728,15 @@ impl GausswerkApp {
             return;
         }
         let entries = self.palette_entries(ctx);
+        let repeat = self.repeat_entry(ctx);
         let palette = &mut self.palette;
-        let list = ranked(&entries, &palette.query, &palette.recent);
+        let (list, headings) = listed(
+            &entries,
+            repeat.as_ref(),
+            &palette.query,
+            &palette.recent,
+            &self.dialogs.recent,
+        );
         palette.highlighted = palette.highlighted.min(list.len().saturating_sub(1));
 
         // The keys that move through the list and run, taken before the text
@@ -758,6 +800,10 @@ impl GausswerkApp {
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
                         for (row, entry) in list.iter().enumerate() {
+                            if let Some((_, heading)) = headings.iter().find(|(at, _)| *at == row) {
+                                ui.add_space(2.0);
+                                ui.label(egui::RichText::new(*heading).small().weak());
+                            }
                             let highlighted = row == palette.highlighted;
                             let response = entry_row(ui, entry, highlighted);
                             if highlighted && palette.scroll_to_highlighted {
@@ -806,9 +852,33 @@ impl GausswerkApp {
             self.palette.open = false;
         }
         if let Some((id, action)) = chosen {
-            self.palette.remember(&id);
+            // Repeat is always first already.
+            if id != REPEAT_ID {
+                self.palette.remember(&id);
+            }
             self.run_palette_action(ctx, action);
         }
+    }
+
+    /// With nothing typed, the entry that reopens the command opened last,
+    /// which comes first.
+    fn repeat_entry(&mut self, ctx: &egui::Context) -> Option<Entry> {
+        if !self.palette.query.trim().is_empty() {
+            return None;
+        }
+        let title = self.last_command()?;
+        let panels = panel_infos(&mut self.registry);
+        let tab = Tab::Panel(title.clone());
+        let entry = Entry::new(
+            REPEAT_ID.to_owned(),
+            format!("Repeat {title}"),
+            "Last command",
+            tab.icon(&panels),
+            Action::Tab(tab),
+        )
+        .hint("Opens it again with its settings, to run it once more.")
+        .keys(ctx.format_shortcut(&super::dialogs::REPEAT));
+        Some(entry)
     }
 
     fn run_palette_action(&mut self, ctx: &egui::Context, action: Action) {

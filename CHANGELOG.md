@@ -15,7 +15,9 @@ only.
   would make, Cancel and the command's button. After a run the card stays open, reading
   "Applied", with Done and Re-run, which replaces the result with one made from the
   settings as they are now, as long as it is still the last undo step. The command's own
-  button runs again on top. One command is open at a time.
+  button runs again on top. One command is open at a time; Escape closes it.
+- **F4 opens the last command again**, with its settings. With nothing typed, the command
+  palette lists it first as Repeat, then the commands opened last under Recent.
 
 ### Plugin API
 
