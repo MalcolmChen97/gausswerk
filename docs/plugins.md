@@ -186,16 +186,16 @@ Read these for more:
 
 ### Panels
 
-A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport: the
-outliner on top (the panel whose `is_outliner()` is true, the built-in Layers panel), the
-context area below it. Its `icon` shows before its title in the View menu, the rail's
+A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport (the
+outliner on top, the panel whose `is_outliner()` is true, the built-in Layers panel, and
+the context area below it), or, for a command, in its panel at the viewport's lower left. Its `icon` shows before its title in the View menu, the rail's
 flyouts and the palette. Choose its kind by what it's for:
 
 - a **page** for what's looked at or changed now and then on its own (lighting): opened
   from the View menu or the palette, it takes the context area until it's closed;
 - a **section** (`in_properties()`) for what belongs to the active object or
   the selection (Placement, Look, Light, the example's Notes), shown in the context area
-  while no page or command is open. The active object
+  while no page is open. The active object
   (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
   viewport: a layer, which is also the active layer, or a node of a mesh layer, or the
   scene as a whole (the tree's first row, whose sections are the lighting); `ctx.set_active_object`
@@ -213,15 +213,17 @@ flyouts and the palette. Choose its kind by what it's for:
   Information section after the built-in ones, for every layer. Rarely used settings go
   under `widgets::advanced`;
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
-  (Decimate, Fill Holes, the example's Thin Out), opened in the context area from the
-  flyout of its `role` on the rail (a `Role`, as for tools) or the
-  palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
-  can't run now, and the result line: what running it would make, "≈ 2 026 splats") the
-  app draws as the button beside Cancel at the bottom, and `run_action()` does it. After
-  a run the app keeps the dialog open, reading "Applied", with Done, and Re-run, which
-  undoes the result and calls `run_action()` again, while the result is still the last
-  undo step. So the panel draws only its settings (and a job's progress): what a run made
-  goes in a notice or a job's toast, not the panel.
+  (Decimate, Fill Holes, the example's Thin Out), opened in its panel at the viewport's
+  lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the
+  palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
+  tooltip, why it can't run now, and the result line: what running it would make, "≈ 2 026
+  splats") the app draws as the button at the bottom, and `run_action()` does it. While
+  its job runs the app shows the progress and Stop. After a run the panel's header reads
+  the result line, and once a setting changes the app offers Update, which undoes the
+  result and calls `run_action()` again, while the result is still the last undo step: it
+  compares `save_settings()` with its value at the run, so a dialog that keeps none has
+  Update all along. So the panel draws only its settings: what a run made goes in a
+  notice or a job's toast, not the panel.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the

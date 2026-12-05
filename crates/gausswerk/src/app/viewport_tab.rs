@@ -44,9 +44,9 @@ pub(super) struct ViewportTab {
     /// it.
     pub(super) selection_bar: Option<egui::Rect>,
     /// The panels in the viewport's lower corners this frame (the
-    /// instructions; `Rect::NOTHING` for none): the stack at its bottom
-    /// center rises above those it would overlap.
-    corners: [egui::Rect; 1],
+    /// instructions, the command panel; `Rect::NOTHING` for none): the
+    /// stack at its bottom center moves aside for them, or rises above them.
+    corners: [egui::Rect; 2],
     /// The rail's right edge this frame.
     pub(super) rail_right: f32,
     /// The left button was held down in the viewport last frame: Escape
@@ -67,7 +67,7 @@ impl Default for ViewportTab {
         Self {
             rect: egui::Rect::NOTHING,
             selection_bar: None,
-            corners: [egui::Rect::NOTHING; 1],
+            corners: [egui::Rect::NOTHING; 2],
             rail_right: f32::NEG_INFINITY,
             press: false,
             press_cancelled: false,
@@ -99,6 +99,11 @@ struct Backdrop {
 }
 
 impl ViewportTab {
+    /// Where the command panel is this frame, if it shows.
+    pub(super) fn command_panel(&self) -> Option<egui::Rect> {
+        Some(self.corners[1]).filter(egui::Rect::is_positive)
+    }
+
     /// Where something `width` wide goes at the viewport's bottom center, as
     /// its bottom center: at the bottom, centered, or as near the center as
     /// fits between the lower corners' panels; when it doesn't fit between
@@ -214,7 +219,7 @@ impl GausswerkApp {
         let rect = response.rect;
         self.viewport.rect = rect;
         self.viewport.selection_bar = None;
-        self.viewport.corners = [egui::Rect::NOTHING; 1];
+        self.viewport.corners = [egui::Rect::NOTHING; 2];
         let bars = self.toolbars(ui.ctx(), rect);
         self.viewport.rail_right = bars.rail_right;
         self.viewport.track_press(ui, &response);
@@ -251,6 +256,7 @@ impl GausswerkApp {
         );
         self.viewport_menu(&response);
         self.viewport.corners[0] = self.instructions(ui.ctx(), rect);
+        self.viewport.corners[1] = self.command_panel(ui.ctx(), rect);
         self.selection_bar(ui.ctx(), rect);
         if !self.walk.navigating && self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
@@ -333,10 +339,10 @@ impl GausswerkApp {
                 .projection_matrix(rect.width() / rect.height().max(1.0)),
         };
         let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
-        let sections_shown = self.column_shown() && self.dialogs.current().is_none();
+        let sections_shown = self.column_shown() && self.dialogs.page().is_none();
         for panel in self.registry.panels_mut() {
-            // A section is open while the sections show, a command or a
-            // page while it's open in their place.
+            // A section is open while the sections show, a page while it's
+            // open in their place, a command while its panel shows.
             let open = if panel.in_properties() && !panel.is_dialog() {
                 sections_shown
             } else {

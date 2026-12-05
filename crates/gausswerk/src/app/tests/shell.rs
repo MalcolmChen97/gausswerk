@@ -96,7 +96,7 @@ fn properties_are_rows_of_the_active_layers_sections() {
         return;
     };
     harness.run_steps(2);
-    assert!(harness.state().dialogs.current().is_none());
+    assert!(harness.state().dialogs.page().is_none());
     // The header: the layer's name and counts.
     harness.get_by_label(&format!(
         "{} splats",
@@ -205,10 +205,13 @@ fn the_ui_explains_itself() {
     harness.run_steps(2);
     harness.get_by_label("Selects the splats inside a dragged rectangle.");
 
+    // Why a command can't run: under its button, and on hover.
     open_panel(&mut harness, "Fill Holes");
+    let why = "Select the area around the holes first.";
+    harness.get_by_label(why);
     harness.get_by_label("Fill holes").hover();
     harness.run_steps(2);
-    harness.get_by_label("Select the area around the holes first.");
+    assert_eq!(harness.query_all_by_label(why).count(), 2);
     assert!(harness.query_by_label("Surface depth").is_none());
     harness.get_by_label("Advanced").click();
     harness.run_steps(2);
@@ -264,7 +267,7 @@ fn a_role_button_shows_its_member_used_last() {
     assert!(harness.state().dialogs.is_open("Decimate"));
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
-    assert!(harness.state().dialogs.current().is_none());
+    assert!(harness.state().dialogs.command().is_none());
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
     assert!(harness.state().dialogs.is_open("Decimate"));
@@ -362,32 +365,29 @@ fn pages_open_in_place_of_the_sections() {
     harness.run_steps(2);
     harness.get_by_label("History").click();
     harness.run_steps(3);
-    assert_eq!(
-        harness.state().dialogs.current(),
-        Some(&column::Page::History)
-    );
+    assert_eq!(harness.state().dialogs.page(), Some(&column::Page::History));
     harness.get_by_label("Original");
     assert!(harness.query_by_label("Uniform scale").is_none());
     shot(&mut harness, "column_page");
     // × goes back to the sections.
     harness.get_by_label(gw_plugin_api::icons::X).click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.current().is_none());
+    assert!(harness.state().dialogs.page().is_none());
     harness.get_by_label("Uniform scale");
 
-    // A command in the column, run with Enter; then a section asked for
-    // in its place.
+    // A command opens over the viewport, and the sections stay; a page
+    // asked for then opens beside it, a section brings the sections back.
     open_panel(&mut harness, "Decimate");
     assert!(harness.state().dialogs.is_open("Decimate"));
-    shot(&mut harness, "column_command");
-    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.get_by_label("Uniform scale");
+    shot(&mut harness, "command_panel");
+    harness.state_mut().show_page(column::Page::History);
     harness.run_steps(2);
-    finish_job(&mut harness);
-    harness.step();
-    harness.get_by_label("Applied");
+    assert!(harness.state().dialogs.is_open("Decimate"));
     run_from_palette(&mut harness, "relit");
     harness.run_steps(2);
-    assert!(harness.state().dialogs.current().is_none());
+    assert!(harness.state().dialogs.page().is_none());
+    assert!(harness.state().dialogs.is_open("Decimate"));
     harness.get_by_label("Light baked in");
 
     // Hidden panels: the page floats.
@@ -536,10 +536,7 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
     );
     // A page by its name, and a command by a keyword.
     run_from_palette(&mut harness, "history");
-    assert_eq!(
-        harness.state().dialogs.current(),
-        Some(&column::Page::History)
-    );
+    assert_eq!(harness.state().dialogs.page(), Some(&column::Page::History));
     run_from_palette(&mut harness, "reduce");
     assert!(harness.state().dialogs.is_open("Decimate"));
     // A menu item, by words of its name; it's remembered as recent.
@@ -1091,52 +1088,56 @@ fn the_instructions_and_controls_list_the_tools_keys() {
     shot(&mut harness, "controls_wide");
 }
 
-/// A command's card: Cancel before a run; after one, "Applied", Done, and
-/// Re-run, which replaces the result while it's the last step; the action
-/// itself runs anew. One command is open at a time.
+/// The command panel at the viewport's lower left, right of the rail:
+/// the verb's button; after a run, the result in its header and Update,
+/// which replaces it (always, for a command that keeps no settings, such as
+/// Primitives). It's set up again when its result is no longer the last
+/// step. Its header folds it. One command is open at a time.
 #[test]
-fn a_command_stays_open_after_a_run_and_re_run_replaces_its_result() {
+fn the_command_panel_shows_the_result_and_update_replaces_it() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
     let steps = |harness: &Harness<'_, GausswerkApp>| harness.state().history.done_names().count();
+    let applied = format!("{} Primitives", gw_plugin_api::icons::CHECK);
     open_panel(&mut harness, "Primitives");
-    assert!(harness.query_by_label("Cancel").is_some());
-    assert!(harness.query_by_label("Re-run").is_none());
+    let panel = harness.state().viewport.command_panel().expect("the panel");
+    let view = harness.state().viewport.rect;
+    assert!(panel.left() > harness.state().viewport.rail_right);
+    assert!((panel.bottom() - (view.bottom() - EDGE_MARGIN)).abs() < 1.0);
+    assert!(harness.query_by_label("Update").is_none());
     harness.get_by_label("Create Plane").click();
-    harness.run_steps(2);
+    harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
-    assert!(harness.query_by_label("Applied").is_some());
-    assert!(harness.query_by_label("Cancel").is_none());
+    harness.get_by_label(&applied);
     let before = (steps(&harness), harness.state().history.last_step());
-    // The window takes its new height (the "Applied" line) a frame later.
-    harness.step();
     shot(&mut harness, "command_applied");
 
-    // Re-run replaces the plane: the same number of layers and steps, a new
+    // Update replaces the plane: the same number of layers and steps, a new
     // step at the top.
-    harness.get_by_label("Re-run").click();
-    harness.run_steps(2);
+    harness.get_by_label("Update").click();
+    harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
     assert_eq!(steps(&harness), before.0);
     assert_ne!(harness.state().history.last_step(), before.1);
-    assert!(harness.query_by_label("Applied").is_some());
+    harness.get_by_label(&applied);
 
-    // The action adds another.
-    harness.get_by_label("Create Plane").click();
+    // The header folds it, and it stays folded for the next command.
+    harness.get_by_label(&applied).click();
     harness.run_steps(2);
-    assert_eq!(doc(&harness).layers().len(), 3);
-    assert!(harness.query_by_label("Re-run").is_some());
+    assert!(harness.query_by_label("Update").is_none());
+    harness.get_by_label(&applied).click();
+    harness.run_steps(2);
+    harness.get_by_label("Update");
 
-    // After another edit, nothing to replace.
-    key(&mut harness, Key::A, Modifiers::COMMAND);
+    // Undone, its result is gone: it's set up again.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.run_steps(2);
-    assert!(harness.query_by_label("Re-run").is_none());
-    assert!(harness.query_by_label("Applied").is_none());
-    harness.get_by_label("Done").click();
-    harness.run_steps(2);
-    assert!(!harness.state().dialogs.is_open("Primitives"));
+    assert!(harness.state().dialogs.is_open("Primitives"));
+    assert_eq!(doc(&harness).layers().len(), 1);
+    assert!(harness.query_by_label(&applied).is_none());
+    harness.get_by_label("Create Plane");
 
     // Opening another command closes the open one.
     open_panel(&mut harness, "Primitives");

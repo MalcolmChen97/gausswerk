@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use eframe::egui::{self, RichText};
 use gw_plugin_api::{Role, Tool, icons};
 
-use super::column::{Page, PanelInfo};
+use super::column::PanelInfo;
 use super::toolbar::{STRIP_BUTTON, STRIP_ICON, strip_button_with, tool_tooltip};
 use super::{GausswerkApp, panel_infos};
 
@@ -142,8 +142,8 @@ impl GausswerkApp {
             .unwrap_or(&members[0])
             .clone();
         let open = matches!(
-            (&last, self.dialogs.current()),
-            (Member::Command(title), Some(Page::Panel(open))) if title == open
+            (&last, self.dialogs.command()),
+            (Member::Command(title), Some(open)) if title == open
         );
         match self.active_tool {
             Some(active) if !open && members.contains(&Member::Tool(active)) => {
@@ -171,10 +171,7 @@ impl GausswerkApp {
             .iter()
             .map(|p| p.hint().map(str::to_owned))
             .collect();
-        let open = match self.dialogs.current() {
-            Some(Page::Panel(title)) => Some(title.clone()),
-            _ => None,
-        };
+        let open = self.dialogs.command().map(str::to_owned);
         let mut picked = None;
         for role in Role::ALL {
             let members = self.role_members(role, &panels);

@@ -1092,19 +1092,16 @@ impl GausswerkApp {
             } else if !self.active_tool_mut().is_some_and(|tool| tool.cancel())
                 // A field being typed in takes it to stop editing.
                 && ctx.memory(|m| m.focused().is_none())
-                && self.dialogs.close_open()
+                && self.escape_dialogs()
             {
                 // What the command drew over the viewport goes.
                 ctx.request_repaint();
             }
         }
-        // Enter runs the open command in the column (in a floating window it
-        // goes to the fields). The active tool's keys were claimed above:
-        // Crop, Lattice, Align and Level apply with Enter.
-        if self.column_shown()
-            && self.dialogs.current().is_some()
-            && pressed(S::new(M::NONE, Key::Enter))
-        {
+        // Enter runs the open command. The active tool's
+        // keys were claimed above: Crop, Lattice, Align and Level apply with
+        // Enter.
+        if self.dialogs.command().is_some() && pressed(S::new(M::NONE, Key::Enter)) {
             self.dialogs.apply_key = true;
         }
 

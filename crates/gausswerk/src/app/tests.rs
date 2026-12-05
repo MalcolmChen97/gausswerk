@@ -684,8 +684,8 @@ fn scroll_into_view(
 /// Closes the command `title` if it's open, bringing the sections back.
 fn close_dialog(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
     let dialogs = &mut harness.state_mut().dialogs;
-    if dialogs.is_open(title) {
-        dialogs.close_open();
+    if dialogs.command() == Some(title) {
+        dialogs.close_command();
     }
     harness.step();
 }

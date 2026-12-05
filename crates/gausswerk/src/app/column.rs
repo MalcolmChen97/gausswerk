@@ -3,19 +3,15 @@
 //! panel's tree of layers and mesh nodes, with the active object's header
 //! under it ([`outliner`]). It's as tall as what it shows, between
 //! [`OUTLINER_MIN`] and [`OUTLINER_MAX_SHARE`] of the column, until the
-//! divider is dragged. Below, the context area, which holds one thing at a
-//! time:
-//!
-//! - the active object's sections, by default (`properties.rs`);
-//! - the open command: a dialog panel ([`gw_plugin_api::Panel::is_dialog`])
-//!   under its title, with its footer (`dialogs.rs`);
-//! - a page: a panel that's neither a section nor a dialog, or the history,
-//!   opened from the View menu (Edit for the history) or the palette under
-//!   its title.
+//! divider is dragged. Below, the context area, which holds the active
+//! object's sections (`properties.rs`), or in their place a page: a panel
+//! that's neither a section nor a command, or the history, opened from the
+//! View menu (Edit for the history) or the palette under its title. Commands
+//! open in their own panel over the viewport (`dialogs.rs`).
 //!
 //! There are no layouts to arrange: what the context area shows follows the
 //! active object and what was opened. While the panels are hidden, the open
-//! command or page floats as a window instead (`dialogs.rs`).
+//! page floats as a window instead (`dialogs.rs`).
 
 use eframe::egui;
 use gw_plugin_api::{Asker, CameraFocus, Role, icons};
@@ -130,10 +126,6 @@ pub struct Column {
     /// The outliner part's height that shows all of its content, as
     /// measured when it was last drawn.
     fits: f32,
-    /// The height of a command's footer when it was last drawn, which its
-    /// body leaves room for (the footer is drawn after the body, so that the
-    /// action's state is the body's of this frame).
-    footer: f32,
     /// Where the divider was last drawn, for tests to drag it.
     #[cfg(test)]
     pub divider: Option<egui::Rect>,
@@ -187,7 +179,7 @@ impl GausswerkApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(context), |ui| {
             frame.show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                match self.dialogs.current().cloned() {
+                match self.dialogs.page().cloned() {
                     Some(page) => self.page_ui(ui, &page),
                     None => {
                         egui::ScrollArea::vertical()
@@ -261,11 +253,10 @@ impl GausswerkApp {
         }
     }
 
-    /// The open command or page in the context area, under its title and
-    /// with × to close it; a command with its footer.
+    /// The open page in the context area, under its title and with × to
+    /// close it.
     fn page_ui(&mut self, ui: &mut egui::Ui, page: &Page) {
         let title = page.title().to_owned();
-        let command = self.panel_action(&title).is_some();
         let mut close = false;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&title).strong());
@@ -277,28 +268,12 @@ impl GausswerkApp {
             });
         });
         ui.add_space(4.0);
-        let footer = if command { self.column.footer } else { 0.0 };
         egui::ScrollArea::vertical()
             .id_salt(("page", &title))
-            .max_height((ui.available_height() - footer).max(0.0))
             .auto_shrink(false)
             .show(ui, |ui| self.page_body(ui, page));
-        if command {
-            let top = ui.cursor().top();
-            close |= self.dialog_footer(ui, &title);
-            let height = ui.cursor().top() - top;
-            // The body made room for the footer as it was: lay the frame out
-            // again with its new height rather than show it cut off.
-            if (height - self.column.footer).abs() > 0.5 {
-                self.column.footer = height;
-                ui.ctx()
-                    .request_discard("a command's footer changed height");
-            }
-        }
-        // Enter is for the command drawn this frame, if any.
-        self.dialogs.apply_key = false;
         if close {
-            self.dialogs.close_open();
+            self.dialogs.close_page();
             // What it drew over the viewport goes (`OverlayContext::is_open`).
             ui.ctx().request_repaint();
         }

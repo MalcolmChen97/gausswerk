@@ -753,8 +753,8 @@ impl ClipboardCommand {
     }
 }
 
-/// A panel in the column beside the viewport: a page, a section of the
-/// active object or a command (a dialog).
+/// A panel: a page or a section of the active object, in the column beside
+/// the viewport, or a command (a dialog), in its panel over the viewport.
 pub trait Panel {
     /// Its title, which also names it to [`ToolAction::ShowPanel`].
     fn title(&self) -> &str;
@@ -811,11 +811,11 @@ pub trait Panel {
     }
 
     /// Whether it's a command, opened from the rail (its [`Self::role`]'s
-    /// flyout) or the command palette in place of the sections (floating while the panels are
-    /// hidden): for operations that are set up and run now and then, such
-    /// as Decimate. One is open at a time: opening another closes it. It
-    /// stays open after running, to show the job's progress and run it
-    /// again; see [`Self::action`].
+    /// flyout) or the command palette in a panel at the viewport's lower
+    /// left: for operations that are set up and run now and then, such as
+    /// Decimate. One is open at a time: opening another closes it. It stays
+    /// open after running, to show the job's progress and the result, and
+    /// to update it; see [`Self::action`].
     fn is_dialog(&self) -> bool {
         false
     }
@@ -865,24 +865,27 @@ pub trait Panel {
     fn row_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
 
     /// A dialog's main action ("Decimate", "Fill holes"), which makes the
-    /// dialog a command: the app draws it as a button at the dialog's
-    /// bottom, beside Cancel, disabled with [`DialogAction::why_not`] as
-    /// its tooltip, with [`DialogAction::outcome`] above, and calls
-    /// [`Self::run_action`] when it's clicked, so every command runs the
-    /// same way. After a run the dialog stays open, reading "Applied", with
-    /// Done and Re-run: Re-run undoes the run's result (the first undo step
-    /// made after it) and calls [`Self::run_action`] again, as long as
-    /// nothing was edited since and the same layer is active. `None` (the
-    /// default): the dialog draws its own buttons. Asked every frame the
-    /// dialog is shown; ignored for panels that aren't dialogs
-    /// ([`Self::is_dialog`]).
+    /// dialog a command: the app draws it as a button at the panel's
+    /// bottom, disabled with [`DialogAction::why_not`] under it and as its
+    /// tooltip, with [`DialogAction::outcome`] above, and calls
+    /// [`Self::run_action`] when it's clicked (or Enter is pressed), so
+    /// every command runs the same way. While the job it started runs, the
+    /// panel shows its progress and Stop. After a run, the header reads
+    /// the outcome; once a setting changes ([`Self::save_settings`] differs
+    /// from what it was at the run, or always for a dialog that keeps
+    /// none), Update undoes the run's result (the first undo step made
+    /// after it) and calls [`Self::run_action`] again. That lasts while
+    /// the result is the last undo step and the same layer is active; then
+    /// the dialog is set up again. `None` (the default): the dialog draws
+    /// its own buttons. Asked every frame the dialog is shown; ignored for
+    /// panels that aren't dialogs ([`Self::is_dialog`]).
     fn action(&self, _ctx: &EditorContext<'_>) -> Option<DialogAction> {
         None
     }
 
     /// Does the dialog's main action ([`Self::action`]): its button was
     /// clicked, while it could run. Its result should be one undo step (one
-    /// edit, or a job making one), which Re-run can replace.
+    /// edit, or a job making one), which Update can replace.
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
     /// Draws the panel. Only called while a document is loaded.

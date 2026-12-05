@@ -10,12 +10,15 @@ only.
 
 ### Changed
 
-- **Commands share one card.** Decimate, Fill Holes, Primitives, Splats to Mesh, Mesh to
-  Splats, Outer Shell and the other dialogs end the same way: a line saying what running
-  would make, Cancel and the command's button. After a run the card stays open, reading
-  "Applied", with Done and Re-run, which replaces the result with one made from the
-  settings as they are now, as long as it is still the last undo step. The command's own
-  button runs again on top. One command is open at a time; Escape closes it.
+- **Commands open in a panel at the viewport's lower left**, by the rail: Decimate, Fill
+  Holes, Primitives, Splats to Mesh, Mesh to Splats, Outer Shell and the other dialogs, the
+  same way for each. Set up: the settings, a line saying what running would make and the
+  command's button, with why it can't run under it. Running: the job's progress and Stop,
+  which changes nothing. Applied: the header reads the result, and once a setting changes
+  Update replaces it with one made from the settings as they are now; Stop during an Update
+  keeps the result it was replacing. After an undo or another edit it's set up again. It
+  stays until another command opens, or × or Escape closes it, and its header folds it to
+  one line. The sections stay beside it in the column.
 - **F4 opens the last command again**, with its settings. With nothing typed, the command
   palette lists it first as Repeat, then the commands opened last under Recent.
 - **Properties shows the active layer's sections as rows** that can be read closed: a
@@ -36,12 +39,11 @@ only.
   all nodes" is in a mesh layer's ⋯ menu. Transform Nodes comes with the Transform
   plugin: the `plugin-outliner` feature is gone.
 - **One column instead of docked panels.** Beside the viewport, one card: the layer tree
-  and the active object's header on top, then its sections. A command (Decimate, Fill
-  Holes…) opens in the sections' place, with its footer at the bottom, and so does a page
-  from the Edit or View menu or the palette (History, a plugin's panel); × or Escape
-  brings the sections back. The divider between the two parts resizes the tree, and a
+  and the active object's header on top, then its sections. A page from the Edit or View
+  menu or the palette (History, a plugin's panel) opens in the sections' place; × or
+  Escape brings the sections back. The divider between the two parts resizes the tree, and a
   double-click fits it to the tree again; the column's edge sets its width. While the
-  panels are hidden (Ctrl+Space), what's open floats as a window. Workspaces, Reset
+  panels are hidden (Ctrl+Space), the open page floats as a window. Workspaces, Reset
   Layout, Ctrl+Page Up/Down and the Scene panel are gone: its camera and render options
   are in the View menu. The Transform section is now Placement.
 - **The Scene object**, the tree's first row: its header says what the scene holds, and
@@ -52,7 +54,7 @@ only.
   ("sun" picks the Scene), and a layer's Light section has a link to the Scene's light.
   Units per meter moved from the View menu to the Scene's Units section, which says what a
   unit is ("1 unit = 50.0 cm") and clears it.
-- **Enter runs the open command** in the column, unless a field is being typed in or the
+- **Enter runs the open command**, unless a field is being typed in or the
   active tool takes Enter (Crop, Lattice, Align and Level apply with it).
 - **The rail has a button per role**, tools and commands together: Select, Transform,
   Clean up, Color, Measure and Create (and More, for plugins that pick none). A button
@@ -98,9 +100,13 @@ only.
 - `Menu::Splats` is deprecated: the Splats menu is gone, and its items are listed in the
   Edit menu. Sandboxed plugins' `splats` menu items are too.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
-  (label, hint, why it can't run, result line), which the app draws at the dialog's
-  bottom with Cancel, then Applied, Done and Re-run after a run. Dialogs without one draw
-  their own buttons as before.
+  (label, hint, why it can't run, result line), which the app draws at the bottom of the
+  command panel, with Stop while its job runs, then Update once a setting changes (the
+  app compares `Panel::save_settings` with its value at the run). Dialogs without one
+  draw their own buttons as before.
+- Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left
+  rather than in the column, beside the sections, and don't float while the panels are
+  hidden.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
 - Sections of Properties: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
   dot while not at its defaults), `Panel::row_ui` (icon toggles on the row) and

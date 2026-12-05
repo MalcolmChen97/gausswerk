@@ -65,7 +65,10 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     assert_eq!(gpu_size(&harness).0, d.splats().len());
     shot(&mut harness, "40_plane");
 
-    // With nothing selected, a box goes to the camera's target.
+    // With nothing selected, a box goes to the camera's target. (The
+    // command opened again makes another rather than updating the plane.)
+    harness.state_mut().show_panel("Primitives");
+    harness.run_steps(2);
     harness.get_by_label("Box").click();
     harness.step();
     harness.get_by_label("Create Box").click();
@@ -92,7 +95,9 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     assert_eq!(selected(&harness), half);
 
     // A mesh plane: a mesh layer of triangles, fitted to the selection too.
+    // (The panel's buttons move as its options change: let it settle.)
     harness.get_by_label("Mesh").click();
+    harness.run_steps(3);
     harness.get_by_label("Plane").click();
     harness.step();
     harness.get_by_label("Create Plane").click();
@@ -128,9 +133,10 @@ fn fill_holes_patches_the_selected_surface() {
     harness.step();
     finish_job(&mut harness);
     harness.step();
-    // How it went is in a toast; the card says "Applied".
+    // How it went is in a toast; the panel's header says it's applied.
     assert_eq!(harness.query_all_by_label_contains("Filled").count(), 1);
-    assert!(harness.query_by_label("Applied").is_some());
+    let applied = format!("{} Fill Holes", gw_plugin_api::icons::CHECK);
+    assert!(harness.query_by_label(&applied).is_some());
 
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);

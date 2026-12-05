@@ -677,7 +677,10 @@ fn primitives_fit_selected_faces() {
     assert_eq!(harness.state().shared.face_counts.selected, 2);
 
     open_panel(&mut harness, "Primitives");
+    // The panel is anchored at the viewport's bottom, so its buttons move
+    // as its options change: let it settle before the next click.
     harness.get_by_label("Mesh").click();
+    harness.run_steps(3);
     harness.get_by_label("Plane").click();
     harness.step();
     harness.get_by_label("Create Plane").click();
