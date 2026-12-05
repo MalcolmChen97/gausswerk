@@ -271,7 +271,7 @@ impl Tool for SimilarSelect {
         let can_select = ctx.can_edit();
 
         // The cursor: the sampled area, and the mode.
-        if let Some(pos) = pointer.filter(|p| ctx.response().rect.contains(*p)) {
+        if let Some(pos) = pointer.filter(|_| ctx.response().contains_pointer()) {
             ctx.painter().circle_stroke(
                 pos,
                 self.sample_radius.max(3.0),

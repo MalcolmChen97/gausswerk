@@ -919,7 +919,8 @@ impl super::GausswerkApp {
         self.jobs.start_light_bake(doc, request, frame, handle);
     }
 
-    /// The running job as a card at the viewport's bottom-left corner, with
+    /// The running job as a card at the viewport's lower left, by the rail,
+    /// with
     /// its progress and a Cancel button, while the panels (and with them the
     /// top bar, which shows it otherwise) are hidden.
     pub(super) fn jobs_tray(&mut self, ctx: &egui::Context) {
@@ -929,12 +930,13 @@ impl super::GausswerkApp {
         let Some((name, handle)) = self.jobs.running() else {
             return;
         };
-        const MARGIN: f32 = 12.0;
-        let rect = self.viewport.free_rect();
+        let rect = self.viewport.rect;
+        let margin = super::viewport_tab::EDGE_MARGIN;
+        let left = rect.left().max(self.viewport.rail_right) + margin;
         egui::Area::new(egui::Id::new("jobs tray"))
             .order(egui::Order::Foreground)
             .pivot(egui::Align2::LEFT_BOTTOM)
-            .fixed_pos(rect.left_bottom() + egui::vec2(MARGIN, -MARGIN))
+            .fixed_pos(egui::pos2(left, rect.bottom() - margin))
             .constrain_to(rect)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {

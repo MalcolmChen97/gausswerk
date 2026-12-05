@@ -383,18 +383,52 @@ fn every_primitive(harness: &Harness<'_, GausswerkApp>, words: &[u32]) -> Faces 
     Faces::Hits(placed.iter().map(|p| (p.key, words.to_vec())).collect())
 }
 
-/// Viewport pixels that show something other than the background, above
-/// the instruction line and the selection bar.
+/// What floats over the viewport (its bars, the instructions, the
+/// selection bar, toasts), as shown last frame, in points.
+fn overlays(harness: &Harness<'_, GausswerkApp>) -> Vec<egui::Rect> {
+    let areas = [
+        ("tool options", egui::Order::Middle),
+        ("view bar", egui::Order::Middle),
+        ("rail", egui::Order::Middle),
+        ("instructions", egui::Order::Middle),
+        ("selection_bar", egui::Order::Middle),
+        ("toasts", egui::Order::Foreground),
+    ];
+    harness.ctx.memory(|m| {
+        areas
+            .iter()
+            .map(|&(name, order)| egui::LayerId::new(order, egui::Id::new(name)))
+            .filter(|layer| m.areas().is_visible(layer))
+            .filter_map(|layer| m.area_rect(layer.id))
+            .collect()
+    })
+}
+
+/// Whether the pixel at `x`, `y` of a render shows the view: in the
+/// viewport, off what floats over it.
+fn view_pixel(harness: &Harness<'_, GausswerkApp>) -> impl Fn(u32, u32) -> bool + use<> {
+    let ppp = harness.ctx.pixels_per_point();
+    // A pixel in from the edges: in the Floating theme the viewport's edge
+    // touches the cards' antialiased borders, and so do the overlays'.
+    let view = (harness.state().viewport.rect * ppp).shrink(1.0);
+    let overlays: Vec<_> = overlays(harness)
+        .iter()
+        .map(|r| (*r * ppp).expand(2.0))
+        .collect();
+    move |x, y| {
+        let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
+        view.contains(at) && !overlays.iter().any(|r| r.contains(at))
+    }
+}
+
+/// Viewport pixels that show something other than the background, off
+/// what floats over it.
 fn lit_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
-    // A pixel in from the edges: in the Floating theme the viewport's edge
-    // touches the cards' antialiased borders.
-    let view = (harness.state().viewport.free_rect() * harness.ctx.pixels_per_point()).shrink(1.0);
+    let in_view = view_pixel(harness);
     image
         .enumerate_pixels()
-        .filter(|&(x, y, p)| {
-            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5)) && p.0[..3].iter().any(|&c| c > 40)
-        })
+        .filter(|&(x, y, p)| in_view(x, y) && p.0[..3].iter().any(|&c| c > 40))
         .count()
 }
 
@@ -704,13 +738,12 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
 /// Viewport pixels whose color is close to `color` (sRGB).
 fn pixels_near(harness: &mut Harness<'_, GausswerkApp>, color: [f32; 3]) -> usize {
     let image = harness.render().expect("render");
-    let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
+    let in_view = view_pixel(harness);
     let target = color.map(|c| c * 255.0);
     image
         .enumerate_pixels()
         .filter(|&(x, y, p)| {
-            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
-                && (0..3).all(|i| (f32::from(p.0[i]) - target[i]).abs() < 40.0)
+            in_view(x, y) && (0..3).all(|i| (f32::from(p.0[i]) - target[i]).abs() < 40.0)
         })
         .count()
 }

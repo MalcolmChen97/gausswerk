@@ -838,13 +838,10 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     // The paint shown on the hits: red, where the grid is grey.
     let red_pixels = |harness: &mut Harness<'_, GausswerkApp>| {
         let image = harness.render().expect("render");
-        let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
+        let in_view = view_pixel(harness);
         image
             .enumerate_pixels()
-            .filter(|&(x, y, p)| {
-                view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
-                    && i32::from(p.0[0]) > i32::from(p.0[1]) + 80
-            })
+            .filter(|&(x, y, p)| in_view(x, y) && i32::from(p.0[0]) > i32::from(p.0[1]) + 80)
             .count()
     };
     key(&mut harness, Key::X, Modifiers::NONE);

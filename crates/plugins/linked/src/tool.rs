@@ -405,7 +405,7 @@ impl Tool for SeparateTool {
             }
         };
         if let Some(pos) =
-            pointer.filter(|p| ctx.response().rect.contains(*p) || self.painting.is_some())
+            pointer.filter(|_| ctx.response().contains_pointer() || self.painting.is_some())
         {
             let side = self
                 .painting

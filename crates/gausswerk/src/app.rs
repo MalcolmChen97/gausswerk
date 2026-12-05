@@ -1255,7 +1255,7 @@ impl eframe::App for GausswerkApp {
 
         if self.panels_hidden {
             // The viewport alone, a gap from the window's edges in the
-            // Floating theme (its tool strip and options bar are cards).
+            // Floating theme.
             let margin = if self.theme.floating() { gap } else { 0 };
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE.inner_margin(margin))
@@ -1267,7 +1267,8 @@ impl eframe::App for GausswerkApp {
         self.dialogs_ui(&ctx);
         self.jobs_tray(&ctx);
         let revision = self.document.as_ref().map(|doc| doc.revision());
-        if self.toasts.ui(&ctx, self.viewport.free_rect(), revision) {
+        let anchor = self.viewport.toasts_anchor(toasts::WIDTH);
+        if self.toasts.ui(&ctx, anchor, self.viewport.rect, revision) {
             self.undo_document();
         }
         self.controls_window(&ctx);

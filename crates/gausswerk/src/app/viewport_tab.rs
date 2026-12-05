@@ -8,20 +8,47 @@ use gw_plugin_api::{Asker, OverlayContext, ScenePainter, ToolAction, ToolContext
 use super::GausswerkApp;
 use crate::theme::Theme;
 
-/// The gap between the viewport's bottom edge and its instruction line, and
-/// between that and the selection bar.
-pub(super) const EDGE_MARGIN: f32 = 8.0;
 use crate::viewport;
+
+/// The gap between the viewport's edges and what floats over it, and
+/// between those.
+pub(super) const EDGE_MARGIN: f32 = 8.0;
+
+/// Shows `area`, placed by a pivot other than its left top, and lays the
+/// frame out again at once if it changed size: egui places it with last
+/// frame's size, so it would be off for a frame (a rail button would be
+/// clicked where it was).
+pub(super) fn show_pivoted<R>(
+    ctx: &egui::Context,
+    area: egui::Area,
+    add_contents: impl FnOnce(&mut egui::Ui) -> R,
+) -> egui::InnerResponse<R> {
+    let id = area.layer().id;
+    let before = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
+    let shown = area.show(ctx, add_contents);
+    if before != Some(shown.response.rect.size()) {
+        ctx.request_discard("an area over the viewport resized");
+    }
+    shown
+}
+
+/// The instructions' width at most, in points.
+const INSTRUCTIONS_WIDTH: f32 = 300.0;
 
 /// What the viewport keeps between frames, and the places it reserves
 /// for the view each frame.
 pub(super) struct ViewportTab {
     /// Last viewport rectangle, in points.
     pub(super) rect: egui::Rect,
-    /// The top of what's at the viewport's bottom edge (the instruction
-    /// line, the selection bar) last frame: toasts and the job's tray go
-    /// above it.
-    free_bottom: f32,
+    /// Where the selection bar is this frame, if it shows: toasts go above
+    /// it.
+    pub(super) selection_bar: Option<egui::Rect>,
+    /// The panels in the viewport's lower corners this frame (the
+    /// instructions; `Rect::NOTHING` for none): the stack at its bottom
+    /// center rises above those it would overlap.
+    corners: [egui::Rect; 1],
+    /// The rail's right edge this frame.
+    pub(super) rail_right: f32,
     /// The left button was held down in the viewport last frame: Escape
     /// then cancels that drag rather than the tool.
     pub(super) press: bool,
@@ -39,7 +66,9 @@ impl Default for ViewportTab {
     fn default() -> Self {
         Self {
             rect: egui::Rect::NOTHING,
-            free_bottom: f32::INFINITY,
+            selection_bar: None,
+            corners: [egui::Rect::NOTHING; 1],
+            rail_right: f32::NEG_INFINITY,
             press: false,
             press_cancelled: false,
             slot: None,
@@ -70,11 +99,41 @@ struct Backdrop {
 }
 
 impl ViewportTab {
-    /// The viewport above its instruction line and selection bar.
-    pub(super) fn free_rect(&self) -> egui::Rect {
-        let mut rect = self.rect;
-        rect.max.y = rect.max.y.min(self.free_bottom);
-        rect
+    /// Where something `width` wide goes at the viewport's bottom center, as
+    /// its bottom center: at the bottom, centered, or as near the center as
+    /// fits between the lower corners' panels; when it doesn't fit between
+    /// them, centered above those it would overlap.
+    pub(super) fn stack_anchor(&self, width: f32) -> egui::Pos2 {
+        let rect = self.rect;
+        let center = rect.center().x;
+        let corners = self.corners.iter().filter(|c| c.is_positive());
+        let (mut left, mut right) = (rect.left(), rect.right());
+        for corner in corners.clone() {
+            if corner.center().x < center {
+                left = left.max(corner.right());
+            } else {
+                right = right.min(corner.left());
+            }
+        }
+        let half = width / 2.0 + EDGE_MARGIN;
+        if right - left >= 2.0 * half {
+            let x = center.clamp(left + half, right - half);
+            return egui::pos2(x, rect.bottom() - EDGE_MARGIN);
+        }
+        let span = egui::Rangef::new(center - half, center + half);
+        let bottom = corners
+            .filter(|c| c.x_range().intersects(span))
+            .fold(rect.bottom(), |y, c| y.min(c.top()));
+        egui::pos2(center, bottom - EDGE_MARGIN)
+    }
+
+    /// Where toasts `width` wide stack up from: above the selection bar,
+    /// lined up with it, or else where the bar would be.
+    pub(super) fn toasts_anchor(&self, width: f32) -> egui::Pos2 {
+        match self.selection_bar {
+            Some(bar) => egui::pos2(bar.center().x, bar.top() - EDGE_MARGIN),
+            None => self.stack_anchor(width),
+        }
     }
 
     /// In the Floating theme, reserves the view's place under the whole
@@ -151,18 +210,13 @@ impl ViewportTab {
 
 impl GausswerkApp {
     pub(super) fn viewport_tab(&mut self, ui: &mut egui::Ui) {
-        self.toolbars(ui);
-        // In the Floating theme the gap under the options bar, which shows
-        // the scene, is the viewport's too: a drag can start there.
-        let gap = if self.theme.floating() {
-            f32::from(Theme::floating_gap())
-        } else {
-            0.0
-        };
-        let response = viewport::allocate(ui, gap);
+        let response = viewport::allocate(ui);
         let rect = response.rect;
         self.viewport.rect = rect;
-        self.viewport.free_bottom = rect.bottom();
+        self.viewport.selection_bar = None;
+        self.viewport.corners = [egui::Rect::NOTHING; 1];
+        let bars = self.toolbars(ui.ctx(), rect);
+        self.viewport.rail_right = bars.rail_right;
         self.viewport.track_press(ui, &response);
         self.viewport.paint_background(ui, self.theme);
         if self.render_state.is_some() && self.document.is_none() {
@@ -183,7 +237,7 @@ impl GausswerkApp {
         self.scene_painter = ScenePainter::new(ui.ctx().pixels_per_point());
         self.plugin_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
-        self.view_cube(ui, rect);
+        self.view_cube(ui, rect.with_min_y(bars.view_bar_bottom));
 
         let tool_active = self.active_tool.is_some() || self.target.editing_axes;
         viewport::navigate(
@@ -196,8 +250,8 @@ impl GausswerkApp {
             self.document.as_deref(),
         );
         self.viewport_menu(&response);
-        let line = self.instruction_line(ui.ctx(), rect);
-        self.viewport.free_bottom = self.selection_bar(ui.ctx(), rect, line);
+        self.viewport.corners[0] = self.instructions(ui.ctx(), rect);
+        self.selection_bar(ui.ctx(), rect);
         if !self.walk.navigating && self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
         }
@@ -304,26 +358,45 @@ impl GausswerkApp {
         }
     }
 
-    /// The instruction line at the bottom of `rect`: what the active tool
-    /// does with the mouse and keys ([`Self::instruction`]). Returns its top.
-    fn instruction_line(&mut self, ctx: &egui::Context, rect: egui::Rect) -> f32 {
+    /// The instructions in the lower right corner of `rect`
+    /// ([`Self::instruction`]): what the active tool does, then a row per
+    /// key or gesture. Returns where they are.
+    fn instructions(&mut self, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
         let text = self.instruction(ctx);
-        let shown = egui::Area::new(egui::Id::new("instruction line"))
-            .pivot(egui::Align2::CENTER_BOTTOM)
-            .fixed_pos(rect.center_bottom() - egui::vec2(0.0, EDGE_MARGIN))
+        let (lines, keys) = instruction_rows(&text);
+        let style = ctx.global_style();
+        let frame = self
+            .theme
+            .float_frame(&style)
+            .fill(style.visuals.panel_fill.gamma_multiply(0.85))
+            .inner_margin(egui::Margin::symmetric(10, 6));
+        let area = egui::Area::new(egui::Id::new("instructions"))
+            .pivot(egui::Align2::RIGHT_BOTTOM)
+            .fixed_pos(rect.right_bottom() - egui::vec2(EDGE_MARGIN, EDGE_MARGIN))
             .constrain_to(rect)
-            .interactable(false)
-            .show(ctx, |ui| {
-                egui::Frame::new()
-                    .fill(ui.visuals().panel_fill.gamma_multiply(0.85))
-                    .corner_radius(egui::CornerRadius::same(8))
-                    .inner_margin(egui::Margin::symmetric(10, 3))
+            .interactable(false);
+        show_pivoted(ctx, area, |ui| {
+            // An area offers what it had last frame: room to grow into.
+            ui.set_max_size(rect.size());
+            frame.show(ui, |ui| {
+                ui.set_max_width(INSTRUCTIONS_WIDTH);
+                for line in lines {
+                    ui.add(egui::Label::new(line).wrap());
+                }
+                egui::Grid::new("instruction keys")
+                    .num_columns(2)
+                    .spacing([12.0, 2.0])
                     .show(ui, |ui| {
-                        ui.set_max_width(rect.width() - 6.0 * EDGE_MARGIN);
-                        ui.add(egui::Label::new(text).truncate());
+                        for (key, action) in keys {
+                            ui.label(egui::RichText::new(key).monospace().weak());
+                            ui.add(egui::Label::new(action).wrap());
+                            ui.end_row();
+                        }
                     });
             });
-        shown.response.rect.top()
+        })
+        .response
+        .rect
     }
 
     /// Which way right-drag moves, and how to switch, while navigating.
@@ -342,4 +415,19 @@ impl GausswerkApp {
             None => text,
         }
     }
+}
+
+/// The instructions' `text` split at its " · ": the parts that say what
+/// to do, and the rest as (key, what it does) for those written "key: what".
+pub(super) fn instruction_rows(text: &str) -> (Vec<&str>, Vec<(&str, &str)>) {
+    let mut lines = Vec::new();
+    let mut keys = Vec::new();
+    for part in text.split(" · ") {
+        match part.split_once(": ") {
+            // A key or gesture names a few words at most.
+            Some((key, action)) if key.split(' ').count() <= 4 => keys.push((key, action)),
+            _ => lines.push(part),
+        }
+    }
+    (lines, keys)
 }

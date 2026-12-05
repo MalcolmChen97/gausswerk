@@ -512,7 +512,7 @@ impl Tool for AlignTool {
 
         let editable = !self.preview;
         let hovered = pointer
-            .filter(|p| editable && ctx.response().rect.contains(*p))
+            .filter(|_| editable && ctx.response().contains_pointer())
             .and_then(|p| self.point_at(ctx, p));
         self.point_hovered = hovered.is_some();
         let remove =

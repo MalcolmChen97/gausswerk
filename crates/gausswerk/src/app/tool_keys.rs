@@ -1,5 +1,5 @@
 //! The active tool's keys (`Tool::keys`): taking those it claims ahead of
-//! the app's shortcuts, and naming them in the instruction line, the rail's
+//! the app's shortcuts, and naming them in the instructions, the rail's
 //! tooltip and the Controls window, so that no tool's hint has to.
 
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers};

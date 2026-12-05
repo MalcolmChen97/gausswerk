@@ -533,7 +533,7 @@ impl Tool for PaintTool {
         // The cursor: the brush in the paint color, with its hard core.
         let sampling = self.stroke.as_ref().map_or(modifiers.command, |s| s.sample);
         if let Some(pos) =
-            pointer.filter(|p| ctx.response().rect.contains(*p) || self.stroke.is_some())
+            pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
         {
             let color = to_color32(self.paint.color);
             ctx.painter()

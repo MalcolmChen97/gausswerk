@@ -2,6 +2,7 @@
 //! welcome screen, shortcuts, toasts, the UI state saved between sessions.
 
 use super::*;
+use crate::app::viewport_tab::EDGE_MARGIN;
 use gw_plugin_api::Role;
 
 #[test]
@@ -715,40 +716,63 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     assert!(harness.query_by_label("Undo").is_none());
 }
 
-/// The options bar holds only the active tool's options: the view's
-/// settings are in the View menu, the camera's in View and Preferences, and
-/// the rail has only the roles and pinned commands.
+/// The options bar holds only the active tool's options; the view bar,
+/// at the viewport's other corner, the view's toggles (the View menu has
+/// them too); the rail only the roles and pinned commands.
 #[test]
-fn the_options_bar_holds_only_the_tools_options() {
+fn the_options_bar_holds_the_tools_options_and_the_view_bar_the_views() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
     harness.run_steps(2);
-    for gone in [
-        "Grid",
-        "Splat rings (O)",
-        "Camera options",
-        "Frame scene (Home)",
-    ] {
+    for gone in ["Camera options", "Frame scene (Home)"] {
         assert!(harness.query_by_label(gone).is_none(), "{gone}");
+    }
+    let area = |name: &str| {
+        harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new(name)))
+            .expect(name)
+    };
+    let (options, view_bar, view) = (
+        area("tool options"),
+        area("view bar"),
+        harness.state().viewport.rect,
+    );
+    // In the viewport's top corners, apart.
+    assert!(
+        (options.left() - view.left() - EDGE_MARGIN).abs() < 1.0
+            && (view.right() - view_bar.right() - EDGE_MARGIN).abs() < 1.0
+            && options.right() < view_bar.left(),
+        "{options:?} {view_bar:?} in {view:?}"
+    );
+    for toggle in ["Grid", "Splat rings (O)", "Orthographic (5)"] {
+        let at = harness.get_by_label(toggle).rect();
+        assert!(view_bar.contains_rect(at), "{toggle}");
     }
     // Box Select's options, as icons named in their tooltips.
     let whole = harness.state().shared.selection_settings.whole_gaussian;
-    harness.get_by_label("Whole Gaussian").click();
+    let toggle = harness.get_by_label("Whole Gaussian");
+    assert!(options.contains_rect(toggle.rect()));
+    toggle.click();
     harness.step();
     assert_ne!(
         harness.state().shared.selection_settings.whole_gaussian,
         whole
     );
-    shot(&mut harness, "options_bar");
-    // The overlays from the View menu.
+    // The view bar's toggle, and the View menu's.
     let grid = harness.state().shared.view_settings.grid;
-    harness.get_by_label("View").click();
-    harness.run_steps(2);
     harness.get_by_label("Grid").click();
     harness.step();
     assert_ne!(harness.state().shared.view_settings.grid, grid);
+    shot(&mut harness, "options_bar");
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    // (In the menu, drawn after the view bar.)
+    harness.get_all_by_label("Grid").last().unwrap().click();
+    harness.step();
+    assert_eq!(harness.state().shared.view_settings.grid, grid);
 }
 
 /// A tool that takes Delete for itself before the app's shortcuts
@@ -966,10 +990,12 @@ fn a_key_taken_without_being_listed_stays_the_apps() {
     assert_eq!(doc(&harness).state_counts().deleted, all);
 }
 
-/// The instruction line at the viewport's bottom names the active tool's
-/// keys after its hint, from its `keys`, and the Controls window lists them.
+/// The instructions in the viewport's lower right corner say what the
+/// active tool does, then its keys a row each, from its `keys`; the Controls
+/// window lists them all. The selection bar and toasts stack at the bottom
+/// center, clear of the instructions.
 #[test]
-fn the_instruction_line_and_controls_list_the_tools_keys() {
+fn the_instructions_and_controls_list_the_tools_keys() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -989,15 +1015,27 @@ fn the_instruction_line_and_controls_list_the_tools_keys() {
         hint.contains("Drag points to bend the selection") && hint.contains("Enter: apply"),
         "{hint}"
     );
-    harness.get_by_label(&hint);
-    // Above it, the selection bar, and above that the toasts. A remark
-    // replaces the one before.
+    let what = harness
+        .get_by_label("Drag points to bend the selection")
+        .rect();
+    let enter = harness.get_by_label("Enter").rect();
+    let apply = harness.get_by_label("apply").rect();
+    let f1 = harness.get_by_label("F1").rect();
+    // A row a key, the key first, F1 last.
+    assert!(
+        what.bottom() <= enter.top() && enter.right() < apply.left() && enter.bottom() <= f1.top(),
+        "{what:?} {enter:?} {apply:?} {f1:?}"
+    );
+    // The selection bar, and above it the toasts. A remark replaces the one
+    // before.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.state_mut().say("One remark");
     harness.state_mut().say("Another remark");
     harness.run_steps(3);
     assert_eq!(harness.state().toasts.texts(), ["Another remark"]);
-    let line = harness.get_by_label(&hint).rect();
+    let instructions = ctx
+        .memory(|m| m.area_rect(egui::Id::new("instructions")))
+        .unwrap();
     // (The object header says it too.)
     let bar = harness
         .get_all_by_label_contains("splats selected")
@@ -1005,9 +1043,21 @@ fn the_instruction_line_and_controls_list_the_tools_keys() {
         .max_by(|a, b| a.bottom().total_cmp(&b.bottom()))
         .unwrap();
     let toast = harness.get_by_label("Another remark").rect();
+    let view = harness.state().viewport.rect;
+    let toasts = ctx
+        .memory(|m| m.area_rect(egui::Id::new("toasts")))
+        .unwrap();
+    let bar_area = ctx
+        .memory(|m| m.area_rect(egui::Id::new("selection_bar")))
+        .unwrap();
+    // At the bottom, beside the instructions (moved aside from the center
+    // when it's in the way), the toast lined up above it.
     assert!(
-        bar.bottom() <= line.top() && toast.bottom() <= bar.top(),
-        "{line:?} {bar:?} {toast:?}"
+        (view.bottom() - EDGE_MARGIN - bar_area.bottom()).abs() < 1.0
+            && bar_area.right() + EDGE_MARGIN <= instructions.left() + 0.5
+            && toast.bottom() <= bar.top()
+            && (toasts.center().x - bar_area.center().x).abs() < 1.0,
+        "{instructions:?} {bar_area:?} {toasts:?}"
     );
     shot(&mut harness, "instruction_line");
     harness.state_mut().windows.controls = true;

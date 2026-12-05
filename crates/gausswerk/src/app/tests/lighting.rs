@@ -395,10 +395,14 @@ fn environment_background_fills_the_view() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let ppp = harness.ctx.pixels_per_point();
-    let view = harness.state().viewport.rect;
-    let area = (view.width() * view.height() * ppp * ppp) as usize;
     let before = lit_pixels(&mut harness);
+    // The view's pixels, off what floats over it.
+    let in_view = view_pixel(&harness);
+    let (width, height) = harness.render().expect("render").dimensions();
+    let area = (0..width)
+        .flat_map(|x| (0..height).map(move |y| (x, y)))
+        .filter(|&(x, y)| in_view(x, y))
+        .count();
     harness.state_mut().shared.lighting.show_environment = true;
     harness.step();
     // The default sky is bright everywhere, also between the splats.

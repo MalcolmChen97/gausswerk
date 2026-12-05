@@ -1,72 +1,93 @@
-//! The rail on the viewport's left edge, the options bar above the
-//! viewport, the instruction line's text and the Controls window.
+//! The bars floating over the viewport (the rail on its left edge, the
+//! options bar at its top left, the view bar at its top right), the
+//! instructions' text and the Controls window.
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
 use gw_plugin_api::{Asker, Menu, SelectionSettings, SharedOptions, icons};
 use gw_plugin_kit::widgets;
+use gw_render::{OrbitCamera, Projection};
 
 use super::rail::Member;
+use super::viewport_tab::{EDGE_MARGIN, show_pivoted};
 use super::{GausswerkApp, menus, tool_keys};
+use crate::viewport::ViewSettings;
 
-/// Tool strip buttons, in points.
+/// Rail buttons, in points.
 pub(super) const STRIP_BUTTON: f32 = 28.0;
 pub(super) const STRIP_ICON: f32 = 18.0;
 /// Height of the options bar's row, in points.
 const BAR_HEIGHT: f32 = 24.0;
 
-/// How to move the camera: the instruction line with no tool, or one
-/// that says nothing.
+/// How to move the camera: the instructions with no tool, or one that
+/// says nothing.
 const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle click: focus · \
                            Right drag: fly";
 
 impl GausswerkApp {
-    /// The options bar and the tool strip, at the viewport area's top and
-    /// left. The view gets the rest of it.
-    pub(super) fn toolbars(&mut self, ui: &mut egui::Ui) {
-        let fill = ui.visuals().panel_fill;
-        // In the Floating theme both are cards over the view, a gap apart.
-        let floating = self.theme.floating();
-        let (radius, gap) = if floating {
-            (
-                egui::CornerRadius::same(12),
-                crate::theme::Theme::floating_gap(),
-            )
-        } else {
-            (egui::CornerRadius::ZERO, 0)
-        };
-        egui::Panel::top("tool options")
-            .frame(
-                egui::Frame::new()
-                    .fill(fill)
-                    .corner_radius(radius)
-                    .inner_margin(egui::Margin::symmetric(8, 4))
-                    .outer_margin(egui::Margin {
-                        bottom: gap,
-                        ..egui::Margin::ZERO
-                    }),
-            )
-            .show(ui, |ui| self.options_bar(ui));
-        egui::Panel::left("tool strip")
-            .resizable(false)
-            .exact_size(STRIP_BUTTON + 8.0)
-            .frame(
-                egui::Frame::new()
-                    .fill(fill)
-                    .corner_radius(radius)
-                    .inner_margin(egui::Margin::symmetric(4, 6)),
-            )
-            .show(ui, |ui| self.tool_strip(ui));
+    /// The bars floating over the viewport `rect`: the options bar at its
+    /// top left, as wide as the tool's options; the view bar at its top
+    /// right; the rail on its left edge, centered in the height below the
+    /// options bar, as tall as its buttons (scrolling when that's too short).
+    pub(super) fn toolbars(&mut self, ctx: &egui::Context, rect: egui::Rect) -> Bars {
+        let frame = self.theme.float_frame(&ctx.global_style());
+        let area = egui::Area::new(egui::Id::new("view bar"))
+            .pivot(egui::Align2::RIGHT_TOP)
+            .fixed_pos(rect.right_top() + egui::vec2(-EDGE_MARGIN, EDGE_MARGIN))
+            .constrain_to(rect);
+        let view_bar = show_pivoted(ctx, area, |ui| {
+            frame
+                .inner_margin(egui::Margin::symmetric(6, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        view_toggles(ui, &mut self.shared.view_settings, &mut self.camera);
+                    });
+                });
+        })
+        .response
+        .rect;
+        let options_width = view_bar.left() - rect.left() - 3.0 * EDGE_MARGIN;
+        let options = egui::Area::new(egui::Id::new("tool options"))
+            .fixed_pos(rect.left_top() + egui::vec2(EDGE_MARGIN, EDGE_MARGIN))
+            .constrain_to(rect)
+            .show(ctx, |ui| {
+                // An area offers what it had last frame: room to grow into.
+                ui.set_max_width(options_width);
+                self.options_bar(ui, frame, options_width)
+            })
+            .inner;
+        let top = options.map_or(rect.top(), |r| r.bottom()) + EDGE_MARGIN;
+        let bottom = rect.bottom() - EDGE_MARGIN;
+        let margin = egui::Margin::symmetric(4, 6);
+        let max_height = bottom - top - margin.sum().y;
+        let area = egui::Area::new(egui::Id::new("rail"))
+            .pivot(egui::Align2::LEFT_CENTER)
+            .fixed_pos(egui::pos2(rect.left() + EDGE_MARGIN, (top + bottom) / 2.0))
+            .constrain_to(rect);
+        let rail = show_pivoted(ctx, area, |ui| {
+            // An area offers what it had last frame: room to grow into.
+            ui.set_max_height(bottom - top);
+            frame
+                .inner_margin(margin)
+                .show(ui, |ui| self.tool_strip(ui, max_height));
+        })
+        .response
+        .rect;
+        Bars {
+            view_bar_bottom: view_bar.bottom(),
+            rail_right: rail.right(),
+        }
     }
 
     /// The roles' buttons and the pinned commands ([`super::rail`]),
-    /// scrolling when the window is too short for all.
-    fn tool_strip(&mut self, ui: &mut egui::Ui) {
+    /// scrolling when they're taller than `max_height`.
+    fn tool_strip(&mut self, ui: &mut egui::Ui, max_height: f32) {
         ui.spacing_mut().item_spacing.y = 2.0;
         let chosen = egui::ScrollArea::vertical()
             .id_salt("tool strip")
-            .auto_shrink([false, false])
+            .max_height(max_height)
             .show(ui, |ui| {
+                ui.set_width(STRIP_BUTTON);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     self.role_buttons(ui)
                 })
@@ -80,25 +101,44 @@ impl GausswerkApp {
         }
     }
 
-    /// The active tool's options: the shared ones it uses first, then its
-    /// own. Nothing else: the tool is the rail's filled button, how to use
-    /// it the instruction line, and the view's settings are in View.
+    /// The active tool's options, in `frame` at most `max_width` wide: the
+    /// shared ones it uses first, then its own. Nothing else: the tool is the
+    /// rail's filled button, how to use it the instructions, and the view's
+    /// settings are on the view bar and in View. Returns where it is, or
+    /// `None` when the tool has no options (and so no bar shows).
     ///
     /// One row that scrolls sideways if it doesn't fit: wrapping would change
-    /// the bar's height, and so move the viewport, when the tool changes.
-    fn options_bar(&mut self, ui: &mut egui::Ui) {
+    /// the bar's height, and so move the rail, when the tool changes.
+    fn options_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: egui::Frame,
+        max_width: f32,
+    ) -> Option<egui::Rect> {
+        let frame = frame.inner_margin(egui::Margin::symmetric(8, 4));
+        // Begun, and ended (painted) only if the tool drew anything.
+        let mut prepared = frame.begin(ui);
+        prepared
+            .content_ui
+            .set_max_width(max_width - frame.inner_margin.sum().x);
         egui::ScrollArea::horizontal()
             .id_salt("tool options")
-            .show(ui, |ui| ui.horizontal(|ui| self.options_row(ui)));
+            .show(&mut prepared.content_ui, |ui| {
+                ui.horizontal(|ui| self.options_row(ui))
+            });
+        if prepared.content_ui.min_rect().width() < 1.0 {
+            return None;
+        }
+        Some(prepared.end(ui).rect)
     }
 
     fn options_row(&mut self, ui: &mut egui::Ui) {
-        // Fits icon buttons, so the bar is as high for every tool.
-        ui.set_min_height(BAR_HEIGHT);
         ui.spacing_mut().slider_width = 90.0;
         let Some(i) = self.active_tool.filter(|_| !self.target.editing_axes) else {
             return;
         };
+        // Fits icon buttons, so the bar is as high for every tool.
+        ui.set_min_height(BAR_HEIGHT);
         let has_selection = self.shared.counts.selected > 0;
         let distance = self.camera.distance;
         let (camera, busy, target) = (self.camera_focus(), self.busy(), self.transform_target());
@@ -149,8 +189,9 @@ impl GausswerkApp {
         }
     }
 
-    /// The instruction line: how to use what's active with the mouse and
-    /// keys, as it is now. The camera's controls while navigating or with no
+    /// The instructions' text: how to use what's active with the mouse and
+    /// keys, as it is now, its parts joined by " · " (`instruction_rows`
+    /// splits them). The camera's controls while navigating or with no
     /// tool; F1 lists all of them.
     pub(super) fn instruction(&mut self, ctx: &egui::Context) -> String {
         let usage = if self.walk.navigating {
@@ -163,7 +204,7 @@ impl GausswerkApp {
                 .filter(|usage| !usage.is_empty())
                 .unwrap_or_else(|| CAMERA_HINT.into())
         };
-        format!("{usage} · F1: controls")
+        format!("{usage} · F1: all controls")
     }
 
     /// Every key a tool can claim that means something else otherwise, and
@@ -324,6 +365,56 @@ impl GausswerkApp {
                     }
                 });
         });
+    }
+}
+
+/// Where the bars over the viewport are this frame.
+pub(super) struct Bars {
+    /// The view bar's bottom: the view cube goes under it.
+    pub(super) view_bar_bottom: f32,
+    /// The rail's right edge: what's at the viewport's lower left goes right
+    /// of it.
+    pub(super) rail_right: f32,
+}
+
+/// The view bar's toggles: the splat rings and Mip-Splatting filter, the
+/// overlays, then the projection. The View menu has them all too.
+fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCamera) {
+    let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
+        let response = widgets::icon_toggle(ui, *on, icon, label);
+        if response.clicked() {
+            *on ^= true;
+        }
+        response
+    };
+    toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
+        .on_hover_text(ViewSettings::RINGS_HELP);
+    toggle(
+        ui,
+        &mut view.mip_filter,
+        icons::WAVE_SINE,
+        "Mip-Splatting filter (M)",
+    )
+    .on_hover_text(ViewSettings::MIP_FILTER_HELP);
+    ui.separator();
+    toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
+        .on_hover_text("Click a face to look from that side; drag to orbit.");
+    toggle(
+        ui,
+        &mut view.origin_axes,
+        icons::VECTOR_THREE,
+        "Origin axes",
+    )
+    .on_hover_text("The world X, Y and Z axes at the origin.");
+    toggle(ui, &mut view.grid, icons::GRID_FOUR, "Grid")
+        .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
+    ui.separator();
+    let ortho = camera.projection == Projection::Orthographic;
+    if widgets::icon_toggle(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)")
+        .on_hover_text("Off: perspective.")
+        .clicked()
+    {
+        camera.toggle_projection();
     }
 }
 

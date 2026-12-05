@@ -330,7 +330,7 @@ impl Tool for BrushSelect {
         }
 
         if let Some(pos) =
-            pointer.filter(|p| ctx.response().rect.contains(*p) || self.stroke.is_some())
+            pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
         {
             ctx.painter()
                 .circle_stroke(pos, self.radius, Stroke::new(1.5, OUTLINE));

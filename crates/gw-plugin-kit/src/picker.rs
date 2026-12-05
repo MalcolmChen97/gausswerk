@@ -119,7 +119,7 @@ impl SurfacePicker {
     /// asking on every move would get no answers until the cursor stops.
     /// Also waits while a click's pick is out, so as not to replace it.
     fn track_hover(&mut self, ctx: &mut ToolContext<'_>, pointer: Option<Pos2>) {
-        let Some(pos) = pointer.filter(|p| ctx.response().rect.contains(*p)) else {
+        let Some(pos) = pointer.filter(|_| ctx.response().contains_pointer()) else {
             self.hover = None;
             self.hover_at = None;
             return;

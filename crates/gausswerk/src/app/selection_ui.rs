@@ -46,68 +46,66 @@ impl GausswerkApp {
     }
 
     /// While anything is selected: how much, and buttons for what's most
-    /// often done with it next, floating in `rect` over `bottom` (the
-    /// instruction line's top). Returns its top, or `bottom` without it.
-    pub(super) fn selection_bar(
-        &mut self,
-        ctx: &egui::Context,
-        rect: egui::Rect,
-        bottom: f32,
-    ) -> f32 {
+    /// often done with it next, floating at the bottom center of `rect`,
+    /// clear of its corners' panels. Notes where it is for the toasts.
+    pub(super) fn selection_bar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
         let (splats, faces) = self.selected();
         if splats + faces == 0 || self.walk.navigating {
-            return bottom;
+            return;
         }
         let camera = self.camera_focus();
         let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
-            return bottom;
+            return;
         };
+        let id = egui::Id::new("selection_bar");
+        // As wide as last frame.
+        let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
+        let pos = self.viewport.stack_anchor(width);
         // Made before the closure, which may then only borrow the fields it
         // uses (`editor` borrows `self.shared`, which `self.registry`
         // doesn't overlap).
         let mut editor = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        let pos = egui::pos2(rect.center().x, bottom - super::viewport_tab::EDGE_MARGIN);
-        let shown = egui::Area::new(egui::Id::new("selection_bar"))
+        let area = egui::Area::new(id)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(pos)
-            .constrain_to(rect)
-            .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(selected_text(splats, faces));
-                        ui.separator();
-                        let items = self.registry.menu_items_mut();
-                        for k in super::menus::bar_items(items) {
-                            let item = &mut items[k];
-                            let Some(button) = item.selection_bar() else {
-                                continue;
-                            };
-                            let text = if button.label.is_empty() {
-                                button.icon.to_owned()
-                            } else {
-                                format!("{} {}", button.icon, button.label)
-                            };
-                            let name = item.name().to_owned();
-                            let hint = match super::menus::item_shortcut(item.as_ref()) {
-                                Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
-                                None => name.to_owned(),
-                            };
-                            let why_not = (!item.enabled(&editor))
-                                .then(|| super::menus::why_disabled(item.as_ref(), Some(&editor)));
-                            if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new(text))
-                                .on_hover_text(hint)
-                                .clicked()
-                            {
-                                item.run(&mut editor);
-                            }
+            .constrain_to(rect);
+        let shown = super::viewport_tab::show_pivoted(ctx, area, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(selected_text(splats, faces));
+                    ui.separator();
+                    let items = self.registry.menu_items_mut();
+                    for k in super::menus::bar_items(items) {
+                        let item = &mut items[k];
+                        let Some(button) = item.selection_bar() else {
+                            continue;
+                        };
+                        let text = if button.label.is_empty() {
+                            button.icon.to_owned()
+                        } else {
+                            format!("{} {}", button.icon, button.label)
+                        };
+                        let name = item.name().to_owned();
+                        let hint = match super::menus::item_shortcut(item.as_ref()) {
+                            Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
+                            None => name.to_owned(),
+                        };
+                        let why_not = (!item.enabled(&editor))
+                            .then(|| super::menus::why_disabled(item.as_ref(), Some(&editor)));
+                        if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new(text))
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            item.run(&mut editor);
                         }
-                    });
+                    }
                 });
             });
-        shown.response.rect.top()
+        });
+        self.viewport.selection_bar = Some(shown.response.rect);
     }
 
     /// Undo and Redo, named after what they'd undo or redo.

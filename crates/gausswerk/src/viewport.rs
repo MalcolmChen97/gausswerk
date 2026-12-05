@@ -139,12 +139,8 @@ impl CallbackTrait for ViewportCallback {
 }
 
 /// Reserves the rest of `ui` for the viewport.
-///
-/// `extend_up` points above the space left are the viewport's too (a gap
-/// below the options bar that shows the scene).
-pub fn allocate(ui: &mut egui::Ui, extend_up: f32) -> egui::Response {
-    let mut rect = ui.available_rect_before_wrap();
-    rect.min.y -= extend_up;
+pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
+    let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::click_and_drag())
 }
 

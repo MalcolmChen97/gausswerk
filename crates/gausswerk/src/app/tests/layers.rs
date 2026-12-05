@@ -122,6 +122,8 @@ fn hide_lock_and_incremental_gpu_updates() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
+    // Once the instructions have their size.
+    harness.run_steps(2);
     let shown = lit_pixels(&mut harness);
     assert!(shown > 1000, "{shown}");
     assert_eq!(gpu_size(&harness), (10_000, 10_000));

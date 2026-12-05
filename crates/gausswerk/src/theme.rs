@@ -164,6 +164,20 @@ impl Theme {
         })
     }
 
+    /// What floats over the viewport (its bars and panels): a rounded card
+    /// in every theme, outlined in those whose viewport has edges of its own
+    /// rather than the Floating theme's backdrop.
+    pub fn float_frame(self, style: &egui::Style) -> egui::Frame {
+        let frame = egui::Frame::new()
+            .fill(style.visuals.panel_fill)
+            .corner_radius(CornerRadius::same(CARD_RADIUS));
+        if self.floating() {
+            frame
+        } else {
+            frame.stroke(style.visuals.widgets.noninteractive.bg_stroke)
+        }
+    }
+
     /// The gap the Floating theme leaves between cards and around them.
     pub fn floating_gap() -> i8 {
         FLOATING_GAP

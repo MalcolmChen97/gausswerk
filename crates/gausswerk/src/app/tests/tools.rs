@@ -467,13 +467,10 @@ fn grid_point(x: f32, y: f32) -> glam::Vec3 {
 /// Viewport pixels clearly greener than they are red.
 fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
-    let view = harness.state().viewport.rect * harness.ctx.pixels_per_point();
+    let in_view = view_pixel(harness);
     image
         .enumerate_pixels()
-        .filter(|&(x, y, p)| {
-            view.contains(pos2(x as f32 + 0.5, y as f32 + 0.5))
-                && i32::from(p.0[1]) > i32::from(p.0[0]) + 15
-        })
+        .filter(|&(x, y, p)| in_view(x, y) && i32::from(p.0[1]) > i32::from(p.0[0]) + 15)
         .count()
 }
 

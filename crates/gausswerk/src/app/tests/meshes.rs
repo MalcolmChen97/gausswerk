@@ -815,7 +815,7 @@ fn gizmo_moves_selected_faces() {
         .shared
         .tool_preview
         .expect("a move previewed");
-    let corner = glam::Vec3::new(-0.05, 0.4, z);
+    let corner = glam::Vec3::new(-0.05, -0.4, z);
     let at = screen_pos(&harness, delta.transform_point3(corner));
     assert!(at.distance(center) > 120.0, "away from the gizmo");
     let p = pixel_at(&mut harness, at);
@@ -875,8 +875,9 @@ fn gizmo_moves_selected_faces() {
         .tool_preview
         .expect("a move previewed");
     assert!(delta.w_axis.x > 0.1, "{delta}");
-    // Inside the moved face, past where the quad's right edge was.
-    let inside = glam::Vec3::new(-0.05, 0.4, z);
+    // Inside the moved face, past where the quad's right edge was (and
+    // above the selection bar).
+    let inside = glam::Vec3::new(-0.05, 0.28, z);
     let at = screen_pos(&harness, delta.transform_point3(inside));
     assert!(at.distance(center) > 120.0, "away from the gizmo");
     shot(&mut harness, "moving_a_face");
@@ -921,8 +922,8 @@ fn previewed_transforms_keep_faces_highlighted() {
     make_edit(&mut harness, "Select", select);
     harness.step();
     let is_selected = |p: [u8; 4]| p[0] > 180 && p[1] > 100 && p[2] < 60;
-    let inside = glam::Vec3::new(-0.1, -0.6, z);
-    let other = screen_pos(&harness, glam::Vec3::new(-0.3, 0.5, z));
+    let inside = glam::Vec3::new(-0.1, -0.3, z);
+    let other = screen_pos(&harness, glam::Vec3::new(-0.3, 0.25, z));
     let at = screen_pos(&harness, inside);
     assert!(is_selected(pixel_at(&mut harness, at)));
 

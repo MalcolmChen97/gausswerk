@@ -24,7 +24,7 @@ only.
   cameras" or "None"). One opens at a time, the first until another is picked, and splat
   and mesh layers each keep theirs; only the sections that apply to the layer show. The
   Layer section is now Look (color and opacity) and Light. The active tool's keys are no
-  longer repeated at the top: they're in the instruction line.
+  longer repeated at the top: they're in the instructions.
 - **The active layer's header under the layer list**: its name (double-click renames),
   its commands under ⋯ (Merge into among them), its splat or triangle count with its SH
   degree, and its hidden, locked and deleted splats when there are any.
@@ -70,14 +70,18 @@ only.
   Undo and Redo sit beside the file's name, which has a dot while there are unsaved
   changes; at the right are what's being saved or loaded, the running job with Cancel,
   and the search.
-- **The instruction line replaces the status bar**: at the viewport's bottom, it says what
-  the active tool does with the mouse and keys (while flying or walking, the camera's). The
-  selection bar sits above it, and toasts above that. Plugins' messages in passing
-  (`set_status`: "Copied 3 splats") show in one toast that the next replaces.
-- **The options bar holds only the active tool's options**, Whole Gaussian among them as an
-  icon. The view toggles at its right end are in the View menu, and the rail's Controls,
-  Frame Scene and camera buttons are gone: Controls is in Help (F1), framing and the
-  standard views are in View, the fly speed is in Preferences.
+- **The instructions replace the status bar**: in the viewport's lower right corner, what
+  the active tool does with the mouse, then its keys a row each (while flying or walking,
+  the camera's). The selection bar is at the viewport's bottom center, moving aside for
+  the instructions, with toasts above it. Plugins' messages in passing (`set_status`:
+  "Copied 3 splats") show in one toast that the next replaces.
+- **The bars float over the viewport**: the options bar at its top left, as wide as the
+  active tool's options (Whole Gaussian among them as an icon); the view bar at its top
+  right, over the view cube, with the splat rings, Mip filter, view cube, axes, grid and
+  projection, which the View menu has too; the rail on its left edge, centered and as
+  tall as its buttons. The rail's Controls, Frame Scene and camera buttons are gone:
+  Controls is in Help (F1), framing and the standard views are in View, the fly speed is
+  in Preferences.
 - **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
   settings: fly speed, eye height, look and orbit speed, zoom to the cursor, smoothing
   and inverted look.
@@ -86,7 +90,11 @@ only.
 
 - `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
   toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
-  show in the instruction line at the viewport's bottom.
+  show in the instructions at the viewport's lower right, a row each for the hint's parts
+  written "key: what it does".
+- The bars float over the viewport, within a tool's `ToolContext::response` rect: a tool
+  that draws under the pointer (a brush's ring) checks `response().contains_pointer()`,
+  which is false over them.
 - `Menu::Splats` is deprecated: the Splats menu is gone, and its items are listed in the
   Edit menu. Sandboxed plugins' `splats` menu items are too.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`

@@ -1,4 +1,4 @@
-//! Toasts: short notices at the viewport's bottom-right corner for what
+//! Toasts: short notices at the viewport's bottom center for what
 //! happened out of sight (a save finished, a job ended, a file didn't
 //! open), and remarks in passing (what a plugin says, "Copied 3 splats").
 //! They fade out by themselves.
@@ -61,8 +61,7 @@ struct Toast {
 const MAX_TOASTS: usize = 4;
 /// Seconds a toast takes to fade out at the end.
 const FADE: f32 = 0.4;
-const MARGIN: f32 = 12.0;
-const WIDTH: f32 = 320.0;
+pub(super) const WIDTH: f32 = 320.0;
 
 #[derive(Default)]
 pub struct Toasts {
@@ -129,12 +128,17 @@ impl Toasts {
         self.list.iter().map(|t| t.text.as_str()).collect()
     }
 
-    /// Draws them stacked up from the bottom-right corner of `rect` (above
-    /// the viewport's instruction line and selection bar), newest
-    /// at the bottom, and counts their time down. `revision` is the
+    /// Draws them stacked up from `anchor` (their bottom center) in `rect`,
+    /// newest at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the
     /// one the document was left at. Returns whether Undo was clicked.
-    pub fn ui(&mut self, ctx: &egui::Context, rect: egui::Rect, revision: Option<u64>) -> bool {
+    pub fn ui(
+        &mut self,
+        ctx: &egui::Context,
+        anchor: egui::Pos2,
+        rect: egui::Rect,
+        revision: Option<u64>,
+    ) -> bool {
         if self.list.is_empty() {
             return false;
         }
@@ -150,14 +154,13 @@ impl Toasts {
         let mut hovered = false;
         let shown = egui::Area::new(egui::Id::new("toasts"))
             .order(egui::Order::Foreground)
-            .pivot(egui::Align2::RIGHT_BOTTOM)
-            .fixed_pos(rect.right_bottom() - egui::vec2(MARGIN, MARGIN))
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(anchor)
             .constrain_to(rect)
             .interactable(true)
             .show(ctx, |ui| {
                 ui.set_max_width(WIDTH);
-                // Right-aligned, to line up with the corner.
-                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     for (i, toast) in self.list.iter().enumerate() {
                         ui.scope(|ui| {
                             ui.multiply_opacity((remaining(toast) / FADE).clamp(0.0, 1.0));

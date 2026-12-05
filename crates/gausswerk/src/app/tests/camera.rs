@@ -497,7 +497,12 @@ fn view_menu_items_and_their_keys() {
     // (Like any click in a menu, it closes the menu.)
     harness.get_by_label("View").click();
     harness.run_steps(2);
-    harness.get_by_label("Orthographic (5)").click();
+    // In the menu, drawn after the view bar.
+    harness
+        .get_all_by_label("Orthographic (5)")
+        .last()
+        .unwrap()
+        .click();
     harness.step();
     assert_eq!(harness.state().camera.projection, Projection::Orthographic);
 
@@ -743,6 +748,15 @@ fn each_standard_view_looks_from_its_own_side() {
     }
 }
 
+/// Where the view cube is: in the viewport's corner, under the view bar.
+fn cube_area(harness: &Harness<'_, GausswerkApp>) -> egui::Rect {
+    let bar = harness
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::new("view bar")))
+        .expect("the view bar");
+    orientation::view_cube_area(harness.state().viewport.rect.with_min_y(bar.bottom()))
+}
+
 #[test]
 fn view_cube_click_picks_a_side_and_drag_orbits() {
     let Some(mut harness) = harness() else {
@@ -755,7 +769,7 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
     camera.pitch = 0.3;
     harness.step();
     shot(&mut harness, "view_cube");
-    let area = orientation::view_cube_area(harness.state().viewport.rect);
+    let area = cube_area(&harness);
     // Seen mostly from the front, the cube's middle is on its Front face.
     let middle = area.center();
     harness.event(Event::PointerMoved(middle));
@@ -816,15 +830,15 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
             );
             let with = harness.render().expect("render");
             let ppp = harness.ctx.pixels_per_point();
-            let view = harness.state().viewport.rect * ppp;
-            let cube = orientation::view_cube_area(harness.state().viewport.rect).expand(2.0) * ppp;
-            // In the viewport, but not on the cube (the options bar's
+            let in_view = view_pixel(&harness);
+            let cube = cube_area(&harness).expand(2.0) * ppp;
+            // In the viewport, but not on the cube (nor the view bar, whose
             // toggle lights up too).
             let changed = with
                 .enumerate_pixels()
                 .filter(|&(x, y, p)| {
                     let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
-                    view.contains(at) && !cube.contains(at) && *p != *without.get_pixel(x, y)
+                    in_view(x, y) && !cube.contains(at) && *p != *without.get_pixel(x, y)
                 })
                 .count();
             assert_eq!(

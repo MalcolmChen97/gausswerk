@@ -127,15 +127,16 @@ pub trait Tool {
         None
     }
 
-    /// How to use the tool with the mouse, shown in the instruction line at
-    /// the viewport's bottom while it is active, followed by its [`Tool::keys`]: leave the keys out here.
-    /// Keep it to one line, its parts joined by ` · `.
+    /// How to use the tool with the mouse, shown in the instructions at the
+    /// viewport's lower right while it is active, followed by its
+    /// [`Tool::keys`]: leave the keys out here. Its parts are joined by
+    /// ` · `; a part written `gesture: what it does` gets a row of its own.
     fn hint(&self) -> Option<String> {
         None
     }
 
     /// The keys the tool reads while it's active, each with what it does,
-    /// for the instruction line (after [`Tool::hint`]), the rail's tooltip
+    /// for the instructions (after [`Tool::hint`]), the rail's tooltip
     /// and the Controls window. List the app's keys that do something of
     /// the tool's too, such as Escape for [`Tool::cancel`] and Ctrl+Z for
     /// [`Tool::undo`]. Called every frame, so the list can follow the
@@ -185,9 +186,9 @@ pub trait Tool {
     /// It may edit and ask again through `ctx`.
     fn answered(&mut self, _id: RequestId, _answer: Answer, _ctx: &mut EditorContext<'_>) {}
 
-    /// Tool-specific options, shown in the options bar above the viewport
-    /// while the tool is active and a document is loaded. `ui` lays widgets
-    /// out in a wrapping row, so keep them compact (toggles, short sliders,
+    /// Tool-specific options, shown in the options bar at the viewport's top
+    /// left while the tool is active and a document is loaded. `ui` lays
+    /// widgets out in a row, so keep them compact (toggles, short sliders,
     /// drag values) and put rarely changed options in
     /// `gw_plugin_kit::widgets::more_options`. A button there can edit
     /// through `ctx` (an Apply), as a panel's can; the edit is made at the
@@ -321,7 +322,7 @@ impl SharedOptions {
 }
 
 /// A key a tool reads while it's active ([`Tool::keys`]), shown as
-/// `Enter: apply` in the instruction line. Start from [`ToolKey::new`] or
+/// `Enter  apply` in the instructions. Start from [`ToolKey::new`] or
 /// [`ToolKey::shortcut`]:
 /// `ToolKey::new(Key::OpenBracket, "radius").or(Key::CloseBracket)`.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -270,7 +270,7 @@ fn the_app_names_no_plugin_items() {
     }
     // The app's own words that are items' names too.
     let own = [
-        // The camera's projection, in the options bar's toggle.
+        // The camera's projection, in the view bar's toggle.
         "Orthographic",
         // The light theme (`theme.rs`), and light as in an HDRI's, which
         // the layer's Light section shares a word with.

@@ -134,9 +134,10 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 `SelectionShape` is in. Its `icon` (one of `icons`) and `role` place it on the rail:
 a `Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
 of them), whose button shows the role's tool or command used last and lists the rest, the
-role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its `keys` show in the instruction line at the viewport's bottom,
-and its `options_ui` above the viewport, with an `EditorContext` like a panel's, so an
-Apply button there can make its edit.
+role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its
+`keys` show in the instructions at the viewport's lower right, a row a key, and its
+`options_ui` in the options bar at the viewport's top left, with an `EditorContext` like a
+panel's, so an Apply button there can make its edit.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
@@ -151,13 +152,16 @@ Some conventions every tool keeps:
 - **The camera keeps the other buttons**: middle drag orbits, right drag flies, and
   Alt + left stands in for the middle button, so a tool starts nothing on Alt + left. The
   kit's `SurfacePicker` and `gizmo::interact` already leave them alone.
+- **The bars float over the viewport**, inside `response().rect`: draw what follows the
+  pointer (a brush's ring) only while `response().contains_pointer()`, which is false over
+  them, or while a stroke that started in the view goes on.
 - **Escape peels off one layer per press**: while the button is held it cancels the drag
   (`cancel_drag`), otherwise it drops a pending edit (`cancel`). It never leaves the tool.
 - **Keys** are read in `update`, after the app's own shortcuts. A key that must win over
   the app's is taken earlier, in `claim_keys`. List every key the tool reads in `keys`,
   with what it does (`ToolKey::new(Key::Enter, "apply")`, `ToolKey::undo("last point")`
   for what Ctrl+Z does in it), rather than in the `hint`: the app names them in the
-  instruction line and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
+  instructions and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
   the app gives a key it takes that isn't back to its own shortcuts, and the Controls
   window says which of the app's commands a claimed one stands in for.
 - **Shortcut letters** are shared by every tool and menu item: check the Controls window
