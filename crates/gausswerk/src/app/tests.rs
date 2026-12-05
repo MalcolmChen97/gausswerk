@@ -613,6 +613,15 @@ fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
     harness.run_steps(2);
 }
 
+/// Opens the active layer's ⋯ menu under the layer list (a menu's first
+/// frame only measures it: its buttons are disabled).
+fn open_layer_menu(harness: &mut Harness<'_, GausswerkApp>) {
+    harness
+        .get_by_label(gw_plugin_api::icons::DOTS_THREE)
+        .click();
+    harness.run_steps(2);
+}
+
 /// Scrolls the widget `find` gives into view (Properties holds several
 /// sections, more than the small test window shows), waiting out the
 /// scroll's animation.

@@ -709,12 +709,47 @@ pub trait Panel {
 
     /// Whether it's a section of the Properties panel instead of a tab of
     /// its own: for what belongs to what's being worked on (the selection,
-    /// the active layer), so it's found in one place. Sections are listed
-    /// in registration order, each under a header with its title that can
-    /// be folded. Ignored for dialogs.
+    /// the active layer), so it's found in one place. Each section is a row
+    /// that opens it, one at a time: its title, a dot while it's
+    /// [`Self::edited`], then its [`Self::row_ui`] and [`Self::summary`]
+    /// at the row's right end, so a closed row can be read. Where it goes and
+    /// which layers it's for: [`Self::section`]. Ignored for dialogs.
     fn in_properties(&self) -> bool {
         false
     }
+
+    /// Where the section goes among the others and which layers it's shown
+    /// for. By default ([`Section::default`]) last among the Information
+    /// sections, for every layer. Ignored unless [`Self::in_properties`].
+    fn section(&self) -> Section {
+        Section::default()
+    }
+
+    /// A fact at the right end of the section's row, a word or a number
+    /// ("8 cameras", "None"): never a description of its settings or of
+    /// what changed, which a few words can't give for most values (and
+    /// "changed since when?" has no one answer: the history has it). `None`
+    /// (the default): no text. Asked every frame a section is drawn
+    /// ([`Self::in_properties`]), so keep it cheap.
+    fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
+        None
+    }
+
+    /// Whether the section's settings for what it's about (the active
+    /// layer, the selection) aren't at their defaults: the app puts a dot on
+    /// its row, so a glance finds what was changed. Asked every frame a
+    /// section is drawn, so keep it cheap. `false` by default.
+    fn edited(&self, _ctx: &EditorContext<'_>) -> bool {
+        false
+    }
+
+    /// Small controls on the section's row, at its right end before the
+    /// summary, shown whether it's open or not: on/off settings as icon
+    /// toggles (`gw_plugin_kit::widgets::icon_toggle`) named by their
+    /// tooltips, changed without opening the section. Never a choice
+    /// between modes, which goes inside the section, in words. The `ui`
+    /// lays out right to left. Nothing by default.
+    fn row_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
 
     /// A dialog's main action ("Decimate", "Fill holes"), which makes the
     /// dialog a command: the app draws it as a button at the dialog's
@@ -795,6 +830,92 @@ impl DialogAction {
         Self {
             label: label.into(),
             ..Self::default()
+        }
+    }
+}
+
+/// Where a section ([`Panel::in_properties`]) goes among the others and
+/// which layers it's for: [`Panel::section`]. Build it from
+/// [`Section::new`] or [`Section::default`] with `..`, so a field added
+/// later keeps its default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// The group it's drawn in.
+    pub group: SectionGroup,
+    /// Its place in its group, lower first; sections of the same order keep
+    /// the order they were registered in. 0 by default: the built-in
+    /// sections number theirs 0, 10, 20…, so one can go between them.
+    pub order: i32,
+    /// The active layers it's shown for. A section that doesn't apply has
+    /// nothing to teach, so it isn't shown (unlike a command, shown
+    /// disabled with why).
+    pub applies_to: AppliesTo,
+}
+
+impl Section {
+    /// A section in `group`, of order 0, for every layer.
+    pub const fn new(group: SectionGroup) -> Self {
+        Self {
+            group,
+            order: 0,
+            applies_to: AppliesTo::LAYERS,
+        }
+    }
+}
+
+impl Default for Section {
+    /// An Information section, last of its group, for every layer.
+    fn default() -> Self {
+        Self {
+            order: i32::MAX,
+            ..Self::new(SectionGroup::Information)
+        }
+    }
+}
+
+/// The groups of sections, drawn in this order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SectionGroup {
+    /// Where it is: Placement.
+    Placement,
+    /// How it looks: Look, Light.
+    Appearance,
+    /// What's known about it: Capture, attributes, notes.
+    Information,
+}
+
+/// Which active objects a section applies to ([`Section::applies_to`]).
+/// Build it from its constants with `..`, so a kind of object added later
+/// keeps its default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppliesTo {
+    pub splat_layers: bool,
+    pub mesh_layers: bool,
+}
+
+impl AppliesTo {
+    /// Every layer.
+    pub const LAYERS: Self = Self {
+        splat_layers: true,
+        mesh_layers: true,
+    };
+    /// Splat layers only.
+    pub const SPLAT_LAYERS: Self = Self {
+        splat_layers: true,
+        mesh_layers: false,
+    };
+    /// Mesh layers only.
+    pub const MESH_LAYERS: Self = Self {
+        splat_layers: false,
+        mesh_layers: true,
+    };
+
+    /// Whether it applies to `layer`.
+    pub fn layer(&self, layer: &gw_core::Layer) -> bool {
+        if layer.is_mesh() {
+            self.mesh_layers
+        } else {
+            self.splat_layers
         }
     }
 }

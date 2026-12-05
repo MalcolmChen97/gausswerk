@@ -183,7 +183,17 @@ its kind by what it's for:
 
 - a **tab** for what's watched or changed all along (layers, lighting);
 - a **section of Properties** (`in_properties()`) for what belongs to the active layer or
-  the selection (Transform, Layer, the example's Notes);
+  the selection (Transform, Look, Light, the example's Notes). It's a row that opens below
+  it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
+  a fact at its right end, a word or a number ("8 cameras", "None"), never a description
+  of the settings; `Panel::edited` puts a dot on it while the section isn't at its
+  defaults; `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`),
+  changed without opening it (a choice between modes goes inside, in words).
+  `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
+  order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
+  layers it applies to (`AppliesTo`): it isn't shown for others. By default it's an
+  Information section after the built-in ones, for every layer. Rarely used settings go
+  under `widgets::advanced`;
 - a **dialog** (`is_dialog()`) for an operation that's set up, run and closed (Decimate,
   Fill Holes, the example's Thin Out), opened from the Splats menu or the palette. One is
   open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it

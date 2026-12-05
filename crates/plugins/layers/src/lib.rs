@@ -1,6 +1,7 @@
 //! The Layers panel: the layers in the order they're shown, with visibility,
 //! the active layer, renaming, reordering and merging by drag and drop,
-//! and a menu per layer. The active layer's settings are a section of the
+//! and a menu per layer, and the active layer's header under them. The
+//! active layer's settings are the Look and Light sections of the
 //! Properties panel (`layer_properties.rs`).
 
 mod layer_properties;
@@ -22,7 +23,8 @@ impl gw_plugin_api::Plugin for LayersPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(LayersPanel::default());
-        registry.register_panel(layer_properties::LayerProperties::default());
+        registry.register_panel(layer_properties::LookSection::default());
+        registry.register_panel(layer_properties::LightSection);
     }
 }
 
@@ -32,6 +34,8 @@ pub struct LayersPanel {
     renaming: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer.
     counts: PerEdit<Vec<usize>>,
+    /// Hidden, locked and deleted splats per layer.
+    states: PerEdit<Vec<[usize; 3]>>,
 }
 
 /// What's carried while a layer's row is dragged.
@@ -184,8 +188,101 @@ impl LayersPanel {
         }
     }
 
-    /// The commands for layer `index`: in its row's context menu and, for
-    /// the active layer, under the list.
+    /// How many of each layer's splats are hidden, locked and deleted
+    /// (hidden and locked ones not counting deleted ones).
+    fn state_counts(&mut self, ctx: &EditorContext<'_>) -> Vec<[usize; 3]> {
+        let doc = ctx.document();
+        let counts = self.states.get(doc, (), || {
+            let mut counts = vec![[0; 3]; doc.layers().len()];
+            for (state, &layer) in doc.states().iter().zip(doc.layer_of()) {
+                let count = &mut counts[usize::from(layer)];
+                if state.is_deleted() {
+                    count[2] += 1;
+                } else {
+                    count[0] += usize::from(state.is_hidden());
+                    count[1] += usize::from(state.is_locked());
+                }
+            }
+            counts
+        });
+        counts.clone()
+    }
+
+    /// The active layer `active`'s header under the list: its name, which a
+    /// double-click renames, with its commands in ⋯ at the right; under it
+    /// one line of counts, and how many of its splats are hidden, locked and
+    /// deleted only when any are.
+    fn header(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        active: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let counts = self.counts(ctx);
+        let states = self.state_counts(ctx);
+        let doc = ctx.document();
+        let layer = &doc.layers()[active];
+        ui.horizontal(|ui| {
+            let name = ui
+                .add(
+                    egui::Label::new(egui::RichText::new(&layer.name).strong().size(15.0))
+                        .truncate()
+                        .sense(egui::Sense::click()),
+                )
+                .on_hover_text("Double-click to rename");
+            if name.double_clicked() {
+                actions.push(Action::StartRename(active));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(icons::DOTS_THREE, |ui| {
+                    Self::layer_menu(ui, ctx, active, actions);
+                })
+                .response
+                .on_hover_text(
+                    "Rename, duplicate, merge, delete… Copy (Ctrl+C) / Paste (Ctrl+V) / \
+                     Duplicate (Ctrl+D) put splats in a new layer.",
+                );
+            });
+        });
+        let count = counts.get(active).copied().unwrap_or(0);
+        let mut line = if layer.is_mesh() {
+            match count {
+                1 => "1 triangle".to_owned(),
+                n => format!("{} triangles", widgets::format_count(n)),
+            }
+        } else {
+            format!("{} splats", widgets::format_count(count))
+        };
+        if !layer.is_mesh()
+            && Self::stored_band(ctx) > 0
+            && let Some(bands) = Self::layer_bands(ctx, active)
+        {
+            line += &format!(" · SH {}", bands.highest());
+        }
+        let small = |text: String| {
+            egui::Label::new(
+                egui::RichText::new(text)
+                    .font(egui::FontId::monospace(10.5))
+                    .weak(),
+            )
+            .truncate()
+        };
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add(small(line));
+        let [hidden, locked, deleted] = states.get(active).copied().unwrap_or_default();
+        let parts: Vec<String> = [(hidden, "hidden"), (locked, "locked"), (deleted, "deleted")]
+            .into_iter()
+            .filter(|&(n, _)| n > 0)
+            .map(|(n, what)| format!("{} {what}", widgets::format_count(n)))
+            .collect();
+        if !parts.is_empty() {
+            ui.add(small(parts.join(" · ")));
+        }
+    }
+
+    /// The commands for layer `index`: in its row's context menu and in
+    /// the active layer's ⋯ under the list.
     fn layer_menu(
         ui: &mut egui::Ui,
         ctx: &EditorContext<'_>,
@@ -561,27 +658,9 @@ impl Panel for LayersPanel {
             .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
         let active = ctx.document().active_layer();
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&ctx.document().layers()[active].name).strong());
-            ui.menu_button("Layer ⏷", |ui| {
-                Self::layer_menu(ui, ctx, active, &mut actions);
-            });
-            Self::merge_menu(ui, ctx, active, &mut actions);
-        });
+        self.header(ui, ctx, active, &mut actions);
         for action in actions {
             self.run(ctx, action);
         }
-        ui.label(
-            egui::RichText::new("Its color and shading are under Properties.")
-                .small()
-                .weak(),
-        );
-        ui.label(
-            egui::RichText::new(
-                "Copy (Ctrl+C) / Paste (Ctrl+V) / Duplicate (Ctrl+D) put splats in a new layer.",
-            )
-            .small()
-            .weak(),
-        );
     }
 }

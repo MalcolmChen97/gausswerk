@@ -1,40 +1,49 @@
-//! The Layer section of the Properties panel: the active layer's color
-//! adjustment, contact shadows and relighting.
+//! The active layer's sections of the Properties panel: Look (its color
+//! and opacity) and Light (how it takes part in lighting).
 
-use gw_core::{ColorAdjust, Layer, LayerChange};
+use gw_core::{ColorAdjust, ContactShadowSettings, Layer, LayerChange};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, gw_core};
+use gw_plugin_api::{EditorContext, Panel, PanelCategory, Section, SectionGroup, gw_core, icons};
+use gw_plugin_kit::widgets::icon_toggle;
 
 use crate::LayersPanel;
 
+/// The Look section: the active layer's hue, saturation, brightness and
+/// opacity.
 #[derive(Default)]
-pub struct LayerProperties {
+pub struct LookSection {
     /// Color settings being dragged: (layer, current value).
     color_edit: Option<(usize, ColorAdjust)>,
 }
 
-impl Panel for LayerProperties {
+impl LookSection {
+    /// The active layer's color adjustment, as being dragged if it is.
+    fn adjust(&self, ctx: &EditorContext<'_>) -> Option<ColorAdjust> {
+        let doc = ctx.document();
+        let layer = doc.layers().get(doc.active_layer())?;
+        Some(
+            self.color_edit
+                .filter(|(i, _)| *i == doc.active_layer())
+                .map_or(layer.adjust, |(_, current)| current),
+        )
+    }
+}
+
+impl Panel for LookSection {
     fn title(&self) -> &str {
-        "Layer"
+        "Look"
     }
 
     fn icon(&self) -> &str {
-        gw_plugin_api::icons::PAINT_BUCKET
+        icons::PAINT_BUCKET
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The active layer's color, contact shadows and relighting")
+        Some("The active layer's hue, saturation, brightness and opacity")
     }
 
     fn keywords(&self) -> &[&str] {
-        &[
-            "hue",
-            "saturation",
-            "brightness",
-            "opacity",
-            "relit",
-            "shadows",
-        ]
+        &["color", "hue", "saturation", "brightness", "opacity"]
     }
 
     fn category(&self) -> PanelCategory {
@@ -45,15 +54,18 @@ impl Panel for LayerProperties {
         true
     }
 
+    fn section(&self) -> Section {
+        Section::new(SectionGroup::Appearance)
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        self.adjust(ctx)
+            .is_some_and(|adjust| adjust != ColorAdjust::IDENTITY)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document().active_layer();
         let layer = ctx.document().layers()[index].clone();
-        let kind = if layer.is_mesh() { "mesh" } else { "splats" };
-        ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(&layer.name).strong());
-            ui.label(egui::RichText::new(kind).weak());
-        });
-
         // Color: previewed while dragging, one undo step per drag. The
         // document keeps the old value until the drag ends.
         let mut adjust = self
@@ -111,57 +123,140 @@ impl Panel for LayerProperties {
             let change = LayerChange::Adjust(ColorAdjust::IDENTITY);
             LayersPanel::change_layer(ctx, index, "Reset Layer Color", change);
         }
+    }
+}
 
-        ui.label(egui::RichText::new("Contact shadows").strong())
-            .on_hover_text(
-                "Soft shadows from the sky between meshes and splats \
-                 (turned on in the Lighting tab).",
-            );
+/// The Light section: whether the active layer casts and receives contact
+/// shadows and is relit, as icon toggles on its row; in it, the settings
+/// that need their explanation at hand.
+pub struct LightSection;
+
+/// What contact shadows are, for the toggles' tooltips.
+const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \
+                       (turned on in the Lighting tab).";
+
+impl Panel for LightSection {
+    fn title(&self) -> &str {
+        "Light"
+    }
+
+    fn icon(&self) -> &str {
+        icons::LIGHTBULB
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some("How the active layer takes part in lighting: contact shadows and relighting")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["shadows", "relit", "relight", "baked", "contact shadows"]
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Scene
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        Section {
+            order: 10,
+            ..Section::new(SectionGroup::Appearance)
+        }
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let doc = ctx.document();
+        doc.layers().get(doc.active_layer()).is_some_and(|layer| {
+            // What a new layer starts with.
+            let default = Layer::new("");
+            layer.contact_shadows != ContactShadowSettings::default()
+                || layer.relit != default.relit
+                || layer.light_baked != default.light_baked
+        })
+    }
+
+    /// Casts, receives and (splats) relit: the settings a glance should
+    /// tell, so they're on the row.
+    fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let index = ctx.document().active_layer();
+        let layer = ctx.document().layers()[index].clone();
+        ui.spacing_mut().item_spacing.x = 2.0;
+        // Right to left: the last one first.
+        if !layer.is_mesh()
+            && icon_toggle(ui, layer.relit, icons::SUN, "Relit")
+                .on_hover_text(
+                    "Follows the environment and the sun when splats are relit (Lighting \
+                     tab). Turn it off for splats that aren't lit surfaces, like a sky, or \
+                     that already have the scene's light (like a mesh baked to splats).",
+                )
+                .clicked()
+        {
+            let change = LayerChange::Relit(!layer.relit);
+            LayersPanel::change_layer(ctx, index, "Relit", change);
+        }
         let mut contact = layer.contact_shadows;
-        ui.horizontal_wrapped(|ui| {
-            ui.checkbox(&mut contact.casts, "Casts").on_hover_text(
-                "Blocks the sky for the layers around it. Turning this off for big or \
-                     far-away layers (like the rest of a neighborhood) also makes contact \
-                     shadows faster, and for meshes keeps the shadow maps sharp.",
-            );
-            ui.checkbox(&mut contact.receives, "Receives")
-                .on_hover_text("Gets darker where something blocks its sky.");
-            if !layer.is_mesh() {
-                ui.checkbox(&mut contact.captured, "Part of the capture")
-                    .on_hover_text(
-                        "Captured together with what's around it, so how those splats shade \
-                         each other is in their colors already and isn't added again. Turn it \
-                         off for splats added to the scene (like a model baked to splats): \
-                         they then shade the captured splats, and are shaded by everything, \
-                         as meshes are.",
-                    );
-            }
-        });
+        if icon_toggle(
+            ui,
+            contact.receives,
+            icons::SQUARE_HALF_BOTTOM,
+            "Receives shadows",
+        )
+        .on_hover_text(format!(
+            "{CONTACT}\n\nGets darker where something blocks its sky."
+        ))
+        .clicked()
+        {
+            contact.receives = !contact.receives;
+        }
+        if icon_toggle(ui, contact.casts, icons::CIRCLE_HALF_TILT, "Casts shadows")
+            .on_hover_text(format!(
+                "{CONTACT}\n\nBlocks the sky for the layers around it. Turning this off for \
+                 big or far-away layers (like the rest of a neighborhood) also makes contact \
+                 shadows faster, and for meshes keeps the shadow maps sharp."
+            ))
+            .clicked()
+        {
+            contact.casts = !contact.casts;
+        }
         if contact != layer.contact_shadows {
             let change = LayerChange::ContactShadows(contact);
             LayersPanel::change_layer(ctx, index, "Contact Shadow Settings", change);
         }
+    }
 
-        if !layer.is_mesh() {
-            let mut relit = layer.relit;
-            ui.checkbox(&mut relit, "Relit").on_hover_text(
-                "Follows the environment and the sun when splats are relit (Lighting tab). \
-                 Turn it off for splats that aren't lit surfaces, like a sky, or that \
-                 already have the scene's light (like a mesh baked to splats).",
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let index = ctx.document().active_layer();
+        let layer = ctx.document().layers()[index].clone();
+        if layer.is_mesh() {
+            ui.label(
+                egui::RichText::new("A mesh casts and receives shadows as set on the row.").weak(),
             );
-            if relit != layer.relit {
-                LayersPanel::change_layer(ctx, index, "Relit", LayerChange::Relit(relit));
-            }
-            let mut baked = layer.light_baked;
-            ui.checkbox(&mut baked, "Light baked in").on_hover_text(
-                "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
-                 Lighting): they're shown as they are, without the exposure and contact \
-                 shadows that would light them a second time.",
+            return;
+        }
+        let mut contact = layer.contact_shadows;
+        ui.checkbox(&mut contact.captured, "Part of the capture")
+            .on_hover_text(
+                "Captured together with what's around it, so how those splats shade each \
+                 other is in their colors already and isn't added again. Turn it off for \
+                 splats added to the scene (like a model baked to splats): they then shade \
+                 the captured splats, and are shaded by everything, as meshes are.",
             );
-            if baked != layer.light_baked {
-                let change = LayerChange::LightBaked(baked);
-                LayersPanel::change_layer(ctx, index, "Light Baked In", change);
-            }
+        if contact != layer.contact_shadows {
+            let change = LayerChange::ContactShadows(contact);
+            LayersPanel::change_layer(ctx, index, "Contact Shadow Settings", change);
+        }
+        let mut baked = layer.light_baked;
+        ui.checkbox(&mut baked, "Light baked in").on_hover_text(
+            "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
+             Lighting): they're shown as they are, without the exposure and contact shadows \
+             that would light them a second time.",
+        );
+        if baked != layer.light_baked {
+            let change = LayerChange::LightBaked(baked);
+            LayersPanel::change_layer(ctx, index, "Light Baked In", change);
         }
     }
 }

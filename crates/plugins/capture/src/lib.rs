@@ -19,8 +19,8 @@ use gw_io::capture::{
 use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
 use gw_plugin_api::{
-    EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext, Panel,
-    PanelCategory, Registry, ViewOutput, ViewRequest, glam, gw_core,
+    AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext,
+    Panel, PanelCategory, Registry, Section, SectionGroup, ViewOutput, ViewRequest, glam, gw_core,
 };
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, PanelJob};
@@ -314,6 +314,27 @@ impl Panel for CapturePanel {
     /// The active layer's capture: with that layer's other properties.
     fn in_properties(&self) -> bool {
         true
+    }
+
+    /// First of the information; only splat layers have captures.
+    fn section(&self) -> Section {
+        Section {
+            applies_to: AppliesTo::SPLAT_LAYERS,
+            ..Section::new(SectionGroup::Information)
+        }
+    }
+
+    /// How many cameras the capture has, or "None".
+    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+        let doc = ctx.document();
+        let layer = doc.layers().get(doc.active_layer())?;
+        Some(match &layer.capture {
+            Some(capture) => match capture.views.len() {
+                1 => "1 camera".into(),
+                n => format!("{} cameras", widgets::format_count(n)),
+            },
+            None => "None".into(),
+        })
     }
 
     fn save_settings(&self) -> Option<String> {

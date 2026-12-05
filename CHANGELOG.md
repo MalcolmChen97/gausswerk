@@ -18,6 +18,16 @@ only.
   button runs again on top. One command is open at a time; Escape closes it.
 - **F4 opens the last command again**, with its settings. With nothing typed, the command
   palette lists it first as Repeat, then the commands opened last under Recent.
+- **Properties shows the active layer's sections as rows** that can be read closed: a
+  dot while a section isn't at its defaults, on/off settings as icons on the row (Light's
+  casts shadows, receives shadows and relit), and a fact at the end (Capture's "8
+  cameras" or "None"). One opens at a time, the first until another is picked, and splat
+  and mesh layers each keep theirs; only the sections that apply to the layer show. The
+  Layer section is now Look (color and opacity) and Light. The active tool's keys are no
+  longer repeated at the top: they're in the status bar.
+- **The active layer's header under the layer list**: its name (double-click renames),
+  its commands under ⋯ (Merge into among them), its splat or triangle count with its SH
+  degree, and its hidden, locked and deleted splats when there are any.
 
 ### Plugin API
 
@@ -26,6 +36,11 @@ only.
   bottom with Cancel, then Applied, Done and Re-run after a run. Dialogs without one draw
   their own buttons as before.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
+- Sections of Properties: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
+  dot while not at its defaults), `Panel::row_ui` (icon toggles on the row) and
+  `Panel::section` (a `Section`: its `SectionGroup`, its order in it, and the layers it
+  `AppliesTo`). By default a section is Information, after the built-in ones, for every
+  layer, with nothing on its row.
 
 ## 0.6.0
 

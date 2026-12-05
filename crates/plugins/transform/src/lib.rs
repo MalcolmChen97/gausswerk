@@ -14,8 +14,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey,
-    TransformTarget, glam, gw_core, icons,
+    EditorContext, Panel, PanelCategory, Section, SectionGroup, SharedOptions, Tool, ToolContext,
+    ToolGroup, ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::trs::{TrsFields, gizmo_fields, trs_fields};
@@ -491,11 +491,31 @@ impl Panel for TransformPanel {
         true
     }
 
+    fn section(&self) -> Section {
+        Section::new(SectionGroup::Placement)
+    }
+
+    /// With a selection, that it moves the selection rather than the
+    /// layer. How much is selected is the selection bar's to say.
+    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+        ctx.target().is_selection().then(|| "The selection".into())
+    }
+
+    /// With a selection, a change waiting for Apply; else the active layer
+    /// moved, turned or scaled.
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        if ctx.target().is_selection() {
+            return self.relative != TrsFields::IDENTITY;
+        }
+        let doc = ctx.document();
+        doc.layers()
+            .get(doc.active_layer())
+            .is_some_and(|layer| layer.transform != Trs::IDENTITY)
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let target = ctx.target();
         if !target.is_selection() {
-            let layer = &ctx.document().layers()[ctx.document().active_layer()].name;
-            ui.label(egui::RichText::new(format!("Layer: {layer}")).strong());
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);
         } else {

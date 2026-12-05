@@ -103,6 +103,8 @@ pub struct GausswerkApp {
     /// A section of the Properties tab to unfold next frame, by title: it
     /// was asked for (from the palette, the Window menu or a tool).
     reveal_section: Option<String>,
+    /// The section open in Properties, per kind of layer.
+    open_sections: properties::OpenSections,
     /// The selection stroke being made, and what's kept between strokes.
     selecting: selecting::Selecting,
     /// Histograms and per-splat values plugins asked for, going out to the
@@ -298,6 +300,7 @@ impl GausswerkApp {
             active_tool: None,
             last_on_key: HashMap::new(),
             reveal_section: None,
+            open_sections: Default::default(),
             selecting: selecting::Selecting::default(),
             readbacks: readbacks::Readbacks::default(),
             scene_painter: gw_plugin_api::ScenePainter::new(1.0),

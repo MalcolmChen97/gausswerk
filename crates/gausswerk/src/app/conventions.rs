@@ -275,6 +275,9 @@ fn the_app_names_no_plugin_items() {
         // The old Lighting tab's title (`dock::Tab::Lighting`), which
         // layouts saved with it still have.
         "Lighting",
+        // The light theme (`theme.rs`), and light as in an HDRI's, which
+        // the layer's Light section shares a word with.
+        "Light",
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     // The app's own texts that start with one, each with why.
@@ -282,6 +285,14 @@ fn the_app_names_no_plugin_items() {
         ("Copy version", "the About window's own button"),
         ("Right drag", "the mouse button, in the controls' help"),
         ("Right click", "the mouse button, in the controls' help"),
+        (
+            "Look speed",
+            "the fly camera's mouse look, in the View menu",
+        ),
+        (
+            "Look smoothing",
+            "the fly camera's mouse look, in the View menu",
+        ),
     ];
     let here = src.join("app").join("conventions.rs");
     let mut found = Vec::new();

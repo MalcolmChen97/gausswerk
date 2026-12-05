@@ -83,10 +83,12 @@ fn tools_settings_are_saved_with_the_ui_state() {
     assert!(settings.contains_key("tool/Paint"));
 }
 
-/// The Properties tab follows what's being worked on: the layer, the
-/// selection, the tool. Asking for one of its sections unfolds it there.
+/// The Properties tab holds the active layer's sections as rows that can be
+/// read closed, one open at a time (the first, until one is picked), each
+/// kind of layer keeping its own. Asking for one opens it. The layer's
+/// header is under the layer list.
 #[test]
-fn properties_follow_the_layer_selection_and_tool() {
+fn properties_are_rows_of_the_active_layers_sections() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -98,44 +100,70 @@ fn properties_follow_the_layer_selection_and_tool() {
             .find_active_focused()
             .map(|(_, t)| t.clone())
     };
-    // The layer's settings and transform, with nothing selected.
     run_from_palette(&mut harness, "properties");
     harness.run_steps(2);
     assert_eq!(active_tab(&mut harness), Some(dock::Tab::Properties));
-    harness.get_by_label("Hue");
-    harness.get_by_label("Layer: test");
-    // The Layers panel says where they went.
-    assert!(
-        harness
-            .query_by_label("Its color and shading are under Properties.")
-            .is_some()
-    );
-
-    // The selection.
-    key(&mut harness, Key::A, Modifiers::COMMAND);
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Layer: test").is_none());
-    harness.get_by_label("Relative to the selection's center; preview, then Apply.");
-
-    // A folded section unfolds when asked for, by the palette too. (Transform
-    // folded first: in the small test window it pushes Layer out of view.)
-    harness.get_by_label("Transform").click();
-    harness.run_steps(2);
-    harness.get_by_label("Layer").click();
-    harness.run_steps(2);
+    // The header: the layer's name and counts.
+    harness.get_by_label(&format!(
+        "{} splats",
+        gw_plugin_kit::widgets::format_count(10_000)
+    ));
+    // Placement first, and open; Look and Light after it, closed.
+    let row =
+        |harness: &Harness<'_, GausswerkApp>, title: &str| harness.get_by_label(title).rect().top();
+    assert!(row(&harness, "Transform") < row(&harness, "Look"));
+    assert!(row(&harness, "Look") < row(&harness, "Light"));
+    assert!(row(&harness, "Light") < row(&harness, "Capture"));
+    harness.get_by_label("Uniform scale");
     assert!(harness.query_by_label("Hue").is_none());
-    run_from_palette(&mut harness, "saturation");
+    // A closed row can be read: Capture's fact.
+    harness.get_by_label("None");
+
+    // Opening Look closes Transform.
+    harness.get_by_label("Look").click();
     harness.run_steps(2);
     harness.get_by_label("Hue");
+    assert!(harness.query_by_label("Uniform scale").is_none());
 
-    // The tool, picked from the palette.
-    run_from_palette(&mut harness, "brush select");
+    // Light's toggles work from its closed row.
+    let casts = |h: &Harness<'_, GausswerkApp>| doc(h).layers()[0].contact_shadows.casts;
+    let before = casts(&harness);
+    harness.get_by_label("Casts shadows").click();
     harness.run_steps(2);
-    shot(&mut harness, "properties");
-    assert_eq!(
-        harness.state_mut().active_tool_name().as_deref(),
-        Some("Brush Select")
+    assert_ne!(casts(&harness), before);
+    harness.get_by_label("Hue");
+    shot(&mut harness, "properties_rows");
+
+    // The palette opens a section.
+    run_from_palette(&mut harness, "relit");
+    harness.run_steps(2);
+    harness.get_by_label("Light baked in");
+    assert!(harness.query_by_label("Hue").is_none());
+
+    // A mesh layer has no Capture, and its own open section: the first.
+    let triangle = gw_core::mesh::Primitive::new(
+        vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        None,
+        vec![0, 1, 2],
+        Default::default(),
     );
+    let scene = gw_core::mesh::MeshScene::single(gw_core::mesh::Mesh::new("m", vec![triangle]));
+    let add = Edit::AddLayer {
+        name: "Mesh".into(),
+        content: NewLayer::Mesh(scene),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Import", add);
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).active_layer(), 1);
+    harness.get_by_label("1 triangle");
+    assert!(harness.query_by_label("Capture").is_none());
+    harness.get_by_label("Uniform scale");
+    // Back on the splats, Light is still open.
+    harness.state_mut().set_active_layer(0);
+    harness.run_steps(2);
+    harness.get_by_label("Light baked in");
 }
 
 /// Before a file is open, the viewport says how to open one and lists the

@@ -40,6 +40,17 @@ impl Panel for NotesPanel {
         true
     }
 
+    // `section` keeps its default: an Information section, after the
+    // built-in ones, for every layer.
+
+    /// A dot on its row while the layer has a note.
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let doc = ctx.document();
+        doc.layers()
+            .get(doc.active_layer())
+            .is_some_and(|layer| layer.plugin_data.contains_key(NOTE_KEY))
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let layer = ctx.document().active_layer();
         let Some(active) = ctx.document().layers().get(layer) else {

@@ -67,15 +67,14 @@ fn duplicate_paste_and_layer_operations() {
     // Delete the pasted layer from the Layers panel's menu, then merge the
     // duplicate into the base layer.
     // A menu's first frame only measures it (its buttons are disabled).
-    harness.get_by_label("Layer ⏷").click();
-    harness.step();
-    harness.step();
+    open_layer_menu(&mut harness);
     harness.get_by_label("Delete").click();
     harness.step();
     harness.step();
     assert!(doc(&harness).layers()[2].removed);
     assert_eq!(doc(&harness).active_layer(), 1);
-    harness.get_by_label("Merge into").click();
+    open_layer_menu(&mut harness);
+    harness.get_by_label("Merge into ⏵").click();
     harness.step();
     harness.step();
     let base = doc(&harness).layers()[0].name.clone();
@@ -673,10 +672,8 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     let bands = usage.layer(1).expect("counted");
     assert_eq!((bands.highest(), bands.view_dependent()), (3, 50));
 
-    // Layer ⏷ → Reduce SH → Keep SH 0 (menus measure themselves first).
-    harness.get_by_label("Layer ⏷").click();
-    harness.step();
-    harness.step();
+    // ⋯ → Reduce SH → Keep SH 0 (menus measure themselves first).
+    open_layer_menu(&mut harness);
     harness.get_by_label("Reduce SH ⏵").click();
     harness.step();
     harness.step();

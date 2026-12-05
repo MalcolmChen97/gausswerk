@@ -1,15 +1,45 @@
-//! The Properties tab: what belongs to what's being worked on, in one
-//! place. The active tool first, then the plugin panels that are sections
-//! of it ([`gw_plugin_api::Panel::in_properties`]), such as Transform and
-//! Layer, in registration order.
+//! The Properties tab: the active layer's sections
+//! ([`gw_plugin_api::Panel::in_properties`]), such as Transform, Look and
+//! Light. Each is a row that can be read closed (its title, a dot while it
+//! isn't at its defaults, its on/off toggles and a fact), and opens below
+//! it, one at a time. Only those that apply to the active layer show, in
+//! the order their [`gw_plugin_api::Section`]s give.
 
 use eframe::egui;
+use gw_plugin_api::{EditorContext, Panel, icons};
 
 use super::GausswerkApp;
 
+/// The section open for each kind of layer: switching between a splat and
+/// a mesh layer keeps each one's.
+#[derive(Default)]
+pub(super) struct OpenSections {
+    splats: Open,
+    meshes: Open,
+}
+
+/// Which section is open for a kind of layer.
+#[derive(Default)]
+enum Open {
+    /// None picked yet: the first one is open.
+    #[default]
+    First,
+    /// The one with this title, or none (all folded).
+    Picked(Option<String>),
+}
+
+impl OpenSections {
+    fn for_layer(&mut self, mesh: bool) -> &mut Open {
+        if mesh {
+            &mut self.meshes
+        } else {
+            &mut self.splats
+        }
+    }
+}
+
 impl GausswerkApp {
     pub(super) fn properties_tab(&mut self, ui: &mut egui::Ui) {
-        self.tool_section(ui);
         let camera = self.camera_focus();
         let busy = self.busy();
         let reveal = self.reveal_section.take();
@@ -17,43 +47,118 @@ impl GausswerkApp {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
+        let Some(layer) = doc.layers().get(doc.active_layer()) else {
+            return;
+        };
+        let open = self.open_sections.for_layer(layer.is_mesh());
+        if reveal.is_some() {
+            *open = Open::Picked(reveal);
+        }
+        let panels = self.registry.panels_mut();
+        let mut sections: Vec<_> = panels
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.in_properties() && !p.is_dialog())
+            .map(|(i, p)| (i, p.section()))
+            .filter(|(_, s)| s.applies_to.layer(layer))
+            .collect();
+        // Stable: the same group and order keep registration order.
+        sections.sort_by_key(|(_, s)| (s.group, s.order));
         let mut ctx = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
-        let sections = self
-            .registry
-            .panels_mut()
-            .iter_mut()
-            .enumerate()
-            .filter(|(_, p)| p.in_properties() && !p.is_dialog());
-        for (i, panel) in sections {
+        if let Open::First = open {
+            let first = sections.first().map(|&(i, _)| panels[i].title().to_owned());
+            *open = Open::Picked(first);
+        }
+        // Picked just above.
+        let Open::Picked(open) = open else {
+            return;
+        };
+        for (row, (i, _)) in sections.into_iter().enumerate() {
+            let panel = panels[i].as_mut();
             ctx.set_asker(Some(gw_plugin_api::Asker::Panel(i)));
             // `title()` borrows the panel, which `ui` needs mutably.
             let title = panel.title().to_owned();
-            egui::CollapsingHeader::new(egui::RichText::new(&title).strong())
-                .id_salt(("properties", &title))
-                .default_open(true)
-                .open((reveal.as_ref() == Some(&title)).then_some(true))
-                .show(ui, |ui| panel.ui(ui, &mut ctx));
+            let is_open = open.as_ref() == Some(&title);
+            if section_row(ui, &title, is_open, row > 0, panel, &mut ctx) {
+                *open = (!is_open).then(|| title.clone());
+            }
+            if open.as_ref() == Some(&title) {
+                ui.indent(("section", &title), |ui| panel.ui(ui, &mut ctx));
+                ui.add_space(6.0);
+            }
         }
     }
+}
 
-    /// The active tool: what it is and how to use it. Its options are in
-    /// the bar above the viewport.
-    fn tool_section(&mut self, ui: &mut egui::Ui) {
-        let Some(i) = self.active_tool else {
-            return;
-        };
-        let tool = &self.registry.tools_mut()[i];
-        let header = format!("{} {}", tool.icon(), tool.name());
-        let usage = super::tool_keys::usage(ui.ctx(), tool.as_ref());
-        egui::CollapsingHeader::new(egui::RichText::new(header).strong())
-            .id_salt("properties tool")
-            .default_open(true)
-            .show(ui, |ui| {
-                if !usage.is_empty() {
-                    ui.label(usage.join(" · "));
-                }
-            });
+/// The row of section `title`: a hairline above if `line`, its title, a
+/// dot while it's edited, then at the right end the fold arrow, its row
+/// controls and its summary. A click on the row, off its controls, opens or
+/// folds it: returns whether it was clicked. The row is one button for
+/// assistive technology and tests, named by the title, so the title is
+/// painted, not a label of its own.
+fn section_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    open: bool,
+    line: bool,
+    panel: &mut dyn Panel,
+    ctx: &mut EditorContext<'_>,
+) -> bool {
+    let height = ui.spacing().interact_size.y + 10.0;
+    let width = ui.available_width();
+    let (rect, row) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    row.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, title));
+    let visuals = ui.visuals().clone();
+    if line {
+        ui.painter().hline(
+            rect.x_range(),
+            rect.top(),
+            visuals.widgets.noninteractive.bg_stroke,
+        );
     }
+    let text = if row.hovered() {
+        visuals.strong_text_color()
+    } else {
+        visuals.text_color()
+    };
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout_no_wrap(title.to_owned(), font, text);
+    let name = egui::Rect::from_min_size(
+        egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+        galley.size(),
+    );
+    // Strong, as headings are: drawn twice, a hair apart.
+    ui.painter().galley(name.min, galley.clone(), text);
+    ui.painter()
+        .galley(name.min + egui::vec2(0.4, 0.0), galley, text);
+    if panel.edited(ctx) {
+        let dot = egui::pos2(name.right() + 9.0, rect.center().y);
+        ui.painter()
+            .circle_filled(dot, 3.0, visuals.hyperlink_color);
+        let at = egui::Rect::from_center_size(dot, egui::vec2(10.0, 10.0));
+        ui.interact(at, ui.id().with(("edited", title)), egui::Sense::hover())
+            .on_hover_text("Changed from its defaults");
+    }
+    let summary = panel.summary(ctx);
+    let right = egui::Rect::from_min_max(egui::pos2(name.right() + 20.0, rect.top()), rect.max);
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(right)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+        |ui| {
+            let arrow = if open {
+                icons::CARET_DOWN
+            } else {
+                icons::CARET_RIGHT
+            };
+            ui.label(egui::RichText::new(arrow).color(visuals.weak_text_color()));
+            panel.row_ui(ui, ctx);
+            if let Some(summary) = summary {
+                ui.add(egui::Label::new(egui::RichText::new(summary).weak()).truncate());
+            }
+        },
+    );
+    row.clicked()
 }

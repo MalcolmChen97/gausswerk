@@ -199,12 +199,9 @@ fn select_contents_of_mesh_and_splat_layers() {
     harness.step();
     let faces =
         |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();
-    // The Layer menu acts on the active layer. A menu's first frame only
-    // measures it (its buttons are disabled).
+    // The ⋯ menu acts on the active layer.
     let select_contents = |h: &mut Harness<'_, GausswerkApp>, modifiers| {
-        h.get_by_label("Layer ⏷").click();
-        h.step();
-        h.step();
+        open_layer_menu(h);
         set_modifiers(h, modifiers);
         h.get_by_label("Select contents").click();
         h.step();
