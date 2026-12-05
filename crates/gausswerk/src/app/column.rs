@@ -306,7 +306,9 @@ impl GausswerkApp {
     /// What `page` shows, in the context area or a window.
     pub(super) fn page_body(&mut self, ui: &mut egui::Ui, page: &Page) {
         match page {
-            Page::History => self.history_tab(ui),
+            Page::History => {
+                self.history_list(ui);
+            }
             Page::Panel(title) => self.plugin_panel_tab(ui, title),
         }
     }
@@ -322,7 +324,9 @@ impl GausswerkApp {
         }
     }
 
-    fn history_tab(&mut self, ui: &mut egui::Ui) {
+    /// The undo history, oldest first: a click on a step undoes or redoes
+    /// up to it. Whether one was clicked.
+    pub(super) fn history_list(&mut self, ui: &mut egui::Ui) -> bool {
         let done: Vec<String> = self.history.done_names().map(str::to_owned).collect();
         let undone: Vec<String> = self.history.undone_names().map(str::to_owned).collect();
         let why_not = self.why_no_edit();
@@ -354,6 +358,7 @@ impl GausswerkApp {
             Some(steps) => (0..steps).for_each(|_| self.redo_document()),
             None => {}
         }
+        target.is_some()
     }
 
     /// Draws the plugin panel `title`, in the column or a window.

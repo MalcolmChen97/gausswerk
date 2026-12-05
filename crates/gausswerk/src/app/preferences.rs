@@ -1,0 +1,91 @@
+//! The Preferences window (Edit → Preferences, Ctrl+,): how the app looks
+//! and how the camera moves.
+
+use eframe::egui::{self, RichText};
+
+use super::GausswerkApp;
+use crate::theme::Theme;
+use crate::viewport::NavigationSettings;
+
+impl GausswerkApp {
+    pub(super) fn preferences_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.windows.preferences;
+        egui::Window::new("Preferences")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.label(RichText::new("Theme").strong());
+                ui.horizontal(|ui| {
+                    for theme in Theme::ALL {
+                        if ui.radio(self.theme == theme, theme.label()).clicked() {
+                            self.theme = theme;
+                            theme.apply(ui.ctx());
+                        }
+                    }
+                });
+                ui.separator();
+                ui.label(RichText::new("Navigation").strong());
+                self.navigation_ui(ui);
+            });
+        self.windows.preferences = open;
+    }
+
+    /// How fast the camera moves and turns, and how it follows the mouse.
+    fn navigation_ui(&mut self, ui: &mut egui::Ui) {
+        ui.add(
+            egui::Slider::new(&mut self.camera.fly_speed, 0.01..=100.0)
+                .logarithmic(true)
+                .text("Fly speed"),
+        );
+        let walk = &mut self.walk.settings;
+        ui.add(
+            egui::Slider::new(&mut walk.eye_height, 0.3..=3.0)
+                .suffix(" m")
+                .text("Eye height"),
+        );
+        ui.separator();
+        let nav = &mut self.navigation.settings;
+        let speeds = NavigationSettings::MIN_SPEED..=NavigationSettings::MAX_SPEED;
+        ui.add(
+            egui::Slider::new(&mut nav.look_speed, speeds.clone())
+                .logarithmic(true)
+                .suffix("×")
+                .text("Look speed"),
+        )
+        .on_hover_text("How fast right-drag turns the view (flying and walking).");
+        ui.add(
+            egui::Slider::new(&mut nav.orbit_speed, speeds)
+                .logarithmic(true)
+                .suffix("×")
+                .text("Orbit speed"),
+        )
+        .on_hover_text("How fast middle-drag (or Alt + left drag) orbits.");
+        ui.checkbox(&mut nav.zoom_to_cursor, "Zoom to the cursor")
+            .on_hover_text(
+                "The wheel and Ctrl + middle drag zoom towards what's under the cursor, and \
+                 the point the view orbits around moves along. Off: they zoom towards that \
+                 point.",
+            );
+        let mut smoothing_ms = nav.look_smoothing * 1000.0;
+        if ui
+            .add(
+                egui::Slider::new(
+                    &mut smoothing_ms,
+                    0.0..=NavigationSettings::MAX_SMOOTHING * 1000.0,
+                )
+                .suffix(" ms")
+                .text("Look smoothing"),
+            )
+            .on_hover_text(
+                "How long the view lags behind the mouse while looking around. A little \
+                 evens out choppy turning; 0 turns it off.",
+            )
+            .changed()
+        {
+            nav.look_smoothing = smoothing_ms / 1000.0;
+        }
+        ui.checkbox(&mut nav.invert_y, "Invert mouse look")
+            .on_hover_text("Reverses vertical dragging when flying, walking and orbiting.");
+    }
+}

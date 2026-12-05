@@ -5,9 +5,11 @@ use eframe::egui;
 
 use super::GausswerkApp;
 
-/// Which of the Help menu's windows are open.
+/// Which of the app's windows are open.
 #[derive(Default)]
 pub(super) struct HelpWindows {
+    /// Preferences (Edit → Preferences, Ctrl+,).
+    pub(super) preferences: bool,
     /// Controls (Help → Controls, F1).
     pub(super) controls: bool,
     /// About Gausswerk.

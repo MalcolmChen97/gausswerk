@@ -357,7 +357,7 @@ fn pages_open_in_place_of_the_sections() {
     };
     harness.run_steps(2);
     harness.get_by_label("Uniform scale");
-    harness.get_by_label("Window").click();
+    harness.get_by_label("Edit").click();
     harness.run_steps(2);
     harness.get_by_label("History").click();
     harness.run_steps(3);
@@ -1086,4 +1086,58 @@ fn a_command_stays_open_after_a_run_and_re_run_replaces_its_result() {
     harness.run_steps(2);
     assert!(!harness.state().palette.is_open());
     assert!(harness.state().dialogs.is_open("Decimate"));
+}
+
+/// The top bar: Undo and Redo, with the history in Undo's dropdown, and the
+/// file's name, with a dot while there are unsaved changes. Preferences
+/// opens with Ctrl+,. In a narrow window the menus fold into ☰.
+#[test]
+fn the_top_bar_has_undo_the_history_and_the_file() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.run_steps(2);
+    let name = harness.state().project.file_name.clone();
+    assert!(harness.query_by_label(&format!("{name} •")).is_none());
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    key(&mut harness, Key::H, Modifiers::NONE);
+    harness.run_steps(2);
+    assert_eq!(hidden(&harness), 10_000);
+    harness.get_by_label(&format!("{name} •"));
+
+    // The top bar's dropdown comes before any other.
+    harness
+        .get_all_by_label(gw_plugin_api::icons::CARET_DOWN)
+        .next()
+        .unwrap()
+        .click();
+    harness.run_steps(2);
+    shot(&mut harness, "top_bar_history");
+    harness.get_by_label("Original").click();
+    harness.run_steps(2);
+    assert_eq!(hidden(&harness), 0);
+    assert_eq!(harness.state().history.undo_name(), None);
+
+    key(&mut harness, Key::Comma, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert!(harness.state().windows.preferences);
+    assert!(
+        harness
+            .query_all_by_label("Look smoothing")
+            .next()
+            .is_some()
+    );
+    shot(&mut harness, "preferences");
+    key(&mut harness, Key::Comma, Modifiers::COMMAND);
+    harness.run_steps(2);
+
+    harness.set_size(egui::vec2(600.0, 700.0));
+    harness.run_steps(3);
+    assert!(harness.query_by_label("File").is_none());
+    harness.get_by_label(gw_plugin_api::icons::LIST).click();
+    harness.run_steps(2);
+    harness.get_by_label_contains("Help");
+    shot(&mut harness, "top_bar_narrow");
 }

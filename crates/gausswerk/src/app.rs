@@ -16,6 +16,7 @@ mod palette;
 mod persisted;
 mod picking;
 pub(crate) mod plugins;
+mod preferences;
 mod project;
 mod properties;
 mod rail;
@@ -178,6 +179,9 @@ const SAVE_PROJECT: egui::KeyboardShortcut =
 /// Hides the panels, leaving the viewport, or shows them again.
 pub(crate) const HIDE_PANELS: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Space);
+/// Opens Preferences (Edit → Preferences).
+const PREFERENCES: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
 const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     egui::Key::S,
@@ -670,36 +674,7 @@ impl GausswerkApp {
         }
         status.show(ui, |ui| {
             ui.horizontal(|ui| {
-                // Files being written come first, in the accent color: quitting
-                // waits for them.
-                if !self.loader.saves().is_empty() {
-                    ui.spinner();
-                    let labels: Vec<String> = self
-                        .loader
-                        .saves()
-                        .iter()
-                        .map(project::saving_label)
-                        .collect();
-                    let color = ui.visuals().selection.stroke.color;
-                    ui.label(egui::RichText::new(labels.join(", ")).strong().color(color));
-                    ui.separator();
-                }
-                let tray = self.theme.floating();
-                if let Some((name, handle)) = self.jobs.running().filter(|_| !tray) {
-                    if ui.button("Cancel").clicked() {
-                        handle.cancel();
-                    }
-                    ui.add(
-                        egui::ProgressBar::new(handle.fraction())
-                            .desired_width(160.0)
-                            .show_percentage()
-                            .animate(true),
-                    );
-                    ui.label(format!("{name}…"));
-                } else if self.loader.is_loading() {
-                    ui.spinner();
-                    ui.label("Loading…");
-                } else if self.document.is_some() {
+                if self.document.is_some() {
                     let selected = match self.shared.face_counts.selected {
                         0 => format!("{} selected", format_count(self.shared.counts.selected)),
                         n => format!(
@@ -708,16 +683,7 @@ impl GausswerkApp {
                             format_count(n)
                         ),
                     };
-                    ui.label(format!(
-                        "{}{}: {} — {selected}",
-                        self.project.file_name,
-                        if self.has_unsaved_changes() {
-                            " •"
-                        } else {
-                            ""
-                        },
-                        self.status,
-                    ));
+                    ui.label(format!("{} — {selected}", self.status));
                 } else {
                     ui.label(&self.status);
                 }
@@ -1120,6 +1086,9 @@ impl GausswerkApp {
         if pressed(S::new(M::NONE, Key::F1)) {
             self.windows.controls ^= true;
         }
+        if pressed(PREFERENCES) {
+            self.windows.preferences ^= true;
+        }
         if pressed(HIDE_PANELS) {
             self.toggle_panels(ctx);
         }
@@ -1331,6 +1300,7 @@ impl eframe::App for GausswerkApp {
         self.licenses_window(&ctx);
         self.about_window(&ctx);
         self.plugins_window(&ctx);
+        self.preferences_window(&ctx);
         #[cfg(feature = "wasm-plugins")]
         self.plugin_rights_ui(&ctx);
         self.unsaved_prompt_ui(&ctx);

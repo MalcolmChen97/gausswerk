@@ -539,7 +539,13 @@ pub enum Menu {
     Edit,
     /// How the scene is shown.
     View,
-    /// Making and processing splats (after the Generate and Process panels).
+    /// Listed in the Edit menu, after its own items: the app's menus hold
+    /// the document, editing, the view and help, and commands with settings
+    /// are panels ([`Panel::is_dialog`]) on the rail.
+    #[deprecated(
+        since = "0.7.0",
+        note = "the Splats menu is gone: use `Menu::Edit`, or a command panel for one with settings"
+    )]
     Splats,
 }
 

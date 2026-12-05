@@ -1959,7 +1959,8 @@ impl MenuItem for WasmMenuItem {
             menus::Menu::File => Menu::File,
             menus::Menu::Edit => Menu::Edit,
             menus::Menu::View => Menu::View,
-            menus::Menu::Splats => Menu::Splats,
+            // The Splats menu is gone; its items are the Edit menu's.
+            menus::Menu::Splats => Menu::Edit,
         }
     }
 

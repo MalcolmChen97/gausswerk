@@ -589,8 +589,8 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
     register_wasm_example(harness.state_mut(), component);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    // The menu, drawn before the toggle of the same name.
-    harness.get_all_by_label("Splats").next().unwrap().click();
+    // Written for the Splats menu, which is gone: in the Edit menu.
+    harness.get_by_label("Edit").click();
     harness.run_steps(2);
     harness.get_by_label("Soften View-Dependent Color").click();
     harness.step();

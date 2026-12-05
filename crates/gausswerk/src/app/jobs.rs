@@ -920,10 +920,10 @@ impl super::GausswerkApp {
     }
 
     /// The running job as a card at the viewport's bottom-left corner, with
-    /// its progress and a Cancel button: in the Floating theme, where it
-    /// takes the status bar's place, and while the panels are hidden.
+    /// its progress and a Cancel button, while the panels (and with them the
+    /// top bar, which shows it otherwise) are hidden.
     pub(super) fn jobs_tray(&mut self, ctx: &egui::Context) {
-        if !self.theme.floating() && !self.panels_hidden {
+        if !self.panels_hidden {
             return;
         }
         let Some((name, handle)) = self.jobs.running() else {

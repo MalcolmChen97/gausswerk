@@ -141,6 +141,7 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
         (super::SAVE_PROJECT_AS, "Save Project As"),
         (super::OPEN, "Open"),
         (super::HIDE_PANELS, "Hide Panels"),
+        (super::PREFERENCES, "Preferences"),
         (super::dialogs::REPEAT, "Repeat the last command"),
         (s(Modifiers::NONE, Key::F1), "Controls"),
         (s(Modifiers::NONE, Key::Escape), "Cancel"),

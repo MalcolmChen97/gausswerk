@@ -184,11 +184,11 @@ Read these for more:
 
 A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport: the
 outliner on top (the panel whose `is_outliner()` is true, the built-in Layers panel), the
-context area below it. Its `icon` shows before its title in the Window menu, the rail's
+context area below it. Its `icon` shows before its title in the View menu, the rail's
 flyouts and the palette. Choose its kind by what it's for:
 
 - a **page** for what's looked at or changed now and then on its own (lighting): opened
-  from the Window menu or the palette, it takes the context area until it's closed;
+  from the View menu or the palette, it takes the context area until it's closed;
 - a **section** (`in_properties()`) for what belongs to the active object or
   the selection (Placement, Look, Light, the example's Notes), shown in the context area
   while no page or command is open. The active object
@@ -210,7 +210,7 @@ flyouts and the palette. Choose its kind by what it's for:
   under `widgets::advanced`;
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
   (Decimate, Fill Holes, the example's Thin Out), opened in the context area from the
-  flyout of its `role` on the rail (a `Role`, as for tools), the Splats menu or the
+  flyout of its `role` on the rail (a `Role`, as for tools) or the
   palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
   can't run now, and the result line: what running it would make, "≈ 2 026 splats") the
   app draws as the button beside Cancel at the bottom, and `run_action()` does it. After
@@ -225,7 +225,8 @@ Height Filter's plane).
 
 ### Menu items
 
-A `MenuItem` has a `name`, a `menu`, a `group` and optionally a `shortcut` and `hint`.
+A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`; `Menu::Splats` is
+deprecated, its items listed in Edit), a `group` and optionally a `shortcut` and `hint`.
 `enabled` greys it out, and `disabled_hint` should then say what it waits for ("Select
 some splats first"). `run` runs it. Besides plain items:
 

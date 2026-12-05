@@ -38,7 +38,7 @@ only.
 - **One column instead of docked panels.** Beside the viewport, one card: the layer tree
   and the active object's header on top, then its sections. A command (Decimate, Fill
   Holes…) opens in the sections' place, with its footer at the bottom, and so does a page
-  from the Window menu or the palette (History, Lighting, a plugin's panel); × or Escape
+  from the Edit or View menu or the palette (History, a plugin's panel); × or Escape
   brings the sections back. The divider between the two parts resizes the tree, and a
   double-click fits it to the tree again; the column's edge sets its width. While the
   panels are hidden (Ctrl+Space), what's open floats as a window. Workspaces, Reset
@@ -54,20 +54,30 @@ only.
   unit is ("1 unit = 50.0 cm") and clears it.
 - **Enter runs the open command** in the column, unless a field is being typed in or the
   active tool takes Enter (Crop, Lattice, Align and Level apply with it).
-
-### Plugin API
-
 - **The rail has a button per role**, tools and commands together: Select, Transform,
   Clean up, Color, Measure and Create (and More, for plugins that pick none). A button
   shows the role's tool or command used last and does what it shows; the mark in its
   corner, a right-click or holding it opens its flyout of all of them, commands ending
   in "…". A tool's key makes it its role's button's, and the choice is kept between
   sessions. Crop is in Clean up; Outer Shell and Select by Attributes are in Select.
-  The Splats menu lists the commands by role, and the command palette says which role a
-  command is in.
+  The command palette says which role a command is in.
 - **Commands pin to the rail.** The pin at the end of a command's row in a rail flyout or
   the command palette gives it a button of its own under the roles'; the badge in that
   button's corner unpins it. Pins are kept between sessions.
+- **The top bar** has File, Edit, View and Help, folded into ☰ in a narrow window; the
+  Splats and Window menus are gone. Commands are on the rail and in the palette, the
+  history is in Edit and in Undo's dropdown, Hide Panels and plugins' pages are in View.
+  Undo and Redo sit beside the file's name, which has a dot while there are unsaved
+  changes; at the right are what's being saved or loaded, the running job with Cancel,
+  and the search.
+- **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
+  settings: fly speed, eye height, look and orbit speed, zoom to the cursor, smoothing
+  and inverted look.
+
+### Plugin API
+
+- `Menu::Splats` is deprecated: the Splats menu is gone, and its items are listed in the
+  Edit menu. Sandboxed plugins' `splats` menu items are too.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
   (label, hint, why it can't run, result line), which the app draws at the dialog's
   bottom with Cancel, then Applied, Done and Re-run after a run. Dialogs without one draw
