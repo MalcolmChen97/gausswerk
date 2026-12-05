@@ -177,10 +177,8 @@ impl Panel for BakePanel {
             None => format!("“{}”, splats {:.4} apart", layer.name, plan.spacing),
         };
         // What it would make is the result line (`DialogAction::outcome`),
-        // what it made the toast's.
-        if self.job.ui(ui) {
-            ui.separator();
-        }
+        // what it made the panel's header; the app shows its progress.
+        self.job.poll();
 
         egui::Grid::new("bake settings")
             .num_columns(2)

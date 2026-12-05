@@ -411,10 +411,8 @@ impl Panel for MeshPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         // What it would mesh is the result line (`DialogAction::outcome`),
-        // what it made the toast's.
-        if self.job.ui(ui) {
-            ui.separator();
-        }
+        // what it made the panel's header; the app shows its progress.
+        self.job.poll();
         self.settings_ui(ui, ctx.target().selected > 0);
         self.capture_ui(ui, ctx.document());
     }

@@ -711,11 +711,13 @@ fn outer_shell_selects_the_inside() {
     harness.get_by_label("Preview").click();
     harness.step();
 
-    harness.get_by_label("Select hidden faces").scroll_to_me();
+    harness
+        .get_by_label("Select hidden faces Enter")
+        .scroll_to_me();
     for _ in 0..30 {
         harness.step();
     }
-    harness.get_by_label("Select hidden faces").click();
+    harness.get_by_label("Select hidden faces Enter").click();
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).selected_face_count(), 10);

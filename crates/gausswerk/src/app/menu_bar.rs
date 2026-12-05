@@ -141,8 +141,12 @@ impl GausswerkApp {
     }
 
     /// The running job as a pill: its name, its progress and a button to
-    /// cancel it. (In a right-to-left layout: drawn from its right end.)
+    /// cancel it, unless it's the open command's, which shows it in its
+    /// header. (In a right-to-left layout: drawn from its right end.)
     fn job_pill(&mut self, ui: &mut egui::Ui) {
+        if self.command_running() {
+            return;
+        }
         let Some((name, handle)) = self.jobs.running() else {
             return;
         };

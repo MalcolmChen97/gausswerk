@@ -352,7 +352,8 @@ impl Panel for CapturePanel {
         };
         let capture = ctx.document().layers()[index].capture.clone();
         about_ui(ui, capture.as_ref());
-        let busy = self.job.ui(ui);
+        // Its progress is the top bar's.
+        let busy = self.job.poll();
         let can_edit = ctx.can_edit() && !busy;
         let why_not = if busy {
             Some("Wait for the capture's job to finish.".to_owned())

@@ -23,7 +23,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     let (min, max) = doc(&harness).selection_bounds().unwrap();
 
     open_panel(&mut harness, "Primitives");
-    harness.get_by_label("Create Plane").click();
+    harness.get_by_label("Create Plane Enter").click();
     harness.step();
     harness.step();
     let d = doc(&harness);
@@ -71,7 +71,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness.run_steps(2);
     harness.get_by_label("Box").click();
     harness.step();
-    harness.get_by_label("Create Box").click();
+    harness.get_by_label("Create Box Enter").click();
     harness.step();
     harness.step();
     let d = doc(&harness);
@@ -100,7 +100,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness.run_steps(3);
     harness.get_by_label("Plane").click();
     harness.step();
-    harness.get_by_label("Create Plane").click();
+    harness.get_by_label("Create Plane Enter").click();
     harness.step();
     harness.step();
     let d = doc(&harness);
@@ -128,7 +128,7 @@ fn fill_holes_patches_the_selected_surface() {
     harness.step();
     open_panel(&mut harness, "Fill Holes");
     shot(&mut harness, "50_hole");
-    harness.get_by_label("Fill holes").click();
+    harness.get_by_label("Fill holes Enter").click();
     harness.step();
     harness.step();
     finish_job(&mut harness);
@@ -263,10 +263,27 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     shot(&mut harness, "decimate_dialog");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     harness
-        .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate")
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate Enter")
         .click();
     harness.step();
     harness.step();
+    // Its settings can't change the run: disabled while it goes on.
+    assert!(harness.state().jobs.running().is_some());
+    let sliders = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Slider);
+    let sliders: Vec<_> = harness.query_all(sliders).collect();
+    assert!(!sliders.is_empty());
+    assert!(sliders.iter().all(|s| {
+        use egui_kittest::kittest::NodeT as _;
+        s.accesskit_node().is_disabled()
+    }));
+    // Its progress shows once: in the panel's header, where it was
+    // started, not the top bar.
+    let bars = egui_kittest::kittest::By::new().role(egui::accesskit::Role::ProgressIndicator);
+    let bars: Vec<_> = harness.query_all(bars).map(|bar| bar.rect()).collect();
+    let panel = harness.state().viewport.command_panel().expect("the panel");
+    assert_eq!(bars.len(), 1);
+    assert!(panel.contains_rect(bars[0]), "{bars:?} {panel:?}");
+    shot(&mut harness, "decimate_running");
     finish_job(&mut harness);
     harness.step();
     let status = harness.state().status.clone();
@@ -365,7 +382,7 @@ fn real_splats_decimate() {
         set_drag_value(&mut harness, 50.0, share * 100.0);
         set_drag_value(&mut harness, 2.0, settings.color_detail);
         harness
-            .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate")
+            .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate Enter")
             .click();
         harness.run_steps(2);
         // A real scene's refine takes longer than `finish_job` waits.
@@ -1112,8 +1129,14 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         let at = screen_pos(&harness, tilt * glam::Vec3::new(x, z, 0.0));
         click_and_pick(&mut harness, at, Modifiers::NONE);
     }
-    key(&mut harness, Key::Enter, Modifiers::NONE);
-    harness.step();
+    // Its button, in the command panel: levelling, it goes back to the
+    // tool before.
+    harness.get_by_label("Level Enter").click();
+    harness.run_steps(2);
+    assert_ne!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Level")
+    );
     // Every splat is now at one height along up (−Y).
     let d = doc(&harness);
     let m = d.layer_matrix(0);
@@ -1126,8 +1149,11 @@ fn level_tool_levels_the_plane_through_clicked_points() {
     let spread = heights.iter().copied().fold(f32::NEG_INFINITY, f32::max)
         - heights.iter().copied().fold(f32::INFINITY, f32::min);
     assert!(spread < 0.02, "{spread}");
-    harness.get_by_label_contains("Turned by 10.");
-    // Flip turns it over until something else changes.
+    harness.get_by_label_contains("turned by 10.");
+    // Picked again while the levelling is the last change, it offers to
+    // turn the scene over.
+    rail_pick(&mut harness, Role::Transform, "Level");
+    harness.run_steps(2);
     assert!(harness.query_by_label("Flip").is_some());
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -1182,7 +1208,7 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
     for (p, h) in moved.iter().zip(&heights_before) {
         assert!((p.y - h).abs() < 1e-3, "{} vs {h}", p.y);
     }
-    harness.get_by_label_contains("Turned by 20.");
+    harness.get_by_label_contains("turned by 20.");
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
@@ -1212,6 +1238,9 @@ fn align_tool_fits_a_layer_to_point_pairs() {
     assert_eq!(doc(&harness).active_layer(), 1);
     let change = LayerChange::Transform(misplaced);
     make_edit(&mut harness, "Move", Edit::ChangeLayer { layer: 1, change });
+    // Backed off, so the points are clear of the command panel at the
+    // lower left.
+    harness.state_mut().camera.distance *= 1.6;
     harness.step();
 
     rail_pick(&mut harness, Role::Transform, "Align");
@@ -1265,8 +1294,15 @@ fn align_tool_fits_a_layer_to_point_pairs() {
     harness.get_by_label("Preview").click();
     harness.step();
 
+    // Enter is the command panel's Align.
+    assert!(harness.query_by_label("Align Enter").is_some());
     key(&mut harness, Key::Enter, Modifiers::NONE);
-    harness.step();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Align Enter").is_none());
+    assert_ne!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Align")
+    );
     // The copy is back on the original.
     let t = doc(&harness).layers()[1].transform;
     assert!(t.translation.length() < 0.02, "{}", t.translation);

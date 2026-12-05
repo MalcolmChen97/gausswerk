@@ -280,10 +280,8 @@ impl Panel for DecimatePanel {
         let available = self.available(ctx.document(), selected);
         self.available = available;
         // What it would make is the result line (`DialogAction::outcome`),
-        // what it made the toast's.
-        if self.job.ui(ui) {
-            ui.separator();
-        }
+        // what it made the panel's header; the app shows its progress.
+        self.job.poll();
         self.settings_ui(ui, available);
     }
 }

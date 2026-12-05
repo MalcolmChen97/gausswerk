@@ -12,13 +12,22 @@ only.
 
 - **Commands open in a panel at the viewport's lower left**, by the rail: Decimate, Fill
   Holes, Primitives, Splats to Mesh, Mesh to Splats, Outer Shell and the other dialogs, the
-  same way for each. Set up: the settings, a line saying what running would make and the
-  command's button, with why it can't run under it. Running: the job's progress and Stop,
-  which changes nothing. Applied: the header reads the result, and once a setting changes
-  Update replaces it with one made from the settings as they are now; Stop during an Update
-  keeps the result it was replacing. After an undo or another edit it's set up again. It
-  stays until another command opens, or × or Escape closes it, and its header folds it to
-  one line. The sections stay beside it in the column.
+  same way for each. At its bottom, `Cancel  Esc` and the command's button with `Enter`,
+  with why it can't run under it. While its job runs, its progress is in the panel's header
+  and nowhere else; the panel's Cancel cancels it, changing nothing. After a run the panel folds to its header, which reads the result in place of a
+  toast; unfolded, `Close  Esc`, and once a setting changes Update, which replaces the
+  result with one made from the settings as they are now (cancelling an Update keeps the
+  result it was replacing). After an undo or another edit it's set up again. It stays until
+  another command opens or it's closed; a click on its header folds it, the arrow at its end
+  saying which way. Its settings are disabled while its job runs. The sections stay beside
+  it in the column.
+- **Align, Level and Lattice open the command panel too**, with their settings, while
+  their handles are worked in the viewport: `Cancel  Esc` drops what was placed and the
+  action's button (`Align  Enter`, `Level`, `Deform`) applies it, then the tool used
+  before comes back. Enter and Escape are always the open command's buttons, and are no
+  longer listed in the instructions. Picking another tool keeps the work, as before.
+- **Sections and the command panel open and fold over a moment** rather than at once
+  (none with the style's animations off).
 - **F4 opens the last command again**, with its settings. With nothing typed, the command
   palette lists it first as Repeat, then the commands opened last under Recent.
 - **Properties shows the active layer's sections as rows** that can be read closed: a
@@ -101,13 +110,23 @@ only.
   Edit menu. Sandboxed plugins' `splats` menu items are too.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
   (label, hint, why it can't run, result line), which the app draws at the bottom of the
-  command panel, with Stop while its job runs, then Update once a setting changes (the
-  app compares `Panel::save_settings` with its value at the run). Dialogs without one
-  draw their own buttons as before.
+  command panel beside Cancel, then Update once a setting changes (the app compares
+  `Panel::save_settings` with its value at the run). Dialogs without one draw their own
+  buttons as before, above the panel's Close.
 - Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left
   rather than in the column, beside the sections, and don't float while the panels are
   hidden.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
+- `PanelJob::poll` follows the job; `PanelJob::ui` is deprecated and draws nothing: the
+  app shows a job's progress and Cancel in one place, a command's in its panel, any other
+  in the top bar.
+- What a command's run says it made (its job's message, `set_status` or a
+  `Notice::Done`) shows in the command panel's header rather than a toast.
+- `Tool::action` and `Tool::run_action` make a tool a command with handles: its main
+  action as a `DialogAction`, drawn in the command panel with the tool's `options_ui`,
+  `Cancel  Esc` and the action's button with `Enter`; either leaves the tool for the one
+  before. `DialogAction::why_not` shows under the disabled button, no longer as its
+  tooltip.
 - Sections of Properties: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
   dot while not at its defaults), `Panel::row_ui` (icon toggles on the row) and
   `Panel::section` (a `Section`: its `SectionGroup`, its order in it, and the layers it

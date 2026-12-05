@@ -384,10 +384,12 @@ fn every_primitive(harness: &Harness<'_, GausswerkApp>, words: &[u32]) -> Faces 
 }
 
 /// What floats over the viewport (its bars, the instructions, the
-/// selection bar, toasts), as shown last frame, in points.
+/// command panel, the selection bar, toasts), as shown last frame, in
+/// points.
 fn overlays(harness: &Harness<'_, GausswerkApp>) -> Vec<egui::Rect> {
     let areas = [
         ("tool options", egui::Order::Middle),
+        ("command panel", egui::Order::Middle),
         ("view bar", egui::Order::Middle),
         ("rail", egui::Order::Middle),
         ("instructions", egui::Order::Middle),

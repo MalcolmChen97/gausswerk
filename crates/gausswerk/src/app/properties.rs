@@ -89,10 +89,12 @@ impl GausswerkApp {
             if section_row(ui, &title, is_open, row > 0, panel, &mut ctx) {
                 *open = (!is_open).then(|| title.clone());
             }
-            if open.as_ref() == Some(&title) {
+            // A section of another object's opens as it was, not animated.
+            let id = ui.id().with(("section", &title, object));
+            super::folding::fold_body(ui, id, open.as_ref() == Some(&title), |ui| {
                 ui.indent(("section", &title), |ui| panel.ui(ui, &mut ctx));
                 ui.add_space(6.0);
-            }
+            });
         }
     }
 }
@@ -153,6 +155,8 @@ fn section_row(
             .max_rect(right)
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
         |ui| {
+            // Text the row's click goes through: selectable text takes it.
+            ui.style_mut().interaction.selectable_labels = false;
             let arrow = if open {
                 icons::CARET_DOWN
             } else {

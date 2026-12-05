@@ -8,9 +8,9 @@ use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Role, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+    Answer, DialogAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey, glam,
+    gw_core, icons,
 };
-use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -390,52 +390,22 @@ impl Tool for AlignTool {
         }
         vec![
             ToolKey::new(egui::Key::Backspace, "remove the pair under the cursor").claimed(),
-            ToolKey::new(egui::Key::Enter, "Align"),
             ToolKey::undo("last point"),
-            ToolKey::new(egui::Key::Escape, "cancel"),
         ]
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        ui.label(egui::RichText::new(format!("{} {}", icons::CIRCLE, self.subject)).color(SUBJECT))
+    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(format!("{} {}", icons::CIRCLE, self.subject)).color(SUBJECT),
+            )
             .on_hover_text(
                 "The subject, which Align moves: the selection, or the active layer if \
                  nothing is selected",
             );
-        ui.label(egui::RichText::new(format!("{} Reference", icons::CIRCLE)).color(REFERENCE))
-            .on_hover_text("What the subject is aligned to: everything else");
-        ui.separator();
-
-        let complete = self.pairs.iter().filter(|p| p.reference.is_some()).count();
-        let missing = MIN_PAIRS.saturating_sub(complete);
-        let why_not = match &self.fit {
-            Some(Ok(_)) => None,
-            Some(Err(FitError::TooFewPairs)) | None => Some(format!(
-                "Place {missing} more pair{}: a point on the subject, then the same spot on \
-                 the reference",
-                if missing == 1 { "" } else { "s" }
-            )),
-            Some(Err(e)) => Some(format!("Can't align: {e}. Spread the points out.")),
-        };
-        if ui
-            .add_enabled(why_not.is_none(), egui::Button::new("Align"))
-            .on_hover_text("Move, turn and scale the subject so the pairs meet (Enter)")
-            .on_disabled_hover_text(why_not.clone().unwrap_or_default())
-            .clicked()
-        {
-            self.align(ctx);
-        }
-        if let Some(fit) = self.ok_fit() {
-            let error = format_length(fit.rms, self.units_per_meter);
-            ui.label(egui::RichText::new(format!("Error {error}")).weak())
-                .on_hover_text("How far apart the pairs stay after aligning (root mean square)");
-        } else if complete >= MIN_PAIRS
-            && let Some(why) = &why_not
-        {
-            ui.label(egui::RichText::new(why).small().weak());
-        } else if let Some(note) = &self.note {
-            ui.label(egui::RichText::new(note).small().weak());
-        }
+            ui.label(egui::RichText::new(format!("{} Reference", icons::CIRCLE)).color(REFERENCE))
+                .on_hover_text("What the subject is aligned to: everything else");
+        });
         ui.checkbox(&mut self.preview, "Preview")
             .on_hover_text("Show the subject aligned, without changing it yet");
         ui.add_enabled(
@@ -447,39 +417,72 @@ impl Tool for AlignTool {
              or everything else",
         )
         .on_disabled_hover_text("Only when aligning a whole layer (nothing selected)");
-        widgets::more_options(ui, |ui| {
-            if ui
-                .checkbox(&mut self.with_scale, "Scale")
-                .on_hover_text("Also scale the subject to fit; off, it is only turned and moved")
-                .changed()
-            {
-                self.refit();
-            }
-        });
+        if ui
+            .checkbox(&mut self.with_scale, "Scale")
+            .on_hover_text("Also scale the subject to fit; off, it is only turned and moved")
+            .changed()
+        {
+            self.refit();
+        }
 
         // A button per pair, to remove it; hovering one marks its points.
         self.highlighted = None;
-        if !self.pairs.is_empty() {
-            ui.separator();
-        }
         let mut remove = None;
-        for (i, pair) in self.pairs.iter().enumerate() {
-            let dots = if pair.reference.is_some() { "" } else { "…" };
-            let response = ui
-                .small_button(format!("{}{dots} {}", i + 1, icons::X))
-                .on_hover_text(format!("Remove pair {}", i + 1));
-            if response.hovered() {
-                self.highlighted = Some(i);
-            }
-            if response.clicked() {
-                remove = Some(i);
-            }
+        if !self.pairs.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("Pairs");
+                for (i, pair) in self.pairs.iter().enumerate() {
+                    let dots = if pair.reference.is_some() { "" } else { "…" };
+                    let response = ui
+                        .small_button(format!("{}{dots} {}", i + 1, icons::X))
+                        .on_hover_text(format!("Remove pair {}", i + 1));
+                    if response.hovered() {
+                        self.highlighted = Some(i);
+                    }
+                    if response.clicked() {
+                        remove = Some(i);
+                    }
+                }
+            });
         }
         if let Some(i) = remove {
             self.pairs.remove(i);
             self.drag = None;
             self.highlighted = None;
             self.refit();
+        }
+    }
+
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let complete = self.pairs.iter().filter(|p| p.reference.is_some()).count();
+        let missing = MIN_PAIRS.saturating_sub(complete);
+        let why_not = match &self.fit {
+            Some(Ok(_)) => ctx.why_no_edit(),
+            Some(Err(FitError::TooFewPairs)) | None => Some(format!(
+                "Place {missing} more pair{}: a point on the subject, then the same spot on \
+                 the reference.",
+                if missing == 1 { "" } else { "s" }
+            )),
+            Some(Err(e)) => Some(format!("Can't align: {e}. Spread the points out.")),
+        };
+        // How well the pairs fit once aligned.
+        let outcome = self.ok_fit().map_or_else(String::new, |fit| {
+            format!("Error {}", format_length(fit.rms, self.units_per_meter))
+        });
+        Some(DialogAction {
+            hint: "Move, turn and scale the subject so the pairs meet; the error is how far \
+                   apart they stay (root mean square)"
+                .into(),
+            why_not,
+            outcome,
+            ..DialogAction::new("Align")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.align(ctx);
+        if let Some(note) = self.note.take() {
+            ctx.notify(Notice::Done, format!("Aligned: {note}"));
         }
     }
 
@@ -497,18 +500,8 @@ impl Tool for AlignTool {
 
         // Not while typing into a field elsewhere.
         let backspace = std::mem::take(&mut self.backspace);
-        let (enter, pointer, modifiers) = ctx.ui().input(|i| {
-            (
-                i.key_pressed(egui::Key::Enter),
-                i.pointer.latest_pos(),
-                i.modifiers,
-            )
-        });
-        let typing = ctx.ui().ctx().egui_wants_keyboard_input();
+        let (pointer, modifiers) = ctx.ui().input(|i| (i.pointer.latest_pos(), i.modifiers));
         self.refit();
-        if enter && !typing {
-            self.align(ctx);
-        }
 
         let editable = !self.preview;
         let hovered = pointer

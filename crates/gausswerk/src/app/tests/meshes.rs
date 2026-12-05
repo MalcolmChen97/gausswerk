@@ -463,7 +463,7 @@ fn splats_convert_to_a_mesh_layer() {
     open_panel(&mut harness, "Splats to Mesh");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     shot(&mut harness, "60_splat_sphere");
-    harness.get_by_label("Convert to mesh").click();
+    harness.get_by_label("Convert to mesh Enter").click();
     harness.step();
     harness.step();
     finish_job(&mut harness);
@@ -683,7 +683,7 @@ fn primitives_fit_selected_faces() {
     harness.run_steps(3);
     harness.get_by_label("Plane").click();
     harness.step();
-    harness.get_by_label("Create Plane").click();
+    harness.get_by_label("Create Plane Enter").click();
     harness.step();
     harness.step();
     let d = doc(&harness);

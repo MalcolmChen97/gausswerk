@@ -6,6 +6,7 @@ mod conventions;
 mod dialogs;
 mod edit;
 mod environment;
+mod folding;
 mod frame;
 mod jobs;
 mod licenses;
@@ -28,6 +29,7 @@ mod selection_ui;
 mod shared;
 mod target;
 mod toasts;
+mod tool_commands;
 mod tool_keys;
 mod toolbar;
 mod viewport_tab;
@@ -665,7 +667,9 @@ impl GausswerkApp {
 
         // In the Floating theme the column is a card a gap from the window's
         // edge and the bars, over the viewport's backdrop; in the others it
-        // sits against them, a line from the viewport.
+        // sits against them, a line from the viewport. The viewport takes
+        // the rest, up to the column's card: what floats over it keeps
+        // `EDGE_MARGIN` from its edges, the same gap as the column's.
         let gap = if self.theme.floating() {
             Theme::floating_gap()
         } else {
@@ -684,7 +688,7 @@ impl GausswerkApp {
             }))
             .show(ui, |ui| self.column_ui(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE.inner_margin(gap))
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| self.viewport_tab(ui));
     }
 
@@ -704,16 +708,30 @@ impl GausswerkApp {
     }
 
     /// Shows `message` as a toast, and keeps it as the last thing said.
+    /// What a command's run made goes in its panel's header instead.
     pub(super) fn notify(&mut self, notice: Notice, message: impl Into<String>) {
+        self.toast(notice, message);
+    }
+
+    /// [`Self::notify`], true if a toast says it (not the header of a
+    /// command's panel, [`dialogs::Dialogs::claim_result`]).
+    fn toast(&mut self, notice: Notice, message: impl Into<String>) -> bool {
         self.status = message.into();
+        if notice == Notice::Done && self.dialogs.claim_result(&self.status) {
+            return false;
+        }
         self.toasts.push(notice, self.status.clone());
+        true
     }
 
     /// Says `message` in passing (a plugin's remark, what a click found),
-    /// in the one toast for remarks, and keeps it as the last thing said.
+    /// in the one toast for remarks, and keeps it as the last thing said;
+    /// what a command's run made goes in its panel's header instead.
     pub(super) fn say(&mut self, message: impl Into<String>) {
         self.status = message.into();
-        self.toasts.remark(self.status.clone());
+        if !self.dialogs.claim_result(&self.status) {
+            self.toasts.remark(self.status.clone());
+        }
     }
 
     /// Answers those who asked to hear when a job ends
@@ -866,6 +884,11 @@ impl GausswerkApp {
     fn set_tool(&mut self, tool: Option<usize>) {
         if tool == self.active_tool {
             return;
+        }
+        // The tool a command with handles goes back to: the one before it,
+        // unless that was one too.
+        if self.dialogs.tool_command() != self.active_tool {
+            self.dialogs.tool_before = self.active_tool;
         }
         // A handle on the document, so the tool can read it while borrowed.
         let doc = self.document.clone();
@@ -1089,6 +1112,13 @@ impl GausswerkApp {
                 self.selecting.drop_unfinished();
             } else if self.shared.transform_settings.edit_axes {
                 self.shared.transform_settings.edit_axes = false;
+            } else if self.dialogs.tool_command().is_some() {
+                // A command with handles: as its Cancel, unless a field
+                // being typed in takes it to stop editing.
+                if ctx.memory(|m| m.focused().is_none()) {
+                    self.escape_dialogs();
+                    ctx.request_repaint();
+                }
             } else if !self.active_tool_mut().is_some_and(|tool| tool.cancel())
                 // A field being typed in takes it to stop editing.
                 && ctx.memory(|m| m.focused().is_none())
@@ -1098,10 +1128,9 @@ impl GausswerkApp {
                 ctx.request_repaint();
             }
         }
-        // Enter runs the open command. The active tool's
-        // keys were claimed above: Crop, Lattice, Align and Level apply with
-        // Enter.
-        if self.dialogs.command().is_some() && pressed(S::new(M::NONE, Key::Enter)) {
+        // Enter runs the open command, a dialog or one with handles. The
+        // active tool's keys were claimed above: Crop applies with Enter.
+        if self.dialogs.has_command() && pressed(S::new(M::NONE, Key::Enter)) {
             self.dialogs.apply_key = true;
         }
 
@@ -1223,11 +1252,11 @@ impl eframe::App for GausswerkApp {
         // and panels run.
         self.deliver_events(&ctx);
         // After the sync, which shows the scene summary when splats change.
-        if let Some((notice, message, edited)) = job_message {
-            self.notify(notice, message);
-            if let Some(revision) = edited {
-                self.toasts.offer_undo(revision);
-            }
+        if let Some((notice, message, edited)) = job_message
+            && self.toast(notice, message)
+            && let Some(revision) = edited
+        {
+            self.toasts.offer_undo(revision);
         }
         self.target.frame = self.transform_target();
         self.shared.tool_preview = self.next_tool_preview.take();
@@ -1251,11 +1280,10 @@ impl eframe::App for GausswerkApp {
         };
 
         if self.panels_hidden {
-            // The viewport alone, a gap from the window's edges in the
-            // Floating theme.
-            let margin = if self.theme.floating() { gap } else { 0 };
+            // The viewport alone, to the window's edges: what floats over it
+            // keeps its own gap.
             egui::CentralPanel::default()
-                .frame(egui::Frame::NONE.inner_margin(margin))
+                .frame(egui::Frame::NONE)
                 .show(ui, |ui| self.viewport_tab(ui));
         } else {
             self.panels_ui(ui, &ctx, side(gap, 0));

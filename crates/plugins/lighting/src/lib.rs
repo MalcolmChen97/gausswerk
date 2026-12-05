@@ -398,7 +398,8 @@ impl EnvironmentSection {
                 ctx.set_environment(None);
             }
         });
-        if !self.capture.ui(ui) {
+        // A job's progress is the top bar's.
+        if !self.capture.poll() {
             let has_splats = !ctx.document().splats().is_empty();
             if ui
                 .add_enabled(has_splats, egui::Button::new("Capture from splats"))
@@ -449,7 +450,8 @@ impl RelightSection {
     fn bake_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         ui.add_space(4.0);
         ui.label(egui::RichText::new("Bake into the splats").strong());
-        if self.bake.ui(ui) {
+        // Its progress is the top bar's.
+        if self.bake.poll() {
             return;
         }
         let doc = ctx.document();

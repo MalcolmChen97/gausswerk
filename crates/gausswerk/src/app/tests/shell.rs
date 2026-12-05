@@ -110,8 +110,12 @@ fn properties_are_rows_of_the_active_layers_sections() {
     assert!(row(&harness, "Light") < row(&harness, "Capture"));
     harness.get_by_label("Uniform scale");
     assert!(harness.query_by_label("Hue").is_none());
-    // A closed row can be read: Capture's fact.
-    harness.get_by_label("None");
+    // A closed row can be read: Capture's fact. A click on it opens the
+    // section, as anywhere on the row (one at a time: Placement closes).
+    let fact = harness.get_by_label("None").rect().center();
+    click_with(&mut harness, PointerButton::Primary, fact, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Uniform scale").is_none());
 
     // Opening Look closes Placement.
     harness.get_by_label("Look").click();
@@ -160,6 +164,34 @@ fn properties_are_rows_of_the_active_layers_sections() {
     harness.get_by_label("Light baked in");
 }
 
+/// What floats over the viewport keeps one gap from its edges, and the
+/// viewport reaches the window's edges and the column's card: the bars sit
+/// as far from the top bar and the window's edge as the column does.
+#[test]
+fn the_bars_keep_the_columns_gap() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.run_steps(2);
+    assert!(harness.state().theme.floating());
+    let screen = harness.ctx.content_rect();
+    let view = harness.state().viewport.rect;
+    let area = |name: &str| {
+        harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new(name)))
+            .unwrap_or_else(|| panic!("the {name}"))
+    };
+    let gap = f32::from(Theme::floating_gap());
+    assert_eq!(EDGE_MARGIN, gap);
+    assert!((view.left() - screen.left()).abs() < 0.5, "{view:?}");
+    assert!((view.bottom() - screen.bottom()).abs() < 0.5, "{view:?}");
+    assert!((area("rail").left() - view.left() - gap).abs() < 0.5);
+    assert!((area("tool options").top() - view.top() - gap).abs() < 0.5);
+    assert!((view.right() - area("view bar").right() - gap).abs() < 0.5);
+}
+
 /// Before a file is open, the viewport says how to open one and lists the
 /// recent files; one that's gone is said so and dropped.
 #[test]
@@ -205,13 +237,14 @@ fn the_ui_explains_itself() {
     harness.run_steps(2);
     harness.get_by_label("Selects the splats inside a dragged rectangle.");
 
-    // Why a command can't run: under its button, and on hover.
+    // Why a command can't run: under its button, and only there (no
+    // tooltip says it again).
     open_panel(&mut harness, "Fill Holes");
     let why = "Select the area around the holes first.";
     harness.get_by_label(why);
-    harness.get_by_label("Fill holes").hover();
+    harness.get_by_label("Fill holes Enter").hover();
     harness.run_steps(2);
-    assert_eq!(harness.query_all_by_label(why).count(), 2);
+    assert_eq!(harness.query_all_by_label(why).count(), 1);
     assert!(harness.query_by_label("Surface depth").is_none());
     harness.get_by_label("Advanced").click();
     harness.run_steps(2);
@@ -700,8 +733,11 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     open_panel(&mut harness, "Fill Holes");
-    harness.get_by_label("Fill holes").click();
+    harness.get_by_label("Fill holes Enter").click();
     harness.step();
+    // Its panel's header would say what it made: with another command
+    // open in its place, a toast does.
+    open_panel(&mut harness, "Decimate");
     finish_job(&mut harness);
     harness.step();
     assert_eq!(doc(&harness).layers().len(), 2);
@@ -1008,23 +1044,28 @@ fn the_instructions_and_controls_list_the_tools_keys() {
     harness.step();
     let ctx = harness.ctx.clone();
     let hint = harness.state_mut().instruction(&ctx);
+    // Enter and Escape are on its command panel's buttons, not here.
     assert!(
-        hint.contains("Drag points to bend the selection") && hint.contains("Enter: apply"),
+        hint.contains("Drag points to bend the selection")
+            && hint.contains("Ctrl+Z: step back")
+            && !hint.contains("Enter")
+            && !hint.contains("Esc"),
         "{hint}"
     );
     let what = harness
         .get_by_label("Drag points to bend the selection")
         .rect();
-    let enter = harness.get_by_label("Enter").rect();
-    let apply = harness.get_by_label("apply").rect();
+    let undo = harness.get_by_label("Ctrl+Z").rect();
+    let step_back = harness.get_by_label("step back").rect();
     let f1 = harness.get_by_label("F1").rect();
     // A row a key, the key first, F1 last.
     assert!(
-        what.bottom() <= enter.top() && enter.right() < apply.left() && enter.bottom() <= f1.top(),
-        "{what:?} {enter:?} {apply:?} {f1:?}"
+        what.bottom() <= undo.top() && undo.right() < step_back.left() && undo.bottom() <= f1.top(),
+        "{what:?} {undo:?} {step_back:?} {f1:?}"
     );
     // The selection bar, and above it the toasts. A remark replaces the one
-    // before.
+    // before. (With Move: Lattice's command panel would lift them.)
+    key(&mut harness, Key::W, Modifiers::NONE);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.state_mut().say("One remark");
     harness.state_mut().say("Another remark");
@@ -1057,6 +1098,7 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         "{instructions:?} {bar_area:?} {toasts:?}"
     );
     shot(&mut harness, "instruction_line");
+    key(&mut harness, Key::T, Modifiers::NONE);
     harness.state_mut().windows.controls = true;
     harness.run_steps(3);
     harness.get_by_label("Lattice (the active tool)");
@@ -1089,10 +1131,12 @@ fn the_instructions_and_controls_list_the_tools_keys() {
 }
 
 /// The command panel at the viewport's lower left, right of the rail:
-/// the verb's button; after a run, the result in its header and Update,
-/// which replaces it (always, for a command that keeps no settings, such as
-/// Primitives). It's set up again when its result is no longer the last
-/// step. Its header folds it. One command is open at a time.
+/// `Cancel  Esc` and the verb's button with `Enter`. After a run it folds
+/// to its header, which reads the result in place of a toast; unfolded,
+/// `Close  Esc`, and Update (all along for a command that keeps no
+/// settings, such as Primitives), which replaces the result. It's set up
+/// again when its result is no longer the last step. One command is open
+/// at a time.
 #[test]
 fn the_command_panel_shows_the_result_and_update_replaces_it() {
     let Some(mut harness) = harness() else {
@@ -1106,38 +1150,52 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     let view = harness.state().viewport.rect;
     assert!(panel.left() > harness.state().viewport.rail_right);
     assert!((panel.bottom() - (view.bottom() - EDGE_MARGIN)).abs() < 1.0);
-    assert!(harness.query_by_label("Update").is_none());
-    harness.get_by_label("Create Plane").click();
+    harness.get_by_label("Cancel Esc");
+    assert!(harness.query_by_label("Update Enter").is_none());
+    shot(&mut harness, "command_panel_set_up");
+    harness.get_by_label("Create Plane Enter").click();
     harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
+
+    // Folded to its header, which says what it made; no toast does.
     harness.get_by_label(&applied);
+    assert!(harness.query_by_label("Create Plane Enter").is_none());
+    let toasts = harness.state().toasts.texts().join(" | ");
+    assert!(!toasts.contains("Plane"), "{toasts}");
     let before = (steps(&harness), harness.state().history.last_step());
     shot(&mut harness, "command_applied");
 
-    // Update replaces the plane: the same number of layers and steps, a new
-    // step at the top.
-    harness.get_by_label("Update").click();
+    // Unfolded by a click anywhere on its header, its arrow at the right
+    // end: Close, and Update, which replaces the plane: the same number of
+    // layers and steps, a new step at the top.
+    let header = harness.get_by_label(&applied).rect();
+    click_with(
+        &mut harness,
+        PointerButton::Primary,
+        egui::pos2(header.right() - 40.0, header.center().y),
+        Modifiers::NONE,
+    );
+    harness.run_steps(3);
+    harness.get_by_label("Close Esc");
+    harness.get_by_label("Update Enter").click();
     harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
     assert_eq!(steps(&harness), before.0);
     assert_ne!(harness.state().history.last_step(), before.1);
     harness.get_by_label(&applied);
 
-    // The header folds it, and it stays folded for the next command.
-    harness.get_by_label(&applied).click();
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Update").is_none());
-    harness.get_by_label(&applied).click();
-    harness.run_steps(2);
-    harness.get_by_label("Update");
-
-    // Undone, its result is gone: it's set up again.
+    // Undone, its result is gone: it's set up again, its settings showing.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.run_steps(2);
+    harness.run_steps(3);
     assert!(harness.state().dialogs.is_open("Primitives"));
     assert_eq!(doc(&harness).layers().len(), 1);
     assert!(harness.query_by_label(&applied).is_none());
-    harness.get_by_label("Create Plane");
+    harness.get_by_label("Create Plane Enter");
+
+    // Cancel closes it: nothing had happened.
+    harness.get_by_label("Cancel Esc").click();
+    harness.run_steps(2);
+    assert!(!harness.state().dialogs.is_open("Primitives"));
 
     // Opening another command closes the open one.
     open_panel(&mut harness, "Primitives");

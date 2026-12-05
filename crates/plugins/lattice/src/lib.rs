@@ -18,7 +18,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, Role, SharedOptions, Tool, ToolContext, ToolKey, ViewInfo, glam, gw_core, icons,
+    DialogAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey, ViewInfo,
+    glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -83,8 +84,6 @@ pub struct LatticeTool {
     session: Option<Session>,
     drag: Option<Drag>,
     gizmo: Gizmo,
-    /// Set by the Apply button; handled in the next `update`.
-    apply_requested: bool,
 }
 
 impl Default for LatticeTool {
@@ -96,7 +95,6 @@ impl Default for LatticeTool {
             session: None,
             drag: None,
             gizmo: Gizmo::default(),
-            apply_requested: false,
         }
     }
 }
@@ -524,112 +522,123 @@ impl Tool for LatticeTool {
     }
 
     fn keys(&self) -> Vec<ToolKey> {
-        vec![
-            ToolKey::new(egui::Key::Enter, "apply"),
-            ToolKey::new(egui::Key::Escape, "cancel"),
-            ToolKey::undo("step back"),
-        ]
+        vec![ToolKey::undo("step back")]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         let edited = self.session.as_ref().is_some_and(Session::edited);
-        ui.label("Gizmo");
-        for kind in GizmoKind::ALL {
-            let icon = match kind {
-                GizmoKind::Off => icons::CURSOR,
-                GizmoKind::Move => icons::ARROWS_OUT_CARDINAL,
-                GizmoKind::Rotate => icons::ARROW_CLOCKWISE,
-                GizmoKind::Scale => icons::ARROWS_OUT,
-            };
-            let response = widgets::icon_value(ui, &mut self.gizmo_kind, kind, icon, kind.label());
-            if kind == GizmoKind::Off {
-                response.on_hover_text("No gizmo: drag the points in the view plane.");
+        ui.horizontal(|ui| {
+            ui.label("Gizmo");
+            for kind in GizmoKind::ALL {
+                let icon = match kind {
+                    GizmoKind::Off => icons::CURSOR,
+                    GizmoKind::Move => icons::ARROWS_OUT_CARDINAL,
+                    GizmoKind::Rotate => icons::ARROW_CLOCKWISE,
+                    GizmoKind::Scale => icons::ARROWS_OUT,
+                };
+                let response =
+                    widgets::icon_value(ui, &mut self.gizmo_kind, kind, icon, kind.label());
+                if kind == GizmoKind::Off {
+                    response.on_hover_text("No gizmo: drag the points in the view plane.");
+                }
             }
-        }
-        ui.separator();
-        let unedited = (!edited).then_some("Move some of the lattice's points first.");
-        if widgets::add_unless(ui, unedited, egui::Button::new("Apply"))
-            .on_hover_text("Enter")
-            .clicked()
-        {
-            self.apply_requested = true;
-            // The viewport may have been drawn already this frame.
-            ui.ctx().request_repaint();
-        }
-        if widgets::add_unless(ui, unedited, egui::Button::new("Reset"))
-            .on_hover_text("Esc")
-            .clicked()
-        {
-            self.reset();
-        }
-        let no_lattice = self
-            .session
-            .is_none()
-            .then_some("Select splats to put a lattice around first.");
-        if widgets::add_unless(ui, no_lattice, egui::Button::new("Pick all"))
-            .on_hover_text("Pick every point of the lattice, to move them together")
-            .clicked()
-            && let Some(s) = &mut self.session
-        {
-            s.picked.fill(true);
-        }
-        widgets::more_options(ui, |ui| {
-            egui::Grid::new("lattice options")
-                .num_columns(2)
-                .spacing([6.0, 4.0])
-                .show(ui, |ui| {
-                    ui.label("Points");
-                    ui.add_enabled_ui(!edited, |ui| {
-                        ui.horizontal(|ui| {
-                            for (i, (axis, n)) in ["X", "Y", "Z"]
-                                .into_iter()
-                                .zip(&mut self.resolution)
-                                .enumerate()
-                            {
-                                let field = ui.add(
-                                    egui::DragValue::new(n)
-                                        .range(2..=MAX_RESOLUTION)
-                                        .prefix(format!("{axis} ")),
-                                );
-                                widgets::axis_stripe(ui, &field, i);
-                            }
-                        });
-                    })
-                    .response
-                    .on_hover_text("Control points per axis.")
-                    .on_disabled_hover_text("Apply or cancel the lattice to change its points.");
-                    ui.end_row();
-
-                    ui.label("Bend");
+        });
+        ui.horizontal(|ui| {
+            let unedited = (!edited).then_some("Move some of the lattice's points first.");
+            if widgets::add_unless(ui, unedited, egui::Button::new("Reset"))
+                .on_hover_text("Put every point back, keeping the lattice")
+                .clicked()
+            {
+                self.reset();
+            }
+            let no_lattice = self
+                .session
+                .is_none()
+                .then_some("Select splats to put a lattice around first.");
+            if widgets::add_unless(ui, no_lattice, egui::Button::new("Pick all"))
+                .on_hover_text("Pick every point of the lattice, to move them together")
+                .clicked()
+                && let Some(s) = &mut self.session
+            {
+                s.picked.fill(true);
+            }
+        });
+        egui::Grid::new("lattice options")
+            .num_columns(2)
+            .spacing([6.0, 4.0])
+            .show(ui, |ui| {
+                ui.label("Points");
+                ui.add_enabled_ui(!edited, |ui| {
                     ui.horizontal(|ui| {
-                        for interpolation in Interpolation::ALL {
-                            let tip = match interpolation {
-                                Interpolation::Smooth => {
-                                    "Every point pulls on the whole lattice, bending it smoothly."
-                                }
-                                Interpolation::Linear => {
-                                    "Each point only moves the cells next to it; cell borders \
-                                     can show as creases."
-                                }
-                            };
-                            ui.selectable_value(
-                                &mut self.interpolation,
-                                interpolation,
-                                interpolation.label(),
-                            )
-                            .on_hover_text(tip);
+                        for (i, (axis, n)) in ["X", "Y", "Z"]
+                            .into_iter()
+                            .zip(&mut self.resolution)
+                            .enumerate()
+                        {
+                            let field = ui.add(
+                                egui::DragValue::new(n)
+                                    .range(2..=MAX_RESOLUTION)
+                                    .prefix(format!("{axis} ")),
+                            );
+                            widgets::axis_stripe(ui, &field, i);
                         }
                     });
-                    ui.end_row();
+                })
+                .response
+                .on_hover_text("Control points per axis.")
+                .on_disabled_hover_text("Apply or cancel the lattice to change its points.");
+                ui.end_row();
+
+                ui.label("Bend");
+                ui.horizontal(|ui| {
+                    for interpolation in Interpolation::ALL {
+                        let tip = match interpolation {
+                            Interpolation::Smooth => {
+                                "Every point pulls on the whole lattice, bending it smoothly."
+                            }
+                            Interpolation::Linear => {
+                                "Each point only moves the cells next to it; cell borders \
+                                     can show as creases."
+                            }
+                        };
+                        ui.selectable_value(
+                            &mut self.interpolation,
+                            interpolation,
+                            interpolation.label(),
+                        )
+                        .on_hover_text(tip);
+                    }
                 });
-        });
+                ui.end_row();
+            });
+    }
+
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let why_not = if self.session.is_none() {
+            Some("Select splats to put a lattice around first.".to_owned())
+        } else if !self.session.as_ref().is_some_and(Session::edited) {
+            Some("Move some of the lattice's points first.".to_owned())
+        } else {
+            ctx.why_no_edit()
+        };
+        Some(DialogAction {
+            hint: "Bend the selection as the lattice is bent".into(),
+            why_not,
+            ..DialogAction::new("Deform")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        if let Some(edit) = self.pending_edit() {
+            ctx.edit(DEFORM, edit);
+            ctx.notify(Notice::Done, "Deformed the selection");
+        }
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.sync(ctx);
         let rect = ctx.response().rect;
         if self.session.is_none() {
-            self.apply_requested = false;
             ctx.painter().text(
                 rect.center_top() + egui::vec2(0.0, 24.0),
                 egui::Align2::CENTER_TOP,
@@ -640,24 +649,15 @@ impl Tool for LatticeTool {
             return;
         }
 
-        let (pointer, pressed, down, modifiers, enter) = ctx.ui().input(|i| {
+        let (pointer, pressed, down, modifiers) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
                 // Alt + left drag orbits the camera.
                 i.pointer.primary_pressed() && !i.modifiers.alt,
                 i.pointer.primary_down(),
                 i.modifiers,
-                i.key_pressed(egui::Key::Enter),
             )
         });
-        let enter = enter && !ctx.ui().ctx().egui_wants_keyboard_input();
-        if (enter || std::mem::take(&mut self.apply_requested))
-            && self.drag.is_none()
-            && let Some(edit) = self.pending_edit()
-        {
-            ctx.edit(DEFORM, edit);
-            return;
-        }
 
         // Lattice shapes go under the gizmo, which draws itself as it updates.
         let slot = ctx.painter().add(Shape::Noop);

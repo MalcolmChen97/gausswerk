@@ -231,6 +231,7 @@ fn lattice_bends_the_selection() {
     // Back off, so the whole lattice and the bend stay in view.
     harness.state_mut().camera.distance *= 1.8;
     key(&mut harness, Key::A, Modifiers::COMMAND);
+    let start = harness.state_mut().active_tool_name();
     key(&mut harness, Key::T, Modifiers::NONE);
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
@@ -249,12 +250,15 @@ fn lattice_bends_the_selection() {
     assert_eq!(edits(&harness), before);
     assert_eq!(positions(&harness), original);
 
-    // Redo brings the bend back, and Enter applies it.
+    // Redo brings the bend back, and Enter, the command panel's Deform,
+    // applies it, going back to the tool before.
     key(&mut harness, Key::Y, Modifiers::COMMAND);
+    assert!(harness.query_by_label("Deform Enter").is_some());
     key(&mut harness, Key::Enter, Modifiers::NONE);
     harness.step();
     shot(&mut harness, "lattice_applied");
     assert_eq!(edits(&harness), before + 1);
+    assert_eq!(harness.state_mut().active_tool_name(), start);
     assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
     let bent = positions(&harness);
     // How far grid row `j` (at y = -1 + 2j/99) moved; only y may change.
@@ -282,19 +286,22 @@ fn lattice_bends_the_selection() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(positions(&harness), original);
 
-    // Escape drops a bend but keeps the tool, and can itself be undone.
+    // Escape, the command panel's Cancel, drops a bend and goes back to the
+    // tool before.
+    key(&mut harness, Key::T, Modifiers::NONE);
     harness.step();
     bend_top_row(&mut harness);
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert_eq!(
-        harness.state_mut().active_tool_name().as_deref(),
-        Some("Lattice")
-    );
+    harness.step();
+    assert_eq!(harness.state_mut().active_tool_name(), start);
     key(&mut harness, Key::Enter, Modifiers::NONE);
     assert_eq!(positions(&harness), original);
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(edits(&harness), before);
 
     // Switching tools applies a pending bend rather than losing it.
+    key(&mut harness, Key::T, Modifiers::NONE);
+    harness.step();
+    bend_top_row(&mut harness);
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));

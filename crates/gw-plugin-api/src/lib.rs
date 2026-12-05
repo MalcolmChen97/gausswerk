@@ -191,9 +191,32 @@ pub trait Tool {
     /// widgets out in a row, so keep them compact (toggles, short sliders,
     /// drag values) and put rarely changed options in
     /// `gw_plugin_kit::widgets::more_options`. A button there can edit
-    /// through `ctx` (an Apply), as a panel's can; the edit is made at the
-    /// end of the frame.
+    /// through `ctx`, as a panel's can; the edit is made at the end of the
+    /// frame. A tool with an [`Self::action`] draws them in its command
+    /// panel instead, top to bottom, and its main action isn't among them.
     fn options_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
+
+    /// The tool's main action ("Align", "Level"), which makes it a command
+    /// with handles: picked, it opens the command panel at the viewport's
+    /// lower left, as a dialog with an action does ([`Panel::action`]),
+    /// with its name, its [`Self::options_ui`], and at the bottom
+    /// `Cancel  Esc` and this button with `Enter`, disabled with
+    /// [`DialogAction::why_not`] under it, [`DialogAction::outcome`]
+    /// above. The pointer works on its handles in the viewport. The button
+    /// or Enter calls [`Self::run_action`]; Cancel or Escape calls
+    /// [`Self::cancel`]; either way the tool used before comes back. Leaving
+    /// it any other way keeps the work ([`Self::take_pending`],
+    /// [`Self::deactivate`]). So list neither Enter nor Escape in
+    /// [`Self::keys`]: they're on the buttons. `None` (the default): an
+    /// ordinary tool. Asked every frame it's active.
+    fn action(&self, _ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        None
+    }
+
+    /// Does the tool's main action ([`Self::action`]): its button was
+    /// clicked, or Enter pressed, while it could run. Its edit should be one
+    /// undo step. The tool is left right after.
+    fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
@@ -238,7 +261,9 @@ pub trait Tool {
 
     /// Escape was pressed while no drag was in progress: drop the pending
     /// edit, if any, and return `true` if there was one. The tool stays
-    /// active either way (only picking another tool leaves it).
+    /// active either way (only picking another tool leaves it), unless it's
+    /// a command with handles ([`Self::action`]), which Escape (or its
+    /// Cancel) leaves after this.
     fn cancel(&mut self) -> bool {
         false
     }
@@ -930,7 +955,7 @@ pub struct DialogAction {
     pub label: String,
     /// What it does, in a sentence or two: the button's tooltip.
     pub hint: String,
-    /// Why it can't run now (the disabled button's tooltip); `None` when
+    /// Why it can't run now, shown under the disabled button; `None` when
     /// it can.
     pub why_not: Option<String>,
     /// The result line: what running it now would make, in a few words,
@@ -1071,7 +1096,7 @@ impl AppliesTo {
 /// More kinds of object will come (crop volumes, measurements), so a
 /// `match` on it needs a `_` arm.
 #[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActiveObject {
     /// The scene as a whole: what applies to every layer.
     Scene,

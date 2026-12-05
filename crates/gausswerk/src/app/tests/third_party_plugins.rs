@@ -70,7 +70,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert!(column::is_dialog(&panels, "Height Filter"));
     assert!(column::is_section(&panels, "Notes"));
     open_panel(&mut harness, "Thin Out");
-    harness.get_by_label("Thin out selection").click();
+    harness.get_by_label("Thin out selection Enter").click();
     harness.run_steps(2);
     let kept = selected(&harness);
     assert!((4_500..5_500).contains(&kept), "kept {kept}");
@@ -220,7 +220,16 @@ fn the_height_filter_counts_selects_measures_colors_and_draws(
     harness.run_steps(3);
     let (_, radius) = gw_core::bounds::robust_bounds(&doc(harness).splats().positions).unwrap();
     let front = harness.state().camera.eye().z.signum() * radius;
-    let at = screen_pos(harness, glam::Vec3::new(0.0, 0.0, front)) * harness.ctx.pixels_per_point();
+    // Along the near edge, where nothing floats over it.
+    let free = view_pixel(harness);
+    let at = [0.0, 0.3, -0.3, 0.6, -0.6]
+        .map(|x| {
+            screen_pos(harness, glam::Vec3::new(x * radius, 0.0, front))
+                * harness.ctx.pixels_per_point()
+        })
+        .into_iter()
+        .find(|p| free(p.x as u32, p.y as u32))
+        .expect("a point of the near edge in view");
     let image = harness.render().expect("render");
     let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
     assert!(

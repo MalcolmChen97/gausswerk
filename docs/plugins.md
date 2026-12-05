@@ -137,7 +137,16 @@ of them), whose button shows the role's tool or command used last and lists the 
 role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its
 `keys` show in the instructions at the viewport's lower right, a row a key, and its
 `options_ui` in the options bar at the viewport's top left, with an `EditorContext` like a
-panel's, so an Apply button there can make its edit.
+panel's, so a button there can make its edit.
+A tool whose work ends in one action (place points, then align; bend a lattice, then
+apply it) is a **command with handles**: its `action()` returns that action's
+`DialogAction`, as a dialog's does, and while it's active the app shows the command
+panel at the viewport's lower left with its name, its `options_ui` (top to bottom there,
+in place of the options bar) and `Cancel  Esc` beside the action's button with `Enter`.
+The button or Enter calls `run_action()`, which makes the edit (and says what it did
+with a `Notice::Done`: the panel closes); Cancel or Escape calls `cancel`. Either way the
+tool used before comes back. Leaving it another way keeps the work (`take_pending`).
+`plugins/align`, `plugins/level` and `plugins/lattice` are such tools.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
@@ -156,10 +165,11 @@ Some conventions every tool keeps:
   pointer (a brush's ring) only while `response().contains_pointer()`, which is false over
   them, or while a stroke that started in the view goes on.
 - **Escape peels off one layer per press**: while the button is held it cancels the drag
-  (`cancel_drag`), otherwise it drops a pending edit (`cancel`). It never leaves the tool.
+  (`cancel_drag`), otherwise it drops a pending edit (`cancel`). It leaves only a
+  command with handles, as its Cancel.
 - **Keys** are read in `update`, after the app's own shortcuts. A key that must win over
   the app's is taken earlier, in `claim_keys`. List every key the tool reads in `keys`,
-  with what it does (`ToolKey::new(Key::Enter, "apply")`, `ToolKey::undo("last point")`
+  with what it does (`ToolKey::new(Key::Backspace, "remove the point")`, `ToolKey::undo("last point")`
   for what Ctrl+Z does in it), rather than in the `hint`: the app names them in the
   instructions and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
   the app gives a key it takes that isn't back to its own shortcuts, and the Controls
@@ -217,13 +227,15 @@ flyouts and the palette. Choose its kind by what it's for:
   lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the
   palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
   tooltip, why it can't run now, and the result line: what running it would make, "≈ 2 026
-  splats") the app draws as the button at the bottom, and `run_action()` does it. While
-  its job runs the app shows the progress and Stop. After a run the panel's header reads
-  the result line, and once a setting changes the app offers Update, which undoes the
-  result and calls `run_action()` again, while the result is still the last undo step: it
-  compares `save_settings()` with its value at the run, so a dialog that keeps none has
-  Update all along. So the panel draws only its settings: what a run made goes in a
-  notice or a job's toast, not the panel.
+  splats") the app draws as the button at the bottom, beside Cancel, and `run_action()`
+  does it. While its job runs the button and the settings are disabled; the job's progress
+  is in the panel's header, and the panel's Cancel cancels it. After a run the panel folds to its
+  header, which reads what the run said it made (the job's message, a `set_status` or
+  a `Notice::Done`), in place of a toast. Once a setting changes the app offers Update,
+  which undoes the result and calls `run_action()` again, while the result is still the
+  last undo step: it compares `save_settings()` with its value at the run, so a dialog
+  that keeps none has Update all along. So the panel draws only its settings: no buttons
+  to run or close it, no progress, nothing about what a run made.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the
@@ -409,7 +421,9 @@ The read-only ones hand out what they return for the whole frame, so
 use. A `_mut` borrows all of `ctx` while what it returns is in use: read what else you
 need first. Results that come later (picks, hits, values, a job's end) come to your
 `answered` ([Answers that come later](#answers-that-come-later)); a job's progress is in the handle
-`run_job` returns, which `widgets::PanelJob` shows with Cancel and the outcome. What you work out from
+`run_job` returns, and the app shows it: a command's in its panel's header, any other in the top
+bar, with Cancel. `widgets::PanelJob`
+follows the handle (`poll()` every frame) and keeps how it ended. What you work out from
 the document to show every frame (a count, an area) can wait in a kit `PerEdit`, which
 works it out again only once the document changes.
 

@@ -572,9 +572,10 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
     for tool in [Key::W, Key::T] {
         key(&mut harness, tool, Modifiers::NONE);
         harness.step();
-        // Rest the pointer in the viewport, away from the gizmo.
+        // Rest the pointer in the viewport, away from the gizmo and the
+        // command panel at the lower left.
         let view = harness.state().viewport.rect;
-        let a = view.center() + egui::vec2(-view.width() * 0.3, view.height() * 0.3);
+        let a = view.center() + egui::vec2(view.width() * 0.25, view.height() * 0.2);
         let b = a + egui::vec2(60.0, -30.0);
         harness.event(Event::PointerMoved(a));
         harness.step();

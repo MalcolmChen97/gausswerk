@@ -12,7 +12,8 @@ use gw_core::Edit;
 use gw_core::scene_setup::{SceneMove, floor_up, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Role, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+    Answer, DialogAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey, glam,
+    gw_core, icons,
 };
 use gw_plugin_kit::plane::{FitError, Plane};
 
@@ -68,8 +69,6 @@ pub struct LevelTool {
     /// Wall mode: the axis the wall's front is turned to face; `None`, or
     /// one that isn't horizontal (the up axis changed), is the nearest.
     toward: Option<Vec3>,
-    /// What the last Level or Align heading did.
-    note: Option<String>,
     /// The last Level, which Flip can turn over.
     flip: Option<Flip>,
     /// The scene's up, for the options panel (which has no context).
@@ -107,14 +106,14 @@ impl LevelTool {
         }
     }
 
-    fn turn(&mut self, ctx: &mut EditorContext<'_>) {
+    /// Levels the scene (or aligns its heading) from the points, saying
+    /// what it did.
+    fn turn(&mut self, ctx: &mut EditorContext<'_>) -> Option<String> {
         let up = ctx.camera().up_frame * Vec3::Y;
-        let Ok(plan) = self.plan(up) else {
-            return;
-        };
-        let name = match self.mode {
-            Mode::Floor => "Level Scene",
-            Mode::Wall => "Align Heading",
+        let plan = self.plan(up).ok()?;
+        let (name, done) = match self.mode {
+            Mode::Floor => ("Level Scene", "Levelled the scene"),
+            Mode::Wall => ("Align Heading", "Aligned the heading"),
         };
         let scene_move = plan.scene_move;
         ctx.edit(name, Edit::MoveScene { scene_move });
@@ -123,7 +122,10 @@ impl LevelTool {
         // Done with them; undo then undoes the move, not a point.
         self.points.clear();
         self.picker.moved();
-        self.note = Some(format!("Turned by {:.2}°", plan.scene_move.angle_degrees()));
+        Some(format!(
+            "{done}: turned by {:.2}°",
+            plan.scene_move.angle_degrees()
+        ))
     }
 
     fn draw(&self, ctx: &ToolContext<'_>, up: Vec3) {
@@ -296,15 +298,7 @@ impl Tool for LevelTool {
     }
 
     fn keys(&self) -> Vec<ToolKey> {
-        let apply = match self.mode {
-            Mode::Floor => "Level",
-            Mode::Wall => "Align heading",
-        };
-        vec![
-            ToolKey::new(egui::Key::Enter, apply),
-            ToolKey::undo("last point"),
-            ToolKey::new(egui::Key::Escape, "cancel"),
-        ]
+        vec![ToolKey::undo("last point")]
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -326,24 +320,6 @@ impl Tool for LevelTool {
             });
         if self.mode != before {
             self.cancel();
-        }
-        let (button, hover) = match self.mode {
-            Mode::Floor => ("Level", "Turn every layer so the floor's plane is level"),
-            Mode::Wall => (
-                "Align heading",
-                "Turn every layer about up so the wall faces along the chosen axis",
-            ),
-        };
-        let plan = self.plan(up);
-        let ready = plan.is_ok();
-        let why = plan.err().unwrap_or_default();
-        if ui
-            .add_enabled(ready, egui::Button::new(button))
-            .on_hover_text(hover)
-            .on_disabled_hover_text(why)
-            .clicked()
-        {
-            self.turn(ctx);
         }
         self.picker.radius_ui(ui);
         match self.mode {
@@ -368,26 +344,45 @@ impl Tool for LevelTool {
                     );
             }
         }
-        if let Some(note) = &self.note {
-            ui.label(egui::RichText::new(note).small().weak());
-        }
+        // While the levelling is the last change: picked again after a
+        // floor came out upside down.
         if let Some(flip) = &mut self.flip
             && flip.ui(ui, ctx)
         {
-            self.note = Some("Turned over".into());
+            ctx.notify(Notice::Done, "Turned the scene over");
+        }
+    }
+
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let (label, hint) = match self.mode {
+            Mode::Floor => ("Level", "Turn every layer so the floor's plane is level"),
+            Mode::Wall => (
+                "Align heading",
+                "Turn every layer about up so the wall faces along the chosen axis",
+            ),
+        };
+        let plan = self.plan(self.up);
+        let outcome = plan.as_ref().map_or_else(
+            |_| String::new(),
+            |plan| format!("Turns by {:.2}°", plan.scene_move.angle_degrees()),
+        );
+        Some(DialogAction {
+            hint: hint.into(),
+            why_not: plan.err().map(str::to_owned).or_else(|| ctx.why_no_edit()),
+            outcome,
+            ..DialogAction::new(label)
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        if let Some(done) = self.turn(ctx) {
+            ctx.notify(Notice::Done, done);
         }
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        // Not while typing into a field elsewhere.
-        let enter = !ctx.ui().ctx().egui_wants_keyboard_input()
-            && ctx.ui().input(|i| i.key_pressed(egui::Key::Enter));
-        if enter {
-            self.turn(ctx);
-        }
         if let Some((point, _)) = self.picker.update(ctx) {
             self.points.push(point);
-            self.note = None;
             self.flip = None;
         }
         self.up = ctx.camera().up_frame * Vec3::Y;
@@ -406,7 +401,6 @@ impl Tool for LevelTool {
         let had = !self.points.is_empty();
         self.points.clear();
         self.picker.reset();
-        self.note = None;
         self.flip = None;
         had
     }

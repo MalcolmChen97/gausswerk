@@ -144,10 +144,8 @@ impl Panel for FillPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         // Why it can't fill is the button's (`DialogAction::why_not`), what
-        // it made the toast's.
-        if self.job.ui(ui) {
-            ui.separator();
-        }
+        // it made the panel's header; the app shows its progress.
+        self.job.poll();
         self.settings_ui(ui);
     }
 }

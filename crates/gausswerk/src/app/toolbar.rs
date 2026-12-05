@@ -172,8 +172,12 @@ impl GausswerkApp {
             widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
         // What it asks for is done with the panels' and menu items', at the
-        // end of the frame.
-        if let (Some(doc), Some(target)) = (&self.document, target) {
+        // end of the frame. A command with handles draws its own in the
+        // command panel.
+        let in_panel = self.dialogs.tool_command() == Some(i);
+        if let (Some(doc), Some(target)) = (&self.document, target)
+            && !in_panel
+        {
             let mut editor =
                 self.shared
                     .context(doc, busy, target, camera, &mut self.frame_actions);

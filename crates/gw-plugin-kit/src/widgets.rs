@@ -210,7 +210,9 @@ pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool
 
 /// A panel's background job and the message about how the last one went:
 /// start it with [`PanelJob::start`] (from [`gw_plugin_api::EditorContext::run_job`]),
-/// then call [`PanelJob::ui`] every frame.
+/// then call [`PanelJob::poll`] every frame. The app shows the job's
+/// progress and Cancel, in the command panel's header and footer for a
+/// command's, otherwise in the top bar, so the panel doesn't.
 #[derive(Default)]
 pub struct PanelJob {
     running: Option<JobHandle>,
@@ -229,32 +231,29 @@ impl PanelJob {
         self.running.is_some()
     }
 
-    /// While the job runs: shows its progress with a Cancel button and
-    /// returns `true`. Once it has ended, keeps its message in `status`.
-    pub fn ui(&mut self, ui: &mut egui::Ui) -> bool {
+    /// Follows the job: whether it's still running. Once it has ended,
+    /// keeps its message in `status`.
+    pub fn poll(&mut self) -> bool {
         let Some(handle) = &self.running else {
             return false;
         };
         match handle.outcome() {
-            None => {
-                ui.horizontal(|ui| {
-                    if ui.button("Cancel").clicked() {
-                        handle.cancel();
-                    }
-                    ui.add(
-                        egui::ProgressBar::new(handle.fraction())
-                            .show_percentage()
-                            .animate(true),
-                    );
-                });
-                true
-            }
+            None => true,
             Some(outcome) => {
                 self.status = outcome.message().to_owned();
                 self.running = None;
                 false
             }
         }
+    }
+
+    /// [`Self::poll`], from when the panel drew the job's progress.
+    #[deprecated(
+        since = "0.7.0",
+        note = "the app shows a job's progress: call `PanelJob::poll`"
+    )]
+    pub fn ui(&mut self, _ui: &mut egui::Ui) -> bool {
+        self.poll()
     }
 }
 
