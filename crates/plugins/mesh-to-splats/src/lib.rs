@@ -10,8 +10,8 @@ use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
-    BakeFinish, BakeRequest, DialogAction, EditorContext, JobError, Panel, PanelCategory, Progress,
-    RefineRequest,
+    BakeFinish, BakeRequest, DialogAction, EditorContext, JobError, Panel, Progress, RefineRequest,
+    Role,
 };
 use gw_plugin_api::{egui, gw_core};
 
@@ -116,8 +116,8 @@ impl Panel for BakePanel {
         &["bake", "convert"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Generate
+    fn role(&self) -> Role {
+        Role::Create
     }
 
     fn is_dialog(&self) -> bool {

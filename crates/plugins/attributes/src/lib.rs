@@ -19,7 +19,7 @@ use gw_core::mesh::Id;
 use gw_core::{SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    EditorContext, Panel, PanelCategory, SelectionKey, SelectionStep, glam, gw_core, icons,
+    EditorContext, Panel, Role, SelectionKey, SelectionStep, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -526,8 +526,12 @@ impl Panel for AttributePanel {
         ]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Edit
+    fn role(&self) -> Role {
+        Role::Select
+    }
+
+    fn icon(&self) -> &str {
+        icons::SLIDERS_HORIZONTAL
     }
 
     /// An operation: set up, run (live) and closed, as Decimate is. Its

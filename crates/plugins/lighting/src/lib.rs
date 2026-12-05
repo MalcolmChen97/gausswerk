@@ -15,8 +15,8 @@ use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
-    OpenMode, Panel, PanelCategory, Request, RequestId, Section, SectionGroup, ViewOutput,
-    ViewRequest, gw_core, icons,
+    OpenMode, Panel, Request, RequestId, Section, SectionGroup, ViewOutput, ViewRequest, gw_core,
+    icons,
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
@@ -95,10 +95,6 @@ impl Panel for EnvironmentSection {
         &["sky", "hdri", "background", "lighting", "capture"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
-    }
-
     fn in_properties(&self) -> bool {
         true
     }
@@ -162,10 +158,6 @@ impl Panel for SunSection {
 
     fn keywords(&self) -> &[&str] {
         &["light", "shadows", "azimuth", "elevation", "lighting"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
     }
 
     fn in_properties(&self) -> bool {
@@ -232,10 +224,6 @@ impl Panel for RelightSection {
 
     fn keywords(&self) -> &[&str] {
         &["relight", "splats", "bake", "sky occlusion", "lighting"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
     }
 
     fn in_properties(&self) -> bool {
@@ -309,10 +297,6 @@ impl Panel for ContactShadowsSection {
         &["ambient occlusion", "ao", "shadows", "lighting"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
-    }
-
     fn in_properties(&self) -> bool {
         true
     }
@@ -366,10 +350,6 @@ impl Panel for ExposureSection {
 
     fn keywords(&self) -> &[&str] {
         &["brightness", "ev", "tone mapping", "output", "lighting"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
     }
 
     fn in_properties(&self) -> bool {

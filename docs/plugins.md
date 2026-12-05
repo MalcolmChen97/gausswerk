@@ -103,7 +103,7 @@ when the API only grows:
   with `..` for the rest: `SelectionStep { mode, finish, ..SelectionStep::new(shape) }`.
 - **Enums the app hands you** that may grow are `#[non_exhaustive]` (`JobOutcome`,
   `Orientation`, `ViewImage`): match with a `_` arm, or use their methods.
-- **Enums you hand the app** (`ToolAction`, `Menu`, `PanelCategory`, ...) may gain kinds
+- **Enums you hand the app** (`ToolAction`, `Menu`, `Role`, ...) may gain kinds
   too, but aren't marked, so the app's own matches stay exhaustive: don't match on them
   without a `_` arm.
 - **Structs the app hands you** (the contexts, the settings) may gain fields: read them
@@ -131,13 +131,18 @@ too, the words a user who doesn't know the name would type ("trim" for Crop).
 egui `ui()`, the viewport's `response()`, a 2D `painter()` and a 3D `scene()` painter, the
 camera matrices (`view()`), and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
 `points_to_px` turn screen positions and lengths into the viewport pixels a
-`SelectionShape` is in. Its `icon` (one of `icons`) and `group` place it in the tool
-strip, its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
+`SelectionShape` is in. Its `icon` (one of `icons`) and `role` place it on the rail:
+a `Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
+of them), whose button shows the role's tool or command used last and lists the rest, the
+role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its `keys` show in the status bar,
 and its `options_ui` above the viewport, with an `EditorContext` like a panel's, so an
 Apply button there can make its edit.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
+A plugin written for 0.6 gives a `Tool::group` (`ToolGroup`) and a `Panel::category`
+(`PanelCategory`) instead of roles: both are deprecated, and still give it a role (and a
+panel its icon, and the outliner its place) until they're removed.
 `deactivate` is called when another tool is chosen: drop any half-finished interaction
 there.
 
@@ -178,9 +183,9 @@ Read these for more:
 ### Panels
 
 A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport: the
-outliner on top (the first `Scene` page, the built-in Layers panel), the context area
-below it. Its `category` groups it in the Window menu and gives it an `icon`, unless it
-names its own. Choose its kind by what it's for:
+outliner on top (the panel whose `is_outliner()` is true, the built-in Layers panel), the
+context area below it. Its `icon` shows before its title in the Window menu, the rail's
+flyouts and the palette. Choose its kind by what it's for:
 
 - a **page** for what's looked at or changed now and then on its own (lighting): opened
   from the Window menu or the palette, it takes the context area until it's closed;
@@ -205,7 +210,8 @@ names its own. Choose its kind by what it's for:
   under `widgets::advanced`;
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
   (Decimate, Fill Holes, the example's Thin Out), opened in the context area from the
-  Splats menu or the palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
+  flyout of its `role` on the rail (a `Role`, as for tools), the Splats menu or the
+  palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
   can't run now, and the result line: what running it would make, "≈ 2 026 splats") the
   app draws as the button beside Cancel at the bottom, and `run_action()` does it. After
   a run the app keeps the dialog open, reading "Applied", with Done, and Re-run, which

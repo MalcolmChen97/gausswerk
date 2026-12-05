@@ -18,8 +18,7 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    EditorContext, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, ViewInfo, glam, gw_core,
-    icons,
+    EditorContext, Role, SharedOptions, Tool, ToolContext, ToolKey, ViewInfo, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -508,8 +507,8 @@ impl Tool for LatticeTool {
         icons::GRID_NINE
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Deform
+    fn role(&self) -> Role {
+        Role::Transform
     }
 
     fn description(&self) -> Option<&str> {

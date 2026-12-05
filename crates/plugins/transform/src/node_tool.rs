@@ -12,8 +12,7 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    ActiveObject, AppEvent, EditorContext, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup,
-    icons,
+    ActiveObject, AppEvent, EditorContext, Role, SelectionStep, StrokeUse, Tool, ToolContext, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay;
@@ -234,8 +233,8 @@ impl Tool for NodeTool {
         icons::CUBE_FOCUS
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Transform
+    fn role(&self) -> Role {
+        Role::Transform
     }
 
     fn description(&self) -> Option<&str> {

@@ -13,7 +13,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{EditorContext, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons};
+use gw_plugin_api::{EditorContext, Role, Tool, ToolContext, ToolKey, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
@@ -544,8 +544,8 @@ impl Tool for CropTool {
         icons::CROP
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Transform
+    fn role(&self) -> Role {
+        Role::CleanUp
     }
 
     fn description(&self) -> Option<&str> {

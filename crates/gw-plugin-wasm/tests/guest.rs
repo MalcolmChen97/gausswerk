@@ -24,8 +24,8 @@ use gw_plugin_api::gw_core::{
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError,
     JobOutcome, JobOutput, LightingSettings, MeshFormat, Notice, OverlayContext, Reader, Registry,
-    Request, RequestId, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
-    StrokeUse, Tool, ToolAction, ToolContext, ToolGroup, TransformSettings, TransformTarget,
+    Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions,
+    SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget,
     ViewInfo, ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
@@ -2617,7 +2617,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     let tool = harness.state_mut().tool();
     assert_eq!(tool.icon(), icons::ERASER);
     assert_eq!(tool.shortcut(), Some(egui::Key::X));
-    assert_eq!(tool.group(), ToolGroup::Paint);
+    assert_eq!(tool.role(), Role::Color);
     assert_eq!(tool.shared_options(), SharedOptions::NONE);
 
     let (a, b) = (

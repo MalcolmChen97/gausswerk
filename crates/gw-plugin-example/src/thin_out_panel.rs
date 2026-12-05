@@ -10,7 +10,7 @@
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
-use gw_plugin_api::{DialogAction, EditorContext, Panel, PanelCategory, serde_json};
+use gw_plugin_api::{DialogAction, EditorContext, Panel, Role, icons, serde_json};
 
 /// The panel's settings, remembered between sessions (see
 /// `save_settings`). serde comes through the plugin API, so `crate` tells
@@ -38,8 +38,12 @@ impl Panel for ThinOutPanel {
 
     /// Listed with the operations that process splats (Decimate) in the
     /// Splats menu.
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Process
+    fn role(&self) -> Role {
+        Role::CleanUp
+    }
+
+    fn icon(&self) -> &str {
+        icons::MAGIC_WAND
     }
 
     /// Set up and run now and then: a command (Splats → Thin Out…) opened

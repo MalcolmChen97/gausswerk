@@ -4,7 +4,7 @@
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
 use gw_plugin_api::{
-    Asker, CameraMove, Menu, SelectionSettings, SharedOptions, StandardView, ToolGroup, icons,
+    Asker, CameraMove, Menu, Role, SelectionSettings, SharedOptions, StandardView, icons,
 };
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
@@ -101,9 +101,9 @@ impl GausswerkApp {
         let mut chosen = None;
         let tools = self.registry.tools_mut();
         let mut first = true;
-        for group in ToolGroup::ALL {
+        for role in Role::ALL {
             let mut members = (0..tools.len())
-                .filter(|&i| tools[i].group() == group)
+                .filter(|&i| tools[i].role() == role)
                 .peekable();
             if members.peek().is_none() {
                 continue;

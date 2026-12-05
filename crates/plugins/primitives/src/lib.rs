@@ -10,7 +10,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, Panel, PanelCategory, glam, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, Panel, Role, glam, gw_core};
 use gw_plugin_kit::widgets;
 
 /// The Primitives plugin.
@@ -393,8 +393,8 @@ impl Panel for PrimitivesPanel {
         ]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Generate
+    fn role(&self) -> Role {
+        Role::Create
     }
 
     fn is_dialog(&self) -> bool {

@@ -18,7 +18,7 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    EditorContext, JobHandle, JobOutput, SelectionStep, StrokeUse, Tool, ToolContext, ToolGroup,
+    EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeUse, Tool, ToolContext,
     ToolKey, icons, serde_json,
 };
 use gw_plugin_kit::Slot;
@@ -252,8 +252,8 @@ impl Tool for SeparateTool {
         icons::SELECTION_FOREGROUND
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Select
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn keywords(&self) -> &[&str] {

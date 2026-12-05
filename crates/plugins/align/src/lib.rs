@@ -8,7 +8,7 @@ use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Tool, ToolContext, ToolGroup, ToolKey, glam, gw_core, icons,
+    Answer, EditorContext, RequestId, Role, Tool, ToolContext, ToolKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -363,8 +363,8 @@ impl Tool for AlignTool {
         icons::GIT_DIFF
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Transform
+    fn role(&self) -> Role {
+        Role::Transform
     }
 
     fn description(&self) -> Option<&str> {

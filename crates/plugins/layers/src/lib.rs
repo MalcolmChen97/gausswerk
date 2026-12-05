@@ -11,9 +11,7 @@ mod tree;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
-use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelCategory, gw_core, icons, modifier_mode,
-};
+use gw_plugin_api::{ActiveObject, EditorContext, Panel, gw_core, icons, modifier_mode};
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
@@ -562,8 +560,8 @@ impl Panel for LayersPanel {
         ]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Scene
+    fn is_outliner(&self) -> bool {
+        true
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

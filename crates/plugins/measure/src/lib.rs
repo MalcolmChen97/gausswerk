@@ -440,6 +440,10 @@ fn format_deltas(d: Vec3, units_per_meter: Option<f32>) -> String {
 }
 
 impl Tool for MeasureTool {
+    fn role(&self) -> gw_plugin_api::Role {
+        gw_plugin_api::Role::Measure
+    }
+
     fn name(&self) -> &str {
         "Measure"
     }

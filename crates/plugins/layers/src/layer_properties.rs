@@ -3,9 +3,7 @@
 
 use gw_core::{ColorAdjust, ContactShadowSettings, Layer, LayerChange};
 use gw_plugin_api::egui;
-use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelCategory, Section, SectionGroup, gw_core, icons,
-};
+use gw_plugin_api::{ActiveObject, EditorContext, Panel, Section, SectionGroup, gw_core, icons};
 use gw_plugin_kit::widgets::icon_toggle;
 
 use crate::LayersPanel;
@@ -46,10 +44,6 @@ impl Panel for LookSection {
 
     fn keywords(&self) -> &[&str] {
         &["color", "hue", "saturation", "brightness", "opacity"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Scene
     }
 
     fn in_properties(&self) -> bool {
@@ -152,10 +146,6 @@ impl Panel for LightSection {
 
     fn keywords(&self) -> &[&str] {
         &["shadows", "relit", "relight", "baked", "contact shadows"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Scene
     }
 
     fn in_properties(&self) -> bool {

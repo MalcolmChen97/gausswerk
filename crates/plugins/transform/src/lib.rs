@@ -23,8 +23,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    AppliesTo, EditorContext, Panel, PanelCategory, Section, SectionGroup, SharedOptions, Tool,
-    ToolContext, ToolGroup, ToolKey, TransformTarget, glam, gw_core, icons,
+    AppliesTo, EditorContext, Panel, Role, Section, SectionGroup, SharedOptions, Tool, ToolContext,
+    ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::{Flip, widgets};
@@ -172,8 +172,8 @@ impl Tool for TransformTool {
         }
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Transform
+    fn role(&self) -> Role {
+        Role::Transform
     }
 
     fn description(&self) -> Option<&str> {
@@ -570,10 +570,6 @@ impl Panel for TransformPanel {
             "pivot",
             "level scene",
         ]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Edit
     }
 
     fn in_properties(&self) -> bool {

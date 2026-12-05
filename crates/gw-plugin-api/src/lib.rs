@@ -106,7 +106,17 @@ pub trait Tool {
         icons::WRENCH
     }
 
-    /// Where the tool goes in the tool strip.
+    /// Its role: the rail button it's under, with the commands that do the
+    /// same kind of thing. By default derived from [`Tool::group`]
+    /// (Deform is Transform, Paint is Color, Other is More).
+    fn role(&self) -> Role {
+        #[expect(deprecated, reason = "the role of a tool written for groups")]
+        self.group().role()
+    }
+
+    /// Its group in the tool strip before there were roles.
+    #[deprecated(since = "0.7.0", note = "use `Tool::role`")]
+    #[expect(deprecated, reason = "the deprecated item's own type")]
     fn group(&self) -> ToolGroup {
         ToolGroup::Other
     }
@@ -381,7 +391,57 @@ impl ToolKey {
     }
 }
 
-/// Groups of tools in the tool strip, in strip order.
+/// What a tool or a command is for, by the user's task: its button on the
+/// rail, in this order. The set is fixed; a tool or command picks one rather
+/// than getting a button of its own. Each button shows one member (the one
+/// used last) and lists the rest in its flyout, tools and commands together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Role {
+    /// Picking splats and faces: the selection tools, Select by Attributes.
+    Select,
+    /// Moving, turning and bending what's there: the gizmo, the lattice,
+    /// aligning and levelling.
+    Transform,
+    /// Getting rid of what isn't wanted: crop volumes, Decimate, Fill
+    /// Holes.
+    CleanUp,
+    /// Changing the splats' colors, by hand or from the scene's light.
+    Color,
+    Measure,
+    /// Making a new layer, such as a mesh from splats or a primitive.
+    Create,
+    /// For what fits none of the others: shown only when something is in
+    /// it.
+    More,
+}
+
+impl Role {
+    pub const ALL: [Role; 7] = [
+        Self::Select,
+        Self::Transform,
+        Self::CleanUp,
+        Self::Color,
+        Self::Measure,
+        Self::Create,
+        Self::More,
+    ];
+
+    /// Its name, as the rail's tooltips and the command palette show it.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Select => "Select",
+            Self::Transform => "Transform",
+            Self::CleanUp => "Clean up",
+            Self::Color => "Color",
+            Self::Measure => "Measure",
+            Self::Create => "Create",
+            Self::More => "More",
+        }
+    }
+}
+
+/// Groups of tools in the tool strip before there were roles.
+#[deprecated(since = "0.7.0", note = "use `Role`")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolGroup {
     Select,
@@ -392,6 +452,7 @@ pub enum ToolGroup {
     Other,
 }
 
+#[expect(deprecated, reason = "the deprecated type's own items")]
 impl ToolGroup {
     pub const ALL: [ToolGroup; 5] = [
         Self::Select,
@@ -400,11 +461,25 @@ impl ToolGroup {
         Self::Paint,
         Self::Other,
     ];
+
+    /// The role of a tool in this group.
+    pub fn role(self) -> Role {
+        match self {
+            Self::Select => Role::Select,
+            Self::Transform | Self::Deform => Role::Transform,
+            Self::Paint => Role::Color,
+            Self::Other => Role::More,
+        }
+    }
 }
 
-/// What a panel is for. It groups the Window menu, picks the panel's place
-/// in the default layout, and Generate and Process panels are also listed in
-/// the Splats menu.
+/// What a panel was for before there were roles: a command's role, the
+/// outliner (the first Scene page) and a panel's default icon come from it
+/// for a panel written for categories.
+#[deprecated(
+    since = "0.7.0",
+    note = "use `Panel::role`, `Panel::is_outliner` and `Panel::icon`"
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelCategory {
     /// What's in the scene: layers, nodes.
@@ -420,6 +495,7 @@ pub enum PanelCategory {
     Other,
 }
 
+#[expect(deprecated, reason = "the deprecated type's own items")]
 impl PanelCategory {
     pub const ALL: [PanelCategory; 6] = [
         Self::Scene,
@@ -676,13 +752,42 @@ pub trait Panel {
     /// Its title, which also names it to [`ToolAction::ShowPanel`].
     fn title(&self) -> &str;
 
+    /// What it was for before there were roles.
+    #[deprecated(since = "0.7.0", note = "use `Panel::role` and `Panel::is_outliner`")]
+    #[expect(deprecated, reason = "the deprecated item's own type")]
     fn category(&self) -> PanelCategory {
         PanelCategory::Other
     }
 
-    /// Shown before its title in the Window menu and the command palette: one of
-    /// [`icons`]. By default its category's.
+    /// A command's role: the rail button whose flyout lists it. By default
+    /// derived from [`Panel::category`] (Edit is Transform, Generate is
+    /// Create, Process is Clean up, the rest More). Only commands
+    /// ([`Self::is_dialog`]) are on the rail.
+    fn role(&self) -> Role {
+        #[expect(deprecated, reason = "the role of a panel written for categories")]
+        match self.category() {
+            PanelCategory::Edit => Role::Transform,
+            PanelCategory::Generate => Role::Create,
+            PanelCategory::Process => Role::CleanUp,
+            PanelCategory::Scene | PanelCategory::Setup | PanelCategory::Other => Role::More,
+        }
+    }
+
+    /// Whether it's the outliner, the tree of the scene's objects at the top
+    /// of the column (the built-in Layers panel); the first panel that says so
+    /// is. By default, a [`Panel::category`] Scene panel that's neither a
+    /// command nor a section.
+    fn is_outliner(&self) -> bool {
+        #[expect(deprecated, reason = "the outliner of a panel written for categories")]
+        let scene = self.category() == PanelCategory::Scene;
+        scene && !self.is_dialog() && !self.in_properties()
+    }
+
+    /// Shown before its title in the Window menu, the rail's flyouts and the
+    /// command palette: one of [`icons`]. By default a puzzle piece, or for a
+    /// panel written for categories, its category's.
     fn icon(&self) -> &str {
+        #[expect(deprecated, reason = "the icon of a panel written for categories")]
         self.category().icon()
     }
 
@@ -698,8 +803,8 @@ pub trait Panel {
         &[]
     }
 
-    /// Whether it's a command, opened from the Splats menu or the command
-    /// palette in place of the sections (floating while the panels are
+    /// Whether it's a command, opened from the rail (its [`Self::role`]'s
+    /// flyout) or the command palette in place of the sections (floating while the panels are
     /// hidden): for operations that are set up and run now and then, such
     /// as Decimate. One is open at a time: opening another closes it. It
     /// stays open after running, to show the job's progress and run it

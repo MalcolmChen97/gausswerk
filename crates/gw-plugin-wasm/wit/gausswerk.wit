@@ -233,7 +233,9 @@ interface panels {
     use types.{action, rgb, line, marker};
     use host.{document};
 
-    // The panel's group in the Window menu.
+    // What the panel is for. It gives a command its role on the rail (edit:
+    // Transform, generate: Create, process: Clean up, the rest: More) and
+    // the panel its icon.
     enum category {
         scene,
         edit,
@@ -1171,7 +1173,8 @@ interface tools {
     use panels.{widget, event};
     use tool-control.{gizmo-transform};
 
-    // Where a tool goes in the tool strip.
+    // Gives the tool its role on the rail: select is Select, transform and
+    // deform Transform, paint Color, other More.
     enum tool-group {
         select,
         transform,

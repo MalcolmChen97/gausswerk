@@ -107,7 +107,7 @@ struct Entry {
     /// Stable across sessions, for the recent list: kind and name.
     id: String,
     name: String,
-    /// Where else it is: "Tool", "Edit menu", "Panel · Process"…
+    /// Where else it is: "Tool", "Edit menu", "Command · Clean up"…
     place: String,
     icon: String,
     keys: Option<String>,
@@ -363,7 +363,6 @@ impl GausswerkApp {
             })
             .collect();
         for page in column::pages(&panels) {
-            let category = page.category(&panels);
             let (hint, keywords) = match &page {
                 Page::History => (
                     Some("The undo history: click a step to go back to it".to_owned()),
@@ -382,7 +381,7 @@ impl GausswerkApp {
                 ..Entry::new(
                     format!("panel/{title}"),
                     title,
-                    format!("Panel · {}", category.label()),
+                    "Page",
                     page.icon(&panels),
                     Action::Page(page),
                 )
@@ -409,7 +408,7 @@ impl GausswerkApp {
                 ..Entry::new(
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
-                    format!("Splats {} {}", icons::CARET_RIGHT, panel.category.label()),
+                    format!("Command · {}", panel.role.label()),
                     &panel.icon,
                     Action::Page(Page::Panel(panel.title.clone())),
                 )

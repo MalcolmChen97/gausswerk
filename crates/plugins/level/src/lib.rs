@@ -12,7 +12,7 @@ use gw_core::Edit;
 use gw_core::scene_setup::{SceneMove, floor_up, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+    Answer, EditorContext, RequestId, Role, Tool, ToolContext, ToolKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::plane::{FitError, Plane};
 
@@ -251,6 +251,10 @@ fn axis_name(axis: Vec3) -> &'static str {
 }
 
 impl Tool for LevelTool {
+    fn role(&self) -> Role {
+        Role::Transform
+    }
+
     fn name(&self) -> &str {
         "Level"
     }

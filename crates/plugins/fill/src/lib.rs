@@ -7,7 +7,7 @@ use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{Edit, LayerChange, NewLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, PanelCategory, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, Role, gw_core};
 
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::widgets::{splat_style_ui, variation_ui};
@@ -112,8 +112,8 @@ impl Panel for FillPanel {
         &["gaps", "patch", "repair", "inpaint"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Generate
+    fn role(&self) -> Role {
+        Role::CleanUp
     }
 
     fn is_dialog(&self) -> bool {

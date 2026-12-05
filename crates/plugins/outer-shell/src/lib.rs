@@ -14,7 +14,7 @@ use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::{Edit, Faces};
 use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, Role, glam, gw_core};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::Slot;
@@ -122,8 +122,8 @@ impl Panel for ShellPanel {
         &["interior", "inside", "hidden faces", "clean up"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Process
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn is_dialog(&self) -> bool {

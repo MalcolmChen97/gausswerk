@@ -8,8 +8,8 @@ use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    EditorContext, SelectionStep, SharedOptions, Tool, ToolContext, ToolGroup, ToolKey, glam,
-    gw_core, icons,
+    EditorContext, Role, SelectionStep, SharedOptions, Tool, ToolContext, ToolKey, glam, gw_core,
+    icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -149,8 +149,8 @@ impl Tool for BoxSelect {
         icons::SELECTION
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Select
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn description(&self) -> Option<&str> {
@@ -282,8 +282,8 @@ impl Tool for BrushSelect {
         icons::CIRCLE_DASHED
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Select
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn description(&self) -> Option<&str> {
@@ -411,8 +411,8 @@ impl Tool for LassoSelect {
         icons::LASSO
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Select
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn description(&self) -> Option<&str> {

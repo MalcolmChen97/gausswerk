@@ -12,8 +12,8 @@
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, RequestId, Tool, ToolContext, ToolGroup, ToolKey,
-    ViewInfo, icons,
+    Answer, EditorContext, OverlayContext, RequestId, Role, Tool, ToolContext, ToolKey, ViewInfo,
+    icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -38,8 +38,8 @@ impl Tool for ProbeTool {
         icons::CROSSHAIR
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Other
+    fn role(&self) -> Role {
+        Role::More
     }
 
     fn description(&self) -> Option<&str> {

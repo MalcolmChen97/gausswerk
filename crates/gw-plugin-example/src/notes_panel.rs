@@ -8,7 +8,7 @@
 
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Edit;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, Panel};
 
 /// Where the note is kept in a layer's plugin data.
 pub const NOTE_KEY: &str = "example/note";
@@ -28,10 +28,6 @@ impl Panel for NotesPanel {
 
     fn icon(&self) -> &str {
         gw_plugin_api::icons::NOTEPAD
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Scene
     }
 
     /// The note is the active layer's: one of its sections, with that

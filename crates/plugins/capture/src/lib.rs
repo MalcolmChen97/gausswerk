@@ -20,7 +20,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::serde_json;
 use gw_plugin_api::{
     AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext,
-    Panel, PanelCategory, Registry, Section, SectionGroup, ViewOutput, ViewRequest, glam, gw_core,
+    Panel, Registry, Section, SectionGroup, ViewOutput, ViewRequest, glam, gw_core,
 };
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, PanelJob};
@@ -305,10 +305,6 @@ impl Panel for CapturePanel {
 
     fn keywords(&self) -> &[&str] {
         &["colmap", "cameras", "images", "photos", "dataset"]
-    }
-
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Setup
     }
 
     /// The active layer's capture: with that layer's other properties.

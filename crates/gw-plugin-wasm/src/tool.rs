@@ -19,8 +19,8 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionShape};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions, StrokeUse,
-    Tool, ToolContext, ToolGroup, ToolKey, icons,
+    Answer, EditorContext, RequestId, Role, SelectionSettings, SelectionStep, SharedOptions,
+    StrokeUse, Tool, ToolContext, ToolKey, icons,
 };
 
 use crate::answer::{Asking, Pending, Reply};
@@ -631,13 +631,12 @@ impl Tool for WasmTool {
         self.icon
     }
 
-    fn group(&self) -> ToolGroup {
+    fn role(&self) -> Role {
         match self.info.group {
-            tools::ToolGroup::Select => ToolGroup::Select,
-            tools::ToolGroup::Transform => ToolGroup::Transform,
-            tools::ToolGroup::Deform => ToolGroup::Deform,
-            tools::ToolGroup::Paint => ToolGroup::Paint,
-            tools::ToolGroup::Other => ToolGroup::Other,
+            tools::ToolGroup::Select => Role::Select,
+            tools::ToolGroup::Transform | tools::ToolGroup::Deform => Role::Transform,
+            tools::ToolGroup::Paint => Role::Color,
+            tools::ToolGroup::Other => Role::More,
         }
     }
 

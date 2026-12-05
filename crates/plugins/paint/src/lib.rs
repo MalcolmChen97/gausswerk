@@ -15,8 +15,8 @@ use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    EditorContext, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolGroup, ToolKey,
-    glam, gw_core, icons, serde_json,
+    EditorContext, Role, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolKey, glam,
+    gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 use rayon::prelude::*;
@@ -397,8 +397,8 @@ impl Tool for PaintTool {
         icons::PAINT_BRUSH
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Paint
+    fn role(&self) -> Role {
+        Role::Color
     }
 
     fn description(&self) -> Option<&str> {

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::Document;
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelCategory};
+use gw_plugin_api::{EditorContext, OverlayContext, Panel, Role, icons};
 
 use crate::answer::Asking;
 use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
@@ -43,7 +43,10 @@ type Key = (u64, u64);
 pub(crate) struct WasmPanel {
     id: String,
     title: String,
-    category: PanelCategory,
+    /// From the WIT category, as for a compiled-in panel written for
+    /// categories.
+    role: Role,
+    icon: &'static str,
     instance: Rc<Instance>,
     /// What the last `view` gave, checked: the widgets, or why they can't
     /// be shown.
@@ -62,17 +65,19 @@ impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
     pub fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
+        let (role, icon) = match info.category {
+            Category::Scene => (Role::More, icons::STACK),
+            Category::Edit => (Role::Transform, icons::SLIDERS_HORIZONTAL),
+            Category::Setup => (Role::More, icons::SUN),
+            Category::Generate => (Role::Create, icons::SPARKLE),
+            Category::Process => (Role::CleanUp, icons::MAGIC_WAND),
+            Category::Other => (Role::More, icons::PUZZLE_PIECE),
+        };
         Self {
             id: info.id.clone(),
             title,
-            category: match info.category {
-                Category::Scene => PanelCategory::Scene,
-                Category::Edit => PanelCategory::Edit,
-                Category::Setup => PanelCategory::Setup,
-                Category::Generate => PanelCategory::Generate,
-                Category::Process => PanelCategory::Process,
-                Category::Other => PanelCategory::Other,
-            },
+            role,
+            icon,
             instance,
             view: Ok(Vec::new()),
             asking_view: Asking::default(),
@@ -125,8 +130,12 @@ impl Panel for WasmPanel {
         &self.title
     }
 
-    fn category(&self) -> PanelCategory {
-        self.category
+    fn role(&self) -> Role {
+        self.role
+    }
+
+    fn icon(&self) -> &str {
+        self.icon
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

@@ -10,8 +10,8 @@ use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
-    DialogAction, EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput,
-    ViewRequest, gw_core,
+    DialogAction, EditorContext, JobError, JobOutput, Panel, Role, Span, ViewOutput, ViewRequest,
+    gw_core,
 };
 
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
@@ -378,8 +378,8 @@ impl Panel for MeshPanel {
         &["mesh", "surface", "reconstruct", "convert", "meshing"]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Process
+    fn role(&self) -> Role {
+        Role::Create
     }
 
     fn is_dialog(&self) -> bool {

@@ -76,6 +76,12 @@ only.
   dialog or any other panel opened in their place. `OverlayContext::is_open` follows:
   a section is open while the sections show. `EditorContext::show_panel` on a section
   the active object doesn't have makes the active layer, or else the Scene, active.
+- Roles: `Role` (Select, Transform, CleanUp, Color, Measure, Create, and More for what
+  fits none), given by `Tool::role` and `Panel::role`, places tools and commands on the
+  rail; `Panel::is_outliner` marks the panel at the column's top. `Tool::group`,
+  `ToolGroup`, `Panel::category` and `PanelCategory` are deprecated: a plugin that
+  still gives them gets its role, outliner and icon from them until they're removed.
+  Sandboxed plugins' `tool-group` and `category` give their roles the same way.
 - **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.

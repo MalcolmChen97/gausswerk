@@ -18,8 +18,8 @@ use gw_core::faces::FaceHits;
 use gw_core::{Document, Named, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    EditorContext, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
-    ToolGroup, glam, gw_core, icons,
+    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
+    glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -149,8 +149,8 @@ impl Tool for SimilarSelect {
         icons::MAGIC_WAND
     }
 
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Select
+    fn role(&self) -> Role {
+        Role::Select
     }
 
     fn shortcut(&self) -> Option<egui::Key> {

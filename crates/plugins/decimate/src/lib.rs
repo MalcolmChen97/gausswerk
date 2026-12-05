@@ -9,8 +9,8 @@ use gw_core::Document;
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    DialogAction, EditorContext, JobError, JobOutput, Panel, PanelCategory, Refined, SplatRefine,
-    egui, gw_core,
+    DialogAction, EditorContext, JobError, JobOutput, Panel, Refined, Role, SplatRefine, egui,
+    gw_core,
 };
 
 use self::refine::{LayerInfo, RefineSettings};
@@ -230,8 +230,8 @@ impl Panel for DecimatePanel {
         ]
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Process
+    fn role(&self) -> Role {
+        Role::CleanUp
     }
 
     fn is_dialog(&self) -> bool {

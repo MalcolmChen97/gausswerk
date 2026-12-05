@@ -17,7 +17,7 @@
 //! command or page floats as a window instead (`dialogs.rs`).
 
 use eframe::egui;
-use gw_plugin_api::{Asker, CameraFocus, PanelCategory, icons};
+use gw_plugin_api::{Asker, CameraFocus, Role, icons};
 
 use gw_render::Projection;
 
@@ -57,18 +57,7 @@ impl Page {
             Self::Panel(title) => panels
                 .iter()
                 .find(|p| p.title == *title)
-                .map_or(PanelCategory::Other.icon(), |p| p.icon.as_str()),
-        }
-    }
-
-    /// The Window menu's group.
-    pub fn category(&self, panels: &[PanelInfo]) -> PanelCategory {
-        match self {
-            Self::History => PanelCategory::Edit,
-            Self::Panel(title) => panels
-                .iter()
-                .find(|p| p.title == *title)
-                .map_or(PanelCategory::Other, |p| p.category),
+                .map_or(icons::PUZZLE_PIECE, |p| p.icon.as_str()),
         }
     }
 }
@@ -77,7 +66,10 @@ impl Page {
 #[derive(Clone, Debug)]
 pub struct PanelInfo {
     pub title: String,
-    pub category: PanelCategory,
+    /// A command's place on the rail ([`gw_plugin_api::Panel::role`]).
+    pub role: Role,
+    /// [`gw_plugin_api::Panel::is_outliner`].
+    pub outliner: bool,
     /// It's a command, opened on its own ([`gw_plugin_api::Panel::is_dialog`]).
     pub dialog: bool,
     /// It's a section of the active object, shown in the context area
@@ -104,12 +96,12 @@ pub fn is_section(panels: &[PanelInfo], title: &str) -> bool {
     panels.iter().any(|p| p.title == title && p.section)
 }
 
-/// The panel at the column's top: the first scene panel that's neither a
-/// section nor a dialog (the Layers panel).
+/// The panel at the column's top: the first that says it's the outliner
+/// and is neither a section nor a dialog (the Layers panel).
 pub fn outliner(panels: &[PanelInfo]) -> Option<&str> {
     panels
         .iter()
-        .find(|p| p.category == PanelCategory::Scene && p.is_page())
+        .find(|p| p.outliner && p.is_page())
         .map(|p| p.title.as_str())
 }
 

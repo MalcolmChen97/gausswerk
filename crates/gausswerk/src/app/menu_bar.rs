@@ -2,7 +2,7 @@
 //! items in their menus, and the View menu's render and camera options.
 
 use eframe::egui;
-use gw_plugin_api::{Menu, PanelCategory};
+use gw_plugin_api::{Menu, Role};
 use gw_plugin_kit::widgets;
 use gw_render::{Projection, UpAxis};
 
@@ -181,26 +181,20 @@ impl GausswerkApp {
         .on_disabled_hover_text("Open a file first.");
     }
 
-    /// The Splats menu: the dialogs, and the panels that make or process splats.
+    /// The Splats menu: the commands, by role.
     fn splats_menu(&mut self, ui: &mut egui::Ui, panels: &[PanelInfo]) {
-        for category in PanelCategory::ALL {
-            let operation = matches!(category, PanelCategory::Generate | PanelCategory::Process);
+        for role in Role::ALL {
             let listed: Vec<_> = panels
                 .iter()
-                .filter(|p| p.category == category && (p.dialog || operation))
+                .filter(|p| p.dialog && p.role == role)
                 .collect();
             if listed.is_empty() {
                 continue;
             }
-            ui.label(egui::RichText::new(category.label()).weak());
+            ui.label(egui::RichText::new(role.label()).weak());
             for panel in listed {
                 // The ellipsis: it asks for settings before it runs.
-                let name = if panel.dialog {
-                    format!("{}…", panel.title)
-                } else {
-                    panel.title.clone()
-                };
-                if ui.button(name).clicked() {
+                if ui.button(format!("{}…", panel.title)).clicked() {
                     self.show_panel(&panel.title);
                     ui.close();
                 }
@@ -212,22 +206,15 @@ impl GausswerkApp {
     /// The Window menu: the pages the column's context area can show in
     /// place of the sections, Hide Panels, the theme.
     fn window_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, panels: &[PanelInfo]) {
-        let pages = column::pages(panels);
-        for category in PanelCategory::ALL {
-            let in_category = pages.iter().filter(|p| p.category(panels) == category);
-            for (i, page) in in_category.enumerate() {
-                if i == 0 {
-                    ui.label(egui::RichText::new(category.label()).weak());
+        for page in column::pages(panels) {
+            let open = self.dialogs.current() == Some(&page);
+            if ui.selectable_label(open, page.title()).clicked() {
+                if open {
+                    self.dialogs.close_open();
+                } else {
+                    self.show_page(page);
                 }
-                let open = self.dialogs.current() == Some(page);
-                if ui.selectable_label(open, page.title()).clicked() {
-                    if open {
-                        self.dialogs.close_open();
-                    } else {
-                        self.show_page(page.clone());
-                    }
-                    ui.close();
-                }
+                ui.close();
             }
         }
         ui.separator();

@@ -36,7 +36,7 @@ use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::overlay::GeometryMesh;
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, Panel, PanelCategory, Request, RequestId,
+    Answer, EditorContext, OverlayContext, Panel, Request, RequestId, Role, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -226,8 +226,12 @@ impl Panel for HeightPanel {
         "Height Filter"
     }
 
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Edit
+    fn role(&self) -> Role {
+        Role::Transform
+    }
+
+    fn icon(&self) -> &str {
+        icons::SLIDERS_HORIZONTAL
     }
 
     /// A selection operation: a floating dialog (Splats → Height Filter…).

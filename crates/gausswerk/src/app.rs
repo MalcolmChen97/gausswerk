@@ -998,7 +998,7 @@ impl GausswerkApp {
         let tools = self.registry.tools_mut();
         let select = tools
             .iter()
-            .position(|t| t.group() == gw_plugin_api::ToolGroup::Select);
+            .position(|t| t.role() == gw_plugin_api::Role::Select);
         select.or((!tools.is_empty()).then_some(0))
     }
 
@@ -1164,14 +1164,12 @@ impl GausswerkApp {
         if flying {
             return;
         }
-        // Each key with the tools on it, in strip order (by group, then as
+        // Each key with the tools on it, in rail order (by role, then as
         // registered).
         let tools = self.registry.tools_mut();
         let strip_order = |i: usize| {
-            let group = tools[i].group();
-            gw_plugin_api::ToolGroup::ALL
-                .iter()
-                .position(|&g| g == group)
+            let role = tools[i].role();
+            gw_plugin_api::Role::ALL.iter().position(|&r| r == role)
         };
         let mut order: Vec<usize> = (0..tools.len()).collect();
         order.sort_by_key(|&i| (strip_order(i), i));
@@ -1230,7 +1228,8 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo>
         .iter()
         .map(|p| column::PanelInfo {
             title: p.title().to_owned(),
-            category: p.category(),
+            role: p.role(),
+            outliner: p.is_outliner(),
             dialog: p.is_dialog(),
             section: p.in_properties() && !p.is_dialog(),
             icon: p.icon().to_owned(),
