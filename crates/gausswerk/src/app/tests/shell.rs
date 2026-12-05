@@ -1,4 +1,4 @@
-//! The app's shell: menus, windows, the dock and workspaces, the palette, themes, the
+//! The app's shell: menus, windows, the column, the palette, themes, the
 //! welcome screen, shortcuts, toasts, the UI state saved between sessions.
 
 use super::*;
@@ -83,7 +83,7 @@ fn tools_settings_are_saved_with_the_ui_state() {
     assert!(settings.contains_key("tool/Paint"));
 }
 
-/// The Properties tab holds the active layer's sections as rows that can be
+/// The context area holds the active layer's sections as rows that can be
 /// read closed, one open at a time (the first, until one is picked), each
 /// kind of layer keeping its own. Asking for one opens it. The layer's
 /// header is under the layer list.
@@ -93,16 +93,8 @@ fn properties_are_rows_of_the_active_layers_sections() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let active_tab = |harness: &mut Harness<'_, GausswerkApp>| {
-        harness
-            .state_mut()
-            .dock
-            .find_active_focused()
-            .map(|(_, t)| t.clone())
-    };
-    run_from_palette(&mut harness, "properties");
     harness.run_steps(2);
-    assert_eq!(active_tab(&mut harness), Some(dock::Tab::Properties));
+    assert!(harness.state().dialogs.current().is_none());
     // The header: the layer's name and counts.
     harness.get_by_label(&format!(
         "{} splats",
@@ -111,7 +103,7 @@ fn properties_are_rows_of_the_active_layers_sections() {
     // Placement first, and open; Look and Light after it, closed.
     let row =
         |harness: &Harness<'_, GausswerkApp>, title: &str| harness.get_by_label(title).rect().top();
-    assert!(row(&harness, "Transform") < row(&harness, "Look"));
+    assert!(row(&harness, "Placement") < row(&harness, "Look"));
     assert!(row(&harness, "Look") < row(&harness, "Light"));
     assert!(row(&harness, "Light") < row(&harness, "Capture"));
     harness.get_by_label("Uniform scale");
@@ -119,7 +111,7 @@ fn properties_are_rows_of_the_active_layers_sections() {
     // A closed row can be read: Capture's fact.
     harness.get_by_label("None");
 
-    // Opening Look closes Transform.
+    // Opening Look closes Placement.
     harness.get_by_label("Look").click();
     harness.run_steps(2);
     harness.get_by_label("Hue");
@@ -221,108 +213,120 @@ fn the_ui_explains_itself() {
     harness.get_by_label("Surface depth");
 }
 
-/// Workspaces switch layouts and keep the changes made to each until it's
-/// reset; new ones copy the current layout.
+/// The column's context area shows the sections until a page or a command
+/// opens in their place: from the Window menu, the palette or a plugin.
+/// Closing it, or asking for a section, brings the sections back. While the
+/// panels are hidden, what's open floats as a window.
 #[test]
-fn workspaces_keep_their_layouts() {
-    let Some(mut harness) = harness() else {
+fn pages_open_in_place_of_the_sections() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let tabs = |harness: &Harness<'_, GausswerkApp>| harness.state().dock.iter_all_tabs().count();
-    let has = |harness: &Harness<'_, GausswerkApp>, tab: dock::Tab| {
-        harness.state().dock.find_tab(&tab).is_some()
+    harness.run_steps(2);
+    harness.get_by_label("Uniform scale");
+    harness.get_by_label("Window").click();
+    harness.run_steps(2);
+    harness.get_by_label("History").click();
+    harness.run_steps(3);
+    assert_eq!(
+        harness.state().dialogs.current(),
+        Some(&column::Page::History)
+    );
+    harness.get_by_label("Original");
+    assert!(harness.query_by_label("Uniform scale").is_none());
+    shot(&mut harness, "column_page");
+    // × goes back to the sections.
+    harness.get_by_label(gw_plugin_api::icons::X).click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.current().is_none());
+    harness.get_by_label("Uniform scale");
+
+    // A command in the column, then a section asked for in its place.
+    open_panel(&mut harness, "Decimate");
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    shot(&mut harness, "column_command");
+    run_from_palette(&mut harness, "relit");
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.current().is_none());
+    harness.get_by_label("Light baked in");
+
+    // Hidden panels: the page floats.
+    harness.state_mut().show_page(column::Page::History);
+    key(&mut harness, Key::Space, Modifiers::COMMAND);
+    harness.run_steps(2);
+    harness.get_by_label("Original");
+    key(&mut harness, Key::Space, Modifiers::COMMAND);
+    harness.run_steps(2);
+}
+
+/// The divider under the outliner resizes it; double-clicking fits it to the
+/// tree again.
+#[test]
+fn the_divider_resizes_the_outliner() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
     };
+    harness.run_steps(4);
+    let divider = harness.state().column.divider.expect("drawn");
+    assert!(harness.state().column.dragged.is_none());
+    drag(
+        &mut harness,
+        divider.center(),
+        divider.center() + egui::vec2(0.0, 80.0),
+    );
     harness.run_steps(2);
-    let editing = tabs(&harness);
-    assert!(has(&harness, dock::Tab::Properties));
-    // Close History in Editing.
-    let history = harness
-        .state()
-        .dock
-        .find_tab(&dock::Tab::History)
-        .expect("history");
-    harness.state_mut().dock.remove_tab(history);
-    harness.run_steps(2);
-
-    harness.get_by_label("Viewing").click();
-    harness.run_steps(2);
-    assert_eq!(tabs(&harness), 1);
-    // Back, and on to Scene Setup, by keys.
-    key(&mut harness, Key::PageDown, Modifiers::COMMAND);
-    harness.run_steps(2);
-    assert_eq!(harness.state().workspaces.active, 0);
-    assert_eq!(tabs(&harness), editing - 1);
-    assert!(!has(&harness, dock::Tab::History));
-    key(&mut harness, Key::PageDown, Modifiers::COMMAND);
-    harness.run_steps(2);
-    assert!(has(&harness, dock::Tab::Panel("Lighting".into())));
-    assert!(has(&harness, dock::Tab::History));
-    shot(&mut harness, "workspace-setup");
-
-    run_from_palette(&mut harness, "workspace editing");
-    harness.run_steps(2);
-    assert!(!has(&harness, dock::Tab::History));
-    run_from_palette(&mut harness, "reset layout");
-    harness.run_steps(2);
-    assert_eq!(tabs(&harness), editing);
-
-    run_from_palette(&mut harness, "new workspace");
-    harness.run_steps(2);
-    let workspaces = &harness.state().workspaces;
-    assert_eq!(workspaces.active, workspaces.list.len() - 1);
-    assert_eq!(workspaces.list[workspaces.active].name, "Workspace 2");
-    assert_eq!(tabs(&harness), editing);
-    harness.get_by_label("Workspace 2");
+    let moved = harness.state().column.divider.expect("drawn");
+    assert!(
+        moved.center().y > divider.center().y + 40.0,
+        "{moved:?} {divider:?}"
+    );
+    assert!(harness.state().column.dragged.is_some());
+    // Double-click: it fits again. (The test's frames take longer than a
+    // double click may.)
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    let at = moved.center();
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+    harness.run_steps(4);
+    assert!(harness.state().column.dragged.is_none());
+    let fitted = harness.state().column.divider.expect("drawn");
+    assert!(
+        (fitted.center().y - divider.center().y).abs() < 2.0,
+        "{fitted:?} {divider:?}"
+    );
 }
 
-/// A layout saved with the tabs there were remembers which ones were
-/// closed, and still gets panels added since.
+/// What can open as a page: the history and the panels that are neither
+/// sections, commands nor the outliner.
 #[test]
-fn a_closed_tab_stays_closed() {
+fn pages_leave_out_sections_commands_and_the_outliner() {
     let mut registry = plugins::registry();
     let panels = panel_infos(&mut registry);
-    let mut layout = dock::default_layout(&panels);
-    let history = layout.find_tab(&dock::Tab::History).expect("history");
-    layout.remove_tab(history);
-    let lighting = dock::Tab::Panel("Lighting".into());
-    let path = layout.find_tab(&lighting).expect("lighting");
-    layout.remove_tab(path);
-    // Lighting is new since it was saved; History was closed.
-    let known: Vec<String> = dock::known_tabs(&panels)
-        .into_iter()
-        .filter(|t| t != "Lighting")
-        .collect();
-    let restored = dock::with_panels(layout.clone(), &panels, Some(&known));
-    assert!(restored.find_tab(&dock::Tab::History).is_none());
-    assert!(restored.find_tab(&lighting).is_some());
-    // Saved before that was kept: every tab.
-    let old = dock::with_panels(layout, &panels, None);
-    assert!(old.find_tab(&dock::Tab::History).is_some());
-}
-
-/// Saved workspaces come back, with any built-in one missing; state from before workspaces gets the built-in ones, its layout
-/// the first's.
-#[test]
-fn workspaces_are_saved() {
-    let mut registry = plugins::registry();
-    let panels = panel_infos(&mut registry);
-    let workspaces = workspaces::Workspaces::new(&panels);
-    let viewing = DockState::new(vec![dock::Tab::Viewport]);
-    let mut saved = workspaces.to_save(&viewing, &panels);
-    saved.truncate(2);
-    let (restored, layout) =
-        workspaces::Workspaces::restore(saved, 0, dock::default_layout(&panels), &panels);
-    // Viewing was missing, so added back.
-    assert_eq!(restored.list.len(), 3);
-    assert_eq!(restored.list[2].name, "Viewing");
-    assert_eq!(layout.iter_all_tabs().count(), 1);
-
-    let legacy = DockState::new(vec![dock::Tab::Viewport, dock::Tab::History]);
-    let (restored, layout) = workspaces::Workspaces::restore(Vec::new(), 5, legacy, &panels);
-    assert_eq!(restored.active, 0);
-    assert_eq!(restored.list.len(), 3);
-    assert!(layout.find_tab(&dock::Tab::Properties).is_some());
+    assert_eq!(column::outliner(&panels), Some("Layers"));
+    let pages = column::pages(&panels);
+    assert_eq!(pages[0], column::Page::History);
+    let has = |title: &str| pages.contains(&column::Page::Panel(title.into()));
+    assert!(column::is_dialog(&panels, "Decimate"));
+    assert!(!has("Decimate"));
+    assert!(column::is_section(&panels, "Placement"));
+    assert!(!has("Placement"));
+    assert!(!has("Layers"));
+    assert!(has("Lighting"));
 }
 
 #[test]
@@ -337,14 +341,12 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Box Select")
     );
-    // A tab by its name, and a dialog by a keyword.
+    // A page by its name, and a command by a keyword.
     run_from_palette(&mut harness, "history");
-    let active = harness
-        .state_mut()
-        .dock
-        .find_active_focused()
-        .map(|(_, t)| t.clone());
-    assert_eq!(active, Some(dock::Tab::History));
+    assert_eq!(
+        harness.state().dialogs.current(),
+        Some(&column::Page::History)
+    );
     run_from_palette(&mut harness, "reduce");
     assert!(harness.state().dialogs.is_open("Decimate"));
     // A menu item, by words of its name; it's remembered as recent.
@@ -458,7 +460,7 @@ fn the_app_starts_on_box_select_with_the_camera_options_in_the_strip() {
     assert!(selected(&harness) > 0);
     assert_eq!(harness.state().camera.yaw, yaw);
 
-    // The Scene panel has the views too; the popup adds its own.
+    // The popup has the standard views.
     let tops = |harness: &Harness<'_, GausswerkApp>| harness.query_all_by_label("Top").count();
     let docked = tops(&harness);
     harness.get_by_label("Camera options").click();
@@ -537,72 +539,6 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     assert_eq!(doc(&harness).layers().len(), 1);
     // The toast went with it.
     assert!(harness.query_by_label("Undo").is_none());
-}
-
-/// Layouts saved before lighting became a panel get the panel where their
-/// Lighting tab was.
-#[test]
-fn an_old_lighting_tab_becomes_the_panel_in_place() {
-    let mut registry = plugins::registry();
-    let panels = panel_infos(&mut registry);
-    let mut old = DockState::new(vec![dock::Tab::Viewport]);
-    old.main_surface_mut().split_right(
-        egui_dock::NodeIndex::root(),
-        0.7,
-        vec![dock::Tab::History, dock::Tab::Lighting],
-    );
-    let dock = dock::with_panels(old, &panels, None);
-    assert!(dock.find_tab(&dock::Tab::Lighting).is_none());
-    let lighting = dock
-        .find_tab(&dock::Tab::Panel("Lighting".into()))
-        .expect("panel");
-    let history = dock.find_tab(&dock::Tab::History).expect("history");
-    assert_eq!(lighting.node_path(), history.node_path());
-}
-
-/// Panels that are dialogs stay out of the dock: new layouts, the Window
-/// menu's tabs, and layouts saved while they were still tabs.
-#[test]
-fn dialog_panels_stay_out_of_the_dock() {
-    let mut registry = plugins::registry();
-    let panels = panel_infos(&mut registry);
-    let decimate = dock::Tab::Panel("Decimate".into());
-    assert!(dock::is_dialog(&panels, "Decimate"));
-    assert!(dock::default_layout(&panels).find_tab(&decimate).is_none());
-    assert!(!dock::closable_tabs(&panels).contains(&decimate));
-    let mut old = DockState::new(vec![dock::Tab::Viewport]);
-    old.main_surface_mut().split_right(
-        egui_dock::NodeIndex::root(),
-        0.7,
-        vec![dock::Tab::History, decimate.clone()],
-    );
-    let dock = dock::with_panels(old, &panels, None);
-    assert!(dock.find_tab(&decimate).is_none());
-    assert!(dock.find_tab(&dock::Tab::History).is_some());
-}
-
-/// Layouts saved while Transform was a tab get Properties in its place.
-#[test]
-fn an_old_transform_tab_becomes_properties_in_place() {
-    let mut registry = plugins::registry();
-    let panels = panel_infos(&mut registry);
-    let transform = dock::Tab::Panel("Transform".into());
-    assert!(dock::is_section(&panels, "Transform"));
-    assert!(!dock::closable_tabs(&panels).contains(&transform));
-    let new = dock::default_layout(&panels);
-    assert!(new.find_tab(&transform).is_none());
-    assert!(new.find_tab(&dock::Tab::Properties).is_some());
-    let mut old = DockState::new(vec![dock::Tab::Viewport]);
-    old.main_surface_mut().split_right(
-        egui_dock::NodeIndex::root(),
-        0.7,
-        vec![dock::Tab::History, transform.clone()],
-    );
-    let dock = dock::with_panels(old, &panels, None);
-    assert!(dock.find_tab(&transform).is_none());
-    let properties = dock.find_tab(&dock::Tab::Properties).expect("properties");
-    let history = dock.find_tab(&dock::Tab::History).expect("history");
-    assert_eq!(properties.node_path(), history.node_path());
 }
 
 #[test]

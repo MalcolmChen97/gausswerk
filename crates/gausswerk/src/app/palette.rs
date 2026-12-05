@@ -6,9 +6,9 @@
 //! and their hints.
 
 use eframe::egui;
-use gw_plugin_api::{PanelCategory, icons};
+use gw_plugin_api::icons;
 
-use super::dock::{self, Tab};
+use super::column::{self, Page};
 use super::{GausswerkApp, LoadMode, Theme, panel_infos};
 
 /// Open and close the palette. Ctrl+K, unless the browser takes it (Chrome
@@ -72,8 +72,8 @@ enum Action {
     MenuItem(usize),
     /// Index into `Registry::tools_mut`.
     Tool(usize),
-    /// Brings the tab up (opening it where it belongs if it's closed).
-    Tab(Tab),
+    /// Opens the page or command, or unfolds the section.
+    Page(Page),
 }
 
 /// The app's own commands (its menus' entries that aren't plugin items).
@@ -94,11 +94,7 @@ enum AppCommand {
     Grid,
     OriginAxes,
     ViewCube,
-    ResetLayout,
     HidePanels,
-    NewWorkspace,
-    /// Index into the workspaces.
-    Workspace(usize),
     Theme(Theme),
     Controls,
     Plugins,
@@ -354,8 +350,7 @@ impl GausswerkApp {
         }
     }
 
-    /// The panels and the app's own tabs, and the Properties sections and
-    /// dialogs among the panels.
+    /// The pages the context area can show, the sections and the commands.
     fn panel_entries(&mut self, out: &mut Vec<Entry>) {
         let panels = panel_infos(&mut self.registry);
         let hints: Vec<(Option<String>, Vec<String>)> = self
@@ -367,29 +362,20 @@ impl GausswerkApp {
                 (p.hint().map(str::to_owned), keywords)
             })
             .collect();
-        for tab in dock::closable_tabs(&panels) {
-            let category = tab.category(&panels).unwrap_or(PanelCategory::Other);
-            let (hint, keywords) = match &tab {
-                Tab::Scene => (
-                    Some("What the scene holds, and render and camera options".to_owned()),
-                    vec!["info".into(), "statistics".into(), "settings".into()],
-                ),
-                Tab::Properties => (
-                    Some("The selection's and active layer's settings, and the tool's".to_owned()),
-                    vec!["inspector".into(), "settings".into(), "details".into()],
-                ),
-                Tab::History => (
+        for page in column::pages(&panels) {
+            let category = page.category(&panels);
+            let (hint, keywords) = match &page {
+                Page::History => (
                     Some("The undo history: click a step to go back to it".to_owned()),
                     vec!["undo".into(), "redo".into(), "steps".into()],
                 ),
-                Tab::Panel(title) => panels
+                Page::Panel(title) => panels
                     .iter()
                     .position(|p| p.title == *title)
                     .map(|i| hints[i].clone())
                     .unwrap_or_default(),
-                _ => (None, Vec::new()),
             };
-            let title = tab.title().to_owned();
+            let title = page.title().to_owned();
             out.push(Entry {
                 hint,
                 keywords,
@@ -397,12 +383,12 @@ impl GausswerkApp {
                     format!("panel/{title}"),
                     title,
                     format!("Panel · {}", category.label()),
-                    tab.icon(&panels),
-                    Action::Tab(tab),
+                    page.icon(&panels),
+                    Action::Page(page),
                 )
             });
         }
-        // Sections of Properties open it at the section.
+        // A section unfolds among the active object's sections.
         for (panel, (hint, keywords)) in panels.iter().zip(&hints).filter(|(p, _)| p.section) {
             out.push(Entry {
                 hint: hint.clone(),
@@ -410,9 +396,9 @@ impl GausswerkApp {
                 ..Entry::new(
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
-                    format!("Properties {} {}", icons::CARET_RIGHT, panel.title),
+                    "Section",
                     &panel.icon,
-                    Action::Tab(Tab::Panel(panel.title.clone())),
+                    Action::Page(Page::Panel(panel.title.clone())),
                 )
             });
         }
@@ -425,7 +411,7 @@ impl GausswerkApp {
                     panel.title.clone(),
                     format!("Splats {} {}", icons::CARET_RIGHT, panel.category.label()),
                     &panel.icon,
-                    Action::Tab(Tab::Panel(panel.title.clone())),
+                    Action::Page(Page::Panel(panel.title.clone())),
                 )
             });
         }
@@ -630,42 +616,9 @@ impl GausswerkApp {
             )
             .hint("Leave only the viewport, or bring the panels back")
             .keys(ctx.format_shortcut(&super::HIDE_PANELS))
-            .keywords(&["fullscreen", "focus", "maximize", "dock", "show"])
+            .keywords(&["fullscreen", "focus", "maximize", "column", "show"])
             .checked(self.panels_hidden),
-            Entry::app(
-                "Reset Layout",
-                "Window menu",
-                icons::LAYOUT,
-                AppCommand::ResetLayout,
-            )
-            .hint("Put the workspace's panels back where they were at first")
-            .keywords(&["panels", "dock", "default", "restore"]),
-            Entry::app(
-                "New Workspace",
-                "Window menu",
-                icons::PLUS,
-                AppCommand::NewWorkspace,
-            )
-            .hint("A workspace with this layout, to change as you like")
-            .keywords(&["layout", "panels", "add"]),
         ]);
-        let workspaces = &self.workspaces;
-        for (i, ws) in workspaces.list.iter().enumerate() {
-            out.push(
-                Entry {
-                    hint: Some(ws.hint().to_owned()),
-                    ..Entry::new(
-                        format!("workspace/{}", ws.name),
-                        format!("Workspace: {}", ws.name),
-                        "Workspace",
-                        icons::LAYOUT,
-                        Action::App(AppCommand::Workspace(i)),
-                    )
-                }
-                .keywords(&["layout", "switch", "panels"])
-                .checked(i == workspaces.active),
-            );
-        }
         for theme in Theme::ALL {
             out.push(
                 Entry::app(
@@ -868,13 +821,13 @@ impl GausswerkApp {
         }
         let title = self.last_command()?;
         let panels = panel_infos(&mut self.registry);
-        let tab = Tab::Panel(title.clone());
+        let page = Page::Panel(title.clone());
         let entry = Entry::new(
             REPEAT_ID.to_owned(),
             format!("Repeat {title}"),
             "Last command",
-            tab.icon(&panels),
-            Action::Tab(tab),
+            page.icon(&panels),
+            Action::Page(page),
         )
         .hint("Opens it again with its settings, to run it once more.")
         .keys(ctx.format_shortcut(&super::dialogs::REPEAT));
@@ -884,7 +837,7 @@ impl GausswerkApp {
     fn run_palette_action(&mut self, ctx: &egui::Context, action: Action) {
         match action {
             Action::Tool(tool) => self.set_tool(Some(tool)),
-            Action::Tab(tab) => self.show_tab(tab),
+            Action::Page(page) => self.show_page(page),
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
                 let busy = self.busy();
@@ -932,10 +885,7 @@ impl GausswerkApp {
             AppCommand::Grid => self.shared.view_settings.grid ^= true,
             AppCommand::OriginAxes => self.shared.view_settings.origin_axes ^= true,
             AppCommand::ViewCube => self.shared.view_settings.view_cube ^= true,
-            AppCommand::ResetLayout => self.reset_layout(),
             AppCommand::HidePanels => self.toggle_panels(ctx),
-            AppCommand::NewWorkspace => self.new_workspace(),
-            AppCommand::Workspace(i) => self.switch_workspace(i),
             AppCommand::Theme(theme) => {
                 self.theme = theme;
                 theme.apply(ctx);

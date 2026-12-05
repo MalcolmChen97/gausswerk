@@ -278,7 +278,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
   hints read from.
 - Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's
   field, `gw_core::soft`, as Move/Rotate/Scale use it), multithreaded apply.
-- Transform panel, with a selection: values previewed but not yet applied are easy to
+- Placement section, with a selection: values previewed but not yet applied are easy to
   take for an edit made. Undo then takes back the step before (often the selection,
   which drops the values with it), as if it undid both. Ways out: apply each field's
   edit when it ends (as the layer's fields and the gizmo do), have Undo and Escape

@@ -270,11 +270,8 @@ fn the_app_names_no_plugin_items() {
     }
     // The app's own words that are items' names too.
     let own = [
-        // The camera's projection, in the Scene panel's own buttons.
+        // The camera's projection, in the options bar's toggle.
         "Orthographic",
-        // The old Lighting tab's title (`dock::Tab::Lighting`), which
-        // layouts saved with it still have.
-        "Lighting",
         // The light theme (`theme.rs`), and light as in an HDRI's, which
         // the layer's Light section shares a word with.
         "Light",

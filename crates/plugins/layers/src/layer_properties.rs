@@ -133,7 +133,7 @@ pub struct LightSection;
 
 /// What contact shadows are, for the toggles' tooltips.
 const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \
-                       (turned on in the Lighting tab).";
+                       (turned on in the Lighting panel).";
 
 impl Panel for LightSection {
     fn title(&self) -> &str {
@@ -189,7 +189,7 @@ impl Panel for LightSection {
             && icon_toggle(ui, layer.relit, icons::SUN, "Relit")
                 .on_hover_text(
                     "Follows the environment and the sun when splats are relit (Lighting \
-                     tab). Turn it off for splats that aren't lit surfaces, like a sky, or \
+                     panel). Turn it off for splats that aren't lit surfaces, like a sky, or \
                      that already have the scene's light (like a mesh baked to splats).",
                 )
                 .clicked()

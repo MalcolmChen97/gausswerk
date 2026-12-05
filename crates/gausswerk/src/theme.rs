@@ -57,9 +57,9 @@ impl Theme {
     }
 
     /// Whether the viewport is drawn under the whole window, the menu bar,
-    /// the dock's panels and the status bar being see-through cards over
-    /// it. The part of the viewport no panel covers stays the viewport for
-    /// the camera, tools and picking.
+    /// the column and the status bar being see-through cards over it. The
+    /// part of the viewport no panel covers stays the viewport for the
+    /// camera, tools and picking.
     pub fn floating(self) -> bool {
         self == Self::Floating
     }
@@ -142,61 +142,13 @@ impl Theme {
         fonts
     }
 
-    /// How the dock draws tab bars, tabs and the gaps between panels, from
-    /// the egui `style` the theme set: tabs sit on a darker bar, the active
-    /// one in the panel's color, joined to it. In the Floating theme each
-    /// panel is a card with see-through gaps around it.
-    pub fn dock_style(self, style: &egui::Style) -> egui_dock::Style {
-        if self.floating() {
-            return floating_dock_style(style);
-        }
-        let v = &style.visuals;
-        let mut dock = egui_dock::Style::from_egui(style);
-        let gap = v.extreme_bg_color;
-        dock.separator.width = 2.0;
-        dock.separator.color_idle = gap;
-        dock.separator.color_hovered = v.selection.stroke.color.gamma_multiply(0.6);
-        dock.separator.color_dragged = v.selection.stroke.color;
-        dock.tab_bar.bg_fill = gap;
-        dock.tab_bar.height = 26.0;
-        dock.tab_bar.hline_color = gap;
-        dock.tab.spacing = 2.0;
-        dock.tab.hline_below_active_tab_name = false;
-        dock.tab.tab_body.inner_margin = Margin::same(8);
-        dock.tab.tab_body.stroke = Stroke::NONE;
-        let weak = v.weak_text_color();
-        let radius = CornerRadius {
-            nw: 4,
-            ne: 4,
-            sw: 0,
-            se: 0,
-        };
-        for tab in [
-            &mut dock.tab.active,
-            &mut dock.tab.focused,
-            &mut dock.tab.active_with_kb_focus,
-            &mut dock.tab.focused_with_kb_focus,
-        ] {
-            tab.bg_fill = v.panel_fill;
-            tab.outline_color = v.panel_fill;
-            tab.text_color = v.strong_text_color();
-            tab.corner_radius = radius;
-        }
-        for tab in [&mut dock.tab.inactive, &mut dock.tab.inactive_with_kb_focus] {
-            tab.bg_fill = gap;
-            tab.outline_color = gap;
-            tab.text_color = weak;
-            tab.corner_radius = radius;
-        }
-        dock.tab.hovered.bg_fill = v.faint_bg_color;
-        dock.tab.hovered.outline_color = v.faint_bg_color;
-        dock.tab.hovered.text_color = v.text_color();
-        dock.tab.hovered.corner_radius = radius;
-        dock.buttons.close_tab_color = weak;
-        dock.buttons.collapse_tabs_color = weak;
-        dock.buttons.close_all_tabs_color = weak;
-        dock.overlay.selection_color = v.selection.bg_fill.gamma_multiply(0.5);
-        dock
+    /// The column's card: rounded in the Floating theme, square in the
+    /// others.
+    pub fn card_frame(self, style: &egui::Style) -> egui::Frame {
+        let radius = if self.floating() { CARD_RADIUS } else { 0 };
+        egui::Frame::new()
+            .fill(style.visuals.panel_fill)
+            .corner_radius(CornerRadius::same(radius))
     }
 
     /// The frame of a bar over the viewport (the menu bar, the status bar,
@@ -212,8 +164,7 @@ impl Theme {
         })
     }
 
-    /// The gap the Floating theme leaves between cards, for bars laid out
-    /// outside the dock.
+    /// The gap the Floating theme leaves between cards and around them.
     pub fn floating_gap() -> i8 {
         FLOATING_GAP
     }
@@ -330,76 +281,6 @@ fn floating_visuals() -> Visuals {
     w.open.bg_fill = widget;
     w.open.weak_bg_fill = widget;
     v
-}
-
-/// The Floating theme's dock: every panel a card (its tab bar the card's
-/// top, the active tab a pill in it), see-through gaps between them and at
-/// the window's edges, and no tab bar over the viewport.
-fn floating_dock_style(style: &egui::Style) -> egui_dock::Style {
-    let v = &style.visuals;
-    let mut dock = egui_dock::Style::from_egui(style);
-    let card = v.panel_fill;
-    let accent = v.selection.stroke.color;
-    dock.dock_area_padding = Some(Margin::same(FLOATING_GAP));
-    dock.main_surface_border_stroke = Stroke::NONE;
-    dock.separator.width = f32::from(FLOATING_GAP);
-    dock.separator.color_idle = Color32::TRANSPARENT;
-    dock.separator.color_hovered = accent.gamma_multiply(0.35);
-    dock.separator.color_dragged = accent.gamma_multiply(0.7);
-    dock.tab_bar.bg_fill = card;
-    dock.tab_bar.height = 30.0;
-    dock.tab_bar.hline_color = Color32::TRANSPARENT;
-    dock.tab_bar.corner_radius = CornerRadius {
-        nw: CARD_RADIUS,
-        ne: CARD_RADIUS,
-        sw: 0,
-        se: 0,
-    };
-    dock.tab_bar.inner_margin = Margin::symmetric(6, 3);
-    dock.tab.spacing = 4.0;
-    dock.tab.hline_below_active_tab_name = false;
-    dock.tab.tab_body.inner_margin = Margin::same(10);
-    dock.tab.tab_body.stroke = Stroke::NONE;
-    dock.tab.tab_body.bg_fill = card;
-    dock.tab.tab_body.corner_radius = CornerRadius {
-        nw: 0,
-        ne: 0,
-        sw: CARD_RADIUS,
-        se: CARD_RADIUS,
-    };
-    let weak = v.weak_text_color();
-    let pill = CornerRadius::same(8);
-    for tab in [
-        &mut dock.tab.active,
-        &mut dock.tab.focused,
-        &mut dock.tab.active_with_kb_focus,
-        &mut dock.tab.focused_with_kb_focus,
-    ] {
-        tab.bg_fill = v.widgets.inactive.bg_fill;
-        tab.outline_color = Color32::TRANSPARENT;
-        tab.text_color = v.strong_text_color();
-        tab.corner_radius = pill;
-    }
-    for tab in [&mut dock.tab.inactive, &mut dock.tab.inactive_with_kb_focus] {
-        tab.bg_fill = Color32::TRANSPARENT;
-        tab.outline_color = Color32::TRANSPARENT;
-        tab.text_color = weak;
-        tab.corner_radius = pill;
-    }
-    dock.tab.hovered.bg_fill = v.faint_bg_color;
-    dock.tab.hovered.outline_color = Color32::TRANSPARENT;
-    dock.tab.hovered.text_color = v.text_color();
-    dock.tab.hovered.corner_radius = pill;
-    dock.buttons.close_tab_color = weak;
-    dock.buttons.collapse_tabs_color = weak;
-    dock.buttons.close_all_tabs_color = weak;
-    // The viewport's tab bar is hidden; egui_dock would put a button to
-    // show it again in the viewport's corner.
-    dock.buttons.show_tab_bar_size = 0.0;
-    dock.buttons.show_tab_bar_color = Color32::TRANSPARENT;
-    dock.buttons.show_tab_bar_active_color = Color32::TRANSPARENT;
-    dock.overlay.selection_color = accent.gamma_multiply(0.3);
-    dock
 }
 
 #[cfg(test)]

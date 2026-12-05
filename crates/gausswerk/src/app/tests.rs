@@ -606,10 +606,10 @@ fn splat_sphere(r: f32, count: usize) -> SplatCloud {
     cloud
 }
 
-/// Shows the panel `title`: its tab, or its dialog (whose first frame is
-/// a sizing pass, so two steps).
+/// Shows the panel `title`: a section unfolds, a page or a command opens
+/// in the column (whose first frame is a sizing pass, so two steps).
 fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    harness.state_mut().show_tab(dock::Tab::Panel(title.into()));
+    harness.state_mut().show_panel(title);
     harness.run_steps(2);
 }
 
@@ -633,22 +633,13 @@ fn scroll_into_view(
     harness.run_steps(30);
 }
 
-/// Closes the dialog `title`, which in the small test window covers the
-/// middle of the viewport.
+/// Closes the command `title` if it's open, bringing the sections back.
 fn close_dialog(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    harness.state_mut().dialogs.close(title);
+    let dialogs = &mut harness.state_mut().dialogs;
+    if dialogs.is_open(title) {
+        dialogs.close_open();
+    }
     harness.step();
-}
-
-/// Drags the dialog `title` by its title bar as far right as it goes (over
-/// the dock), off the middle of the viewport in the small test window.
-fn move_dialog_aside(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    // The window's node: its title bar is at the top.
-    let window = harness
-        .get_by_role_and_label(egui::accesskit::Role::Window, title)
-        .rect();
-    let bar = egui::pos2(window.center().x, window.top() + 12.0);
-    drag(harness, bar, bar + egui::vec2(400.0, 0.0));
 }
 
 /// Steps until the loader has finished its file jobs.

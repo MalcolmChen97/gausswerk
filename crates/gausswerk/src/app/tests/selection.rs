@@ -271,7 +271,7 @@ fn selection_bar_and_right_click_menu() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // By its Hide button: the Transform panel says "… splats selected" too.
+    // By its Hide button: the Placement section says "… splats selected" too.
     let hide_label = format!("{} Hide", icons::EYE_SLASH);
     let bar_shown =
         |harness: &Harness<'_, GausswerkApp>| harness.query_by_label(&hide_label).is_some();
@@ -694,7 +694,6 @@ fn outer_shell_selects_the_inside() {
     harness.step();
     let center = screen_pos(&harness, target);
     // The preview shows while the panel does.
-    move_dialog_aside(&mut harness, "Outer Shell");
     shot(&mut harness, "outer_shell_preview");
     assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
     // The panel is small in the test window: scroll to the checkbox (animated).
@@ -896,7 +895,7 @@ fn select_by_attributes_combines_rules_live() {
         return;
     };
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(dock::is_dialog(&panels, "Select by Attributes"));
+    assert!(column::is_dialog(&panels, "Select by Attributes"));
     open_panel(&mut harness, "Select by Attributes");
     // The histograms are counted on the GPU and narrowed in a few rounds.
     for _ in 0..20 {

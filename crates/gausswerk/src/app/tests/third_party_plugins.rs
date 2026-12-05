@@ -66,9 +66,9 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(dock::is_dialog(&panels, "Thin Out"));
-    assert!(dock::is_dialog(&panels, "Height Filter"));
-    assert!(dock::is_section(&panels, "Notes"));
+    assert!(column::is_dialog(&panels, "Thin Out"));
+    assert!(column::is_dialog(&panels, "Height Filter"));
+    assert!(column::is_section(&panels, "Notes"));
     open_panel(&mut harness, "Thin Out");
     harness.get_by_label("Thin out selection").click();
     harness.run_steps(2);
@@ -168,8 +168,6 @@ fn the_height_filter_counts_selects_measures_colors_and_draws(
     // The grid is the plane z = 0,
     // y from -1 to 1; the default up axis is -Y.
     open_panel(harness, "Height Filter");
-    // Off the splats, whose colors are looked at below.
-    move_dialog_aside(harness, "Height Filter");
     key(harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.get_by_label("Count above").click();
     settle(harness);
@@ -302,7 +300,7 @@ fn step_answered(harness: &mut Harness<'_, GausswerkApp>, frames: usize) {
     }
 }
 
-/// A sandboxed plugin's panel in the real app: drawn in the dock (with an
+/// A sandboxed plugin's panel in the real app: drawn in the column (with an
 /// image of its own), its preview (colors and a box in the scene)
 /// rendered, its selection undone.
 #[cfg(feature = "wasm-plugins")]
@@ -326,12 +324,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let app = harness.state_mut();
     app.registry
         .register(host.load(component).expect("it loads"));
-    let panels = panel_infos(&mut app.registry);
-    dock::show_tab(
-        &mut app.dock,
-        dock::Tab::Panel("Opacity Filter".into()),
-        &panels,
-    );
+    app.show_panel("Opacity Filter");
     step_answered(&mut harness, 2);
     harness.get_by_label("5,000 of 10,000 splats below");
     // An image the plugin made, uploaded through the app's renderer.
@@ -531,12 +524,7 @@ fn a_sandboxed_plugins_job_and_gpu_work_chain_in_the_app() {
     };
     let app = harness.state_mut();
     register_wasm_example(app, component);
-    let panels = panel_infos(&mut app.registry);
-    dock::show_tab(
-        &mut app.dock,
-        dock::Tab::Panel("Isolated Splats".into()),
-        &panels,
-    );
+    app.show_panel("Isolated Splats");
     // The panel draws once the plugin has answered, on its thread.
     step_answered(&mut harness, 2);
     harness.get_by_label("Find Isolated").click();

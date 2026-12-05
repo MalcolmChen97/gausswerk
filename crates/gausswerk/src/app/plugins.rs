@@ -17,7 +17,7 @@ use super::GausswerkApp;
 ///
 /// The built-in plugins are crates like any other (`crates/plugins/`).
 /// Their order is the order of the tool strip within a group, of the
-/// Properties panel's sections and of the menu items in a menu: the
+/// sections and of the menu items in a menu: the
 /// clipboard's Cut/Copy/Paste come first in the Edit menu, and
 /// Select by Attributes… joins the edit menu's selection group.
 pub(crate) fn registry() -> Registry {

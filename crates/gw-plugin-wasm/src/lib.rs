@@ -1871,7 +1871,7 @@ impl Plugin for WasmPlugin {
             });
         }
         for info in &self.panels {
-            // The dock tells tabs apart by title, so one already taken
+            // The app tells panels apart by title, so one already taken
             // (by the app or another plugin) gets the plugin's name.
             let taken = |registry: &mut Registry, title: &str| {
                 registry.panels_mut().iter().any(|p| p.title() == title)

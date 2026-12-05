@@ -484,12 +484,7 @@ fn the_lighting_panel_captures_from_the_splats() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let dock = &mut harness.state_mut().dock;
-    let path = dock
-        .find_tab(&dock::Tab::Panel("Lighting".into()))
-        .expect("Lighting tab");
-    dock.set_active_tab(path).expect("tab exists");
-    harness.step();
+    open_panel(&mut harness, "Lighting");
     shot(&mut harness, "lighting_panel");
     harness.get_by_label("Capture from splats").click();
     harness.run_steps(2);
@@ -600,8 +595,7 @@ fn the_environment_map_is_read_again_next_session() {
     // The next session.
     let mut next = empty_harness().unwrap();
     let app = next.state_mut();
-    let panels = panel_infos(&mut app.registry);
-    app.restore(saved, &panels);
+    app.restore(saved);
     app.reload_environment(&ctx);
     finish_files(&mut next);
     let app = next.state_mut();

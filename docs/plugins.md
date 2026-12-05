@@ -115,7 +115,7 @@ when the API only grows:
 | Trait | What it is | Example |
 |---|---|---|
 | `Tool` | A viewport tool in the tool strip: it owns the left mouse button while active | `probe_tool.rs` |
-| `Panel` | A dock tab, a section of Properties, or a dialog | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
+| `Panel` | A page, a section of the active object, or a command (dialog) | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |
 | `ProjectFormat` | A whole scene: layers, camera, view, lighting | `xyz_scene_format.rs` |
@@ -177,13 +177,16 @@ Read these for more:
 
 ### Panels
 
-A panel draws itself in `Panel::ui(ui, ctx)`. Its `category` groups it in the Window menu,
-places it in the default layout and gives it an `icon`, unless it names its own. Choose
-its kind by what it's for:
+A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport: the
+outliner on top (the first `Scene` page, the built-in Layers panel), the context area
+below it. Its `category` groups it in the Window menu and gives it an `icon`, unless it
+names its own. Choose its kind by what it's for:
 
-- a **tab** for what's watched or changed all along (layers, lighting);
-- a **section of Properties** (`in_properties()`) for what belongs to the active object or
-  the selection (Transform, Look, Light, the example's Notes). The active object
+- a **page** for what's looked at or changed now and then on its own (lighting): opened
+  from the Window menu or the palette, it takes the context area until it's closed;
+- a **section** (`in_properties()`) for what belongs to the active object or
+  the selection (Placement, Look, Light, the example's Notes), shown in the context area
+  while no page or command is open. The active object
   (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
   viewport: a layer, which is also the active layer, or a node of a mesh layer, or the
   scene as a whole; `ctx.set_active_object` picks one. It's a row that opens below
@@ -198,9 +201,9 @@ its kind by what it's for:
   built from its constants with `..`): it isn't shown for others. By default it's an
   Information section after the built-in ones, for every layer. Rarely used settings go
   under `widgets::advanced`;
-- a **dialog** (`is_dialog()`) for an operation that's set up, run and closed (Decimate,
-  Fill Holes, the example's Thin Out), opened from the Splats menu or the palette. One is
-  open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
+- a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
+  (Decimate, Fill Holes, the example's Thin Out), opened in the context area from the
+  Splats menu or the palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
   can't run now, and the result line: what running it would make, "≈ 2 026 splats") the
   app draws as the button beside Cancel at the bottom, and `run_action()` does it. After
   a run the app keeps the dialog open, reading "Applied", with Done, and Re-run, which

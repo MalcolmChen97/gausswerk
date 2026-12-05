@@ -59,7 +59,7 @@ pub(crate) struct WasmPanel {
 }
 
 impl WasmPanel {
-    /// `title` is the tab's (made unique by the caller), not necessarily
+    /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
     pub fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
         Self {

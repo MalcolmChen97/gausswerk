@@ -896,7 +896,7 @@ fn gizmo_moves_selected_faces() {
     assert_eq!(after[3], before[3], "the other face's own corner stays");
 }
 
-/// A transform previewed on selected faces (as the Transform panel
+/// A transform previewed on selected faces (as the Placement section
 /// previews its values until Apply) shows them moved and still selected.
 #[test]
 fn previewed_transforms_keep_faces_highlighted() {

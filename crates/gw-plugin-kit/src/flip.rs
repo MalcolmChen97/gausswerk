@@ -10,7 +10,7 @@ use gw_plugin_api::{EditorContext, egui};
 
 /// A levelling just asked for. [`Flip::ui`] offers to turn the scene over
 /// about its floor while that levelling is still the document's last change,
-/// and after a flip, to flip back. Level and the Transform panel's Level
+/// and after a flip, to flip back. Level and the Placement section's Level
 /// Scene keep one.
 pub struct Flip {
     /// The floor's point once levelled, which the flip turns about.

@@ -32,9 +32,18 @@ only.
   splats then meshes, and a mesh layer unfolds to its nodes, each with an eye to show or
   hide it; the Outliner panel is gone. A layer moves or merges within its group. Picking a
   node, in the tree or with Transform Nodes in the viewport, makes it the active object:
-  the header names it and Transform shows its transform, relative to its parent. "Show
+  the header names it and Placement shows its transform, relative to its parent. "Show
   all nodes" is in a mesh layer's ⋯ menu. Transform Nodes comes with the Transform
   plugin: the `plugin-outliner` feature is gone.
+- **One column instead of docked panels.** Beside the viewport, one card: the layer tree
+  and the active object's header on top, then its sections. A command (Decimate, Fill
+  Holes…) opens in the sections' place, with its footer at the bottom, and so does a page
+  from the Window menu or the palette (History, Lighting, a plugin's panel); × or Escape
+  brings the sections back. The divider between the two parts resizes the tree, and a
+  double-click fits it to the tree again; the column's edge sets its width. While the
+  panels are hidden (Ctrl+Space), what's open floats as a window. Workspaces, Reset
+  Layout, Ctrl+Page Up/Down and the Scene panel are gone: its camera and render options
+  are in the View menu and the options bar. The Transform section is now Placement.
 
 ### Plugin API
 
@@ -53,6 +62,9 @@ only.
   and `scene`, and `AppliesTo::NONE` and `SCENE` to build from.
 - **Breaking: `ToolAction::SetActiveObject`**: only code that matches on `ToolAction`
   needs a new arm.
+- Panels show in the app's column: a section among the active object's sections, a
+  dialog or any other panel opened in their place. `OverlayContext::is_open` follows:
+  a section is open while the sections show.
 - **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.

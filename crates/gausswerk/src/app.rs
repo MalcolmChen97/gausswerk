@@ -1,9 +1,9 @@
 mod about;
 mod axes_editor;
+mod column;
 #[cfg(test)]
 mod conventions;
 mod dialogs;
-mod dock;
 mod edit;
 mod environment;
 mod frame;
@@ -30,13 +30,11 @@ mod tool_keys;
 mod toolbar;
 mod viewport_tab;
 mod welcome;
-mod workspaces;
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
-use egui_dock::DockState;
 use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
@@ -54,7 +52,6 @@ use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
-use dock::Tab;
 use toasts::Notice;
 
 pub struct GausswerkApp {
@@ -90,9 +87,8 @@ pub struct GausswerkApp {
     /// next frame).
     next_tool_preview: Option<Mat4>,
     theme: Theme,
-    /// The active workspace's layout.
-    dock: DockState<Tab>,
-    workspaces: workspaces::Workspaces,
+    /// The column beside the viewport.
+    column: column::Column,
     /// Files opened and projects saved, most recent first, for the welcome
     /// screen and File → Open Recent (natively).
     recent_files: Vec<std::path::PathBuf>,
@@ -100,10 +96,10 @@ pub struct GausswerkApp {
     active_tool: Option<usize>,
     /// For each tool key, the tool picked with it (or otherwise) last.
     last_on_key: HashMap<egui::Key, usize>,
-    /// A section of the Properties tab to unfold next frame, by title: it
-    /// was asked for (from the palette, the Window menu or a tool).
+    /// A section to unfold next frame, by title: it was asked for (from the
+    /// palette or a plugin).
     reveal_section: Option<String>,
-    /// The section open in Properties, per kind of layer.
+    /// The section open in the context area, per kind of object.
     open_sections: properties::OpenSections,
     /// The selection stroke being made, and what's kept between strokes.
     selecting: selecting::Selecting,
@@ -111,12 +107,12 @@ pub struct GausswerkApp {
     /// GPU or read back.
     readbacks: readbacks::Readbacks,
     /// What plugins draw in the 3D scene this frame, gathered while the
-    /// viewport tab runs them and drawn with the frame.
+    /// viewport runs them and drawn with the frame.
     scene_painter: gw_plugin_api::ScenePainter,
     /// Finding the surface point at a pixel, for focus or a tool, and the
     /// camera turning to a focused point.
     picking: picking::Picking,
-    /// Actions from tools and panels, applied once all tabs have been drawn.
+    /// Actions from tools and panels, applied once all panels have been drawn.
     frame_actions: Vec<ToolAction>,
     /// What transform tools act on this frame, and the selection's axes.
     target: target::Target,
@@ -138,20 +134,15 @@ pub struct GausswerkApp {
     /// The scene's file and whether it's saved, and quitting with unsaved
     /// work.
     project: project::ProjectState,
-    /// Only the viewport is shown: the menu bar, status bar and dock are
+    /// Only the viewport is shown: the menu bar, status bar and column are
     /// hidden (Window → Hide Panels, Ctrl+Space).
     panels_hidden: bool,
     /// Which of the Help menu's windows are open.
     windows: about::HelpWindows,
     /// The command palette (Ctrl+K or Ctrl+Shift+P).
     palette: palette::Palette,
-    /// Panels open as floating dialogs.
+    /// The command or page open in the column's context area.
     dialogs: dialogs::Dialogs,
-    /// The tabs in the dock this frame, for [`OverlayContext::is_open`] (the
-    /// dock itself is taken out of `self` while it's drawn).
-    ///
-    /// [`OverlayContext::is_open`]: gw_plugin_api::OverlayContext::is_open
-    docked: Vec<dock::Tab>,
     /// Notices at the viewport's corner.
     toasts: toasts::Toasts,
     /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
@@ -250,6 +241,13 @@ impl GausswerkApp {
             .as_mut()
             .and_then(|s| s.plugin_approvals.0.take())
             .unwrap_or_default();
+        #[cfg_attr(
+            not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
+            expect(
+                unused_mut,
+                reason = "only the native app registers sandboxed plugins before it starts"
+            )
+        )]
         let mut registry = plugins::registry();
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         let sandboxed =
@@ -275,7 +273,6 @@ impl GausswerkApp {
             loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
         }
 
-        let panels = panel_infos(&mut registry);
         let mut app = Self {
             registry,
             plugin_settings: BTreeMap::new(),
@@ -294,8 +291,7 @@ impl GausswerkApp {
             environment: environment::EnvironmentState::default(),
             next_tool_preview: None,
             theme: Theme::default(),
-            dock: dock::default_layout(&panels),
-            workspaces: workspaces::Workspaces::new(&panels),
+            column: column::Column::default(),
             recent_files: Vec::new(),
             active_tool: None,
             last_on_key: HashMap::new(),
@@ -317,7 +313,6 @@ impl GausswerkApp {
             panels_hidden: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
-            docked: Vec::new(),
             toasts: toasts::Toasts::default(),
             pick_folder: Box::new(pick_folder),
             status,
@@ -325,7 +320,7 @@ impl GausswerkApp {
             sh_degree: 0,
         };
         if let Some(saved) = saved {
-            app.restore(saved, &panels);
+            app.restore(saved);
         }
         // The last session's environment map, unless a file is opening: a
         // project's own map would race it.
@@ -651,8 +646,8 @@ impl GausswerkApp {
         Some((finished.notice, finished.message, edited))
     }
 
-    /// The menu bar, the status bar and the dock, the bars framed by
-    /// `menu_margin` and `status_margin` in the Floating theme.
+    /// The menu bar, the status bar, the column and the viewport, the bars
+    /// framed by `menu_margin` and `status_margin` in the Floating theme.
     fn panels_ui(
         &mut self,
         ui: &mut egui::Ui,
@@ -732,35 +727,32 @@ impl GausswerkApp {
             });
         });
 
+        // In the Floating theme the column is a card a gap from the window's
+        // edge and the bars, over the viewport's backdrop; in the others it
+        // sits against them, a line from the viewport.
+        let gap = if self.theme.floating() {
+            Theme::floating_gap()
+        } else {
+            0
+        };
+        egui::Panel::right("column")
+            .resizable(true)
+            .show_separator_line(!self.theme.floating())
+            .default_size(300.0)
+            .size_range(240.0..=640.0)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                top: gap,
+                bottom: gap,
+                right: gap,
+                left: 0,
+            }))
+            .show(ui, |ui| self.column_ui(ui));
         egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| {
-                // The dock needs `&mut self` as its tab viewer while also
-                // borrowing the dock state, which lives in `self`. Taking the
-                // state out for the duration sidesteps the double borrow.
-                let mut dock = std::mem::replace(&mut self.dock, DockState::new(Vec::new()));
-                self.docked.clear();
-                self.docked
-                    .extend(dock.iter_all_tabs().map(|(_, tab)| tab.clone()));
-                // In the Floating theme the viewport has no tab bar: it's
-                // what the cards float over. (Unless panels were docked as
-                // tabs beside it, which would then be out of reach.)
-                let floating = self.theme.floating();
-                if let Some(path) = dock.find_tab(&Tab::Viewport) {
-                    let node = &mut dock[path.node_path()];
-                    let alone = node.tabs_count() == 1;
-                    node.set_tab_bar_hidden(floating && alone);
-                }
-                egui_dock::DockArea::new(&mut dock)
-                    .style(self.theme.dock_style(ui.style()))
-                    .show_close_buttons(true)
-                    .hidable_tab_bars(floating)
-                    .show_inside(ui, self);
-                self.dock = dock;
-            });
+            .frame(egui::Frame::NONE.inner_margin(gap))
+            .show(ui, |ui| self.viewport_tab(ui));
     }
 
-    /// Hides the menu bar, status bar and dock, leaving the viewport (with
+    /// Hides the menu bar, status bar and column, leaving the viewport (with
     /// its tool strip and options bar), or shows them again.
     pub(super) fn toggle_panels(&mut self, ctx: &egui::Context) {
         self.panels_hidden ^= true;
@@ -1136,11 +1128,6 @@ impl GausswerkApp {
         if !flying && close_shortcut().is_some_and(pressed) {
             self.close_scene();
         }
-        if pressed(S::new(M::COMMAND, Key::PageDown)) {
-            self.cycle_workspace(1);
-        } else if pressed(S::new(M::COMMAND, Key::PageUp)) {
-            self.cycle_workspace(-1);
-        }
         if pressed(S::new(M::NONE, Key::Escape)) {
             // One layer per press: the drag in progress, then the tool's
             // pending edit (or the axes editor). The tool stays active, as in
@@ -1228,11 +1215,11 @@ fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
     }
 }
 
-fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<dock::PanelInfo> {
+fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo> {
     registry
         .panels_mut()
         .iter()
-        .map(|p| dock::PanelInfo {
+        .map(|p| column::PanelInfo {
             title: p.title().to_owned(),
             category: p.category(),
             dialog: p.is_dialog(),

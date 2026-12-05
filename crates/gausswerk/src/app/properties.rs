@@ -1,5 +1,5 @@
-//! The Properties tab: the active object's sections
-//! ([`gw_plugin_api::Panel::in_properties`]), such as Transform, Look and
+//! The sections of the active object, in the column's context area
+//! ([`gw_plugin_api::Panel::in_properties`]), such as Placement, Look and
 //! Light. Each is a row that can be read closed (its title, a dot while it
 //! isn't at its defaults, its on/off toggles and a fact), and opens below
 //! it, one at a time. Only those that apply to the active object show, in

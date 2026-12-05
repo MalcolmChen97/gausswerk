@@ -1,4 +1,4 @@
-//! The nodes of a mesh layer, as the Transform section and the Transform
+//! The nodes of a mesh layer, as the Placement section and the Transform
 //! Nodes tool move them: a node's transform is relative to its parent, so a
 //! move in world space is turned into the local transform that puts it there.
 
@@ -45,7 +45,7 @@ impl NodeRef {
 }
 
 /// The active node's local transform while the Transform Nodes gizmo drags
-/// it, for the Transform section's fields to follow. `Rc` lets the tool and
+/// it, for the Placement section's fields to follow. `Rc` lets the tool and
 /// the section own it together; `Cell` lets either set it through a shared
 /// reference, which works for a value that's copied in and out whole (a
 /// `Mat4` is `Copy`), with no borrow to check.

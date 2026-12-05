@@ -18,7 +18,6 @@ use gw_render::{
     FaceHighlight, FaceSubset, HighlightFaces, LayerParams, MeshDraw, SelectionRequest,
 };
 
-use super::dock::Tab;
 use super::selecting::{PendingSelection, highlight_faces, masks_faces, shown_faces};
 use super::viewport_tab::ViewportSlot;
 use super::{GausswerkApp, edit};
@@ -237,7 +236,7 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
-                ToolAction::ShowPanel(title) => self.show_tab(Tab::Panel(title)),
+                ToolAction::ShowPanel(title) => self.show_panel(&title),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
                 ToolAction::SetEnvironment(image) => self.set_environment(image),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),

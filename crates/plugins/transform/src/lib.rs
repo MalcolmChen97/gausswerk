@@ -191,7 +191,7 @@ impl Tool for TransformTool {
         };
         Some(format!(
             "Drag the gizmo: acts on the selection, or on the active layer if nothing \
-             is selected{extra} · Transform panel: exact values"
+             is selected{extra} · Placement: exact values"
         ))
     }
 
@@ -549,7 +549,7 @@ fn layer_summary(ui: &mut egui::Ui, doc: &gw_core::Document) {
 
 impl Panel for TransformPanel {
     fn title(&self) -> &str {
-        "Transform"
+        "Placement"
     }
 
     fn icon(&self) -> &str {
@@ -562,6 +562,7 @@ impl Panel for TransformPanel {
 
     fn keywords(&self) -> &[&str] {
         &[
+            "transform",
             "numbers",
             "position",
             "rotation",

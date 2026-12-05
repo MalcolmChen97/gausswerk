@@ -48,7 +48,7 @@ use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin, why};
 
 use super::plugins::{Approval, Approvals};
 use super::toasts::Notice;
-use super::{GausswerkApp, dock, panel_infos};
+use super::{GausswerkApp, panel_infos};
 
 /// The keys of `rights`, as approvals keep them.
 fn keys(rights: &BTreeSet<Right>) -> BTreeSet<String> {
@@ -1027,9 +1027,9 @@ impl GausswerkApp {
 
     /// Registers `plugin` after start-up: its tools, menu items and
     /// formats join the others (lists the app reads every frame, but for
-    /// the loader's formats), its panels are shown in the dock (not its
-    /// dialogs: they open when asked for), and its
-    /// settings from an earlier session are handed back.
+    /// the loader's formats), its first page opens in the context area (its
+    /// sections show with the others, its commands open when asked for),
+    /// and its settings from an earlier session are handed back.
     fn register_late(&mut self, plugin: WasmPlugin) {
         let before = panel_infos(&mut self.registry).len();
         self.registry.register(plugin);
@@ -1038,9 +1038,8 @@ impl GausswerkApp {
         self.loader
             .set_formats(crate::loader::Formats::of(&self.registry));
         let panels = panel_infos(&mut self.registry);
-        for panel in panels[before..].iter().filter(|p| !p.dialog) {
-            let tab = dock::Tab::Panel(panel.title.clone());
-            dock::show_tab(&mut self.dock, tab, &panels);
+        if let Some(page) = panels[before..].iter().find(|p| !p.dialog && !p.section) {
+            self.show_panel(&page.title.clone());
         }
     }
 }

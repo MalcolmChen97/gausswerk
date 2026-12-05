@@ -23,8 +23,8 @@ const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle
                            Right drag: fly";
 
 impl GausswerkApp {
-    /// The options bar and the tool strip, at the viewport tab's top and
-    /// left. The viewport gets the rest of the tab.
+    /// The options bar and the tool strip, at the viewport area's top and
+    /// left. The view gets the rest of it.
     pub(super) fn toolbars(&mut self, ui: &mut egui::Ui) {
         let fill = ui.visuals().panel_fill;
         // In the Floating theme both are cards over the view, a gap apart.

@@ -1,7 +1,8 @@
-//! Panels that open as floating dialogs ([`gw_plugin_api::Panel::is_dialog`]):
-//! commands set up and run now and then, such as Decimate, brought up from
-//! the Splats menu or the command palette instead of taking a dock tab. One
-//! is open at a time: opening another closes it.
+//! What's open in the context area instead of the sections: a command, a
+//! dialog panel ([`gw_plugin_api::Panel::is_dialog`]) set up and run now and
+//! then, such as Decimate, brought up from the Splats menu or the command
+//! palette; or a page (`column.rs`). One is open at a time: opening another
+//! closes it. While the panels are hidden it floats as a window.
 //!
 //! A dialog whose panel has an action ([`gw_plugin_api::Panel::action`]) is
 //! a command, which the app frames the same way for every plugin: its result
@@ -19,10 +20,10 @@
 
 use eframe::egui;
 use gw_core::StepId;
-use gw_plugin_api::{Asker, EditorContext, Panel};
+use gw_plugin_api::{Asker, DialogAction, EditorContext, Panel};
 use gw_plugin_kit::widgets;
 
-use super::dock::{self, Tab};
+use super::column::{self, Page};
 use super::orientation::{CUBE_AREA, CUBE_MARGIN};
 use super::{GausswerkApp, panel_infos};
 
@@ -36,10 +37,10 @@ pub(super) const REPEAT: egui::KeyboardShortcut =
 /// How many of the commands opened last are kept.
 const RECENT_LEN: usize = 5;
 
-/// The open dialog, by panel title.
+/// The open command or page.
 #[derive(Default)]
 pub struct Dialogs {
-    open: Option<String>,
+    open: Option<Page>,
     /// The titles of the dialogs opened last, most recent first, kept
     /// between sessions; one whose plugin isn't loaded stays for when it's
     /// back.
@@ -61,15 +62,14 @@ struct Run {
 }
 
 impl Dialogs {
+    /// Whether the panel `title` is open, as a command or a page.
     pub fn is_open(&self, title: &str) -> bool {
-        self.open.as_deref() == Some(title)
+        matches!(&self.open, Some(Page::Panel(open)) if open == title)
     }
 
-    pub fn close(&mut self, title: &str) {
-        if self.is_open(title) {
-            self.open = None;
-            self.run = None;
-        }
+    /// What's open, if anything.
+    pub fn current(&self) -> Option<&Page> {
+        self.open.as_ref()
     }
 
     /// Closes the open dialog, if any. True if there was one.
@@ -78,15 +78,19 @@ impl Dialogs {
         self.open.take().is_some()
     }
 
-    fn open(&mut self, title: &str) {
-        if !self.is_open(title) {
-            self.open = Some(title.to_owned());
+    /// Opens `page`, noting it among the recent commands if it's one.
+    fn open(&mut self, page: Page, command: bool) {
+        if self.open.as_ref() != Some(&page) {
             self.run = None;
         }
         self.raise = true;
-        self.recent.retain(|r| r != title);
-        self.recent.insert(0, title.to_owned());
-        self.recent.truncate(RECENT_LEN);
+        if command {
+            let title = page.title().to_owned();
+            self.recent.retain(|r| *r != title);
+            self.recent.insert(0, title);
+            self.recent.truncate(RECENT_LEN);
+        }
+        self.open = Some(page);
     }
 }
 
@@ -96,18 +100,25 @@ fn layer(id: egui::Id) -> egui::LayerId {
 }
 
 impl GausswerkApp {
-    /// Shows `tab`: a dialog panel opens (or comes to the front), a section
-    /// of Properties shows that tab with the section unfolded, any other tab
-    /// becomes the active one of its dock group.
-    pub(super) fn show_tab(&mut self, tab: Tab) {
+    /// Shows the panel `title`: a section unfolds among the sections (and
+    /// what was open in their place closes), a command or a page opens (or
+    /// comes to the front).
+    pub(super) fn show_panel(&mut self, title: &str) {
         let panels = panel_infos(&mut self.registry);
-        match &tab {
-            Tab::Panel(title) if dock::is_dialog(&panels, title) => self.dialogs.open(title),
-            Tab::Panel(title) if dock::is_section(&panels, title) => {
-                self.reveal_section = Some(title.clone());
-                dock::show_tab(&mut self.dock, Tab::Properties, &panels);
-            }
-            _ => dock::show_tab(&mut self.dock, tab, &panels),
+        if column::is_section(&panels, title) {
+            self.reveal_section = Some(title.to_owned());
+            self.dialogs.close_open();
+        } else {
+            let command = column::is_dialog(&panels, title);
+            self.dialogs.open(Page::Panel(title.to_owned()), command);
+        }
+    }
+
+    /// Opens `page` in the context area.
+    pub(super) fn show_page(&mut self, page: Page) {
+        match page {
+            Page::Panel(title) => self.show_panel(&title),
+            Page::History => self.dialogs.open(Page::History, false),
         }
     }
 
@@ -115,22 +126,36 @@ impl GausswerkApp {
     pub(super) fn last_command(&mut self) -> Option<String> {
         let panels = panel_infos(&mut self.registry);
         let recent = &self.dialogs.recent;
-        recent.iter().find(|t| dock::is_dialog(&panels, t)).cloned()
+        recent
+            .iter()
+            .find(|t| column::is_dialog(&panels, t))
+            .cloned()
     }
 
     /// Opens the command opened last again, with the settings it kept.
     pub(super) fn repeat_command(&mut self) {
         if let Some(title) = self.last_command() {
-            self.show_tab(Tab::Panel(title));
+            self.show_panel(&title);
         }
     }
 
-    /// Draws the open dialog: a window holding its panel and, for a command,
-    /// its footer ([`Self::dialog_footer`]).
+    /// The main action of the panel `title`, if it's a command
+    /// ([`Panel::action`]).
+    pub(super) fn panel_action(&mut self, title: &str) -> Option<DialogAction> {
+        self.with_panel(title, |panel, ctx| panel.action(ctx))
+            .flatten()
+    }
+
+    /// Draws what's open as a window while the column is hidden: its panel
+    /// and, for a command, its footer ([`Self::dialog_footer`]).
     pub(super) fn dialogs_ui(&mut self, ctx: &egui::Context) {
-        let Some(title) = self.dialogs.open.clone() else {
+        if self.column_shown() {
+            return;
+        }
+        let Some(page) = self.dialogs.open.clone() else {
             return;
         };
+        let title = page.title().to_owned();
         let id = egui::Id::new(("dialog", &title));
         if std::mem::take(&mut self.dialogs.raise) {
             ctx.move_to_top(layer(id));
@@ -159,11 +184,11 @@ impl GausswerkApp {
                 egui::ScrollArea::vertical()
                     .max_height(max_height)
                     .auto_shrink([false, true])
-                    .show(ui, |ui| self.plugin_panel_tab(ui, &title));
+                    .show(ui, |ui| self.page_body(ui, &page));
                 closed = self.dialog_footer(ui, &title);
             });
         if !open || closed {
-            self.dialogs.close(&title);
+            self.dialogs.close_open();
             // What it drew over the viewport goes (`OverlayContext::is_open`).
             ctx.request_repaint();
         }
@@ -173,11 +198,8 @@ impl GausswerkApp {
     /// right with Cancel beside it; after a run, "Applied", with Done for
     /// Cancel and Re-run on the left. Nothing for a dialog without an action,
     /// which draws its own buttons. True when Cancel or Done was clicked.
-    fn dialog_footer(&mut self, ui: &mut egui::Ui, title: &str) -> bool {
-        let Some(action) = self
-            .with_panel(title, |panel, ctx| panel.action(ctx))
-            .flatten()
-        else {
+    pub(super) fn dialog_footer(&mut self, ui: &mut egui::Ui, title: &str) -> bool {
+        let Some(action) = self.panel_action(title) else {
             return false;
         };
         // An action needs a document: `with_panel` gave none without.

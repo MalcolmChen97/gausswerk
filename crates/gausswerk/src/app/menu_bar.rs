@@ -1,16 +1,15 @@
 //! The menu bar (File, Edit, View, Splats, Window, Help), with the plugins'
-//! items in their menus, and the render and camera options shared by the
-//! View menu and the Scene panel.
+//! items in their menus, and the View menu's render and camera options.
 
 use eframe::egui;
-use gw_plugin_api::{CameraMove, Menu, PanelCategory};
+use gw_plugin_api::{Menu, PanelCategory};
 use gw_plugin_kit::widgets;
 use gw_render::{Projection, UpAxis};
 
-use super::dock::Tab;
+use super::column::{self, PanelInfo};
 use super::{
     GausswerkApp, HIDE_PANELS, MAX_FOV_DEGREES, MIN_FOV_DEGREES, OPEN, SAVE_PROJECT,
-    SAVE_PROJECT_AS, close_shortcut, dock, palette, panel_infos,
+    SAVE_PROJECT_AS, close_shortcut, palette, panel_infos,
 };
 use crate::loader::LoadMode;
 use crate::theme::Theme;
@@ -36,14 +35,12 @@ impl GausswerkApp {
                 // views (the View Menu plugin).
                 self.menu_items_ui(ui, Menu::View);
                 ui.separator();
-                self.view_settings_ui(ui, true);
+                self.view_settings_ui(ui);
             });
             let panels = panel_infos(&mut self.registry);
             ui.menu_button("Splats", |ui| self.splats_menu(ui, &panels));
             ui.menu_button("Window", |ui| self.window_menu(ui, ctx, &panels));
             ui.menu_button("Help", |ui| self.help_menu(ui, ctx));
-            ui.separator();
-            self.workspace_tabs(ui);
             // At the right end: where to look when you don't know where to look.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let keys = ctx.format_shortcut(&palette::shortcut());
@@ -186,7 +183,7 @@ impl GausswerkApp {
     }
 
     /// The Splats menu: the dialogs, and the panels that make or process splats.
-    fn splats_menu(&mut self, ui: &mut egui::Ui, panels: &[dock::PanelInfo]) {
+    fn splats_menu(&mut self, ui: &mut egui::Ui, panels: &[PanelInfo]) {
         for category in PanelCategory::ALL {
             let operation = matches!(category, PanelCategory::Generate | PanelCategory::Process);
             let listed: Vec<_> = panels
@@ -205,7 +202,7 @@ impl GausswerkApp {
                     panel.title.clone()
                 };
                 if ui.button(name).clicked() {
-                    self.show_tab(Tab::Panel(panel.title.clone()));
+                    self.show_panel(&panel.title);
                     ui.close();
                 }
             }
@@ -213,44 +210,28 @@ impl GausswerkApp {
         self.menu_items_ui(ui, Menu::Splats);
     }
 
-    /// The Window menu: the tabs to show, the layout and workspaces, the theme.
-    fn window_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, panels: &[dock::PanelInfo]) {
-        let tabs = dock::closable_tabs(panels);
+    /// The Window menu: the pages the column's context area can show in
+    /// place of the sections, Hide Panels, the theme.
+    fn window_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, panels: &[PanelInfo]) {
+        let pages = column::pages(panels);
         for category in PanelCategory::ALL {
-            let in_category = tabs.iter().filter(|t| t.category(panels) == Some(category));
-            for (i, tab) in in_category.enumerate() {
+            let in_category = pages.iter().filter(|p| p.category(panels) == category);
+            for (i, page) in in_category.enumerate() {
                 if i == 0 {
                     ui.label(egui::RichText::new(category.label()).weak());
                 }
-                let path = self.dock.find_tab(tab);
-                let mut open = path.is_some();
-                if ui.checkbox(&mut open, tab.title()).changed() {
-                    match path {
-                        Some(path) => {
-                            self.dock.remove_tab(path);
-                        }
-                        None => dock::show_tab(&mut self.dock, tab.clone(), panels),
+                let open = self.dialogs.current() == Some(page);
+                if ui.selectable_label(open, page.title()).clicked() {
+                    if open {
+                        self.dialogs.close_open();
+                    } else {
+                        self.show_page(page.clone());
                     }
+                    ui.close();
                 }
             }
         }
         ui.separator();
-        if ui
-            .button("Reset layout")
-            .on_hover_text("Put the workspace's layout back as it was")
-            .clicked()
-        {
-            self.reset_layout();
-            ui.close();
-        }
-        if ui
-            .button("New Workspace")
-            .on_hover_text("A workspace with this layout, to change as you like")
-            .clicked()
-        {
-            self.new_workspace();
-            ui.close();
-        }
         let hide = egui::Button::new(if self.panels_hidden {
             "Show Panels"
         } else {
@@ -311,21 +292,9 @@ impl GausswerkApp {
         }
     }
 
-    /// Render and camera options, shared by the View menu and the Scene panel.
-    /// The menu has items of its own for the projection and the standard
-    /// views (`in_menu`).
-    pub(super) fn view_settings_ui(&mut self, ui: &mut egui::Ui, in_menu: bool) {
-        if !in_menu {
-            ui.horizontal(|ui| {
-                for (projection, label) in [
-                    (Projection::Perspective, "Perspective"),
-                    (Projection::Orthographic, "Orthographic"),
-                ] {
-                    ui.selectable_value(&mut self.camera.projection, projection, label)
-                        .on_hover_text("Toggle with 5");
-                }
-            });
-        }
+    /// The View menu's render and camera options (it has items of its own
+    /// for the projection and the standard views).
+    fn view_settings_ui(&mut self, ui: &mut egui::Ui) {
         let mut fov = self.camera.fov_y.to_degrees();
         let slider = egui::Slider::new(&mut fov, MIN_FOV_DEGREES..=MAX_FOV_DEGREES)
             .suffix("°")
@@ -338,19 +307,6 @@ impl GausswerkApp {
             .changed()
         {
             self.camera.fov_y = fov.to_radians();
-        }
-        if !in_menu {
-            ui.horizontal_wrapped(|ui| {
-                for side in gw_plugin_api::StandardView::ALL {
-                    if ui
-                        .button(side.label())
-                        .on_hover_text(ui.ctx().format_shortcut(&side.shortcut()))
-                        .clicked()
-                    {
-                        self.move_camera(CameraMove::Look(side));
-                    }
-                }
-            });
         }
         ui.separator();
         egui::ComboBox::from_label("Up axis")

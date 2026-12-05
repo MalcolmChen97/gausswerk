@@ -254,7 +254,6 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     };
     open_panel(&mut harness, "Decimate");
     shot(&mut harness, "decimate_dialog");
-    move_dialog_aside(&mut harness, "Decimate");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate")
@@ -356,7 +355,6 @@ fn real_splats_decimate() {
     let t = std::time::Instant::now();
     if std::env::var("GAUSSWERK_TEST_REFINE").is_ok_and(|v| v == "1") {
         open_panel(&mut harness, "Decimate");
-        move_dialog_aside(&mut harness, "Decimate");
         set_drag_value(&mut harness, 50.0, share * 100.0);
         set_drag_value(&mut harness, 2.0, settings.color_detail);
         harness
@@ -868,7 +866,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     };
     assert!(spread(&harness) > 0.3);
 
-    open_panel(&mut harness, "Transform");
+    open_panel(&mut harness, "Placement");
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     harness.get_by_label("Level Scene").scroll_to_me();

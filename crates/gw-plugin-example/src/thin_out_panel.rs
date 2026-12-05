@@ -1,4 +1,4 @@
-//! A dockable panel: keeps a random share of the selected splats selected,
+//! A command panel: keeps a random share of the selected splats selected,
 //! e.g. to delete those and thin out an area that has far more splats than
 //! it needs.
 //!
@@ -42,8 +42,8 @@ impl Panel for ThinOutPanel {
         PanelCategory::Process
     }
 
-    /// Set up and run now and then: a floating dialog (Splats → Thin Out…)
-    /// rather than a tab taking dock space all the time.
+    /// Set up and run now and then: a command (Splats → Thin Out…) opened
+    /// in place of the sections, rather than a page of its own.
     fn is_dialog(&self) -> bool {
         true
     }

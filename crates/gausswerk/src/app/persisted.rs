@@ -1,11 +1,11 @@
 //! The UI state saved between sessions, in eframe's storage (a file
-//! natively, the browser's local storage on the web): the layout and
-//! workspaces, theme, view, camera, lighting, walk and mouse options, the
+//! natively, the browser's local storage on the web): the column's divider,
+//! theme, view, camera, lighting, walk and mouse options, the
 //! plugins' settings and approvals, the palette's and the recent files, and
 //! the environment map's file.
 //!
 //! Each part reads on its own ([`Lenient`]): one that no longer reads (its
-//! type changed in an update, say egui_dock's layout) keeps the app's
+//! type changed in an update, say a settings struct) keeps the app's
 //! default, and the others still load. Read as one, a part that failed lost
 //! them all, the sandboxed plugins' approvals among them, and the next save
 //! wrote the defaults over them.
@@ -19,14 +19,12 @@
 
 use std::collections::BTreeMap;
 
-use egui_dock::DockState;
 use gw_plugin_api::LightingSettings;
 use gw_render::{Projection, UpAxis};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use super::dock::{PanelInfo, Tab};
-use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, panel_infos, plugins, workspaces};
+use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, plugins};
 use crate::theme::Theme;
 use crate::viewport::{NavigationSettings, ViewSettings};
 use crate::walk::WalkSettings;
@@ -34,16 +32,11 @@ use crate::walk::WalkSettings;
 /// Key for the UI state saved between sessions.
 pub(super) const STORAGE_KEY: &str = "gausswerk_ui_v1";
 
-/// Bumped when the default layout changes enough that saved layouts should
-/// be replaced by it once.
-const LAYOUT_VERSION: u32 = 2;
-
 /// UI state saved between sessions: every part `None` if it's missing or
 /// doesn't read.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct Persisted {
-    pub(super) dock: Lenient<DockState<Tab>>,
     pub(super) theme: Lenient<Theme>,
     pub(super) view: Lenient<ViewSettings>,
     /// Index in [`UpAxis::ALL`].
@@ -54,8 +47,6 @@ pub(super) struct Persisted {
     pub(super) lighting: Lenient<LightingSettings>,
     pub(super) walk: Lenient<WalkSettings>,
     pub(super) navigation: Lenient<NavigationSettings>,
-    /// [`LAYOUT_VERSION`] when `dock` was saved (0 before it existed).
-    pub(super) layout_version: Lenient<u32>,
     /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
     pub(super) plugin_settings: Lenient<BTreeMap<String, String>>,
     /// The rights the user allowed sandboxed plugins, by file name.
@@ -64,11 +55,9 @@ pub(super) struct Persisted {
     pub(super) palette_recent: Lenient<Vec<String>>,
     /// The titles of the dialogs opened last, most recent first.
     pub(super) dialogs_recent: Lenient<Vec<String>>,
-    /// Every workspace, the active one's layout also in `dock` (which
-    /// builds from before workspaces read). Empty if saved before them.
-    pub(super) workspaces: Lenient<Vec<workspaces::Workspace>>,
-    /// Index of the active one.
-    pub(super) workspace: Lenient<usize>,
+    /// The height the column's divider was dragged to (`None`: it fits the
+    /// outliner).
+    pub(super) column_divider: Lenient<Option<f32>>,
     /// Files opened and projects saved, most recent first (natively).
     pub(super) recent_files: Lenient<Vec<std::path::PathBuf>>,
     /// The environment map's file, natively, if it was read from one
@@ -134,10 +123,9 @@ impl GausswerkApp {
     /// Applies the parts of the saved state that read; the others keep the
     /// app's defaults. (`plugin_approvals` is taken out before: plugins
     /// start with it.)
-    pub(super) fn restore(&mut self, saved: Persisted, panels: &[PanelInfo]) {
+    pub(super) fn restore(&mut self, saved: Persisted) {
         // Taken apart in full, so a new field can't be forgotten here.
         let Persisted {
-            dock,
             theme,
             view,
             up_axis,
@@ -147,25 +135,16 @@ impl GausswerkApp {
             lighting,
             walk,
             navigation,
-            layout_version,
             plugin_settings,
             plugin_approvals: _,
             palette_recent,
             dialogs_recent,
-            workspaces,
-            workspace,
+            column_divider,
             recent_files,
             environment_file,
         } = saved;
-        if let Some(dock) = dock.0
-            && layout_version.0.unwrap_or(0) >= LAYOUT_VERSION
-        {
-            (self.workspaces, self.dock) = workspaces::Workspaces::restore(
-                workspaces.0.unwrap_or_default(),
-                workspace.0.unwrap_or_default(),
-                dock,
-                panels,
-            );
+        if let Some(divider) = column_divider.0 {
+            self.column.dragged = divider;
         }
         if let Some(files) = recent_files.0 {
             self.recent_files = files;
@@ -216,12 +195,8 @@ impl GausswerkApp {
     pub(super) fn persisted(&mut self) -> Persisted {
         let mut plugin_settings = self.plugin_settings.clone();
         plugin_settings.extend(self.registry.save_settings());
-        let workspaces = self
-            .workspaces
-            .to_save(&self.dock, &panel_infos(&mut self.registry));
         let up_axis = UpAxis::ALL.iter().position(|a| *a == self.camera.up);
         Persisted {
-            dock: self.dock.clone().into(),
             theme: self.theme.into(),
             view: self.shared.view_settings.clone().into(),
             up_axis: up_axis.unwrap_or(1).into(),
@@ -231,13 +206,11 @@ impl GausswerkApp {
             lighting: self.shared.lighting.clone().into(),
             walk: self.walk.settings.clone().into(),
             navigation: self.navigation.settings.clone().into(),
-            layout_version: LAYOUT_VERSION.into(),
             plugin_settings: plugin_settings.into(),
             plugin_approvals: self.plugin_approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
             dialogs_recent: self.dialogs.recent.clone().into(),
-            workspaces: workspaces.into(),
-            workspace: self.workspaces.active.into(),
+            column_divider: self.column.dragged.into(),
             recent_files: self.recent_files.clone().into(),
             environment_file: self.environment.file.clone().into(),
         }
@@ -249,7 +222,7 @@ mod tests {
     use super::*;
 
     /// State saved as it was before parts were read on their own, with a
-    /// theme that's gone and a layout of another egui_dock.
+    /// theme that's gone and a dock layout, which the app no longer has.
     const OLD: &str = r#"(
         dock: (surfaces: [Gone(1)], translations: ()),
         theme: NoSuchTheme,
@@ -264,7 +237,6 @@ mod tests {
     #[test]
     fn a_part_that_does_not_read_loses_only_itself() {
         let saved: Persisted = ron::from_str(OLD).expect("reads");
-        assert!(saved.dock.0.is_none());
         assert!(saved.theme.0.is_none());
         assert_eq!(saved.up_axis.0, Some(2));
         assert_eq!(saved.fly_speed.0, Some(3.5));
@@ -294,6 +266,6 @@ mod tests {
         assert_eq!(back.theme.0, Some(Theme::Midnight));
         assert_eq!(back.fly_speed.0, Some(2.0));
         // Never written by the app, but reads back as missing.
-        assert!(back.dock.0.is_none());
+        assert!(back.column_divider.0.is_none());
     }
 }

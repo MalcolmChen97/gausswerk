@@ -670,16 +670,17 @@ impl ClipboardCommand {
     }
 }
 
-/// A dockable panel, such as numeric transform input.
+/// A panel in the column beside the viewport: a page, a section of the
+/// active object or a command (a dialog).
 pub trait Panel {
-    /// Tab title.
+    /// Its title, which also names it to [`ToolAction::ShowPanel`].
     fn title(&self) -> &str;
 
     fn category(&self) -> PanelCategory {
         PanelCategory::Other
     }
 
-    /// Shown before its title on its tab and in the command palette: one of
+    /// Shown before its title in the Window menu and the command palette: one of
     /// [`icons`]. By default its category's.
     fn icon(&self) -> &str {
         self.category().icon()
@@ -697,19 +698,19 @@ pub trait Panel {
         &[]
     }
 
-    /// Whether it opens as a floating dialog (from the Splats menu or the
-    /// command palette) instead of a tab in the dock: for operations that
-    /// are set up and run now and then, such as Decimate, which needn't
-    /// take dock space all the time. One dialog is open at a time: opening
-    /// another closes it. A dialog stays open after running, to show the
-    /// job's progress and run it again; see [`Self::action`].
+    /// Whether it's a command, opened from the Splats menu or the command
+    /// palette in place of the sections (floating while the panels are
+    /// hidden): for operations that are set up and run now and then, such
+    /// as Decimate. One is open at a time: opening another closes it. It
+    /// stays open after running, to show the job's progress and run it
+    /// again; see [`Self::action`].
     fn is_dialog(&self) -> bool {
         false
     }
 
-    /// Whether it's a section of the Properties panel instead of a tab of
-    /// its own: for what belongs to what's being worked on (the selection,
-    /// the active layer), so it's found in one place. Each section is a row
+    /// Whether it's a section of the active object instead of a page of its
+    /// own: for what belongs to what's being worked on (the selection, the
+    /// active layer or node), so it's found in one place. Each section is a row
     /// that opens it, one at a time: its title, a dot while it's
     /// [`Self::edited`], then its [`Self::row_ui`] and [`Self::summary`]
     /// at the row's right end, so a closed row can be read. Where it goes and
@@ -1060,9 +1061,9 @@ impl<'a> OverlayContext<'a> {
         self.view
     }
 
-    /// For [`Panel::viewport_overlay`]: whether the panel is open (its
-    /// dialog, its tab in the dock even behind another tab, or the
-    /// Properties tab it's a section of). A dialog's settings usually draw
+    /// For [`Panel::viewport_overlay`]: whether the panel is open (a
+    /// command or a page while it's open, a section while the sections
+    /// show). A dialog's settings usually draw
     /// only while it's open. Always `true` for tools.
     pub fn is_open(&self) -> bool {
         self.open
@@ -2547,7 +2548,7 @@ impl Registry {
         &mut self.tools
     }
 
-    /// The registered panels, shown as dock tabs by index.
+    /// The registered panels, in registration order.
     pub fn panels_mut(&mut self) -> &mut [Box<dyn Panel>] {
         &mut self.panels
     }

@@ -34,8 +34,8 @@ impl Panel for NotesPanel {
         PanelCategory::Scene
     }
 
-    /// The note is the active layer's: a section of the Properties tab,
-    /// with that layer's other properties, rather than a tab of its own.
+    /// The note is the active layer's: one of its sections, with that
+    /// layer's other properties, rather than a page of its own.
     fn in_properties(&self) -> bool {
         true
     }

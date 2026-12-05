@@ -121,7 +121,6 @@ log = { version = "0.4.34", features = ["release_max_level_info"] }
 rfd = "0.17.2"
 glam.workspace = true
 rayon.workspace = true
-egui_dock = { version = "0.21.1", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.140"
 # eframe saves its storage as RON: the UI state is read part by part with it (`app/persisted.rs`).

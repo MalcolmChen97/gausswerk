@@ -1,4 +1,4 @@
-//! Position, rotation and scale fields: the X, Y and Z rows the Transform
+//! Position, rotation and scale fields: the X, Y and Z rows the Placement
 //! section edits, with the transform they stand for.
 
 use gw_plugin_api::egui::{self, DragValue};

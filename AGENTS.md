@@ -12,7 +12,8 @@ introducing them.
 
 - Rust, Cargo workspace, edition 2024, resolver 3.
 - **wgpu** for all rendering (WGSL shaders). Native: Vulkan/DX12/Metal. Web: WebGPU.
-- **egui / eframe 0.36** for UI. `egui_dock` for panels, `transform-gizmo-egui` for gizmos.
+- **egui / eframe 0.36** for UI, `transform-gizmo-egui` for gizmos. The app lays out its own
+  panels (a column beside the viewport, no docking).
 - Crates: `glam` + `bytemuck` (math/GPU data), `gltf` + `tobj` (mesh import), `image` (png/jpeg
   textures, hdr/exr environment maps), `rfd` (file dialogs, works on web).
 - Web build via **trunk** (`crates/gausswerk/index.html`, canvas id `gausswerk_canvas`).

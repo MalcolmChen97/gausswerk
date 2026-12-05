@@ -1,4 +1,4 @@
-//! Moving things: the gizmo, the Transform panel, the lattice, local axes, soft selection.
+//! Moving things: the gizmo, the Placement section, the lattice, local axes, soft selection.
 
 use super::*;
 
@@ -470,7 +470,7 @@ fn scale_fields_cannot_flatten_a_layer() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // The Transform panel's Scale X field: right of the "Scale" label,
+    // The Placement section's Scale X field: right of the "Scale" label,
     // under the "X" column heading.
     let row = harness.get_by_label("Scale").rect().center().y;
     let column = harness

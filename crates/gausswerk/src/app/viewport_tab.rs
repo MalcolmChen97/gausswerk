@@ -1,4 +1,4 @@
-//! The viewport tab: where the view is drawn this frame, the left-button
+//! The viewport: where the view is drawn this frame, the left-button
 //! press held in it, and the active tool, panel overlays and navigation
 //! run there.
 
@@ -6,11 +6,10 @@ use eframe::egui;
 use gw_plugin_api::{Asker, OverlayContext, ScenePainter, ToolAction, ToolContext, ViewInfo};
 
 use super::GausswerkApp;
-use super::dock::Tab;
 use crate::theme::Theme;
 use crate::viewport;
 
-/// What the viewport tab keeps between frames, and the places it reserves
+/// What the viewport keeps between frames, and the places it reserves
 /// for the view each frame.
 pub(super) struct ViewportTab {
     /// Last viewport rectangle, in points.
@@ -41,7 +40,7 @@ impl Default for ViewportTab {
 }
 
 /// Where the splats get drawn this frame: `slot`, a shape reserved in
-/// `painter` under the tool overlays, filled in once every tab has had its
+/// `painter` under the tool overlays, filled in once every panel has had its
 /// say. The view is the viewport `rect`'s, drawn into `render_rect` (all
 /// of the window in the Floating theme, else `rect` itself).
 pub(super) struct ViewportSlot {
@@ -92,7 +91,7 @@ impl ViewportTab {
     }
 
     /// Where the view is drawn: under the whole window in the Floating
-    /// theme (its slots reserved before the panels), else in the tab.
+    /// theme (its slots reserved before the panels), else in its own area.
     fn render_rect(&self) -> egui::Rect {
         self.backdrop.as_ref().map_or(self.rect, |b| b.rect)
     }
@@ -119,7 +118,7 @@ impl ViewportTab {
     }
 
     /// Reserves the splats' place under any tool overlays; the shape is
-    /// filled in once every tab has had its say this frame.
+    /// filled in once every panel has had its say this frame.
     fn reserve_slot(&mut self, ui: &egui::Ui) {
         let (painter, slot) = match &self.backdrop {
             Some(backdrop) => (backdrop.painter.clone(), backdrop.scene),
@@ -199,7 +198,7 @@ impl GausswerkApp {
     }
 
     /// Runs the active tool (or the axes editor in its place) in the
-    /// viewport, keeping its actions for when every tab has been drawn.
+    /// viewport, keeping its actions for when every panel has been drawn.
     fn run_tool(&mut self, ui: &mut egui::Ui, response: &egui::Response) {
         let rect = response.rect;
         let busy = self.busy();
@@ -264,16 +263,14 @@ impl GausswerkApp {
                 .projection_matrix(rect.width() / rect.height().max(1.0)),
         };
         let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
+        let sections_shown = self.column_shown() && self.dialogs.current().is_none();
         for panel in self.registry.panels_mut() {
-            let open = if panel.is_dialog() {
-                self.dialogs.is_open(panel.title())
-            } else if panel.in_properties() {
-                self.docked.contains(&Tab::Properties)
+            // A section is open while the sections show, a command or a
+            // page while it's open in their place.
+            let open = if panel.in_properties() && !panel.is_dialog() {
+                sections_shown
             } else {
-                let title = panel.title();
-                self.docked
-                    .iter()
-                    .any(|t| matches!(t, Tab::Panel(t) if t == title))
+                self.dialogs.is_open(panel.title())
             };
             // `with_open` takes the context by value; the assignment hands
             // it back to `ctx`.

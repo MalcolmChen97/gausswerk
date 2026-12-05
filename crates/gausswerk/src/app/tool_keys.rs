@@ -145,8 +145,6 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
         (s(Modifiers::NONE, Key::F1), "Controls"),
         (s(Modifiers::NONE, Key::Escape), "Cancel"),
         (s(Modifiers::NONE, Key::D), "Edit the local axes (held)"),
-        (s(Modifiers::COMMAND, Key::PageDown), "Next workspace"),
-        (s(Modifiers::COMMAND, Key::PageUp), "Previous workspace"),
     ];
     if let Some(close) = super::close_shortcut() {
         keys.push((close, "Close"));

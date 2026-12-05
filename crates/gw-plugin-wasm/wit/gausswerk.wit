@@ -224,7 +224,7 @@ interface menus {
     run-menu-item: func(id: string, doc: borrow<document>) -> result<list<action>, string>;
 }
 
-// Dockable panels whose UI is data: a plugin describes the widgets
+// Panels whose UI is data: a plugin describes the widgets
 // (`view`), the host draws them and sends back what the user did
 // (`update`), then asks for the widgets again. The plugin owns every value:
 // a slider shows the number `view` gave it, and moving it sends an event.
@@ -233,7 +233,7 @@ interface panels {
     use types.{action, rgb, line, marker};
     use host.{document};
 
-    // Where the panel's tab goes by default.
+    // The panel's group in the Window menu.
     enum category {
         scene,
         edit,
@@ -246,7 +246,7 @@ interface panels {
     record panel-info {
         // Passed back to the panel's calls; unique within the plugin.
         id: string,
-        // The tab title.
+        // The panel's title.
         title: string,
         category: category,
     }
@@ -389,7 +389,7 @@ interface panels {
     }
 
     // What a panel draws in the 3D scene, in world space, whether or not
-    // its tab is open.
+    // it's open.
     variant shape {
         line(line),
         marker(marker),
