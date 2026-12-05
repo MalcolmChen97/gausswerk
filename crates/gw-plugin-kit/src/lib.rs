@@ -13,7 +13,6 @@
 //!
 //! Plugins use it as they please; nothing in the API depends on it.
 
-mod flip;
 pub mod gizmo;
 pub mod overlay;
 mod per_edit;
@@ -23,7 +22,6 @@ mod slot;
 pub mod views;
 pub mod widgets;
 
-pub use flip::Flip;
 pub use per_edit::PerEdit;
 pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
 pub use slot::Slot;

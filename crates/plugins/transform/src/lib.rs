@@ -27,7 +27,7 @@ use gw_plugin_api::{
     ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
-use gw_plugin_kit::{Flip, widgets};
+use gw_plugin_kit::widgets;
 use trs::{TrsFields, gizmo_fields, trs_fields};
 
 /// The Transform plugin.
@@ -313,8 +313,6 @@ pub struct TransformPanel {
     floor_at_zero: bool,
     /// What Level Scene did, for the selection of this many splats.
     level_note: Option<(usize, String)>,
-    /// The last Level Scene, which Flip can turn over.
-    flip: Option<Flip>,
 }
 
 impl TransformPanel {
@@ -326,7 +324,6 @@ impl TransformPanel {
             relative: TrsFields::IDENTITY,
             floor_at_zero: false,
             level_note: None,
-            flip: None,
         }
     }
 }
@@ -421,14 +418,7 @@ impl TransformPanel {
         if let Some((count, note)) = &mut self.level_note
             && *count == selected
         {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(note.as_str()).small().weak());
-                if let Some(flip) = &mut self.flip
-                    && flip.ui(ui, ctx)
-                {
-                    *note = "Turned over".into();
-                }
-            });
+            ui.label(egui::RichText::new(note.as_str()).small().weak());
         }
     }
 
@@ -519,7 +509,6 @@ impl TransformPanel {
         }
         let scene_move = levelling;
         ctx.edit("Level Scene", Edit::MoveScene { scene_move });
-        self.flip = Some(Flip::after(&scene_move, stats.mean, up, ctx.document()));
         format!("Turned by {angle:.2}°")
     }
 }

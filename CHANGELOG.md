@@ -26,6 +26,9 @@ only.
   action's button (`Align  Enter`, `Level`, `Deform`) applies it, then the tool used
   before comes back. Enter and Escape are always the open command's buttons, and are no
   longer listed in the instructions. Picking another tool keeps the work, as before.
+- **No Flip after levelling**, in Level or the Placement section's Level Scene: the floor's
+  up side is the one facing the camera, so it comes out right unless it was seen from below
+  or edge-on, which Ctrl+Z and levelling again from above puts right.
 - **Sections and the command panel open and fold over a moment** rather than at once
   (none with the style's animations off).
 - **F4 opens the last command again**, with its settings. With nothing typed, the command
@@ -99,6 +102,8 @@ only.
 
 ### Plugin API
 
+- **Breaking: the kit's `Flip` and `SceneMove::flip` are gone**, with the Flip buttons
+  they drew: level again instead.
 - `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
   toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
   show in the instructions at the viewport's lower right, a row each for the hint's parts

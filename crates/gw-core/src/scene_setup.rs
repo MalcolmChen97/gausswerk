@@ -147,22 +147,6 @@ impl SceneMove {
         })
     }
 
-    /// Turns the scene upside down about a level floor through `at`: half a
-    /// turn about a horizontal axis (the first of [`horizontal_axes`]), so
-    /// the floor stays level and at its height, its other side up.
-    pub fn flip(at: Vec3, up: Vec3) -> Self {
-        let up = up.normalize();
-        let axis = horizontal_axes(up)
-            .next()
-            .unwrap_or_else(|| up.any_orthonormal_vector());
-        let rotation = Quat::from_axis_angle(axis, std::f32::consts::PI);
-        Self {
-            rotation,
-            scale: 1.0,
-            translation: at - rotation * at,
-        }
-    }
-
     /// Scales by `factor` about `center` (which stays put).
     pub fn scale_about(center: Vec3, factor: f32) -> Self {
         Self {
@@ -420,20 +404,6 @@ mod tests {
         // Levelling a floor seen from below turns the scene over.
         let over = SceneMove::level(Vec3::NEG_Y, point, Vec3::Y, false);
         assert!((over.angle_degrees() - 180.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_flip_turns_the_scene_over_about_the_floor() {
-        for up in [Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
-            let at = Vec3::new(1.0, -2.0, 3.0);
-            let flip = SceneMove::flip(at, up);
-            assert!(flip.point(at).abs_diff_eq(at, 1e-5));
-            assert!((flip.rotation * up).abs_diff_eq(-up, 1e-5), "{up}");
-            // A point on the floor stays on it; one above it goes below.
-            let side = horizontal_axes(up).nth(2).unwrap();
-            assert!((flip.point(at + side) - at).dot(up).abs() < 1e-5);
-            assert!(((flip.point(at + up) - at).dot(up) + 1.0).abs() < 1e-5);
-        }
     }
 
     #[test]

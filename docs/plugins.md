@@ -609,9 +609,6 @@ In `gw-plugin-kit`:
 
 - `SurfacePicker`: hover and click points on the surface (splats or meshes).
   `PlanePicker` also fits the plane around each click (Measure, Level).
-- `Flip`: after levelling the scene (`SceneMove::level`, with the floor's up side from
-  `scene_setup::floor_up`), a button that turns it over about the floor while the
-  levelling is the document's last change.
 - `gizmo::interact`: drive a `transform_gizmo_egui` gizmo. Don't use the gizmo crate's
   own `interact`, which steals the camera's mouse drags.
 - `overlay::to_screen`, `overlay::label`: world points and labels over the viewport.

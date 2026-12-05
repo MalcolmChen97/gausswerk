@@ -904,35 +904,6 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     // With the patch still selected, the layer's own transform shows too.
     harness.get_by_label_contains("Layer “test”: position");
 
-    // Flip turns it over: still level and at height 0, the other side up.
-    let levelled = doc(&harness).layers()[0].transform;
-    harness.get_by_label("Flip").click();
-    harness.step();
-    harness.step();
-    assert!(spread(&harness) < 1e-3, "{}", spread(&harness));
-    let flipped = doc(&harness).layers()[0].transform;
-    assert!(
-        flipped.translation.y.abs() < 1e-4,
-        "{}",
-        flipped.translation
-    );
-    let turn = flipped.rotation * levelled.rotation.inverse();
-    assert!((turn * glam::Vec3::Y).abs_diff_eq(glam::Vec3::NEG_Y, 1e-4));
-    harness.get_by_label("Turned over");
-    // And back, as the flip is now the last change.
-    harness.get_by_label("Flip").click();
-    harness.step();
-    harness.step();
-    let back = doc(&harness).layers()[0].transform.rotation;
-    assert!(back.angle_between(levelled.rotation) < 1e-3);
-
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.step();
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.step();
-    assert_eq!(doc(&harness).layers()[0].transform, levelled);
-    // An undone flip is no longer the last change: no Flip.
-    assert!(harness.query_by_label("Flip").is_none());
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
@@ -1150,11 +1121,6 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         - heights.iter().copied().fold(f32::INFINITY, f32::min);
     assert!(spread < 0.02, "{spread}");
     harness.get_by_label_contains("turned by 10.");
-    // Picked again while the levelling is the last change, it offers to
-    // turn the scene over.
-    rail_pick(&mut harness, Role::Transform, "Level");
-    harness.run_steps(2);
-    assert!(harness.query_by_label("Flip").is_some());
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
