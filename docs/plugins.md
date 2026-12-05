@@ -185,7 +185,14 @@ its kind by what it's for:
 - a **section of Properties** (`in_properties()`) for what belongs to the active layer or
   the selection (Transform, Layer, the example's Notes);
 - a **dialog** (`is_dialog()`) for an operation that's set up, run and closed (Decimate,
-  Fill Holes, the example's Thin Out), opened from the Splats menu or the palette.
+  Fill Holes, the example's Thin Out), opened from the Splats menu or the palette. One is
+  open at a time. Its main action is `action()`, a `DialogAction` (label, tooltip, why it
+  can't run now, and the result line: what running it would make, "≈ 2 026 splats") the
+  app draws as the button beside Cancel at the bottom, and `run_action()` does it. After
+  a run the app keeps the dialog open, reading "Applied", with Done, and Re-run, which
+  undoes the result and calls `run_action()` again, while the result is still the last
+  undo step. So the panel draws only its settings (and a job's progress): what a run made
+  goes in the status bar or a job's toast, not the panel.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the

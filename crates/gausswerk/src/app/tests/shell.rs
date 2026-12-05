@@ -857,3 +857,57 @@ fn the_status_bar_and_controls_list_the_tools_keys() {
     harness.get_by_label("Lattice (the active tool)");
     harness.get_by_label("Step back");
 }
+
+/// A command's card: Cancel before a run; after one, "Applied", Done, and
+/// Re-run, which replaces the result while it's the last step; the action
+/// itself runs anew. One command is open at a time.
+#[test]
+fn a_command_stays_open_after_a_run_and_re_run_replaces_its_result() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let steps = |harness: &Harness<'_, GausswerkApp>| harness.state().history.done_names().count();
+    open_panel(&mut harness, "Primitives");
+    assert!(harness.query_by_label("Cancel").is_some());
+    assert!(harness.query_by_label("Re-run").is_none());
+    harness.get_by_label("Create Plane").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).layers().len(), 2);
+    assert!(harness.query_by_label("Applied").is_some());
+    assert!(harness.query_by_label("Cancel").is_none());
+    let before = (steps(&harness), harness.state().history.last_step());
+    // The window takes its new height (the "Applied" line) a frame later.
+    harness.step();
+    shot(&mut harness, "command_applied");
+
+    // Re-run replaces the plane: the same number of layers and steps, a new
+    // step at the top.
+    harness.get_by_label("Re-run").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).layers().len(), 2);
+    assert_eq!(steps(&harness), before.0);
+    assert_ne!(harness.state().history.last_step(), before.1);
+    assert!(harness.query_by_label("Applied").is_some());
+
+    // The action adds another.
+    harness.get_by_label("Create Plane").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).layers().len(), 3);
+    assert!(harness.query_by_label("Re-run").is_some());
+
+    // After another edit, nothing to replace.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Re-run").is_none());
+    assert!(harness.query_by_label("Applied").is_none());
+    harness.get_by_label("Done").click();
+    harness.run_steps(2);
+    assert!(!harness.state().dialogs.is_open("Primitives"));
+
+    // Opening another command closes the open one.
+    open_panel(&mut harness, "Primitives");
+    open_panel(&mut harness, "Decimate");
+    assert!(!harness.state().dialogs.is_open("Primitives"));
+    assert!(harness.state().dialogs.is_open("Decimate"));
+}

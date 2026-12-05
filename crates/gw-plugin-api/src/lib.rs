@@ -700,8 +700,9 @@ pub trait Panel {
     /// Whether it opens as a floating dialog (from the Splats menu or the
     /// command palette) instead of a tab in the dock: for operations that
     /// are set up and run now and then, such as Decimate, which needn't
-    /// take dock space all the time. A dialog stays open after running, to
-    /// show the job's progress and run it again.
+    /// take dock space all the time. One dialog is open at a time: opening
+    /// another closes it. A dialog stays open after running, to show the
+    /// job's progress and run it again; see [`Self::action`].
     fn is_dialog(&self) -> bool {
         false
     }
@@ -714,6 +715,27 @@ pub trait Panel {
     fn in_properties(&self) -> bool {
         false
     }
+
+    /// A dialog's main action ("Decimate", "Fill holes"), which makes the
+    /// dialog a command: the app draws it as a button at the dialog's
+    /// bottom, beside Cancel, disabled with [`DialogAction::why_not`] as
+    /// its tooltip, with [`DialogAction::outcome`] above, and calls
+    /// [`Self::run_action`] when it's clicked, so every command runs the
+    /// same way. After a run the dialog stays open, reading "Applied", with
+    /// Done and Re-run: Re-run undoes the run's result (the first undo step
+    /// made after it) and calls [`Self::run_action`] again, as long as
+    /// nothing was edited since and the same layer is active. `None` (the
+    /// default): the dialog draws its own buttons. Asked every frame the
+    /// dialog is shown; ignored for panels that aren't dialogs
+    /// ([`Self::is_dialog`]).
+    fn action(&self, _ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        None
+    }
+
+    /// Does the dialog's main action ([`Self::action`]): its button was
+    /// clicked, while it could run. Its result should be one undo step (one
+    /// edit, or a job making one), which Re-run can replace.
+    fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
@@ -745,6 +767,36 @@ pub trait Panel {
     /// document to edit here (after [`AppEvent::Closed`] there's none at
     /// all): note what's needed and act on it in the next call that has one.
     fn on_events(&mut self, _events: &[AppEvent]) {}
+}
+
+/// A dialog's main action, which the app draws as a button at the dialog's
+/// bottom beside Cancel ([`Panel::action`]). Made with [`DialogAction::new`],
+/// the rest filled in with `..` from it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DialogAction {
+    /// The button's text: what it does, as a verb ("Decimate"). "Apply"
+    /// when empty.
+    pub label: String,
+    /// What it does, in a sentence or two: the button's tooltip.
+    pub hint: String,
+    /// Why it can't run now (the disabled button's tooltip); `None` when
+    /// it can.
+    pub why_not: Option<String>,
+    /// The result line: what running it now would make, in a few words,
+    /// shown above the buttons ("80 000 → 40 000 splats"); nothing when
+    /// empty. The place for the numbers the settings lead to, rather than a
+    /// line in the dialog's own body.
+    pub outcome: String,
+}
+
+impl DialogAction {
+    /// An action labelled `label` that can run, without a tooltip.
+    pub fn new(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            ..Self::default()
+        }
+    }
 }
 
 /// What [`Panel::viewport_overlay`] and [`Tool::viewport_overlay`] draw with.

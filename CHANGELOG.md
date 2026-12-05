@@ -8,6 +8,23 @@ only.
 
 ## Unreleased
 
+### Changed
+
+- **Commands share one card.** Decimate, Fill Holes, Primitives, Splats to Mesh, Mesh to
+  Splats, Outer Shell and the other dialogs end the same way: a line saying what running
+  would make, Cancel and the command's button. After a run the card stays open, reading
+  "Applied", with Done and Re-run, which replaces the result with one made from the
+  settings as they are now, as long as it is still the last undo step. The command's own
+  button runs again on top. One command is open at a time.
+
+### Plugin API
+
+- `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
+  (label, hint, why it can't run, result line), which the app draws at the dialog's
+  bottom with Cancel, then Applied, Done and Re-run after a run. Dialogs without one draw
+  their own buttons as before.
+- `PanelJob::is_running`, for an action's `why_not` while its job runs.
+
 ## 0.6.0
 
 ### Added

@@ -10,7 +10,8 @@ use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
-    BakeFinish, BakeRequest, EditorContext, JobError, Panel, PanelCategory, Progress, RefineRequest,
+    BakeFinish, BakeRequest, DialogAction, EditorContext, JobError, Panel, PanelCategory, Progress,
+    RefineRequest,
 };
 use gw_plugin_api::{egui, gw_core};
 
@@ -56,6 +57,12 @@ pub struct BakePanel {
     view_size: u32,
     /// The active mesh layer's surface area, for the layer.
     area: PerEdit<f32, usize>,
+    /// The active mesh layer's surface area as of the last frame drawn
+    /// (`None` without one), for [`Panel::action`].
+    area_shown: Option<f32>,
+    /// What baking would make as of the last frame drawn, for
+    /// [`Panel::action`]'s result line.
+    outcome_shown: String,
     job: PanelJob,
 }
 
@@ -85,6 +92,8 @@ impl Default for BakePanel {
             // poorly.
             view_size: 4096,
             area: PerEdit::default(),
+            area_shown: None,
+            outcome_shown: String::new(),
             job: PanelJob::default(),
         }
     }
@@ -115,87 +124,63 @@ impl Panel for BakePanel {
         true
     }
 
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let why_not = ctx
+            .why_no_job()
+            .or(self
+                .job
+                .is_running()
+                .then(|| "Baking. Wait for it to finish.".into()))
+            .or(match self.area_shown {
+                None => Some("Make a mesh layer active first.".into()),
+                Some(area) if area <= 0.0 => Some("The mesh has no surface to bake.".into()),
+                Some(_) => None,
+            });
+        Some(DialogAction {
+            hint: "Bakes the layer's look under the current lighting (environment, sun, \
+                   shadows, exposure, tone mapping) into a new splat layer and hides the \
+                   mesh layer. Undo to change settings and bake again."
+                .into(),
+            why_not,
+            outcome: self.outcome_shown.clone(),
+            ..DialogAction::new("Convert to splats")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.bake(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
-        let Some((index, layer, _)) = widgets::active_mesh_layer(
+        self.area_shown = None;
+        self.outcome_shown.clear();
+        let Some((_, layer, _)) = widgets::active_mesh_layer(
             ui,
             doc,
             "Make a mesh layer active to bake it into splats, lit as it's shown.",
         ) else {
             return;
         };
-        // What's baked: the layer's faces that aren't hidden.
-        let shown = || doc.scene_as_shown(index);
-        // Summing triangle areas is a pass over the whole mesh: only redo
-        // it when the document changes.
-        let area = *self.area.get(doc, index, || {
-            shown().map_or(0.0, |s| surface_area(&s, layer.transform.matrix()))
-        });
-        // What's baked: the budget, or more to merge down to it.
-        let baked = (self.budget * self.oversample).min(MAX_SPLATS.max(self.budget));
-        let merge_to = (baked > self.budget).then_some(self.budget);
-        let spacing = spacing_for_budget(area, baked);
-
-        let running = self.job.ui(ui);
-        ui.horizontal_wrapped(|ui| {
-            if running {
-                return;
-            }
-            let why_not = ctx
-                .why_no_job()
-                .or((area <= 0.0).then(|| "The mesh has no surface to bake.".into()));
-            if widgets::add_unless(
-                ui,
-                why_not.as_deref(),
-                egui::Button::new("Convert to splats"),
-            )
-            .on_hover_text(
-                "Bakes the layer's look under the current lighting (environment, \
-                     sun, shadows, exposure, tone mapping) into a new splat layer and \
-                     hides the mesh layer. Undo to change settings and bake again.",
-            )
-            .clicked()
-            {
-                let request = BakeRequest {
-                    min_roughness: self.min_roughness,
-                    sky_occlusion: self.sky_occlusion,
-                    sun_size: self.sun_size,
-                    style: self.style,
-                    ..BakeRequest::new(index, spacing)
-                };
-                let handle = if merge_to.is_none() && !self.refine {
-                    ctx.bake_mesh(request)
-                } else {
-                    // Merged and refined in the bake's job, so it's one undo
-                    // step and the dense splats never become a layer.
-                    let finish =
-                        BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
-                    let up = ctx.camera().up_frame * Vec3::Y;
-                    let refine = shown().and_then(|scene| {
-                        self.refine_request(&scene, layer.transform.matrix(), area, up)
-                    });
-                    match refine {
-                        Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
-                        None => ctx.bake_mesh_with(request, finish),
-                    }
-                };
-                self.job.start(handle);
-            }
-            let what = match merge_to {
-                Some(n) => format!(
-                    "“{}”: {} splats {spacing:.4} apart, merged to {}",
-                    layer.name,
-                    format_count(baked),
-                    format_count(n)
-                ),
-                None => format!("“{}”, splats {spacing:.4} apart", layer.name),
-            };
-            ui.label(egui::RichText::new(what).small().weak());
-            if !self.job.status.is_empty() {
-                ui.label(egui::RichText::new(&self.job.status).small().weak());
-            }
-        });
-        ui.separator();
+        let Some(plan) = self.plan(doc) else {
+            return;
+        };
+        self.area_shown = Some(plan.area);
+        self.outcome_shown = match plan.merge_to {
+            Some(n) => format!(
+                "“{}”: {} splats {:.4} apart, merged to {}",
+                layer.name,
+                format_count(plan.baked),
+                plan.spacing,
+                format_count(n)
+            ),
+            None => format!("“{}”, splats {:.4} apart", layer.name, plan.spacing),
+        };
+        // What it would make is the result line (`DialogAction::outcome`),
+        // what it made the toast's.
+        if self.job.ui(ui) {
+            ui.separator();
+        }
 
         egui::Grid::new("bake settings")
             .num_columns(2)
@@ -249,6 +234,85 @@ impl Panel for BakePanel {
             });
         widgets::advanced(ui, "bake advanced", |ui| self.advanced_ui(ui));
     }
+}
+
+impl BakePanel {
+    /// What baking the active layer would make, if it's a mesh layer.
+    fn plan(&mut self, doc: &gw_core::Document) -> Option<Plan> {
+        let index = doc.active_layer();
+        let layer = doc
+            .layers()
+            .get(index)
+            .filter(|l| !l.removed && l.mesh_scene().is_some())?;
+        // What's baked: the layer's faces that aren't hidden. Summing
+        // triangle areas is a pass over the whole mesh: only redo it when
+        // the document changes.
+        let area = *self.area.get(doc, index, || {
+            doc.scene_as_shown(index)
+                .map_or(0.0, |s| surface_area(&s, layer.transform.matrix()))
+        });
+        // What's baked: the budget, or more to merge down to it.
+        let baked = (self.budget * self.oversample).min(MAX_SPLATS.max(self.budget));
+        Some(Plan {
+            index,
+            area,
+            baked,
+            merge_to: (baked > self.budget).then_some(self.budget),
+            spacing: spacing_for_budget(area, baked),
+        })
+    }
+
+    /// Bakes the active mesh layer in a background job.
+    fn bake(&mut self, ctx: &mut EditorContext<'_>) {
+        let doc = ctx.document();
+        let Some(Plan {
+            index,
+            area,
+            merge_to,
+            spacing,
+            ..
+        }) = self.plan(doc)
+        else {
+            return;
+        };
+        let layer = &doc.layers()[index];
+        let request = BakeRequest {
+            min_roughness: self.min_roughness,
+            sky_occlusion: self.sky_occlusion,
+            sun_size: self.sun_size,
+            style: self.style,
+            ..BakeRequest::new(index, spacing)
+        };
+        let handle = if merge_to.is_none() && !self.refine {
+            ctx.bake_mesh(request)
+        } else {
+            // Merged and refined in the bake's job, so it's one undo step
+            // and the dense splats never become a layer.
+            let finish = BakeFinish::new(move |cloud, progress| merge(cloud, merge_to, progress));
+            let up = ctx.camera().up_frame * Vec3::Y;
+            let refine = doc
+                .scene_as_shown(index)
+                .and_then(|scene| self.refine_request(&scene, layer.transform.matrix(), area, up));
+            match refine {
+                Some(refine) => ctx.bake_mesh_with(request, finish.refined(refine)),
+                None => ctx.bake_mesh_with(request, finish),
+            }
+        };
+        self.job.start(handle);
+    }
+}
+
+/// What baking the active mesh layer makes, from the settings ([`BakePanel::plan`]).
+struct Plan {
+    index: usize,
+    /// The layer's shown surface area.
+    area: f32,
+    /// How many splats are baked.
+    baked: usize,
+    /// How many they're merged down to, if they are.
+    merge_to: Option<usize>,
+    /// How far apart the baked splats are.
+    spacing: f32,
 }
 
 impl BakePanel {

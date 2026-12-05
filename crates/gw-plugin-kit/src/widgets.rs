@@ -224,6 +224,11 @@ impl PanelJob {
         self.running = Some(handle);
     }
 
+    /// Whether the job is still running (as of the last [`Self::ui`]).
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// While the job runs: shows its progress with a Cancel button and
     /// returns `true`. Once it has ended, keeps its message in `status`.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> bool {

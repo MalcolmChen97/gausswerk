@@ -10,8 +10,8 @@ use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
-    EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput, ViewRequest,
-    gw_core,
+    DialogAction, EditorContext, JobError, JobOutput, Panel, PanelCategory, Span, ViewOutput,
+    ViewRequest, gw_core,
 };
 
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
@@ -386,47 +386,55 @@ impl Panel for MeshPanel {
         true
     }
 
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let has_splats = ctx.target().selected > 0 || !ctx.document().splats().is_empty();
+        let why_not = ctx
+            .why_no_job()
+            .or(self
+                .job
+                .is_running()
+                .then(|| "Converting. Wait for it to finish.".into()))
+            .or((!has_splats).then(|| "There are no splats to convert.".into()));
+        Some(DialogAction {
+            hint: "Makes a smooth mesh of the splats' surface as a new layer. Undo, change \
+                   settings and convert again to tweak."
+                .into(),
+            why_not,
+            outcome: self.subject_line(ctx.target().selected),
+            ..DialogAction::new("Convert to mesh")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.convert(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        if !self.job.ui(ui) {
-            let doc = ctx.document();
-            let selected = ctx.target().selected;
-            let has_splats = selected > 0 || !doc.splats().is_empty();
-            ui.horizontal_wrapped(|ui| {
-                let why_not = ctx
-                    .why_no_job()
-                    .or((!has_splats).then(|| "There are no splats to convert.".into()));
-                if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Convert to mesh"))
-                    .on_hover_text(
-                        "Makes a smooth mesh of the splats' surface as a new layer. Undo, \
-                         change settings and convert again to tweak.",
-                    )
-                    .clicked()
-                {
-                    self.convert(ctx);
-                }
-                let what = if selected > 0 && self.others_block {
-                    format!(
-                        "{} selected splats, the other shown ones blocking",
-                        format_count(selected)
-                    )
-                } else if selected > 0 {
-                    format!("{} selected splats", format_count(selected))
-                } else {
-                    "all visible splats (select some to mesh only those)".to_owned()
-                };
-                ui.label(egui::RichText::new(what).small().weak());
-                if !self.job.status.is_empty() {
-                    ui.label(egui::RichText::new(&self.job.status).small().weak());
-                }
-            });
+        // What it would mesh is the result line (`DialogAction::outcome`),
+        // what it made the toast's.
+        if self.job.ui(ui) {
+            ui.separator();
         }
-        ui.separator();
         self.settings_ui(ui, ctx.target().selected > 0);
         self.capture_ui(ui, ctx.document());
     }
 }
 
 impl MeshPanel {
+    /// Which splats converting now would mesh, given how many are selected.
+    fn subject_line(&self, selected: usize) -> String {
+        if selected > 0 && self.others_block {
+            format!(
+                "{} selected splats, the other shown ones blocking",
+                format_count(selected)
+            )
+        } else if selected > 0 {
+            format!("{} selected splats", format_count(selected))
+        } else {
+            "All visible splats".to_owned()
+        }
+    }
+
     fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
         ui.horizontal(|ui| {
             for subject in Subject::ALL {

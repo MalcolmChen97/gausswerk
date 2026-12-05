@@ -14,7 +14,7 @@ use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::{Edit, Faces};
 use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, PanelCategory, glam, gw_core};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::Slot;
@@ -76,6 +76,9 @@ pub struct ShellPanel {
     shown: Option<Shown>,
     /// The hidden faces' look in the preview.
     tint: Arc<Material>,
+    /// How many faces are hidden as of the last frame drawn; `None` until
+    /// the active layer is measured. For [`Panel::action`].
+    hidden_shown: Option<usize>,
     job: PanelJob,
 }
 
@@ -96,6 +99,7 @@ impl Default for ShellPanel {
                 unlit: true,
                 ..Material::default()
             }),
+            hidden_shown: None,
             job: PanelJob::default(),
         }
     }
@@ -126,9 +130,55 @@ impl Panel for ShellPanel {
         true
     }
 
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let why_not = ctx
+            .why_no_edit()
+            .or(self
+                .job
+                .is_running()
+                .then(|| "Measuring. Wait for it to finish.".into()))
+            .or(match self.hidden_shown {
+                None => Some("Measure the active mesh layer first.".into()),
+                Some(0) => Some("No face is hidden from outside.".into()),
+                Some(_) => None,
+            });
+        Some(DialogAction {
+            hint: "Selects the hidden faces. Fix the selection up with the selection tools \
+                   (a click picks a face), then split them off (Edit → Split Off Selected \
+                   Faces) or delete them."
+                .into(),
+            why_not,
+            ..DialogAction::new("Select hidden faces")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        let Some(key) = self.key(ctx.document()) else {
+            return;
+        };
+        let hidden = self.measured.with(|measured| {
+            let measured = measured.filter(|m| m.key == key)?;
+            Some(
+                measured
+                    .visibility
+                    .hidden_faces(&key.scene, key.layer, self.threshold),
+            )
+        });
+        if let Some(hidden) = hidden {
+            let edit = Edit::SelectFaces {
+                faces: Faces::Hits(hidden),
+                mode: self.mode,
+            };
+            ctx.edit("Select Hidden Faces", edit);
+            // The preview would hide the selection.
+            self.preview = false;
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        self.hidden_shown = None;
         let doc = ctx.document();
-        let Some((index, layer, scene)) = widgets::active_mesh_layer(
+        let Some((index, layer, _)) = widgets::active_mesh_layer(
             ui,
             doc,
             "Make a mesh layer active to split off the faces that can't be seen from \
@@ -136,21 +186,8 @@ impl Panel for ShellPanel {
         ) else {
             return;
         };
-        let key = Key {
-            doc: doc.id(),
-            layer: index,
-            scene: scene.clone(),
-            transform: layer.transform.matrix(),
-            blockers: if self.blockers {
-                doc.layers()
-                    .iter()
-                    .enumerate()
-                    .filter(|(i, l)| *i != index && !l.removed && l.visible)
-                    .filter_map(|(_, l)| Some((l.mesh_scene()?.clone(), l.transform.matrix())))
-                    .collect()
-            } else {
-                Vec::new()
-            },
+        let Some(key) = self.key(doc) else {
+            return;
         };
 
         let running = self.job.ui(ui);
@@ -244,6 +281,33 @@ impl Panel for ShellPanel {
 }
 
 impl ShellPanel {
+    /// What a measurement of the active layer is for: the layer, its shown
+    /// faces and place, and the blockers. `None` without an active mesh
+    /// layer.
+    fn key(&self, doc: &gw_core::Document) -> Option<Key> {
+        let index = doc.active_layer();
+        let layer = doc.layers().get(index).filter(|l| !l.removed)?;
+        let scene = layer.mesh_scene()?;
+        Some(Key {
+            doc: doc.id(),
+            layer: index,
+            scene: scene.clone(),
+            transform: layer.transform.matrix(),
+            blockers: if self.blockers {
+                doc.layers()
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, l)| *i != index && !l.removed && l.visible)
+                    .filter_map(|(_, l)| Some((l.mesh_scene()?.clone(), l.transform.matrix())))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        })
+    }
+}
+
+impl ShellPanel {
     /// The threshold, preview and selecting, once the layer is measured.
     fn measured_ui(
         &mut self,
@@ -313,29 +377,9 @@ impl ShellPanel {
             layer.content = LayerContent::Mesh(shown.preview.clone());
             ctx.preview_layer(index, layer);
         }
-        ui.horizontal_wrapped(|ui| {
-            widgets::selection_mode(ui, &mut self.mode, false);
-            let select = ui
-                .add_enabled(hidden > 0, egui::Button::new("Select hidden faces"))
-                .on_hover_text(
-                    "Selects the hidden faces. Fix the selection up with the selection \
-                     tools (a click picks a face), then split them off or delete them.",
-                )
-                .on_disabled_hover_text("No face is hidden from outside.")
-                .clicked();
-            if select {
-                let hidden = measured
-                    .visibility
-                    .hidden_faces(scene, index, self.threshold);
-                let edit = Edit::SelectFaces {
-                    faces: Faces::Hits(hidden),
-                    mode: self.mode,
-                };
-                ctx.edit("Select Hidden Faces", edit);
-                // The preview would hide the selection.
-                self.preview = false;
-            }
-        });
+        // How the action's selection combines with the current one.
+        widgets::selection_mode(ui, &mut self.mode, false);
+        self.hidden_shown = Some(hidden);
     }
 
     /// Measures the layer's faces in a background job, which leaves the

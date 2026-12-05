@@ -7,7 +7,7 @@ use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{Edit, LayerChange, NewLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, JobOutput, Panel, PanelCategory, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, PanelCategory, gw_core};
 
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::widgets::{splat_style_ui, variation_ui};
@@ -120,40 +120,39 @@ impl Panel for FillPanel {
         true
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let has_selection = ctx.target().selected > 0;
-        if !self.job.ui(ui) {
-            self.actions_ui(ui, ctx, has_selection);
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let why_not = ctx
+            .why_no_job()
+            .or(self
+                .job
+                .is_running()
+                .then(|| "Filling. Wait for it to finish.".into()))
+            .or((ctx.target().selected == 0)
+                .then(|| "Select the area around the holes first.".into()));
+        Some(DialogAction {
+            hint: "Adds splats where the selected surface is see-through, as a new layer. \
+                   Undo, change settings and fill again to tweak."
+                .into(),
+            why_not,
+            ..DialogAction::new("Fill holes")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.fill(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
+        // Why it can't fill is the button's (`DialogAction::why_not`), what
+        // it made the toast's.
+        if self.job.ui(ui) {
+            ui.separator();
         }
-        ui.separator();
         self.settings_ui(ui);
     }
 }
 
 impl FillPanel {
-    fn actions_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, has_selection: bool) {
-        ui.horizontal_wrapped(|ui| {
-            let why_not = ctx
-                .why_no_job()
-                .or((!has_selection).then(|| "Select the area around the holes first.".into()));
-            if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Fill holes"))
-                .on_hover_text(
-                    "Adds splats where the selected surface is see-through, as a new \
-                     layer. Undo, change settings and fill again to tweak.",
-                )
-                .clicked()
-            {
-                self.fill(ctx);
-            }
-            let note = if has_selection {
-                self.job.status.as_str()
-            } else {
-                "Select a roughly flat area around the holes: ground, a floor, a wall."
-            };
-            ui.label(egui::RichText::new(note).small().weak());
-        });
-    }
-
     fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let s = &mut self.settings;
         egui::Grid::new("fill settings")

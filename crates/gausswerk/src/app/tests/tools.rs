@@ -126,10 +126,10 @@ fn fill_holes_patches_the_selected_surface() {
     harness.step();
     harness.step();
     finish_job(&mut harness);
-    // The panel shows how it went (it learns that a frame later).
     harness.step();
-    // In the panel, the status bar and a toast.
-    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 3);
+    // How it went is in the status bar and a toast; the card says "Applied".
+    assert_eq!(harness.query_all_by_label_contains("Filled").count(), 2);
+    assert!(harness.query_by_label("Applied").is_some());
 
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);

@@ -9,7 +9,8 @@ use gw_core::Document;
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    EditorContext, JobError, JobOutput, Panel, PanelCategory, Refined, SplatRefine, egui, gw_core,
+    DialogAction, EditorContext, JobError, JobOutput, Panel, PanelCategory, Refined, SplatRefine,
+    egui, gw_core,
 };
 
 use self::refine::{LayerInfo, RefineSettings};
@@ -43,6 +44,9 @@ pub struct DecimatePanel {
     /// The number of visible, unlocked splats: counting takes a pass over
     /// all splats, too slow to repeat every frame on large scenes.
     visible: PerEdit<usize>,
+    /// How many splats decimating would take, as of the last frame drawn,
+    /// for [`Panel::action`] (which can't count them itself).
+    available: usize,
     job: PanelJob,
 }
 
@@ -54,6 +58,7 @@ impl Default for DecimatePanel {
             percent: 50.0,
             count: 1_000_000,
             refine: true,
+            available: 0,
             refine_settings: RefineSettings {
                 // As Mesh to Splats refines: training still gains past
                 // this, but slowly for the time it takes.
@@ -233,45 +238,52 @@ impl Panel for DecimatePanel {
         true
     }
 
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let why_not = ctx
+            .why_no_job()
+            .or(self
+                .job
+                .is_running()
+                .then(|| "Decimating. Wait for it to finish.".into()))
+            .or((self.available <= 1).then(|| "There's nothing to merge.".into()));
+        let target = self.budget().target(self.available);
+        let outcome = if ctx.target().selected > 0 {
+            format!(
+                "{} selected splats → {}",
+                format_count(self.available),
+                format_count(target)
+            )
+        } else {
+            format!(
+                "{} visible splats → {}",
+                format_count(self.available),
+                format_count(target)
+            )
+        };
+        Some(DialogAction {
+            hint: "Merges neighbouring splats until the budget is met, starting with the \
+                   merges that change the look least. Merged-away splats are deleted \
+                   (undo brings them back). With splats selected, only those."
+                .into(),
+            why_not,
+            outcome,
+            ..DialogAction::new("Decimate")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.decimate(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let selected = ctx.target().selected;
         let available = self.available(ctx.document(), selected);
-        if !self.job.ui(ui) {
-            ui.horizontal_wrapped(|ui| {
-                let why_not = ctx
-                    .why_no_job()
-                    .or((available <= 1).then(|| "There's nothing to merge.".into()));
-                if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new("Decimate"))
-                    .on_hover_text(
-                        "Merges neighbouring splats until the budget is met, starting \
-                         with the merges that change the look least. Merged-away splats \
-                         are deleted (undo brings them back).",
-                    )
-                    .clicked()
-                {
-                    self.decimate(ctx);
-                }
-                let target = self.budget().target(available);
-                let what = if selected > 0 {
-                    format!(
-                        "{} selected splats → {}",
-                        format_count(available),
-                        format_count(target)
-                    )
-                } else {
-                    format!(
-                        "all {} visible splats → {} (select some to decimate only those)",
-                        format_count(available),
-                        format_count(target)
-                    )
-                };
-                ui.label(egui::RichText::new(what).small().weak());
-                if !self.job.status.is_empty() {
-                    ui.label(egui::RichText::new(&self.job.status).small().weak());
-                }
-            });
+        self.available = available;
+        // What it would make is the result line (`DialogAction::outcome`),
+        // what it made the toast's.
+        if self.job.ui(ui) {
+            ui.separator();
         }
-        ui.separator();
         self.settings_ui(ui, available);
     }
 }

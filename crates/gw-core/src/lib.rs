@@ -45,7 +45,7 @@ pub mod views;
 
 pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub(crate) use command::Command;
-pub use command::History;
+pub use command::{History, StepId};
 pub use dirty::{Dirty, DirtyChunks};
 pub use document::{
     AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,

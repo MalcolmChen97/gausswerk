@@ -10,7 +10,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, glam, gw_core};
+use gw_plugin_api::{DialogAction, EditorContext, Panel, PanelCategory, glam, gw_core};
 use gw_plugin_kit::widgets;
 
 /// The Primitives plugin.
@@ -104,7 +104,6 @@ pub struct PrimitivesPanel {
     seed: u64,
     /// Whether sizes have been set from the camera distance yet.
     sized: bool,
-    status: String,
 }
 
 impl Default for PrimitivesPanel {
@@ -125,7 +124,6 @@ impl Default for PrimitivesPanel {
             variation: 0.05,
             seed: 1,
             sized: false,
-            status: String::new(),
         }
     }
 }
@@ -240,56 +238,30 @@ impl PrimitivesPanel {
 
     /// The Create button with the expected splat count (or, when fitted to
     /// the selection, which decides the count, what was made last).
-    fn create_row(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, fitted: bool) {
-        let (estimate, too_many, count) = match self.output {
-            Output::Splats => {
-                let n = self.shape().estimate_count(self.spacing);
-                (
-                    n,
-                    !fitted && n > MAX_SPLATS,
-                    format!("≈ {} splats", widgets::format_count(n)),
-                )
-            }
+    /// Whether the shape would be too many splats or triangles to create
+    /// (`fitted`: sized to the selection, so its count isn't known yet).
+    fn too_many(&self, fitted: bool) -> bool {
+        match self.output {
+            Output::Splats => !fitted && self.shape().estimate_count(self.spacing) > MAX_SPLATS,
+            Output::Mesh => self.shape().triangle_count(self.detail) > MAX_TRIANGLES,
+        }
+    }
+
+    /// The result line: how many splats or triangles it will make. The
+    /// count of splats sized to the selection is known once they're made.
+    fn outcome(&self, fitted: bool) -> String {
+        match self.output {
+            Output::Splats if fitted => "Sized to the selection".to_owned(),
+            Output::Splats => format!(
+                "≈ {} splats",
+                widgets::format_count(self.shape().estimate_count(self.spacing))
+            ),
             // The size doesn't change the count, so it's known when fitted too.
-            Output::Mesh => {
-                let n = self.shape().triangle_count(self.detail);
-                (
-                    n,
-                    n > MAX_TRIANGLES,
-                    format!("{} triangles", widgets::format_count(n)),
-                )
-            }
-        };
-        let fitted = fitted && self.output == Output::Splats;
-        ui.horizontal_wrapped(|ui| {
-            if ui
-                .add_enabled(
-                    !too_many,
-                    egui::Button::new(format!("Create {}", self.kind.label())),
-                )
-                .on_hover_text("Adds it as a new layer. Move it with the transform tools.")
-                .on_disabled_hover_text("Too many. Make it smaller or coarser.")
-                .clicked()
-            {
-                self.create(ctx);
-            }
-            let note = if fitted {
-                self.status.clone()
-            } else if too_many && self.output == Output::Mesh {
-                format!(
-                    "{} triangles: too many, use fewer.",
-                    widgets::format_count(estimate)
-                )
-            } else if too_many {
-                format!(
-                    "≈ {} splats: too many, increase the spacing.",
-                    widgets::format_count(estimate)
-                )
-            } else {
-                count
-            };
-            ui.label(egui::RichText::new(note).small().weak());
-        });
+            Output::Mesh => format!(
+                "{} triangles",
+                widgets::format_count(self.shape().triangle_count(self.detail))
+            ),
+        }
     }
 
     fn create(&mut self, ctx: &mut EditorContext<'_>) {
@@ -338,6 +310,8 @@ impl PrimitivesPanel {
             rotation,
             scale: Vec3::ONE,
         };
+        // What it made, for the status bar.
+        let made;
         let content = match self.output {
             Output::Splats => {
                 // Too fine a spacing for the size (say, fitted to a huge
@@ -355,7 +329,7 @@ impl PrimitivesPanel {
                 let colors = primitive::colors(&source, surfels.len(), self.variation, self.seed);
                 let cloud = primitive::surfels_to_cloud(&surfels, &colors, &self.style);
                 self.seed = self.seed.wrapping_add(1);
-                self.status = format!(
+                made = format!(
                     "{}: {} splats",
                     self.kind.label(),
                     widgets::format_count(cloud.len())
@@ -368,7 +342,7 @@ impl PrimitivesPanel {
                     (_, Some(s)) => s.mean_color,
                 };
                 let primitive = shape.triangles(self.detail, Arc::new(self.material(color)));
-                self.status = format!(
+                made = format!(
                     "{}: {} triangles",
                     self.kind.label(),
                     widgets::format_count(primitive.triangle_count())
@@ -396,6 +370,7 @@ impl PrimitivesPanel {
             },
         ]);
         ctx.edit(format!("Create {}", self.kind.label()), edit);
+        ctx.set_status(made);
     }
 }
 
@@ -426,6 +401,23 @@ impl Panel for PrimitivesPanel {
         true
     }
 
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+        let fitted = self.at_selection && ctx.target().is_selection();
+        let why_not = ctx.why_no_edit().or(self
+            .too_many(fitted)
+            .then(|| "Too many. Make it smaller or coarser.".into()));
+        Some(DialogAction {
+            hint: "Adds it as a new layer. Move it with the transform tools.".into(),
+            why_not,
+            outcome: self.outcome(fitted),
+            ..DialogAction::new(format!("Create {}", self.kind.label()))
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        self.create(ctx);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if !self.sized {
             // Start at a size that fits the view.
@@ -449,7 +441,6 @@ impl Panel for PrimitivesPanel {
                 ui.selectable_value(&mut self.kind, kind, kind.label());
             }
         });
-        self.create_row(ui, ctx, self.at_selection && has_selection);
         ui.separator();
 
         ui.checkbox(&mut self.at_selection, "At the selection")

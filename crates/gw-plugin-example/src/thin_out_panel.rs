@@ -10,7 +10,7 @@
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, serde_json};
+use gw_plugin_api::{DialogAction, EditorContext, Panel, PanelCategory, serde_json};
 
 /// The panel's settings, remembered between sessions (see
 /// `save_settings`). serde comes through the plugin API, so `crate` tells
@@ -62,7 +62,7 @@ impl Panel for ThinOutPanel {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+    fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         ui.label(
             "Keeps a random share of the selected splats selected and deselects \
              the rest. Delete what's left selected to thin out the area.",
@@ -84,19 +84,22 @@ impl Panel for ThinOutPanel {
                 self.seed = self.seed.wrapping_add(1);
             }
         });
+    }
+
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
         // Edits wait while a selection is being read back from the GPU or a
         // background job runs (the app would drop them).
-        let idle = ctx.can_edit();
-        let has_selection = ctx.target().selected > 0;
-        let button = ui
-            .add_enabled(
-                idle && has_selection,
-                egui::Button::new("Thin out selection"),
-            )
-            .on_disabled_hover_text("Select some splats first.");
-        if button.clicked()
-            && let Some(edit) = thin_out(ctx.document(), self.keep, self.seed)
-        {
+        let why_not = ctx
+            .why_no_edit()
+            .or((ctx.target().selected == 0).then(|| "Select some splats first.".into()));
+        Some(DialogAction {
+            why_not,
+            ..DialogAction::new("Thin out selection")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        if let Some(edit) = thin_out(ctx.document(), self.keep, self.seed) {
             ctx.edit("Thin Out Selection", edit);
         }
     }

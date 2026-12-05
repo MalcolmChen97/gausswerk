@@ -37,13 +37,26 @@ impl<C: Command + ?Sized> Command for Box<C> {
 /// Undo/redo stacks.
 #[derive(Default)]
 pub struct History {
-    done: Vec<Box<dyn Command>>,
-    undone: Vec<Box<dyn Command>>,
+    done: Vec<Step>,
+    undone: Vec<Step>,
+    /// The [`StepId`] the next new step gets.
+    next: StepId,
     /// The undos and redos that shortened the layers or the splats, oldest
     /// first: an edit made before one may name what's at those indices
     /// now, which is something else (see [`Base`](crate::Base)).
     shrinks: Vec<Shrink>,
 }
+
+/// One undo step: a command, and the id it got when it was first applied.
+struct Step {
+    id: StepId,
+    command: Box<dyn Command>,
+}
+
+/// Which step of a [`History`] a step is: each new step gets the next one,
+/// kept through undo and redo, never given to another step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct StepId(u64);
 
 /// The document after a step that shortened its layers or splats.
 struct Shrink {
@@ -59,8 +72,7 @@ impl History {
         let before = Lengths::of(doc);
         command.apply(doc);
         self.note_shrink(before, doc);
-        self.done.push(command);
-        self.undone.clear();
+        self.push_new(command);
     }
 
     /// Applies `named`'s edit, made against the document as it is now,
@@ -97,32 +109,52 @@ impl History {
                 commands: vec![command],
             })
         };
-        self.done.push(command);
-        self.undone.clear();
+        self.push_new(command);
         Ok(true)
+    }
+
+    /// Records `command`, just applied, as a new step: the redo stack goes.
+    fn push_new(&mut self, command: Box<dyn Command>) {
+        self.done.push(Step {
+            id: self.next,
+            command,
+        });
+        self.next.0 += 1;
+        self.undone.clear();
+    }
+
+    /// The step undo would revert next, if any.
+    pub fn last_step(&self) -> Option<StepId> {
+        self.done.last().map(|s| s.id)
+    }
+
+    /// The id the next new step will get: a step made from now on has it or
+    /// a later one.
+    pub fn next_step(&self) -> StepId {
+        self.next
     }
 
     /// Reverts the most recent command. Returns `false` if there was none.
     pub fn undo(&mut self, doc: &mut Document) -> bool {
-        let Some(mut command) = self.done.pop() else {
+        let Some(mut step) = self.done.pop() else {
             return false;
         };
         let before = Lengths::of(doc);
-        command.revert(doc);
+        step.command.revert(doc);
         self.note_shrink(before, doc);
-        self.undone.push(command);
+        self.undone.push(step);
         true
     }
 
     /// Re-applies the most recently undone command. Returns `false` if there was none.
     pub fn redo(&mut self, doc: &mut Document) -> bool {
-        let Some(mut command) = self.undone.pop() else {
+        let Some(mut step) = self.undone.pop() else {
             return false;
         };
         let before = Lengths::of(doc);
-        command.apply(doc);
+        step.command.apply(doc);
         self.note_shrink(before, doc);
-        self.done.push(command);
+        self.done.push(step);
         true
     }
 
@@ -138,21 +170,21 @@ impl History {
     }
 
     pub fn undo_name(&self) -> Option<&str> {
-        self.done.last().map(|c| c.name())
+        self.done.last().map(|s| s.command.name())
     }
 
     pub fn redo_name(&self) -> Option<&str> {
-        self.undone.last().map(|c| c.name())
+        self.undone.last().map(|s| s.command.name())
     }
 
     /// Names of the applied commands, oldest first.
     pub fn done_names(&self) -> impl Iterator<Item = &str> {
-        self.done.iter().map(|c| c.name())
+        self.done.iter().map(|s| s.command.name())
     }
 
     /// Names of the undone commands, the next one to redo first.
     pub fn undone_names(&self) -> impl Iterator<Item = &str> {
-        self.undone.iter().rev().map(|c| c.name())
+        self.undone.iter().rev().map(|s| s.command.name())
     }
 
     pub fn clear(&mut self) {
@@ -175,5 +207,45 @@ impl Lengths {
             layers: doc.layers().len(),
             splats: doc.splats().len(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SplatCloud;
+    use crate::plugin_data::{DataOwner, SetPluginData};
+
+    /// Sets the document's value "k" to `v` as a step of its own.
+    fn set(history: &mut History, doc: &mut Document, v: &str) {
+        let set = SetPluginData::new("Set", doc, DataOwner::Document, "k", Some(v.to_owned()));
+        history.execute(doc, Box::new(set.unwrap()));
+    }
+
+    #[test]
+    fn a_step_keeps_its_id_through_undo_and_redo_and_no_other_step_gets_it() {
+        let mut doc = Document::new(SplatCloud::with_capacity(0, 0), "a");
+        let mut history = History::default();
+        assert_eq!(history.last_step(), None);
+        let first = history.next_step();
+        set(&mut history, &mut doc, "1");
+        assert_eq!(history.last_step(), Some(first));
+        let second = history.next_step();
+        set(&mut history, &mut doc, "2");
+        assert_eq!(history.last_step(), Some(second));
+        assert_ne!(first, second);
+
+        history.undo(&mut doc);
+        assert_eq!(history.last_step(), Some(first));
+        history.redo(&mut doc);
+        assert_eq!(history.last_step(), Some(second));
+
+        // A step made after an undo is new, though it takes the undone one's
+        // place.
+        history.undo(&mut doc);
+        let third = history.next_step();
+        set(&mut history, &mut doc, "3");
+        assert_eq!(history.last_step(), Some(third));
+        assert!(third != second && third != first);
     }
 }
