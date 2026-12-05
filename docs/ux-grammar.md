@@ -1,0 +1,376 @@
+# UX grammar
+
+How Gausswerk's interface is structured and the rules it follows, so that a user can guess the
+next step and a contributor knows where a new feature goes and how it behaves. The shell and every
+plugin follow it.
+
+- **Guidelines, not a specification.** Where the app has something this document doesn't mention,
+  apply its principles. Where they don't fit, adapt, and record the rule here.
+- **A deliberate exception is written down.** A change that breaks a rule on purpose updates the
+  rule in the same change, so the document stays true.
+- **No feature lists.** The rules name kinds of things (a tool, a command, a section, an object),
+  not particular ones, so they hold as features come and go. Examples are illustrative.
+
+## Principle
+
+**The shell owns the visual language; plugins declare what they contribute.** A plugin says what
+kind of thing it adds and a few facts about it (its role, what it needs, its summary); the shell
+places it, draws its frame and keeps every plugin's contribution looking and behaving alike. A
+plugin draws only the inside: its settings, with egui and the kit's widgets.
+
+The audience is first-time and occasional users as much as experts: everything a user can do is
+in sight or one step away, and nothing is taken away to keep the interface simple.
+
+## The user's model
+
+Four things a user does, each with a fixed place, plus the objects they do them to.
+
+| The user wants to | Concept | Where | At once |
+|---|---|---|---|
+| Point at something | Tool | The tools rail; its options in the options bar beside it | One active |
+| Change something | Command | The commands rail; its panel beside it | One open |
+| Adjust what they're working on | Section | The context area | One open |
+| See it differently | View | The View menu; the view bar for the common toggles | Any |
+
+**Objects** are what the outliner lists: the Scene, layers, and the parts of layers (a mesh
+layer's nodes, the volumes that crop a layer) and of the scene (measurements). The active object
+is what the sections adjust. A result meant to outlast a command becomes an object: it's listed,
+adjusted in its sections, saved with the project and undone like anything else.
+
+### Where a setting belongs
+
+1. **Is it a way of looking?** A view setting, in the View menu (or the view bar). When it's the
+   user's own habit rather than this view's, a preference.
+2. **Is it started and finished to get a result?** A command.
+3. **Otherwise it describes something saved with the project and part of the result** (an
+   export, a bake, a render): a section of the object it describes, or of the Scene for what
+   applies to the whole scene. If it lasts and has a place in the scene, it may be a new kind of
+   object.
+
+### Commands: set up and run, or with handles
+
+- **Set up and run.** The panel holds the settings and a result line ("1 200 000 → 600 000
+  splats") that says what running now would do.
+- **With handles.** A tool with a command panel: the command's handles show in the viewport,
+  where the pointer places and drags them, and the change is previewed there before it's
+  applied.
+
+Both open the same way, show in the same panel and end with the same keys.
+
+### No modes
+
+There are no workspaces or modes. What the context area shows follows the active object; the
+Scene object at the top of the outliner holds what applies to the whole scene. Hiding the panels
+(Ctrl+Space) is a view setting: the panels go, the viewport stays, with the open command's panel
+if there is one.
+
+Scene and layer settings never share the context area: one object is active at a time. A layer's
+section that depends on a Scene setting says how the layer takes it and links to the Scene's
+section, which makes the Scene active.
+
+### Handles of the active object
+
+An object can have handles in the viewport, shown while it's active. Handles change an object's
+shape or direction; moving, turning and scaling it as a whole is the transform tools'. An active
+object without handles is outlined, with its name, so it can be found in the viewport.
+
+- Handles work with any tool: a drag that starts on a handle moves the handle, anything else goes
+  to the tool. Settings that are positions or directions are changed by pointing at them, without
+  a tool or a mode of their own.
+- Handles are drawn over the scene, so one behind something can still be grabbed.
+- A handle's values are also in its object's sections, for exact input.
+
+## The outliner
+
+One tree lists every object, grouped by type, under the Scene:
+
+```text
+Scene
+├─ Splats
+│   └─ Kitchen_scan
+│       └─ Crop box     a part, under its layer
+├─ Meshes
+│   └─ Chair.glb        expands to its nodes
+└─ Measurements
+```
+
+- Rows have visibility and lock toggles; a row's own commands (rename, duplicate, merge into,
+  delete) are in its ⋯ and right-click menu, and act on the row without selecting it.
+- Within a group the user decides the order. Groups fold; an empty group isn't shown.
+- While dragging, valid targets highlight and the rest dim. Dropping a layer on another of the
+  same type merges them.
+
+### The active layer and the selection
+
+One thing at a time is what the user works on: highlighted, with the gizmo, Delete and the
+sections all about it.
+
+- **Layers are where you work.** One layer is active, highlighted in the outliner: its sections
+  are in the context area, and what adds parts adds them to it.
+- **The selection lies in the active layer:** its splats, or its faces. Selection tools and the
+  Edit menu's selection items work there only. Making another layer active clears the selection,
+  as an undo step of its own.
+- **A click selects what it sees,** the nearest splat or face under the pointer. A plain click on
+  another layer's makes that layer active and selects there; a click that adds or takes away
+  leaves other layers alone.
+- **Parts are selected instead of splats or faces.** Picking one (in the outliner, the viewport or
+  the selection bar) makes it the active object and clears the selection. Selecting splats or
+  faces, or nothing, lets go of it, and its layer is active again. A part just made is selected.
+- **The transform tools move the selection, otherwise the active object.** Their gizmo sits on
+  what moves, and the placement section says when the selection is what moves. With nothing
+  they could move (the Scene active, nothing selected) they show no gizmo and the instructions say
+  why, rather than falling back to something that isn't picked.
+- **What is cut away or hidden is deselected.**
+
+## The context area
+
+Below the outliner and the active object's header, in the same card, the context area holds one
+thing at a time: a page opened from a menu or the palette, or else the active object's sections.
+× or Escape closes the page and brings the sections back. Asking for a section the active object
+doesn't have makes an object that has it active.
+
+### The object header
+
+Under the tree: the active object's name (double-click renames), its ⋯ menu, and one line of
+counts in the monospace face. A second line appears only when it says something.
+
+### Sections
+
+An ordinary layer shows no more than 7–8 section rows; more means something belongs in a command
+or on the Scene.
+
+1. **Only what applies is shown.** A section declares the objects it applies to. Commands, unlike
+   sections, show disabled with the reason, because that teaches what they need; a section that
+   doesn't apply has nothing to teach.
+2. **A fixed order.** Sections declare a group and an order within it, and the shell sorts them:
+   placement first, then appearance, then information. A third-party section lands in its group,
+   not last.
+3. **A closed row can be read.** The title; a dot when the section isn't at its defaults; on/off
+   settings as icon toggles on the row (never a choice between modes, which goes inside as
+   words); and at most a summary that is a plain fact, a word or a number ("8 cameras", "None"). A
+   summary never describes settings in prose or says what changed.
+4. **Two levels inside.** The common settings show; the rest is under an "Advanced" fold that the
+   shell draws the same way everywhere.
+5. **One open at a time.** Opening a section closes the other. The open section is remembered per
+   kind of object.
+6. **Search when there are many.** From about ten sections, a filter field at the top.
+
+With several objects active, only sections that apply to all of them show, a field whose values
+differ shows "–", and a change applies to all of them.
+
+## Commands
+
+### The command panel
+
+The open command shows in a panel beside the commands rail, at the viewport's lower left: its
+icon and title, the plugin's settings, the result line, and two buttons with their keys:
+`Close  Esc` and the main button named by its verb (`Decimate  Enter`). The first says Cancel
+only while leaving drops something (a running job, placed handles), Close when it drops nothing.
+The shell draws all but the settings.
+
+- A disabled main button says why under it, and only there.
+- The keys are on the buttons, so the instructions don't repeat them.
+- A click anywhere on the header folds the panel to that one line, with the same arrow as a
+  section's row. Folded, the header takes the footer's `Close  Esc` (or `Cancel  Esc`), so
+  what Escape does stays in sight.
+
+### Lifecycle
+
+1. **Open.** From its rail button, the palette (Ctrl+K), the selection bar, or F4 (the last
+   command again, with its settings). Opening another command closes the open one.
+2. **Set up.** Close (Esc) closes the panel: nothing has happened, and the settings stay for next
+   time. The main button (Enter) runs the command.
+3. **Run.** The job shows in the panel's header, and nowhere else. The settings and the main
+   button are disabled while it runs; Close becomes Cancel, which cancels the job and sets the
+   panel up again, with nothing changed. A command without a job goes straight on.
+4. **Applied.** The panel folds to its header, which reads the result: it's said there rather
+   than in a toast. Changing a setting brings Update (Enter), which replaces the result with one
+   made with the settings as they are now, leaving one step in the history. Cancelling an Update
+   keeps the result it was replacing. When the result stops being the history's last step (another
+   edit, an undo), the panel is set up again. Running again on top of the result is opening the
+   command again.
+
+Enter is the open command's. Escape ends what the tool or the handles have in hand first (a shape
+being drawn, a point being dragged), then the open command.
+
+### Commands with handles
+
+Picking one opens its panel and shows its handles; navigation and the view work as usual. The
+footer is the same: Cancel discards what was placed, the main button applies it, and either way
+the panel closes and the tool used before comes back. Leaving any other way (picking a tool,
+opening another command) keeps the work for when it's picked again, or applies a preview that
+can't wait, which can be undone.
+
+## Concurrency
+
+Two promises: **no work is lost, and nothing changes behind the user's back.**
+
+1. **One command at a time.**
+2. **Set-up-and-run commands lock nothing.** Tools, the outliner, the sections and the selection
+   work while the panel is open; the result line follows.
+3. **A command with handles holds the scene while its preview shows.** Nothing else changes the
+   scene until it's applied or cancelled: the edits elsewhere are disabled or wait, saying why.
+   The active object's handles don't show meanwhile.
+4. **Jobs lock the scene while they run.** A job shows its progress in one place: the open
+   command's in its panel's header; any other in the top bar, or while the panels are hidden in a
+   tray at the viewport's lower left. Navigation, the view and picking in the outliner keep
+   working; a key or click that would change the scene makes the instructions, which say editing
+   is paused, flash.
+5. **Sections change data directly**, each change one undo step (a drag is one step). Whenever
+   edits are held back, they're disabled, saying why, and handles show but don't move.
+6. **The view can always change.**
+
+The user is always in one of three visible states: *working freely* (the sections show), *in a
+command* (its panel shows and its rail button has the accent outline), or *job running* (its
+command's panel header shows it, or else the top bar).
+
+## Feedback
+
+Every message shows where the user is already looking, for as long as it's needed. Modal dialogs
+are only for decisions that can't be undone and must be answered, such as unsaved changes. The
+same information is never shown in two places at once.
+
+| Kind | Where | How long |
+|---|---|---|
+| Done | A toast above the selection bar, with Undo; for a command whose panel is open, its header instead | A few seconds |
+| A passing remark | One toast, which the next replaces | A few seconds |
+| Warning | A toast with Details | Until closed |
+| Can't run | The disabled main button, with the reason under it | While it holds |
+| A job failed | A red toast: what happened, that nothing was changed, what to do; in the open panel too, whose button reads Try again; from a closed panel the toast offers to open it | Until closed |
+| Other errors | A red toast with Details | Until closed |
+
+Closed warnings and errors stay in Help ▸ Messages.
+
+**Writing a message:** what happened, why, what to do, in that order ("Not enough GPU memory for
+1 200 000 splats. Lower Keep, or decimate a selection first."). Say whether anything changed. No
+error codes in the headline: they go under Details. Numbers in the monospace face.
+
+## Interaction grammar
+
+1. **Object first, then verb.** Select, then act. A command that lacks its input is disabled and
+   says why.
+2. **State shows where it belongs.** There is no status bar. The active tool is its filled rail
+   button and the instructions. The selection is the selection bar. The active object is
+   highlighted in the outliner. The open command is its panel and its rail button's accent
+   outline. A job is in its command's panel, or else the top bar. Unsaved changes are the dot
+   after the file's name.
+3. **Every command has the same lifecycle.**
+4. **One way to each command, plus shortcuts.** Commands with a panel: the commands rail and the
+   palette, and the selection bar when they fit a selection. Quick commands without settings: the
+   Edit menu, the selection bar and their keys. The menus hold the document, editing, the view and
+   help, not commands with a panel.
+5. **The app suggests the next step.** The selection bar offers the commands that fit the
+   selection. The palette lists the recently used first.
+6. **Fixed zones with a fixed meaning.**
+7. **Color and shape mean one thing each.** Filled: the active tool. Accent outline and tint: the
+   open command. Red: destructive or failed. A dot on a row: not at its defaults. The preview has
+   a look of its own. None of these is decoration.
+8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
+   never a sentence and never on two lines. Every icon has a tooltip, one card, that starts with
+   its name and key and then says what it does. Values are shown as values, never described in
+   prose.
+
+## Screen zones
+
+The shell places each contribution by its kind and role; no plugin picks its own place.
+
+- **Top bar:** the File, Edit, View and Help menus (folded into ☰ in a narrow window); the file's
+  name with its unsaved dot; Undo and Redo, with the history in Undo's dropdown; at the right, a
+  running job with Cancel, and the search (Ctrl+K).
+- **Column, right:** one card with the outliner on top and the context area below, split by a
+  divider the user can drag.
+- **Viewport:** the rest floats over it, each piece in a place of its own:
+  - *Top left,* the tools rail.
+  - *Top, right of the tools rail,* the options bar: the active tool's options on one line, as
+    icons and short values, as wide as they are. Nothing else lives there; a command with
+    handles has its options in its panel.
+  - *Top right,* the view bar: the view toggles used most, all in the View menu too, with the
+    view cube under it.
+  - *Lower left,* the commands rail, and beside it the open command's panel, bottom-aligned.
+  - *Lower right,* the instructions.
+  - *Bottom center:* the selection bar while there's a selection, with toasts above it. It stays
+    on the bottom edge, as near the center as fits beside the command panel; only in a window
+    too narrow for that does it go above the panel, lined up with it. It doesn't dodge the
+    instructions: where they meet it covers them.
+
+Panels are rounded surfaces over the viewport. Numbers (counts, values, results, shortcuts) use
+the monospace face.
+
+### The instructions
+
+What the active tool (or command with handles) does with the mouse and keys, in its current
+state only: the one place a tool explains how it's used. Shadowed text without a card, since
+they're hints the selection bar may cover.
+
+1. **The heading** is the tool's name; with no tool, what the mouse does in its place (the
+   camera, flying, walking).
+2. **A line for its state**, only while it has one ("Next, point 2 on the reference").
+3. **A row per gesture or key:** the gesture first, short, in the monospace face, in a column, at
+   the top of its row; what it does after it, starting with a verb ("Drag  select in a box",
+   "Ctrl+Z  step back"). Last, "F1  all controls", which opens Controls with every key.
+
+No row is a sentence of its own: what a tool is for is its tooltip's, and what a setting does is
+the setting's tooltip's.
+
+### Menus
+
+| Menu | Holds |
+|---|---|
+| File | The document: new, open, import, save, export, and what attaches to the project |
+| Edit | Undo and history; the clipboard; selecting; hiding, locking and deleting; preferences |
+| View | Framing, standard views and projection; overlays and how splats are drawn; plugins' pages; Hide Panels |
+| Help | Finding a command, Controls, messages, plugins, licenses, about |
+
+## Tools, commands and the rails
+
+### Two rails
+
+Every tool and every command has a button of its own, in sight all the time: a user finds one by
+looking, not by remembering where it was put. They're on two rails at the left edge, both two
+buttons wide:
+
+- **The tools rail,** at the top, holds the tools and one-click actions (which add an object for
+  the handles and sections to work on). The active tool's button is filled, and its options are in
+  the options bar beside the rail.
+- **The commands rail,** at the bottom, holds the commands, those with handles included. The open
+  command's button has the accent outline, and its panel opens beside the rail.
+
+Each rail's place says where its result shows: options at the top, a panel at the bottom. A tool
+and a command are often in use at once, so keeping them on separate rails keeps the filled button
+and the outlined one from reading as the same kind of state. Each rail has a small caption, and a
+button's tooltip gives its name, key and what it does. A button never changes size with its state
+or the pointer.
+
+When the window is too short for both, the commands rail folds into one button whose flyout holds
+the same grid; the tools rail never folds.
+
+### Roles
+
+Buttons are grouped on both rails by one fixed set of roles, by the user's task: Select,
+Transform, Clean up, Color, Measure, Create. A role's buttons start a new row, and a thin line
+divides the roles. A plugin picks a role rather than getting a group of its own; one that picks
+none lands in More, the last group.
+
+Roles follow the task, not what a feature makes: something that adds an object to trim the scene
+with is Clean up, because that's what the user reaches for it to do. Create is for what makes a
+new layer, named by what it makes. Navigation isn't a role: it works with every tool and command.
+
+**Keys.** A tool's key activates it; keys show in tooltips and Controls. Escape doesn't switch
+tools.
+
+## Plugin contract
+
+| A plugin contributes | It declares | The shell |
+|---|---|---|
+| Tool | name, icon, role, key, keys and instruction text, options | Tools rail, options bar, instructions, Controls |
+| Command | title, icon, role, needs, main action (verb, why not, result line), fits a selection, handles | Commands rail, palette, selection bar, the command panel, enabling |
+| Quick command | menu, key, fits a selection | Menus, selection bar, palette |
+| Section | applies to, group and order, summary, edited, row toggles, Advanced | Shows, orders and draws the row and the fold |
+| Object's handles | the handles of the active object a section belongs to | Draws them over the scene, gives them the pointer |
+
+## Testing the grammar
+
+A first-run flow is the yardstick: open a file, look around, straighten the scene, trim it, remove
+junk, export. A new user should get through it without searching, using only patterns that hold
+in the rest of the app. Before a release that changes the interface much, a few people who have
+never seen it try the flow without help; where they hesitate, the grammar is unclear.
