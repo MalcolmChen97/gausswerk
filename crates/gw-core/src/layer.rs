@@ -112,7 +112,7 @@ pub struct Layer {
     pub adjust: ColorAdjust,
     pub contact_shadows: ContactShadowSettings,
     /// Splat layers: follow the scene's lights when splats are relit
-    /// (Lighting tab). Off for layers that aren't lit surfaces, like a sky.
+    /// (the Scene's Relight). Off for layers that aren't lit surfaces, like a sky.
     pub relit: bool,
     /// Splat layers: the scene's light is in their colors already (Mesh to
     /// Splats, Bake Lighting), so they're shown as they are, without the

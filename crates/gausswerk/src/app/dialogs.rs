@@ -20,12 +20,12 @@
 
 use eframe::egui;
 use gw_core::StepId;
-use gw_plugin_api::{Asker, DialogAction, EditorContext, Panel};
+use gw_plugin_api::{ActiveObject, Asker, DialogAction, EditorContext, Panel};
 use gw_plugin_kit::widgets;
 
 use super::column::{self, Page};
 use super::orientation::{CUBE_AREA, CUBE_MARGIN};
-use super::{GausswerkApp, panel_infos};
+use super::{GausswerkApp, panel_infos, shared};
 
 /// Opens the command opened last again: F4, Office's Repeat. Free in every
 /// tool: the tools' keys and the fly keys are letters. Not Alt+R, which
@@ -101,16 +101,44 @@ fn layer(id: egui::Id) -> egui::LayerId {
 
 impl GausswerkApp {
     /// Shows the panel `title`: a section unfolds among the sections (and
-    /// what was open in their place closes), a command or a page opens (or
-    /// comes to the front).
+    /// what was open in their place closes), made active with an object it
+    /// applies to if the active one has no such section; a command or a page
+    /// opens (or comes to the front).
     pub(super) fn show_panel(&mut self, title: &str) {
         let panels = panel_infos(&mut self.registry);
         if column::is_section(&panels, title) {
             self.reveal_section = Some(title.to_owned());
             self.dialogs.close_open();
+            self.activate_object_with(title);
         } else {
             let command = column::is_dialog(&panels, title);
             self.dialogs.open(Page::Panel(title.to_owned()), command);
+        }
+    }
+
+    /// Makes active an object the section `title` applies to, unless the
+    /// active one is: the active layer, else the Scene.
+    fn activate_object_with(&mut self, title: &str) {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        let panels = self.registry.panels_mut();
+        let Some(applies) = panels
+            .iter()
+            .find(|p| p.title() == title)
+            .map(|p| p.section().applies_to)
+        else {
+            return;
+        };
+        let active = shared::Shared::active_object(self.shared.active_object, doc);
+        let layer = ActiveObject::Layer(doc.active_layer());
+        if applies.object(active, doc) {
+            return;
+        }
+        if applies.object(layer, doc) {
+            self.set_active_object(layer);
+        } else if applies.scene {
+            self.set_active_object(ActiveObject::Scene);
         }
     }
 

@@ -44,7 +44,7 @@ impl LightTask {
         frame: FrameParams,
     ) -> Result<Self, String> {
         if frame.relight.is_none() {
-            return Err("Turn on Relight splats (Lighting panel) to bake its light.".into());
+            return Err("Turn on the Scene's Relight to bake its light.".into());
         }
         let mut layers = Vec::new();
         for &index in &request.layers {

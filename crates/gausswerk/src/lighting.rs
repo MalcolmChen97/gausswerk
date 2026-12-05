@@ -1,4 +1,4 @@
-//! How the Lighting panel's settings ([`LightingSettings`], in the plugin
+//! How the Scene's lighting settings ([`LightingSettings`], in the plugin
 //! API) become the renderer's lights, and the lighting data worked out from
 //! the scene: the environment's irradiance and where the sun casts shadows.
 

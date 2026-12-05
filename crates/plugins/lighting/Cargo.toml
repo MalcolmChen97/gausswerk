@@ -1,6 +1,6 @@
 [package]
 name = "gw-plugin-lighting"
-description = "Gausswerk plugin: The Lighting panel: sun, sky and environment"
+description = "Gausswerk plugin: the Scene's lighting sections: sun, sky and environment"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

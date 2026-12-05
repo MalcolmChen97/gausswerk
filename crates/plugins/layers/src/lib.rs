@@ -59,6 +59,8 @@ struct DraggedLayer(usize);
 /// Something asked for in the panel, done once the list is drawn (the list
 /// reads the document while it's drawn).
 enum Action {
+    /// Make the Scene the active object.
+    ActivateScene,
     Activate(usize),
     /// Make node `.1` of layer `.0` the active object.
     ActivateNode(usize, usize),
@@ -162,6 +164,7 @@ impl LayersPanel {
         let doc = ctx.document();
         match action {
             Action::Activate(index) => ctx.set_active_layer(index),
+            Action::ActivateScene => ctx.set_active_object(ActiveObject::Scene),
             Action::ActivateNode(layer, node) => {
                 ctx.set_active_object(ActiveObject::Node { layer, node });
             }
@@ -330,6 +333,37 @@ impl LayersPanel {
 
     /// The active node's header: its name, and a line with its triangles
     /// and how many nodes are right under it.
+    /// The Scene's header: what it holds.
+    fn scene_header(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>) {
+        ui.add(egui::Label::new(egui::RichText::new("Scene").strong().size(15.0)).truncate());
+        let doc = ctx.document();
+        let counts = self.counts(ctx);
+        let (mut layers, mut splats, mut triangles) = (0, 0, 0);
+        for (layer, count) in doc.layers().iter().zip(counts) {
+            if layer.removed {
+                continue;
+            }
+            layers += 1;
+            if layer.is_mesh() {
+                triangles += count;
+            } else {
+                splats += count;
+            }
+        }
+        let mut parts = vec![match layers {
+            1 => "1 layer".to_owned(),
+            n => format!("{n} layers"),
+        }];
+        if splats > 0 {
+            parts.push(format!("{} splats", widgets::format_count(splats)));
+        }
+        if triangles > 0 {
+            parts.push(format!("{} triangles", widgets::format_count(triangles)));
+        }
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add(count_line(parts.join(" · ")));
+    }
+
     fn node_header(ui: &mut egui::Ui, ctx: &EditorContext<'_>, layer: usize, node: usize) {
         let Some(scene) = ctx.document().layers()[layer].mesh_scene() else {
             return;
@@ -541,6 +575,7 @@ impl Panel for LayersPanel {
             .show(ui, |ui| self.list(ui, ctx, &mut actions));
         ui.separator();
         match ctx.active_object() {
+            ActiveObject::Scene => self.scene_header(ui, ctx),
             ActiveObject::Node { layer, node } => Self::node_header(ui, ctx, layer, node),
             object => {
                 if let Some(layer) = object.layer() {

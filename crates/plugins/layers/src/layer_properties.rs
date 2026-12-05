@@ -1,9 +1,11 @@
-//! The active layer's sections of the Properties panel: Look (its color
-//! and opacity) and Light (how it takes part in lighting).
+//! The active layer's sections: Look (its color and opacity) and Light
+//! (how it takes part in the Scene's lighting).
 
 use gw_core::{ColorAdjust, ContactShadowSettings, Layer, LayerChange};
 use gw_plugin_api::egui;
-use gw_plugin_api::{EditorContext, Panel, PanelCategory, Section, SectionGroup, gw_core, icons};
+use gw_plugin_api::{
+    ActiveObject, EditorContext, Panel, PanelCategory, Section, SectionGroup, gw_core, icons,
+};
 use gw_plugin_kit::widgets::icon_toggle;
 
 use crate::LayersPanel;
@@ -133,7 +135,7 @@ pub struct LightSection;
 
 /// What contact shadows are, for the toggles' tooltips.
 const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \
-                       (turned on in the Lighting panel).";
+                       (turned on in the Scene's Contact Shadows).";
 
 impl Panel for LightSection {
     fn title(&self) -> &str {
@@ -188,8 +190,8 @@ impl Panel for LightSection {
         if !layer.is_mesh()
             && icon_toggle(ui, layer.relit, icons::SUN, "Relit")
                 .on_hover_text(
-                    "Follows the environment and the sun when splats are relit (Lighting \
-                     panel). Turn it off for splats that aren't lit surfaces, like a sky, or \
+                    "Follows the environment and the sun when splats are relit (the \
+                     Scene's Relight). Turn it off for splats that aren't lit surfaces, like a sky, or \
                      that already have the scene's light (like a mesh baked to splats).",
                 )
                 .clicked()
@@ -234,6 +236,7 @@ impl Panel for LightSection {
             ui.label(
                 egui::RichText::new("A mesh casts and receives shadows as set on the row.").weak(),
             );
+            scene_light_link(ui, ctx);
             return;
         }
         let mut contact = layer.contact_shadows;
@@ -258,5 +261,18 @@ impl Panel for LightSection {
             let change = LayerChange::LightBaked(baked);
             LayersPanel::change_layer(ctx, index, "Light Baked In", change);
         }
+        scene_light_link(ui, ctx);
+    }
+}
+
+/// The way from a layer's Light to the light itself, which is the Scene's.
+fn scene_light_link(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+    ui.add_space(4.0);
+    if ui
+        .link(format!("Scene light {}", icons::CARET_RIGHT))
+        .on_hover_text("The environment, the sun and relighting: the Scene's, for every layer")
+        .clicked()
+    {
+        ctx.set_active_object(ActiveObject::Scene);
     }
 }

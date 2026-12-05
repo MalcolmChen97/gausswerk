@@ -275,6 +275,9 @@ fn the_app_names_no_plugin_items() {
         // The light theme (`theme.rs`), and light as in an HDRI's, which
         // the layer's Light section shares a word with.
         "Light",
+        // The environment map the app loads (File → Environment map…, its
+        // file dialog), which the Scene's Environment section is about.
+        "Environment",
     ];
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     // The app's own texts that start with one, each with why.

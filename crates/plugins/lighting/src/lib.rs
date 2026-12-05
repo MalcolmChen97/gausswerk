@@ -1,7 +1,7 @@
-//! The Lighting panel: environment map, sun, relighting, contact shadows and
-//! exposure ([`LightingSettings`], which the app renders with). They light
-//! meshes; splats keep the light they were captured in unless relit, though
-//! contact shadows darken them either way.
+//! The Scene's lighting sections: environment map, sun, relighting, contact
+//! shadows and exposure ([`LightingSettings`], which the app renders with).
+//! They light meshes; splats keep the light they were captured in unless
+//! relit, though contact shadows darken them either way.
 
 pub mod capture;
 pub mod relight;
@@ -14,12 +14,13 @@ use gw_core::environment::ToneMapping;
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
-    Answer, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings, OpenMode,
-    Panel, PanelCategory, Request, RequestId, ViewOutput, ViewRequest, gw_core,
+    Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
+    OpenMode, Panel, PanelCategory, Request, RequestId, Section, SectionGroup, ViewOutput,
+    ViewRequest, gw_core, icons,
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::PanelJob;
+use gw_plugin_kit::widgets::{PanelJob, icon_toggle};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -30,7 +31,11 @@ impl gw_plugin_api::Plugin for LightingPlugin {
     }
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
-        registry.register_panel(LightingPanel::default());
+        registry.register_panel(EnvironmentSection::default());
+        registry.register_panel(SunSection);
+        registry.register_panel(RelightSection::default());
+        registry.register_panel(ContactShadowsSection);
+        registry.register_panel(ExposureSection);
     }
 }
 
@@ -41,8 +46,20 @@ const IMAGE_WIDTH: u32 = 1024;
 /// A captured environment's name.
 const CAPTURED: &str = "Captured from the splats";
 
+/// Where the Scene's lighting sections go: among its Appearance sections,
+/// in the order the light reaches the picture.
+fn scene_section(order: i32) -> Section {
+    Section {
+        order,
+        applies_to: AppliesTo::SCENE,
+        ..Section::new(SectionGroup::Appearance)
+    }
+}
+
+/// The environment map: loaded, captured from the splats or the default
+/// sky, and how it lights and shows.
 #[derive(Default)]
-pub struct LightingPanel {
+pub struct EnvironmentSection {
     /// Capturing an environment from the splats.
     capture: PanelJob,
     /// The last environment captured and the one it was captured over
@@ -51,9 +68,6 @@ pub struct LightingPanel {
     captured: Slot<Captured>,
     /// The capture whose end is waited for, to light the scene with it.
     capturing: Option<RequestId>,
-    warnings: RelightWarnings,
-    /// Baking the relit look into the splats.
-    bake: PanelJob,
 }
 
 /// An environment captured from the splats, and the one under it.
@@ -62,25 +76,53 @@ struct Captured {
     base: Option<Arc<HdrImage>>,
 }
 
-impl Panel for LightingPanel {
+impl Panel for EnvironmentSection {
     fn title(&self) -> &str {
-        "Lighting"
+        "Environment"
     }
 
     fn icon(&self) -> &str {
-        gw_plugin_api::icons::SUN
+        icons::GLOBE_HEMISPHERE_WEST
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Sun, sky and environment lighting, shadows and relighting")
+        Some(
+            "The sky and surroundings that light the meshes: an HDRI, the splats or the default sky",
+        )
     }
 
     fn keywords(&self) -> &[&str] {
-        &["sun", "sky", "environment", "hdri", "shadows", "relight"]
+        &["sky", "hdri", "background", "lighting", "capture"]
     }
 
     fn category(&self) -> PanelCategory {
         PanelCategory::Setup
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        scene_section(0)
+    }
+
+    /// The environment's name.
+    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+        Some(
+            ctx.environment()
+                .map_or("Default sky", |e| e.name.as_str())
+                .to_owned(),
+        )
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let (s, d) = (ctx.lighting(), LightingSettings::default());
+        ctx.environment().is_some()
+            || s.environment_intensity != d.environment_intensity
+            || s.environment_rotation != d.environment_rotation
+            || s.show_environment != d.show_environment
+            || s.background_blur != d.background_blur
     }
 
     fn answered(&mut self, id: RequestId, answer: Answer, ctx: &mut EditorContext<'_>) {
@@ -98,19 +140,130 @@ impl Panel for LightingPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        ui.label(
-            egui::RichText::new(
-                "Lights meshes. Splats keep the light they were captured in unless relit \
-                 (below); contact shadows darken them either way.",
-            )
-            .small()
-            .weak(),
-        );
-        ui.separator();
         self.environment_ui(ui, ctx);
-        ui.separator();
+    }
+}
+
+/// The sun: its direction, strength and color, and its hard shadows.
+pub struct SunSection;
+
+impl Panel for SunSection {
+    fn title(&self) -> &str {
+        "Sun"
+    }
+
+    fn icon(&self) -> &str {
+        icons::SUN
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some("The sun's direction, strength and color, and its shadows")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["light", "shadows", "azimuth", "elevation", "lighting"]
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Setup
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        scene_section(10)
+    }
+
+    /// How high it stands, while it shines.
+    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+        let s = ctx.lighting();
+        s.sun.then(|| format!("{:.0}° up", s.sun_elevation))
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let (s, d) = (ctx.lighting(), LightingSettings::default());
+        s.sun != d.sun
+            || s.sun_azimuth != d.sun_azimuth
+            || s.sun_elevation != d.sun_elevation
+            || s.sun_intensity != d.sun_intensity
+            || s.sun_color != d.sun_color
+            || s.shadows != d.shadows
+    }
+
+    fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let settings = ctx.lighting_mut();
+        if icon_toggle(ui, settings.sun, icons::SUN, "Sun")
+            .on_hover_text("The sun lights the meshes, and relit splats")
+            .clicked()
+        {
+            settings.sun ^= true;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         sun_ui(ui, ctx);
-        ui.separator();
+    }
+}
+
+/// Relighting the splats, and baking the relit look into them.
+#[derive(Default)]
+pub struct RelightSection {
+    warnings: RelightWarnings,
+    /// Baking the relit look into the splats.
+    bake: PanelJob,
+}
+
+impl Panel for RelightSection {
+    fn title(&self) -> &str {
+        "Relight"
+    }
+
+    fn icon(&self) -> &str {
+        icons::SPARKLE
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some(
+            "Splats follow the environment and the sun, like the meshes; bake the result into them",
+        )
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["relight", "splats", "bake", "sky occlusion", "lighting"]
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Setup
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        scene_section(20)
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let (s, d) = (ctx.lighting(), LightingSettings::default());
+        s.relight != d.relight
+            || s.captured_light != d.captured_light
+            || s.sky_occlusion != d.sky_occlusion
+    }
+
+    fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let settings = ctx.lighting_mut();
+        if icon_toggle(ui, settings.relight, icons::SPARKLE, "Relight splats")
+            .on_hover_text(RELIGHT)
+            .clicked()
+        {
+            settings.relight ^= true;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let warnings = if ctx.lighting().relight {
             self.warnings.get(ctx.document())
         } else {
@@ -120,16 +273,131 @@ impl Panel for LightingPanel {
         if ctx.lighting().relight {
             self.bake_ui(ui, ctx);
         }
-        ui.separator();
+    }
+}
+
+/// What relighting does, for its toggle and its section.
+const RELIGHT: &str = "Splats follow the environment and the sun, like the meshes: each \
+                       splat's color is scaled by the light a surface facing its flat side gets \
+                       now, over the light it got from an overcast sky when captured. Layers \
+                       can opt out (their Light section: Relit).";
+
+/// Contact shadows between meshes and splats.
+pub struct ContactShadowsSection;
+
+/// What contact shadows are, for their toggle and their section.
+const CONTACT: &str = "Soft shadows from the sky between meshes and splats, so meshes sit in a \
+                       captured scene: meshes darken the splats under and around them, and \
+                       splats and meshes darken meshes. Splats don't darken each other: the \
+                       capture already has that. Best with splats captured under an overcast \
+                       sky.";
+
+impl Panel for ContactShadowsSection {
+    fn title(&self) -> &str {
+        "Contact Shadows"
+    }
+
+    fn icon(&self) -> &str {
+        icons::CIRCLE_HALF
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some("Soft shadows from the sky between meshes and splats")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["ambient occlusion", "ao", "shadows", "lighting"]
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Setup
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        scene_section(30)
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let (s, d) = (ctx.lighting(), LightingSettings::default());
+        s.contact_shadows != d.contact_shadows
+            || s.contact_strength != d.contact_strength
+            || s.contact_reach != d.contact_reach
+    }
+
+    fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+        let settings = ctx.lighting_mut();
+        if icon_toggle(
+            ui,
+            settings.contact_shadows,
+            icons::CIRCLE_HALF,
+            "Contact shadows",
+        )
+        .on_hover_text(CONTACT)
+        .clicked()
+        {
+            settings.contact_shadows ^= true;
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         contact_shadows_ui(ui, ctx.lighting_mut());
-        ui.separator();
+    }
+}
+
+/// Exposure and tone mapping.
+pub struct ExposureSection;
+
+impl Panel for ExposureSection {
+    fn title(&self) -> &str {
+        "Exposure"
+    }
+
+    fn icon(&self) -> &str {
+        icons::APERTURE
+    }
+
+    fn hint(&self) -> Option<&str> {
+        Some("How bright the lit picture is, and its tone mapping")
+    }
+
+    fn keywords(&self) -> &[&str] {
+        &["brightness", "ev", "tone mapping", "output", "lighting"]
+    }
+
+    fn category(&self) -> PanelCategory {
+        PanelCategory::Setup
+    }
+
+    fn in_properties(&self) -> bool {
+        true
+    }
+
+    fn section(&self) -> Section {
+        scene_section(40)
+    }
+
+    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+        Some(format!("{:+.1} EV", ctx.lighting().exposure))
+    }
+
+    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+        let (s, d) = (ctx.lighting(), LightingSettings::default());
+        s.exposure != d.exposure
+            || s.tone_mapping != d.tone_mapping
+            || s.exposure_splats != d.exposure_splats
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         output_ui(ui, ctx.lighting_mut());
     }
 }
 
-impl LightingPanel {
+impl EnvironmentSection {
     fn environment_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        ui.label(egui::RichText::new("Environment").strong());
         ui.horizontal_wrapped(|ui| {
             if ui
                 .button("Load HDRI…")
@@ -169,8 +437,6 @@ impl LightingPanel {
                 ui.label(egui::RichText::new(&self.capture.status).small().weak());
             }
         }
-        let name = ctx.environment().map_or("Default sky", |e| e.name.as_str());
-        ui.label(egui::RichText::new(name).weak());
         let settings = ctx.lighting_mut();
         egui::Grid::new("environment")
             .num_columns(2)
@@ -197,7 +463,7 @@ impl LightingPanel {
     }
 }
 
-impl LightingPanel {
+impl RelightSection {
     /// Baking the relit look into the relit layers' splats, saying first
     /// what else that changes.
     fn bake_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -267,7 +533,9 @@ impl LightingPanel {
             ui.label(small(self.bake.status.clone()));
         }
     }
+}
 
+impl EnvironmentSection {
     /// Captures an environment from the splats, seen from the middle of the
     /// meshes (or the camera's target without any), and lights with it.
     fn capture_environment(&mut self, ctx: &mut EditorContext<'_>) {
@@ -338,18 +606,15 @@ fn sun_ui(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
     // Read before `lighting_mut` borrows the whole context.
     let environment = ctx.environment();
     let settings = ctx.lighting_mut();
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut settings.sun, egui::RichText::new("Sun").strong());
+    ui.add_enabled_ui(settings.sun, |ui| {
         if let Some(env) = environment
             && ui
-                .small_button("Match environment")
+                .button("Match environment")
                 .on_hover_text("Point the sun at the brightest spot of the environment map")
                 .clicked()
         {
             settings.match_sun_to(env);
         }
-    });
-    ui.add_enabled_ui(settings.sun, |ui| {
         egui::Grid::new("sun").num_columns(2).show(ui, |ui| {
             ui.label("Azimuth");
             ui.add(egui::Slider::new(&mut settings.sun_azimuth, -180.0..=180.0).suffix("°"));
@@ -367,23 +632,17 @@ fn sun_ui(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         ui.checkbox(&mut settings.shadows, "Hard shadows")
             .on_hover_text(
                 "Meshes cast shadows in the sunlight, and so do splat layers that cast \
-                 contact shadows (Layers panel: Casts). With relit splats, splats and \
+                 contact shadows (their Light section: Casts). With relit splats, splats and \
                  meshes shade each other.",
             );
     });
 }
 
-/// The relighting part of the panel.
+/// The Relight section's settings, off while relighting is.
 fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[RelightWarning]) {
-    ui.checkbox(
-        &mut settings.relight,
-        egui::RichText::new("Relight splats").strong(),
-    )
-    .on_hover_text(
-        "Splats follow the environment and the sun, like the meshes: each splat's color is \
-         scaled by the light a surface facing its flat side gets now, over the light it got \
-         from an overcast sky when captured. Layers can opt out (Layers panel: Relit).",
-    );
+    if !settings.relight {
+        ui.label(egui::RichText::new(RELIGHT).small().weak());
+    }
     ui.add_enabled_ui(settings.relight, |ui| {
         egui::Grid::new("relight").num_columns(2).show(ui, |ui| {
             ui.label("Captured light").on_hover_text(
@@ -409,7 +668,7 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
                 "Works best on matte surfaces captured under an overcast sky. Reflections \
                  and highlights stay where they were captured, and shadows of a sunny \
                  capture stay in. Layers block the sun if they cast contact shadows \
-                 (Layers panel: Casts).",
+                 (their Light section: Casts).",
             )
             .small()
             .weak(),
@@ -427,23 +686,16 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
             )
             .on_hover_text(
                 "Select these splats with Select by Attributes → Shiny to look at them, or \
-                 turn Relit off for the layer in the Layers panel.",
+                 turn Relit off in the layer's Light section.",
             );
         }
     });
 }
 
 fn contact_shadows_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
-    ui.checkbox(
-        &mut settings.contact_shadows,
-        egui::RichText::new("Contact shadows").strong(),
-    )
-    .on_hover_text(
-        "Soft shadows from the sky between meshes and splats, so meshes sit in a \
-         captured scene: meshes darken the splats under and around them, and \
-         splats and meshes darken meshes. Splats don't darken each other: the \
-         capture already has that. Best with splats captured under an overcast sky.",
-    );
+    if !settings.contact_shadows {
+        ui.label(egui::RichText::new(CONTACT).small().weak());
+    }
     ui.add_enabled_ui(settings.contact_shadows, |ui| {
         egui::Grid::new("contact shadows")
             .num_columns(2)
@@ -460,7 +712,6 @@ fn contact_shadows_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
 }
 
 fn output_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
-    ui.label(egui::RichText::new("Output").strong());
     egui::Grid::new("output").num_columns(2).show(ui, |ui| {
         ui.label("Exposure");
         ui.add(egui::Slider::new(&mut settings.exposure, -6.0..=6.0).suffix(" EV"));

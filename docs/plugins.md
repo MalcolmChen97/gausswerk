@@ -189,7 +189,9 @@ names its own. Choose its kind by what it's for:
   while no page or command is open. The active object
   (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
   viewport: a layer, which is also the active layer, or a node of a mesh layer, or the
-  scene as a whole; `ctx.set_active_object` picks one. It's a row that opens below
+  scene as a whole (the tree's first row, whose sections are the lighting); `ctx.set_active_object`
+  picks one, and `ctx.show_panel` on a section picks one it applies to if the active one
+  isn't. It's a row that opens below
   it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
   a fact at its right end, a word or a number ("8 cameras", "None"), never a description
   of the settings; `Panel::edited` puts a dot on it while the section isn't at its
@@ -492,7 +494,7 @@ colors the splats by height.
 ## Drawing the splats from a camera
 
 `ctx.run_view_job` has the app draw the splats from cameras you give, in color or as
-depth, then runs a job on the images (the Lighting panel's "Capture from splats", Splats
+depth, then runs a job on the images (the Scene's Environment section's "Capture from splats", Splats
 to Mesh):
 
 ```rust

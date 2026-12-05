@@ -124,7 +124,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
         .state_mut()
         .import_mesh_layer("quad.glb".into(), layer);
     harness.state_mut().shared.lighting.environment_rotation = 30.0;
-    open_panel(&mut harness, "Lighting");
+    open_panel(&mut harness, "Environment");
     harness.get_by_label("Capture from splats").click();
     harness.run_steps(2);
     finish_job(&mut harness);
@@ -479,13 +479,13 @@ fn spheres_are_lit_by_sun_and_sky() {
 }
 
 #[test]
-fn the_lighting_panel_captures_from_the_splats() {
+fn the_environment_section_captures_from_the_splats() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    open_panel(&mut harness, "Lighting");
-    shot(&mut harness, "lighting_panel");
+    open_panel(&mut harness, "Environment");
+    shot(&mut harness, "environment_section");
     harness.get_by_label("Capture from splats").click();
     harness.run_steps(2);
     finish_job(&mut harness);
@@ -497,10 +497,10 @@ fn the_lighting_panel_captures_from_the_splats() {
         .clone()
         .expect("captured");
     assert_eq!(env.name, "Captured from the splats");
-    // A job like any other: in the panel, and as a toast or in the status bar.
+    // A job like any other: in the section, and as a toast or in the status bar.
     let shown = harness.query_all_by_label("Captured the environment from the splats.");
     assert!(shown.count() >= 2);
-    // Back to the default sky, from the panel too.
+    // Back to the default sky, from the section too.
     harness.get_by_label("Default sky").click();
     harness.run_steps(2);
     assert!(harness.state().shared.environment.is_none());

@@ -1,5 +1,5 @@
-//! The Layers panel's tree: the layers grouped by kind, splats then
-//! meshes, each group in the order the user gave it, and a mesh layer of
+//! The Layers panel's tree: the Scene on top, then the layers grouped by
+//! kind, splats then meshes, each group in the order the user gave it, and a mesh layer of
 //! more than one node unfolding to its nodes. Layer order doesn't matter to
 //! the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
@@ -66,6 +66,19 @@ impl LayersPanel {
             revealed: Cell::new(false),
         };
         let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
+        let scene = egui::RichText::new(format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST));
+        if ui
+            .add(
+                egui::Button::selectable(shown.object == ActiveObject::Scene, scene)
+                    .min_size(egui::vec2(ui.available_width(), 0.0)),
+            )
+            .on_hover_text(
+                "What every layer shares: the environment, the sun, relighting, exposure",
+            )
+            .clicked()
+        {
+            actions.push(Action::ActivateScene);
+        }
         let mut rows = Vec::new();
         for (mesh, title) in [(false, "Splats"), (true, "Meshes")] {
             // Top of the list = top of the order.

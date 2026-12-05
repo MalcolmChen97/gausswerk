@@ -1,12 +1,12 @@
 //! The scene's lighting and background settings, shared by the app (which
-//! renders with them) and the Lighting panel (which edits them through
+//! renders with them) and the Scene's lighting sections (which edit them through
 //! [`crate::EditorContext::lighting`]). They light meshes, and splats where
 //! they're relit; contact shadows darken splats too.
 
 use gw_core::environment::{HdrImage, ToneMapping};
 use serde::{Deserialize, Serialize};
 
-/// What the Lighting panel sets. Saved between sessions and in projects
+/// What the Scene's lighting sections set. Saved between sessions and in projects
 /// (the environment map itself isn't part of it).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

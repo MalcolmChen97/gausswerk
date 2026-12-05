@@ -365,7 +365,7 @@ impl GausswerkApp {
                         ),
                         (
                             "Wheel",
-                            "Zoom (towards the cursor with Zoom to the cursor, Scene panel)",
+                            "Zoom (towards the cursor with Zoom to the cursor, View menu)",
                         ),
                         (
                             "View cube",

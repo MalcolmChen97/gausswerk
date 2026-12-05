@@ -260,6 +260,54 @@ fn pages_open_in_place_of_the_sections() {
     harness.run_steps(2);
 }
 
+/// The Scene is the tree's first row: picking it shows what it holds and
+/// its lighting sections. Asking for one of them from a layer picks the
+/// Scene, and a layer's Light leads to it.
+#[test]
+fn the_scene_holds_the_lighting() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let scene = |h: &Harness<'_, GausswerkApp>| {
+        h.state().shared.active_object == Some(gw_plugin_api::ActiveObject::Scene)
+    };
+    harness
+        .get_by_label(&format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST))
+        .click();
+    harness.run_steps(2);
+    assert!(scene(&harness));
+    harness.get_by_label(&format!(
+        "1 layer · {} splats",
+        gw_plugin_kit::widgets::format_count(10_000)
+    ));
+    harness.get_by_label("Environment");
+    harness.get_by_label("Exposure");
+    harness.get_by_label("+0.0 EV");
+    assert!(harness.query_by_label("Look").is_none());
+    // The environment's, open first; the sun's row says how high it is.
+    harness.get_by_label("Capture from splats");
+    shot(&mut harness, "scene_sections");
+
+    // From a layer, the palette's Sun picks the Scene, with Sun open.
+    harness.state_mut().set_active_layer(0);
+    harness.run_steps(2);
+    harness.get_by_label("Look");
+    run_from_palette(&mut harness, "sun");
+    harness.run_steps(2);
+    assert!(scene(&harness));
+    harness.get_by_label("Azimuth");
+
+    // A layer's Light leads to the Scene's.
+    harness.state_mut().set_active_layer(0);
+    open_panel(&mut harness, "Light");
+    harness
+        .get_by_label(&format!("Scene light {}", icons::CARET_RIGHT))
+        .click();
+    harness.run_steps(2);
+    assert!(scene(&harness));
+}
+
 /// The divider under the outliner resizes it; double-clicking fits it to the
 /// tree again.
 #[test]
@@ -326,7 +374,10 @@ fn pages_leave_out_sections_commands_and_the_outliner() {
     assert!(column::is_section(&panels, "Placement"));
     assert!(!has("Placement"));
     assert!(!has("Layers"));
-    assert!(has("Lighting"));
+    // The Scene's lighting is sections of the Scene.
+    assert!(column::is_section(&panels, "Sun"));
+    assert!(!has("Sun"));
+    assert!(!has("Lighting"));
 }
 
 #[test]

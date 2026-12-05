@@ -44,6 +44,12 @@ only.
   panels are hidden (Ctrl+Space), what's open floats as a window. Workspaces, Reset
   Layout, Ctrl+Page Up/Down and the Scene panel are gone: its camera and render options
   are in the View menu and the options bar. The Transform section is now Placement.
+- **The Scene object**, the tree's first row: its header says what the scene holds, and
+  its sections are the lighting, which was the Lighting panel: Environment, Sun, Relight
+  (with Bake Lighting), Contact Shadows and Exposure. The sun, relighting and contact
+  shadows switch on and off from their rows; the environment's name and the exposure read
+  at the rows' ends. Asking for a section from the palette picks an object that has it
+  ("sun" picks the Scene), and a layer's Light section has a link to the Scene's light.
 
 ### Plugin API
 
@@ -64,7 +70,8 @@ only.
   needs a new arm.
 - Panels show in the app's column: a section among the active object's sections, a
   dialog or any other panel opened in their place. `OverlayContext::is_open` follows:
-  a section is open while the sections show.
+  a section is open while the sections show. `EditorContext::show_panel` on a section
+  the active object doesn't have makes the active layer, or else the Scene, active.
 - **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.
