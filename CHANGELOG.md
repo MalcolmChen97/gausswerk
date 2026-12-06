@@ -10,6 +10,10 @@ only.
 
 ### Changed
 
+- **A new application icon**: a ball of Gaussian splats on a rounded navy square, lit warm
+  from the upper left with a teal rim light. At 32 px and below (a browser tab, the title
+  bar, the taskbar) the ball is drawn larger, from fewer and bigger splats, so they still
+  show.
 - **The selection bar suggests the commands that fit the selection**: with splats selected,
   Decimate, Fill Holes and Splats to Mesh follow Hide, Lock and Delete as icons, and a
   click opens the command's panel.

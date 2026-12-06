@@ -80,7 +80,7 @@ fn main() -> eframe::Result {
             .with_inner_size([1280.0, 800.0])
             .with_drag_and_drop(true)
             .with_icon(eframe::egui::IconData {
-                rgba: icon::rgba(icon::WINDOW_ICON_SIZE),
+                rgba: icon::window_rgba(),
                 width: icon::WINDOW_ICON_SIZE,
                 height: icon::WINDOW_ICON_SIZE,
             }),
