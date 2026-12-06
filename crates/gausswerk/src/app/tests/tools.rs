@@ -1019,7 +1019,16 @@ fn a_kept_measurement_is_an_object_with_handles() {
     let c = screen_pos(&harness, glam::Vec3::new(0.25, 0.5, 0.0));
     press_and_move(&mut harness, b, c);
     wait_for_picks(&mut harness);
-    release(&mut harness, c);
+    // What shows of the step that lets go is the measurement as moved.
+    harness.event(egui::Event::PointerButton {
+        pos: c,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    assert!(harness.query_by_label_contains("Distance · 0.5").is_none());
+    harness.get_by_label_contains("Distance · 0.7");
     let moved = doc(&harness).measurements()[0].points();
     assert!(
         moved[1].abs_diff_eq(glam::Vec3::new(0.25, 0.5, 0.0), 0.03),

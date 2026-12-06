@@ -13,7 +13,9 @@ use gw_core::lattice::Lattice;
 use gw_core::mesh::{Id, Mesh, MeshScene, Primitive};
 use gw_core::soft::SoftField;
 use gw_core::{Document, Layer, SelectionShape};
-use gw_plugin_api::{Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction};
+use gw_plugin_api::{
+    ActiveObject, Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction,
+};
 use gw_render::{
     FaceHighlight, FaceSubset, HighlightFaces, LayerParams, MeshDraw, SelectionRequest,
 };
@@ -199,6 +201,7 @@ impl GausswerkApp {
     fn apply_actions(&mut self, ctx: &egui::Context) -> Previews {
         let tool_name = self.active_tool_name();
         let mut previews = Previews::default();
+        let before = self.drawn_state();
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Edit(named) => {
@@ -249,7 +252,21 @@ impl GausswerkApp {
                 ToolAction::RunViewJob(job) => self.run_view_job(job),
             }
         }
+        // This pass drew the document and the active object as they were
+        // before these actions: shown, a handle let go would jump back to
+        // where its drag started for a frame. The next pass draws them as
+        // they are now.
+        if self.drawn_state() != before {
+            ctx.request_discard("an action changed the document");
+        }
         previews
+    }
+
+    /// What a pass draws from, past the selection: when it changes, what
+    /// the pass drew is out of date.
+    fn drawn_state(&self) -> (Option<u64>, Option<ActiveObject>) {
+        let revision = self.document.as_ref().map(|doc| doc.revision());
+        (revision, self.shared.active_object)
     }
 
     /// Starts the work a tool or panel asked for (see
