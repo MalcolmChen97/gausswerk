@@ -209,6 +209,16 @@ fn close_shortcut() -> Option<egui::KeyboardShortcut> {
     ))
 }
 
+/// How a job ended, for [`GausswerkApp::report_job`].
+struct JobEnd {
+    notice: Notice,
+    message: String,
+    /// The document's revision after its edit, if it made one.
+    edited: Option<u64>,
+    /// The command whose run it was, by title, if it failed.
+    failed_command: Option<String>,
+}
+
 impl GausswerkApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // The welcome screen says how to open one.
@@ -741,14 +751,19 @@ impl GausswerkApp {
     }
 
     /// Advances the running job; once it has ended, makes its edit, then
-    /// hands its result back to its plugin. Returns its
-    /// notice and message, and the document's revision after its edit, if it
-    /// made one.
-    fn poll_job(&mut self, ctx: &egui::Context) -> Option<(Notice, String, Option<u64>)> {
+    /// hands its result back to its plugin. Returns how it ended.
+    fn poll_job(&mut self, ctx: &egui::Context) -> Option<JobEnd> {
         // A finished job's edit waits until a project save has let go of
         // the document.
         if self.is_saving() {
             return None;
+        }
+        // The job running while the open command's run waits for its result
+        // is the run's: noted before it can end.
+        if let (Some(title), false) = (self.dialogs.command(), self.dialogs.applied())
+            && self.dialogs.has_run()
+        {
+            self.jobs.note_command(title);
         }
         let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
         let mut edited = None;
@@ -760,7 +775,34 @@ impl GausswerkApp {
         if let Some(hand_back) = finished.hand_back {
             hand_back();
         }
-        Some((finished.notice, finished.message, edited))
+        Some(JobEnd {
+            notice: finished.notice,
+            message: finished.message,
+            edited,
+            failed_command: finished.failed_command,
+        })
+    }
+
+    /// Says how a job ended: in a toast (with Undo for its edit), or in
+    /// the header of the command panel it ran from. A command's failed run
+    /// shows in its panel too, which then offers to try again; once the
+    /// panel is closed, its toast offers to adjust it.
+    fn report_job(&mut self, end: JobEnd) {
+        let failed_here = end
+            .failed_command
+            .as_deref()
+            .is_some_and(|title| self.dialogs.command() == Some(title));
+        if failed_here {
+            self.dialogs.failed = Some(end.message.clone());
+        }
+        if !self.toast(end.notice, end.message) {
+            return;
+        }
+        if let Some(revision) = end.edited {
+            self.toasts.offer(toasts::Offer::Undo(revision));
+        } else if let Some(title) = end.failed_command.filter(|_| !failed_here) {
+            self.toasts.offer(toasts::Offer::Adjust(title));
+        }
     }
 
     /// The top bar, the column and the viewport, the bar framed by
@@ -1361,11 +1403,8 @@ impl eframe::App for GausswerkApp {
         // and panels run.
         self.deliver_events(&ctx);
         // After the sync, which shows the scene summary when splats change.
-        if let Some((notice, message, edited)) = job_message
-            && self.toast(notice, message)
-            && let Some(revision) = edited
-        {
-            self.toasts.offer_undo(revision);
+        if let Some(end) = job_message {
+            self.report_job(end);
         }
         self.target.frame = self.transform_target();
         self.shared.tool_preview = self.next_tool_preview.take();
@@ -1402,10 +1441,13 @@ impl eframe::App for GausswerkApp {
         self.jobs_tray(&ctx);
         let revision = self.document.as_ref().map(|doc| doc.revision());
         let anchor = self.viewport.toasts_anchor(toasts::WIDTH);
-        if self.toasts.ui(&ctx, anchor, self.viewport.rect, revision) {
-            self.undo_document();
+        match self.toasts.ui(&ctx, anchor, self.viewport.rect, revision) {
+            Some(toasts::Clicked::Undo) => self.undo_document(),
+            Some(toasts::Clicked::Adjust(title)) => self.show_panel(&title),
+            None => {}
         }
         self.controls_window(&ctx);
+        self.messages_window(&ctx);
         self.licenses_window(&ctx);
         self.about_window(&ctx);
         self.plugins_window(&ctx);

@@ -104,6 +104,8 @@ enum Task {
 struct Running {
     name: String,
     handle: JobHandle,
+    /// The command whose run started it, by title ([`Jobs::note_command`]).
+    command: Option<String>,
     task: Task,
     /// The document as it was when the job started, which its edit is made
     /// against.
@@ -127,12 +129,22 @@ pub struct Finished {
     pub message: String,
     /// Whether it was done, failed or was cancelled.
     pub notice: super::toasts::Notice,
+    /// The command whose run it was, by title, if it failed.
+    pub failed_command: Option<String>,
 }
 
 impl Jobs {
     /// The running job's name and handle.
     pub fn running(&self) -> Option<(&str, &JobHandle)> {
         self.running.as_ref().map(|r| (r.name.as_str(), &r.handle))
+    }
+
+    /// Notes that the running job is the run of the command `title`, if no
+    /// command was noted for it yet.
+    pub fn note_command(&mut self, title: &str) {
+        if let Some(running) = &mut self.running {
+            running.command.get_or_insert_with(|| title.to_owned());
+        }
     }
 
     /// Starts `job`, unless one is running already (then `job` fails).
@@ -148,6 +160,7 @@ impl Jobs {
         self.running = Some(Running {
             name: job.name,
             handle: job.handle,
+            command: None,
             task: Task::Work(task),
             base,
         });
@@ -193,6 +206,7 @@ impl Jobs {
                 self.running = Some(Running {
                     name: "Convert to Splats".into(),
                     handle,
+                    command: None,
                     task: Task::Bake(Box::new(task)),
                     base,
                 })
@@ -218,6 +232,7 @@ impl Jobs {
                 self.running = Some(Running {
                     name: "Bake Lighting".into(),
                     handle,
+                    command: None,
                     task: Task::Light(Box::new(task)),
                     base: Base::of(doc),
                 })
@@ -244,6 +259,7 @@ impl Jobs {
                 self.running = Some(Running {
                     name,
                     handle,
+                    command: None,
                     task: Task::Views(Box::new(task)),
                     base,
                 })
@@ -321,6 +337,7 @@ impl Jobs {
                     hand_back: output.hand_back,
                     message: output.message,
                     notice: super::toasts::Notice::Done,
+                    failed_command: None,
                 },
             ),
             Err(JobError::Failed(message)) => (
@@ -328,8 +345,11 @@ impl Jobs {
                 Finished {
                     edit: None,
                     hand_back: None,
-                    message,
+                    // What happened and that nothing changed, then the
+                    // job's why and what to do.
+                    message: format!("{} failed; nothing was changed. {message}", running.name),
                     notice: super::toasts::Notice::Error,
+                    failed_command: running.command.clone(),
                 },
             ),
             Err(JobError::Cancelled) => (
@@ -339,6 +359,7 @@ impl Jobs {
                     hand_back: None,
                     message: format!("{} cancelled.", running.name),
                     notice: super::toasts::Notice::Info,
+                    failed_command: None,
                 },
             ),
         };

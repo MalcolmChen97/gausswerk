@@ -10,6 +10,10 @@ only.
 
 ### Changed
 
+- **A failed job says so in a red toast that stays until closed**: what failed, that
+  nothing was changed, and why. A command's failed run shows in its panel too, whose
+  button reads Try again; failed after its panel was closed, the toast's Adjust opens it
+  again. **Help → Messages** keeps the errors said, closed ones too.
 - **A command with handles keeps the scene still while its preview shows.** With a
   lattice bent or an alignment placed, sections, undo, Delete and the other edits wait
   until it's applied or cancelled, and say so; before, they changed the scene under the

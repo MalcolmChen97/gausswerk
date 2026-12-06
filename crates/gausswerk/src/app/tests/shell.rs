@@ -1231,6 +1231,89 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(harness.state().dialogs.is_open("Decimate"));
 }
 
+/// A command whose run fails once `gate` lets it.
+struct Failing {
+    gate: std::sync::Arc<std::sync::Barrier>,
+}
+
+impl gw_plugin_api::Panel for Failing {
+    fn title(&self) -> &str {
+        "Failing"
+    }
+
+    fn is_dialog(&self) -> bool {
+        true
+    }
+
+    fn action(
+        &self,
+        _ctx: &gw_plugin_api::EditorContext<'_>,
+    ) -> Option<gw_plugin_api::DialogAction> {
+        Some(gw_plugin_api::DialogAction::new("Fail"))
+    }
+
+    fn run_action(&mut self, ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        let gate = std::sync::Arc::clone(&self.gate);
+        ctx.run_job("Fail", move |_| {
+            gate.wait();
+            Err(gw_plugin_api::JobError::Failed(
+                "Out of memory. Lower the count.".into(),
+            ))
+        });
+    }
+
+    fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
+}
+
+/// A command's failed run says so in a red toast, which stays, and in its
+/// panel, whose button reads Try again; Help → Messages keeps it. Failed
+/// once its panel is closed, its toast offers Adjust, which opens it.
+#[test]
+fn a_failed_run_says_so_in_its_panel_and_a_toast() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let failing = Failing {
+        gate: std::sync::Arc::clone(&gate),
+    };
+    harness.state_mut().registry.register_panel(failing);
+    let said = "Fail failed; nothing was changed. Out of memory. Lower the count.";
+    open_panel(&mut harness, "Failing");
+    harness.get_by_label("Fail Enter").click();
+    harness.run_steps(2);
+    gate.wait();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    assert_eq!(harness.query_all_by_label(said).count(), 2);
+    harness.get_by_label("Try again Enter");
+    assert!(harness.query_by_label("Adjust").is_none());
+    assert_eq!(harness.state().toasts.messages(), [said]);
+    assert_eq!(doc(&harness).layers().len(), 1);
+    shot(&mut harness, "command_failed");
+
+    // Run again, and another command opened meanwhile: the toast offers
+    // Adjust, which opens it again, set up afresh.
+    harness.get_by_label("Try again Enter").click();
+    harness.run_steps(2);
+    open_panel(&mut harness, "Primitives");
+    gate.wait();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Primitives"));
+    harness.get_by_label("Adjust").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Failing"));
+    harness.get_by_label("Fail Enter");
+    assert_eq!(harness.state().toasts.messages().len(), 2);
+
+    // Help → Messages lists them.
+    harness.state_mut().windows.messages = true;
+    harness.run_steps(2);
+    harness.get_by_label("Copy messages");
+}
+
 /// The top bar: Undo and Redo, with the history in Undo's dropdown, and the
 /// file's name, with a dot while there are unsaved changes. Preferences
 /// opens with Ctrl+,. In a narrow window the menus fold into ☰.

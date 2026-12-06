@@ -22,6 +22,8 @@ pub(super) struct HelpWindows {
     pub(super) licenses: bool,
     /// Plugins.
     pub(super) plugins: bool,
+    /// Messages: the errors said.
+    pub(super) messages: bool,
 }
 
 /// This build's version, from the workspace manifest (`Cargo.toml`), which

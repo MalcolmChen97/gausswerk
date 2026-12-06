@@ -1,10 +1,13 @@
 //! Toasts: short notices at the viewport's bottom center for what
 //! happened out of sight (a save finished, a job ended, a file didn't
 //! open), and remarks in passing (what a plugin says, "Copied 3 splats").
-//! They fade out by themselves.
+//! They fade out by themselves, but errors, which say what to do, stay
+//! until closed; the errors stay in Help → Messages after that too.
 
 use eframe::egui;
 use gw_plugin_api::icons;
+
+use super::GausswerkApp;
 
 /// The app's notices are the ones plugins give (`EditorContext::notify`).
 pub use gw_plugin_api::Notice;
@@ -12,18 +15,18 @@ pub use gw_plugin_api::Notice;
 /// How a notice looks. A trait, as `Notice` is the API crate's, which only
 /// it can give methods of its own.
 trait Look {
-    /// Seconds shown, not counting while hovered.
+    /// Seconds shown, not counting while hovered; infinite: until closed.
     fn duration(self) -> f32;
     fn icon(self) -> &'static str;
     fn color(self, visuals: &egui::Visuals) -> egui::Color32;
 }
 
 impl Look for Notice {
-    /// Errors stay longer: they usually say what to do.
+    /// Errors stay until closed: they say what to do.
     fn duration(self) -> f32 {
         match self {
             Notice::Done | Notice::Info => 4.0,
-            Notice::Error => 10.0,
+            Notice::Error => f32::INFINITY,
         }
     }
 
@@ -50,15 +53,35 @@ struct Toast {
     /// A remark in passing, which the next one replaces rather than
     /// stacking up ([`Toasts::remark`]).
     remark: bool,
-    /// The document's revision right after the edit it reports, which it
-    /// offers to undo while nothing else has changed the document.
-    undo: Option<u64>,
+    /// Its button, if it has one.
+    offer: Option<Offer>,
     /// When it's gone (`egui::InputState::time`); set on its first frame.
     until: Option<f64>,
 }
 
+/// A toast's button.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Offer {
+    /// Undo, for the edit that left the document at this revision: shown
+    /// while nothing else has changed the document.
+    Undo(u64),
+    /// Adjust, which opens the command panel of this title: for a run that
+    /// failed after its panel closed.
+    Adjust(String),
+}
+
+/// What a click on a toast's button asks for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Clicked {
+    Undo,
+    /// Open the command panel of this title.
+    Adjust(String),
+}
+
 /// At most this many are shown; a new one pushes out the oldest.
 const MAX_TOASTS: usize = 4;
+/// At most this many errors are kept for Help → Messages; the oldest go.
+const MAX_MESSAGES: usize = 200;
 /// Seconds a toast takes to fade out at the end.
 const FADE: f32 = 0.4;
 pub(super) const WIDTH: f32 = 320.0;
@@ -67,6 +90,8 @@ pub(super) const WIDTH: f32 = 320.0;
 pub struct Toasts {
     /// Oldest first.
     list: Vec<Toast>,
+    /// The errors said, oldest first, for Help → Messages.
+    messages: Vec<String>,
     /// The stack's size last frame.
     size: egui::Vec2,
 }
@@ -74,13 +99,19 @@ pub struct Toasts {
 impl Toasts {
     pub fn push(&mut self, notice: Notice, text: impl Into<String>) {
         let text = text.into();
+        if notice == Notice::Error {
+            self.messages.push(text.clone());
+            if self.messages.len() > MAX_MESSAGES {
+                self.messages.remove(0);
+            }
+        }
         // The same notice again (a save repeated) restarts the old one
         // rather than stacking copies.
         self.list.retain(|t| t.text != text);
         self.list.push(Toast {
             notice,
             remark: false,
-            undo: None,
+            offer: None,
             until: None,
             text,
         });
@@ -114,12 +145,21 @@ impl Toasts {
         self.list.retain(|t| t.text != text);
     }
 
-    /// Gives the newest toast an Undo button, for the edit that left the
-    /// document at `revision`.
-    pub fn offer_undo(&mut self, revision: u64) {
+    /// Gives the newest toast a button (`Offer`).
+    pub fn offer(&mut self, offer: Offer) {
         if let Some(toast) = self.list.last_mut() {
-            toast.undo = Some(revision);
+            toast.offer = Some(offer);
         }
+    }
+
+    /// The errors said, oldest first (Help → Messages).
+    pub fn messages(&self) -> &[String] {
+        &self.messages
+    }
+
+    /// Forgets the errors said.
+    pub fn clear_messages(&mut self) {
+        self.messages.clear();
     }
 
     /// The texts shown, oldest first. For tests.
@@ -131,16 +171,16 @@ impl Toasts {
     /// Draws them stacked up from `anchor` (their bottom center) in `rect`,
     /// newest at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the
-    /// one the document was left at. Returns whether Undo was clicked.
+    /// one the document was left at. Returns the button clicked, if any.
     pub fn ui(
         &mut self,
         ctx: &egui::Context,
         anchor: egui::Pos2,
         rect: egui::Rect,
         revision: Option<u64>,
-    ) -> bool {
+    ) -> Option<Clicked> {
         if self.list.is_empty() {
-            return false;
+            return None;
         }
         let now = ctx.input(|i| i.time);
         for toast in &mut self.list {
@@ -150,7 +190,7 @@ impl Toasts {
         }
         let remaining = |toast: &Toast| toast.until.map_or(0.0, |until| (until - now) as f32);
         let mut closed = None;
-        let mut undo = false;
+        let mut clicked = None;
         let mut hovered = false;
         let shown = egui::Area::new(egui::Id::new("toasts"))
             .order(egui::Order::Foreground)
@@ -164,7 +204,15 @@ impl Toasts {
                     for (i, toast) in self.list.iter().enumerate() {
                         ui.scope(|ui| {
                             ui.multiply_opacity((remaining(toast) / FADE).clamp(0.0, 1.0));
-                            let response = egui::Frame::popup(ui.style())
+                            let mut frame = egui::Frame::popup(ui.style());
+                            if toast.notice == Notice::Error {
+                                // A red toast: something failed.
+                                frame = frame.stroke(egui::Stroke::new(
+                                    1.0,
+                                    Notice::Error.color(ui.visuals()),
+                                ));
+                            }
+                            let response = frame
                                 .show(ui, |ui| {
                                     ui.horizontal(|ui| {
                                         let color = toast.notice.color(ui.visuals());
@@ -174,11 +222,8 @@ impl Toasts {
                                                 .size(16.0),
                                         );
                                         ui.add(egui::Label::new(&toast.text).wrap());
-                                        if toast.undo.is_some()
-                                            && toast.undo == revision
-                                            && ui.button("Undo").clicked()
-                                        {
-                                            undo = true;
+                                        if let Some(click) = offer_ui(ui, toast, revision) {
+                                            clicked = Some(click);
                                             closed = Some(i);
                                         }
                                         if ui
@@ -215,10 +260,78 @@ impl Toasts {
         }
         self.list.retain(|t| remaining(t) > 0.0);
         // Wake up for the next fade, and every frame while one fades.
-        if let Some(soonest) = self.list.iter().map(remaining).reduce(f32::min) {
+        if let Some(soonest) = self
+            .list
+            .iter()
+            .map(remaining)
+            .filter(|r| r.is_finite())
+            .reduce(f32::min)
+        {
             let wait = (soonest - FADE).max(0.0);
             ctx.request_repaint_after(std::time::Duration::from_secs_f32(wait));
         }
-        undo
+        clicked
+    }
+}
+
+/// `toast`'s button, if it has one to show now (`revision`: the
+/// document's), and whether it was clicked.
+fn offer_ui(ui: &mut egui::Ui, toast: &Toast, revision: Option<u64>) -> Option<Clicked> {
+    match &toast.offer {
+        Some(Offer::Undo(made)) if Some(*made) == revision => {
+            ui.button("Undo").clicked().then_some(Clicked::Undo)
+        }
+        Some(Offer::Adjust(title)) => ui
+            .button("Adjust")
+            .on_hover_text(format!("Open {title} to change its settings and try again"))
+            .clicked()
+            .then(|| Clicked::Adjust(title.clone())),
+        _ => None,
+    }
+}
+
+impl GausswerkApp {
+    /// Help → Messages: the errors said, newest first, to read again
+    /// after their toasts are closed.
+    pub(super) fn messages_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.windows.messages;
+        let mut clear = false;
+        egui::Window::new("Messages")
+            .open(&mut open)
+            .collapsible(false)
+            .default_width(380.0)
+            .show(ctx, |ui| {
+                let messages = self.toasts.messages();
+                if messages.is_empty() {
+                    ui.label(egui::RichText::new("No errors so far.").weak());
+                    return;
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(ctx.content_rect().height() * 0.6)
+                    .show(ui, |ui| {
+                        for message in messages.iter().rev() {
+                            ui.horizontal(|ui| {
+                                let color = Notice::Error.color(ui.visuals());
+                                ui.label(egui::RichText::new(Notice::Error.icon()).color(color));
+                                ui.add(egui::Label::new(message).wrap());
+                            });
+                        }
+                    });
+                ui.separator();
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("Copy messages")
+                        .on_hover_text("For a bug report")
+                        .clicked()
+                    {
+                        ui.ctx().copy_text(messages.join("\n"));
+                    }
+                    clear = ui.button("Clear").clicked();
+                });
+            });
+        if clear {
+            self.toasts.clear_messages();
+        }
+        self.windows.messages = open;
     }
 }

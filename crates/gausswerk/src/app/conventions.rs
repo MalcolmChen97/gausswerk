@@ -283,6 +283,7 @@ fn the_app_names_no_plugin_items() {
     // The app's own texts that start with one, each with why.
     let own_texts = [
         ("Copy version", "the About window's own button"),
+        ("Copy messages", "Help → Messages' own button"),
         ("Right drag", "the mouse button, in the controls' help"),
         ("Right click", "the mouse button, in the controls' help"),
         (

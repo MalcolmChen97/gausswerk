@@ -412,6 +412,14 @@ impl GausswerkApp {
             ui.close();
         }
         if ui
+            .button("Messages")
+            .on_hover_text("The errors so far, closed ones too")
+            .clicked()
+        {
+            self.windows.messages = true;
+            ui.close();
+        }
+        if ui
             .button("Plugins")
             .on_hover_text("The plugins in this build and what they add")
             .clicked()

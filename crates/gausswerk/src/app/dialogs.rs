@@ -87,6 +87,9 @@ pub struct Dialogs {
     /// The command panel shows its header only: once a run has landed, or
     /// when its header was clicked.
     pub(super) folded: bool,
+    /// Why the open command's last run failed, shown above its buttons,
+    /// whose main one then reads Try again.
+    pub(super) failed: Option<String>,
 }
 
 /// A command's run: what Update replaces.
@@ -147,6 +150,7 @@ impl Dialogs {
     /// Closes the open command, if any. True if there was one.
     pub fn close_command(&mut self) -> bool {
         self.run = None;
+        self.failed = None;
         self.command.take().is_some()
     }
 
@@ -159,6 +163,7 @@ impl Dialogs {
     /// recent commands.
     fn open_command(&mut self, title: &str) {
         self.run = None;
+        self.failed = None;
         self.folded = false;
         self.recent.retain(|r| r != title);
         self.recent.insert(0, title.to_owned());
@@ -170,6 +175,7 @@ impl Dialogs {
     /// open command.
     pub(super) fn open_tool(&mut self, i: usize) {
         self.run = None;
+        self.failed = None;
         self.folded = false;
         self.command = Some(Command::Tool(i));
     }
@@ -198,6 +204,11 @@ impl Dialogs {
             .as_ref()
             .filter(|run| run.landed)
             .map(|run| run.outcome.as_str())
+    }
+
+    /// Whether the open command has a run, landed or not.
+    pub(super) fn has_run(&self) -> bool {
+        self.run.is_some()
     }
 
     /// Whether the open command's run has landed in the history.
@@ -583,6 +594,11 @@ impl GausswerkApp {
                     "Update".to_owned(),
                     "Replace the result with one made with these settings".to_owned(),
                 )
+            } else if self.dialogs.failed.is_some() {
+                (
+                    "Try again".to_owned(),
+                    "Run it again, with these settings".to_owned(),
+                )
             } else if a.label.is_empty() {
                 ("Apply".to_owned(), a.hint.clone())
             } else {
@@ -598,6 +614,12 @@ impl GausswerkApp {
             None => None,
         };
         ui.separator();
+        if let Some(failed) = &self.dialogs.failed {
+            ui.add(
+                egui::Label::new(egui::RichText::new(failed).color(ui.visuals().error_fg_color))
+                    .wrap(),
+            );
+        }
         if let Some(a) = &action
             && main.is_some()
             && !a.outcome.is_empty()
@@ -632,6 +654,7 @@ impl GausswerkApp {
     /// Runs the open command's action, noting the run: what it said it
     /// would make (`outcome`), and the run it replaces, if any.
     fn run_dialog(&mut self, title: &str, outcome: String, replaced: Option<Box<Run>>) {
+        self.dialogs.failed = None;
         self.dialogs.run = Some(Run {
             step: self.history.next_step(),
             landed: false,
