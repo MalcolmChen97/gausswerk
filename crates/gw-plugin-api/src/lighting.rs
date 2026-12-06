@@ -3,6 +3,7 @@
 //! [`crate::EditorContext::lighting`]). They light meshes, and splats where
 //! they're relit; contact shadows darken splats too.
 
+use glam::{Quat, Vec3};
 use gw_core::environment::{HdrImage, ToneMapping};
 use serde::{Deserialize, Serialize};
 
@@ -103,11 +104,65 @@ impl LightingSettings {
         self.sun_elevation = elevation;
         self.sun = true;
     }
+
+    /// The direction towards the sun in world space, for a scene whose up
+    /// direction is `up_frame`'s +Y ([`crate::CameraFocus::up_frame`]).
+    pub fn sun_direction(&self, up_frame: Quat) -> Vec3 {
+        let (azimuth, elevation) = (
+            self.sun_azimuth.to_radians(),
+            self.sun_elevation.to_radians(),
+        );
+        // In the environment map's frame: +Y up, azimuth 0 down -Z (the
+        // map's center, as the renderer maps it).
+        let in_map = Vec3::new(
+            elevation.cos() * azimuth.sin(),
+            elevation.sin(),
+            -elevation.cos() * azimuth.cos(),
+        );
+        up_frame * Quat::from_rotation_y(self.environment_rotation.to_radians()) * in_map
+    }
+
+    /// Points the sun towards `direction` (world space, any length but
+    /// zero): the azimuth and elevation that [`Self::sun_direction`] turns
+    /// back into it.
+    pub fn point_sun(&mut self, direction: Vec3, up_frame: Quat) {
+        let to_map =
+            Quat::from_rotation_y(-self.environment_rotation.to_radians()) * up_frame.inverse();
+        let d = (to_map * direction).normalize_or_zero();
+        if d == Vec3::ZERO {
+            return;
+        }
+        self.sun_elevation = d.y.clamp(-1.0, 1.0).asin().to_degrees();
+        // Straight up or down, any azimuth is right: keep the one there is.
+        if d.x.hypot(d.z) > 1e-6 {
+            self.sun_azimuth = d.x.atan2(-d.z).to_degrees();
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pointing_the_sun_gives_back_its_direction() {
+        let up_frame = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
+        let mut settings = LightingSettings {
+            environment_rotation: 30.0,
+            ..LightingSettings::default()
+        };
+        // Elevation 90: straight along the scene's up, which is +Z here.
+        settings.sun_elevation = 90.0;
+        assert!(settings.sun_direction(up_frame).abs_diff_eq(Vec3::Z, 1e-5));
+        for direction in [Vec3::X, Vec3::new(1.0, -2.0, 0.5), Vec3::NEG_Y, Vec3::Z] {
+            settings.point_sun(direction, up_frame);
+            let back = settings.sun_direction(up_frame);
+            assert!(
+                back.abs_diff_eq(direction.normalize(), 1e-5),
+                "{direction} {back}"
+            );
+        }
+    }
 
     #[test]
     fn the_sun_matches_the_brightest_spot() {

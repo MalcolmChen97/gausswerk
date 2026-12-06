@@ -23,6 +23,27 @@ pub fn to_screen(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<Pos2> {
     })
 }
 
+/// The line through the scene under `pos` in the viewport `rect`: a
+/// point on it and its unit direction, away from the camera. Works for
+/// orthographic views too, where the point may be anywhere along the
+/// view; `None` for a projection that can't be inverted.
+pub fn pointer_ray(view: &ViewInfo, rect: Rect, pos: Pos2) -> Option<(Vec3, Vec3)> {
+    let ndc = glam::vec2(
+        (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
+        1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
+    );
+    let inverse = (view.proj * view.view).inverse();
+    // Two points on it, whatever depth range the projection maps to.
+    let a = inverse.project_point3(ndc.extend(0.25));
+    let b = inverse.project_point3(ndc.extend(0.75));
+    let forward = -view.view.inverse().z_axis.truncate();
+    let mut along = (b - a).normalize_or_zero();
+    if along.dot(forward) < 0.0 {
+        along = -along;
+    }
+    (a.is_finite() && along != Vec3::ZERO).then_some((a, along))
+}
+
 /// `text` on a dark backing, centered at `pos`.
 pub fn label(painter: &egui::Painter, pos: Pos2, text: &str) {
     let galley = painter.layout_no_wrap(

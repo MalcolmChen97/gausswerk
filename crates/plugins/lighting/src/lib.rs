@@ -5,6 +5,7 @@
 
 pub mod capture;
 pub mod relight;
+mod sun;
 
 use std::sync::Arc;
 
@@ -32,7 +33,7 @@ impl gw_plugin_api::Plugin for LightingPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(EnvironmentSection::default());
-        registry.register_panel(SunSection);
+        registry.register_panel(SunSection::default());
         registry.register_panel(RelightSection::default());
         registry.register_panel(ContactShadowsSection);
         registry.register_panel(ExposureSection);
@@ -140,8 +141,12 @@ impl Panel for EnvironmentSection {
     }
 }
 
-/// The sun: its direction, strength and color, and its hard shadows.
-pub struct SunSection;
+/// The sun: its direction, strength and color, and its hard shadows. Its
+/// handle in the viewport is the sun on a dome around the orbit point.
+#[derive(Default)]
+pub struct SunSection {
+    handle: sun::SunHandle,
+}
 
 impl Panel for SunSection {
     fn title(&self) -> &str {
@@ -171,7 +176,9 @@ impl Panel for SunSection {
     /// How high it stands, while it shines.
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
         let s = ctx.lighting();
-        s.sun.then(|| format!("{:.0}° up", s.sun_elevation))
+        // Adding 0 turns a -0 (from rounding a little under the horizon) into 0.
+        s.sun
+            .then(|| format!("{:.0}° up", s.sun_elevation.round() + 0.0))
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -196,6 +203,10 @@ impl Panel for SunSection {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         sun_ui(ui, ctx);
+    }
+
+    fn handles(&mut self, ctx: &mut gw_plugin_api::ToolContext<'_>) -> bool {
+        self.handle.update(ctx)
     }
 }
 

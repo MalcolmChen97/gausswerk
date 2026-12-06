@@ -25,15 +25,6 @@ fn environment_rotation(settings: &LightingSettings, up: UpAxis) -> Mat3 {
 /// The settings as the renderer takes them, for a scene whose up axis is `up`.
 pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
     let rotation = environment_rotation(settings, up);
-    let (azimuth, elevation) = (
-        settings.sun_azimuth.to_radians(),
-        settings.sun_elevation.to_radians(),
-    );
-    let in_env = Vec3::new(
-        elevation.cos() * azimuth.sin(),
-        elevation.sin(),
-        -elevation.cos() * azimuth.cos(),
-    );
     Lighting {
         environment_intensity: settings.environment_intensity,
         environment_rotation: rotation,
@@ -47,8 +38,8 @@ pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
         background_color: [f32::from(BACKGROUND_GRAY) / 255.0; 3],
         background_top: [f32::from(BACKGROUND_GRAY) / 255.0; 3],
         sun: settings.sun.then(|| Sun {
-            // The rotation is orthonormal: its transpose is its inverse.
-            direction: rotation.transpose() * in_env,
+            // `to_y_up` turns the scene's up axis to +Y; its inverse +Y to it.
+            direction: settings.sun_direction(up.to_y_up().inverse()),
             color: Vec3::from(settings.sun_color),
             intensity: settings.sun_intensity,
             shadows: settings.shadows,

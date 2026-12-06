@@ -617,3 +617,63 @@ fn the_environment_map_is_read_again_next_session() {
     app.reload_environment(&ctx);
     assert!(app.environment.file.is_none() && !app.loader.is_busy());
 }
+
+/// The sun's dome direction for `harness`'s camera, and where on screen
+/// it heads from the orbit point.
+fn sun_on_screen(harness: &Harness<'_, GausswerkApp>) -> (glam::Vec3, egui::Vec2) {
+    let focus = harness.state().camera_focus();
+    let sun = harness
+        .state()
+        .shared
+        .lighting
+        .sun_direction(focus.up_frame);
+    let center = screen_pos(harness, focus.target);
+    let step = screen_pos(harness, focus.target + sun * focus.distance * 0.01);
+    (sun, step - center)
+}
+
+#[test]
+fn the_sun_is_dragged_on_its_dome() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let focus = harness.state().camera_focus();
+    let toward_camera = (focus.eye - focus.target).normalize();
+    {
+        let app = harness.state_mut();
+        app.shared.lighting.sun = true;
+        app.shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
+        // Pointed at the camera, the sun shows over the orbit point.
+        app.shared.lighting.point_sun(toward_camera, focus.up_frame);
+    }
+    harness.step();
+    let center = screen_pos(&harness, focus.target);
+    let right = center + egui::vec2(60.0, 0.0);
+    drag(&mut harness, center, right);
+    let (sun, heading) = sun_on_screen(&harness);
+    assert!(sun.dot(toward_camera) > 0.0, "on the near half: {sun}");
+    assert!(
+        heading.x > 0.0 && heading.y.abs() < heading.x * 0.05,
+        "{heading}"
+    );
+    shot(&mut harness, "sun_handle");
+
+    // It stays under the pointer: grabbed there again, dragged past the
+    // dome's outline and back, it comes back on the far half.
+    let view = harness.state().viewport.rect;
+    let past = pos2(view.right() - 5.0, right.y);
+    press_and_move(&mut harness, right, past);
+    for k in 1..=6 {
+        harness.event(Event::PointerMoved(
+            past + (right - past) * (k as f32 / 6.0),
+        ));
+        harness.step();
+    }
+    release(&mut harness, right);
+    let (sun, heading) = sun_on_screen(&harness);
+    assert!(sun.dot(toward_camera) < 0.0, "on the far half: {sun}");
+    assert!(heading.x > 0.0, "{heading}");
+    // The tool never saw the drags: nothing was selected.
+    assert_eq!(selected(&harness), 0);
+}

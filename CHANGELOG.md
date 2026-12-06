@@ -10,6 +10,10 @@ only.
 
 ### Changed
 
+- **The sun has a handle in the viewport.** With the Scene picked and the sun on, the sun
+  sits on a dome around the orbit point: dragged, it stays under the pointer, and past the
+  dome's outline it slides along the edge and comes back on the far half, drawn fainter.
+  The Sun section's azimuth and elevation follow it.
 - **Measurements are objects.** Keep, in the Measure tool's bar, keeps the measurement
   (a chain of points, or points' distances from a plane): it's listed under Measurements
   in the outliner, with an eye, drawn in the viewport whatever tool is active, saved with
@@ -142,6 +146,9 @@ only.
 
 ### Plugin API
 
+- **`LightingSettings::sun_direction` and `point_sun`**: the sun's world direction from its
+  azimuth and elevation, and back, for the scene's up (`CameraFocus::up_frame`). The kit's
+  **`overlay::pointer_ray`** is the line through the scene under a point of the viewport.
 - **Breaking: `AppliesTo` has a `measurements` field** (`AppliesTo::MEASUREMENTS`), for
   sections of **`ActiveObject::Measurement`**, a kept measurement: build an `AppliesTo`
   with `..AppliesTo::NONE` or another constant. The document keeps them

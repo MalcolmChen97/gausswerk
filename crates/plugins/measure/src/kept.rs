@@ -6,7 +6,7 @@
 //! (or, where there's none, across the screen at its depth), and a press on
 //! another measurement's point makes that one active.
 
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use gw_core::Edit;
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_plugin_api::egui::{self, Color32, Painter, Pos2, Rect, Stroke};
@@ -15,7 +15,7 @@ use gw_plugin_api::{
     SectionGroup, ToolContext, ViewInfo, glam, gw_core, icons,
 };
 use gw_plugin_kit::SurfacePicker;
-use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::overlay::{label, pointer_ray, to_screen};
 use gw_plugin_kit::widgets::{self, format_length};
 
 use crate::{LINE, PLANE, format_signed, label_at};
@@ -356,22 +356,13 @@ fn readout(m: &Measurement, units: Option<f32>, up: Vec3) -> Vec<Row> {
 /// Where the pointer at `pos` is on the plane facing the camera through
 /// `through`; `None` if its ray runs along that plane.
 fn across_screen(view: &ViewInfo, rect: Rect, pos: Pos2, through: Vec3) -> Option<Vec3> {
-    let ndc = glam::vec2(
-        (pos.x - rect.left()) / rect.width() * 2.0 - 1.0,
-        1.0 - (pos.y - rect.top()) / rect.height() * 2.0,
-    );
-    let inverse: Mat4 = (view.proj * view.view).inverse();
-    // Two points on the pointer's ray, whatever depth range the projection
-    // maps to: this works for orthographic views too.
-    let a = inverse.project_point3(ndc.extend(0.25));
-    let b = inverse.project_point3(ndc.extend(0.75));
+    let (a, along) = pointer_ray(view, rect, pos)?;
     let forward = -view.view.inverse().z_axis.truncate();
-    let along = (b - a).dot(forward);
-    if along.abs() < 1e-9 {
+    let across = along.dot(forward);
+    if across.abs() < 1e-9 {
         return None;
     }
-    let t = (through - a).dot(forward) / along;
-    let at = a + (b - a) * t;
+    let at = a + along * ((through - a).dot(forward) / across);
     at.is_finite().then_some(at)
 }
 
