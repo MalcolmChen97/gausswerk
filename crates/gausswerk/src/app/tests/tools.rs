@@ -1406,6 +1406,55 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     a_second_volume_cuts_a_hole(&mut harness, kept, lit);
 }
 
+/// Crop fitted to the selection clears it, so Move's gizmo then moves the
+/// new volume, not the splats; the volume has no gizmo of its own.
+#[test]
+fn crop_uses_up_the_selection_and_move_moves_the_volume() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(selected(&harness), 10_000);
+    key(&mut harness, Key::C, Modifiers::NONE);
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(harness.state().history.undo_name(), Some("Add Crop Volume"));
+
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.run_steps(2);
+    let before = doc(&harness).layers()[0]
+        .crop
+        .clone()
+        .expect("a crop")
+        .volumes[0]
+        .volume;
+    let placed = doc(&harness).layers()[0].transform.matrix();
+    let center = placed.transform_point3(before.translation);
+    let at = screen_pos(&harness, center);
+    let up = (screen_pos(&harness, center + glam::Vec3::Y * 0.1) - at).normalized();
+    drag(&mut harness, at + up * 50.0, at + up * 110.0);
+    shot(&mut harness, "crop_volume_moved");
+    let after = doc(&harness).layers()[0]
+        .crop
+        .clone()
+        .expect("a crop")
+        .volumes[0]
+        .volume;
+    let moved = after.translation - before.translation;
+    assert!(
+        moved.y > 0.05 && moved.x.abs() < 1e-4 && moved.z.abs() < 1e-4,
+        "expected a move along +Y: {moved}"
+    );
+    assert!(after.scale.abs_diff_eq(before.scale, 1e-4));
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Move Crop Volume")
+    );
+    assert_eq!(doc(&harness).live_count(), 10_000);
+}
+
 /// Box-selects over the whole view; returns how many splats are selected.
 fn box_select_view(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let view = harness.state().viewport.rect;

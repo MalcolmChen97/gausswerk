@@ -1,14 +1,17 @@
-//! The nodes of a mesh layer, as the Placement section and the Transform
-//! Nodes tool move them: a node's transform is relative to its parent, so a
-//! move in world space is turned into the local transform that puts it there.
+//! The nodes of a mesh layer, as the Placement section and the gizmo tools
+//! move them: a node's transform is relative to its parent, so a move in
+//! world space is turned into the local transform that puts it there. And
+//! the box that outlines the active node.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gw_plugin_api::ActiveObject;
+use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent};
+use gw_plugin_api::{ActiveObject, ToolContext};
+use gw_plugin_kit::overlay;
 
 /// A node of a mesh layer: indices into the document's layers and that
 /// layer's nodes.
@@ -34,18 +37,10 @@ impl NodeRef {
             _ => None,
         }
     }
-
-    /// The active object it is.
-    pub fn object(self) -> ActiveObject {
-        ActiveObject::Node {
-            layer: self.layer,
-            node: self.node,
-        }
-    }
 }
 
-/// The active node's local transform while the Transform Nodes gizmo drags
-/// it, for the Placement section's fields to follow. `Rc` lets the tool and
+/// The active node's local transform while a gizmo tool drags it, for the
+/// Placement section's fields and outline to follow. `Rc` lets the tool and
 /// the section own it together; `Cell` lets either set it through a shared
 /// reference, which works for a value that's copied in and out whole (a
 /// `Mat4` is `Copy`), with no borrow to check.
@@ -97,7 +92,7 @@ pub fn subtree_bounds(layer: &Layer, scene: &MeshScene, node: usize) -> Option<(
     bounds
 }
 
-/// Where the Transform Nodes gizmo sits on the picked node.
+/// Where the gizmo sits on the active node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Pivot {
     /// The middle of the bounds of what moves, which a node's origin often
@@ -109,7 +104,7 @@ pub enum Pivot {
 }
 
 impl Pivot {
-    /// Its name in the tool's saved settings.
+    /// Its name in the Placement section's saved settings.
     pub fn key(self) -> &'static str {
         match self {
             Self::Center => "center",
@@ -153,6 +148,45 @@ pub fn with_local(layer: &Layer, node: usize, local: Mat4) -> Layer {
 pub fn moved_local(layer: &Layer, scene: &MeshScene, node: usize, delta: Mat4) -> Mat4 {
     let parent = parent_matrix(layer, scene, node);
     parent.inverse() * delta * parent * scene.nodes[node].local
+}
+
+/// The box around the active node: the selection's orange.
+const OUTLINE: Color32 = Color32::from_rgb(255, 160, 40);
+
+/// Draws the box `bounds` (world space) with `name` over its top.
+pub fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
+    let view = ctx.view();
+    let rect = ctx.response().rect;
+    let corner = |c: usize| {
+        let pick = |bit: usize, a: f32, b: f32| if c & bit == 0 { a } else { b };
+        Vec3::new(
+            pick(1, lo.x, hi.x),
+            pick(2, lo.y, hi.y),
+            pick(4, lo.z, hi.z),
+        )
+    };
+    let stroke = Stroke::new(1.5, OUTLINE);
+    // The 12 edges: corners that differ in one bit.
+    for a in 0..8 {
+        for bit in [1, 2, 4] {
+            let b = a | bit;
+            if a == b {
+                continue;
+            }
+            if let (Some(p), Some(q)) = (
+                overlay::to_screen(&view, rect, corner(a)),
+                overlay::to_screen(&view, rect, corner(b)),
+            ) {
+                ctx.painter().line_segment([p, q], stroke);
+            }
+        }
+    }
+    let top = (0..8)
+        .filter_map(|c| overlay::to_screen(&view, rect, corner(c)))
+        .min_by(|a, b| a.y.total_cmp(&b.y));
+    if let Some(top) = top {
+        overlay::label(ctx.painter(), top - egui::vec2(0.0, 12.0), name);
+    }
 }
 
 #[cfg(test)]

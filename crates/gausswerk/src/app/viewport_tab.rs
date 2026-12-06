@@ -43,6 +43,10 @@ pub(super) struct ViewportTab {
     /// Where the selection bar is this frame, if it shows: toasts go above
     /// it.
     pub(super) selection_bar: Option<egui::Rect>,
+    /// The object the selection lies in, if one holds all of it, and its
+    /// name: the selection bar names it.
+    pub(super) selection_home:
+        gw_plugin_kit::PerEdit<Option<(gw_plugin_api::ActiveObject, String)>>,
     /// The panels in the viewport's lower corners this frame (the
     /// instructions, the command panel; `Rect::NOTHING` for none): the
     /// stack at its bottom center moves aside for them, or rises above them.
@@ -71,6 +75,7 @@ impl Default for ViewportTab {
         Self {
             rect: egui::Rect::NOTHING,
             selection_bar: None,
+            selection_home: gw_plugin_kit::PerEdit::default(),
             corners: [egui::Rect::NOTHING; 2],
             rail_right: f32::NEG_INFINITY,
             press: false,

@@ -1,6 +1,6 @@
 [package]
 name = "gw-plugin-transform"
-description = "Gausswerk plugin: Move, rotate and scale gizmos, Transform Nodes and the Transform panel"
+description = "Gausswerk plugin: Move, rotate and scale gizmos and the Placement section"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

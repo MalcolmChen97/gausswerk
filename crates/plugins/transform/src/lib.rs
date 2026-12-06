@@ -1,6 +1,7 @@
-//! Move, rotate and scale: gizmo tools and a panel for numeric input, for
-//! the selection, the active layer or the active node of a mesh layer
-//! (with the Transform Nodes tool, `node_tool.rs`).
+//! Move, rotate and scale: gizmo tools and the Placement section for
+//! numeric input. They act on the selection if there is one, otherwise on
+//! the active object: a layer, a node of a mesh layer (`node.rs`, whose
+//! box the section draws while it's active) or a crop volume (`object.rs`).
 
 //!
 //! Both work on world-space deltas. The app previews a delta while it is being
@@ -8,9 +9,10 @@
 //! selection, or to the whole cloud if nothing is selected.
 
 mod node;
-mod node_tool;
+mod object;
 mod trs;
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use glam::{Mat4, Vec3};
@@ -39,12 +41,15 @@ impl gw_plugin_api::Plugin for TransformPlugin {
     }
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
-        registry.register_tool(TransformTool::new(TransformKind::Move));
-        registry.register_tool(TransformTool::new(TransformKind::Rotate));
-        registry.register_tool(TransformTool::new(TransformKind::Scale));
-        let dragged = node::Dragged::default();
-        registry.register_tool(node_tool::NodeTool::new(Rc::clone(&dragged)));
-        registry.register_panel(TransformPanel::new(dragged));
+        let shared = Shared::default();
+        for kind in [
+            TransformKind::Move,
+            TransformKind::Rotate,
+            TransformKind::Scale,
+        ] {
+            registry.register_tool(TransformTool::new(kind, shared.clone()));
+        }
+        registry.register_panel(TransformPanel::new(shared));
     }
 }
 
@@ -55,9 +60,21 @@ pub enum TransformKind {
     Scale,
 }
 
+/// What the gizmo tools and the Placement section share. `Rc` lets them
+/// own each part together; `Cell` lets any of them set it through a
+/// shared reference, which works for a value copied in and out whole.
+#[derive(Clone, Default)]
+struct Shared {
+    /// The active node's transform while a gizmo drags it.
+    dragged: node::Dragged,
+    /// Where the gizmo sits on a node, chosen in the node's section.
+    pivot: Rc<Cell<node::Pivot>>,
+}
+
 /// A gizmo tool for one kind of transform.
 pub struct TransformTool {
     kind: TransformKind,
+    shared: Shared,
     gizmo: Gizmo,
     /// The gizmo transform at the start of the drag in progress, and now.
     drag: Option<(Transform, Transform)>,
@@ -66,18 +83,21 @@ pub struct TransformTool {
 }
 
 impl TransformTool {
-    pub fn new(kind: TransformKind) -> Self {
+    fn new(kind: TransformKind, shared: Shared) -> Self {
         Self {
             kind,
+            shared,
             gizmo: Gizmo::default(),
             drag: None,
             uniform_drag: None,
         }
     }
 
-    /// Scale tool: the dot at the gizmo's center scales all axes together.
-    /// Returns true while it owns the mouse (so the gizmo must not react).
-    fn uniform_dot(&mut self, ctx: &mut ToolContext<'_>, center: egui::Pos2) -> bool {
+    /// Scale tool: the dot at the gizmo's center (`pivot`) scales all axes
+    /// together. While it owns the mouse (so the gizmo must not react),
+    /// returns the scale it makes and whether it was let go.
+    fn uniform_dot(&mut self, ctx: &mut ToolContext<'_>, pivot: Vec3) -> Option<(Mat4, bool)> {
+        let center = project(ctx, pivot);
         const RADIUS: f32 = 6.0;
         let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
@@ -104,23 +124,46 @@ impl TransformTool {
             egui::Stroke::new(1.0, egui::Color32::BLACK),
         );
 
-        let Some(start) = self.uniform_drag else {
-            return false;
-        };
+        let start = self.uniform_drag?;
         // Right or up grows, left or down shrinks: doubling per 100 points.
         let moved = pointer.unwrap_or(start) - start;
         let factor = 2f32.powf((moved.x - moved.y) / 100.0);
-        let pivot = ctx.target().pivot;
         let delta = Mat4::from_translation(pivot)
             * Mat4::from_scale(Vec3::splat(factor))
             * Mat4::from_translation(-pivot);
-        if down {
-            ctx.preview_transform(delta);
-        } else {
-            ctx.commit_transform(delta, "Scale");
+        if !down {
             self.uniform_drag = None;
         }
-        true
+        Some((delta, !down))
+    }
+
+    /// Previews `delta` (world space) on what the tool moves, the active
+    /// `object` or else the selection or the active layer, or makes it one
+    /// edit once `done`.
+    fn apply(
+        &self,
+        ctx: &mut ToolContext<'_>,
+        object: Option<object::Object>,
+        delta: Mat4,
+        done: bool,
+    ) {
+        match object {
+            None if done => ctx.commit_transform(delta, self.name()),
+            None => ctx.preview_transform(delta),
+            Some(o) if done => {
+                self.shared.dragged.set(None);
+                let edit = o.edit(ctx.document(), delta);
+                ctx.edit(o.edit_name(self.kind), edit);
+            }
+            Some(o) => {
+                let moved = o.moved(ctx.document(), delta);
+                if let object::Object::Node(n) = o {
+                    let local = moved.mesh_scene().map(|s| s.nodes[n.node].local);
+                    self.shared.dragged.set(local);
+                }
+                ctx.preview_layer(o.layer(), moved);
+            }
+        }
     }
 }
 
@@ -178,9 +221,9 @@ impl Tool for TransformTool {
 
     fn description(&self) -> Option<&str> {
         Some(match self.kind {
-            TransformKind::Move => "Moves the selection, or the active layer, with a gizmo.",
-            TransformKind::Rotate => "Turns the selection, or the active layer, with a gizmo.",
-            TransformKind::Scale => "Scales the selection, or the active layer, with a gizmo.",
+            TransformKind::Move => "Moves the selection, or the active object, with a gizmo.",
+            TransformKind::Rotate => "Turns the selection, or the active object, with a gizmo.",
+            TransformKind::Scale => "Scales the selection, or the active object, with a gizmo.",
         })
     }
 
@@ -190,7 +233,7 @@ impl Tool for TransformTool {
             _ => "",
         };
         Some(format!(
-            "Drag the gizmo: acts on the selection, or on the active layer if nothing \
+            "Drag the gizmo: acts on the selection, or on the active object if nothing \
              is selected{extra} · Placement: exact values"
         ))
     }
@@ -234,16 +277,25 @@ impl Tool for TransformTool {
         });
 
         let target = ctx.target();
-        // A layer's transform can't hold the shear that scaling it along
-        // other axes than its own would need, so a layer always scales locally.
-        let axes = if self.kind == TransformKind::Scale && !target.is_selection() {
-            target.orientation
-        } else {
-            ctx.transform().axes(&target)
+        // Nothing selected: the active object, if it's a node or a crop
+        // volume (a layer is the app's target already).
+        let object = (!target.is_selection())
+            .then(|| object::Object::active(ctx.active_object(), ctx.document()))
+            .flatten();
+        let (pivot, axes) = match object {
+            // Turned as the object is, which its own transform can follow.
+            Some(o) => o.frame(ctx.document(), self.shared.pivot.get()),
+            // A layer's transform can't hold the shear that scaling it along
+            // other axes than its own would need, so a layer always scales
+            // locally.
+            None if self.kind == TransformKind::Scale && !target.is_selection() => {
+                (target.pivot, target.orientation)
+            }
+            None => (target.pivot, ctx.transform().axes(&target)),
         };
         let current = self
             .drag
-            .map_or_else(|| gizmo_transform(target.pivot, axes), |(_, now)| now);
+            .map_or_else(|| gizmo_transform(pivot, axes), |(_, now)| now);
         let delta = |(start, now): (Transform, Transform)| matrix(&now) * matrix(&start).inverse();
         let dragging = ctx.ui().input(|i| i.pointer.primary_down());
 
@@ -251,8 +303,9 @@ impl Tool for TransformTool {
         // can overlap it (e.g. the axis pointing at the camera).
         if self.kind == TransformKind::Scale
             && self.drag.is_none()
-            && self.uniform_dot(ctx, project(ctx, target.pivot))
+            && let Some((scale, done)) = self.uniform_dot(ctx, pivot)
         {
+            self.apply(ctx, object, scale, done);
             return;
         }
 
@@ -263,18 +316,17 @@ impl Tool for TransformTool {
                 let now = new[0];
                 let start = self.drag.map_or(current, |(start, _)| start);
                 self.drag = Some((start, now));
-                ctx.preview_transform(delta((start, now)));
+                self.apply(ctx, object, delta((start, now)), false);
             }
             None if dragging => {
                 // Still holding the button without new gizmo input: keep previewing.
                 if let Some(drag) = self.drag {
-                    ctx.preview_transform(delta(drag));
+                    self.apply(ctx, object, delta(drag), false);
                 }
             }
             None => {
                 if let Some(drag) = self.drag.take() {
-                    let name = self.name().to_owned();
-                    ctx.commit_transform(delta(drag), name);
+                    self.apply(ctx, object, delta(drag), true);
                 }
             }
         }
@@ -283,6 +335,7 @@ impl Tool for TransformTool {
     fn deactivate(&mut self) {
         self.drag = None;
         self.uniform_drag = None;
+        self.shared.dragged.set(None);
     }
 
     fn cancel_drag(&mut self, _ctx: &mut ToolContext<'_>) {
@@ -300,8 +353,9 @@ impl Tool for TransformTool {
 /// layer active, it edits that node's transform relative to its parent.
 /// While a gizmo is being dragged, the fields show its transform live.
 pub struct TransformPanel {
-    /// The active node's transform while Transform Nodes drags it.
-    dragged: node::Dragged,
+    /// The active node's transform while a gizmo drags it, and the node
+    /// pivot, shared with the gizmo tools.
+    shared: Shared,
     /// The active node's transform being edited in the fields: previewed
     /// until the edit ends, then one undo step.
     node_edit: Option<(node::NodeRef, TrsFields)>,
@@ -316,9 +370,9 @@ pub struct TransformPanel {
 }
 
 impl TransformPanel {
-    fn new(dragged: node::Dragged) -> Self {
+    fn new(shared: Shared) -> Self {
         Self {
-            dragged,
+            shared,
             node_edit: None,
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
@@ -423,7 +477,7 @@ impl TransformPanel {
     }
 
     /// The active node's transform relative to its parent: fields that the
-    /// Transform Nodes tool's gizmo drives while it drags.
+    /// gizmo tools drive while they drag it; and where their gizmo sits on it.
     fn node_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, active: node::NodeRef) {
         let Some(layer) = active.layer(ctx.document()).cloned() else {
             return;
@@ -432,7 +486,7 @@ impl TransformPanel {
             return;
         };
         let local = scene.nodes[active.node].local;
-        if let Some(local) = self.dragged.get() {
+        if let Some(local) = self.shared.dragged.get() {
             self.node_edit = None;
             let uniform = ctx.transform().uniform_scale;
             gizmo_fields(ui, TrsFields::from_trs(Trs::from_matrix(local)), uniform);
@@ -441,13 +495,17 @@ impl TransformPanel {
         }
         // No Reset: an imported node's transform is where its file put it
         // (a wheel on its axle), not the identity, and undo puts it back.
-        if ui
-            .button("Gizmo")
-            .on_hover_text("Move, rotate or scale it in the viewport (Transform Nodes tool)")
-            .clicked()
-        {
-            ctx.set_tool(Some("Transform Nodes"));
-        }
+        ui.horizontal(|ui| {
+            ui.label("Pivot");
+            let mut pivot = self.shared.pivot.get();
+            ui.selectable_value(&mut pivot, node::Pivot::Center, "Center")
+                .on_hover_text("The gizmo at the middle of the node and the nodes under it");
+            ui.selectable_value(&mut pivot, node::Pivot::Origin, "Origin")
+                .on_hover_text(
+                    "The gizmo at the node's origin, which its file turns and scales it around",
+                );
+            self.shared.pivot.set(pivot);
+        });
     }
 
     /// The fields of node `active` of `layer`, whose transform is `local`:
@@ -563,6 +621,41 @@ impl Panel for TransformPanel {
 
     fn in_properties(&self) -> bool {
         true
+    }
+
+    fn save_settings(&self) -> Option<String> {
+        Some(self.shared.pivot.get().key().into())
+    }
+
+    fn load_settings(&mut self, saved: &str) {
+        if let Some(pivot) = node::Pivot::from_key(saved) {
+            self.shared.pivot.set(pivot);
+        }
+    }
+
+    /// The active node's box, as it's dragged or typed in: an object
+    /// without handles is outlined.
+    fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
+        let Some(active) = node::NodeRef::active(ctx.active_object()) else {
+            return false;
+        };
+        let Some(layer) = active.layer(ctx.document()) else {
+            return false;
+        };
+        let edited = self
+            .node_edit
+            .filter(|(n, _)| *n == active)
+            .map(|(_, fields)| fields.to_trs().matrix());
+        let layer = match self.shared.dragged.get().or(edited) {
+            Some(local) => node::with_local(layer, active.node, local),
+            None => layer.clone(),
+        };
+        if let Some(scene) = layer.mesh_scene()
+            && let Some(bounds) = node::subtree_bounds(&layer, scene, active.node)
+        {
+            node::draw_box(ctx, bounds, &scene.nodes[active.node].name);
+        }
+        false
     }
 
     fn section(&self) -> Section {

@@ -15,8 +15,8 @@ only.
   one, around the selection or the layer, and makes it the active object: its Volume
   section holds its shape, what it keeps (inside or outside), its position, rotation and
   size, and Fit to selection, and its handles show whatever tool is active: dots on its
-  faces resize it, and a gizmo moves and turns it, a press on them going to them and not
-  the tool. "Apply this volume" in its ⋯ deletes what it cuts and removes it, leaving the
+  faces resize it, a press on them going to them and not the tool; Move, Rotate and
+  Scale move, turn and scale it. "Apply this volume" in its ⋯ deletes what it cuts and removes it, leaving the
   layer's other volumes; "Apply all volumes" (there and in the layer's ⋯) applies every
   volume that is on. The Crop tool and its options bar are gone.
 - **A mesh node's ⋯ and its row's context menu have Select contents**: its faces and those
@@ -58,10 +58,16 @@ only.
 - **One tree for layers and mesh nodes.** The Layers panel groups the layers by kind,
   splats then meshes, and a mesh layer unfolds to its nodes, each with an eye to show or
   hide it; the Outliner panel is gone. A layer moves or merges within its group. Picking a
-  node, in the tree or with Transform Nodes in the viewport, makes it the active object:
-  the header names it and Placement shows its transform, relative to its parent. "Show
-  all nodes" is in a mesh layer's ⋯ menu. Transform Nodes comes with the Transform
-  plugin: the `plugin-outliner` feature is gone.
+  node in the tree makes it the active object: the header names it, Placement shows its
+  transform, relative to its parent, and the viewport outlines it. "Show all nodes" is in
+  a mesh layer's ⋯ menu. The `plugin-outliner` feature is gone.
+- **Move, Rotate and Scale move the selection, or else the active object**: a layer, a
+  mesh node (with the nodes under it) or a crop volume. The Transform Nodes tool is gone:
+  its Pivot (the node's middle or its origin) is in the node's Placement section.
+- **The selection bar names the object the selection lies in** ("2 faces selected in
+  Seat"), when one holds all of it: a click on the name makes it the active object and
+  clears the selection, so Move then moves it. Crop fitted to the selection clears it too,
+  in the same undo step.
 - **One column instead of docked panels.** Beside the viewport, one card: the layer tree
   and the active object's header on top, then its sections. A page from the Edit or View
   menu or the palette (History, a plugin's panel) opens in the sections' place; × or

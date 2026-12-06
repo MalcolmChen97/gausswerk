@@ -1,8 +1,10 @@
 //! Crop, on the rail (Clean up) and in Edit: adds a crop volume to the
-//! active splat layer and makes it the active object.
+//! active splat layer and makes it the active object. Fitted to the
+//! selection, it clears it, as one undo step: the selection is used up, and
+//! Move then moves the volume rather than the splats.
 
 use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
-use gw_core::{Edit, LayerChange};
+use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
 use gw_plugin_api::{ActiveObject, EditorContext, Menu, MenuItem, Role, gw_core, icons};
 
@@ -97,7 +99,18 @@ impl MenuItem for AddCrop {
             }
         };
         let change = LayerChange::Crop(Some(crop));
-        ctx.edit("Add Crop Volume", Edit::ChangeLayer { layer, change });
+        let mut edits = vec![Edit::ChangeLayer { layer, change }];
+        if selected.is_some() {
+            edits.push(Edit::Select {
+                splats: Splats::All,
+                mode: SelectionMode::Subtract,
+            });
+            edits.push(Edit::SelectFaces {
+                faces: Faces::All,
+                mode: SelectionMode::Subtract,
+            });
+        }
+        ctx.edit("Add Crop Volume", Edit::Batch(edits));
         ctx.set_active_object(ActiveObject::CropVolume { layer, volume });
     }
 }

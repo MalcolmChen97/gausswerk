@@ -290,8 +290,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 - More glTF extensions: `KHR_materials_*` (transmission, clearcoat, sheen, specular, ior),
   `KHR_lights_punctual`, `KHR_mesh_quantization`, Draco/meshopt.
-- Nodes: more than one active at once, renaming and reparenting them in the Layers tree,
-  and the active node outlined in the viewport while Transform Nodes isn't the active tool.
+- Nodes: more than one active at once, renaming and reparenting them in the Layers tree.
 - Cascades for large scenes (one map now covers all the meshes, or the relit splats'
   region); shadows softer with the sun's size, as the bake's are.
 - Remember the HDRI between sessions on the web too: there's no path to read again, and

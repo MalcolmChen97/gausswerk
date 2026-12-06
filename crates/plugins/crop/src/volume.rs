@@ -2,22 +2,16 @@
 //! its size, position and rotation as fields, with Fit to selection; and
 //! its handles in the viewport, whatever tool is active: a dot on each face
 //! resizes it (a dot of another of the layer's volumes makes that one
-//! active), a gizmo moves and turns it.
+//! active). Moving and turning it as a whole is Move and Rotate's.
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
-use gw_plugin_api::transform_gizmo_egui::math::Transform;
-use gw_plugin_api::transform_gizmo_egui::{
-    Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
-};
 use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, Section, SectionGroup, ToolContext, glam,
     gw_core, icons,
 };
-use gw_plugin_kit::gizmo::{self, gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::to_screen;
 use gw_plugin_kit::widgets;
 
@@ -80,9 +74,6 @@ impl Fields {
 /// The Volume section, and the active volume's handles.
 #[derive(Default)]
 pub(crate) struct VolumeSection {
-    gizmo: Gizmo,
-    /// A gizmo drag: the gizmo transform as the drag left it.
-    gizmo_drag: Option<Transform>,
     face_drag: Option<FaceDrag>,
     /// Fields being edited (dragged, or typed into) on volume `.0` of
     /// layer `.1`, previewed until they're let go.
@@ -287,59 +278,6 @@ impl VolumeSection {
         }
         None
     }
-
-    /// Moves and turns volume `active` with a gizmo; returns the crop as
-    /// dragged, while the gizmo is being dragged.
-    fn gizmo(
-        &mut self,
-        ctx: &mut ToolContext<'_>,
-        layer: usize,
-        active: usize,
-        crop: &Crop,
-    ) -> Option<Crop> {
-        let placed = ctx.document().layers()[layer].transform;
-        self.gizmo.update_config(GizmoConfig {
-            view_matrix: row_matrix(ctx.view().view),
-            projection_matrix: row_matrix(ctx.view().proj),
-            viewport: ctx.response().rect,
-            modes: GizmoMode::all_from_kind(GizmoModeKind::Translate)
-                | GizmoMode::all_from_kind(GizmoModeKind::Rotate),
-            orientation: GizmoOrientation::Local,
-            pixels_per_point: ctx.ui().ctx().pixels_per_point(),
-            visuals: GizmoVisuals {
-                gizmo_size: 70.0,
-                ..Default::default()
-            },
-            ..Default::default()
-        });
-        let v = crop.volumes[active];
-        let center = placed.matrix().transform_point3(v.volume.translation);
-        let rotation = placed.rotation * v.volume.rotation;
-        let current = self
-            .gizmo_drag
-            .unwrap_or_else(|| gizmo_transform(center, rotation));
-        let down = ctx.ui().input(|i| i.pointer.primary_down());
-        let to_crop = |t: &Transform| {
-            let (_, r, p) = matrix(t).to_scale_rotation_translation();
-            let mut moved = v;
-            moved.volume.translation = placed.matrix().inverse().transform_point3(p);
-            moved.volume.rotation = (placed.rotation.inverse() * r).normalize();
-            with_volume(crop, active, moved)
-        };
-        match gizmo::update(&mut self.gizmo, ctx, &[current]) {
-            Some((_, new)) => {
-                self.gizmo_drag = Some(new[0]);
-                Some(to_crop(&new[0]))
-            }
-            None if down && self.gizmo_drag.is_some() => self.gizmo_drag.as_ref().map(to_crop),
-            None => {
-                if let Some(t) = self.gizmo_drag.take() {
-                    set_crop(ctx, layer, to_crop(&t), "Move Crop Volume");
-                }
-                None
-            }
-        }
-    }
 }
 
 /// The face dot of `crop`'s volumes (on layer `layer`) nearest `pos`:
@@ -534,16 +472,10 @@ impl Panel for VolumeSection {
 
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
         let Some((layer, active, crop)) = active_volume(ctx) else {
-            self.gizmo_drag = None;
             self.face_drag = None;
             return false;
         };
-        // The dots first: a press on one isn't the gizmo's.
-        let dragged = match self.face_handles(ctx, layer, active, &crop) {
-            Some(c) => Some(c),
-            None if self.face_drag.is_none() => self.gizmo(ctx, layer, active, &crop),
-            None => None,
-        };
+        let dragged = self.face_handles(ctx, layer, active, &crop);
         if let Some(shown) = &dragged {
             preview(ctx, layer, shown.clone());
         }
@@ -557,9 +489,6 @@ impl Panel for VolumeSection {
             let v = &shown.volumes[k];
             draw(ctx, v, placed * v.volume.matrix(), k == active);
         }
-        if self.face_drag.is_none() {
-            gizmo::draw(&self.gizmo, ctx);
-        }
         let near = ctx
             .ui()
             .input(|i| i.pointer.hover_pos())
@@ -568,9 +497,7 @@ impl Panel for VolumeSection {
                     .is_some_and(|(d, ..)| d <= HANDLE_REACH)
             });
         let hovered = ctx.response().hovered();
-        self.face_drag.is_some()
-            || self.gizmo_drag.is_some()
-            || (hovered && (near || self.gizmo.is_focused()))
+        self.face_drag.is_some() || (hovered && near)
     }
 }
 

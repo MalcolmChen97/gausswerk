@@ -1,10 +1,15 @@
 //! The selection bar at the bottom of the viewport, and the viewport's
 //! right-click menu: the commands for what's selected, where the mouse is.
+//! The bar names the object the selection lies in, when one holds all of
+//! it: a click on the name makes it the active object and clears the
+//! selection, so Move then moves the object (`docs/ux-grammar.md`, "The
+//! active object and the selection").
 
 use eframe::egui;
+use gw_core::{Document, Edit, Faces, SelectionMode, Splats};
 use gw_plugin_kit::widgets::{self, format_count};
 
-use gw_plugin_api::Menu;
+use gw_plugin_api::{ActiveObject, Menu};
 
 use super::{GausswerkApp, edit, palette};
 
@@ -19,6 +24,45 @@ fn selected_text(splats: usize, faces: usize) -> String {
             format_count(f)
         ),
     }
+}
+
+/// The object that holds all of the selection, if one does, and its name:
+/// the layer of the selected splats; the node of the selected faces, or
+/// their layer if they're in several of its nodes.
+fn selection_home(doc: &Document) -> Option<(ActiveObject, String)> {
+    let layer_of = doc.layer_of();
+    let mut splat_layers = doc
+        .selected_indices()
+        .into_iter()
+        .map(|i| usize::from(layer_of[i as usize]));
+    let splat_layer = splat_layers.next();
+    if splat_layer.is_some() && splat_layers.any(|l| Some(l) != splat_layer) {
+        return None;
+    }
+    let mut nodes: Vec<(usize, usize)> = doc
+        .selected_faces()
+        .iter()
+        .map(|(p, _)| (p.key.layer, p.key.node))
+        .collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    let object = match (splat_layer, nodes.as_slice()) {
+        (Some(layer), []) => ActiveObject::Layer(layer),
+        (None, [(layer, node)]) => ActiveObject::Node {
+            layer: *layer,
+            node: *node,
+        },
+        (None, [(layer, _), rest @ ..]) if rest.iter().all(|(l, _)| l == layer) => {
+            ActiveObject::Layer(*layer)
+        }
+        _ => return None,
+    };
+    let layer = &doc.layers()[object.layer()?];
+    let name = match object {
+        ActiveObject::Node { node, .. } => layer.mesh_scene()?.nodes.get(node)?.name.clone(),
+        _ => layer.name.clone(),
+    };
+    Some((object, name))
 }
 
 impl GausswerkApp {
@@ -58,6 +102,12 @@ impl GausswerkApp {
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
+        let home = self
+            .viewport
+            .selection_home
+            .get(doc, (), || selection_home(doc))
+            .clone();
+        let mut go_home = None;
         let id = egui::Id::new("selection_bar");
         // As wide as last frame.
         let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
@@ -76,6 +126,19 @@ impl GausswerkApp {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(selected_text(splats, faces));
+                    if let Some((object, name)) = home {
+                        ui.label("in");
+                        if ui
+                            .button(&name)
+                            .on_hover_text(format!(
+                                "Make {name} the active object and clear the selection: \
+                                 Move then moves {name}"
+                            ))
+                            .clicked()
+                        {
+                            go_home = Some(object);
+                        }
+                    }
                     ui.separator();
                     let items = self.registry.menu_items_mut();
                     for k in super::menus::bar_items(items) {
@@ -106,6 +169,21 @@ impl GausswerkApp {
             });
         });
         self.viewport.selection_bar = Some(shown.response.rect);
+        if let Some(object) = go_home {
+            self.set_active_object(object);
+            let mode = SelectionMode::Subtract;
+            let none = Edit::Batch(vec![
+                Edit::Select {
+                    splats: Splats::All,
+                    mode,
+                },
+                Edit::SelectFaces {
+                    faces: Faces::All,
+                    mode,
+                },
+            ]);
+            self.edit("Clear Selection", none);
+        }
     }
 
     /// Undo and Redo, named after what they'd undo or redo.

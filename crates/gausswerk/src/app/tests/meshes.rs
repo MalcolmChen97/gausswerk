@@ -150,12 +150,13 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert_eq!(nodes(&harness), Some(1));
 }
 
-/// The Transform Nodes tool makes the node seen where it's clicked the
-/// active object: the tree unfolds to its row, the header names it and
-/// Transform shows its fields. Its gizmo (at the node's middle or its
-/// origin) moves that node alone, as one undo step.
+/// A face clicked in the viewport is selected, and the selection bar names
+/// its node: a click there makes it the active object (the tree unfolds to
+/// its row, the header names it, the viewport outlines it) and clears the
+/// selection. Move's gizmo (at the node's middle or its origin) then moves
+/// that node alone, as one undo step.
 #[test]
-fn nodes_are_picked_in_the_viewport_and_moved_with_the_gizmo() {
+fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
@@ -177,21 +178,30 @@ fn nodes_are_picked_in_the_viewport_and_moved_with_the_gizmo() {
         .state_mut()
         .import_mesh_layer("pair.glb".into(), layer);
     harness.step();
-    pick_tool(&mut harness, "Transform Nodes");
-    // Its row ("right 2 triangles") and the header's name.
+    // Its row ("right 2 triangles"), the header's name and the selection
+    // bar's.
     let shown = |h: &Harness<'_, GausswerkApp>| h.query_all_by_label_contains("right").count();
     assert_eq!(shown(&harness), 0, "folded under its layer");
 
-    // A click on the right square picks its node: the tree unfolds to its
-    // row, and the header under it names it.
+    // A click on the right square selects a face of it, and the selection
+    // bar names its node.
     let right = glam::Vec3::new(0.7, 0.0, z);
     let at = screen_pos(&harness, right);
     click_and_pick(&mut harness, at, Modifiers::NONE);
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).selected_faces().len(), 1);
+    harness.get_by_label("right").click();
     // The rows above it unfold over a few frames.
     harness.run_steps(10);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Node { layer: 1, node: 1 })
+    );
+    assert!(doc(&harness).selected_faces().is_empty());
     shot(&mut harness, "node_picked");
     assert_eq!(shown(&harness), 2, "its row, and the header");
-    assert!(harness.query_by_label("Gizmo").is_some());
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.run_steps(2);
 
     // The gizmo's Y arrow moves it. (Off the middle of the view and near
     // the camera, its X and Z arrows both point sideways on screen.)
@@ -236,21 +246,9 @@ fn nodes_are_picked_in_the_viewport_and_moved_with_the_gizmo() {
     assert!(local(&harness, 1).w_axis.y > raised + 0.1);
     assert_eq!(local(&harness, 0), glam::Mat4::IDENTITY);
 
-    // A click where no mesh is drops the pick.
-    let view = harness.state().viewport.rect;
-    click_and_pick(
-        &mut harness,
-        pos2(view.left() + 10.0, view.top() + 10.0),
-        Modifiers::NONE,
-    );
-    harness.run_steps(2);
-    assert_eq!(shown(&harness), 1);
-
     // The fields are the active node's: with a layer active they're gone,
     // and back once its row is picked in the tree.
-    click_and_pick(&mut harness, at, Modifiers::NONE);
-    harness.run_steps(2);
-    let fields = |h: &Harness<'_, GausswerkApp>| h.query_by_label("Gizmo").is_some();
+    let fields = |h: &Harness<'_, GausswerkApp>| h.query_by_label("Origin").is_some();
     assert!(fields(&harness));
     harness.state_mut().set_active_layer(0);
     harness.run_steps(2);
