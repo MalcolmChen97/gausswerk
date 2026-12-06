@@ -25,8 +25,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    AppliesTo, EditorContext, Panel, Role, Section, SectionGroup, SharedOptions, Tool, ToolContext,
-    ToolKey, TransformTarget, glam, gw_core, icons,
+    ActiveObject, AppliesTo, EditorContext, Panel, Role, Section, SectionGroup, SharedOptions,
+    Tool, ToolContext, ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::widgets;
@@ -80,6 +80,8 @@ pub struct TransformTool {
     drag: Option<(Transform, Transform)>,
     /// Scale tool only: where a drag of the center dot (uniform scale) started.
     uniform_drag: Option<egui::Pos2>,
+    /// Why there's no gizmo, while the active object isn't moved by one.
+    unmoved: Option<&'static str>,
 }
 
 impl TransformTool {
@@ -90,6 +92,7 @@ impl TransformTool {
             gizmo: Gizmo::default(),
             drag: None,
             uniform_drag: None,
+            unmoved: None,
         }
     }
 
@@ -228,6 +231,9 @@ impl Tool for TransformTool {
     }
 
     fn hint(&self) -> Option<String> {
+        if let Some(why) = self.unmoved {
+            return Some(why.to_owned());
+        }
         let extra = match self.kind {
             TransformKind::Scale => " · Center dot: scale evenly",
             _ => "",
@@ -277,6 +283,19 @@ impl Tool for TransformTool {
         });
 
         let target = ctx.target();
+        // Nothing selected and the Scene or a measurement active: there's
+        // nothing to move, rather than the active layer, which isn't what's
+        // picked. A measurement's points are its handles.
+        self.unmoved = match ctx.active_object() {
+            _ if target.is_selection() => None,
+            ActiveObject::Scene => Some("The Scene isn't moved: select, or pick a layer"),
+            ActiveObject::Measurement(_) => Some("A measurement isn't moved: drag its points"),
+            _ => None,
+        };
+        if self.unmoved.is_some() {
+            self.deactivate();
+            return;
+        }
         // Nothing selected: the active object, if it's a node or a crop
         // volume (a layer is the app's target already).
         let object = (!target.is_selection())

@@ -1064,6 +1064,21 @@ fn a_kept_measurement_is_an_object_with_handles() {
         harness.state().shared.active_object,
         Some(ActiveObject::Measurement(0))
     );
+    // Move has no gizmo for it, and leaves the layer alone.
+    key(&mut harness, Key::W, Modifiers::NONE);
+    harness.step();
+    harness.get_by_label_contains("A measurement isn't moved");
+    let center = screen_pos(&harness, pivot(&harness));
+    drag(
+        &mut harness,
+        center + egui::vec2(-50.0, 0.0),
+        center + egui::vec2(-110.0, 0.0),
+    );
+    assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Measurement(0))
+    );
 
     // Hidden from its eye, deleted from its menu.
     // (The layer's eye comes first.)
