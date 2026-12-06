@@ -753,6 +753,7 @@ mod tests {
             active_layer: 7,
             units_per_meter: None,
             plugin_data: Default::default(),
+            measurements: Vec::new(),
         })
         .unwrap();
         assert_eq!(doc.layer_order(), [1, 0, 2]);

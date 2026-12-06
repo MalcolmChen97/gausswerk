@@ -37,7 +37,7 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
-| measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool | design |
+| measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool; keeping a measurement (`add-measurement` and its kin, with a record of its name, visibility, kind by name and points) | design |
 | lattice | The preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus | design |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |

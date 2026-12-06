@@ -1067,6 +1067,8 @@ pub struct AppliesTo {
     pub scene: bool,
     /// A splat layer's crop volumes ([`ActiveObject::CropVolume`]).
     pub crop_volumes: bool,
+    /// The kept measurements ([`ActiveObject::Measurement`]).
+    pub measurements: bool,
 }
 
 impl AppliesTo {
@@ -1078,6 +1080,7 @@ impl AppliesTo {
         mesh_nodes: false,
         scene: false,
         crop_volumes: false,
+        measurements: false,
     };
     /// Every layer.
     pub const LAYERS: Self = Self {
@@ -1105,6 +1108,11 @@ impl AppliesTo {
         crop_volumes: true,
         ..Self::NONE
     };
+    /// Measurements only.
+    pub const MEASUREMENTS: Self = Self {
+        measurements: true,
+        ..Self::NONE
+    };
 
     /// Whether it applies to `object` of `doc`.
     pub fn object(&self, object: ActiveObject, doc: &Document) -> bool {
@@ -1113,6 +1121,7 @@ impl AppliesTo {
             ActiveObject::Layer(layer) => doc.layers().get(layer).is_some_and(|l| self.layer(l)),
             ActiveObject::Node { .. } => self.mesh_nodes,
             ActiveObject::CropVolume { .. } => self.crop_volumes,
+            ActiveObject::Measurement(_) => self.measurements,
         }
     }
 
@@ -1131,8 +1140,8 @@ impl AppliesTo {
 /// isn't the selection, which is what's picked inside layers and what
 /// commands work on.
 ///
-/// More kinds of object will come (measurements), so a `match` on it
-/// needs a `_` arm.
+/// More kinds of object will come (the sun), so a `match` on it needs a
+/// `_` arm.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActiveObject {
@@ -1146,13 +1155,18 @@ pub enum ActiveObject {
     /// A volume of a splat layer's crop, which is the active layer: indices
     /// into the document's layers and that layer's crop volumes.
     CropVolume { layer: usize, volume: usize },
+    /// A kept measurement: an index into the document's measurements
+    /// ([`gw_core::Snapshot::measurements`]). It belongs to the scene, not
+    /// a layer.
+    Measurement(usize),
 }
 
 impl ActiveObject {
-    /// The layer it is or belongs to; `None` for the scene.
+    /// The layer it is or belongs to; `None` for the scene and its
+    /// measurements.
     pub fn layer(self) -> Option<usize> {
         match self {
-            Self::Scene => None,
+            Self::Scene | Self::Measurement(_) => None,
             Self::Layer(layer) | Self::Node { layer, .. } | Self::CropVolume { layer, .. } => {
                 Some(layer)
             }
@@ -1160,8 +1174,8 @@ impl ActiveObject {
     }
 
     /// What it is in `doc`: a layer, node or crop volume that's gone, or
-    /// isn't of the active layer (an undo or another plugin changed it), is
-    /// the active layer instead.
+    /// isn't of the active layer (an undo or another plugin changed it), or
+    /// a measurement that's gone, is the active layer instead.
     pub fn in_document(self, doc: &Document) -> Self {
         let active = doc.active_layer();
         let has_node = |layer: usize, node: usize| {
@@ -1184,7 +1198,10 @@ impl ActiveObject {
             Self::CropVolume { layer, volume } if layer == active && has_volume(layer, volume) => {
                 self
             }
-            Self::Layer(_) | Self::Node { .. } | Self::CropVolume { .. } => Self::Layer(active),
+            Self::Measurement(k) if k < doc.measurements().len() => self,
+            Self::Layer(_) | Self::Node { .. } | Self::CropVolume { .. } | Self::Measurement(_) => {
+                Self::Layer(active)
+            }
         }
     }
 }

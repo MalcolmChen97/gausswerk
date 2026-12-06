@@ -208,8 +208,9 @@ flyouts and the palette. Choose its kind by what it's for:
   while no page is open. The active object
   (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
   viewport: a layer, which is also the active layer, a node of a mesh layer, a crop
-  volume of a splat layer, or the scene as a whole (the tree's first row, whose sections
-  are the lighting); `ctx.set_active_object`
+  volume of a splat layer, a kept measurement (of the scene, not of a layer), or the
+  scene as a whole (the tree's first row, whose sections are the lighting);
+  `ctx.set_active_object`
   picks one, and `ctx.show_panel` on a section picks one it applies to if the active one
   isn't. It's a row that opens below
   it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
@@ -220,7 +221,7 @@ flyouts and the palette. Choose its kind by what it's for:
   `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
   order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
   objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, crop
-  volumes, the scene; built from its constants with `..`): it isn't shown for others. By
+  volumes, measurements, the scene; built from its constants with `..`): it isn't shown for others. By
   default it's an Information section after the built-in ones, for every layer. Rarely
   used settings go under `widgets::advanced`. `Panel::handles` gives the object handles
   in the viewport, what's changed by pointing at it (the Crop plugin's Volume section: a
@@ -351,7 +352,9 @@ The kinds of edit, each documented on `Edit`:
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
   (name, visibility, transform, color, crop, a node's transform, ...);
-- the scene: `MoveScene` (level, rescale), `SetUnits`; splat positions: `MoveSelection`,
+- the scene: `MoveScene` (level, rescale; it moves the measurements too), `SetUnits`,
+  and the kept measurements (`gw_core::measure::Measurement`, in world space):
+  `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`; splat positions: `MoveSelection`,
   or `ctx.commit_transform`, which adds soft selection as the user set it;
 - heavier work done as the edit is applied: `Paint`, `PaintFaces`, `Deform` (a
   lattice), `ApplyCrop`, `ReduceSh`;

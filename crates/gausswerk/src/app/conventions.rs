@@ -655,6 +655,11 @@ fn edits_hold_only_what_the_wit_can_carry() {
         ),
         ("Paint", "a `paint` resource with a setter per field"),
         (
+            "Measurement",
+            "none yet: a record of its name, visibility, kind by name and points, with \
+             `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
+        ),
+        (
             "FacePaint",
             "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
         ),
@@ -733,6 +738,8 @@ fn edits_hold_only_what_the_wit_can_carry() {
 #[test]
 fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
+    const MEASUREMENTS: &str = "plugins can't read or keep measurements yet \
+        (`sandboxed-plugin-gaps.md`, measure)";
     const BY_NAME: &str = "settings set by name, a part at a time \
         (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
     // A kind, and its `editing` function or what it waits for.
@@ -764,6 +771,9 @@ fn every_edit_has_its_wit_function() {
                 ("ChangeLayer", Ok("set-layer-visible")),
                 ("MoveScene", Ok("move-scene")),
                 ("SetUnits", Ok("set-units")),
+                ("AddMeasurement", Err(MEASUREMENTS)),
+                ("ChangeMeasurement", Err(MEASUREMENTS)),
+                ("RemoveMeasurement", Err(MEASUREMENTS)),
                 ("SetPluginData", Ok("set-plugin-data")),
                 ("Paint", Ok("paint-splats")),
                 ("PaintFaces", Err(MESHES)),

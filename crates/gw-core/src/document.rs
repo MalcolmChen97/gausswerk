@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 use crate::cloud::SplatsMut;
 use crate::faces::FaceStates;
+use crate::measure::Measurement;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
 use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState, StateFlags};
@@ -200,6 +201,7 @@ pub struct Snapshot {
     active_layer: usize,
     units_per_meter: Option<f32>,
     plugin_data: Arc<PluginData>,
+    measurements: Arc<Vec<Measurement>>,
     revision: u64,
     /// Bumped with `revision` by the changes to `splats` and `layer_of`.
     splats_revision: u64,
@@ -336,6 +338,8 @@ pub struct DocumentParts {
     pub active_layer: usize,
     pub units_per_meter: Option<f32>,
     pub plugin_data: PluginData,
+    /// Those that aren't [`Measurement::is_valid`] are dropped.
+    pub measurements: Vec<Measurement>,
 }
 
 /// Why [`Document::from_parts`] refused its parts.
@@ -364,6 +368,7 @@ impl Document {
             active_layer: 0,
             units_per_meter: None,
             plugin_data: Arc::new(PluginData::new()),
+            measurements: Arc::default(),
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -398,6 +403,7 @@ impl Document {
             active_layer,
             units_per_meter,
             plugin_data,
+            mut measurements,
         } = parts;
         let n = splats.len();
         if layers.is_empty() {
@@ -434,6 +440,10 @@ impl Document {
             faces: Arc::new(faces),
             units_per_meter,
             plugin_data: Arc::new(plugin_data),
+            measurements: Arc::new({
+                measurements.retain(Measurement::is_valid);
+                measurements
+            }),
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -672,6 +682,12 @@ impl Document {
         Arc::make_mut(&mut self.contents.plugin_data)
     }
 
+    /// The kept measurements, to change.
+    pub fn measurements_mut(&mut self) -> &mut Vec<Measurement> {
+        self.contents.revision += 1;
+        Arc::make_mut(&mut self.contents.measurements)
+    }
+
     pub fn set_units_per_meter(&mut self, units: Option<f32>) {
         self.contents.units_per_meter = units;
         self.contents.revision += 1;
@@ -751,6 +767,12 @@ impl Snapshot {
     /// [`crate::plugin_data`].
     pub fn plugin_data(&self) -> &PluginData {
         &self.plugin_data
+    }
+
+    /// The kept measurements, in the order they were kept: see
+    /// [`crate::measure`].
+    pub fn measurements(&self) -> &[Measurement] {
+        &self.measurements
     }
 
     /// Incremented by every change, so derived data (like the selection's

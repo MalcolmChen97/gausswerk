@@ -10,6 +10,15 @@ only.
 
 ### Changed
 
+- **Measurements are objects.** Keep, in the Measure tool's bar, keeps the measurement
+  (a chain of points, or points' distances from a plane): it's listed under Measurements
+  in the outliner, with an eye, drawn in the viewport whatever tool is active, saved with
+  the project, and moved along by Set length and Level. Picked, its Measurement section
+  lists its lengths and its points for exact input, and its points are handles: dragged,
+  one follows the surface under the pointer. Its ⋯ and its row's context menu rename and
+  delete it. Like a crop volume, it's picked instead of splats: picking one clears the
+  selection, and selecting makes the active layer the active object again.
+
 - **The selection lies in the active layer**, as in SuperSplat: box, lasso and brush
   strokes and the Edit menu's Select items select there only, and making another layer
   active clears the selection (undo brings it back, with its layer). A click selects what
@@ -133,6 +142,12 @@ only.
 
 ### Plugin API
 
+- **Breaking: `AppliesTo` has a `measurements` field** (`AppliesTo::MEASUREMENTS`), for
+  sections of **`ActiveObject::Measurement`**, a kept measurement: build an `AppliesTo`
+  with `..AppliesTo::NONE` or another constant. The document keeps them
+  (`Snapshot::measurements`, `gw_core::measure`), changed by `Edit::AddMeasurement`,
+  `ChangeMeasurement` and `RemoveMeasurement` (not yet for sandboxed plugins);
+  `Edit::MoveScene` moves them, and `DocumentParts` has a `measurements` field.
 - **Breaking: the selection lies in the active layer only.** `Edit::Select` and
   `Edit::SelectFaces` act there (with `Set`, what's selected elsewhere is deselected):
   to select in another layer, `ctx.set_active_layer(layer)` first, which clears the

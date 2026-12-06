@@ -22,6 +22,7 @@ use crate::capture::CaptureRef;
 use crate::crop::{ApplyCrop, Crop};
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
+use crate::measure::{Measurement, SetMeasurements};
 use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
@@ -121,10 +122,21 @@ pub enum Edit {
     /// Sets one part of a layer. A crop deselects the splats it newly cuts
     /// away, as hiding does.
     ChangeLayer { layer: usize, change: LayerChange },
-    /// Moves the whole scene: every layer's transform, removed ones included.
+    /// Moves the whole scene: every layer's transform, removed ones included,
+    /// and the measurements.
     MoveScene { scene_move: SceneMove },
     /// Sets the scene's units per meter (`None`: unknown).
     SetUnits { per_meter: Option<f32> },
+    /// Keeps `measurement` in the document, after the others
+    /// ([`Snapshot::measurements`]).
+    AddMeasurement { measurement: Measurement },
+    /// Replaces measurement `index`.
+    ChangeMeasurement {
+        index: usize,
+        measurement: Measurement,
+    },
+    /// Removes measurement `index`; those after it move down one.
+    RemoveMeasurement { index: usize },
     /// Sets (or with `None`, removes) the value a plugin keeps under `key`,
     /// for the scene or for a layer.
     SetPluginData {
@@ -516,10 +528,35 @@ impl Edit {
             | Self::AddLayer { .. }
             | Self::MoveScene { .. }
             | Self::SetUnits { .. }
+            | Self::AddMeasurement { .. }
+            | Self::ChangeMeasurement { .. }
+            | Self::RemoveMeasurement { .. }
             | Self::SetPluginData { layer: None, .. }
             | Self::Deform { .. } => {}
         }
     }
+}
+
+/// The command that makes `new` the document's measurements: `None` if
+/// they're already those.
+fn set_measurements(
+    doc: &Document,
+    name: &str,
+    new: Vec<Measurement>,
+) -> Result<Option<Box<dyn Command>>, EditError> {
+    if !new.iter().all(Measurement::is_valid) {
+        return Err(EditError::Invalid(
+            "a measurement needs finite points: two or more, or a plane and a target",
+        ));
+    }
+    let old = doc.measurements().to_vec();
+    Ok((old != new).then(|| {
+        Box::new(SetMeasurements {
+            name: name.into(),
+            old,
+            new,
+        }) as Box<dyn Command>
+    }))
 }
 
 /// Makes and applies the commands for `edit`, named `name`: `Ok(None)` if it
@@ -790,7 +827,40 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 ));
             }
             let changes = command.changes.iter().any(|(_, old, new)| old != new);
-            changes.then(|| Box::new(command) as Box<dyn Command>)
+            let old = doc.measurements().to_vec();
+            let moved = SetMeasurements {
+                name: name.into(),
+                new: old.iter().map(|m| m.moved(&scene_move)).collect(),
+                old,
+            };
+            match (changes, moved.new != moved.old) {
+                (false, false) => None,
+                (true, false) => Some(Box::new(command) as Box<dyn Command>),
+                (false, true) => Some(Box::new(moved) as Box<dyn Command>),
+                (true, true) => Some(Box::new(Batch {
+                    name: name.into(),
+                    commands: vec![Box::new(command), Box::new(moved)],
+                })),
+            }
+        }
+        Edit::AddMeasurement { measurement } => {
+            let mut new = doc.measurements().to_vec();
+            new.push(measurement);
+            set_measurements(doc, name, new)?
+        }
+        Edit::ChangeMeasurement { index, measurement } => {
+            let mut new = doc.measurements().to_vec();
+            *new.get_mut(index)
+                .ok_or(EditError::Invalid("no such measurement"))? = measurement;
+            set_measurements(doc, name, new)?
+        }
+        Edit::RemoveMeasurement { index } => {
+            let mut new = doc.measurements().to_vec();
+            if index >= new.len() {
+                return Err(EditError::Invalid("no such measurement"));
+            }
+            new.remove(index);
+            set_measurements(doc, name, new)?
         }
         Edit::SetUnits { per_meter } => {
             if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
@@ -1135,7 +1205,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 25] = [
+    const KINDS: [&str; 28] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1153,6 +1223,9 @@ mod tests {
         "MoveScene",
         "SetUnits",
         "SetPluginData",
+        "AddMeasurement",
+        "ChangeMeasurement",
+        "RemoveMeasurement",
         "Paint",
         "PaintFaces",
         "MergeSplats",
@@ -1162,6 +1235,29 @@ mod tests {
         "RewriteSplats",
         "Batch",
     ];
+
+    /// A chain of two or three points, or a height above a level plane.
+    fn measurement(rng: &mut Rng) -> Measurement {
+        use crate::measure::MeasureKind;
+        let distance = rng.chance(2);
+        let mut point = || glam::Vec3::new(rng.unit(), rng.unit(), rng.unit());
+        let kind = if distance {
+            MeasureKind::Distance {
+                points: vec![point(), point(), point()],
+            }
+        } else {
+            MeasureKind::FromPlane {
+                point: point(),
+                normal: glam::Vec3::Y,
+                targets: vec![point()],
+            }
+        };
+        Measurement {
+            name: "m".into(),
+            visible: true,
+            kind,
+        }
+    }
 
     fn mode(rng: &mut Rng) -> SelectionMode {
         [
@@ -1415,6 +1511,16 @@ mod tests {
                 layer: rng.chance(2).then_some(layer),
                 value: (!rng.chance(3)).then(|| format!("v{}", rng.below(4))),
             },
+            "AddMeasurement" => Edit::AddMeasurement {
+                measurement: measurement(rng),
+            },
+            "ChangeMeasurement" => Edit::ChangeMeasurement {
+                index: rng.below(doc.measurements().len().max(1)),
+                measurement: measurement(rng),
+            },
+            "RemoveMeasurement" => Edit::RemoveMeasurement {
+                index: rng.below(doc.measurements().len().max(1)),
+            },
             "Paint" => {
                 let count = 1 + rng.below(10);
                 let mut splats: Vec<u32> = (0..count).map(|_| rng.below(n) as u32).collect();
@@ -1481,6 +1587,52 @@ mod tests {
         }
         let missing: Vec<_> = KINDS.iter().filter(|k| !changed.contains(*k)).collect();
         assert!(missing.is_empty(), "never changed anything: {missing:?}");
+    }
+
+    #[test]
+    fn a_scene_move_takes_the_measurements_along() {
+        use crate::measure::MeasureKind;
+        let mut doc = Document::new(cloud(4, 0.0), "a");
+        let h = &mut History::default();
+        let kept = Measurement {
+            name: "m".into(),
+            visible: true,
+            kind: MeasureKind::Distance {
+                points: vec![glam::Vec3::ZERO, glam::Vec3::X],
+            },
+        };
+        apply(
+            h,
+            &mut doc,
+            "Keep",
+            Edit::AddMeasurement {
+                measurement: kept.clone(),
+            },
+        )
+        .unwrap();
+        let scene_move = SceneMove::scale_about(glam::Vec3::ZERO, 2.0);
+        apply(h, &mut doc, "Scale", Edit::MoveScene { scene_move }).unwrap();
+        assert_eq!(doc.measurements()[0].length(), 2.0);
+        h.undo(&mut doc);
+        assert_eq!(doc.measurements(), [kept]);
+        h.undo(&mut doc);
+        assert!(doc.measurements().is_empty());
+        let gone = Edit::ChangeMeasurement {
+            index: 0,
+            measurement: one_point(),
+        };
+        assert!(apply(h, &mut doc, "Change", gone).is_err());
+    }
+
+    /// A measurement no edit keeps: one point.
+    fn one_point() -> Measurement {
+        Measurement {
+            name: "bad".into(),
+            visible: true,
+            kind: crate::measure::MeasureKind::Distance {
+                points: vec![glam::Vec3::ZERO],
+            },
+        }
     }
 
     #[test]

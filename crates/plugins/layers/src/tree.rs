@@ -1,5 +1,5 @@
 //! The Layers panel's tree: the Scene on top, then the layers grouped by
-//! kind, splats then meshes, each group in the order the user gave it, a mesh layer of
+//! kind, splats then meshes (then the measurements, `measurements.rs`), each group in the order the user gave it, a mesh layer of
 //! more than one node unfolding to its nodes and a cropped splat layer to its crop volumes. Layer order doesn't matter to
 //! the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
@@ -114,6 +114,7 @@ impl LayersPanel {
                     }
                 });
         }
+        self.measurement_group(ui, ctx, actions);
         if let Some(dragged) = dragged {
             self.drop_target(ui, ctx, dragged, &rows, actions);
         }
@@ -553,7 +554,7 @@ fn volume_row(
 /// An eye that shows or hides what its row is (or turns it on and off);
 /// returns whether it was clicked. Named `name` for assistive technology
 /// and tests, and checked while shown.
-fn eye(ui: &mut egui::Ui, visible: bool, name: &str, hover: &str) -> bool {
+pub(crate) fn eye(ui: &mut egui::Ui, visible: bool, name: &str, hover: &str) -> bool {
     let mut text = egui::RichText::new(if visible {
         icons::EYE
     } else {

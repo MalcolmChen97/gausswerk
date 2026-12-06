@@ -977,6 +977,118 @@ fn measure_and_set_length_scale_the_scene() {
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
 }
 
+/// Keep makes the tool's measurement an object: listed, active, with its
+/// section; its points drag along the surface, and it's deleted from its
+/// menu.
+#[test]
+fn a_kept_measurement_is_an_object_with_handles() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::U, Modifiers::NONE);
+    let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
+    click_and_pick(&mut harness, a, Modifiers::NONE);
+    click_and_pick(&mut harness, b, Modifiers::NONE);
+    harness.get_by_label("Keep").scroll_to_me();
+    harness.run_steps(4);
+    harness.get_by_label("Keep").click();
+    harness.run_steps(2);
+    let kept = doc(&harness).measurements().to_vec();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].name, "Distance 1");
+    assert!(
+        (kept[0].length() - 0.5).abs() < 0.02,
+        "{}",
+        kept[0].length()
+    );
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Measurement(0))
+    );
+    // Its row and its header, and its section with the points.
+    assert_eq!(harness.query_all_by_label_contains("Distance 1").count(), 2);
+    harness.get_by_label_contains("Distance · 0.5");
+    harness.get_by_label("Point 2");
+    shot(&mut harness, "kept_measurement");
+    // The tool starts a new measurement.
+    assert!(harness.query_by_label_contains("ΔX 0.5").is_none());
+
+    // Dragging the second point moves it along the grid.
+    let c = screen_pos(&harness, glam::Vec3::new(0.25, 0.5, 0.0));
+    press_and_move(&mut harness, b, c);
+    wait_for_picks(&mut harness);
+    release(&mut harness, c);
+    let moved = doc(&harness).measurements()[0].points();
+    assert!(
+        moved[1].abs_diff_eq(glam::Vec3::new(0.25, 0.5, 0.0), 0.03),
+        "{}",
+        moved[1]
+    );
+    assert!(moved[0].abs_diff_eq(kept[0].points()[0], 1e-6));
+    // The tool made no new point of its own.
+    assert!(harness.query_by_label_contains("ΔX").is_none());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).measurements(), kept);
+
+    // Selecting splats hands the active object to the layer they're in.
+    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    harness.step();
+    let view = harness.state().viewport.rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x - 40.0, view.center().y - 40.0),
+    );
+    assert!(selected(&harness) > 0);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Layer(0))
+    );
+    // Picking the measurement clears the selection, as picking a part does.
+    harness.get_by_label_contains("Distance 1").click();
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Measurement(0))
+    );
+
+    // Hidden from its eye, deleted from its menu.
+    // (The layer's eye comes first.)
+    let eye = harness
+        .query_all_by_label("Visible")
+        .last()
+        .expect("an eye");
+    eye.click();
+    harness.run_steps(2);
+    assert!(!doc(&harness).measurements()[0].visible);
+    // Its row comes before its header.
+    let row = harness
+        .query_all_by_label_contains("Distance 1")
+        .next()
+        .expect("a row");
+    row.click_secondary();
+    harness.run_steps(2);
+    harness.get_by_label("Delete").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).measurements().is_empty());
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Measurement(0))
+    );
+    // Gone from the document, the active object falls back to the layer.
+    assert_eq!(
+        crate::app::shared::Shared::active_object(
+            harness.state().shared.active_object,
+            doc(&harness)
+        ),
+        ActiveObject::Layer(0)
+    );
+}
+
 #[test]
 fn measure_from_plane_is_square_to_the_surface() {
     // The grid with its right part raised 0.3 towards the camera: a step.
@@ -1018,6 +1130,17 @@ fn measure_from_plane_is_square_to_the_surface() {
     // (The bar shows what the tool worked out the frame before.)
     harness.step();
     harness.get_by_label_contains("Last distance: 1.000 m");
+
+    // Kept, it's the plane and the point, scaled with the scene.
+    harness.get_by_label("Keep").click();
+    harness.run_steps(2);
+    let kept = &doc(&harness).measurements()[0];
+    assert_eq!(kept.name, "From plane 1");
+    assert!(matches!(
+        kept.kind,
+        gw_core::measure::MeasureKind::FromPlane { .. }
+    ));
+    assert!((kept.length() - 1.0).abs() < 0.01, "{}", kept.length());
 }
 
 /// The Scene's Units section says what a unit is, and clears it.

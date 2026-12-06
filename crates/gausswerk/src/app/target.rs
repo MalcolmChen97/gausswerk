@@ -92,8 +92,8 @@ impl GausswerkApp {
     }
 
     /// Makes `object` the active object, and its layer the active layer.
-    /// A part (a node or a crop volume) is selected instead of splats or
-    /// faces: the selection is cleared.
+    /// A part (a node or a crop volume) or a measurement is selected
+    /// instead of splats or faces: the selection is cleared.
     pub(super) fn set_active_object(&mut self, object: gw_plugin_api::ActiveObject) {
         if let Some(layer) = object.layer() {
             self.set_active_layer(layer);
@@ -102,6 +102,7 @@ impl GausswerkApp {
             object,
             gw_plugin_api::ActiveObject::Node { .. }
                 | gw_plugin_api::ActiveObject::CropVolume { .. }
+                | gw_plugin_api::ActiveObject::Measurement(_)
         ) {
             self.clear_selection();
         }

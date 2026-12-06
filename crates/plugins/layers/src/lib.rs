@@ -1,5 +1,6 @@
 //! The Layers panel: the outliner, one tree of the layers by kind and the
 //! nodes of mesh layers and the crop volumes of splat layers (`tree.rs`),
+//! then the kept measurements (`measurements.rs`),
 //! with visibility, renaming, reordering and merging by drag and drop and a
 //! menu per layer; and under it the active object's header. Picking a
 //! layer, a node or a volume there makes it the active object, whose
@@ -7,6 +8,7 @@
 //! (`layer_properties.rs`).
 
 mod layer_properties;
+mod measurements;
 mod tree;
 
 use gw_core::faces::FaceHits;
@@ -36,6 +38,8 @@ impl gw_plugin_api::Plugin for LayersPlugin {
 pub struct LayersPanel {
     /// The layer being renamed in its row, and the name typed so far.
     renaming: Option<(usize, String)>,
+    /// The same for a measurement.
+    renaming_measurement: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer.
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
@@ -85,6 +89,13 @@ enum Action {
     /// Size and place crop volume `.1` of layer `.0` around the selected
     /// splats.
     FitVolume(usize, usize),
+    /// Make measurement `.0` the active object.
+    ActivateMeasurement(usize),
+    SetMeasurementVisible(usize, bool),
+    /// Edit the name in the measurement's row.
+    StartRenameMeasurement(usize),
+    RenameMeasurement(usize, String),
+    RemoveMeasurement(usize),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
@@ -143,6 +154,20 @@ impl LayersPanel {
         ctx.edit(name, Edit::ChangeLayer { layer, change });
     }
 
+    /// Changes measurement `index` by `change`, as one edit.
+    fn change_measurement(
+        ctx: &mut EditorContext<'_>,
+        index: usize,
+        name: &str,
+        change: impl FnOnce(&mut gw_core::measure::Measurement),
+    ) {
+        let Some(mut measurement) = ctx.document().measurements().get(index).cloned() else {
+            return;
+        };
+        change(&mut measurement);
+        ctx.edit(name, Edit::ChangeMeasurement { index, measurement });
+    }
+
     /// Shows or hides nodes of layer `layer`, as one edit.
     fn set_nodes_visible(
         ctx: &mut EditorContext<'_>,
@@ -175,6 +200,35 @@ impl LayersPanel {
                     && doc.layers()[l].same_kind(&doc.layers()[layer])
             })
             .collect()
+    }
+
+    /// Does an action on a measurement.
+    fn run_measurement(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
+        let doc = ctx.document();
+        match action {
+            Action::ActivateMeasurement(k) => ctx.set_active_object(ActiveObject::Measurement(k)),
+            Action::SetMeasurementVisible(k, visible) => {
+                let name = if visible {
+                    "Show Measurement"
+                } else {
+                    "Hide Measurement"
+                };
+                Self::change_measurement(ctx, k, name, |m| m.visible = visible);
+            }
+            Action::StartRenameMeasurement(k) => {
+                self.renaming_measurement = doc.measurements().get(k).map(|m| (k, m.name.clone()));
+            }
+            Action::RenameMeasurement(k, name) => {
+                let name = name.trim().to_owned();
+                if !name.is_empty() {
+                    Self::change_measurement(ctx, k, "Rename Measurement", |m| m.name = name);
+                }
+            }
+            Action::RemoveMeasurement(index) => {
+                ctx.edit("Delete Measurement", Edit::RemoveMeasurement { index });
+            }
+            _ => {}
+        }
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
@@ -254,6 +308,11 @@ impl LayersPanel {
                 Self::change_layer(ctx, layer, "Remove Crop Volume", LayerChange::Crop(crop));
                 ctx.set_active_layer(layer);
             }
+            Action::ActivateMeasurement(_)
+            | Action::SetMeasurementVisible(..)
+            | Action::StartRenameMeasurement(_)
+            | Action::RenameMeasurement(..)
+            | Action::RemoveMeasurement(_) => self.run_measurement(ctx, action),
             Action::StartRename(index) => {
                 self.renaming = Some((index, doc.layers()[index].name.clone()));
             }
@@ -838,6 +897,7 @@ impl Panel for LayersPanel {
             ActiveObject::CropVolume { layer, volume } => {
                 self.volume_header(ui, ctx, layer, volume, &mut actions);
             }
+            ActiveObject::Measurement(k) => self.measurement_header(ui, ctx, k, &mut actions),
             object => {
                 if let Some(layer) = object.layer() {
                     self.header(ui, ctx, layer, &mut actions);
@@ -904,7 +964,7 @@ fn node_faces(doc: &gw_core::Document, layer: usize, node: usize) -> FaceHits {
 }
 
 /// A line of counts under the header's name, in the monospace face.
-fn count_line(text: String) -> egui::Label {
+pub(crate) fn count_line(text: String) -> egui::Label {
     egui::Label::new(
         egui::RichText::new(text)
             .font(egui::FontId::monospace(10.5))

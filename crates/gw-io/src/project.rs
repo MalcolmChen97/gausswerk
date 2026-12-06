@@ -18,6 +18,8 @@
 //!   if any are ([`faces`]);
 //! - `environment.hdr`: the environment map, if one is loaded.
 //!
+//! The manifest also holds the kept measurements, in world space.
+//!
 //! Deleted splats and removed layers aren't saved: like the undo history,
 //! they only live as long as the session.
 
@@ -31,6 +33,7 @@ use glam::{Quat, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceStates;
+use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::plugin_data::PluginData;
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, DocumentParts, Layer, LayerContent, SplatCloud,
@@ -160,6 +163,11 @@ impl ProjectSave {
             }),
             settings: self.settings.clone(),
             plugin_data: doc.plugin_data().clone(),
+            measurements: doc
+                .measurements()
+                .iter()
+                .map(MeasurementEntry::from)
+                .collect(),
         };
         zip.start_file(MANIFEST, stored).map_err(zip_error)?;
         let json = serde_json::to_vec_pretty(&manifest)
@@ -334,6 +342,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
             .units_per_meter
             .filter(|u| u.is_finite() && *u > 0.0),
         plugin_data: manifest.plugin_data.clone(),
+        measurements: manifest.measurements(),
     })
     .map_err(|e| IoError::Invalid(e.to_string()))?;
     // Captures were read before the splats; check them against them now.
@@ -429,6 +438,75 @@ struct Manifest {
     /// Plugins' data about the scene (`Document::plugin_data`).
     #[serde(default, skip_serializing_if = "PluginData::is_empty")]
     plugin_data: PluginData,
+    /// The kept measurements (`Document::measurements`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    measurements: Vec<MeasurementEntry>,
+}
+
+impl Manifest {
+    /// The kept measurements this version can use.
+    fn measurements(&self) -> Vec<Measurement> {
+        self.measurements
+            .iter()
+            .filter_map(MeasurementEntry::to_measurement)
+            .collect()
+    }
+}
+
+/// A kept measurement. Its kind is a name, so one a later version adds is
+/// left out rather than failing the project.
+#[derive(Serialize, Deserialize)]
+struct MeasurementEntry {
+    name: String,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    visible: bool,
+    /// `distance` (a chain of `points`) or `plane` (the plane's point,
+    /// then the targets, with `normal`).
+    kind: String,
+    points: Vec<[f32; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    normal: Option<[f32; 3]>,
+}
+
+impl From<&Measurement> for MeasurementEntry {
+    fn from(m: &Measurement) -> Self {
+        let (kind, normal) = match &m.kind {
+            MeasureKind::Distance { .. } => ("distance", None),
+            MeasureKind::FromPlane { normal, .. } => ("plane", Some(normal.to_array())),
+        };
+        Self {
+            name: m.name.clone(),
+            visible: m.visible,
+            kind: kind.into(),
+            points: m.points().iter().map(|p| p.to_array()).collect(),
+            normal,
+        }
+    }
+}
+
+impl MeasurementEntry {
+    /// `None` for a kind this version doesn't know or an unusable one.
+    fn to_measurement(&self) -> Option<Measurement> {
+        let points: Vec<Vec3> = self.points.iter().map(|&p| Vec3::from(p)).collect();
+        let kind = match self.kind.as_str() {
+            "distance" => MeasureKind::Distance { points },
+            "plane" => {
+                let (&point, targets) = points.split_first()?;
+                MeasureKind::FromPlane {
+                    point,
+                    normal: Vec3::from(self.normal?).try_normalize()?,
+                    targets: targets.to_vec(),
+                }
+            }
+            _ => return None,
+        };
+        let m = Measurement {
+            name: self.name.clone(),
+            visible: self.visible,
+            kind,
+        };
+        m.is_valid().then_some(m)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -866,6 +944,24 @@ mod tests {
             .insert("example/note".into(), "the porch".into());
         doc.plugin_data_mut()
             .insert("example/n".into(), "{\"a\":1}".into());
+        *doc.measurements_mut() = vec![
+            Measurement {
+                name: "Doorway".into(),
+                visible: false,
+                kind: MeasureKind::Distance {
+                    points: vec![Vec3::ZERO, Vec3::new(0.0, 2.1, 0.0)],
+                },
+            },
+            Measurement {
+                name: "Counter height".into(),
+                visible: true,
+                kind: MeasureKind::FromPlane {
+                    point: Vec3::new(1.0, 0.0, 1.0),
+                    normal: Vec3::Y,
+                    targets: vec![Vec3::new(1.5, 0.9, 1.0)],
+                },
+            },
+        ];
         doc
     }
 
@@ -984,6 +1080,7 @@ mod tests {
         assert_eq!(back.active_layer(), 2);
         assert_eq!(back.units_per_meter(), Some(0.25));
         assert_eq!(back.plugin_data(), doc.plugin_data());
+        assert_eq!(back.measurements(), doc.measurements());
         let mesh = &back.layers()[1];
         assert_eq!((mesh.name.as_str(), mesh.visible), ("mesh", false));
         assert_eq!(mesh.transform, doc.layers()[1].transform);

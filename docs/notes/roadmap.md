@@ -42,7 +42,10 @@ Level tool (one click or three points; its Wall mode aligns the heading), crop v
 
 - Align: refine with ICP after the point pairs, or isolate a selection subject.
 - Draw the cut part ghosted while cropping.
-- Save measurements in projects (as annotations); snap Measure to mesh vertices.
+- Snap Measure to mesh vertices.
+- Kept measurements: Set length from one (its section), fitting a kept plane again where its
+  point is dragged (it keeps its normal), adding and removing a chain's points, and
+  sandboxed plugins keeping them (`sandboxed-plugin-gaps.md`).
 - Crops on mesh layers.
 - Reference planes kept in the document (named, shown, saved in `.gwproj`, in world or
   layer space), made with `PlanePicker` and shared by tools: a plane crop (a half-space),

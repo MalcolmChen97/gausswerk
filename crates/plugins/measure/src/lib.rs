@@ -1,5 +1,6 @@
 //! Measuring on the surface, and giving the scene its real-world scale from
-//! one measurement (Set length).
+//! one measurement (Set length). Keep makes the measurement an object of the
+//! scene ([`kept`]).
 //!
 //! Two modes: Distance measures between clicked points (a chain of them),
 //! with each segment's ΔX, ΔY and ΔZ; From plane fits the plane of the
@@ -8,13 +9,17 @@
 //! depend on clicking two points exactly above each other. The Scene's
 //! Units section ([`units`]) sets the scale by hand.
 
+mod kept;
 pub mod units;
 
 use glam::Vec3;
+use gw_core::Edit;
+use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::scene_setup::{SceneMove, SetLength, set_length};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core, icons,
+    ActiveObject, Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core,
+    icons,
 };
 use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets;
@@ -34,6 +39,7 @@ impl gw_plugin_api::Plugin for MeasurePlugin {
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_tool(MeasureTool::default());
         registry.register_panel(units::UnitsSection::default());
+        registry.register_panel(kept::MeasurementSection::default());
     }
 }
 
@@ -175,6 +181,74 @@ impl MeasureTool {
             Role::Target
         };
         self.clicks.push((role, point));
+    }
+
+    /// The measurement as an object to keep, named after its kind and
+    /// numbered after the kept ones of that kind.
+    fn to_keep(&self, up: Vec3, kept: &[Measurement]) -> Option<Measurement> {
+        let (what, kind) = match self.mode {
+            Mode::Distance => (
+                "Distance",
+                MeasureKind::Distance {
+                    points: self.points.clone(),
+                },
+            ),
+            Mode::FromPlane => {
+                let plane = self.plane(up).ok()?;
+                let targets: Vec<Vec3> = self.with_role(Role::Target).map(|p| p.point).collect();
+                (
+                    "From plane",
+                    MeasureKind::FromPlane {
+                        point: plane.point,
+                        normal: plane.normal.normalize(),
+                        targets,
+                    },
+                )
+            }
+        };
+        let same = kept
+            .iter()
+            .filter(|m| std::mem::discriminant(&m.kind) == std::mem::discriminant(&kind))
+            .count();
+        let m = Measurement {
+            name: format!("{what} {}", same + 1),
+            visible: true,
+            kind,
+        };
+        m.is_valid().then_some(m)
+    }
+
+    /// Keeps the measurement as an object, which becomes the active one,
+    /// and starts a new one.
+    fn keep(&mut self, ctx: &mut EditorContext<'_>) {
+        let up = ctx.camera().up_frame * Vec3::Y;
+        let kept = ctx.document().measurements();
+        let Some(measurement) = self.to_keep(up, kept) else {
+            return;
+        };
+        let index = kept.len();
+        // Picking a measurement clears the selection: here in the same
+        // undo step (deselecting nothing changes nothing).
+        let mode = gw_core::SelectionMode::Subtract;
+        let edit = Edit::Batch(vec![
+            Edit::AddMeasurement { measurement },
+            Edit::Select {
+                splats: gw_core::Splats::All,
+                mode,
+            },
+            Edit::SelectFaces {
+                faces: gw_core::Faces::All,
+                mode,
+            },
+        ]);
+        ctx.edit("Keep Measurement", edit);
+        ctx.set_active_object(ActiveObject::Measurement(index));
+        self.points.clear();
+        self.clicks.clear();
+        self.steps = 0;
+        self.readout.clear();
+        self.measured = false;
+        self.note = None;
     }
 
     /// Gives the scene its scale from the measurement (Set length).
@@ -382,21 +456,13 @@ fn target_text(plane: &Plane, target: &SurfacePoint, units: Option<f32>) -> Stri
 /// The plane as a circle of `radius` about `center`, with a tick along its
 /// normal.
 fn draw_disc(ctx: &ToolContext<'_>, plane: &Plane, center: Vec3, radius: f32) {
-    let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, p);
-    let (u, v) = plane.normal.any_orthonormal_pair();
-    let ring: Option<Vec<Pos2>> = (0..=48)
-        .map(|k| {
-            let a = k as f32 / 48.0 * std::f32::consts::TAU;
-            screen(center + (u * a.cos() + v * a.sin()) * radius)
-        })
-        .collect();
-    let stroke = Stroke::new(1.5, PLANE);
-    if let Some(ring) = ring {
-        ctx.painter().add(egui::Shape::line(ring, stroke));
-    }
-    if let (Some(a), Some(b)) = (screen(center), screen(center + plane.normal * radius * 0.5)) {
-        ctx.painter().line_segment([a, b], stroke);
-    }
+    let canvas = kept::Canvas {
+        painter: ctx.painter(),
+        view: ctx.view(),
+        rect: ctx.response().rect,
+        units: None,
+    };
+    canvas.disc(center, plane.normal, radius, PLANE);
 }
 
 /// The segment `a`–`b` as legs along X, then Y, then Z, each labeled.
@@ -459,6 +525,8 @@ impl Tool for MeasureTool {
             "plane",
             "perpendicular",
             "delta",
+            "keep",
+            "annotation",
         ]
     }
 
@@ -479,8 +547,8 @@ impl Tool for MeasureTool {
 
     fn hint(&self) -> Option<String> {
         Some(match self.mode {
-            Mode::Distance => "Click two points to measure · Shift+click: chain · Set length \
-                               scales the scene"
+            Mode::Distance => "Click two points to measure · Shift+click: chain · Keep lists \
+                               it, Set length scales the scene"
                 .into(),
             Mode::FromPlane if self.clicks.is_empty() => "Click a flat surface for the plane \
                                                           (Shift+click 3 or more points to \
@@ -563,6 +631,17 @@ impl Tool for MeasureTool {
             .clicked()
         {
             self.set_length(ctx);
+        }
+        if ui
+            .add_enabled(measured, egui::Button::new("Keep"))
+            .on_hover_text(
+                "Keep the measurement: it's listed under Measurements, drawn whatever tool \
+                 is active and saved with the project",
+            )
+            .on_disabled_hover_text("Measure something first")
+            .clicked()
+        {
+            self.keep(ctx);
         }
         if let Some(note) = &self.note {
             ui.label(egui::RichText::new(note).small().weak());
