@@ -591,96 +591,109 @@ fn shared_modules_have_two_users() {
     );
 }
 
+/// The types edits hold, each with how the WIT carries it or why it can't
+/// ([`edits_hold_only_what_the_wit_can_carry`]).
+const CARRIED: &[(&str, &str)] = &[
+    (
+        "Edit",
+        "an `editing` function per kind, not a WIT variant, which can't grow",
+    ),
+    (
+        "Splats",
+        "indices or a mask as `list<u32>`; the rest a function each",
+    ),
+    (
+        "Faces",
+        "bits per placed primitive, as `surface-pick`'s faces will be named",
+    ),
+    (
+        "FaceHits",
+        "a list of (layer, node, primitive) with `list<u32>` bits",
+    ),
+    (
+        "StateChange",
+        "the `state-change` enum `change-states` takes",
+    ),
+    ("SelectionMode", "the `selection-mode` enum `select` takes"),
+    (
+        "NewLayer",
+        "`splats` for splats, a `mesh-builder` for a mesh",
+    ),
+    (
+        "SplatCloud",
+        "the `splats` record of value lists `add-layer` takes",
+    ),
+    (
+        "SplatValues",
+        "the `splats` record `set-splats` takes, an empty list for what's kept",
+    ),
+    ("MeshScene", "the `mesh-builder` mesh formats build with"),
+    ("LayerChange", "a function per part, as `set-layer-visible`"),
+    ("Trs", "translation, rotation and scale as `list<f32>`"),
+    ("Mat4", "`list<f32>` of 16, as `commit-transform`'s delta"),
+    (
+        "ColorAdjust",
+        "set by name, a part at a time (`sandboxed-plugin-gaps.md`)",
+    ),
+    ("ContactShadowSettings", "set by name, a part at a time"),
+    (
+        "Crop",
+        "volumes whose shape is a name, or a `crop` resource",
+    ),
+    (
+        "CaptureRef",
+        "none: a capture is read from a dataset folder, which sandboxed plugins \
+         can't read yet (`sandboxed-plugin-gaps.md`, \"Files\")",
+    ),
+    (
+        "SceneMove",
+        "rotation and translation as `list<f32>`, scale as `f32`",
+    ),
+    ("Paint", "a `paint` resource with a setter per field"),
+    (
+        "Measurement",
+        "none yet: a record of its name, visibility, kind by name and points, with \
+         `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
+    ),
+    (
+        "LightingSettings",
+        "none yet: a record of its fields, with `set-lighting` \
+         (`sandboxed-plugin-gaps.md`, lighting)",
+    ),
+    (
+        "HdrImage",
+        "none yet: its name, size and `list<f32>` pixels, with `set-environment` \
+         (`sandboxed-plugin-gaps.md`, lighting)",
+    ),
+    (
+        "Arc",
+        "what it shares, as that's carried: copied into the guest",
+    ),
+    (
+        "FacePaint",
+        "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
+    ),
+    (
+        "Lattice",
+        "its box, resolution and points as lists, `interpolation` by name",
+    ),
+    ("String", "`string`"),
+    ("Vec", "`list`"),
+    ("Option", "`option`"),
+    ("bool", "`bool`"),
+    ("u8", "`u8`"),
+    ("u32", "`u32`"),
+    ("usize", "`u32`"),
+    ("f32", "`f32`"),
+];
+
 /// Every type an edit holds can cross to sandboxed plugins: each has a
 /// counterpart in the WIT, or gets one with its kind's `editing` function,
 /// or is listed with why it can't. A field of a type not listed fails this
 /// until it is, so that compiled-in plugins get no kind of edit sandboxed ones can't.
 #[test]
 fn edits_hold_only_what_the_wit_can_carry() {
-    let carried = [
-        (
-            "Edit",
-            "an `editing` function per kind, not a WIT variant, which can't grow",
-        ),
-        (
-            "Splats",
-            "indices or a mask as `list<u32>`; the rest a function each",
-        ),
-        (
-            "Faces",
-            "bits per placed primitive, as `surface-pick`'s faces will be named",
-        ),
-        (
-            "FaceHits",
-            "a list of (layer, node, primitive) with `list<u32>` bits",
-        ),
-        (
-            "StateChange",
-            "the `state-change` enum `change-states` takes",
-        ),
-        ("SelectionMode", "the `selection-mode` enum `select` takes"),
-        (
-            "NewLayer",
-            "`splats` for splats, a `mesh-builder` for a mesh",
-        ),
-        (
-            "SplatCloud",
-            "the `splats` record of value lists `add-layer` takes",
-        ),
-        (
-            "SplatValues",
-            "the `splats` record `set-splats` takes, an empty list for what's kept",
-        ),
-        ("MeshScene", "the `mesh-builder` mesh formats build with"),
-        ("LayerChange", "a function per part, as `set-layer-visible`"),
-        ("Trs", "translation, rotation and scale as `list<f32>`"),
-        ("Mat4", "`list<f32>` of 16, as `commit-transform`'s delta"),
-        (
-            "ColorAdjust",
-            "set by name, a part at a time (`sandboxed-plugin-gaps.md`)",
-        ),
-        ("ContactShadowSettings", "set by name, a part at a time"),
-        (
-            "Crop",
-            "volumes whose shape is a name, or a `crop` resource",
-        ),
-        (
-            "CaptureRef",
-            "none: a capture is read from a dataset folder, which sandboxed plugins \
-             can't read yet (`sandboxed-plugin-gaps.md`, \"Files\")",
-        ),
-        (
-            "SceneMove",
-            "rotation and translation as `list<f32>`, scale as `f32`",
-        ),
-        ("Paint", "a `paint` resource with a setter per field"),
-        (
-            "Measurement",
-            "none yet: a record of its name, visibility, kind by name and points, with \
-             `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
-        ),
-        (
-            "LightingSettings",
-            "none yet: a record of its fields, with `set-lighting` \
-             (`sandboxed-plugin-gaps.md`, lighting)",
-        ),
-        (
-            "FacePaint",
-            "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
-        ),
-        (
-            "Lattice",
-            "its box, resolution and points as lists, `interpolation` by name",
-        ),
-        ("String", "`string`"),
-        ("Vec", "`list`"),
-        ("Option", "`option`"),
-        ("bool", "`bool`"),
-        ("u8", "`u8`"),
-        ("u32", "`u32`"),
-        ("usize", "`u32`"),
-        ("f32", "`f32`"),
-    ];
+    let carried = CARRIED;
     let code = code(&root().join("crates/gw-core/src/edit.rs"));
     let mut held = BTreeSet::new();
     for name in [
@@ -782,6 +795,7 @@ fn every_edit_has_its_wit_function() {
                 ("ChangeMeasurement", Err(MEASUREMENTS)),
                 ("RemoveMeasurement", Err(MEASUREMENTS)),
                 ("SetLighting", Err(LIGHTING)),
+                ("SetEnvironment", Err(LIGHTING)),
                 ("SetPluginData", Ok("set-plugin-data")),
                 ("Paint", Ok("paint-splats")),
                 ("PaintFaces", Err(MESHES)),
@@ -911,7 +925,6 @@ fn the_plugin_guide_covers_the_api() {
             "load_last_plugin_settings",
             "the app loads a plugin's settings",
         ),
-        ("EditorContext", "with_environment", LENDS),
         ("EditorContext", "with_tool_preview", LENDS),
         ("EditorContext", "with_lighting_preview", LENDS),
         ("EditorContext", "with_histograms", LENDS),

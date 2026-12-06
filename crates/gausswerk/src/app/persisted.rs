@@ -66,7 +66,7 @@ pub(super) struct Persisted {
     /// Files opened and projects saved, most recent first (natively).
     pub(super) recent_files: Lenient<Vec<std::path::PathBuf>>,
     /// The environment map's file, natively, if it was read from one
-    /// ([`super::environment::EnvironmentState::file`]).
+    /// ([`super::GausswerkApp::environment_file`]).
     pub(super) environment_file: Lenient<Option<std::path::PathBuf>>,
 }
 
@@ -157,7 +157,7 @@ impl GausswerkApp {
             self.recent_files = files;
         }
         if let Some(file) = environment_file.0 {
-            self.environment.file = file;
+            self.environment.reloading = file;
         }
         if let Some(theme) = theme.0 {
             self.theme = theme;
@@ -227,7 +227,7 @@ impl GausswerkApp {
             rail_pinned: self.rail.pinned.clone().into(),
             column_divider: self.column.dragged.into(),
             recent_files: self.recent_files.clone().into(),
-            environment_file: self.environment.file.clone().into(),
+            environment_file: self.environment_file().into(),
         }
     }
 }

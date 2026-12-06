@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glam::Vec3;
-use gw_core::environment::HdrImage;
 use gw_core::layer::{extract_world, flatten};
 use gw_core::{
     ColorAdjust, Document, Edit, History, Layer, LayerChange, LayerContent, Named, NewLayer,
@@ -22,9 +21,8 @@ pub struct Scene {
     pub document: Document,
     /// Trained with anti-aliasing (Mip-Splatting): kept in formats that say so.
     pub antialiased: bool,
-    /// A project's environment map and app settings (camera, lighting, ...),
-    /// passed on when the output is a project too.
-    pub environment: Option<HdrImage>,
+    /// A project's app settings (camera, lighting, ...), passed on when the
+    /// output is a project too, as its environment map is with the document.
     pub settings: Value,
 }
 
@@ -43,7 +41,6 @@ pub fn read(path: &Path) -> Result<Scene, String> {
             kind: "Gausswerk project".into(),
             document: project.document,
             antialiased,
-            environment: project.environment,
             settings: project.settings,
         });
     }
@@ -67,7 +64,6 @@ pub fn read(path: &Path) -> Result<Scene, String> {
         kind: kind.into(),
         document: Document::new(imported.cloud, stem(path)),
         antialiased: imported.antialiased,
-        environment: None,
         settings: Value::Null,
     })
 }
@@ -176,7 +172,6 @@ pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
         // saving); here it's simply handed over.
         let save = ProjectSave {
             document: Arc::new(scene.document),
-            environment: scene.environment.map(Arc::new),
             settings,
         };
         gw_io::atomic::write_file(path, |out| save.write(out).map_err(|e| e.to_string()))

@@ -126,6 +126,15 @@ impl HdrImage {
     }
 }
 
+/// The same map when the id is: an image keeps its id through
+/// [`HdrImage::downsampled_to`], and the renderer and the document tell maps
+/// apart by it, so comparing pixels would only cost time.
+impl PartialEq for HdrImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
 impl std::fmt::Debug for HdrImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(

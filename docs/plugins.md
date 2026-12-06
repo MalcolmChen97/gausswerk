@@ -118,7 +118,7 @@ when the API only grows:
 | `Panel` | A page, a section of the active object, or a command (dialog) | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |
-| `ProjectFormat` | A whole scene: layers, camera, view, lighting | `xyz_scene_format.rs` |
+| `ProjectFormat` | A whole scene: layers, camera, view, lighting, environment map | `xyz_scene_format.rs` |
 | `FrameHook` | Work done every frame, outside tools, panels and menu items | `gw-plugin-wasm`'s `answer.rs` |
 
 Methods with a default are optional. Tools, panels and menu items are also found by the
@@ -397,7 +397,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` says something in passing, in one notice the next replaces |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the rail does; `ctx.active_tool()` is the active one's name |
-| `ctx.open_dialog(mode)`, `set_environment`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
+| `ctx.open_dialog(mode)`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
 ### Answers that come later
 
@@ -427,7 +427,7 @@ It also carries the editor's state, read through methods:
 |---|---|
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
 | `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
-| `ctx.environment()` | The environment map (`None`: the default sky) |
+| `ctx.environment()` | The environment map (`None`: the default sky): the document's, changed with `Edit::SetEnvironment` |
 | `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
 | `ctx.histograms()`, `ctx.sh_usage()` | The last histograms counted (check their `tag`), the SH bands each layer uses |

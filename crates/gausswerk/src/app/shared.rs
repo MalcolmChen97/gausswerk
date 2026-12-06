@@ -1,11 +1,8 @@
 //! The part of the app that tools, panels and menu items see through their
 //! [`EditorContext`].
 
-use std::sync::Arc;
-
 use glam::Mat4;
 use gw_core::attributes::Histograms;
-use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{Document, ShaderColors, StateCounts};
@@ -30,8 +27,6 @@ pub(super) struct Shared {
     /// sliders is dragged (`None`: the document's).
     pub lighting_preview: Option<LightingSettings>,
     pub view_settings: ViewSettings,
-    /// The environment map lighting meshes; `None` = the default sky.
-    pub environment: Option<Arc<HdrImage>>,
     /// What the active tool previewed last frame (shown live in panels).
     pub tool_preview: Option<Mat4>,
     /// The last histograms counted for a panel.
@@ -71,7 +66,6 @@ impl Shared {
             camera,
             actions,
         )
-        .with_environment(self.environment.as_ref())
         .with_lighting_preview(self.lighting_preview.as_ref())
         .with_tool_preview(self.tool_preview)
         .with_histograms(self.histograms.as_ref())

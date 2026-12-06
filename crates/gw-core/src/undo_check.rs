@@ -151,6 +151,7 @@ struct Snapshot {
     plugin_data: PluginData,
     measurements: Vec<crate::measure::Measurement>,
     lighting: crate::lighting::LightingSettings,
+    environment: Option<crate::mesh::Id>,
 }
 
 impl Snapshot {
@@ -182,6 +183,7 @@ impl Snapshot {
             plugin_data: doc.plugin_data().clone(),
             measurements: doc.measurements().to_vec(),
             lighting: doc.lighting().clone(),
+            environment: doc.environment().map(|e| e.id),
         }
     }
 
@@ -230,6 +232,7 @@ impl Snapshot {
         same("plugin data", &self.plugin_data, &other.plugin_data)?;
         same("measurements", &self.measurements, &other.measurements)?;
         same("lighting", &self.lighting, &other.lighting)?;
+        same("environment", &self.environment, &other.environment)?;
         if self.faces != other.faces {
             let key = self
                 .faces

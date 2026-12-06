@@ -9,7 +9,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use gw_core::environment::HdrImage;
 use gw_core::mesh::MeshScene;
 use gw_core::{Document, SplatCloud, UpAxis};
 
@@ -175,11 +174,10 @@ pub trait MeshFormat: Send + Sync {
 pub struct Scene {
     /// Shared rather than copied: big scenes are gigabytes. While a scene is
     /// being written, the app doesn't edit the document. It holds the
-    /// lighting too ([`gw_core::Snapshot::lighting`]): a reader sets it with
-    /// [`Document::set_lighting`].
+    /// lighting and environment map too ([`gw_core::Snapshot::lighting`],
+    /// [`gw_core::Snapshot::environment`]): a reader sets them with
+    /// [`Document::set_lighting`] and [`Document::set_environment`].
     pub document: Arc<Document>,
-    /// `None`: the default sky.
-    pub environment: Option<Arc<HdrImage>>,
     pub camera: Option<SceneCamera>,
     pub view: Option<ViewSettings>,
 }
@@ -189,7 +187,6 @@ impl Scene {
     pub fn new(document: Document) -> Self {
         Self {
             document: Arc::new(document),
-            environment: None,
             camera: None,
             view: None,
         }

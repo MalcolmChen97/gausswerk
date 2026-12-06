@@ -343,7 +343,6 @@ fn project() -> Vec<u8> {
         .insert("example/note".into(), "a note".into());
     let save = gw_io::project::ProjectSave {
         document: Arc::new(doc),
-        environment: None,
         settings: serde_json::json!({ "camera": { "fov": 50 } }),
     };
     let mut bytes = Cursor::new(Vec::new());

@@ -124,7 +124,6 @@ impl GausswerkApp {
         self.sync_gpu();
         Some(Scene {
             document: Arc::clone(self.document.as_ref()?),
-            environment: self.shared.environment.clone(),
             camera: Some(scene_camera(&self.camera)),
             view: Some(self.shared.view_settings.clone()),
         })
@@ -431,7 +430,6 @@ impl GausswerkApp {
     ) {
         let Scene {
             document,
-            environment,
             camera,
             view,
         } = scene;
@@ -452,7 +450,6 @@ impl GausswerkApp {
         if let Some(camera) = camera {
             apply_camera(&camera, &mut self.camera);
         }
-        self.set_environment(environment);
         self.project.path = path;
     }
 }

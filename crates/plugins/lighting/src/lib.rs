@@ -205,8 +205,13 @@ impl Panel for EnvironmentSection {
                 environment_rotation: 0.0,
                 ..ctx.document().lighting().clone()
             };
-            set_lighting(ctx, "Light with Captured Environment", lighting);
-            ctx.set_environment(Some(image));
+            let edits = vec![
+                Edit::SetEnvironment {
+                    environment: Some(image),
+                },
+                Edit::SetLighting { lighting },
+            ];
+            ctx.edit("Light with Captured Environment", Edit::Batch(edits));
         }
     }
 
@@ -476,7 +481,10 @@ impl EnvironmentSection {
                 .on_disabled_hover_text("The default sky is in use.")
                 .clicked()
             {
-                ctx.set_environment(None);
+                ctx.edit(
+                    "Use Default Sky",
+                    Edit::SetEnvironment { environment: None },
+                );
             }
         });
         // A job's progress is the top bar's.

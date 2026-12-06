@@ -1735,8 +1735,6 @@ pub enum ToolAction {
     ShowPanel(String),
     /// Show a file dialog and open the file chosen.
     OpenDialog(OpenMode),
-    /// Light the scene with this environment map (`None`: the default sky).
-    SetEnvironment(Option<Arc<HdrImage>>),
     /// Ask for a folder, then run a job on it (see [`FolderJob`]).
     RunFolderJob(FolderJob),
     /// Say a message in passing, in a notice at the viewport's bottom that
@@ -1961,7 +1959,6 @@ pub struct EditorContext<'a> {
     selection: &'a mut SelectionSettings,
     transform: &'a mut TransformSettings,
     view_settings: &'a mut ViewSettings,
-    environment: Option<&'a Arc<HdrImage>>,
     lighting_preview: Option<&'a LightingSettings>,
     target: TransformTarget,
     camera: CameraFocus,
@@ -1987,7 +1984,7 @@ pub struct EditorContext<'a> {
 // is in use.
 impl<'a> EditorContext<'a> {
     /// Called by the app, which then lends what else it has with the
-    /// `with_*` methods (`with_environment`, `with_counts` and so on).
+    /// `with_*` methods (`with_counts`, `with_histograms` and so on).
     #[expect(
         clippy::too_many_arguments,
         reason = "what the context borrows from the app, field by field; only the app (and tests in its place) calls it"
@@ -2007,7 +2004,6 @@ impl<'a> EditorContext<'a> {
             selection,
             transform,
             view_settings,
-            environment: None,
             lighting_preview: None,
             target,
             camera,
@@ -2029,13 +2025,6 @@ impl<'a> EditorContext<'a> {
     // What the app lends besides `new`'s arguments. They take the context by
     // value, so a plugin, which is handed `&mut EditorContext`, can't call
     // them on its own.
-
-    /// For the app: the environment map ([`Self::environment`]).
-    #[must_use]
-    pub fn with_environment(mut self, environment: Option<&'a Arc<HdrImage>>) -> Self {
-        self.environment = environment;
-        self
-    }
 
     /// For the app: the lighting previewed last frame ([`Self::lighting`]).
     #[must_use]
@@ -2148,10 +2137,13 @@ impl<'a> EditorContext<'a> {
         self.view_settings
     }
 
-    /// The environment map lighting the scene; `None`: the default sky
+    /// The environment map lighting the scene, the document's
+    /// ([`gw_core::Snapshot::environment`], changed with
+    /// `Edit::SetEnvironment`); `None`: the default sky
     /// (`gw_core::environment::default_sky`).
     pub fn environment(&self) -> Option<&'a Arc<HdrImage>> {
-        self.environment
+        let document: &'a Document = self.document;
+        document.environment()
     }
 
     /// What transform tools and panels act on.
@@ -2389,11 +2381,6 @@ impl<'a> EditorContext<'a> {
     /// Shows a file dialog; the file chosen is opened as `mode` says.
     pub fn open_dialog(&mut self, mode: OpenMode) {
         self.actions.push(ToolAction::OpenDialog(mode));
-    }
-
-    /// Lights the scene with `environment` (`None`: the default sky).
-    pub fn set_environment(&mut self, environment: Option<Arc<HdrImage>>) {
-        self.actions.push(ToolAction::SetEnvironment(environment));
     }
 
     /// Asks the user for a folder (titled `title`), then runs `work` on it

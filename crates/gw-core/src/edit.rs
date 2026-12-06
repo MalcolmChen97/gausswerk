@@ -20,9 +20,10 @@ use glam::Mat4;
 
 use crate::capture::CaptureRef;
 use crate::crop::{ApplyCrop, Crop};
+use crate::environment::HdrImage;
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
-use crate::lighting::{LightingSettings, SetLighting};
+use crate::lighting::{LightingSettings, SetEnvironment, SetLighting};
 use crate::measure::{Measurement, SetMeasurements};
 use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
@@ -140,6 +141,9 @@ pub enum Edit {
     RemoveMeasurement { index: usize },
     /// Sets the scene's lighting ([`Snapshot::lighting`]).
     SetLighting { lighting: LightingSettings },
+    /// Sets the environment map the scene is lit with
+    /// ([`Snapshot::environment`]; `None`: the default sky).
+    SetEnvironment { environment: Option<Arc<HdrImage>> },
     /// Sets (or with `None`, removes) the value a plugin keeps under `key`,
     /// for the scene or for a layer.
     SetPluginData {
@@ -535,6 +539,7 @@ impl Edit {
             | Self::ChangeMeasurement { .. }
             | Self::RemoveMeasurement { .. }
             | Self::SetLighting { .. }
+            | Self::SetEnvironment { .. }
             | Self::SetPluginData { layer: None, .. }
             | Self::Deform { .. } => {}
         }
@@ -873,6 +878,16 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                     name: name.into(),
                     old,
                     new: lighting,
+                }) as Box<dyn Command>
+            })
+        }
+        Edit::SetEnvironment { environment } => {
+            let old = doc.environment().cloned();
+            (old != environment).then(|| {
+                Box::new(SetEnvironment {
+                    name: name.into(),
+                    old,
+                    new: environment,
                 }) as Box<dyn Command>
             })
         }
@@ -1219,7 +1234,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 29] = [
+    const KINDS: [&str; 30] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1241,6 +1256,7 @@ mod tests {
         "ChangeMeasurement",
         "RemoveMeasurement",
         "SetLighting",
+        "SetEnvironment",
         "Paint",
         "PaintFaces",
         "MergeSplats",
@@ -1250,6 +1266,24 @@ mod tests {
         "RewriteSplats",
         "Batch",
     ];
+
+    /// A change to the scene's lighting or environment map.
+    fn lighting(rng: &mut Rng, kind: &str) -> Edit {
+        if kind == "SetEnvironment" {
+            let shade = rng.unit();
+            let sky = || Arc::new(HdrImage::new("sky", 2, 1, vec![[shade; 3]; 2]));
+            return Edit::SetEnvironment {
+                environment: rng.chance(2).then(sky),
+            };
+        }
+        Edit::SetLighting {
+            lighting: LightingSettings {
+                sun: rng.chance(2),
+                exposure: rng.unit(),
+                ..LightingSettings::default()
+            },
+        }
+    }
 
     /// A chain of two or three points, or a height above a level plane.
     fn measurement(rng: &mut Rng) -> Measurement {
@@ -1536,13 +1570,7 @@ mod tests {
             "RemoveMeasurement" => Edit::RemoveMeasurement {
                 index: rng.below(doc.measurements().len().max(1)),
             },
-            "SetLighting" => Edit::SetLighting {
-                lighting: LightingSettings {
-                    sun: rng.chance(2),
-                    exposure: rng.unit(),
-                    ..LightingSettings::default()
-                },
-            },
+            "SetLighting" | "SetEnvironment" => lighting(rng, kind),
             "Paint" => {
                 let count = 1 + rng.below(10);
                 let mut splats: Vec<u32> = (0..count).map(|_| rng.below(n) as u32).collect();

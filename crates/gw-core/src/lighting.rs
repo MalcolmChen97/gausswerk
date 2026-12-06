@@ -1,8 +1,11 @@
-//! The scene's lighting and background settings ([`LightingSettings`]): part
-//! of the document ([`crate::Snapshot::lighting`]), changed by
-//! [`crate::Edit::SetLighting`] like the rest of it, so undo, the unsaved
-//! mark and the locks of jobs cover them. They light meshes, and splats
-//! where they're relit; contact shadows darken splats too.
+//! The scene's lighting and background settings ([`LightingSettings`]) and
+//! its environment map: part of the document ([`crate::Snapshot::lighting`],
+//! [`crate::Snapshot::environment`]), changed by [`crate::Edit::SetLighting`]
+//! and [`crate::Edit::SetEnvironment`] like the rest of it, so undo, the
+//! unsaved mark and the locks of jobs cover them. They light meshes, and
+//! splats where they're relit; contact shadows darken splats too.
+
+use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
@@ -13,7 +16,7 @@ use crate::{Command, Document};
 /// What the Scene's lighting sections set: the document's
 /// ([`crate::Snapshot::lighting`]), saved in projects; the app also starts
 /// a file opened as a new scene with the last scene's. The environment map
-/// itself isn't part of it.
+/// itself is the document's apart ([`crate::Snapshot::environment`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LightingSettings {
@@ -163,6 +166,28 @@ impl Command for SetLighting {
 
     fn revert(&mut self, doc: &mut Document) {
         doc.set_lighting(self.old.clone());
+    }
+}
+
+/// Sets the document's environment map ([`crate::Edit::SetEnvironment`]).
+/// The maps are shared, not copied: undo keeps those it may bring back.
+pub(crate) struct SetEnvironment {
+    pub name: String,
+    pub old: Option<Arc<HdrImage>>,
+    pub new: Option<Arc<HdrImage>>,
+}
+
+impl Command for SetEnvironment {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        doc.set_environment(self.new.clone());
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        doc.set_environment(self.old.clone());
     }
 }
 

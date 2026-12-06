@@ -15,10 +15,11 @@ only.
   until it's applied or cancelled, and say so; before, they changed the scene under the
   preview, which was then applied to what it no longer fit. The active object's handles
   don't show while such a command is open.
-- **The Scene's lighting is part of the scene.** Its changes (the sections' settings, the
-  sun's handle) are undo steps, a dragged slider one step, and mark the scene unsaved;
-  jobs and previews hold them back like other edits. A file opened as a new scene starts
-  with the last scene's lighting.
+- **The Scene's lighting is part of the scene**, its environment map too. Its changes (the
+  sections' settings, the sun's handle, loading an HDRI, a capture from the splats, going
+  back to the default sky) are undo steps, a dragged slider one step, and mark the scene
+  unsaved; jobs and previews hold them back like other edits. A file opened as a new scene
+  starts with the last scene's lighting and environment map.
 - **While a job runs or a project is saved, the sections are disabled and say why**, and the
   active object's handles (crop volume faces, measurement points, the sun) show but don't
   move. Before, they could be dragged and snapped back, or, for the lighting, changed the
@@ -168,6 +169,11 @@ only.
   change it with `Edit::SetLighting`, previewed with `EditorContext::preview_lighting`
   while dragged. `Scene::lighting` is gone: a project reader calls
   `Document::set_lighting`. `EditorContext::new` takes no lighting.
+- **Breaking: the environment map is the document's too** (`Snapshot::environment`).
+  `EditorContext::set_environment` and `ToolAction::SetEnvironment` are gone: set it with
+  `Edit::SetEnvironment`. `Scene::environment` is gone: a project reader calls
+  `Document::set_environment`. `EditorContext::with_environment` is gone (the context reads
+  the document's). `HdrImage`s are equal when their ids are.
 - **`Panel::handles` starts no drag while `can_edit()` is false** (a job runs, a project is
   saved): draw the handles, but return `false`, as the built-in ones do.
 - **`LightingSettings::sun_direction` and `point_sun`**: the sun's world direction from its

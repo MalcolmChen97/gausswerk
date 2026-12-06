@@ -902,12 +902,11 @@ impl super::GausswerkApp {
             .shadow_region
             .get(doc, || super::edit::scene_sphere(doc, None));
         let settings = self.scene_lighting().clone();
+        let environment = self.scene_environment().cloned();
         let relight = crate::lighting::relight(
             &settings,
             self.camera.up,
-            self.environment
-                .irradiance
-                .get(self.shared.environment.as_deref()),
+            self.environment.irradiance.get(environment.as_deref()),
             shadow_region,
         );
         // As the viewport shows the splats, without its previews; every

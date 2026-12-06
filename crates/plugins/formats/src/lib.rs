@@ -266,7 +266,6 @@ impl ProjectFormat for GwProject {
     fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
         let Project {
             mut document,
-            environment,
             settings,
         } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
         // Settings that don't parse (from a newer version, say) are left
@@ -279,7 +278,6 @@ impl ProjectFormat for GwProject {
         // stop this building until projects save it.
         Ok(Scene {
             document: Arc::new(document),
-            environment: environment.map(Arc::new),
             camera: settings.camera.as_ref().and_then(CameraSettings::camera),
             view: settings.view,
         })
@@ -293,7 +291,6 @@ impl ProjectFormat for GwProject {
         };
         let save = ProjectSave {
             document: Arc::clone(&scene.document),
-            environment: scene.environment.clone(),
             settings: serde_json::to_value(&settings)
                 .map_err(|e| format!("the project settings: {e}"))?,
         };
@@ -438,6 +435,6 @@ mod tests {
         let got = read.view.unwrap();
         assert_eq!((got.max_sh_degree, got.grid), (1, false));
         assert_eq!(*read.document.lighting(), lighting);
-        assert!(read.environment.is_none());
+        assert!(read.document.environment().is_none());
     }
 }

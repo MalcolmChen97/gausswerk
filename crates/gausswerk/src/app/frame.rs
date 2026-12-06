@@ -172,6 +172,7 @@ impl GausswerkApp {
                 .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
         let mut previews = self.apply_actions(ctx);
         self.sync_gpu();
+        self.sync_environment();
         if self.selecting.pending.is_some() || self.picking.pending.is_some() {
             // Keep polling the GPU readback even if the mouse is still.
             ctx.request_repaint();
@@ -246,7 +247,6 @@ impl GausswerkApp {
                 ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
                 ToolAction::ShowPanel(title) => self.show_panel(&title),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
-                ToolAction::SetEnvironment(image) => self.set_environment(image),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),
                 ToolAction::Status(message) => self.say(message),
                 ToolAction::Notify(notice, message) => self.notify(notice, message),
@@ -386,12 +386,11 @@ impl GausswerkApp {
             .shadow_region
             .get(doc, || edit::scene_sphere(doc, None));
         let settings = self.lighting().clone();
+        let environment = self.scene_environment().cloned();
         let relight = lighting::relight(
             &settings,
             self.camera.up,
-            self.environment
-                .irradiance
-                .get(self.shared.environment.as_deref()),
+            self.environment.irradiance.get(environment.as_deref()),
             shadow_region,
         );
         let extras = FrameExtras {

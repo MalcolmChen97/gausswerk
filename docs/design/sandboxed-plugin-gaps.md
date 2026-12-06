@@ -43,7 +43,7 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
-| lighting | Reading the scene's lighting and setting it (`set-lighting`, a record of its fields, previewed while dragged), and the environment; capturing one (GPU views); a file dialog | design |
+| lighting | Reading the scene's lighting and setting it (`set-lighting`, a record of its fields, previewed while dragged), and its environment map (`set-environment`, the map's pixels); capturing one (GPU views); a file dialog | design |
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
 | outliner | Reading and editing a mesh layer's nodes; picking a node; previewing a moved node | design |

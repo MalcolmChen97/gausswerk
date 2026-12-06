@@ -5,6 +5,7 @@ use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
 use crate::cloud::SplatsMut;
+use crate::environment::HdrImage;
 use crate::faces::FaceStates;
 use crate::lighting::LightingSettings;
 use crate::measure::Measurement;
@@ -204,6 +205,7 @@ pub struct Snapshot {
     plugin_data: Arc<PluginData>,
     measurements: Arc<Vec<Measurement>>,
     lighting: Arc<LightingSettings>,
+    environment: Option<Arc<HdrImage>>,
     revision: u64,
     /// Bumped with `revision` by the changes to `splats` and `layer_of`.
     splats_revision: u64,
@@ -372,6 +374,7 @@ impl Document {
             plugin_data: Arc::new(PluginData::new()),
             measurements: Arc::default(),
             lighting: Arc::default(),
+            environment: None,
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -448,6 +451,7 @@ impl Document {
                 measurements
             }),
             lighting: Arc::default(),
+            environment: None,
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -700,6 +704,14 @@ impl Document {
         self.contents.revision += 1;
     }
 
+    /// Sets the environment map (`None`: the default sky): for whoever
+    /// builds a document, as [`Self::set_lighting`]; edits go through
+    /// [`crate::Edit::SetEnvironment`].
+    pub fn set_environment(&mut self, environment: Option<Arc<HdrImage>>) {
+        self.contents.environment = environment;
+        self.contents.revision += 1;
+    }
+
     pub fn set_units_per_meter(&mut self, units: Option<f32>) {
         self.contents.units_per_meter = units;
         self.contents.revision += 1;
@@ -790,6 +802,12 @@ impl Snapshot {
     /// The scene's lighting and background: see [`crate::lighting`].
     pub fn lighting(&self) -> &LightingSettings {
         &self.lighting
+    }
+
+    /// The environment map the scene is lit with (`None`: the default sky,
+    /// [`crate::environment::default_sky`]).
+    pub fn environment(&self) -> Option<&Arc<HdrImage>> {
+        self.environment.as_ref()
     }
 
     /// Incremented by every change, so derived data (like the selection's

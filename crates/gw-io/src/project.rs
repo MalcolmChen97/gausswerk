@@ -16,7 +16,7 @@
 //!   hidden faces too;
 //! - `meshes/<n>.faces`: which of its faces are selected, hidden and locked,
 //!   if any are ([`faces`]);
-//! - `environment.hdr`: the environment map, if one is loaded.
+//! - `environment.hdr`: the document's environment map, if it has one.
 //!
 //! The manifest also holds the kept measurements, in world space.
 //!
@@ -31,7 +31,6 @@ use std::sync::Arc;
 
 use glam::{Quat, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume};
-use gw_core::environment::HdrImage;
 use gw_core::faces::FaceStates;
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::plugin_data::PluginData;
@@ -65,11 +64,10 @@ const KEPT_FLAGS: StateFlags = SplatState::SELECTED
     .union(SplatState::HIDDEN)
     .union(SplatState::LOCKED);
 
-/// A project as read back.
+/// A project as read back. The document holds its environment map
+/// ([`gw_core::Snapshot::environment`]).
 pub struct Project {
     pub document: Document,
-    /// `None`: the default sky.
-    pub environment: Option<HdrImage>,
     /// What the app saved alongside (camera, lighting, ...): its own business.
     pub settings: Value,
 }
@@ -87,7 +85,6 @@ pub fn is_project(data: &[u8]) -> bool {
 /// Deleted splats and removed layers are left out as it's written.
 pub struct ProjectSave {
     pub document: Arc<Document>,
-    pub environment: Option<Arc<HdrImage>>,
     /// The app's own settings ([`Project::settings`]).
     pub settings: Value,
 }
@@ -157,7 +154,7 @@ impl ProjectSave {
             layers,
             active_layer,
             units_per_meter: doc.units_per_meter(),
-            environment: self.environment.as_ref().map(|env| EnvironmentEntry {
+            environment: doc.environment().map(|env| EnvironmentEntry {
                 file: ENVIRONMENT.into(),
                 name: env.name.clone(),
             }),
@@ -208,7 +205,7 @@ impl ProjectSave {
             zip.start_file(file, stored).map_err(zip_error)?;
             zip.write_all(&bytes)?;
         }
-        if let Some(env) = &self.environment {
+        if let Some(env) = doc.environment() {
             zip.start_file(ENVIRONMENT, stored).map_err(zip_error)?;
             let pixels: Vec<image::Rgb<f32>> = env.pixels.iter().map(|&p| image::Rgb(p)).collect();
             // The encoder writes a scanline at a time: buffer it.
@@ -360,19 +357,15 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         }
     }
 
-    let environment = match &manifest.environment {
-        Some(env) => {
-            let bytes = entry(&mut zip, data, &env.file)?;
-            let mut image = crate::mesh::read_environment(&env.file, &bytes)?;
-            image.name = env.name.clone();
-            Some(image)
-        }
-        None => None,
-    };
+    if let Some(env) = &manifest.environment {
+        let bytes = entry(&mut zip, data, &env.file)?;
+        let mut image = crate::mesh::read_environment(&env.file, &bytes)?;
+        image.name = env.name.clone();
+        document.set_environment(Some(Arc::new(image)));
+    }
 
     Ok(Project {
         document,
-        environment,
         settings: manifest.settings,
     })
 }
@@ -864,6 +857,7 @@ mod tests {
     use super::*;
     use glam::Mat4;
     use gw_core::Touch;
+    use gw_core::environment::HdrImage;
     use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 
     fn cloud(n: usize) -> SplatCloud {
@@ -965,12 +959,11 @@ mod tests {
         doc
     }
 
-    fn round_trip(doc: &Arc<Document>, environment: Option<Arc<HdrImage>>) -> Project {
+    fn round_trip(doc: &Arc<Document>) -> Project {
         let settings = serde_json::json!({ "camera": { "fov": 50 } });
         let mut bytes = Cursor::new(Vec::new());
         let save = ProjectSave {
             document: doc.clone(),
-            environment,
             settings,
         };
         save.write(&mut bytes).unwrap();
@@ -999,7 +992,7 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        let read = round_trip(&doc, None);
+        let read = round_trip(&doc);
         let layer = last(&read);
         let capture = layer.capture.as_ref().expect("capture re-read");
         assert_eq!(capture.root, dir.to_string_lossy());
@@ -1019,7 +1012,7 @@ mod tests {
         let original = layer.capture.clone().unwrap();
         moved.layer_mut(3).capture =
             Some(gw_core::capture::CaptureRef::new(original.moved(&frame)));
-        let read = round_trip(&Arc::new(moved), None);
+        let read = round_trip(&Arc::new(moved));
         let capture = last(&read).capture.unwrap();
         assert!(capture.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
         let want = original.moved(&frame);
@@ -1033,7 +1026,7 @@ mod tests {
 
         // A capture that's gone leaves the layer without one.
         std::fs::remove_dir_all(&dir).unwrap();
-        let read = round_trip(&doc, None);
+        let read = round_trip(&doc);
         assert!(last(&read).capture.is_none());
     }
 
@@ -1064,14 +1057,15 @@ mod tests {
 
     #[test]
     fn document_round_trips_without_deleted_splats_and_removed_layers() {
-        let doc = Arc::new(document());
-        let env = Arc::new(HdrImage::new(
+        let mut doc = document();
+        doc.set_environment(Some(Arc::new(HdrImage::new(
             "sky.exr",
             2,
             1,
             vec![[1.0, 0.5, 0.25], [2.0; 3]],
-        ));
-        let project = round_trip(&doc, Some(env));
+        ))));
+        let doc = Arc::new(doc);
+        let project = round_trip(&doc);
         let back = &project.document;
 
         assert_eq!(back.layers().len(), 3);
@@ -1103,7 +1097,7 @@ mod tests {
             assert_eq!(back.states()[j], doc.states()[i]);
         }
 
-        let env = project.environment.unwrap();
+        let env = back.environment().unwrap();
         assert_eq!(
             (env.name.as_str(), env.width, env.height),
             ("sky.exr", 2, 1)
@@ -1119,7 +1113,7 @@ mod tests {
         let mut doc = document();
         doc.set_layer_order(vec![3, 0, 2, 1]);
         let doc = Arc::new(doc);
-        let back = round_trip(&doc, None).document;
+        let back = round_trip(&doc).document;
         let names: Vec<&str> = back.layers().iter().map(|l| l.name.as_str()).collect();
         assert_eq!(names, ["last", "first", "mesh"]);
         assert_eq!(back.layer_order(), [0, 1, 2]);
@@ -1132,7 +1126,6 @@ mod tests {
         let mut bytes = Cursor::new(Vec::new());
         let save = ProjectSave {
             document: doc.clone(),
-            environment: None,
             settings: Value::Null,
         };
         save.write(&mut bytes).unwrap();
@@ -1245,11 +1238,11 @@ mod tests {
         let mut layer = Layer::mesh("only", mesh_scene());
         layer.transform = Trs::from_matrix(Mat4::from_translation(Vec3::X));
         let doc = Arc::new(Document::with_layer(layer));
-        let project = round_trip(&doc, None);
+        let project = round_trip(&doc);
         assert!(project.document.splats().is_empty());
         assert_eq!(project.document.layers().len(), 1);
         assert!(project.document.layers()[0].is_mesh());
-        assert!(project.environment.is_none());
+        assert!(project.document.environment().is_none());
         let bytes = written(&doc);
         let zip = ZipArchive::new(Cursor::new(&bytes[..])).unwrap();
         assert!(zip.index_for_name("meshes/0.faces").is_none(), "no flags");
@@ -1313,7 +1306,7 @@ mod tests {
         }
         let doc = Arc::new(doc);
 
-        let back = round_trip(&doc, None).document;
+        let back = round_trip(&doc).document;
         let scene = back.layers()[0].mesh_scene().unwrap();
         let names: Vec<&str> = scene.nodes.iter().map(|n| n.name.as_str()).collect();
         assert_eq!(names, ["a", "c", "b"], "read back depth first");
@@ -1382,7 +1375,7 @@ mod tests {
             return;
         };
         let data = std::fs::read(&path).unwrap();
-        let (doc, environment, settings) = if is_project(&data) {
+        let (doc, settings) = if is_project(&data) {
             let t = std::time::Instant::now();
             let project = read_project(&data).unwrap();
             eprintln!(
@@ -1390,15 +1383,14 @@ mod tests {
                 data.len() as f64 / 1e9,
                 t.elapsed()
             );
-            let env = project.environment.map(Arc::new);
-            (project.document, env, project.settings)
+            (project.document, project.settings)
         } else {
             let cloud = crate::read_any(&path, &data).unwrap().cloud;
             let mut doc = Document::new(cloud, "scene");
             for s in doc.edit_states(Touch::All).iter_mut().step_by(10) {
                 s.set(SplatState::DELETED, true);
             }
-            (doc, None, Value::Null)
+            (doc, Value::Null)
         };
         drop(data);
         let mut doc = doc;
@@ -1429,7 +1421,6 @@ mod tests {
         let t = std::time::Instant::now();
         let save = ProjectSave {
             document: Arc::new(doc),
-            environment,
             settings,
         };
         let out = std::io::BufWriter::new(std::fs::File::create(&file).unwrap());

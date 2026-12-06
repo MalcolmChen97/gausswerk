@@ -64,7 +64,11 @@ fn real_mesh_renders() {
             app.lighting().sun_azimuth,
             app.lighting().sun_elevation
         );
-        app.set_environment(Some(Arc::new(image)));
+        let environment = Some(Arc::new(image));
+        app.edit(
+            "Load Environment",
+            gw_core::Edit::SetEnvironment { environment },
+        );
     }
     harness.step();
     harness.step();

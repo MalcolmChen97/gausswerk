@@ -134,7 +134,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
     // The panel hears that the job ended, and sets the environment.
     harness.step();
     let app = harness.state();
-    let env = app.shared.environment.clone().expect("captured");
+    let env = app.scene_environment().cloned().expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // It's stored without a turn of its own.
     assert_eq!(app.lighting().environment_rotation, 0.0);
@@ -502,18 +502,101 @@ fn the_environment_section_captures_from_the_splats() {
     harness.step();
     let env = harness
         .state()
-        .shared
-        .environment
-        .clone()
+        .scene_environment()
+        .cloned()
         .expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // A job like any other: in the section, and as a toast.
     let shown = harness.query_all_by_label("Captured the environment from the splats.");
     assert!(shown.count() >= 2);
+    // Lit with it in one undo step, which marks the scene unsaved.
+    let app = harness.state_mut();
+    assert_eq!(
+        app.history.undo_name(),
+        Some("Light with Captured Environment")
+    );
+    assert!(app.has_unsaved_changes());
+    app.undo_document();
+    assert!(app.scene_environment().is_none());
+    app.redo_document();
+    assert!(app.scene_environment().is_some_and(|e| e.id == env.id));
     // Back to the default sky, from the section too.
     harness.get_by_label("Default sky").click();
     harness.run_steps(2);
-    assert!(harness.state().shared.environment.is_none());
+    let app = harness.state();
+    assert!(app.scene_environment().is_none());
+    assert_eq!(app.history.undo_name(), Some("Use Default Sky"));
+}
+
+/// A 2 × 1 Radiance file named `name`, in a folder of the test's own.
+fn sky_file(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join("gausswerk-test-environment");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(name);
+    // Flat RGBE pixels (narrower than 8 isn't run-length encoded).
+    let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
+    hdr.extend_from_slice(&[128, 128, 128, 129, 64, 64, 64, 129]);
+    std::fs::write(&path, hdr).unwrap();
+    path
+}
+
+/// An environment map read into an open scene is an undo step of it, which
+/// the renderer follows; read while a job runs, it's left out.
+#[test]
+fn a_loaded_environment_map_is_an_undo_step() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let path = sky_file("undo.hdr");
+    let ctx = harness.ctx.clone();
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path.clone(), LoadMode::Environment);
+    finish_files(&mut harness);
+    harness.step();
+    let app = harness.state_mut();
+    let env = app.scene_environment().cloned().expect("loaded");
+    assert_eq!(env.name, "undo.hdr");
+    assert_eq!(app.history.undo_name(), Some("Load Environment"));
+    assert!(app.has_unsaved_changes());
+    assert_eq!(app.environment.uploaded, Some(Some(env.id)));
+    app.undo_document();
+    harness.step();
+    let app = harness.state_mut();
+    assert!(app.scene_environment().is_none());
+    assert_eq!(app.environment.uploaded, Some(None));
+    // Not saved with this map any more: nothing to read next session.
+    assert_eq!(app.environment_file(), None);
+    app.redo_document();
+    assert_eq!(app.environment_file(), Some(path.clone()));
+
+    // While a job runs, the scene keeps its map.
+    app.edit(
+        "Use Default Sky",
+        Edit::SetEnvironment { environment: None },
+    );
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let waits = gate.clone();
+    let app = harness.state_mut();
+    app.frame_actions.push(ToolAction::RunJob(Job {
+        name: "Test Job".into(),
+        handle: JobHandle::default(),
+        work: Box::new(move |_: &gw_plugin_api::Progress| {
+            waits.wait();
+            Ok(JobOutput::default())
+        }),
+    }));
+    harness.run_steps(2);
+    harness
+        .state_mut()
+        .loader
+        .load_path(&ctx, path, LoadMode::Environment);
+    finish_files(&mut harness);
+    assert!(harness.state().scene_environment().is_none());
+    gate.wait();
+    finish_job(&mut harness);
 }
 
 /// A real project's contact shadows, from its saved camera, into
@@ -584,14 +667,7 @@ fn the_environment_map_is_read_again_next_session() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let dir = std::env::temp_dir().join("gausswerk-test-environment");
-    std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("sky.hdr");
-    // A 2 × 1 Radiance file: flat RGBE pixels (narrower than 8 isn't
-    // run-length encoded).
-    let mut hdr = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n".to_vec();
-    hdr.extend_from_slice(&[128, 128, 128, 129, 64, 64, 64, 129]);
-    std::fs::write(&path, hdr).unwrap();
+    let path = sky_file("sky.hdr");
     let ctx = harness.ctx.clone();
     let app = harness.state_mut();
     app.loader
@@ -609,19 +685,27 @@ fn the_environment_map_is_read_again_next_session() {
     app.reload_environment(&ctx);
     finish_files(&mut next);
     let app = next.state_mut();
-    let name = app.shared.environment.as_ref().map(|e| e.name.clone());
+    let name = app.scene_environment().map(|e| e.name.clone());
     assert_eq!(name.as_deref(), Some("sky.hdr"));
-    assert_eq!(app.environment.file.as_ref(), Some(&path));
+    assert_eq!(app.environment_file(), Some(path.clone()));
+    // A file opened as a new scene is lit with it, with nothing to undo.
+    app.set_cloud("splats.ply".into(), gw_core::SplatCloud::default());
+    let doc = app.document.as_ref().unwrap();
+    assert!(doc.environment().is_some_and(|e| e.name == "sky.hdr"));
+    assert!(!app.has_unsaved_changes());
 
-    // Set without a file (the default sky, a capture), it's forgotten.
-    app.set_environment(None);
-    assert!(app.environment.file.is_none());
+    // Lit without a file (the default sky, a capture), it's forgotten.
+    app.edit(
+        "Use Default Sky",
+        Edit::SetEnvironment { environment: None },
+    );
+    assert_eq!(app.environment_file(), None);
 
     // Gone by the next session.
-    app.environment.file = Some(path.clone());
+    app.environment.reloading = Some(path.clone());
     std::fs::remove_file(&path).unwrap();
     app.reload_environment(&ctx);
-    assert!(app.environment.file.is_none() && !app.loader.is_busy());
+    assert!(app.environment.reloading.is_none() && !app.loader.is_busy());
 }
 
 /// A section's slider previews the lighting while it's dragged, and makes

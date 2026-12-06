@@ -90,6 +90,9 @@ pub struct GausswerkApp {
     /// The lighting a file opened as a new scene starts with: the last
     /// scene's, kept between sessions (a project has its own).
     new_scene_lighting: LightingSettings,
+    /// The environment map a file opened as a new scene starts with: the
+    /// last scene's, or one read without a scene (`None`: the default sky).
+    new_scene_environment: Option<Arc<HdrImage>>,
     /// What the active tool previews this frame (`shared.tool_preview`
     /// next frame).
     next_tool_preview: Option<Mat4>,
@@ -303,6 +306,7 @@ impl GausswerkApp {
             shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
             new_scene_lighting: LightingSettings::default(),
+            new_scene_environment: None,
             next_tool_preview: None,
             theme: Theme::default(),
             column: column::Column::default(),
@@ -430,10 +434,7 @@ impl GausswerkApp {
                     self.new_scene(loaded.name, Document::with_layer(layer));
                 }
             }
-            Content::Environment(image) => {
-                self.set_environment(Some(Arc::new(image)));
-                self.environment.file = loaded.path;
-            }
+            Content::Environment(image) => self.load_environment(image, loaded.path),
             // Projects always replace the scene.
             Content::Project { scene, native } => {
                 let path = loaded.path.filter(|_| native);
@@ -452,6 +453,7 @@ impl GausswerkApp {
     /// the scene it replaces was.
     fn new_scene(&mut self, name: String, mut doc: Document) {
         doc.set_lighting(self.scene_lighting().clone());
+        doc.set_environment(self.scene_environment().cloned());
         self.set_document(name, doc);
     }
 
@@ -472,10 +474,46 @@ impl GausswerkApp {
             .unwrap_or_else(|| self.scene_lighting())
     }
 
-    /// Lights with `image` (`None`: the default sky).
-    fn set_environment(&mut self, image: Option<Arc<HdrImage>>) {
-        self.shared.environment = image;
-        self.environment.file = None;
+    /// The scene's environment map, as the document has it (or, without
+    /// one, as a new scene would start); `None`: the default sky.
+    pub(super) fn scene_environment(&self) -> Option<&Arc<HdrImage>> {
+        self.document
+            .as_ref()
+            .map_or(self.new_scene_environment.as_ref(), |doc| doc.environment())
+    }
+
+    /// Lights the scene with `image`, read from `path` (natively): an undo
+    /// step in the open scene, else how the next one starts. The map the
+    /// last session was lit with, read again at start-up, only starts new
+    /// scenes: a scene opened meanwhile has its own lighting.
+    fn load_environment(&mut self, image: HdrImage, path: Option<std::path::PathBuf>) {
+        let image = Arc::new(image);
+        let reloaded = path.is_some() && self.environment.reloading == path;
+        if reloaded {
+            self.environment.reloading = None;
+        }
+        if let Some(path) = path {
+            self.environment.file = Some((image.id, path));
+        }
+        if reloaded || self.document.is_none() {
+            self.status = format!("Environment: {}", image.name);
+            self.new_scene_environment = Some(image);
+        } else if let Some(why) = self.busy().why_no_edit() {
+            self.notify(Notice::Info, format!("{} not loaded: {why}", image.name));
+        } else {
+            self.status = format!("Environment: {}", image.name);
+            let environment = Some(image);
+            self.edit("Load Environment", Edit::SetEnvironment { environment });
+        }
+    }
+
+    /// Hands the renderer the scene's environment map when it changed (an
+    /// edit, an undo, another scene).
+    fn sync_environment(&mut self) {
+        let id = self.scene_environment().map(|e| e.id);
+        if self.environment.uploaded == Some(id) {
+            return;
+        }
         if let Some(rs) = &self.render_state
             && let Some(res) = rs
                 .renderer
@@ -483,11 +521,9 @@ impl GausswerkApp {
                 .callback_resources
                 .get_mut::<ViewportResources>()
         {
-            res.scene
-                .set_environment(&rs.device, &rs.queue, self.shared.environment.as_deref());
-        }
-        if let Some(env) = &self.shared.environment {
-            self.status = format!("Environment: {}", env.name);
+            let image = self.scene_environment().map(|e| &**e);
+            res.scene.set_environment(&rs.device, &rs.queue, image);
+            self.environment.uploaded = Some(id);
         }
     }
 
@@ -498,6 +534,7 @@ impl GausswerkApp {
         }
         if let Some(old) = &self.document {
             self.new_scene_lighting = old.lighting().clone();
+            self.new_scene_environment = old.environment().cloned();
         }
         // Before the new scene is uploaded, so the GPU doesn't hold both.
         self.forget_scene();
@@ -519,6 +556,7 @@ impl GausswerkApp {
         self.forget_scene();
         if let Some(doc) = self.document.take() {
             self.new_scene_lighting = doc.lighting().clone();
+            self.new_scene_environment = doc.environment().cloned();
         }
         self.project.saved = None;
         self.project.file_name.clear();
