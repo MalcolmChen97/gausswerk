@@ -2,6 +2,26 @@
 
 Open work, roughly by area. Move items out as they land.
 
+## Interface
+
+What's left of moving the interface to `docs/ux-grammar.md`:
+
+- The up axis on the Scene: it's the camera's today (in the View menu), which plugins can't set
+  yet, so a seam in the API comes first (or a section the app draws).
+- Walk mode in the View menu, and the cards' opacity in Preferences.
+- A filter field over an object's sections once one has about ten, and sections that need a
+  selection (`AppliesTo` has no way to say so).
+- Create's commands named by what they make first ("Mesh from Splats", "Splats from Mesh"), and
+  Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
+- A WIT function for a sandboxed plugin to pick any role: theirs come from their tool group and
+  panel category.
+- Move, Rotate and Scale as one tool with a combined gizmo (`transform-gizmo-egui` takes several
+  modes at once), which would save two buttons on the tools rail.
+- Remove what the move deprecated (`PanelJob::ui`, `Tool::group`, `Panel::category`,
+  `Menu::Splats`), with a `**Breaking:**` line each.
+- Ask a few people who have never used Gausswerk to go through the first-run flow
+  (`docs/ux-grammar.md`, "Testing the grammar").
+
 ## Lighting
 
 ### Environment capture

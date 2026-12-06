@@ -140,14 +140,15 @@ impl GausswerkApp {
                             format!("{} {}", button.icon, button.label)
                         };
                         let name = item.name().to_owned();
-                        let hint = match super::menus::item_shortcut(item.as_ref()) {
+                        let title = match super::menus::item_shortcut(item.as_ref()) {
                             Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
-                            None => name.to_owned(),
+                            None => name,
                         };
+                        let help = item.hint().unwrap_or_default().to_owned();
                         let why_not = (!item.enabled(&editor))
                             .then(|| super::menus::why_disabled(item.as_ref(), Some(&editor)));
                         if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new(text))
-                            .on_hover_text(hint)
+                            .on_hover_ui(widgets::help_tooltip(&title, &help))
                             .clicked()
                         {
                             item.run(&mut editor);
@@ -176,15 +177,12 @@ impl GausswerkApp {
                             format!("{} {}", button.icon, button.label)
                         };
                         let title = panel.title();
-                        let hint = match panel.hint() {
-                            Some(hint) => format!("{title}: {hint}"),
-                            None => title.to_owned(),
-                        };
+                        let help = panel.hint().unwrap_or_default();
                         // Selected while its panel is open, as on the rail.
                         let shown = self.dialogs.is_open(title);
                         if ui
                             .add(egui::Button::new(text).selected(shown))
-                            .on_hover_text(hint)
+                            .on_hover_ui(widgets::help_tooltip(title, help))
                             .clicked()
                         {
                             open = Some(title.to_owned());

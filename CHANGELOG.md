@@ -22,9 +22,8 @@ only.
   rather than doing nothing without a word.
 - **A command with handles keeps the scene still while its preview shows.** With a
   lattice bent or an alignment placed, sections, undo, Delete and the other edits wait
-  until it's applied or cancelled, and say so; before, they changed the scene under the
-  preview, which was then applied to what it no longer fit. The active object's handles
-  don't show while such a command is open.
+  until it's applied or cancelled, and say so. The active object's handles don't show
+  while such a command is open.
 - **The Scene's lighting is part of the scene**, its environment map too. Its changes (the
   sections' settings, the sun's handle, loading an HDRI, a capture from the splats, going
   back to the default sky) are undo steps, a dragged slider one step, and mark the scene
@@ -32,8 +31,7 @@ only.
   starts with the last scene's lighting and environment map.
 - **While a job runs or a project is saved, the sections are disabled and say why**, and the
   active object's handles (crop volume faces, measurement points, the sun) show but don't
-  move. Before, they could be dragged and snapped back, or, for the lighting, changed the
-  scene under the job.
+  move.
 - **The sun has a handle in the viewport.** With the Scene picked and the sun on, the sun
   sits on a dome around the orbit point: dragged, it stays under the pointer, and past the
   dome's outline it slides along the edge and comes back on the far half, drawn fainter.
@@ -69,7 +67,7 @@ only.
   volume that is on. The Crop tool and its options bar are gone.
 - **A mesh node's ⋯ and its row's context menu have Select contents**: its faces and those
   of the nodes under it, with Shift, Ctrl and Shift+Ctrl to add, subtract and intersect.
-- **Commands open in a panel at the viewport's lower left**, by the rail: Decimate, Fill
+- **Commands open in a panel at the viewport's lower left**, beside the commands rail: Decimate, Fill
   Holes, Primitives, Splats to Mesh, Mesh to Splats, Outer Shell and the other dialogs, the
   same way for each. At its bottom, `Close  Esc` and the command's button with `Enter`,
   with why it can't run under it. While its job runs, its progress is in the panel's header
@@ -93,7 +91,7 @@ only.
   (none with the style's animations off).
 - **F4 opens the last command again**, with its settings. With nothing typed, the command
   palette lists it first as Repeat, then the commands opened last under Recent.
-- **Properties shows the active layer's sections as rows** that can be read closed: a
+- **An object's sections are rows** that can be read closed: a
   dot while a section isn't at its defaults, on/off settings as icons on the row (Light's
   casts shadows, receives shadows and relit), and a fact at the end (Capture's "8
   cameras" or "None"). One opens at a time, the first until another is picked, and splat
@@ -103,7 +101,7 @@ only.
 - **The active layer's header under the layer list**: its name (double-click renames),
   its commands under ⋯ (Merge into among them), its splat or triangle count with its SH
   degree, and its hidden, locked and deleted splats when there are any.
-- **One tree for layers and mesh nodes.** The Layers panel groups the layers by kind,
+- **One tree for layers and mesh nodes.** The outliner groups the layers by kind,
   splats then meshes, and a mesh layer unfolds to its nodes, each with an eye to show or
   hide it; the Outliner panel is gone. A layer moves or merges within its group. Picking a
   node in the tree makes it the active object: the header names it, Placement shows its
@@ -135,7 +133,7 @@ only.
   Units per meter moved from the View menu to the Scene's Units section, which says what a
   unit is ("1 unit = 50.0 cm") and clears it.
 - **Enter runs the open command**, unless a field is being typed in or the
-  active tool takes Enter (Crop, Lattice, Align and Level apply with it).
+  active tool takes Enter.
 - **Two rails at the viewport's left edge, every tool and command with a button in
   sight.** The tools rail at the top, with the active tool's options beside it; the
   commands rail at the bottom, with the open command's panel beside it, so the active
@@ -158,11 +156,10 @@ only.
   bottom edge, centered or beside the open command's panel (above it in a narrow window),
   over the instructions where they meet, with toasts above it. Plugins' messages in passing (`set_status`:
   "Copied 3 splats") show in one toast that the next replaces.
-- **The bars float over the viewport**: the options bar at its top left, as wide as the
+- **The bars float over the viewport**: the options bar beside the tools rail, as wide as the
   active tool's options (Whole Gaussian among them as an icon); the view bar at its top
   right, over the view cube, with the splat rings, Mip filter, view cube, axes, grid and
-  projection, which the View menu has too; the rail on its left edge, centered and as
-  tall as its buttons. The rail's Controls, Frame Scene and camera buttons are gone:
+  projection, which the View menu has too. The rail's Controls, Frame Scene and camera buttons are gone:
   Controls is in Help (F1), framing and the standard views are in View, the fly speed is
   in Preferences.
 - **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
@@ -236,9 +233,8 @@ only.
   command panel beside Cancel, then Update once a setting changes (the app compares
   `Panel::save_settings` with its value at the run). Dialogs without one draw their own
   buttons as before, above the panel's Close.
-- Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left
-  rather than in the column, beside the sections, and don't float while the panels are
-  hidden.
+- Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left,
+  beside the sections, and don't float while the panels are hidden.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
 - `PanelJob::poll` follows the job; `PanelJob::ui` is deprecated and draws nothing: the
   app shows a job's progress and Cancel in one place, a command's in its panel, any other
@@ -248,9 +244,8 @@ only.
 - `Tool::action` and `Tool::run_action` make a tool a command with handles: its main
   action as a `DialogAction`, drawn in the command panel with the tool's `options_ui`,
   `Cancel  Esc` and the action's button with `Enter`; either leaves the tool for the one
-  before. `DialogAction::why_not` shows under the disabled button, no longer as its
-  tooltip.
-- Sections of Properties: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
+  before. `DialogAction::why_not` shows under the disabled button.
+- Sections: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
   dot while not at its defaults), `Panel::row_ui` (icon toggles on the row) and
   `Panel::section` (a `Section`: its `SectionGroup`, its order in it, and the layers it
   `AppliesTo`). By default a section is Information, after the built-in ones, for every
@@ -266,7 +261,7 @@ only.
   the active object doesn't have makes the active layer, or else the Scene, active.
 - Roles: `Role` (Select, Transform, CleanUp, Color, Measure, Create, and More for what
   fits none), given by `Tool::role` and `Panel::role`, places tools and commands on the
-  rail; `Panel::is_outliner` marks the panel at the column's top. `Tool::group`,
+  rails; `Panel::is_outliner` marks the panel at the column's top. `Tool::group`,
   `ToolGroup`, `Panel::category` and `PanelCategory` are deprecated: a plugin that
   still gives them gets its role, outliner and icon from them until they're removed.
   Sandboxed plugins' `tool-group` and `category` give their roles the same way.

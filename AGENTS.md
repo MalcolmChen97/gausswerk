@@ -205,7 +205,7 @@ that measures them is better.
 
 | Doc | Covers |
 |---|---|
-| `docs/ux-grammar.md` | How the interface behaves (tools, commands, inspector, zones, feedback): read before changing UI, in the shell or a plugin; guidelines worked out from mockups, not a complete spec, so apply its principles where it's silent and update it when a rule changes |
+| `docs/ux-grammar.md` | How the interface is structured and the rules it follows (tools, commands, sections, objects, zones, feedback): read before changing UI, in the shell or a plugin; guidelines, not a complete spec, so apply its principles where it's silent and update it when a rule changes. It names kinds of things, not particular tools or commands |
 | `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |
 | `docs/notes/testing.md` | Test setup, CI, the real-scene tests and their variables, driving the web app |

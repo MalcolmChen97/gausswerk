@@ -1193,7 +1193,10 @@ interface tools {
         // A Phosphor icon's name (phosphoricons.com), e.g. "eraser"; none,
         // or one the app doesn't know, is a puzzle piece.
         icon: option<string>,
-        // How to use it, one line at the viewport's bottom while it's active.
+        // How to use it, in the instructions at the viewport's lower right
+        // while it's active: parts split by " · ", each "gesture: what it
+        // does" ("Drag: select in a box"); a part without ": " says the
+        // tool's state.
         hint: option<string>,
         // A letter, A to Z, that picks the tool; ignored if the app or an
         // earlier tool has it.
