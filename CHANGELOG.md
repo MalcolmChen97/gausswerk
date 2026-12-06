@@ -146,7 +146,8 @@ only.
   More, for plugins that pick none). Crop is in Clean up; Outer Shell and Select by
   Attributes are in Select; Lattice, Align and Level are commands. In a window too short
   for both, the commands rail folds into one button whose flyout holds it. The command
-  palette says which role a command is in.
+  palette says which role a command is in. Select by Attributes is no longer in the Edit
+  menu: the menus hold no commands with a panel.
 - **The top bar** has File, Edit, View and Help, folded into ☰ in a narrow window; the
   Splats and Window menus are gone. Commands are on the rail and in the palette, the
   history is in Edit and in Undo's dropdown, Hide Panels and plugins' pages are in View.

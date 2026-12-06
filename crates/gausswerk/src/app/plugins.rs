@@ -16,10 +16,9 @@ use super::GausswerkApp;
 /// `sandboxed::SandboxedPlugins::load`, with the rights the user allowed.
 ///
 /// The built-in plugins are crates like any other (`crates/plugins/`).
-/// Their order is the order of the tool strip within a group, of the
-/// sections and of the menu items in a menu: the
-/// clipboard's Cut/Copy/Paste come first in the Edit menu, and
-/// Select by Attributes… joins the edit menu's selection group.
+/// Their order is the order of the tools and commands within a role on the
+/// rails, of the sections and of the menu items in a menu: the clipboard's
+/// Cut/Copy/Paste come first in the Edit menu.
 pub(crate) fn registry() -> Registry {
     #[allow(
         unused_mut,

@@ -35,38 +35,6 @@ impl gw_plugin_api::Plugin for AttributesPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(AttributePanel::default());
-        registry.register_menu_item(ShowAttributes);
-    }
-}
-
-/// Edit → Select by Attributes…: opens the panel. In the Edit menu plugin's
-/// "select" group, after its Select All, None and Invert (it's registered
-/// after them).
-struct ShowAttributes;
-
-impl gw_plugin_api::MenuItem for ShowAttributes {
-    fn name(&self) -> &str {
-        "Select by Attributes…"
-    }
-
-    fn menu(&self) -> gw_plugin_api::Menu {
-        gw_plugin_api::Menu::Edit
-    }
-
-    fn group(&self) -> &str {
-        "select"
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Select splats by color, opacity, size, shape or position")
-    }
-
-    fn enabled(&self, _ctx: &EditorContext<'_>) -> bool {
-        true
-    }
-
-    fn run(&mut self, ctx: &mut EditorContext<'_>) {
-        ctx.show_panel(TITLE);
     }
 }
 
@@ -76,7 +44,7 @@ const HISTOGRAM_HEIGHT: f32 = 56.0;
 const GRAB_DISTANCE: f32 = 6.0;
 const SELECTION_COLOR: Color32 = Color32::from_rgb(255, 200, 30);
 
-/// The panel's title (Edit → Select by Attributes… opens it).
+/// The panel's title.
 pub(crate) const TITLE: &str = "Select by Attributes";
 
 pub struct AttributePanel {
@@ -360,7 +328,7 @@ impl AttributePanel {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .small_button(icons::X)
-                    .on_hover_text("Remove this rule")
+                    .on_hover_text("Remove this rule.")
                     .clicked()
                 {
                     keep = false;
@@ -511,7 +479,7 @@ impl Panel for AttributePanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Select splats by opacity, size, color or position, with histograms")
+        Some("Select splats by color, opacity, size, shape or position, with histograms.")
     }
 
     fn keywords(&self) -> &[&str] {
