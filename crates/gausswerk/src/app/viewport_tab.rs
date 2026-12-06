@@ -35,6 +35,10 @@ pub(super) fn show_pivoted<R>(
 /// The instructions' width at most, in points.
 const INSTRUCTIONS_WIDTH: f32 = 300.0;
 
+/// Seconds the instructions flash for when a key or click would have
+/// changed the scene while editing is paused.
+const FLASH: f32 = 0.8;
+
 /// What the viewport keeps between frames, and the places it reserves
 /// for the view each frame.
 pub(super) struct ViewportTab {
@@ -67,6 +71,13 @@ pub(super) struct ViewportTab {
     /// applied or cancelled, nothing else changes the scene
     /// ([`gw_plugin_api::Busy::preview`]).
     pub(super) preview: Option<String>,
+    /// A key or click would have changed the scene while editing is paused
+    /// ([`GausswerkApp::refused_edit`]): the instructions flash from the
+    /// next time they're drawn.
+    pub(super) flash: bool,
+    /// When the instructions' flash started (`egui::InputState::time`),
+    /// while it lasts.
+    pub(super) flash_since: Option<f64>,
     /// Where the splats get drawn this frame.
     pub(super) slot: Option<ViewportSlot>,
     /// In the Floating theme, where the viewport is drawn under the whole
@@ -86,6 +97,8 @@ impl Default for ViewportTab {
             press_cancelled: false,
             handles_hot: false,
             preview: None,
+            flash: false,
+            flash_since: None,
             slot: None,
             backdrop: None,
         }
@@ -450,12 +463,18 @@ impl GausswerkApp {
     fn instructions(&mut self, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
         let text = self.instruction(ctx);
         let (lines, keys) = instruction_rows(&text);
+        let paused = self.paused();
+        let flash = self.flash_strength(ctx);
         let style = ctx.global_style();
-        let frame = self
+        let warn = style.visuals.warn_fg_color;
+        let mut frame = self
             .theme
             .float_frame(&style)
             .fill(style.visuals.panel_fill.gamma_multiply(0.85))
             .inner_margin(egui::Margin::symmetric(10, 6));
+        if flash > 0.0 {
+            frame = frame.stroke(egui::Stroke::new(2.0, warn.gamma_multiply(flash)));
+        }
         let area = egui::Area::new(egui::Id::new("instructions"))
             .pivot(egui::Align2::RIGHT_BOTTOM)
             .fixed_pos(rect.right_bottom() - egui::vec2(EDGE_MARGIN, EDGE_MARGIN))
@@ -466,6 +485,10 @@ impl GausswerkApp {
             ui.set_max_size(rect.size());
             frame.show(ui, |ui| {
                 ui.set_max_width(INSTRUCTIONS_WIDTH);
+                if let Some(paused) = &paused {
+                    let text = egui::RichText::new(paused).color(warn);
+                    ui.add(egui::Label::new(text).wrap());
+                }
                 for line in lines {
                     ui.add(egui::Label::new(line).wrap());
                 }
@@ -483,6 +506,26 @@ impl GausswerkApp {
         })
         .response
         .rect
+    }
+
+    /// How strongly the instructions flash now, 1 when it starts down to 0
+    /// (none): it starts when [`ViewportTab::flash`] was set.
+    fn flash_strength(&mut self, ctx: &egui::Context) -> f32 {
+        let now = ctx.input(|i| i.time);
+        if std::mem::take(&mut self.viewport.flash) {
+            self.viewport.flash_since = Some(now);
+        }
+        let Some(since) = self.viewport.flash_since else {
+            return 0.0;
+        };
+        let left = 1.0 - (now - since) as f32 / FLASH;
+        if left > 0.0 {
+            ctx.request_repaint();
+            left
+        } else {
+            self.viewport.flash_since = None;
+            0.0
+        }
     }
 
     /// Which way right-drag moves, and how to switch, while navigating.

@@ -232,6 +232,7 @@ impl GausswerkApp {
         let mut editor = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
+        let mut refused = false;
         for item in self.registry.menu_items_mut() {
             if let Some(command) = item.clipboard() {
                 for (_, pasted) in clipboard.iter().filter(|(c, _)| *c == command) {
@@ -253,7 +254,12 @@ impl GausswerkApp {
                 .any(|&s| consume_exact(ctx, s));
             if pressed && item.enabled(&editor) {
                 item.run(&mut editor);
+            } else if pressed {
+                refused |= editor.why_no_edit().is_some();
             }
+        }
+        if refused {
+            self.refused_edit();
         }
     }
 

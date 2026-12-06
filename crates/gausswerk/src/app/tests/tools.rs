@@ -284,11 +284,21 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     assert_eq!(bars.len(), 1);
     assert!(panel.contains_rect(bars[0]), "{bars:?} {panel:?}");
     shot(&mut harness, "decimate_running");
+    // The header, by its icon and title (the instructions name the job too).
+    let icon = harness
+        .state_mut()
+        .registry
+        .panels_mut()
+        .iter()
+        .find(|p| p.title() == "Decimate")
+        .map(|p| p.icon().to_owned())
+        .expect("the Decimate panel");
+    let header_label = format!("{icon} Decimate");
     // Folded, its header keeps the progress and takes the footer's Cancel,
     // which says what Escape does.
-    harness.get_by_label_contains(" Decimate").click();
+    harness.get_by_label(&header_label).click();
     harness.step();
-    let header = harness.get_by_label_contains(" Decimate").rect();
+    let header = harness.get_by_label(&header_label).rect();
     let bars = egui_kittest::kittest::By::new().role(egui::accesskit::Role::ProgressIndicator);
     let bars: Vec<_> = harness.query_all(bars).map(|bar| bar.rect()).collect();
     assert_eq!(bars.len(), 1);

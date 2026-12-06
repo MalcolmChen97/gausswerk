@@ -210,6 +210,8 @@ impl GausswerkApp {
                 ToolAction::Edit(named) => {
                     if self.tool_can_edit() {
                         self.apply_edit(named);
+                    } else {
+                        self.refused_edit();
                     }
                 }
                 ToolAction::Select(step) => {

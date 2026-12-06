@@ -629,6 +629,17 @@ impl GausswerkApp {
         }
     }
 
+    /// [`Self::apply_edit`] if edits can run now; else the instructions
+    /// flash, if editing is paused. Whether it changed the document.
+    fn edit_if_free(&mut self, named: gw_core::Named) -> bool {
+        if self.can_edit() {
+            self.apply_edit(named)
+        } else {
+            self.refused_edit();
+            false
+        }
+    }
+
     /// Applies `edit`, made against the document as it is now, as one undo
     /// step named `name` (see [`Self::apply_edit`]).
     fn edit(&mut self, name: impl Into<String>, edit: Edit) -> bool {
@@ -731,6 +742,27 @@ impl GausswerkApp {
         lighting.background_color = srgb(bottom);
         lighting.background_top = srgb(top);
         lighting
+    }
+
+    /// That editing is paused, and why, if it is: a job runs or a project
+    /// is being saved (not the moment a selection takes, nor a command's
+    /// preview, whose panel says so). The instructions say it.
+    fn paused(&self) -> Option<String> {
+        self.document.as_ref()?;
+        if let Some((name, _)) = self.jobs.running() {
+            Some(format!("Editing is paused while {name} runs."))
+        } else {
+            self.is_saving()
+                .then(|| "Editing is paused while the project is saved.".to_owned())
+        }
+    }
+
+    /// A key or click that would have changed the scene was held back: the
+    /// instructions, which say editing is paused, flash, if it is.
+    fn refused_edit(&mut self) {
+        if self.paused().is_some() {
+            self.viewport.flash = true;
+        }
     }
 
     /// Why [`Self::can_edit`] is false, for disabled items' tooltips.
@@ -963,18 +995,18 @@ impl GausswerkApp {
     }
 
     fn undo_document(&mut self) {
-        if self.can_edit()
-            && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-        {
+        if !self.can_edit() {
+            self.refused_edit();
+        } else if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
             undo_in(&mut self.history, doc, &mut self.events);
             self.follow_selection();
         }
     }
 
     fn redo_document(&mut self) {
-        if self.can_edit()
-            && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-        {
+        if !self.can_edit() {
+            self.refused_edit();
+        } else if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
             let name = self.history.redo_name().map(str::to_owned);
             if self.history.redo(doc)
                 && let Some(name) = name

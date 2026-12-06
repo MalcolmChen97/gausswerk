@@ -1314,6 +1314,47 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
     harness.get_by_label("Copy messages");
 }
 
+/// While a job runs, the instructions say editing is paused, and a key that
+/// would change the scene (Select All, Undo) makes them flash, changing
+/// nothing.
+#[test]
+fn the_instructions_flash_at_an_edit_while_a_job_runs() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let waits = std::sync::Arc::clone(&gate);
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::RunJob(Job {
+            name: "Test Job".into(),
+            handle: JobHandle::default(),
+            work: Box::new(move |_: &gw_plugin_api::Progress| {
+                waits.wait();
+                Ok(JobOutput::default())
+            }),
+        }));
+    harness.run_steps(2);
+    let paused = "Editing is paused while Test Job runs.";
+    harness.get_by_label(paused);
+    assert!(harness.state().viewport.flash_since.is_none());
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    assert!(harness.state().viewport.flash_since.is_some());
+    assert_eq!(selected(&harness), 0);
+    shot(&mut harness, "instructions_flash");
+    harness.state_mut().viewport.flash_since = None;
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(harness.state().viewport.flash_since.is_some());
+    gate.wait();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    assert!(harness.query_by_label(paused).is_none());
+}
+
 /// The top bar: Undo and Redo, with the history in Undo's dropdown, and the
 /// file's name, with a dot while there are unsaved changes. Preferences
 /// opens with Ctrl+,. In a narrow window the menus fold into ☰.

@@ -227,7 +227,7 @@ impl GausswerkApp {
                     let faces = pending.faces.as_ref().map(FaceStroke::hits);
                     t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
                 });
-                named.is_some_and(|named| self.can_edit() && self.apply_edit(named))
+                named.is_some_and(|named| self.edit_if_free(named))
             }
             None => {
                 let mode = pending.mode;
@@ -253,9 +253,14 @@ impl GausswerkApp {
                     Some(_) => edits.clear(),
                     None => {}
                 }
-                !edits.is_empty()
-                    && self.can_edit()
-                    && self.edit(&*pending.label, Edit::Batch(edits))
+                if edits.is_empty() {
+                    false
+                } else if self.can_edit() {
+                    self.edit(&*pending.label, Edit::Batch(edits))
+                } else {
+                    self.refused_edit();
+                    false
+                }
             }
         };
         if made && let (Some(key), Some(doc)) = (pending.amend, &self.document) {
