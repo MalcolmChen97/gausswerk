@@ -100,13 +100,14 @@ pub trait Tool {
         None
     }
 
-    /// The rail's icon: one of [`icons`].
+    /// Its button's icon on the rail: one of [`icons`].
     fn icon(&self) -> &str {
         icons::WRENCH
     }
 
-    /// Its role: the rail button it's under, with the commands that do the
-    /// same kind of thing. By default derived from [`Tool::group`]
+    /// Its role: the group its button is in on the tools rail (the
+    /// commands rail for a command with handles, [`Tool::action`]). By
+    /// default derived from [`Tool::group`]
     /// (Deform is Transform, Paint is Color, Other is More).
     fn role(&self) -> Role {
         #[expect(deprecated, reason = "the role of a tool written for groups")]
@@ -416,10 +417,10 @@ impl ToolKey {
     }
 }
 
-/// What a tool or a command is for, by the user's task: its button on the
-/// rail, in this order. The set is fixed; a tool or command picks one rather
-/// than getting a button of its own. Each button shows one member (the one
-/// used last) and lists the rest in its flyout, tools and commands together.
+/// What a tool or a command is for, by the user's task: the group its
+/// button is in on its rail (tools on one, commands on the other), in this
+/// order. The set is fixed; a tool or command picks one rather than getting
+/// a group of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
     /// Picking splats and faces: the selection tools, Select by Attributes.
@@ -451,7 +452,7 @@ impl Role {
         Self::More,
     ];
 
-    /// Its name, as the rail's tooltips and the command palette show it.
+    /// Its name, as the command palette shows it.
     pub fn label(self) -> &'static str {
         match self {
             Self::Select => "Select",
@@ -566,7 +567,7 @@ pub enum Menu {
     View,
     /// Listed in the Edit menu, after its own items: the app's menus hold
     /// the document, editing, the view and help, and commands with settings
-    /// are panels ([`Panel::is_dialog`]) on the rail.
+    /// are panels ([`Panel::is_dialog`]) on the commands rail.
     #[deprecated(
         since = "0.7.0",
         note = "the Splats menu is gone: use `Menu::Edit`, or a command panel for one with settings"
@@ -632,12 +633,11 @@ pub trait MenuItem {
         None
     }
 
-    /// Also on the rail, in this role's flyout after its tools, for an
+    /// Also on the tools rail, in this role's group after its tools, for an
     /// action that is a step of the role's task done in one click, such as
     /// Crop in Clean up, which adds a crop volume: a click runs it, as its
-    /// menu entry does, and the role's button shows it until another member
-    /// is used. Named by [`Self::name`], with [`Self::icon`]. `None` (the
-    /// default): only in its menu.
+    /// menu entry does. Named by [`Self::name`], with [`Self::icon`].
+    /// `None` (the default): only in its menu.
     fn role(&self) -> Option<Role> {
         None
     }
@@ -806,10 +806,10 @@ pub trait Panel {
         PanelCategory::Other
     }
 
-    /// A command's role: the rail button whose flyout lists it. By default
+    /// A command's role: its button's group on the commands rail. By default
     /// derived from [`Panel::category`] (Edit is Transform, Generate is
     /// Create, Process is Clean up, the rest More). Only commands
-    /// ([`Self::is_dialog`]) are on the rail.
+    /// ([`Self::is_dialog`]) are on the commands rail.
     fn role(&self) -> Role {
         #[expect(deprecated, reason = "the role of a panel written for categories")]
         match self.category() {
@@ -830,8 +830,8 @@ pub trait Panel {
         scene && !self.is_dialog() && !self.in_properties()
     }
 
-    /// Shown before its title in the View menu, the rail's flyouts and the
-    /// command palette: one of [`icons`]. By default a puzzle piece, or for a
+    /// Shown before its title in the View menu and the command palette, and
+    /// as a command's button on the commands rail: one of [`icons`]. By default a puzzle piece, or for a
     /// panel written for categories, its category's.
     fn icon(&self) -> &str {
         #[expect(deprecated, reason = "the icon of a panel written for categories")]
@@ -850,8 +850,8 @@ pub trait Panel {
         &[]
     }
 
-    /// Whether it's a command, opened from the rail (its [`Self::role`]'s
-    /// flyout) or the command palette in a panel at the viewport's lower
+    /// Whether it's a command, opened from its button on the commands rail
+    /// (in its [`Self::role`]'s group) or the command palette in a panel at the viewport's lower
     /// left: for operations that are set up and run now and then, such as
     /// Decimate. One is open at a time: opening another closes it. It stays
     /// open after running, to show the job's progress and the result, and

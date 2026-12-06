@@ -21,7 +21,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{PanelJob, icon_toggle};
+use gw_plugin_kit::widgets::{PanelJob, icon_toggle_help};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -115,10 +115,7 @@ fn toggle(
 ) {
     let mut settings = ctx.lighting().clone();
     let was = *on(&mut settings);
-    if icon_toggle(ui, was, icon, label)
-        .on_hover_text(hint)
-        .clicked()
-    {
+    if icon_toggle_help(ui, was, icon, label, hint).clicked() {
         *on(&mut settings) = !was;
         let verb = if was { "Off" } else { "On" };
         set_lighting(ctx, &format!("Turn {what} {verb}"), settings);

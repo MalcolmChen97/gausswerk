@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::app::viewport_tab::EDGE_MARGIN;
-use gw_plugin_api::Role;
 
 #[test]
 fn help_menu_shows_licenses() {
@@ -251,141 +250,167 @@ fn the_ui_explains_itself() {
     harness.get_by_label("Surface depth");
 }
 
-/// The column's context area shows the sections until a page or a command
-/// opens in their place: from a menu, the palette or a plugin.
-/// Closing it, or asking for a section, brings the sections back. While the
-/// panels are hidden, what's open floats as a window.
+/// Every tool and command has a button of its own, on two rails at the
+/// viewport's left edge: the tools at the top with the options bar beside
+/// them, the commands (commands with handles among them) at the bottom with
+/// the open command's panel beside them.
 #[test]
-fn a_role_button_shows_its_member_used_last() {
+fn every_tool_and_command_has_a_button_on_its_rail() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    harness.run_steps(2);
-    // Box Select, the Select role's first tool, is active from the start;
-    // the role's other members are in its flyout, opened by the mark.
-    harness.get_by_label("Box Select (Q)");
-    assert!(harness.query_by_label("Lasso Select (Q)").is_none());
-    harness
-        .get_by_label(&rail::flyout_label(Role::Select))
-        .click();
-    harness.run_steps(2);
-    harness.get_by_label("Select by Attributes…");
-    harness.get_by_label("Outer Shell…");
-    shot(&mut harness, "rail_flyout");
-    harness.get_by_label("Lasso Select (Q)").click();
-    harness.run_steps(2);
-    assert_eq!(
-        harness.state_mut().active_tool_name().as_deref(),
-        Some("Lasso Select")
+    harness.set_size(egui::vec2(1200.0, 900.0));
+    harness.run_steps(3);
+    let area = |harness: &Harness<'_, GausswerkApp>, name: &str| {
+        harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new(name)))
+            .unwrap_or_else(|| panic!("the {name}"))
+    };
+    let (tools, commands) = (area(&harness, "rail"), area(&harness, "commands rail"));
+    let on = |rail: egui::Rect, label: &str| {
+        let button = harness.get_by_label(label).rect();
+        assert!(
+            rail.contains_rect(button),
+            "{label}: {button:?} in {rail:?}"
+        );
+    };
+    for label in [
+        "Box Select (Q)",
+        "Lasso Select (Q)",
+        "Move (W)",
+        "Crop (C)",
+        "Paint (P)",
+    ] {
+        on(tools, label);
+    }
+    for label in ["Decimate…", "Fill Holes…", "Primitives…", "Level", "Align"] {
+        on(commands, label);
+    }
+    assert!(tools.bottom() < commands.top(), "{tools:?} {commands:?}");
+    let options = area(&harness, "tool options");
+    assert!(
+        options.left() > tools.right() && (options.top() - tools.top()).abs() < 0.5,
+        "{options:?} {tools:?}"
     );
-    // The flyout closed, and the button shows the tool picked.
-    assert!(harness.query_by_label("Outer Shell…").is_none());
-    harness.get_by_label("Lasso Select (Q)");
 
-    // A right-click opens a flyout too; a command picked there opens, and
-    // its role's button shows it from then on.
-    harness.get_by_label("Crop (C)").click_secondary();
+    // A tool picked is the filled one; a command opens beside its rail,
+    // the tool staying active.
+    harness.get_by_label("Lasso Select (Q)").click();
     harness.run_steps(2);
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
     assert!(harness.state().dialogs.is_open("Decimate"));
-    // Escape closes a flyout before the command.
-    harness.get_by_label("Decimate…").click_secondary();
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lasso Select")
+    );
+    let panel = harness.state().viewport.command_panel().expect("the panel");
+    assert!(
+        panel.left() > commands.right() && (panel.bottom() - commands.bottom()).abs() < 1.0,
+        "{panel:?} {commands:?}"
+    );
+    shot(&mut harness, "two_rails");
+
+    // An action runs: Crop adds a crop volume.
+    harness.get_by_label("Crop (C)").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).layers()[0].crop.is_some());
+}
+
+/// An open command's button is as large as the others, hovered or not:
+/// the commands rail is placed by its bottom, so a button changing size
+/// would move every button above it.
+#[test]
+fn the_commands_rail_keeps_its_size_with_a_command_open() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness.run_steps(3);
+    let rail = |h: &Harness<'_, GausswerkApp>| {
+        h.ctx
+            .memory(|m| m.area_rect(egui::Id::new("commands rail")))
+            .expect("commands rail")
+    };
+    let closed = rail(&harness);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(3);
+    assert_eq!(rail(&harness), closed);
+    harness
+        .get_all_by_label("Decimate…")
+        .next()
+        .expect("button")
+        .hover();
+    harness.run_steps(3);
+    assert_eq!(rail(&harness), closed);
+}
+
+/// A toggle's tooltip is one card, its name above what it does: egui shows
+/// each tooltip a widget adds as a card of its own.
+#[test]
+fn a_toggles_tooltip_is_one_card() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.run_steps(2);
+    harness.get_by_label("Grid").hover();
+    // Past the tooltip delay.
+    for _ in 0..10 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(
+        harness
+            .query_by_label_contains("Lines on the ground plane")
+            .is_some()
+    );
+    let cards = harness.ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .iter()
+            .filter(|layer| layer.order == egui::Order::Tooltip)
+            .count()
+    });
+    assert_eq!(cards, 1);
+}
+
+/// In a viewport too short for both rails, the commands rail folds into
+/// one button whose flyout holds its buttons; Escape closes the flyout
+/// before the open command.
+#[test]
+fn the_commands_rail_folds_in_a_short_window() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.set_size(egui::vec2(1200.0, 460.0));
+    harness.run_steps(4);
+    harness.get_by_label("Box Select (Q)");
+    assert!(harness.query_by_label("Decimate…").is_none());
+    harness.get_by_label(rail::COMMANDS).click();
+    harness.run_steps(2);
+    shot(&mut harness, "commands_folded");
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.query_by_label("Fill Holes…").is_none());
+    harness.get_by_label(rail::COMMANDS).click();
     harness.run_steps(2);
     harness.get_by_label("Fill Holes…");
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     assert!(harness.query_by_label("Fill Holes…").is_none());
     assert!(harness.state().dialogs.is_open("Decimate"));
-    key(&mut harness, Key::Escape, Modifiers::NONE);
-    harness.run_steps(2);
-    assert!(harness.state().dialogs.command().is_none());
-    harness.get_by_label("Decimate…").click();
-    harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
-    // The active tool stays, and keeps its role's button.
-    harness.get_by_label("Lasso Select (Q)");
-
-    // An action picked in a flyout runs (Crop adds a crop volume), and its
-    // role's button shows it from then on.
-    harness.get_by_label("Decimate…").click_secondary();
-    harness.run_steps(2);
-    harness.get_by_label("Crop (C)").click();
-    harness.run_steps(2);
-    assert!(doc(&harness).layers()[0].crop.is_some());
-    harness.get_by_label("Crop (C)");
-    // Kept between sessions.
-    let saved = harness.state_mut().persisted();
-    let current = saved.rail_current.0.expect("saved");
-    assert_eq!(current["Select"], "Lasso Select");
-    assert_eq!(current["Clean up"], "Crop");
-    let mut next = harness_with(grid_cloud()).expect("a GPU adapter");
-    next.state_mut().rail.current = current;
-    next.run_steps(2);
-    next.get_by_label("Crop (C)");
-    // The active tool (Box Select at the start) wins over Lasso Select,
-    // used last.
-    next.get_by_label("Box Select (Q)");
 }
 
-#[test]
-fn commands_pin_to_the_rail() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    harness.run_steps(2);
-    // In a flyout, the pin at the end of a command's row, shown while the
-    // pointer is on it; the flyout stays open for more.
-    harness.get_by_label("Crop (C)").click_secondary();
-    harness.run_steps(2);
-    harness.get_by_label("Decimate…").hover();
-    harness.run_steps(2);
-    harness.get_by_label("Pin Decimate to the rail").click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().rail.pinned, ["Decimate"]);
-    harness.get_by_label("Fill Holes…");
-    shot(&mut harness, "rail_pin_toggle");
-    key(&mut harness, Key::Escape, Modifiers::NONE);
-    harness.run_steps(2);
-
-    // In the command palette, the same.
-    key(&mut harness, Key::K, Modifiers::COMMAND);
-    harness.event(Event::Text("primitives".into()));
-    harness.run_steps(2);
-    harness.get_by_label("Primitives").hover();
-    harness.run_steps(2);
-    harness.get_by_label("Pin Primitives to the rail").click();
-    harness.run_steps(2);
-    assert!(harness.state().palette.is_open());
-    assert_eq!(harness.state().rail.pinned, ["Decimate", "Primitives"]);
-    key(&mut harness, Key::Escape, Modifiers::NONE);
-    harness.run_steps(2);
-    let saved = harness.state_mut().persisted();
-    assert_eq!(
-        saved.rail_pinned.0.unwrap_or_default(),
-        ["Decimate", "Primitives"]
-    );
-
-    // A pinned command's button, under the roles', opens it.
-    harness.get_by_label("Decimate…").click();
-    harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
-    shot(&mut harness, "rail_pinned");
-    // The badge in its corner, shown while the pointer is on it, unpins it.
-    // (Primitives is also on Create's button, before.)
-    let buttons: Vec<_> = harness.get_all_by_label("Primitives…").collect();
-    assert_eq!(buttons.len(), 2);
-    buttons[1].hover();
-    harness.run_steps(2);
-    harness
-        .get_by_label("Unpin Primitives from the rail")
-        .click();
-    harness.run_steps(2);
-    assert_eq!(harness.state().rail.pinned, ["Decimate"]);
-}
-
+/// The column's context area shows the sections until a page or a command
+/// opens in their place: from a menu, the palette or a plugin.
+/// Closing it, or asking for a section, brings the sections back. While the
+/// panels are hidden, what's open floats as a window.
 #[test]
 fn pages_open_in_place_of_the_sections() {
     let Some(mut harness) = harness_with(grid_cloud()) else {
@@ -751,7 +776,7 @@ fn a_finished_job_s_toast_undoes_its_edit() {
 
 /// The options bar holds only the active tool's options; the view bar,
 /// at the viewport's other corner, the view's toggles (the View menu has
-/// them too); the rail only the roles and pinned commands.
+/// them too); the rails only the tools' and commands' buttons.
 #[test]
 fn the_options_bar_holds_the_tools_options_and_the_view_bar_the_views() {
     let Some(mut harness) = harness() else {
@@ -773,9 +798,12 @@ fn the_options_bar_holds_the_tools_options_and_the_view_bar_the_views() {
         area("view bar"),
         harness.state().viewport.rect,
     );
-    // In the viewport's top corners, apart.
+    // At the viewport's top, right of the tools rail, and in its top right
+    // corner, apart.
+    let rail = area("rail");
     assert!(
-        (options.left() - view.left() - EDGE_MARGIN).abs() < 1.0
+        (options.left() - rail.right() - EDGE_MARGIN).abs() < 1.0
+            && (options.top() - view.top() - EDGE_MARGIN).abs() < 1.0
             && (view.right() - view_bar.right() - EDGE_MARGIN).abs() < 1.0
             && options.right() < view_bar.left(),
         "{options:?} {view_bar:?} in {view:?}"

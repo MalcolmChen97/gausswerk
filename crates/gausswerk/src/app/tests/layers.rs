@@ -2,7 +2,6 @@
 //! opening, projects, unsaved changes.
 
 use super::*;
-use gw_plugin_api::Role;
 
 #[test]
 fn duplicate_paste_and_layer_operations() {
@@ -11,7 +10,7 @@ fn duplicate_paste_and_layer_operations() {
         return;
     };
     // Select the left half and duplicate it into a new layer.
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -139,7 +138,7 @@ fn hide_lock_and_incremental_gpu_updates() {
     assert_eq!(lit_pixels(&mut harness), shown);
 
     // Lock the left half: Select All then skips it.
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(

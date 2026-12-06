@@ -4,7 +4,7 @@
 use gw_core::{ColorAdjust, ContactShadowSettings, Layer, LayerChange};
 use gw_plugin_api::egui;
 use gw_plugin_api::{ActiveObject, EditorContext, Panel, Section, SectionGroup, gw_core, icons};
-use gw_plugin_kit::widgets::icon_toggle;
+use gw_plugin_kit::widgets::icon_toggle_help;
 
 use crate::LayersPanel;
 
@@ -178,38 +178,44 @@ impl Panel for LightSection {
         ui.spacing_mut().item_spacing.x = 2.0;
         // Right to left: the last one first.
         if !layer.is_mesh()
-            && icon_toggle(ui, layer.relit, icons::SUN, "Relit")
-                .on_hover_text(
-                    "Follows the environment and the sun when splats are relit (the \
-                     Scene's Relight). Turn it off for splats that aren't lit surfaces, like a sky, or \
-                     that already have the scene's light (like a mesh baked to splats).",
-                )
-                .clicked()
+            && icon_toggle_help(
+                ui,
+                layer.relit,
+                icons::SUN,
+                "Relit",
+                "Follows the environment and the sun when splats are relit (the \
+                 Scene's Relight). Turn it off for splats that aren't lit surfaces, like a sky, or \
+                 that already have the scene's light (like a mesh baked to splats).",
+            )
+            .clicked()
         {
             let change = LayerChange::Relit(!layer.relit);
             LayersPanel::change_layer(ctx, index, "Relit", change);
         }
         let mut contact = layer.contact_shadows;
-        if icon_toggle(
+        if icon_toggle_help(
             ui,
             contact.receives,
             icons::SQUARE_HALF_BOTTOM,
             "Receives shadows",
+            &format!("{CONTACT}\n\nGets darker where something blocks its sky."),
         )
-        .on_hover_text(format!(
-            "{CONTACT}\n\nGets darker where something blocks its sky."
-        ))
         .clicked()
         {
             contact.receives = !contact.receives;
         }
-        if icon_toggle(ui, contact.casts, icons::CIRCLE_HALF_TILT, "Casts shadows")
-            .on_hover_text(format!(
+        if icon_toggle_help(
+            ui,
+            contact.casts,
+            icons::CIRCLE_HALF_TILT,
+            "Casts shadows",
+            &format!(
                 "{CONTACT}\n\nBlocks the sky for the layers around it. Turning this off for \
                  big or far-away layers (like the rest of a neighborhood) also makes contact \
                  shadows faster, and for meshes keeps the shadow maps sharp."
-            ))
-            .clicked()
+            ),
+        )
+        .clicked()
         {
             contact.casts = !contact.casts;
         }

@@ -1,6 +1,6 @@
-//! The bars floating over the viewport (the rail on its left edge, the
-//! options bar at its top left, the view bar at its top right), the
-//! instructions' text and the Controls window.
+//! The bars floating over the viewport (the two rails on its left edge,
+//! the options bar beside the tools rail, the view bar at its top right),
+//! the instructions' text and the Controls window.
 
 use eframe::egui::{self, RichText};
 use gw_core::DepthLimit;
@@ -8,7 +8,7 @@ use gw_plugin_api::{Asker, Menu, SelectionSettings, SharedOptions, icons};
 use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
-use super::rail::Member;
+use super::rail::{Member, RAIL_WIDTH};
 use super::viewport_tab::{EDGE_MARGIN, show_pivoted};
 use super::{GausswerkApp, menus, tool_keys};
 use crate::viewport::ViewSettings;
@@ -25,10 +25,11 @@ const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle
                            Right drag: fly";
 
 impl GausswerkApp {
-    /// The bars floating over the viewport `rect`: the options bar at its
-    /// top left, as wide as the tool's options; the view bar at its top
-    /// right; the rail on its left edge, centered in the height below the
-    /// options bar, as tall as its buttons (scrolling when that's too short).
+    /// The bars floating over the viewport `rect`: the tools rail at its
+    /// top left, as tall as its buttons (scrolling when the viewport is
+    /// shorter); the options bar right of it, as wide as the tool's options;
+    /// the view bar at the top right; the commands rail at the bottom left,
+    /// folded into one button when it doesn't fit under the tools rail.
     pub(super) fn toolbars(&mut self, ctx: &egui::Context, rect: egui::Rect) -> Bars {
         let frame = self.theme.float_frame(&ctx.global_style());
         let area = egui::Area::new(egui::Id::new("view bar"))
@@ -46,55 +47,71 @@ impl GausswerkApp {
         })
         .response
         .rect;
-        let options_width = view_bar.left() - rect.left() - 3.0 * EDGE_MARGIN;
-        let options = egui::Area::new(egui::Id::new("tool options"))
-            .fixed_pos(rect.left_top() + egui::vec2(EDGE_MARGIN, EDGE_MARGIN))
+        let (top, bottom) = (rect.top() + EDGE_MARGIN, rect.bottom() - EDGE_MARGIN);
+        let margin = egui::Margin::symmetric(4, 6);
+        let tools_rail = egui::Area::new(egui::Id::new("rail"))
+            .fixed_pos(egui::pos2(rect.left() + EDGE_MARGIN, top))
+            .constrain_to(rect)
+            .show(ctx, |ui| {
+                // An area offers what it had last frame: room to grow into.
+                ui.set_max_height(bottom - top);
+                frame.inner_margin(margin).show(ui, |ui| {
+                    let picked = egui::ScrollArea::vertical()
+                        .id_salt("tools rail")
+                        .max_height(bottom - top - margin.sum().y)
+                        .show(ui, |ui| {
+                            ui.set_width(RAIL_WIDTH);
+                            self.tools_rail(ui)
+                        })
+                        .inner;
+                    self.pick(picked);
+                });
+            })
+            .response
+            .rect;
+        let left = tools_rail.right() + EDGE_MARGIN;
+        // None left in a window too narrow for it: the bar scrolls.
+        let options_width = (view_bar.left() - left - EDGE_MARGIN).max(0.0);
+        egui::Area::new(egui::Id::new("tool options"))
+            .fixed_pos(egui::pos2(left, top))
             .constrain_to(rect)
             .show(ctx, |ui| {
                 // An area offers what it had last frame: room to grow into.
                 ui.set_max_width(options_width);
                 self.options_bar(ui, frame, options_width)
-            })
-            .inner;
-        let top = options.map_or(rect.top(), |r| r.bottom()) + EDGE_MARGIN;
-        let bottom = rect.bottom() - EDGE_MARGIN;
-        let margin = egui::Margin::symmetric(4, 6);
-        let max_height = bottom - top - margin.sum().y;
-        let area = egui::Area::new(egui::Id::new("rail"))
-            .pivot(egui::Align2::LEFT_CENTER)
-            .fixed_pos(egui::pos2(rect.left() + EDGE_MARGIN, (top + bottom) / 2.0))
+            });
+        // Folded when it didn't fit under the tools rail, unfolded (as last
+        // measured, at first assumed to fit).
+        let unfolded_id = egui::Id::new("commands rail unfolded height");
+        let unfolded = ctx.data(|d| d.get_temp::<f32>(unfolded_id)).unwrap_or(0.0);
+        let folded = unfolded > bottom - tools_rail.bottom() - EDGE_MARGIN;
+        let area = egui::Area::new(egui::Id::new("commands rail"))
+            .pivot(egui::Align2::LEFT_BOTTOM)
+            .fixed_pos(egui::pos2(rect.left() + EDGE_MARGIN, bottom))
             .constrain_to(rect);
-        let rail = show_pivoted(ctx, area, |ui| {
-            // An area offers what it had last frame: room to grow into.
-            ui.set_max_height(bottom - top);
-            frame
-                .inner_margin(margin)
-                .show(ui, |ui| self.tool_strip(ui, max_height));
+        let commands_rail = show_pivoted(ctx, area, |ui| {
+            frame.inner_margin(margin).show(ui, |ui| {
+                if !folded {
+                    ui.set_width(RAIL_WIDTH);
+                }
+                let picked = self.commands_rail(ui, folded);
+                self.pick(picked);
+            });
         })
         .response
         .rect;
+        if !folded {
+            ctx.data_mut(|d| d.insert_temp(unfolded_id, commands_rail.height()));
+        }
         Bars {
             view_bar_bottom: view_bar.bottom(),
-            rail_right: rail.right(),
+            rail_right: tools_rail.right().max(commands_rail.right()),
         }
     }
 
-    /// The roles' buttons and the pinned commands ([`super::rail`]),
-    /// scrolling when they're taller than `max_height`.
-    fn tool_strip(&mut self, ui: &mut egui::Ui, max_height: f32) {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        let chosen = egui::ScrollArea::vertical()
-            .id_salt("tool strip")
-            .max_height(max_height)
-            .show(ui, |ui| {
-                ui.set_width(STRIP_BUTTON);
-                ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    self.role_buttons(ui)
-                })
-                .inner
-            })
-            .inner;
-        match chosen {
+    /// Does what a click on a rail's button asks for.
+    fn pick(&mut self, picked: Option<Member>) {
+        match picked {
             Some(Member::Tool(i)) => self.set_tool(Some(i)),
             Some(Member::Command(title)) => self.show_panel(&title),
             Some(Member::Action(name)) => self.run_rail_action(&name),
@@ -121,7 +138,7 @@ impl GausswerkApp {
         let mut prepared = frame.begin(ui);
         prepared
             .content_ui
-            .set_max_width(max_width - frame.inner_margin.sum().x);
+            .set_max_width((max_width - frame.inner_margin.sum().x).max(0.0));
         egui::ScrollArea::horizontal()
             .id_salt("tool options")
             .show(&mut prepared.content_ui, |ui| {
@@ -377,47 +394,65 @@ impl GausswerkApp {
 pub(super) struct Bars {
     /// The view bar's bottom: the view cube goes under it.
     pub(super) view_bar_bottom: f32,
-    /// The rail's right edge: what's at the viewport's lower left goes right
-    /// of it.
+    /// The rails' right edge: what's at the viewport's lower left (the
+    /// command panel) goes right of it.
     pub(super) rail_right: f32,
 }
 
 /// The view bar's toggles: the splat rings and Mip-Splatting filter, the
 /// overlays, then the projection. The View menu has them all too.
 fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCamera) {
-    let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label| {
-        let response = widgets::icon_toggle(ui, *on, icon, label);
-        if response.clicked() {
+    let toggle = |ui: &mut egui::Ui, on: &mut bool, icon, label, help| {
+        if widgets::icon_toggle_help(ui, *on, icon, label, help).clicked() {
             *on ^= true;
         }
-        response
     };
-    toggle(ui, &mut view.rings, icons::CIRCLES_THREE, "Splat rings (O)")
-        .on_hover_text(ViewSettings::RINGS_HELP);
+    toggle(
+        ui,
+        &mut view.rings,
+        icons::CIRCLES_THREE,
+        "Splat rings (O)",
+        ViewSettings::RINGS_HELP,
+    );
     toggle(
         ui,
         &mut view.mip_filter,
         icons::WAVE_SINE,
         "Mip-Splatting filter (M)",
-    )
-    .on_hover_text(ViewSettings::MIP_FILTER_HELP);
+        ViewSettings::MIP_FILTER_HELP,
+    );
     ui.separator();
-    toggle(ui, &mut view.view_cube, icons::CUBE_FOCUS, "View cube")
-        .on_hover_text("Click a face to look from that side; drag to orbit.");
+    toggle(
+        ui,
+        &mut view.view_cube,
+        icons::CUBE_FOCUS,
+        "View cube",
+        "Click a face to look from that side; drag to orbit.",
+    );
     toggle(
         ui,
         &mut view.origin_axes,
         icons::VECTOR_THREE,
         "Origin axes",
-    )
-    .on_hover_text("The world X, Y and Z axes at the origin.");
-    toggle(ui, &mut view.grid, icons::GRID_FOUR, "Grid")
-        .on_hover_text("Lines on the ground plane, with the horizontal axes in color.");
+        "The world X, Y and Z axes at the origin.",
+    );
+    toggle(
+        ui,
+        &mut view.grid,
+        icons::GRID_FOUR,
+        "Grid",
+        "Lines on the ground plane, with the horizontal axes in color.",
+    );
     ui.separator();
     let ortho = camera.projection == Projection::Orthographic;
-    if widgets::icon_toggle(ui, ortho, icons::PERSPECTIVE, "Orthographic (5)")
-        .on_hover_text("Off: perspective.")
-        .clicked()
+    if widgets::icon_toggle_help(
+        ui,
+        ortho,
+        icons::PERSPECTIVE,
+        "Orthographic (5)",
+        "Off: perspective.",
+    )
+    .clicked()
     {
         camera.toggle_projection();
     }
@@ -488,7 +523,7 @@ pub(super) fn strip_button_with(
 /// A tool's tooltip: its name and key (`label`), what it does and how to
 /// use it.
 pub(super) fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
-    ui.set_max_width(280.0);
+    ui.set_max_width(widgets::TOOLTIP_WIDTH);
     ui.label(RichText::new(label).strong());
     if let Some(description) = tool.description() {
         ui.label(description);
@@ -526,15 +561,13 @@ fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, shared
         widgets::selection_mode(ui, &mut settings.mode, true);
     }
     if shared.whole_gaussian
-        && widgets::icon_toggle(
+        && widgets::icon_toggle_help(
             ui,
             settings.whole_gaussian,
             icons::CIRCLE_HALF,
             "Whole Gaussian",
-        )
-        .on_hover_text(
             "Select every splat (and mesh face) the shape touches, not only those whose \
-                 center is inside.",
+             center is inside.",
         )
         .clicked()
     {

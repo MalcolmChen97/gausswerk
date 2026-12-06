@@ -13,7 +13,7 @@ use gw_plugin_api::DialogAction;
 impl GausswerkApp {
     /// The main action of the tool `i`, if it's a command with handles,
     /// asked with the frame's context.
-    fn tool_action(&mut self, i: usize) -> Option<DialogAction> {
+    pub(super) fn tool_action(&mut self, i: usize) -> Option<DialogAction> {
         let (camera, busy, target) = (
             self.camera_focus(),
             self.tool_busy(),

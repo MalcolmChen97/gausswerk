@@ -136,16 +136,15 @@ only.
   unit is ("1 unit = 50.0 cm") and clears it.
 - **Enter runs the open command**, unless a field is being typed in or the
   active tool takes Enter (Crop, Lattice, Align and Level apply with it).
-- **The rail has a button per role**, tools and commands together: Select, Transform,
-  Clean up, Color, Measure and Create (and More, for plugins that pick none). A button
-  shows the role's tool or command used last and does what it shows; the mark in its
-  corner, a right-click or holding it opens its flyout of all of them, commands ending
-  in "…". A tool's key makes it its role's button's, and the choice is kept between
-  sessions. Crop is in Clean up; Outer Shell and Select by Attributes are in Select.
-  The command palette says which role a command is in.
-- **Commands pin to the rail.** The pin at the end of a command's row in a rail flyout or
-  the command palette gives it a button of its own under the roles'; the badge in that
-  button's corner unpins it. Pins are kept between sessions.
+- **Two rails at the viewport's left edge, every tool and command with a button in
+  sight.** The tools rail at the top, with the active tool's options beside it; the
+  commands rail at the bottom, with the open command's panel beside it, so the active
+  tool (filled) and the open command (outlined) aren't side by side. Both are two buttons
+  wide and grouped by role: Select, Transform, Clean up, Color, Measure and Create (and
+  More, for plugins that pick none). Crop is in Clean up; Outer Shell and Select by
+  Attributes are in Select; Lattice, Align and Level are commands. In a window too short
+  for both, the commands rail folds into one button whose flyout holds it. The command
+  palette says which role a command is in.
 - **The top bar** has File, Edit, View and Help, folded into ☰ in a narrow window; the
   Splats and Window menus are gone. Commands are on the rail and in the palette, the
   history is in Edit and in Undo's dropdown, Hide Panels and plugins' pages are in View.
@@ -179,6 +178,10 @@ only.
   change it with `Edit::SetLighting`, previewed with `EditorContext::preview_lighting`
   while dragged. `Scene::lighting` is gone: a project reader calls
   `Document::set_lighting`. `EditorContext::new` takes no lighting.
+- **`widgets::icon_toggle_help` and `icon_value_help`**: an icon toggle whose tooltip says
+  what it does under its name, in one card, like the rails' (a further `on_hover_text`
+  shows as a second card under the first); `widgets::help_tooltip(title, help)` draws
+  such a tooltip for other widgets.
 - **`Panel::selection_bar(ctx)`**: a dialog that works on the selection gives a `BarButton`
   while it fits, and the selection bar suggests it, opening its panel.
 - **Breaking: the environment map is the document's too** (`Snapshot::environment`).
@@ -210,7 +213,7 @@ only.
   and **`AppliesTo::crop_volumes`** (`AppliesTo::CROP_VOLUMES`) a section's for it.
 - **`EditorContext::layer_preview`**: a layer as previewed so far this frame, for
   handles that follow what the tool drags.
-- **`MenuItem::role`** puts a menu item on the rail, in its role's flyout after the tools,
+- **`MenuItem::role`** puts a menu item on the tools rail, in its role's group after the tools,
   as a one-click action with **`MenuItem::icon`**.
 - **Breaking: a crop's volumes are turned on and off one by one**: `Crop::enabled` is
   `CropVolume::enabled`, `Crop::is_on` says whether any is on and `Crop::volumes_on`

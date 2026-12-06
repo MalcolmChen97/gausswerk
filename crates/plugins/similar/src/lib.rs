@@ -199,13 +199,13 @@ impl Tool for SimilarSelect {
             );
         self.changed |= response.changed();
         self.dragging |= response.dragged();
-        let response = widgets::icon_toggle(
+        let response = widgets::icon_toggle_help(
             ui,
             self.similarity.ignore_lightness,
             icons::SUN_DIM,
             "Ignore brightness",
-        )
-        .on_hover_text("Compare only hue and colorfulness, so shaded and lit parts match.");
+            "Compare only hue and colorfulness, so shaded and lit parts match.",
+        );
         if response.clicked() {
             self.similarity.ignore_lightness ^= true;
             self.changed = true;

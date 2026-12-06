@@ -1,7 +1,6 @@
 //! Moving things: the gizmo, the Placement section, the lattice, local axes, soft selection.
 
 use super::*;
-use gw_plugin_api::Role;
 
 #[test]
 fn gizmo_moves_whole_cloud_or_selection() {
@@ -38,7 +37,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     assert_eq!(doc.layers()[0].transform, gw_core::Trs::IDENTITY);
 
     // Select the left half, then move only that.
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(

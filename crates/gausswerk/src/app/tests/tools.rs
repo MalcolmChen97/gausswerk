@@ -2,7 +2,7 @@
 //! jobs), Measure, Level and Align, COLMAP captures and view jobs.
 
 use super::*;
-use gw_plugin_api::{ActiveObject, Role};
+use gw_plugin_api::ActiveObject;
 
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
@@ -11,7 +11,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
         return;
     };
     // Select the left half of the grid: a flat patch in the z = 0 plane.
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -559,7 +559,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
 
     // With a selection, only selected splats get paint. (The box takes the
     // half with x > 0: the camera looks at the grid from behind.)
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -1053,7 +1053,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
     assert_eq!(doc(&harness).measurements(), kept);
 
     // Selecting splats hands the active object to the layer they're in.
-    rail_pick(&mut harness, Role::Select, "Box Select (Q)");
+    rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
     let view = harness.state().viewport.rect;
     drag(
@@ -1259,7 +1259,7 @@ fn level_tool_levels_the_plane_through_clicked_points() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    rail_pick(&mut harness, Role::Transform, "Level");
+    rail_pick(&mut harness, "Level");
     harness.step();
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
@@ -1309,7 +1309,7 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    rail_pick(&mut harness, Role::Transform, "Level");
+    rail_pick(&mut harness, "Level");
     harness.step();
     // The options bar shows the new tool's options from the next frame.
     harness.run_steps(2);
@@ -1378,7 +1378,7 @@ fn align_tool_fits_a_layer_to_point_pairs() {
     harness.state_mut().camera.distance *= 1.6;
     harness.step();
 
-    rail_pick(&mut harness, Role::Transform, "Align");
+    rail_pick(&mut harness, "Align");
     harness.step();
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),

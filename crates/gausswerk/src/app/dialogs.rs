@@ -234,7 +234,6 @@ impl GausswerkApp {
             self.dialogs.close_page();
             self.activate_object_with(title);
         } else if column::is_dialog(&panels, title) {
-            self.note_command(&panels, title);
             // One command at a time: a command with handles is left (keeping
             // its work), its tool going back to the one before.
             if self.dialogs.tool_command().is_some() {

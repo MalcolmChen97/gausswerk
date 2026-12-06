@@ -405,6 +405,7 @@ fn overlays(harness: &Harness<'_, GausswerkApp>) -> Vec<egui::Rect> {
         ("command panel", egui::Order::Middle),
         ("view bar", egui::Order::Middle),
         ("rail", egui::Order::Middle),
+        ("commands rail", egui::Order::Middle),
         ("instructions", egui::Order::Middle),
         ("selection_bar", egui::Order::Middle),
         ("toasts", egui::Order::Foreground),
@@ -676,15 +677,9 @@ fn splat_sphere(r: f32, count: usize) -> SplatCloud {
 /// Shows the panel `title`: a section unfolds, a page or a command opens
 /// in the column (whose first frame is a sizing pass, so two steps).
 /// Picks `label` (a tool's name and key, or a command's name and "…") on
-/// the rail: on its role's button if that shows it, else in the role's
-/// flyout.
-fn rail_pick(harness: &mut Harness<'_, GausswerkApp>, role: gw_plugin_api::Role, label: &str) {
-    if harness.query_by_label(label).is_none() {
-        harness.get_by_label(&rail::flyout_label(role)).click();
-        harness.run_steps(2);
-    }
-    // In the flyout, the row (drawn after the button).
-    harness.get_all_by_label(label).last().expect(label).click();
+/// its rail.
+fn rail_pick(harness: &mut Harness<'_, GausswerkApp>, label: &str) {
+    harness.get_by_label(label).click();
     harness.run_steps(2);
 }
 

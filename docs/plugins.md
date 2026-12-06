@@ -131,12 +131,12 @@ too, the words a user who doesn't know the name would type ("trim" for Crop).
 egui `ui()`, the viewport's `response()`, a 2D `painter()` and a 3D `scene()` painter, the
 camera matrices (`view()`), and the `EditorContext` (below), which it dereferences to; `to_viewport_px` and
 `points_to_px` turn screen positions and lengths into the viewport pixels a
-`SelectionShape` is in. Its `icon` (one of `icons`) and `role` place it on the rail:
-a `Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
-of them), whose button shows the role's tool or command used last and lists the rest, the
-role's commands with them, in its flyout. Its `hint` (how to use it with the mouse) and its
+`SelectionShape` is in. Its `icon` (one of `icons`) and `role` place its button on the
+tools rail at the viewport's top left (the commands rail for a command with handles): a
+`Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
+of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
 `keys` show in the instructions at the viewport's lower right, a row a key, and its
-`options_ui` in the options bar at the viewport's top left, with an `EditorContext` like a
+`options_ui` in the options bar beside the tools rail, with an `EditorContext` like a
 panel's, so a button there can make its edit.
 A tool whose work ends in one action (place points, then align; bend a lattice, then
 apply it) is a **command with handles**: its `action()` returns that action's
@@ -198,8 +198,8 @@ Read these for more:
 
 A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport (the
 outliner on top, the panel whose `is_outliner()` is true, the built-in Layers panel, and
-the context area below it), or, for a command, in its panel at the viewport's lower left. Its `icon` shows before its title in the View menu, the rail's
-flyouts and the palette. Choose its kind by what it's for:
+the context area below it), or, for a command, in its panel at the viewport's lower left. Its `icon` shows before its title in the View menu and the
+palette, and is a command's button on the commands rail. Choose its kind by what it's for:
 
 - a **page** for what's looked at or changed now and then on its own (lighting): opened
   from the View menu or the palette, it takes the context area until it's closed;
@@ -216,8 +216,9 @@ flyouts and the palette. Choose its kind by what it's for:
   it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
   a fact at its right end, a word or a number ("8 cameras", "None"), never a description
   of the settings; `Panel::edited` puts a dot on it while the section isn't at its
-  defaults; `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`),
-  changed without opening it (a choice between modes goes inside, in words).
+  defaults; `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`;
+  `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
+  shows a further `on_hover_text` as a second card), changed without opening it (a choice between modes goes inside, in words).
   `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
   order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
   objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, crop
@@ -233,8 +234,8 @@ flyouts and the palette. Choose its kind by what it's for:
   drags it);
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
   (Decimate, Fill Holes, the example's Thin Out), opened in its panel at the viewport's
-  lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the
-  palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
+  lower left from its button on the commands rail beside it (in its `role`'s group, a
+  `Role` as for tools) or the palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
   tooltip, why it can't run now, and the result line: what running it would make, "≈ 2 026
   splats") the app draws as the button at the bottom, beside Close, and `run_action()`
   does it. While its job runs the button and the settings are disabled; the job's progress
@@ -270,7 +271,7 @@ some splats first"). `run` runs it. Besides plain items:
   at the bottom of the viewport while anything is selected, and the viewport's right-click
   menu lists it (Hide, Delete and Frame Selection are, from `plugins/edit-menu` and
   `view-menu`).
-- **On the rail**: `role()` puts it in that role's flyout, after the tools, with its `icon()`,
+- **On the tools rail**: `role()` puts it in that role's group, after the tools, with its `icon()`,
   for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
   makes it the active object, whose section and handles do the rest).
 

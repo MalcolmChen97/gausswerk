@@ -91,16 +91,47 @@ pub fn active_mesh_layer<'d>(
     found
 }
 
+/// The width of a tooltip that explains a control, in points.
+pub const TOOLTIP_WIDTH: f32 = 280.0;
+
+/// A tooltip naming a control (`title`, with its key if it has one) above
+/// what it does (`help`, left out if empty), in one card: for
+/// `response.on_hover_ui(help_tooltip(..))`. egui shows each `on_hover_*`
+/// call on a widget as a card of its own, stacked, so a widget's whole
+/// tooltip goes in one call.
+pub fn help_tooltip<'a>(title: &'a str, help: &'a str) -> impl FnOnce(&mut Ui) + 'a {
+    move |ui| {
+        ui.set_max_width(TOOLTIP_WIDTH);
+        ui.label(RichText::new(title).strong());
+        if !help.is_empty() {
+            ui.label(help);
+        }
+    }
+}
+
 /// A toggle button showing `icon`. `label` is its tooltip and its accessible
-/// name (what screen readers and UI tests find it by); a further
-/// `on_hover_text` adds lines to the tooltip.
+/// name (what screen readers and UI tests find it by). For a tooltip that
+/// says more, use [`icon_toggle_help`]: a further `on_hover_text` would
+/// show as a second card.
 pub fn icon_toggle(ui: &mut Ui, selected: bool, icon: &str, label: &str) -> Response {
+    icon_toggle_help(ui, selected, icon, label, "")
+}
+
+/// Like [`icon_toggle`], with `help` (what it does) under `label` in its
+/// tooltip.
+pub fn icon_toggle_help(
+    ui: &mut Ui,
+    selected: bool,
+    icon: &str,
+    label: &str,
+    help: &str,
+) -> Response {
     let button = egui::Button::selectable(selected, RichText::new(icon).size(ICON_SIZE));
     let response = ui.add(button);
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::Button, response.enabled(), selected, label)
     });
-    response.on_hover_text(label)
+    response.on_hover_ui(help_tooltip(label, help))
 }
 
 /// Like [`icon_toggle`], with `value` set to `option` when clicked.
@@ -111,7 +142,19 @@ pub fn icon_value<T: PartialEq>(
     icon: &str,
     label: &str,
 ) -> Response {
-    let mut response = icon_toggle(ui, *value == option, icon, label);
+    icon_value_help(ui, value, option, icon, label, "")
+}
+
+/// Like [`icon_value`], with `help` under `label` in its tooltip.
+pub fn icon_value_help<T: PartialEq>(
+    ui: &mut Ui,
+    value: &mut T,
+    option: T,
+    icon: &str,
+    label: &str,
+    help: &str,
+) -> Response {
+    let mut response = icon_toggle_help(ui, *value == option, icon, label, help);
     if response.clicked() && *value != option {
         *value = option;
         response.mark_changed();
@@ -201,9 +244,7 @@ pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool
         } else {
             what.to_owned()
         };
-        changed |= icon_value(ui, mode, option, icon, option.label())
-            .on_hover_text(tip)
-            .changed();
+        changed |= icon_value_help(ui, mode, option, icon, option.label(), &tip).changed();
     }
     changed
 }

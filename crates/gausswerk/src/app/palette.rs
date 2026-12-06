@@ -117,8 +117,6 @@ struct Entry {
     disabled_hint: Option<String>,
     /// For on/off settings: whether it's on.
     checked: Option<bool>,
-    /// A command's title, for its pin ([`super::rail::pin_toggle`]).
-    pin: Option<String>,
     action: Action,
 }
 
@@ -141,7 +139,6 @@ impl Entry {
             enabled: true,
             disabled_hint: None,
             checked: None,
-            pin: None,
             action,
         }
     }
@@ -182,11 +179,6 @@ impl Entry {
         if !enabled {
             self.disabled_hint = Some(why_not.to_owned());
         }
-        self
-    }
-
-    fn pin(mut self, title: &str) -> Self {
-        self.pin = Some(title.to_owned());
         self
     }
 
@@ -420,7 +412,6 @@ impl GausswerkApp {
                     &panel.icon,
                     Action::Page(Page::Panel(panel.title.clone())),
                 )
-                .pin(&panel.title)
             });
         }
     }
@@ -691,7 +682,6 @@ impl GausswerkApp {
         let entries = self.palette_entries(ctx);
         let repeat = self.repeat_entry(ctx);
         let palette = &mut self.palette;
-        let rail = &mut self.rail;
         let (list, headings) = listed(
             &entries,
             repeat.as_ref(),
@@ -768,9 +758,6 @@ impl GausswerkApp {
                             }
                             let highlighted = row == palette.highlighted;
                             let response = entry_row(ui, entry, highlighted);
-                            if let Some(title) = &entry.pin {
-                                super::rail::pin_toggle(ui, response.rect, rail, title);
-                            }
                             if highlighted && palette.scroll_to_highlighted {
                                 response.scroll_to_me(None);
                             }
@@ -965,9 +952,6 @@ fn entry_row(ui: &mut egui::Ui, entry: &Entry, highlighted: bool) -> egui::Respo
     );
 
     let mut right = rect.right() - 8.0;
-    if entry.pin.is_some() {
-        right -= super::rail::PIN_WIDTH;
-    }
     let r = painter.text(
         egui::pos2(right, mid),
         egui::Align2::RIGHT_CENTER,
