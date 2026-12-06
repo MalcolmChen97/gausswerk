@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
-use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
+use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
 use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
@@ -69,6 +69,12 @@ pub(super) struct PendingSelection {
     pub(super) face_preview: Option<FacePreview>,
     /// The faces as its paint would leave them so far ([`Self::paint`]).
     pub(super) painted_faces: Option<Arc<DrawnParts>>,
+    /// The layer it selects in, the active one (the GPU hits no other's
+    /// splats); `None` for a click, which hits any layer's (see
+    /// [`clicked_layer`]), and for hits a tool or a plugin takes.
+    pub(super) layer: Option<usize>,
+    /// It's a click ([`SelectionShape::Click`]).
+    pub(super) click: bool,
 }
 
 /// Faces to highlight: per placed primitive, a key for their vertex
@@ -128,6 +134,13 @@ impl GausswerkApp {
                 }
                 _ => None,
             };
+            let click = matches!(step.shape, SelectionShape::Click { .. });
+            let layer = match (&self.document, &step.purpose) {
+                (Some(doc), StrokeUse::Select) if answer_to.is_none() && !click => {
+                    Some(doc.active_layer())
+                }
+                _ => None,
+            };
             self.selecting.pending = Some(PendingSelection {
                 mode: step.mode,
                 label: step
@@ -142,6 +155,8 @@ impl GausswerkApp {
                 faces,
                 face_preview: None,
                 painted_faces: None,
+                layer,
+                click,
             });
         }
         if let Some(pending) = &mut self.selecting.pending {
@@ -157,7 +172,7 @@ impl GausswerkApp {
                 // (A tool's hits aren't a selection to show.)
                 if pending.tool.is_none() {
                     let masks = masks_faces(self.render_state.as_ref());
-                    let preview = face_preview(doc, faces, pending.mode, masks);
+                    let preview = face_preview(doc, faces, pending.mode, masks, pending.layer);
                     pending.face_preview = Some(preview);
                 }
                 if let Some(paint) = &pending.paint {
@@ -173,6 +188,7 @@ impl GausswerkApp {
                 depth: step.depth,
                 begin: step.begin,
                 finish: step.finish,
+                layer: pending.layer.and_then(|l| u16::try_from(l).ok()),
             });
         }
         None
@@ -214,10 +230,19 @@ impl GausswerkApp {
                 // Hits read back for splats an undo has taken away since
                 // are left out.
                 let splats = Splats::mask_within(hits, doc.splats().len());
+                let faces = pending.faces.as_ref().map(FaceStroke::hits);
+                // A click on another layer's splat or face selects there.
+                let switch = (pending.click && mode == SelectionMode::Set)
+                    .then(|| clicked_layer(doc, &splats, faces.as_ref()))
+                    .flatten()
+                    .filter(|&layer| layer != doc.active_layer());
                 let mut edits = vec![Edit::Select { splats, mode }];
-                if let Some(faces) = &pending.faces {
-                    let faces = Faces::Hits(faces.hits());
+                if let Some(faces) = faces {
+                    let faces = Faces::Hits(faces);
                     edits.push(Edit::SelectFaces { faces, mode });
+                }
+                if let Some(layer) = switch {
+                    self.set_active_layer(layer);
                 }
                 self.can_edit() && self.edit(&*pending.label, Edit::Batch(edits))
             }
@@ -272,17 +297,47 @@ pub(super) fn highlight_faces(
     }
 }
 
-/// The face selection `stroke` would make with `mode`, for highlighting.
+/// The layer a click selects in: the active one if it hit anything there,
+/// else that of the face it hit (meshes hide the splats behind them), else
+/// that of the splat. `None` if it hit nothing.
+fn clicked_layer(doc: &Document, splats: &Splats, faces: Option<&FaceHits>) -> Option<usize> {
+    let Splats::Mask(words) = splats else {
+        return None;
+    };
+    let splat = words
+        .iter()
+        .enumerate()
+        .find(|(_, w)| **w != 0)
+        .map(|(k, w)| {
+            let i = k * 32 + w.trailing_zeros() as usize;
+            usize::from(doc.layer_of()[i])
+        });
+    let face = faces.and_then(|hits| {
+        hits.iter()
+            .find(|(_, bits)| bits.iter().any(|&w| w != 0))
+            .map(|(key, _)| key.layer)
+    });
+    let active = doc.active_layer();
+    if splat == Some(active) || face == Some(active) {
+        return Some(active);
+    }
+    face.or(splat)
+}
+
+/// The face selection `stroke` would make with `mode`, for highlighting;
+/// with `layer`, in that layer only, as the edit makes it.
 fn face_preview(
     doc: &Document,
     stroke: &FaceStroke,
     mode: SelectionMode,
     masks: bool,
+    layer: Option<usize>,
 ) -> FacePreview {
     let preview = stroke.preview(doc, mode);
     let placed = doc.placed_primitives();
     preview
         .iter()
+        .filter(|(key, _)| layer.is_none_or(|l| key.layer == l))
         .filter_map(|(key, words)| {
             let p = placed.iter().find(|p| p.key == *key)?;
             Some((*key, Id::new(), highlight_faces(p.primitive, words, masks)))

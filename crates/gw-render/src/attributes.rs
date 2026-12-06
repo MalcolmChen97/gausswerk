@@ -467,6 +467,7 @@ pub(crate) mod tests {
             depth: gw_core::DepthLimit::Off,
             begin: true,
             finish: true,
+            layer: None,
         });
         for _ in 0..2 {
             let mut encoder = device.create_command_encoder(&Default::default());

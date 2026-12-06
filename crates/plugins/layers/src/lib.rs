@@ -82,15 +82,18 @@ enum Action {
     ApplyVolume(usize, usize),
     /// Remove crop volume `.1` of layer `.0`.
     RemoveVolume(usize, usize),
+    /// Size and place crop volume `.1` of layer `.0` around the selected
+    /// splats.
+    FitVolume(usize, usize),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
     Duplicate(usize),
-    /// Select the layer's contents: replace the selection, or combine them
-    /// with it as the modifier keys held on the click ask.
-    Select(usize, SelectionMode),
+    /// Make the layer active and select its contents.
+    Select(usize),
     /// Select the faces of node `.1` of layer `.0` and the nodes under
-    /// it, as `Select` does a layer's.
+    /// it (making the layer active): replace the selection, or combine them
+    /// with it as the modifier keys held on the click ask.
     SelectNode(usize, usize, SelectionMode),
     Delete(usize),
     /// Clear the layer's SH bands above the given one.
@@ -224,6 +227,20 @@ impl LayersPanel {
                 };
                 Self::apply_crop(ctx, layer, "Apply Crop Volume", edit);
             }
+            Action::FitVolume(layer, volume) => {
+                let Some(mut crop) = doc.layers()[layer].crop.clone() else {
+                    return;
+                };
+                let (Some(v), Some((lo, hi))) = (
+                    crop.volumes.get_mut(volume),
+                    gw_core::crop::fit_box(doc, layer, true),
+                ) else {
+                    return;
+                };
+                v.volume = gw_core::crop::CropVolume::around(v.shape, lo, hi).volume;
+                let change = LayerChange::Crop(Some(crop));
+                Self::change_layer(ctx, layer, "Fit Crop Volume", change);
+            }
             Action::RemoveVolume(layer, volume) => {
                 let Some(mut crop) = doc.layers()[layer].crop.clone() else {
                     return;
@@ -248,15 +265,11 @@ impl LayersPanel {
                 }
             }
             Action::Duplicate(layer) => ctx.edit("Duplicate Layer", Edit::DuplicateLayer { layer }),
-            Action::Select(layer, mode) => {
-                let name = match mode {
-                    SelectionMode::Set => "Select Layer",
-                    SelectionMode::Add => "Add Layer to Selection",
-                    SelectionMode::Subtract => "Deselect Layer",
-                    SelectionMode::Intersect => "Intersect Selection with Layer",
-                };
-                // A layer holds splats or faces; the other edit changes nothing,
-                // or with `Set` clears what's selected elsewhere.
+            Action::Select(layer) => {
+                // The selection lies in the active layer.
+                ctx.set_active_layer(layer);
+                let mode = SelectionMode::Set;
+                // A layer holds splats or faces; the other edit changes nothing.
                 let splats = Edit::Select {
                     splats: Splats::Layer(layer),
                     mode,
@@ -265,7 +278,7 @@ impl LayersPanel {
                     faces: Faces::Layer(layer),
                     mode,
                 };
-                ctx.edit(name, Edit::Batch(vec![splats, faces]));
+                ctx.edit("Select Layer", Edit::Batch(vec![splats, faces]));
             }
             Action::SelectNode(layer, node, mode) => {
                 let name = match mode {
@@ -274,17 +287,13 @@ impl LayersPanel {
                     SelectionMode::Subtract => "Deselect Node",
                     SelectionMode::Intersect => "Intersect Selection with Node",
                 };
-                // A mesh layer holds no splats: with `Set`, this clears
-                // the splats selected elsewhere, as selecting a layer does.
-                let splats = Edit::Select {
-                    splats: Splats::Layer(layer),
-                    mode,
-                };
+                // The selection lies in the active layer.
+                ctx.set_active_layer(layer);
                 let faces = Edit::SelectFaces {
                     faces: Faces::Hits(node_faces(doc, layer, node)),
                     mode,
                 };
-                ctx.edit(name, Edit::Batch(vec![splats, faces]));
+                ctx.edit(name, faces);
             }
             Action::Delete(layer) => ctx.edit("Delete Layer", Edit::RemoveLayer { layer }),
             Action::ReduceSh(layer, keep) => ctx.edit(
@@ -490,8 +499,9 @@ impl LayersPanel {
             );
             ui.add(egui::Label::new(egui::RichText::new(name).strong().size(15.0)).truncate());
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let fits = ctx.counts().selected > 0 && doc.active_layer() == layer;
                 ui.menu_button(icons::DOTS_THREE, |ui| {
-                    Self::volume_menu(ui, crop, layer, volume, actions);
+                    Self::volume_menu(ui, crop, (layer, volume), fits, actions);
                 })
                 .response
                 .on_hover_text("Apply or remove the volume");
@@ -586,14 +596,25 @@ impl LayersPanel {
     }
 
     /// The commands for crop volume `volume` of layer `layer` (with
-    /// `crop`): in its row's context menu and in its header's ⋯.
+    /// `crop`): in its row's context menu and in its header's ⋯. They act
+    /// on the volume without selecting it, so Fit to selection (offered when
+    /// `fits`: splats of the layer are selected) can use the selection.
     fn volume_menu(
         ui: &mut egui::Ui,
         crop: &gw_core::crop::Crop,
-        layer: usize,
-        volume: usize,
+        (layer, volume): (usize, usize),
+        fits: bool,
         actions: &mut Vec<Action>,
     ) {
+        if ui
+            .add_enabled(fits, egui::Button::new("Fit to selection"))
+            .on_hover_text("Size and place the volume around the selected splats")
+            .on_disabled_hover_text("Select splats of the layer first.")
+            .clicked()
+        {
+            actions.push(Action::FitVolume(layer, volume));
+            ui.close();
+        }
         let on = crop.volumes.get(volume).is_some_and(|v| v.enabled);
         if ui
             .add_enabled(on, egui::Button::new("Apply this volume"))
@@ -649,14 +670,12 @@ impl LayersPanel {
         if ui
             .add_enabled(layer.is_shown(), egui::Button::new("Select contents"))
             .on_hover_text(format!(
-                "Select every {what} in the layer, instead of what was selected · \
-                 Shift: add · Ctrl: subtract · Shift+Ctrl: intersect"
+                "Make the layer active and select every {what} in it"
             ))
             .on_disabled_hover_text("The layer is hidden: show it first.")
             .clicked()
         {
-            let mode = modifier_mode(ui.input(|i| i.modifiers)).unwrap_or(SelectionMode::Set);
-            actions.push(Action::Select(index, mode));
+            actions.push(Action::Select(index));
             ui.close();
         }
         if let Some(crop) = &layer.crop {

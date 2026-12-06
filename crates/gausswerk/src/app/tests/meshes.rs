@@ -833,8 +833,8 @@ fn gizmo_moves_selected_faces() {
     };
     let before = corners(&harness);
 
-    // Everything selected: the splats and the quad's faces move together,
-    // the quad's layer stays where it is.
+    // Everything selected, in the quad's layer (the active one): its faces
+    // move, its layer stays where it is, and the splat layer's splats too.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(harness.state().shared.face_counts.selected, 2);
     key(&mut harness, Key::W, Modifiers::NONE);
@@ -880,11 +880,7 @@ fn gizmo_moves_selected_faces() {
     for (a, b) in after.iter().zip(&before) {
         assert!((a[0] - b[0] - shift).abs() < 1e-4 && a[1] == b[1] && a[2] == b[2]);
     }
-    let splat_shift = d.splats().positions[0][0] - grid_cloud().positions[0][0];
-    assert!(
-        (splat_shift - shift).abs() < 1e-4,
-        "{splat_shift} vs {shift}"
-    );
+    assert_eq!(d.splats().positions[0], grid_cloud().positions[0]);
     // Still selected, and the gizmo follows them.
     assert_eq!(harness.state().shared.face_counts.selected, 2);
 

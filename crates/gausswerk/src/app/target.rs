@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::transform::rotation_part;
-use gw_core::{Edit, SelectionStats};
+use gw_core::{Edit, Faces, SelectionMode, SelectionStats, Splats};
 use gw_plugin_api::TransformTarget;
 
 use super::{GausswerkApp, axes_editor, edit};
@@ -69,12 +69,22 @@ impl GausswerkApp {
         }
     }
 
-    /// Makes `layer` the active one (not an edit, so not undoable); the
-    /// transform target follows it.
+    /// Makes `layer` the active one; the transform target follows it.
+    /// Which layer is active isn't an edit, but the selection lies in the
+    /// active layer only (`docs/ux-grammar.md`): a selection in another one
+    /// is cleared first, as an edit, whose undo brings it back with its
+    /// layer ([`Self::follow_selection`]).
     pub(super) fn set_active_layer(&mut self, layer: usize) {
-        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-            && doc.layers().get(layer).is_some_and(|l| !l.removed)
-        {
+        let Some(doc) = &self.document else {
+            return;
+        };
+        if !doc.layers().get(layer).is_some_and(|l| !l.removed) {
+            return;
+        }
+        if layer != doc.active_layer() {
+            self.clear_selection();
+        }
+        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
             doc.set_active_layer(layer);
             self.target.cache = None;
             self.shared.active_object = None;
@@ -82,11 +92,64 @@ impl GausswerkApp {
     }
 
     /// Makes `object` the active object, and its layer the active layer.
+    /// A part (a node or a crop volume) is selected instead of splats or
+    /// faces: the selection is cleared.
     pub(super) fn set_active_object(&mut self, object: gw_plugin_api::ActiveObject) {
         if let Some(layer) = object.layer() {
             self.set_active_layer(layer);
         }
+        if matches!(
+            object,
+            gw_plugin_api::ActiveObject::Node { .. }
+                | gw_plugin_api::ActiveObject::CropVolume { .. }
+        ) {
+            self.clear_selection();
+        }
         self.shared.active_object = Some(object);
+    }
+
+    /// Clears the selection as an undoable edit, if there is one.
+    fn clear_selection(&mut self) {
+        let selected = self
+            .document
+            .as_ref()
+            .is_some_and(|doc| doc.selected_count() > 0 || doc.selected_face_count() > 0);
+        if selected && self.can_edit() {
+            let mode = SelectionMode::Subtract;
+            let none = Edit::Batch(vec![
+                Edit::Select {
+                    splats: Splats::All,
+                    mode,
+                },
+                Edit::SelectFaces {
+                    faces: Faces::All,
+                    mode,
+                },
+            ]);
+            self.edit("Clear Selection", none);
+        }
+    }
+
+    /// Makes the layer the selection lies in the active one, after undo or
+    /// redo brought a selection back: the selection lies in the active
+    /// layer, and an active part lets go of it, as when selecting.
+    pub(super) fn follow_selection(&mut self) {
+        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+            return;
+        };
+        let splat = doc
+            .selected_indices()
+            .first()
+            .map(|&i| usize::from(doc.layer_of()[i as usize]));
+        let face = || doc.selected_faces().first().map(|(p, _)| p.key.layer);
+        let Some(layer) = splat.or_else(face) else {
+            return;
+        };
+        if layer != doc.active_layer() {
+            doc.set_active_layer(layer);
+            self.target.cache = None;
+        }
+        self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));
     }
 
     /// Whether the selection's local axes are being edited this frame: the

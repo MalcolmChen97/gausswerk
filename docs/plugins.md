@@ -326,6 +326,7 @@ records it as one undo step called `name`:
 ```rust
 use gw_core::{Edit, SelectionMode, Splats, StateChange};
 
+ctx.set_active_layer(1); // the selection lies in the active layer
 ctx.edit("Select Layer", Edit::Select { splats: Splats::Layer(1), mode: SelectionMode::Set });
 ctx.edit("Hide", Edit::SetStates { splats: Splats::Selected, change: StateChange::Hide });
 ctx.edit("Cut", Edit::Batch(vec![/* parts, applied in order */]));
@@ -340,7 +341,9 @@ user. Test them with `gw_core::assert_edit_undoes(&mut doc, edit)`.
 The kinds of edit, each documented on `Edit`:
 
 - selection and states: `Select`, `SetStates` (hide, lock, delete, unhide, unlock), and
-  `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces;
+  `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces. The selection lies in
+  the active layer only: `Select` and `SelectFaces` act there (`Set` also clears what's
+  selected elsewhere), and making another layer active clears the selection first;
 - splats' values: `SetSplats`, with a list per kind of value set (`SplatValues`,
   built with `..Default::default()`), for the selectable ones; `RewriteSplats` sets
   hidden, locked and cropped ones too, for edits that make whole layers over;

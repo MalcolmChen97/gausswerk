@@ -2194,6 +2194,7 @@ mod tests {
             depth: DepthLimit::Off,
             begin: true,
             finish: true,
+            layer: None,
         };
         select_request(
             device, queue, renderer, splats, proj, request, mip_filter, false,
@@ -2440,6 +2441,7 @@ mod tests {
                 depth,
                 begin: true,
                 finish: true,
+                layer: None,
             };
             let proj = test_perspective();
             select_request(
@@ -2544,6 +2546,7 @@ mod tests {
                 depth: DepthLimit::Surface { tolerance: 0.05 },
                 begin: true,
                 finish: true,
+                layer: None,
             };
             select_request(
                 &device,
@@ -2693,6 +2696,7 @@ mod tests {
                 depth: DepthLimit::Off,
                 begin: true,
                 finish: true,
+                layer: None,
             };
             let proj = test_perspective();
             let hits = select_request(
@@ -2739,6 +2743,7 @@ mod tests {
                 depth,
                 begin: true,
                 finish: true,
+                layer: None,
             };
             let proj = test_perspective();
             select_request(
@@ -2780,6 +2785,7 @@ mod tests {
             depth: DepthLimit::Off,
             begin: true,
             finish: true,
+            layer: None,
         };
         let proj = test_perspective();
         let hits = select_request(
@@ -3425,6 +3431,7 @@ mod tests {
                 depth: DepthLimit::Off,
                 begin: true,
                 finish: false,
+                layer: None,
             };
             Some((request, mode))
         };

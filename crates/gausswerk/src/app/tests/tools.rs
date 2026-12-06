@@ -1477,15 +1477,16 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     );
     assert_eq!(doc(&harness).live_count(), 10_000);
 
-    // Selecting hands the active object back to the volume's layer: Move
-    // then moves the selection, and the volume's handles go. So does
-    // selecting nothing.
+    // Selecting splats lets go of the volume, for its layer: Move then
+    // moves the selection, and the volume's handles go.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     assert_eq!(
         harness.state().shared.active_object,
         Some(ActiveObject::Layer(0))
     );
+    // Picking the volume selects it instead of the splats; undo brings
+    // them back, and lets go of it again.
     harness.get_by_label_contains("Crop box").click();
     harness.run_steps(2);
     assert_eq!(
@@ -1493,16 +1494,92 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
         Some(ActiveObject::CropVolume {
             layer: 0,
             volume: 0
-        }),
-        "picking it leaves the selection"
+        })
     );
+    assert_eq!(selected(&harness), 0, "picking it clears the selection");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
     assert!(selected(&harness) > 0);
-    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Layer(0))
+    );
+    // So does selecting nothing.
     harness.step();
     harness.get_by_label_contains("Crop box").click();
     harness.run_steps(2);
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.step();
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Layer(0))
+    );
+}
+
+/// A cutting volume added around the selection clears it before it cuts:
+/// changing the volume later shows nothing selected. Fit to selection, in
+/// a volume's menu in the outliner, leaves the selection and the active
+/// layer be.
+#[test]
+fn a_cut_volume_fits_from_its_menu_and_hides_no_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let select_box = |harness: &mut Harness<'_, GausswerkApp>, lo: f32, hi: f32| {
+        let a = screen_pos(harness, glam::Vec3::new(lo, lo, 0.0));
+        let b = screen_pos(harness, glam::Vec3::new(hi, hi, 0.0));
+        drag(harness, a, b);
+        settle(harness);
+        selected(harness)
+    };
+    // A box keeping the layer, then a cut around a patch in the middle.
+    key(&mut harness, Key::C, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(select_box(&mut harness, -0.3, 0.3) > 0);
+    key(&mut harness, Key::C, Modifiers::NONE);
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::CropVolume {
+            layer: 0,
+            volume: 1
+        })
+    );
+    // As a sphere it cuts less: the corners it gives back aren't selected.
+    harness.get_by_label("Sphere").click();
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+
+    // Splats selected in a corner; the keeping box fits them from its
+    // row's menu.
+    let n = select_box(&mut harness, 0.5, 0.9);
+    assert!(n > 0);
+    let row = harness.get_by_label_contains("Crop box 1").rect().center();
+    let right_button = |pressed| egui::Event::PointerButton {
+        pos: row,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(row));
+    harness.step();
+    harness.event(right_button(true));
+    harness.step();
+    harness.event(right_button(false));
+    harness.run_steps(3);
+    harness.get_by_label("Fit to selection").click();
+    harness.run_steps(2);
+    assert_eq!(harness.state().history.undo_name(), Some("Fit Crop Volume"));
+    let (lo, hi) = gw_core::crop::fit_box(doc(&harness), 0, true).expect("a selection");
+    let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
+    let center = crop.volumes[0].volume.translation;
+    assert!(
+        center.abs_diff_eq((lo + hi) * 0.5, 1e-4),
+        "{center} around {lo}..{hi}"
+    );
+    assert_eq!(selected(&harness), n, "the selection stays");
     assert_eq!(
         harness.state().shared.active_object,
         Some(ActiveObject::Layer(0))

@@ -30,6 +30,9 @@ pub struct SelectionRequest {
     pub begin: bool,
     /// Read the hit set back after this shape; see [`crate::GpuSplats::poll_selection`].
     pub finish: bool,
+    /// Only splats of this layer are hit (the active one, where the selection
+    /// lies); `None`: any layer's.
+    pub layer: Option<u16>,
 }
 
 /// Mirrors `SelectParams` in `select.wgsl`.
@@ -53,7 +56,9 @@ struct SelectParams {
     near: f32,
     far: f32,
     behind: u32,
-    _pad: [u32; 3],
+    // `u32::MAX`: any layer.
+    layer: u32,
+    _pad: [u32; 2],
     place: Placement,
     lattice: LatticePoints,
 }
@@ -409,7 +414,8 @@ impl SelectionBuffers {
                 SelectionShape::Click { behind, .. } => behind,
                 _ => 0,
             },
-            _pad: [0; 3],
+            layer: request.layer.map_or(u32::MAX, u32::from),
+            _pad: [0; 2],
             place: frame.place,
             lattice: *frame.lattice,
         };

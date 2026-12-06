@@ -22,8 +22,10 @@ struct Shown {
     /// The highest SH band the document stores.
     stored_band: u8,
     object: ActiveObject,
-    /// A node made active outside the tree (in the viewport, with Transform
-    /// Nodes) and not yet scrolled to: its layer, and the node with the
+    /// The layer with selected splats (the active one, if any are).
+    selected_in: Option<usize>,
+    /// A node made active outside the tree (from the selection bar) and not
+    /// yet scrolled to: its layer, and the node with the
     /// nodes above it, which unfold so it can be.
     reveal: Option<(usize, Vec<usize>)>,
     /// Its row was drawn in full view.
@@ -63,6 +65,7 @@ impl LayersPanel {
             counts: self.counts(ctx),
             stored_band: Self::stored_band(ctx),
             object,
+            selected_in: (ctx.counts().selected > 0).then(|| ctx.document().active_layer()),
             reveal,
             revealed: Cell::new(false),
         };
@@ -541,7 +544,9 @@ fn volume_row(
         if response.clicked() {
             actions.push(Action::ActivateVolume(layer, volume));
         }
-        response.context_menu(|ui| LayersPanel::volume_menu(ui, crop, layer, volume, actions));
+        let fits = shown.selected_in == Some(layer);
+        response
+            .context_menu(|ui| LayersPanel::volume_menu(ui, crop, (layer, volume), fits, actions));
     });
 }
 

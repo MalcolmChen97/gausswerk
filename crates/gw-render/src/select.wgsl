@@ -33,8 +33,9 @@ struct SelectParams {
     far: f32,
     // Click: how many of the splats there to skip, in `choose`'s order.
     behind: u32,
+    // Only splats of this layer are hit; ANY_LAYER: any layer's.
+    layer: u32,
     // (Scalars: a vec3 would be aligned to 16 bytes.)
-    _pad0: u32,
     _pad1: u32,
     _pad2: u32,
     place: Placement,
@@ -81,6 +82,7 @@ fn soft_level(c: vec3<i32>) -> f32 {
 // Hidden, locked and deleted splats can't be selected.
 const UNSELECTABLE: u32 = 14u;
 const CLICK: u32 = 3u;
+const ANY_LAYER: u32 = 0xffffffffu;
 // Must match MAX_CANDIDATES in selection.rs.
 const MAX_CANDIDATES: u32 = 4096u;
 const KEYS: u32 = 1u + 3u * MAX_CANDIDATES;
@@ -323,6 +325,9 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
     }
     let word = state[i];
     let flags = state_flags(word);
+    if params.layer != ANY_LAYER && state_layer(word) != params.layer {
+        return;
+    }
     let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
     if (flags & UNSELECTABLE) != 0u || !layer_shows(layer, centers[i].xyz) {
         return;

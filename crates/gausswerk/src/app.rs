@@ -833,6 +833,7 @@ impl GausswerkApp {
             && let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
         {
             undo_in(&mut self.history, doc, &mut self.events);
+            self.follow_selection();
         }
     }
 
@@ -846,6 +847,7 @@ impl GausswerkApp {
             {
                 self.events.push(AppEvent::Redone { name });
             }
+            self.follow_selection();
         }
     }
 

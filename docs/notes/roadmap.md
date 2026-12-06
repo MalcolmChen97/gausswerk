@@ -136,6 +136,12 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 ## Selection
 
+- The selection lies in the active layer (`ux-grammar.md`, the outliner). Left: Delete with a
+  part selected (a crop volume, a node) removes it; several active layers (Ctrl+click rows) for
+  cleanup across overlapping layers, if one at a time proves slow; each layer keeping its own
+  selection while another is active (every reader of the flags would then need the active
+  layer: counts, commands, the GPU's highlight and filters).
+
 ### Attribute selection
 
 - An isolation / local density attribute for floaters (CPU job, grid neighbour counts).

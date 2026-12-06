@@ -10,13 +10,23 @@ only.
 
 ### Changed
 
+- **The selection lies in the active layer**, as in SuperSplat: box, lasso and brush
+  strokes and the Edit menu's Select items select there only, and making another layer
+  active clears the selection (undo brings it back, with its layer). A click on another
+  layer's splat or face makes that layer active and selects it. Picking a crop volume or a
+  mesh node (in the outliner, or the node from the selection bar, which names the node of
+  the selected faces) selects it instead of the splats or faces, so Move moves it;
+  selecting splats or faces, or nothing, lets go of it. A layer's Select contents makes the
+  layer active. What a crop cuts away is deselected, so a cut around the selection no longer
+  shows those splats selected again once the volume changes.
 - **Crop volumes are objects**, listed under their layer in the outliner, each with an eye
   that turns it off without losing it. Crop (C, in Clean up on the rail and in Edit) adds
   one, around the selection or the layer, and makes it the active object: its Volume
   section holds its shape, what it keeps (inside or outside), its position, rotation and
-  size, and Fit to selection, and its handles show whatever tool is active: dots on its
+  size, and its handles show whatever tool is active: dots on its
   faces resize it, a press on them going to them and not the tool; Move, Rotate and
-  Scale move, turn and scale it. "Apply this volume" in its ⋯ deletes what it cuts and removes it, leaving the
+  Scale move, turn and scale it. "Fit to selection" in its ⋯ (and its row's context menu) fits it to the splats selected
+  in its layer, leaving the selection; "Apply this volume" there deletes what it cuts and removes it, leaving the
   layer's other volumes; "Apply all volumes" (there and in the layer's ⋯) applies every
   volume that is on. The Crop tool and its options bar are gone.
 - **A mesh node's ⋯ and its row's context menu have Select contents**: its faces and those
@@ -122,6 +132,11 @@ only.
 
 ### Plugin API
 
+- **Breaking: the selection lies in the active layer only.** `Edit::Select` and
+  `Edit::SelectFaces` act there (with `Set`, what's selected elsewhere is deselected):
+  to select in another layer, `ctx.set_active_layer(layer)` first, which clears the
+  selection as an undo step of its own. A crop change (`LayerChange::Crop`) deselects
+  the splats it cuts away. `gw_render::SelectionRequest` has a `layer` the GPU hits only.
 - **Breaking: the kit's `Flip` and `SceneMove::flip` are gone**, with the Flip buttons
   they drew: level again instead.
 - **`Panel::handles`**: a section gives the active object handles in the viewport,

@@ -176,7 +176,7 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
 }
 
 /// A layer's "Select contents" replaces the selection, splats and mesh
-/// faces alike; with Shift it adds.
+/// faces alike, in the layer it makes active.
 #[test]
 fn select_contents_of_mesh_and_splat_layers() {
     let Some(mut harness) = harness() else {
@@ -201,30 +201,34 @@ fn select_contents_of_mesh_and_splat_layers() {
     let faces =
         |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();
     // The ⋯ menu acts on the active layer.
-    let select_contents = |h: &mut Harness<'_, GausswerkApp>, modifiers| {
+    let select_contents = |h: &mut Harness<'_, GausswerkApp>| {
         open_layer_menu(h);
-        set_modifiers(h, modifiers);
         h.get_by_label("Select contents").click();
         h.step();
-        set_modifiers(h, Modifiers::NONE);
         settle(h);
     };
 
-    // The mesh layer, just added, is the active one.
+    // The mesh layer, just added, is the active one: Select All selects
+    // its faces, and no splats.
     key(&mut harness, Key::A, Modifiers::COMMAND);
-    assert_eq!(selected(&harness), 10_000);
-    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!((selected(&harness), faces(&harness)), (0, 1));
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    assert_eq!(faces(&harness), 0);
+    select_contents(&mut harness);
     assert_eq!((selected(&harness), faces(&harness)), (0, 1));
 
-    // The splat layer, made active directly (the Layers panel's rows are
-    // covered elsewhere).
-    let doc = harness.state_mut().document.as_mut().unwrap();
-    std::sync::Arc::get_mut(doc).unwrap().set_active_layer(0);
+    // The splat layer, made active as its row does: the faces selected
+    // in the mesh layer are cleared, in a step of their own.
+    harness.state_mut().set_active_layer(0);
     harness.step();
-    select_contents(&mut harness, Modifiers::SHIFT);
-    assert_eq!((selected(&harness), faces(&harness)), (10_000, 1));
-    select_contents(&mut harness, Modifiers::NONE);
+    assert_eq!(faces(&harness), 0);
+    select_contents(&mut harness);
     assert_eq!((selected(&harness), faces(&harness)), (10_000, 0));
+    // Undo takes the selection back to the mesh layer, made active again.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!((selected(&harness), faces(&harness)), (0, 1));
+    assert_eq!(doc(&harness).active_layer(), 1);
 }
 
 /// A plugin's WGSL that doesn't compile selects nothing, and a notice
@@ -1042,6 +1046,74 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
         at + egui::vec2(20.0, 20.0),
     );
     assert_eq!(selected(&harness), 3);
+}
+
+/// The selection lies in the active layer: a box selects there only, a
+/// click on another layer's splat makes that layer active and selects it
+/// there (undone, the selection goes back to the first layer), and a
+/// Shift+click on one adds nothing.
+#[test]
+fn a_click_selects_in_the_layer_it_hits_and_a_box_in_the_active_one() {
+    // Two splats, at x = -0.5 (layer 0) and x = 0.5 (moved to layer 1).
+    let splat = |x: f32| {
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([x, 0.0, 0.0]);
+        cloud.scales.push([0.05f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(6.0);
+        cloud.sh_dc.push([0.0; 3]);
+        cloud
+    };
+    let mut both = splat(-0.5);
+    both.append(&splat(0.5));
+    let Some(mut harness) = harness_with(both) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let hide = Edit::SetStates {
+        splats: Splats::Indices(vec![1]),
+        change: gw_core::StateChange::Delete,
+    };
+    make_edit(&mut harness, "Delete", hide);
+    let add = Edit::AddLayer {
+        name: "Right".into(),
+        content: NewLayer::Splats(splat(0.5)),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Add", add);
+    harness.step();
+    assert_eq!(doc(&harness).active_layer(), 1);
+    let (left, right) = (
+        screen_pos(&harness, glam::Vec3::new(-0.5, 0.0, 0.0)),
+        screen_pos(&harness, glam::Vec3::new(0.5, 0.0, 0.0)),
+    );
+    let only = |harness: &Harness<'_, GausswerkApp>, i: usize| {
+        selected(harness) == 1 && doc(harness).is_selected(i)
+    };
+
+    // A box over both selects the active layer's splat.
+    drag(
+        &mut harness,
+        left - egui::vec2(30.0, 30.0),
+        right + egui::vec2(30.0, 30.0),
+    );
+    settle(&mut harness);
+    assert!(only(&harness, 2), "{} selected", selected(&harness));
+    // Shift+click on the other layer's splat: nothing added.
+    set_modifiers(&mut harness, Modifiers::SHIFT);
+    click_at(&mut harness, left);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert!(only(&harness, 2));
+    // A click on it: its layer is active, and it's selected.
+    click_at(&mut harness, left);
+    assert_eq!(doc(&harness).active_layer(), 0);
+    assert!(only(&harness, 0));
+    // Undone (the click, then clearing the first layer's selection).
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert!(only(&harness, 2));
+    assert_eq!(doc(&harness).active_layer(), 1);
 }
 
 /// Select Linked (Ctrl+L), Grow (+) and Shrink Selection (-) walk the

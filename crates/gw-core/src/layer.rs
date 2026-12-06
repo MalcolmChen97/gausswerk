@@ -977,8 +977,11 @@ mod tests {
                 .collect()
         };
         // `history` is a parameter, not captured: a closure that captured it
-        // would borrow it mutably for as long as the closure lives.
+        // would borrow it mutably for as long as the closure lives. The
+        // layer is made active first, as the app does: the selection lies
+        // in the active layer.
         let select = |history: &mut History, doc: &mut Document, layer, mode| {
+            doc.set_active_layer(layer);
             let edit = Edit::Batch(vec![
                 Edit::Select {
                     splats: Splats::Layer(layer),
@@ -995,9 +998,7 @@ mod tests {
 
         assert!(select(&mut history, &mut doc, 1, SelectionMode::Set));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 0));
-        assert!(select(&mut history, &mut doc, 2, SelectionMode::Add));
-        assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 1));
-        // Set replaces faces and splats alike.
+        // Set replaces faces and splats alike, also another layer's.
         assert!(select(&mut history, &mut doc, 0, SelectionMode::Set));
         assert_eq!(
             (splats(&doc), doc.selected_face_count()),
@@ -1006,24 +1007,21 @@ mod tests {
         assert!(select(&mut history, &mut doc, 2, SelectionMode::Set));
         assert_eq!((splats(&doc), doc.selected_face_count()), (vec![], 1));
 
-        // Intersect keeps only the layer's part of the selection.
-        let all = Edit::Batch(vec![
-            Edit::Select {
-                splats: Splats::All,
-                mode: SelectionMode::Set,
-            },
-            Edit::SelectFaces {
-                faces: Faces::All,
-                mode: SelectionMode::Set,
-            },
-        ]);
-        let all = Named::new("all", all, &doc);
-        assert!(history.apply(&mut doc, all).unwrap());
-        assert!(select(&mut history, &mut doc, 1, SelectionMode::Intersect));
-        assert_eq!((splats(&doc), doc.selected_face_count()), (vec![3, 4], 0));
-        assert!(select(&mut history, &mut doc, 1, SelectionMode::Subtract));
+        // Another layer than the active one's contents count as not named.
+        doc.set_active_layer(0);
+        let other = Edit::Select {
+            splats: Splats::Layer(1),
+            mode: SelectionMode::Add,
+        };
+        let other = Named::new("t", other, &doc);
+        assert!(!history.apply(&mut doc, other).unwrap());
+
+        // In the active layer, the modes combine as usual.
+        assert!(select(&mut history, &mut doc, 0, SelectionMode::Set));
+        assert!(!select(&mut history, &mut doc, 0, SelectionMode::Intersect));
+        assert!(select(&mut history, &mut doc, 0, SelectionMode::Subtract));
         assert!(splats(&doc).is_empty());
-        assert!(!select(&mut history, &mut doc, 1, SelectionMode::Subtract));
+        assert!(!select(&mut history, &mut doc, 0, SelectionMode::Subtract));
 
         // A hidden layer gets nothing; Set still clears the rest.
         assert!(select(&mut history, &mut doc, 0, SelectionMode::Set));

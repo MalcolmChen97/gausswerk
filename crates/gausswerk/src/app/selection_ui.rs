@@ -1,12 +1,11 @@
 //! The selection bar at the bottom of the viewport, and the viewport's
 //! right-click menu: the commands for what's selected, where the mouse is.
-//! The bar names the object the selection lies in, when one holds all of
-//! it: a click on the name makes it the active object and clears the
-//! selection, so Move then moves the object (`docs/ux-grammar.md`, "The
-//! active object and the selection").
+//! The bar names the mesh node the selected faces lie in, when one holds
+//! all of them: a click on the name selects the node instead, so Move then
+//! moves it (`docs/ux-grammar.md`, "The active layer and the selection").
 
 use eframe::egui;
-use gw_core::{Document, Edit, Faces, SelectionMode, Splats};
+use gw_core::Document;
 use gw_plugin_kit::widgets::{self, format_count};
 
 use gw_plugin_api::{ActiveObject, Menu};
@@ -26,19 +25,10 @@ fn selected_text(splats: usize, faces: usize) -> String {
     }
 }
 
-/// The object that holds all of the selection, if one does, and its name:
-/// the layer of the selected splats; the node of the selected faces, or
-/// their layer if they're in several of its nodes.
+/// The mesh node the selected faces lie in, when they're all in one, and
+/// its name: the bar offers to select it instead. (Selected splats lie in
+/// the active layer, which is active already.)
 fn selection_home(doc: &Document) -> Option<(ActiveObject, String)> {
-    let layer_of = doc.layer_of();
-    let mut splat_layers = doc
-        .selected_indices()
-        .into_iter()
-        .map(|i| usize::from(layer_of[i as usize]));
-    let splat_layer = splat_layers.next();
-    if splat_layer.is_some() && splat_layers.any(|l| Some(l) != splat_layer) {
-        return None;
-    }
     let mut nodes: Vec<(usize, usize)> = doc
         .selected_faces()
         .iter()
@@ -46,21 +36,18 @@ fn selection_home(doc: &Document) -> Option<(ActiveObject, String)> {
         .collect();
     nodes.sort_unstable();
     nodes.dedup();
-    let object = match (splat_layer, nodes.as_slice()) {
-        (Some(layer), []) => ActiveObject::Layer(layer),
-        (None, [(layer, node)]) => ActiveObject::Node {
-            layer: *layer,
-            node: *node,
-        },
-        (None, [(layer, _), rest @ ..]) if rest.iter().all(|(l, _)| l == layer) => {
-            ActiveObject::Layer(*layer)
-        }
-        _ => return None,
+    let [(layer, node)] = nodes.as_slice() else {
+        return None;
     };
-    let layer = &doc.layers()[object.layer()?];
-    let name = match object {
-        ActiveObject::Node { node, .. } => layer.mesh_scene()?.nodes.get(node)?.name.clone(),
-        _ => layer.name.clone(),
+    let name = doc.layers()[*layer]
+        .mesh_scene()?
+        .nodes
+        .get(*node)?
+        .name
+        .clone();
+    let object = ActiveObject::Node {
+        layer: *layer,
+        node: *node,
     };
     Some((object, name))
 }
@@ -131,8 +118,7 @@ impl GausswerkApp {
                         if ui
                             .button(&name)
                             .on_hover_text(format!(
-                                "Make {name} the active object and clear the selection: \
-                                 Move then moves {name}"
+                                "Select {name} instead of its faces: Move then moves {name}"
                             ))
                             .clicked()
                         {
@@ -170,20 +156,6 @@ impl GausswerkApp {
         });
         self.viewport.selection_bar = Some(shown.response.rect);
         if let Some(object) = go_home {
-            let mode = SelectionMode::Subtract;
-            let none = Edit::Batch(vec![
-                Edit::Select {
-                    splats: Splats::All,
-                    mode,
-                },
-                Edit::SelectFaces {
-                    faces: Faces::All,
-                    mode,
-                },
-            ]);
-            self.edit("Clear Selection", none);
-            // After it: clearing the selection hands a node back to its
-            // layer.
             self.set_active_object(object);
         }
     }

@@ -51,13 +51,16 @@ use crate::{
 /// make.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
-    /// Combines `splats` with the selection as `mode` says. Hidden and
-    /// locked splats, and those of hidden layers, keep their selection:
-    /// `Select { splats: All, mode: Set }` selects everything there is to select,
-    /// `mode: Subtract` nothing, and `Select { splats: Unselected, mode: Set }`
-    /// inverts the selection.
+    /// Combines `splats` with the selection as `mode` says, in the active
+    /// layer ([`Snapshot::active_layer`]): the selection lies in that layer
+    /// only, so `splats` of other layers count as not named (with `Set`,
+    /// what's selected elsewhere is deselected). Hidden and locked splats,
+    /// and those of hidden layers, keep their selection:
+    /// `Select { splats: All, mode: Set }` selects everything there is to
+    /// select in the active layer, `mode: Subtract` nothing, and
+    /// `Select { splats: Unselected, mode: Set }` inverts the selection.
     Select { splats: Splats, mode: SelectionMode },
-    /// [`Edit::Select`] for mesh faces.
+    /// [`Edit::Select`] for mesh faces: also in the active layer only.
     SelectFaces { faces: Faces, mode: SelectionMode },
     /// Hides, locks or deletes the selectable splats among `splats` (and
     /// deselects them), or unhides or unlocks those that are hidden or
@@ -115,7 +118,8 @@ pub enum Edit {
     /// Moves layer `src`'s splats or meshes into `dst`, looking as before, and
     /// removes `src`. Both are splat layers or both mesh layers.
     MergeLayer { src: usize, dst: usize },
-    /// Sets one part of a layer.
+    /// Sets one part of a layer. A crop deselects the splats it newly cuts
+    /// away, as hiding does.
     ChangeLayer { layer: usize, change: LayerChange },
     /// Moves the whole scene: every layer's transform, removed ones included.
     MoveScene { scene_move: SceneMove },
@@ -587,14 +591,22 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
     Ok(match edit {
         Edit::Select { splats, mode } => {
             let members = Members::of(doc, &splats)?;
+            let active = doc.active_layer();
+            let layer_of = doc.layer_of();
             boxed(SelectionChange::from_fn(name, doc, |i, selected| {
-                mode.combine(selected, members.contains(doc, i))
+                let named = usize::from(layer_of[i]) == active && members.contains(doc, i);
+                mode.combine(selected, named)
             }))
         }
         Edit::SelectFaces { faces, mode } => {
             faces.check(doc)?;
+            let active = doc.active_layer();
             boxed(FaceChange::select(name, doc, |placed, old| {
-                let hit = faces.words(doc, placed);
+                let hit = if placed.key.layer == active {
+                    faces.words(doc, placed)
+                } else {
+                    Vec::new()
+                };
                 old.iter()
                     .enumerate()
                     .map(|(i, &s)| mode.combine_bits(s, hit.get(i).copied().unwrap_or(0)))
@@ -723,13 +735,37 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             let old = doc.layers()[layer].clone();
             let mut new = old.clone();
             change.set(&mut new, layer)?;
-            (new != old).then(|| {
-                Box::new(SetLayer {
+            if new == old {
+                return Ok(None);
+            }
+            // Splats a crop newly cuts away are deselected, as hidden ones
+            // are: left selected, they'd show up selected again once the
+            // crop changes.
+            let cut = if new.crop == old.crop {
+                None
+            } else {
+                let crop = new.crop.clone();
+                let (layer_of, positions) = (doc.layer_of(), &doc.splats().positions);
+                SelectionChange::from_fn(name, doc, |i, selected| {
+                    let cut = usize::from(layer_of[i]) == layer
+                        && crop
+                            .as_ref()
+                            .is_some_and(|c| !c.keeps(glam::Vec3::from(positions[i])));
+                    selected && !cut
+                })
+            };
+            let set = Box::new(SetLayer {
+                name: name.into(),
+                index: layer,
+                old,
+                new,
+            }) as Box<dyn Command>;
+            Some(match cut {
+                Some(cut) => Box::new(Batch {
                     name: name.into(),
-                    index: layer,
-                    old,
-                    new,
-                }) as Box<dyn Command>
+                    commands: vec![Box::new(cut), set],
+                }),
+                None => set,
             })
         }
         Edit::MoveScene { scene_move } => {
@@ -1068,17 +1104,10 @@ mod tests {
             select: false,
         };
         apply(h, &mut doc, "Import", mesh).unwrap();
-        let some = (0..60).step_by(3).collect();
-        apply(
-            h,
-            &mut doc,
-            "Select",
-            Edit::Select {
-                splats: Splats::Indices(some),
-                mode: SelectionMode::Set,
-            },
-        )
-        .unwrap();
+        // Every third splat, in both splat layers: a command, as edits
+        // select in the active layer only.
+        let some = SelectionChange::from_fn("Select", &doc, |i, _| i % 3 == 0);
+        h.execute(&mut doc, Box::new(some.expect("selects")));
         doc
     }
 
@@ -1455,8 +1484,39 @@ mod tests {
     }
 
     #[test]
+    fn a_crop_deselects_what_it_cuts_away() {
+        let mut doc = Document::new(cloud(40, 0.0), "a");
+        let h = &mut History::default();
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        apply(h, &mut doc, "Select All", all).unwrap();
+        // Keeping splats 0 to 20 (at (i, i / 2, -i)), with some room.
+        let (lo, hi) = (
+            glam::Vec3::new(-0.5, -0.5, -20.5),
+            glam::Vec3::new(20.5, 10.5, 0.5),
+        );
+        let mut crop = Crop::around(crate::crop::CropShape::Box, lo, hi);
+        let change = LayerChange::Crop(Some(crop.clone()));
+        apply(h, &mut doc, "Crop", Edit::ChangeLayer { layer: 0, change }).unwrap();
+        let kept = (0..40).filter(|&i| doc.is_kept(i)).count();
+        assert_eq!(kept, 21);
+        assert_eq!(doc.selected_count(), 21);
+        // Without the crop, the splats it cut are back unselected.
+        crop.volumes[0].enabled = false;
+        let change = LayerChange::Crop(Some(crop));
+        apply(h, &mut doc, "Off", Edit::ChangeLayer { layer: 0, change }).unwrap();
+        assert_eq!(doc.selected_count(), kept);
+        h.undo(&mut doc);
+        h.undo(&mut doc);
+        assert_eq!(doc.selected_count(), 40);
+    }
+
+    #[test]
     fn an_edit_that_changes_nothing_adds_no_step() {
         let mut doc = doc();
+        doc.set_active_layer(0);
         let h = &mut History::default();
         let all = || Edit::Select {
             splats: Splats::All,
@@ -1612,6 +1672,11 @@ mod tests {
     /// Checks that `edit` does to a document with some splats and faces
     /// selected, hidden and locked what the command `command` makes does.
     fn same(edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
+        same_in(2, edit, command);
+    }
+
+    /// [`same`] with layer `active` active.
+    fn same_in(active: usize, edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
         let (mut a, mut b) = (doc(), doc());
         // Some faces selected, some hidden: faces 0 to 5, then 2 and 3.
         for d in [&mut a, &mut b] {
@@ -1657,6 +1722,7 @@ mod tests {
             )
             .unwrap();
             apply(h, d, "t", select(0b11_0011)).unwrap();
+            d.set_active_layer(active);
         }
         let shown = format!("{edit:?}");
         assert!(
@@ -1696,17 +1762,25 @@ mod tests {
 
     #[test]
     fn splat_edits_do_what_the_commands_they_replace_do() {
+        // In the active layer, 0: the other one's selection is cleared by
+        // `Set` and kept otherwise.
         let select = |splats, mode| Edit::Select { splats, mode };
-        same(select(Splats::All, SelectionMode::Set), &|d| {
-            boxed(SelectionChange::select_all(d))
+        same_in(0, select(Splats::All, SelectionMode::Set), &|d| {
+            boxed(SelectionChange::from_fn("t", d, |i, _| {
+                d.layer_of()[i] == 0
+            }))
         });
-        same(select(Splats::All, SelectionMode::Subtract), &|d| {
-            boxed(SelectionChange::select_none(d))
+        same_in(0, select(Splats::All, SelectionMode::Subtract), &|d| {
+            boxed(SelectionChange::from_fn("t", d, |i, s| {
+                s && d.layer_of()[i] != 0
+            }))
         });
-        same(select(Splats::Unselected, SelectionMode::Set), &|d| {
-            boxed(SelectionChange::invert(d))
+        same_in(0, select(Splats::Unselected, SelectionMode::Set), &|d| {
+            boxed(SelectionChange::from_fn("t", d, |i, s| {
+                d.layer_of()[i] == 0 && !s
+            }))
         });
-        same(select(Splats::Layer(1), SelectionMode::Add), &|d| {
+        same_in(1, select(Splats::Layer(1), SelectionMode::Add), &|d| {
             boxed(SelectionChange::from_fn("t", d, |i, s| {
                 s || d.layer_of()[i] == 1
             }))

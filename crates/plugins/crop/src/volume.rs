@@ -1,11 +1,12 @@
 //! The active crop volume's Volume section: its shape, what it keeps, and
-//! its size, position and rotation as fields, with Fit to selection; and
+//! its size, position and rotation as fields (Fit to selection is in the
+//! volume's menu in the outliner, which leaves the selection be); and
 //! its handles in the viewport, whatever tool is active: a dot on each face
 //! resizes it (a dot of another of the layer's volumes makes that one
 //! active). Moving and turning it as a whole is Move and Rotate's.
 
 use glam::{EulerRot, Mat4, Quat, Vec3};
-use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
+use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
@@ -445,29 +446,6 @@ impl Panel for VolumeSection {
         }
         ui.add_space(4.0);
         self.fields(ui, ctx, (layer, volume), &crop);
-        let selection = (ctx.target().selected > 0)
-            .then(|| fit_box(ctx.document(), layer, true))
-            .flatten();
-        let why_not = selection
-            .is_none()
-            .then_some("Select splats of the layer, then pick this volume again in the outliner.");
-        if widgets::add_unless(ui, why_not, egui::Button::new("Fit to selection"))
-            .on_hover_text("Size and place the volume around the selected splats")
-            .clicked()
-            && let Some((lo, hi)) = selection
-        {
-            let fitted = CropVolume::around(v.shape, lo, hi);
-            let fitted = CropVolume {
-                volume: fitted.volume,
-                ..v
-            };
-            set_crop(
-                ctx,
-                layer,
-                with_volume(&crop, volume, fitted),
-                "Fit Crop Volume",
-            );
-        }
     }
 
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
