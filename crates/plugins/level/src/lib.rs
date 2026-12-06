@@ -307,7 +307,7 @@ impl Tool for LevelTool {
             })
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.mode, Mode::Floor, "Floor")
-                    .on_hover_text("Level the scene from points on the floor");
+                    .on_hover_text("Level the scene from points on the floor.");
                 ui.selectable_value(&mut self.mode, Mode::Wall, "Wall")
                     .on_hover_text(
                         "Turn the scene about up only, so a wall faces along an axis: level \
@@ -321,7 +321,7 @@ impl Tool for LevelTool {
         match self.mode {
             Mode::Floor => {
                 ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
-                    .on_hover_text("Also move the scene so the points are at height 0");
+                    .on_hover_text("Also move the scene so the points are at height 0.");
             }
             Mode::Wall => {
                 let toward = self.toward.filter(|t| t.dot(up).abs() < 0.5);

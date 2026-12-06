@@ -73,7 +73,7 @@ impl LayersPanel {
                         .right_text("")
                         .min_size(egui::vec2(ui.available_width(), 0.0)),
                 )
-                .on_hover_text("Double-click to rename, right-click for more");
+                .on_hover_text("Double-click to rename, right-click for more.");
             if response.clicked() {
                 actions.push(Action::ActivateMeasurement(k));
             }
@@ -118,7 +118,7 @@ impl LayersPanel {
         ui.separator();
         if ui
             .button("Delete")
-            .on_hover_text("Delete the measurement")
+            .on_hover_text("Delete the measurement.")
             .clicked()
         {
             actions.push(Action::RemoveMeasurement(k));
@@ -147,7 +147,7 @@ impl LayersPanel {
                         .truncate()
                         .sense(egui::Sense::click()),
                 )
-                .on_hover_text("Double-click to rename");
+                .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
                 actions.push(Action::StartRenameMeasurement(k));
             }
@@ -156,7 +156,7 @@ impl LayersPanel {
                     Self::measurement_menu(ui, k, actions);
                 })
                 .response
-                .on_hover_text("Rename or delete the measurement");
+                .on_hover_text("Rename or delete the measurement.");
             });
         });
         ui.spacing_mut().item_spacing.y = 2.0;

@@ -39,7 +39,7 @@ impl Panel for LookSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The active layer's hue, saturation, brightness and opacity")
+        Some("The active layer's hue, saturation, brightness and opacity.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -141,7 +141,7 @@ impl Panel for LightSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("How the active layer takes part in lighting: contact shadows and relighting")
+        Some("How the active layer takes part in lighting: contact shadows and relighting.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -266,7 +266,7 @@ fn scene_light_link(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
     ui.add_space(4.0);
     if ui
         .link(format!("Scene light {}", icons::CARET_RIGHT))
-        .on_hover_text("The environment, the sun and relighting: the Scene's, for every layer")
+        .on_hover_text("The environment, the sun and relighting: the Scene's, for every layer.")
         .clicked()
     {
         ctx.set_active_object(ActiveObject::Scene);

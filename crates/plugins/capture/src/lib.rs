@@ -300,7 +300,7 @@ impl Panel for CapturePanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("A COLMAP capture's cameras and images, for meshing and alignment")
+        Some("A COLMAP capture's cameras and images, for meshing and alignment.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -372,7 +372,7 @@ impl Panel for CapturePanel {
                     }),
                 )
                 .on_hover_text("Pick the dataset folder (the one holding sparse/0)")
-                .on_disabled_hover_text("Desktop app only, and not while a job runs");
+                .on_disabled_hover_text("Desktop app only, and not while a job runs.");
             if attach_button.clicked()
                 && let Some(handle) = attach(ctx)
             {
@@ -380,7 +380,7 @@ impl Panel for CapturePanel {
             }
             if capture.is_some()
                 && widgets::add_unless(ui, why_not, egui::Button::new("Detach"))
-                    .on_hover_text("Remove the dataset from the layer")
+                    .on_hover_text("Remove the dataset from the layer.")
                     .clicked()
             {
                 detach(ctx);
@@ -433,7 +433,7 @@ impl Panel for CapturePanel {
             let why_not = why_not.or((capture.frame == Similarity::IDENTITY)
                 .then_some("It's in the dataset's own frame."));
             if widgets::add_unless(ui, why_not, egui::Button::new("Reset"))
-                .on_hover_text("Back to the dataset's own frame")
+                .on_hover_text("Back to the dataset's own frame.")
                 .clicked()
             {
                 how = Some(Reframe::Reset);
@@ -458,12 +458,12 @@ impl Panel for CapturePanel {
                  hard-linked, not copied; depth anchors are left for the trainer to refit.",
             )
             .on_disabled_hover_text(if !moved {
-                "The layer isn't moved, turned or scaled"
+                "The layer isn't moved, turned or scaled."
             } else if sim.is_none() {
                 "The layer is scaled differently along its axes (or mirrored): cameras \
-                 can't follow that"
+                 can't follow that."
             } else {
-                "Desktop app only, and not while a job runs"
+                "Desktop app only, and not while a job runs."
             });
         if export.clicked()
             && let Some(sim) = sim

@@ -105,7 +105,7 @@ impl Panel for FillPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Patch holes in a selected, roughly flat surface")
+        Some("Patch holes in a selected, roughly flat surface.")
     }
 
     fn keywords(&self) -> &[&str] {

@@ -109,7 +109,7 @@ impl Panel for BakePanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Bake a lit mesh layer into a splat layer")
+        Some("Bake a lit mesh layer into a splat layer.")
     }
 
     fn keywords(&self) -> &[&str] {

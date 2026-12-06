@@ -35,7 +35,7 @@ impl Panel for UnitsSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("How many scene units make a meter: the scene's real-world size")
+        Some("How many scene units make a meter: the scene's real-world size.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -100,7 +100,7 @@ impl Panel for UnitsSection {
         if set.is_some()
             && ui
                 .add_enabled(why_not.is_none(), egui::Button::new("Clear"))
-                .on_hover_text("Back to scene units, with the scale guessed for walking")
+                .on_hover_text("Back to scene units, with the scale guessed for walking.")
                 .clicked()
         {
             Self::set(ctx, None);

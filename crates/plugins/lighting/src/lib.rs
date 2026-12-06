@@ -235,7 +235,7 @@ impl Panel for SunSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The sun's direction, strength and color, and its shadows")
+        Some("The sun's direction, strength and color, and its shadows.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -377,7 +377,7 @@ impl Panel for ContactShadowsSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Soft shadows from the sky between meshes and splats")
+        Some("Soft shadows from the sky between meshes and splats.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -428,7 +428,7 @@ impl Panel for ExposureSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("How bright the lit picture is, and its tone mapping")
+        Some("How bright the lit picture is, and its tone mapping.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -474,7 +474,7 @@ impl EnvironmentSection {
                     ctx.environment().is_some(),
                     egui::Button::new("Default sky"),
                 )
-                .on_hover_text("Go back to the built-in sky")
+                .on_hover_text("Go back to the built-in sky.")
                 .on_disabled_hover_text("The default sky is in use.")
                 .clicked()
             {
@@ -679,7 +679,7 @@ fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut
         if let Some(env) = environment
             && ui
                 .button("Match environment")
-                .on_hover_text("Point the sun at the brightest spot of the environment map")
+                .on_hover_text("Point the sun at the brightest spot of the environment map.")
                 .clicked()
         {
             settings.match_sun_to(env);
@@ -773,7 +773,7 @@ fn contact_shadows_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
                 ui.add(egui::Slider::new(&mut settings.contact_strength, 0.0..=1.0));
                 ui.end_row();
                 ui.label("Reach")
-                    .on_hover_text("How far away things still block the sky, in mesh sizes");
+                    .on_hover_text("How far away things still block the sky, in mesh sizes.");
                 ui.add(egui::Slider::new(&mut settings.contact_reach, 0.5..=20.0).suffix("×"));
                 ui.end_row();
             });

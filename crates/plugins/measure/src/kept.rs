@@ -386,7 +386,7 @@ impl Panel for MeasurementSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The active measurement: what it measures, and its points")
+        Some("The active measurement: what it measures, and its points.")
     }
 
     fn keywords(&self) -> &[&str] {

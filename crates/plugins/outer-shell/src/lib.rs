@@ -115,7 +115,7 @@ impl Panel for ShellPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Select the faces of a mesh that can't be seen from outside")
+        Some("Select the faces of a mesh that can't be seen from outside.")
     }
 
     fn keywords(&self) -> &[&str] {

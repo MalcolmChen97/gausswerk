@@ -546,7 +546,7 @@ impl Tool for LatticeTool {
         ui.horizontal(|ui| {
             let unedited = (!edited).then_some("Move some of the lattice's points first.");
             if widgets::add_unless(ui, unedited, egui::Button::new("Reset"))
-                .on_hover_text("Put every point back, keeping the lattice")
+                .on_hover_text("Put every point back, keeping the lattice.")
                 .clicked()
             {
                 self.reset();
@@ -556,7 +556,7 @@ impl Tool for LatticeTool {
                 .is_none()
                 .then_some("Select splats to put a lattice around first.");
             if widgets::add_unless(ui, no_lattice, egui::Button::new("Pick all"))
-                .on_hover_text("Pick every point of the lattice, to move them together")
+                .on_hover_text("Pick every point of the lattice, to move them together.")
                 .clicked()
                 && let Some(s) = &mut self.session
             {

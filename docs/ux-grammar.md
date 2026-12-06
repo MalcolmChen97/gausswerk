@@ -268,7 +268,8 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
 8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
    never a sentence and never on two lines. Every icon has a tooltip, one card, that starts with
    its name and key and then says what it does. Values are shown as values, never described in
-   prose.
+   prose. Names and labels have no full stop; descriptions (what something does, why it's
+   disabled) are sentences that end with one.
 
 ## Screen zones
 

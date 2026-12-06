@@ -371,7 +371,7 @@ impl Panel for MeshPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Turn splats into a smooth, closed mesh layer")
+        Some("Turn splats into a smooth, closed mesh layer.")
     }
 
     fn keywords(&self) -> &[&str] {

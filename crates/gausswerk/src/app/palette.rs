@@ -471,7 +471,7 @@ impl GausswerkApp {
     fn file_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
         let has_doc = self.document.is_some();
         let mut close = Entry::app("Close", "File menu", icons::FILE_X, AppCommand::Close)
-            .hint("Close the scene, back to the welcome screen")
+            .hint("Close the scene, back to the welcome screen.")
             .keywords(&["new", "clear", "empty", "unload", "scene"])
             .enabled(has_doc, NO_DOC);
         if let Some(shortcut) = super::close_shortcut() {
@@ -479,12 +479,12 @@ impl GausswerkApp {
         }
         out.extend([
             Entry::app("Open", "File menu", icons::FOLDER_OPEN, AppCommand::Open)
-                .hint("Replace the scene with a splat, mesh or project file")
+                .hint("Replace the scene with a splat, mesh or project file.")
                 .keys(ctx.format_shortcut(&super::OPEN))
                 .keywords(&["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"]),
             close,
             Entry::app("Import", "File menu", icons::FILE_PLUS, AppCommand::Import)
-                .hint("Add a file to the scene as a new layer")
+                .hint("Add a file to the scene as a new layer.")
                 .keywords(&["add", "layer", "load", "merge"])
                 .enabled(has_doc, NO_DOC),
             Entry::app(
@@ -501,7 +501,7 @@ impl GausswerkApp {
                 icons::FLOPPY_DISK,
                 AppCommand::SaveProject,
             )
-            .hint("Save all layers, splat states, camera and lighting as a .gwproj file")
+            .hint("Save all layers, splat states, camera and lighting as a .gwproj file.")
             .keys(ctx.format_shortcut(&super::SAVE_PROJECT))
             .keywords(&["gwproj", "write", "store"])
             .enabled(has_doc, NO_DOC),
@@ -525,7 +525,7 @@ impl GausswerkApp {
                         icons::EXPORT,
                         AppCommand::SaveSplats(i),
                     )
-                    .hint("Save the visible splat layers in this format")
+                    .hint("Save the visible splat layers in this format.")
                     .keywords(&save_keywords)
                     .enabled(has_doc, NO_DOC),
                 );
@@ -540,7 +540,7 @@ impl GausswerkApp {
                         icons::EXPORT,
                         AppCommand::SaveMeshes(i),
                     )
-                    .hint("Save the visible mesh layers in this format")
+                    .hint("Save the visible mesh layers in this format.")
                     .keywords(&save_keywords)
                     .enabled(has_doc, NO_DOC),
                 );
@@ -555,7 +555,7 @@ impl GausswerkApp {
                         icons::EXPORT,
                         AppCommand::ExportScene(i),
                     )
-                    .hint("The whole scene, in another program's format")
+                    .hint("The whole scene, in another program's format.")
                     .keywords(&save_keywords)
                     .enabled(has_doc, NO_DOC),
                 );
@@ -613,7 +613,7 @@ impl GausswerkApp {
                 icons::CORNERS_OUT,
                 AppCommand::HidePanels,
             )
-            .hint("Leave only the viewport, or bring the panels back")
+            .hint("Leave only the viewport, or bring the panels back.")
             .keys(ctx.format_shortcut(&super::HIDE_PANELS))
             .keywords(&["fullscreen", "focus", "maximize", "column", "show"])
             .checked(self.panels_hidden),
@@ -637,7 +637,7 @@ impl GausswerkApp {
                 icons::QUESTION,
                 AppCommand::Controls,
             )
-            .hint("Every mouse and keyboard control")
+            .hint("Every mouse and keyboard control.")
             .keys("F1".into())
             .keywords(&["keys", "shortcuts", "keyboard", "mouse", "help"]),
             Entry::app(
@@ -646,7 +646,7 @@ impl GausswerkApp {
                 icons::PUZZLE_PIECE,
                 AppCommand::Plugins,
             )
-            .hint("The plugins in this build and what they add")
+            .hint("The plugins in this build and what they add.")
             .keywords(&["extensions", "addons"]),
             Entry::app("Licenses", "Help menu", icons::SCALES, AppCommand::Licenses).keywords(&[
                 "legal",
@@ -659,7 +659,7 @@ impl GausswerkApp {
                 icons::INFO,
                 AppCommand::About,
             )
-            .hint("The version, and where to find more")
+            .hint("The version, and where to find more.")
             .keywords(&["version", "release", "build"]),
         ]);
     }

@@ -244,7 +244,7 @@ impl GausswerkApp {
         };
         ui.painter()
             .hline(rect.x_range().shrink(10.0), rect.center().y, stroke);
-        let response = response.on_hover_text("Drag to resize · Double-click: fit the tree");
+        let response = response.on_hover_text("Drag to resize, double-click to fit the tree.");
         if response.double_clicked() {
             self.column.dragged = None;
         } else if response.dragged() {

@@ -133,7 +133,7 @@ impl GausswerkApp {
             .shortcut_text(egui::RichText::new(keys).weak());
         if ui
             .add(search)
-            .on_hover_text("Find any command, tool or panel by name")
+            .on_hover_text("Find any command, tool or panel by name.")
             .clicked()
         {
             self.palette.open();
@@ -219,7 +219,7 @@ impl GausswerkApp {
             egui::Button::new("Preferences").shortcut_text(ctx.format_shortcut(&PREFERENCES));
         if ui
             .add(preferences)
-            .on_hover_text("The theme, and how the camera moves")
+            .on_hover_text("The theme, and how the camera moves.")
             .clicked()
         {
             self.windows.preferences = true;
@@ -266,7 +266,7 @@ impl GausswerkApp {
         .shortcut_text(ctx.format_shortcut(&HIDE_PANELS));
         if ui
             .add(hide)
-            .on_hover_text("Leave only the viewport, or bring the panels back")
+            .on_hover_text("Leave only the viewport, or bring the panels back.")
             .clicked()
         {
             self.toggle_panels(ctx);
@@ -277,7 +277,7 @@ impl GausswerkApp {
     /// The File menu: opening, importing, saving and exporting.
     fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let open = egui::Button::new("Open…").shortcut_text(ctx.format_shortcut(&OPEN));
-        if ui.add(open).on_hover_text("Replace the scene").clicked() {
+        if ui.add(open).on_hover_text("Replace the scene.").clicked() {
             ui.close();
             self.loader.open_dialog(ctx, LoadMode::Open);
         }
@@ -289,14 +289,14 @@ impl GausswerkApp {
             close = close.shortcut_text(ctx.format_shortcut(&shortcut));
         }
         if widgets::add_unless(ui, no_doc, close)
-            .on_hover_text("Close the scene; files dropped on the empty window then open")
+            .on_hover_text("Close the scene; files dropped on the empty window then open.")
             .clicked()
         {
             ui.close();
             self.close_scene();
         }
         if widgets::add_unless(ui, no_doc, egui::Button::new("Import…"))
-            .on_hover_text("Add a file to the scene as a new layer")
+            .on_hover_text("Add a file to the scene as a new layer.")
             .clicked()
         {
             ui.close();
@@ -413,7 +413,7 @@ impl GausswerkApp {
         }
         if ui
             .button("Messages")
-            .on_hover_text("The errors so far, closed ones too")
+            .on_hover_text("The errors so far, closed ones too.")
             .clicked()
         {
             self.windows.messages = true;
@@ -421,7 +421,7 @@ impl GausswerkApp {
         }
         if ui
             .button("Plugins")
-            .on_hover_text("The plugins in this build and what they add")
+            .on_hover_text("The plugins in this build and what they add.")
             .clicked()
         {
             self.windows.plugins = true;

@@ -123,7 +123,10 @@ when the API only grows:
 
 Methods with a default are optional. Tools, panels and menu items are also found by the
 command palette (Ctrl+K), which searches their names and hints: give them `keywords()`
-too, the words a user who doesn't know the name would type ("trim" for Crop).
+too, the words a user who doesn't know the name would type ("trim" for Crop). Names and
+titles have no full stop; what a tool, command or menu item does (its `description` or
+`hint`), why it's greyed out, and every tooltip are sentences that end with one
+(`app/conventions.rs` checks the built-in plugins).
 
 ### Tools
 
@@ -264,7 +267,7 @@ Height Filter's plane).
 A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`; `Menu::Splats` is
 deprecated, its items listed in Edit), a `group` and optionally a `shortcut` and `hint`.
 `enabled` greys it out, and `disabled_hint` should then say what it waits for ("Select
-some splats first"). `run` runs it. Besides plain items:
+some splats first."). `run` runs it. Besides plain items:
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
   `clipboard()` (`plugins/clipboard`).

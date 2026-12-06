@@ -309,7 +309,7 @@ impl GausswerkApp {
             ui.horizontal(|ui| {
                 close_anyway = ui
                     .button("Close anyway")
-                    .on_hover_text("Stop saving: the file stays as it was")
+                    .on_hover_text("Stop saving: the file stays as it was.")
                     .clicked();
                 stay = ui.button("Don't close").clicked();
             });

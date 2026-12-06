@@ -388,7 +388,7 @@ impl Panel for VolumeSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The active crop volume: its shape, what it keeps, its size, position and rotation")
+        Some("The active crop volume: its shape, what it keeps, its size, position and rotation.")
     }
 
     fn keywords(&self) -> &[&str] {

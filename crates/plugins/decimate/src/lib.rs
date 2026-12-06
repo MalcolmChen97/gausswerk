@@ -221,7 +221,7 @@ impl Panel for DecimatePanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Reduce the number of splats while keeping the look")
+        Some("Reduce the number of splats while keeping the look.")
     }
 
     fn keywords(&self) -> &[&str] {

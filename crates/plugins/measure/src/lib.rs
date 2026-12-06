@@ -584,7 +584,7 @@ impl Tool for MeasureTool {
             .selected_text(self.mode.label())
             .show_ui(ui, |ui| {
                 ui.selectable_value(&mut self.mode, Mode::Distance, Mode::Distance.label())
-                    .on_hover_text("Between clicked points, with their ΔX, ΔY and ΔZ");
+                    .on_hover_text("Between clicked points, with their ΔX, ΔY and ΔZ.");
                 ui.selectable_value(&mut self.mode, Mode::FromPlane, Mode::FromPlane.label())
                     .on_hover_text(
                         "Square to a plane fitted to the surface: e.g. the height between \
@@ -592,7 +592,7 @@ impl Tool for MeasureTool {
                     );
             })
             .response
-            .on_hover_text("What to measure");
+            .on_hover_text("What to measure.");
         if self.mode != before {
             self.picker.reset();
             self.plane_picker.reset();
@@ -620,7 +620,7 @@ impl Tool for MeasureTool {
                 .prefix("Real length ")
                 .suffix(" m"),
         )
-        .on_hover_text("How long the measurement really is");
+        .on_hover_text("How long the measurement really is.");
         if ui
             .add_enabled(measured, egui::Button::new("Set length"))
             .on_hover_text(match self.mode {
@@ -629,7 +629,7 @@ impl Tool for MeasureTool {
                     "Scale the scene so the last distance from the plane is as long as typed"
                 }
             })
-            .on_disabled_hover_text("Measure something first")
+            .on_disabled_hover_text("Measure something first.")
             .clicked()
         {
             self.set_length(ctx);
@@ -640,7 +640,7 @@ impl Tool for MeasureTool {
                 "Keep the measurement: it's listed under Measurements, drawn whatever tool \
                  is active and saved with the project",
             )
-            .on_disabled_hover_text("Measure something first")
+            .on_disabled_hover_text("Measure something first.")
             .clicked()
         {
             self.keep(ctx);
@@ -652,7 +652,7 @@ impl Tool for MeasureTool {
             match self.mode {
                 Mode::Distance => {
                     ui.checkbox(&mut self.axis_legs, "Axis legs")
-                        .on_hover_text("Draw each segment's X, Y and Z parts");
+                        .on_hover_text("Draw each segment's X, Y and Z parts.");
                 }
                 Mode::FromPlane => self.plane_picker.radius_ui(ui),
             }

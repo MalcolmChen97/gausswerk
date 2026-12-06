@@ -805,7 +805,7 @@ impl SandboxedPlugins {
                 if matches!(plugin.state, State::Loaded)
                     && ui
                         .button("Don't allow")
-                        .on_hover_text("It stays loaded until the app restarts")
+                        .on_hover_text("It stays loaded until the app restarts.")
                         .clicked()
                 {
                     decision = Some(Decision::Revoke(i));

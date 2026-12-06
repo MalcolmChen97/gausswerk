@@ -38,7 +38,7 @@ impl MenuItem for HalveSelection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Keeps a random half of the selected splats selected")
+        Some("Keeps a random half of the selected splats selected.")
     }
 
     fn disabled_hint(&self) -> Option<&str> {

@@ -987,3 +987,76 @@ fn the_plugin_guide_covers_the_api() {
         "docs/plugins.md doesn't mention {missing:?}: say there what each is for (in code)"
     );
 }
+
+/// The string literal at the start of `text` (after spaces), as shown: line
+/// continuations joined, escapes kept. `None` when `text` doesn't start with
+/// one or the literal isn't all of the argument (`format!`, `concat`, a call).
+fn literal_argument(text: &str) -> Option<String> {
+    let rest = text.trim_start().strip_prefix('"')?;
+    let mut shown = String::new();
+    let mut chars = rest.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                let after = chars.as_str().trim_start();
+                return after.starts_with(')').then_some(shown);
+            }
+            '\\' => match chars.next()? {
+                '\n' => {
+                    let tail = chars.as_str().trim_start();
+                    chars = tail.chars();
+                }
+                escaped => {
+                    shown.push('\\');
+                    shown.push(escaped);
+                }
+            },
+            c => shown.push(c),
+        }
+    }
+    None
+}
+
+/// Descriptions end with a full stop (`docs/ux-grammar.md`, "Interaction
+/// grammar", rule 8): tooltips, the reasons something is disabled, and what
+/// a command, section or menu item is for. Names have none, so text of one
+/// or two words ("Menu", "Dismiss") is left alone. The text is read where
+/// it's written as one literal: `on_hover_text`, `on_disabled_hover_text`,
+/// and a plugin's `hint`, `description` or `disabled_hint` that returns one.
+#[test]
+fn descriptions_end_with_a_full_stop() {
+    const CALLS: [&str; 2] = [".on_hover_text(", ".on_disabled_hover_text("];
+    const RETURNS: [&str; 3] = [
+        "fn hint(&self) -> Option<&str> {",
+        "fn description(&self) -> Option<&str> {",
+        "fn disabled_hint(&self) -> Option<&str> {",
+    ];
+    let mut bad = Vec::new();
+    for (file, code) in code_under(&root().join("crates")) {
+        let mut found = Vec::new();
+        for call in CALLS {
+            for (at, _) in code.match_indices(call) {
+                found.push((at, literal_argument(&code[at + call.len()..])));
+            }
+        }
+        for head in RETURNS {
+            for (at, _) in code.match_indices(head) {
+                let body = code[at + head.len()..].trim_start();
+                found.push((at, body.strip_prefix("Some(").and_then(literal_argument)));
+            }
+        }
+        for (at, text) in found {
+            let Some(text) = text else { continue };
+            let is_name = text.split_whitespace().count() <= 2;
+            if !is_name && !text.ends_with(['.', '?', '!', ')', '…']) {
+                let line = code[..at].lines().count();
+                bad.push(format!("{}:{line}: {text}", file.display()));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "descriptions without a full stop:\n{}",
+        bad.join("\n")
+    );
+}

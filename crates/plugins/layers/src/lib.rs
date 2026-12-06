@@ -419,7 +419,7 @@ impl LayersPanel {
                         .truncate()
                         .sense(egui::Sense::click()),
                 )
-                .on_hover_text("Double-click to rename");
+                .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
                 actions.push(Action::StartRename(active));
             }
@@ -514,7 +514,7 @@ impl LayersPanel {
                     Self::node_menu(ui, scene, layer, node, actions);
                 })
                 .response
-                .on_hover_text("Select its faces");
+                .on_hover_text("Select its faces.");
             });
         });
         let mut parts = Vec::new();
@@ -563,7 +563,7 @@ impl LayersPanel {
                     Self::volume_menu(ui, crop, (layer, volume), fits, actions);
                 })
                 .response
-                .on_hover_text("Apply or remove the volume");
+                .on_hover_text("Apply or remove the volume.");
             });
         });
         let line = format!(
@@ -667,7 +667,7 @@ impl LayersPanel {
     ) {
         if ui
             .add_enabled(fits, egui::Button::new("Fit to selection"))
-            .on_hover_text("Size and place the volume around the selected splats")
+            .on_hover_text("Size and place the volume around the selected splats.")
             .on_disabled_hover_text("Select splats of the layer first.")
             .clicked()
         {
@@ -693,7 +693,7 @@ impl LayersPanel {
         ui.separator();
         if ui
             .button("Remove")
-            .on_hover_text("Remove the volume; no splat is deleted")
+            .on_hover_text("Remove the volume; no splat is deleted.")
             .clicked()
         {
             actions.push(Action::RemoveVolume(layer, volume));
@@ -718,7 +718,7 @@ impl LayersPanel {
         }
         if ui
             .button("Duplicate")
-            .on_hover_text("Copy the layer into a new layer above it")
+            .on_hover_text("Copy the layer into a new layer above it.")
             .clicked()
         {
             actions.push(Action::Activate(index));

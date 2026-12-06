@@ -171,7 +171,7 @@ fn section_row(
             .circle_filled(dot, 3.0, visuals.hyperlink_color);
         let at = egui::Rect::from_center_size(dot, egui::vec2(10.0, 10.0));
         ui.interact(at, ui.id().with(("edited", title)), egui::Sense::hover())
-            .on_hover_text("Changed from its defaults");
+            .on_hover_text("Changed from its defaults.");
     }
     let summary = panel.summary(ctx);
     let right = egui::Rect::from_min_max(egui::pos2(name.right() + 20.0, rect.top()), rect.max);

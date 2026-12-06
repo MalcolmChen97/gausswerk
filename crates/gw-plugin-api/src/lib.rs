@@ -121,8 +121,8 @@ pub trait Tool {
         ToolGroup::Other
     }
 
-    /// What the tool does, in one sentence, for its tooltip in the tool strip
-    /// (under its name) and the command palette.
+    /// What the tool does, in one sentence with its full stop, for its tooltip
+    /// on the tools rail (under its name) and the command palette.
     fn description(&self) -> Option<&str> {
         None
     }
@@ -652,7 +652,7 @@ pub trait MenuItem {
         icons::PUZZLE_PIECE
     }
 
-    /// Tooltip.
+    /// Tooltip: what it does, as a sentence with its full stop.
     fn hint(&self) -> Option<&str> {
         None
     }
@@ -663,7 +663,8 @@ pub trait MenuItem {
         &[]
     }
 
-    /// Tooltip while it's greyed out: what it waits for.
+    /// Tooltip while it's greyed out: what it waits for, as a sentence
+    /// ("Select some splats first.").
     fn disabled_hint(&self) -> Option<&str> {
         None
     }
@@ -842,8 +843,8 @@ pub trait Panel {
         self.category().icon()
     }
 
-    /// What it is for, in a sentence: the command palette's (Ctrl+K)
-    /// description of it.
+    /// What it is for, in a sentence with its full stop: its tooltip on the
+    /// commands rail, and its description in the command palette (Ctrl+K).
     fn hint(&self) -> Option<&str> {
         None
     }

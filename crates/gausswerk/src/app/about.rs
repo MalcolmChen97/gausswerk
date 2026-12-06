@@ -59,7 +59,7 @@ impl GausswerkApp {
                 ui.add_space(4.0);
                 if ui
                     .button("Copy version")
-                    .on_hover_text("For a bug report")
+                    .on_hover_text("For a bug report.")
                     .clicked()
                 {
                     ui.ctx().copy_text(format!(

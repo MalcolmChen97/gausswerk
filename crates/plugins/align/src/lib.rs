@@ -405,10 +405,10 @@ impl Tool for AlignTool {
                  nothing is selected",
             );
             ui.label(egui::RichText::new(format!("{} Reference", icons::CIRCLE)).color(REFERENCE))
-                .on_hover_text("What the subject is aligned to: everything else");
+                .on_hover_text("What the subject is aligned to: everything else.");
         });
         ui.checkbox(&mut self.preview, "Preview")
-            .on_hover_text("Show the subject aligned, without changing it yet");
+            .on_hover_text("Show the subject aligned, without changing it yet.");
         ui.add_enabled(
             self.subject_is_layer,
             egui::Checkbox::new(&mut self.isolate, "Isolate"),
@@ -420,7 +420,7 @@ impl Tool for AlignTool {
         .on_disabled_hover_text("Only when aligning a whole layer (nothing selected)");
         if ui
             .checkbox(&mut self.with_scale, "Scale")
-            .on_hover_text("Also scale the subject to fit; off, it is only turned and moved")
+            .on_hover_text("Also scale the subject to fit; off, it is only turned and moved.")
             .changed()
         {
             self.refit();

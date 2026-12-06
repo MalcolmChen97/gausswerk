@@ -102,7 +102,7 @@ impl GausswerkApp {
         .min_size(egui::vec2(width, 34.0));
         if ui
             .add(open)
-            .on_hover_text("A splat file, a mesh or a project")
+            .on_hover_text("A splat file, a mesh or a project.")
             .clicked()
         {
             self.loader.open_dialog(&ctx, crate::loader::LoadMode::Open);
@@ -119,7 +119,7 @@ impl GausswerkApp {
             .min_size(egui::vec2(width, 0.0));
         if ui
             .add(search)
-            .on_hover_text("Find any command, tool or panel by name")
+            .on_hover_text("Find any command, tool or panel by name.")
             .clicked()
         {
             self.palette.open();
@@ -129,7 +129,7 @@ impl GausswerkApp {
             .min_size(egui::vec2(width, 0.0));
         if ui
             .add(controls)
-            .on_hover_text("How to move the camera, and the keys")
+            .on_hover_text("How to move the camera, and the keys.")
             .clicked()
         {
             self.windows.controls = true;

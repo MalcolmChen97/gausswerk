@@ -291,8 +291,8 @@ impl Tool for TransformTool {
         // picked. A measurement's points are its handles.
         self.unmoved = match ctx.active_object() {
             _ if target.is_selection() => None,
-            ActiveObject::Scene => Some("The Scene isn't moved: select, or pick a layer"),
-            ActiveObject::Measurement(_) => Some("A measurement isn't moved: drag its points"),
+            ActiveObject::Scene => Some("The Scene isn't moved: select, or pick a layer."),
+            ActiveObject::Measurement(_) => Some("A measurement isn't moved: drag its points."),
             _ => None,
         };
         if self.unmoved.is_some() {
@@ -458,14 +458,14 @@ impl TransformPanel {
         ui.horizontal(|ui| {
             let unchanged = (!pending).then_some("Change the values above first.");
             if widgets::add_unless(ui, unchanged, egui::Button::new("Apply"))
-                .on_hover_text("Move, turn and scale the selection by the values above")
+                .on_hover_text("Move, turn and scale the selection by the values above.")
                 .clicked()
             {
                 ctx.commit_transform(delta, "Transform Selection");
                 self.relative = TrsFields::IDENTITY;
             }
             if widgets::add_unless(ui, unchanged, egui::Button::new("Clear"))
-                .on_hover_text("Set the values back to no change")
+                .on_hover_text("Set the values back to no change.")
                 .clicked()
             {
                 self.relative = TrsFields::IDENTITY;
@@ -485,7 +485,7 @@ impl TransformPanel {
                 )
                 .clicked();
             ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
-                .on_hover_text("Also move the scene so the selection is at height 0");
+                .on_hover_text("Also move the scene so the selection is at height 0.");
             if clicked {
                 let note = self.level(ctx);
                 self.level_note = Some((selected, note));
@@ -521,7 +521,7 @@ impl TransformPanel {
             ui.label("Pivot");
             let mut pivot = self.shared.pivot.get();
             ui.selectable_value(&mut pivot, node::Pivot::Center, "Center")
-                .on_hover_text("The gizmo at the middle of the node and the nodes under it");
+                .on_hover_text("The gizmo at the middle of the node and the nodes under it.");
             ui.selectable_value(&mut pivot, node::Pivot::Origin, "Origin")
                 .on_hover_text(
                     "The gizmo at the node's origin, which its file turns and scales it around",
@@ -626,7 +626,7 @@ impl Panel for TransformPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Exact position, rotation and scale of the selection or layer")
+        Some("Exact position, rotation and scale of the selection or layer.")
     }
 
     fn keywords(&self) -> &[&str] {

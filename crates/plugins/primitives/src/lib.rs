@@ -384,7 +384,7 @@ impl Panel for PrimitivesPanel {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("Add planes, discs, boxes, spheres and cylinders")
+        Some("Add planes, discs, boxes, spheres and cylinders.")
     }
 
     fn keywords(&self) -> &[&str] {

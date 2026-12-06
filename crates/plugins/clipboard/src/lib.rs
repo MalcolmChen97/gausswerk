@@ -149,8 +149,8 @@ impl MenuItem for ClipboardItem {
 
     fn disabled_hint(&self) -> Option<&str> {
         match self.action {
-            Action::Paste => Some("Copy some splats or faces first"),
-            _ => Some("Select some splats or faces first"),
+            Action::Paste => Some("Copy some splats or faces first."),
+            _ => Some("Select some splats or faces first."),
         }
     }
 

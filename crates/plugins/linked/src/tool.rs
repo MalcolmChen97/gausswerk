@@ -320,12 +320,12 @@ impl Tool for SeparateTool {
         ui.label(
             egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Object))).color(OBJECT),
         )
-        .on_hover_text("Strokes on the object");
+        .on_hover_text("Strokes on the object.");
         ui.label(
             egui::RichText::new(format!("{} {}", icons::CIRCLE, count(Side::Surroundings)))
                 .color(SURROUNDINGS),
         )
-        .on_hover_text("Strokes on its surroundings");
+        .on_hover_text("Strokes on its surroundings.");
         if ui
             .add_enabled(!self.strokes.is_empty(), egui::Button::new("Clear"))
             .on_hover_text("Drops the strokes (Escape); the selection stays.")
@@ -334,7 +334,8 @@ impl Tool for SeparateTool {
             self.clear();
         }
         widgets::more_options(ui, |ui| {
-            ui.label("What counts as an edge between the object and its surroundings:");
+            ui.label("Edges by")
+                .on_hover_text("What counts as an edge between the object and its surroundings.");
             self.cue(ui, "Color", "Hue and colorfulness.", |c| &mut c.color);
             self.cue(
                 ui,

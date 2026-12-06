@@ -321,7 +321,7 @@ impl GausswerkApp {
                 ui.horizontal(|ui| {
                     if ui
                         .button("Copy messages")
-                        .on_hover_text("For a bug report")
+                        .on_hover_text("For a bug report.")
                         .clicked()
                     {
                         ui.ctx().copy_text(messages.join("\n"));
