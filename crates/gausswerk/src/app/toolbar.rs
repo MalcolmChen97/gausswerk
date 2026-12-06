@@ -541,11 +541,7 @@ pub(super) fn strip_button_with(
 /// A tool's tooltip: its name and key (`label`), what it does and how to
 /// use it.
 pub(super) fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
-    ui.set_max_width(widgets::TOOLTIP_WIDTH);
-    ui.label(RichText::new(label).strong());
-    if let Some(description) = tool.description() {
-        ui.label(description);
-    }
+    widgets::help_tooltip(label, tool.description().unwrap_or_default())(ui);
     let usage = tool_keys::usage(ui.ctx(), tool);
     if !usage.is_empty() {
         let lines = usage.join(" · ").replace(" · ", "\n");

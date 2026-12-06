@@ -23,6 +23,7 @@
 
 use eframe::egui::{self, RichText};
 use gw_plugin_api::{Role, Tool, icons};
+use gw_plugin_kit::widgets;
 
 use super::toolbar::{STRIP_BUTTON, STRIP_ICON, strip_button_with, strip_separator, tool_tooltip};
 use super::{GausswerkApp, panel_infos};
@@ -225,11 +226,8 @@ fn rail_button(ui: &mut egui::Ui, button: &Button, tools: &[Box<dyn Tool>]) -> e
     let tooltip = |ui: &mut egui::Ui| match &button.member {
         Member::Tool(i) => tool_tooltip(ui, tools[*i].as_ref(), &button.label),
         Member::Command(_) | Member::Action(_) => {
-            ui.set_max_width(280.0);
-            ui.label(RichText::new(&button.label).strong());
-            if let Some(hint) = &button.hint {
-                ui.label(hint);
-            }
+            let hint = button.hint.as_deref().unwrap_or_default();
+            widgets::help_tooltip(&button.label, hint)(ui);
         }
     };
     if button.command {
