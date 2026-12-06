@@ -51,10 +51,10 @@ pub(super) struct ViewportTab {
     /// name: the selection bar names it.
     pub(super) selection_home:
         gw_plugin_kit::PerEdit<Option<(gw_plugin_api::ActiveObject, String)>>,
-    /// The panels in the viewport's lower corners this frame (the
-    /// instructions, the command panel; `Rect::NOTHING` for none): the
-    /// stack at its bottom center moves aside for them, or rises above them.
-    corners: [egui::Rect; 2],
+    /// The command panel this frame, at the viewport's lower left
+    /// (`Rect::NOTHING` for none): the stack at its bottom center moves
+    /// aside for it, or rises above it.
+    command_rect: egui::Rect,
     /// The rail's right edge this frame.
     pub(super) rail_right: f32,
     /// The left button was held down in the viewport last frame: Escape
@@ -91,7 +91,7 @@ impl Default for ViewportTab {
             rect: egui::Rect::NOTHING,
             selection_bar: None,
             selection_home: gw_plugin_kit::PerEdit::default(),
-            corners: [egui::Rect::NOTHING; 2],
+            command_rect: egui::Rect::NOTHING,
             rail_right: f32::NEG_INFINITY,
             press: false,
             press_cancelled: false,
@@ -129,35 +129,30 @@ struct Backdrop {
 impl ViewportTab {
     /// Where the command panel is this frame, if it shows.
     pub(super) fn command_panel(&self) -> Option<egui::Rect> {
-        Some(self.corners[1]).filter(egui::Rect::is_positive)
+        Some(self.command_rect).filter(egui::Rect::is_positive)
     }
 
     /// Where something `width` wide goes at the viewport's bottom center, as
-    /// its bottom center: at the bottom, centered, or as near the center as
-    /// fits between the lower corners' panels; when it doesn't fit between
-    /// them, centered above those it would overlap.
+    /// its bottom center: on the bottom edge, centered, or as near the center
+    /// as fits right of the rails and the command panel, so it lines up with
+    /// them; when it doesn't fit there, above the command panel, lined up
+    /// with its left edge.
     pub(super) fn stack_anchor(&self, width: f32) -> egui::Pos2 {
         let rect = self.rect;
         let center = rect.center().x;
-        let corners = self.corners.iter().filter(|c| c.is_positive());
-        let (mut left, mut right) = (rect.left(), rect.right());
-        for corner in corners.clone() {
-            if corner.center().x < center {
-                left = left.max(corner.right());
-            } else {
-                right = right.min(corner.left());
-            }
-        }
+        let panel = self.command_panel();
+        let left = panel
+            .map_or(self.rail_right, |p| p.right())
+            .max(rect.left());
         let half = width / 2.0 + EDGE_MARGIN;
-        if right - left >= 2.0 * half {
-            let x = center.clamp(left + half, right - half);
+        if rect.right() - left >= 2.0 * half {
+            let x = center.clamp(left + half, rect.right() - half);
             return egui::pos2(x, rect.bottom() - EDGE_MARGIN);
         }
-        let span = egui::Rangef::new(center - half, center + half);
-        let bottom = corners
-            .filter(|c| c.x_range().intersects(span))
-            .fold(rect.bottom(), |y, c| y.min(c.top()));
-        egui::pos2(center, bottom - EDGE_MARGIN)
+        match panel {
+            Some(p) => egui::pos2(p.left() + width / 2.0, p.top() - EDGE_MARGIN),
+            None => egui::pos2(center, rect.bottom() - EDGE_MARGIN),
+        }
     }
 
     /// Where toasts `width` wide stack up from: above the selection bar,
@@ -247,7 +242,7 @@ impl GausswerkApp {
         let rect = response.rect;
         self.viewport.rect = rect;
         self.viewport.selection_bar = None;
-        self.viewport.corners = [egui::Rect::NOTHING; 2];
+        self.viewport.command_rect = egui::Rect::NOTHING;
         let bars = self.toolbars(ui.ctx(), rect);
         self.viewport.rail_right = bars.rail_right;
         self.viewport.track_press(ui, &response);
@@ -283,8 +278,8 @@ impl GausswerkApp {
             self.document.as_deref(),
         );
         self.viewport_menu(&response);
-        self.viewport.corners[0] = self.instructions(ui.ctx(), rect);
-        self.viewport.corners[1] = self.command_panel(ui.ctx(), rect);
+        self.instructions(ui.ctx(), rect);
+        self.viewport.command_rect = self.command_panel(ui.ctx(), rect);
         self.selection_bar(ui.ctx(), rect);
         if !self.walk.navigating && self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
@@ -457,21 +452,23 @@ impl GausswerkApp {
         }
     }
 
-    /// The instructions in the lower right corner of `rect`
-    /// ([`Self::instruction`]): what the active tool does, then a row per
-    /// key or gesture. Returns where they are.
-    fn instructions(&mut self, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
+    /// The instructions ([`Self::instruction`]) in the lower right corner
+    /// of `rect`: the tool's name, a line about its state if it has one,
+    /// then a row per gesture or key, the key first. Bare text with a
+    /// shadow, over whatever is under it, not a card: they are hints, and
+    /// the selection bar may cover them where the bottom edge is short of
+    /// room. While they flash, an outline marks them.
+    fn instructions(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        let heading = self.instruction_heading();
         let text = self.instruction(ctx);
         let (lines, keys) = instruction_rows(&text);
         let paused = self.paused();
         let flash = self.flash_strength(ctx);
         let style = ctx.global_style();
         let warn = style.visuals.warn_fg_color;
-        let mut frame = self
-            .theme
-            .float_frame(&style)
-            .fill(style.visuals.panel_fill.gamma_multiply(0.85))
-            .inner_margin(egui::Margin::symmetric(10, 6));
+        let mut frame = egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(10, 6))
+            .corner_radius(style.visuals.window_corner_radius);
         if flash > 0.0 {
             frame = frame.stroke(egui::Stroke::new(2.0, warn.gamma_multiply(flash)));
         }
@@ -485,27 +482,17 @@ impl GausswerkApp {
             ui.set_max_size(rect.size());
             frame.show(ui, |ui| {
                 ui.set_max_width(INSTRUCTIONS_WIDTH);
+                ui.spacing_mut().item_spacing.y = 3.0;
                 if let Some(paused) = &paused {
-                    let text = egui::RichText::new(paused).color(warn);
-                    ui.add(egui::Label::new(text).wrap());
+                    shadowed(ui, egui::RichText::new(paused).color(warn), true);
                 }
+                shadowed(ui, egui::RichText::new(heading).strong(), true);
                 for line in lines {
-                    ui.add(egui::Label::new(line).wrap());
+                    shadowed(ui, line, true);
                 }
-                egui::Grid::new("instruction keys")
-                    .num_columns(2)
-                    .spacing([12.0, 2.0])
-                    .show(ui, |ui| {
-                        for (key, action) in keys {
-                            ui.label(egui::RichText::new(key).monospace().weak());
-                            ui.add(egui::Label::new(action).wrap());
-                            ui.end_row();
-                        }
-                    });
+                instruction_keys(ui, &keys);
             });
-        })
-        .response
-        .rect
+        });
     }
 
     /// How strongly the instructions flash now, 1 when it starts down to 0
@@ -528,26 +515,28 @@ impl GausswerkApp {
         }
     }
 
-    /// Which way right-drag moves, and how to switch, while navigating.
+    /// The keys while flying or walking (the heading says which), and how
+    /// to switch.
     pub(super) fn navigation_instruction(&self) -> String {
         let text = if self.walk.enabled {
             format!(
-                "Walk · Tab: fly · E: take off · Space: jump · Ctrl: crouch · Wheel: player size \
-                 ({:.3} units per meter)",
+                "WASD: walk · Space: jump · Ctrl: crouch · E: take off · Wheel: player size \
+                 ({:.3} units per meter) · Tab: fly",
                 self.walk.settings.units_per_meter
             )
         } else {
-            "Fly · WASD: move · Q/E: down/up · Wheel: speed · Tab: walk".to_owned()
+            "WASD: fly · Q / E: down / up · Wheel: speed · Tab: walk".to_owned()
         };
+        // The note says what just happened: under the heading.
         match self.walk.note() {
-            Some(note) => format!("{text} · {note}"),
+            Some(note) => format!("{note} · {text}"),
             None => text,
         }
     }
 }
 
-/// The instructions' `text` split at its " · ": the parts that say what
-/// to do, and the rest as (key, what it does) for those written "key: what".
+/// The instructions' `text` split at its " · ": the lines about the tool's
+/// state, and the rest as (key, what it does) for those written "key: what".
 pub(super) fn instruction_rows(text: &str) -> (Vec<&str>, Vec<(&str, &str)>) {
     let mut lines = Vec::new();
     let mut keys = Vec::new();
@@ -559,4 +548,91 @@ pub(super) fn instruction_rows(text: &str) -> (Vec<&str>, Vec<(&str, &str)>) {
         }
     }
     (lines, keys)
+}
+
+/// The (key, what it does) rows: the keys in a column as wide as the
+/// widest, each at the top of its row, so a description wrapping onto a
+/// second line is read with its own key, not the next.
+fn instruction_keys(ui: &mut egui::Ui, keys: &[(&str, &str)]) {
+    let key_text = |key: &str| egui::RichText::new(key).monospace();
+    let column = keys
+        .iter()
+        .map(|(key, _)| {
+            egui::WidgetText::from(key_text(key))
+                .into_galley(
+                    ui,
+                    Some(egui::TextWrapMode::Extend),
+                    f32::INFINITY,
+                    egui::TextStyle::Body,
+                )
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max);
+    for (key, action) in keys {
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.0;
+            let key_ui = |ui: &mut egui::Ui| {
+                ui.set_min_width(column);
+                shadowed(ui, key_text(key), false);
+            };
+            ui.allocate_ui_with_layout(
+                egui::vec2(column, 0.0),
+                egui::Layout::top_down(egui::Align::Min),
+                key_ui,
+            );
+            shadowed(ui, *action, true);
+        });
+    }
+}
+
+/// Text with a soft shadow round it, readable over light and dark parts of
+/// the scene alike without a card behind it; wrapped if `wrap`.
+fn shadowed(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, wrap: bool) -> egui::Response {
+    let text: egui::WidgetText = text.into();
+    let name = text.text().to_owned();
+    let galley = text.into_galley(
+        ui,
+        Some(if wrap {
+            egui::TextWrapMode::Wrap
+        } else {
+            egui::TextWrapMode::Extend
+        }),
+        ui.available_width(),
+        egui::TextStyle::Body,
+    );
+    let (rect, response) = ui.allocate_exact_size(galley.size(), egui::Sense::hover());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &name));
+    if ui.is_rect_visible(rect) {
+        // Dark round light text, light round dark (the light themes).
+        let visuals = ui.visuals();
+        let shadow = if visuals.dark_mode {
+            egui::Color32::from_black_alpha(150)
+        } else {
+            egui::Color32::from_white_alpha(170)
+        };
+        let painter = ui.painter();
+        // A point all round and a little more below: a blur of sorts.
+        let offsets = [
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (-1.0, 0.0),
+            (1.0, 0.0),
+            (-1.0, 1.0),
+            (0.0, 1.0),
+            (1.0, 1.0),
+            (0.0, 2.0),
+            (1.0, 2.0),
+        ];
+        for (x, y) in offsets {
+            painter.galley_with_override_text_color(
+                rect.min + egui::vec2(x, y),
+                galley.clone(),
+                shadow,
+            );
+        }
+        painter.galley(rect.min, galley, visuals.text_color());
+    }
+    response
 }

@@ -286,8 +286,8 @@ impl Tool for LevelTool {
     fn hint(&self) -> Option<String> {
         Some(
             match self.mode {
-                Mode::Floor => "Click the floor, or 3+ points on it",
-                Mode::Wall => "Click a wall, 2 points along it or 3+ on it",
+                Mode::Floor => "Click: mark the floor (one point, or three or more)",
+                Mode::Wall => "Click: mark the wall (one point, two along it, or three or more)",
             }
             .to_owned(),
         )

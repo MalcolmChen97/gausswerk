@@ -21,8 +21,8 @@ const BAR_HEIGHT: f32 = 24.0;
 
 /// How to move the camera: the instructions with no tool, or one that
 /// says nothing.
-const CAMERA_HINT: &str = "Middle drag: orbit (Shift: pan, Ctrl: zoom) · Middle click: focus · \
-                           Right drag: fly";
+const CAMERA_HINT: &str = "Middle drag: orbit · Shift+middle drag: pan · \
+                           Ctrl+middle drag: zoom · Middle click: focus · Right drag: fly";
 
 impl GausswerkApp {
     /// The bars floating over the viewport `rect`: the tools rail at its
@@ -215,11 +215,29 @@ impl GausswerkApp {
     /// keys, as it is now, its parts joined by " · " (`instruction_rows`
     /// splits them). The camera's controls while navigating or with no
     /// tool; F1 lists all of them.
+    /// The instructions' heading: the active tool's name, or what the
+    /// mouse does in its place.
+    pub(super) fn instruction_heading(&mut self) -> String {
+        if self.walk.navigating {
+            let mode = if self.walk.enabled { "Walk" } else { "Fly" };
+            mode.to_owned()
+        } else if self.target.editing_axes {
+            "Local axes".to_owned()
+        } else {
+            self.active_tool.map_or_else(
+                || "Camera".to_owned(),
+                |i| self.registry.tools_mut()[i].name().to_owned(),
+            )
+        }
+    }
+
+    /// The instructions' text under the heading: the parts of the active
+    /// tool's hint and keys (or the camera's), joined by " · ", then F1.
     pub(super) fn instruction(&mut self, ctx: &egui::Context) -> String {
         let usage = if self.walk.navigating {
             self.navigation_instruction()
         } else if self.target.editing_axes {
-            "Drag the gizmo to turn the local axes · Ctrl: snap to 15° · Esc: done".into()
+            "Drag: turn the axes · Ctrl: snap to 15° · Esc: done".into()
         } else {
             self.active_tool
                 .map(|i| tool_keys::usage(ctx, self.registry.tools_mut()[i].as_ref()).join(" · "))

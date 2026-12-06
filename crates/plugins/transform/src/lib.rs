@@ -234,14 +234,17 @@ impl Tool for TransformTool {
         if let Some(why) = self.unmoved {
             return Some(why.to_owned());
         }
-        let extra = match self.kind {
-            TransformKind::Scale => " · Center dot: scale evenly",
-            _ => "",
-        };
-        Some(format!(
-            "Drag the gizmo: acts on the selection, or on the active object if nothing \
-             is selected{extra} · Placement: exact values"
-        ))
+        Some(
+            match self.kind {
+                TransformKind::Move => "Drag a handle: move the selection, or the active object",
+                TransformKind::Rotate => "Drag a ring: turn the selection, or the active object",
+                TransformKind::Scale => {
+                    "Drag a handle: scale the selection, or the active object · Drag the center: \
+                     scale evenly"
+                }
+            }
+            .to_owned(),
+        )
     }
 
     fn keys(&self) -> Vec<ToolKey> {

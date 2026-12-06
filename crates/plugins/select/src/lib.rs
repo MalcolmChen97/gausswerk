@@ -57,6 +57,9 @@ fn draw_badge(ctx: &ToolContext<'_>, pos: Pos2, mode: SelectionMode) {
 /// The modifier keys every selection tool takes, for its hint.
 const MODE_KEYS: &str = "Shift: add · Ctrl: subtract · Shift+Ctrl: intersect";
 
+/// What a click selects, in the instructions.
+const PICK_KEYS: &str = "Click: select the splat seen there · Click again: the one behind it";
+
 /// Whether the left button was just pressed in the viewport to start a selection.
 /// Alt + left drag is left to the camera.
 fn starts_selection(ctx: &ToolContext<'_>) -> bool {
@@ -158,9 +161,7 @@ impl Tool for BoxSelect {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(format!(
-            "Drag a box · Click: the splat seen there, again: the one behind · {MODE_KEYS}"
-        ))
+        Some(format!("Drag: select in a box · {PICK_KEYS} · {MODE_KEYS}"))
     }
 
     fn shared_options(&self) -> SharedOptions {
@@ -291,7 +292,7 @@ impl Tool for BrushSelect {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(format!("Drag to brush · {MODE_KEYS}"))
+        Some(format!("Drag: select by brushing · {MODE_KEYS}"))
     }
 
     fn keys(&self) -> Vec<ToolKey> {
@@ -421,8 +422,7 @@ impl Tool for LassoSelect {
 
     fn hint(&self) -> Option<String> {
         Some(format!(
-            "Drag around what to select · Click: the splat seen there, again: the one behind · \
-             {MODE_KEYS}"
+            "Drag: select inside the outline drawn · {PICK_KEYS} · {MODE_KEYS}"
         ))
     }
 

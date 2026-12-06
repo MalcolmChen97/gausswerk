@@ -151,10 +151,12 @@ only.
   Undo and Redo sit beside the file's name, which has a dot while there are unsaved
   changes; at the right are what's being saved or loaded, the running job with Cancel,
   and the search.
-- **The instructions replace the status bar**: in the viewport's lower right corner, what
-  the active tool does with the mouse, then its keys a row each (while flying or walking,
-  the camera's). The selection bar is at the viewport's bottom center, moving aside for
-  the instructions, with toasts above it. Plugins' messages in passing (`set_status`:
+- **The instructions replace the status bar**: in the viewport's lower right corner, as
+  shadowed text without a card, the active tool's name, then a row per gesture or key, the
+  gesture first in a column ("Drag  select in a box", "Ctrl+Z  step back"; while flying or
+  walking, the camera's keys). The selection bar is on the viewport's
+  bottom edge, centered or beside the open command's panel (above it in a narrow window),
+  over the instructions where they meet, with toasts above it. Plugins' messages in passing (`set_status`:
   "Copied 3 splats") show in one toast that the next replaces.
 - **The bars float over the viewport**: the options bar at its top left, as wide as the
   active tool's options (Whole Gaussian among them as an icon); the view bar at its top
@@ -221,8 +223,9 @@ only.
   ones turned off. Build a `CropVolume` with `..CropVolume::around(..)`.
 - `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
   toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
-  show in the instructions at the viewport's lower right, a row each for the hint's parts
-  written "key: what it does".
+  show in the instructions at the viewport's lower right, under the tool's name, a row
+  each for the hint's parts written `gesture: what it does` (a part without `: ` says
+  the tool's state, under its name).
 - The bars float over the viewport, within a tool's `ToolContext::response` rect: a tool
   that draws under the pointer (a brush's ring) checks `response().contains_pointer()`,
   which is false over them.

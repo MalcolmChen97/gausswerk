@@ -128,9 +128,13 @@ pub trait Tool {
     }
 
     /// How to use the tool with the mouse, shown in the instructions at the
-    /// viewport's lower right while it is active, followed by its
-    /// [`Tool::keys`]: leave the keys out here. Its parts are joined by
-    /// ` · `; a part written `gesture: what it does` gets a row of its own.
+    /// viewport's lower right while it is active, under its name and
+    /// followed by its [`Tool::keys`]: leave the keys out here. Its parts
+    /// are joined by ` · `. Write each `gesture: what it does`, the
+    /// gesture short and first ("Drag: select in a box", "Ctrl+click: pick
+    /// up the color"), for a row of its own; a part without a `: ` is a
+    /// line about the tool's state, under its name ("Now mark its
+    /// surroundings"), for while it has one.
     fn hint(&self) -> Option<String> {
         None
     }

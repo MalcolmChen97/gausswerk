@@ -642,7 +642,7 @@ impl Tool for WasmTool {
 
     fn hint(&self) -> Option<String> {
         match self.instance.broken() {
-            Some(why) => Some(format!("The plugin stopped: {why}")),
+            Some(why) => Some(format!("The plugin stopped ({why})")),
             None => self.info.hint.clone(),
         }
     }

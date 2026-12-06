@@ -515,8 +515,8 @@ impl Tool for LatticeTool {
 
     fn hint(&self) -> Option<String> {
         Some(
-            "Drag points to bend the selection · Click: pick · Shift+click: pick more · \
-             Drag on empty space: pick in a box"
+            "Drag a point: bend the selection · Click: pick a point · Shift+click: pick more · \
+             Drag elsewhere: pick in a box"
                 .into(),
         )
     }

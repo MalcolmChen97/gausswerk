@@ -135,7 +135,11 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 tools rail at the viewport's top left (the commands rail for a command with handles): a
 `Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
 of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
-`keys` show in the instructions at the viewport's lower right, a row a key, and its
+`keys` show in the instructions at the viewport's lower right, under its name, a row a
+gesture or key: write the hint's parts as `gesture: what it does`, joined by ` · `
+(`"Drag: select in a box · Click: select the splat seen there"`), the gesture short
+("Drag", "Ctrl+click", "Drag a point") and the rest starting with a verb; a part
+without `: ` says what state the tool is in ("Next, point 2 on the reference"). Its
 `options_ui` in the options bar beside the tools rail, with an `EditorContext` like a
 panel's, so a button there can make its edit.
 A tool whose work ends in one action (place points, then align; bend a lattice, then

@@ -784,8 +784,10 @@ pub(super) fn footer_buttons(
         });
     });
     if let Some(why) = main.and_then(|m| m.why_not) {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
-            ui.label(egui::RichText::new(why).weak().small());
+        // Wrapped, aligned right: in a row laid out right to left a long
+        // reason would grow out of the panel's left edge, over the rail.
+        ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+            ui.add(egui::Label::new(egui::RichText::new(why).weak().small()).wrap());
         });
     }
     (left, run)

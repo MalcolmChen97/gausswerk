@@ -193,6 +193,8 @@ impl GausswerkApp {
                 });
             });
         });
+        // Over the instructions where they meet: they're only hints.
+        ctx.move_to_top(shown.response.layer_id);
         self.viewport.selection_bar = Some(shown.response.rect);
         if let Some(object) = go_home {
             self.set_active_object(object);

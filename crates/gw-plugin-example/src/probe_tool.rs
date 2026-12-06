@@ -47,7 +47,7 @@ impl Tool for ProbeTool {
     }
 
     fn hint(&self) -> Option<String> {
-        Some("Hover: the surface point's coordinates · Click: pin them".into())
+        Some("Hover: show the surface point's coordinates · Click: pin them".into())
     }
 
     fn keys(&self) -> Vec<ToolKey> {

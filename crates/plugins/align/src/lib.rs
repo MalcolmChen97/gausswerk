@@ -373,11 +373,12 @@ impl Tool for AlignTool {
 
     fn hint(&self) -> Option<String> {
         if self.preview {
-            return Some("Previewing · turn Preview off to place or move points".into());
+            return Some("Previewing. Turn Preview off to place or move points.".into());
         }
         let n = self.pairs.len() + usize::from(self.next_side() == Side::Subject);
         Some(format!(
-            "Click point {n} on the {} · Drag a point to move it · Ctrl+click: remove its pair",
+            "Next, point {n} on the {} · Click: place it · Drag a point: move it · Ctrl+click a \
+             point: remove its pair",
             self.next_side().name()
         ))
     }

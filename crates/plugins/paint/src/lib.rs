@@ -406,11 +406,7 @@ impl Tool for PaintTool {
     }
 
     fn hint(&self) -> Option<String> {
-        Some(
-            "Drag to paint · Ctrl+click: pick up the color under the brush · Depth Surface \
-             keeps paint off what's behind"
-                .into(),
-        )
+        Some("Drag: paint · Ctrl+click: pick up the color under the brush".into())
     }
 
     fn keys(&self) -> Vec<ToolKey> {

@@ -547,15 +547,17 @@ impl Tool for MeasureTool {
 
     fn hint(&self) -> Option<String> {
         Some(match self.mode {
-            Mode::Distance => "Click two points to measure · Shift+click: chain · Keep lists \
-                               it, Set length scales the scene"
-                .into(),
-            Mode::FromPlane if self.clicks.is_empty() => "Click a flat surface for the plane \
-                                                          (Shift+click 3 or more points to \
-                                                          fit through them)"
-                .into(),
+            Mode::Distance => {
+                "Click: place a point to measure between · Shift+click: add a point to the chain"
+                    .into()
+            }
+            Mode::FromPlane if self.clicks.is_empty() => {
+                "Click: pick a flat surface as the plane · Shift+click: fit the plane through \
+                 three or more points"
+                    .into()
+            }
             Mode::FromPlane => {
-                "Click to measure from the plane · Shift+click: add to the plane".into()
+                "Click: measure from the plane · Shift+click: add a point to the plane".into()
             }
         })
     }

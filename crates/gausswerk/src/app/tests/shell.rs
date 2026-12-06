@@ -348,6 +348,102 @@ fn the_commands_rail_keeps_its_size_with_a_command_open() {
     assert_eq!(rail(&harness), closed);
 }
 
+/// A command's reason why it can't run yet stays in its panel, however
+/// long: Align's, until three pairs are placed, is longer than the panel
+/// is wide.
+#[test]
+fn a_long_reason_wraps_in_the_command_panel() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness.run_steps(3);
+    rail_pick(&mut harness, "Align");
+    harness.run_steps(2);
+    let panel = harness
+        .ctx
+        .memory(|m| m.area_rect(egui::Id::new("command panel")))
+        .expect("command panel");
+    let why = harness.get_by_label_contains("Place 3 more pairs").rect();
+    assert!(panel.contains_rect(why), "{why:?} in {panel:?}");
+    assert!(panel.left() > harness.state().viewport.rail_right);
+}
+
+/// The selection bar shares the viewport's bottom edge with the command
+/// panel, as near the center as fits right of it; in a window too narrow
+/// for that, it's above the panel, lined up with it.
+#[test]
+fn the_selection_bar_moves_aside_for_the_command_panel() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.set_size(egui::vec2(1400.0, 900.0));
+    harness.run_steps(2);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(3);
+    let area = |h: &Harness<'_, GausswerkApp>, id: &str| {
+        h.ctx.memory(|m| m.area_rect(egui::Id::new(id))).expect(id)
+    };
+    let (bar, panel) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "command panel"),
+    );
+    let view = harness.state().viewport.rect;
+    assert!(
+        (bar.bottom() - panel.bottom()).abs() < 1.0
+            && bar.left() >= panel.right() + EDGE_MARGIN - 0.5
+            && bar.right() <= view.right(),
+        "{bar:?} {panel:?} {view:?}"
+    );
+    harness.set_size(egui::vec2(1000.0, 900.0));
+    harness.run_steps(3);
+    let (bar, panel) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "command panel"),
+    );
+    assert!(
+        (bar.bottom() + EDGE_MARGIN - panel.top()).abs() < 1.0
+            && (bar.left() - panel.left()).abs() < 1.0,
+        "{bar:?} {panel:?}"
+    );
+}
+
+/// Where the bottom edge is short of room, the selection bar covers the
+/// instructions rather than moving away from them: they're only hints.
+#[test]
+fn the_selection_bar_covers_the_instructions_where_they_meet() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.set_size(egui::vec2(1180.0, 680.0));
+    harness.run_steps(2);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(3);
+    let area = |id: &str| {
+        harness
+            .ctx
+            .memory(|m| m.area_rect(egui::Id::new(id)))
+            .expect(id)
+    };
+    let (bar, instructions) = (area("selection_bar"), area("instructions"));
+    let view = harness.state().viewport.rect;
+    assert!(
+        bar.intersects(instructions)
+            && (bar.center().x - view.center().x).abs() < 1.0
+            && (view.bottom() - EDGE_MARGIN - bar.bottom()).abs() < 1.0,
+        "{bar:?} {instructions:?} {view:?}"
+    );
+    let top = harness
+        .ctx
+        .memory(|m| m.areas().top_layer_id(egui::Order::Middle));
+    assert_eq!(top.map(|l| l.id), Some(egui::Id::new("selection_bar")));
+    shot(&mut harness, "selection_bar_over_instructions");
+}
+
 /// A toggle's tooltip is one card, its name above what it does: egui shows
 /// each tooltip a widget adds as a card of its own.
 #[test]
@@ -1051,10 +1147,11 @@ fn a_key_taken_without_being_listed_stays_the_apps() {
     assert_eq!(doc(&harness).state_counts().deleted, all);
 }
 
-/// The instructions in the viewport's lower right corner say what the
-/// active tool does, then its keys a row each, from its `keys`; the Controls
+/// The instructions in the viewport's lower right corner name the active
+/// tool, then give its gestures and keys a row each, the key first and at
+/// the top of its row, its keys from its `keys`; the Controls
 /// window lists them all. The selection bar and toasts stack at the bottom
-/// center, clear of the instructions.
+/// center.
 #[test]
 fn the_instructions_and_controls_list_the_tools_keys() {
     let Some(mut harness) = harness() else {
@@ -1074,26 +1171,45 @@ fn the_instructions_and_controls_list_the_tools_keys() {
     let hint = harness.state_mut().instruction(&ctx);
     // Enter and Escape are on its command panel's buttons, not here.
     assert!(
-        hint.contains("Drag points to bend the selection")
+        hint.contains("Drag a point: bend the selection")
             && hint.contains("Ctrl+Z: step back")
             && !hint.contains("Enter")
             && !hint.contains("Esc"),
         "{hint}"
     );
-    let what = harness
-        .get_by_label("Drag points to bend the selection")
+    let heading = harness
+        .get_all_by_label("Lattice")
+        .last()
+        .expect("heading")
         .rect();
+    let drag = harness.get_by_label("Drag a point").rect();
+    let bend = harness.get_by_label("bend the selection").rect();
     let undo = harness.get_by_label("Ctrl+Z").rect();
     let step_back = harness.get_by_label("step back").rect();
     let f1 = harness.get_by_label("F1").rect();
-    // A row a key, the key first, F1 last.
+    // The name first, then a row a key, the key first, in one column, at the
+    // top of its row; F1 last.
     assert!(
-        what.bottom() <= undo.top() && undo.right() < step_back.left() && undo.bottom() <= f1.top(),
-        "{what:?} {undo:?} {step_back:?} {f1:?}"
+        heading.bottom() <= drag.top()
+            && drag.right() < bend.left()
+            && (drag.top() - bend.top()).abs() < 1.0
+            && (drag.left() - undo.left()).abs() < 1.0
+            && (bend.left() - step_back.left()).abs() < 1.0
+            && undo.bottom() <= f1.top(),
+        "{heading:?} {drag:?} {bend:?} {undo:?} {step_back:?} {f1:?}"
+    );
+    // In the lower right corner.
+    let instructions = ctx
+        .memory(|m| m.area_rect(egui::Id::new("instructions")))
+        .unwrap();
+    let view = harness.state().viewport.rect;
+    assert!(
+        (view.right() - EDGE_MARGIN - instructions.right()).abs() < 1.0
+            && (view.bottom() - EDGE_MARGIN - instructions.bottom()).abs() < 1.0,
+        "{instructions:?} {view:?}"
     );
     // The selection bar, and above it the toasts. A remark replaces the one
-    // before. (With Move: Lattice's command panel would lift them.) Wide
-    // enough for the bar beside the instructions.
+    // before. (With Move: Lattice's command panel would lift them.)
     harness.set_size(egui::vec2(1600.0, 800.0));
     key(&mut harness, Key::W, Modifiers::NONE);
     key(&mut harness, Key::A, Modifiers::COMMAND);
@@ -1101,9 +1217,6 @@ fn the_instructions_and_controls_list_the_tools_keys() {
     harness.state_mut().say("Another remark");
     harness.run_steps(3);
     assert_eq!(harness.state().toasts.texts(), ["Another remark"]);
-    let instructions = ctx
-        .memory(|m| m.area_rect(egui::Id::new("instructions")))
-        .unwrap();
     // (The object header says it too.)
     let bar = harness
         .get_all_by_label_contains("splats selected")
@@ -1118,27 +1231,15 @@ fn the_instructions_and_controls_list_the_tools_keys() {
     let bar_area = ctx
         .memory(|m| m.area_rect(egui::Id::new("selection_bar")))
         .unwrap();
-    // At the bottom, beside the instructions (moved aside from the center
-    // when it's in the way), the toast lined up above it.
+    // On the bottom edge, centered, the toast lined up above it.
     assert!(
         (view.bottom() - EDGE_MARGIN - bar_area.bottom()).abs() < 1.0
-            && bar_area.right() + EDGE_MARGIN <= instructions.left() + 0.5
+            && (bar_area.center().x - view.center().x).abs() < 1.0
             && toast.bottom() <= bar.top()
             && (toasts.center().x - bar_area.center().x).abs() < 1.0,
-        "{instructions:?} {bar_area:?} {toasts:?}"
+        "{bar_area:?} {toasts:?} {view:?}"
     );
     shot(&mut harness, "instruction_line");
-    // Too narrow for that: centered above them.
-    harness.set_size(egui::vec2(1200.0, 800.0));
-    harness.run_steps(3);
-    let area = |id: &str| ctx.memory(|m| m.area_rect(egui::Id::new(id))).unwrap();
-    let (bar_area, instructions) = (area("selection_bar"), area("instructions"));
-    let view = harness.state().viewport.rect;
-    assert!(
-        bar_area.bottom() + EDGE_MARGIN <= instructions.top() + 0.5
-            && (bar_area.center().x - view.center().x).abs() < 1.0,
-        "{instructions:?} {bar_area:?} {view:?}"
-    );
     key(&mut harness, Key::T, Modifiers::NONE);
     harness.state_mut().windows.controls = true;
     harness.run_steps(3);

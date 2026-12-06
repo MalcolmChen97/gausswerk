@@ -276,13 +276,15 @@ impl Tool for SeparateTool {
 
     fn hint(&self) -> Option<String> {
         let next = if !self.has(Side::Object) {
-            "Drag over the object"
+            "First mark the object"
         } else if !self.has(Side::Surroundings) {
-            "Ctrl+drag over its surroundings"
+            "Now mark its surroundings"
         } else {
-            "Drag over what's missed · Ctrl+drag over what's taken wrongly"
+            "Mark what's missed or taken wrongly"
         };
-        Some(format!("{next} · the object's side becomes the selection"))
+        Some(format!(
+            "{next} · Drag: mark the object · Ctrl+drag: mark its surroundings"
+        ))
     }
 
     fn keys(&self) -> Vec<ToolKey> {

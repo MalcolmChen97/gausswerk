@@ -165,8 +165,8 @@ impl Tool for SimilarSelect {
 
     fn hint(&self) -> Option<String> {
         Some(
-            "Click a splat to select all splats like it · change the tolerances to adjust · \
-             Shift: add · Ctrl: subtract · Shift+Ctrl: intersect"
+            "Click: select every splat like the one there · Shift: add · Ctrl: subtract · \
+             Shift+Ctrl: intersect"
                 .into(),
         )
     }
