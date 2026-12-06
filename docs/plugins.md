@@ -207,8 +207,9 @@ flyouts and the palette. Choose its kind by what it's for:
   the selection (Placement, Look, Light, the example's Notes), shown in the context area
   while no page is open. The active object
   (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
-  viewport: a layer, which is also the active layer, or a node of a mesh layer, or the
-  scene as a whole (the tree's first row, whose sections are the lighting); `ctx.set_active_object`
+  viewport: a layer, which is also the active layer, a node of a mesh layer, a crop
+  volume of a splat layer, or the scene as a whole (the tree's first row, whose sections
+  are the lighting); `ctx.set_active_object`
   picks one, and `ctx.show_panel` on a section picks one it applies to if the active one
   isn't. It's a row that opens below
   it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
@@ -218,10 +219,15 @@ flyouts and the palette. Choose its kind by what it's for:
   changed without opening it (a choice between modes goes inside, in words).
   `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
   order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
-  objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, the scene;
-  built from its constants with `..`): it isn't shown for others. By default it's an
-  Information section after the built-in ones, for every layer. Rarely used settings go
-  under `widgets::advanced`;
+  objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, crop
+  volumes, the scene; built from its constants with `..`): it isn't shown for others. By
+  default it's an Information section after the built-in ones, for every layer. Rarely
+  used settings go under `widgets::advanced`. `Panel::handles` gives the object handles
+  in the viewport, what's changed by pointing at it (the Crop plugin's Volume section: a
+  crop volume's face dots and gizmo): called every frame the object is active, whatever
+  tool is active, after the tool, it draws them, drags them through its `ToolContext`, and
+  returns whether the pointer is on one or dragging one, which keeps the press from the
+  tool;
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
   (Decimate, Fill Holes, the example's Thin Out), opened in its panel at the viewport's
   lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the
@@ -257,6 +263,9 @@ some splats first"). `run` runs it. Besides plain items:
   at the bottom of the viewport while anything is selected, and the viewport's right-click
   menu lists it (Hide, Delete and Frame Selection are, from `plugins/edit-menu` and
   `view-menu`).
+- **On the rail**: `role()` puts it in that role's flyout, after the tools, with its `icon()`,
+  for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
+  makes it the active object, whose section and handles do the rest).
 
 The built-in Edit and View menus are menu items too (`plugins/edit-menu`, `view-menu`).
 

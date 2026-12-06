@@ -2,6 +2,7 @@
 //! baking into splats, splats to meshes.
 
 use super::*;
+use gw_plugin_api::ActiveObject;
 
 /// Renders a real mesh file, lit by the default sky and a sun, into
 /// `GAUSSWERK_TEST_SHOTS`: `GAUSSWERK_TEST_MESH=model.glb
@@ -258,6 +259,45 @@ fn nodes_are_picked_in_the_viewport_and_moved_with_the_gizmo() {
     harness.run_steps(2);
     assert!(fields(&harness));
     assert_eq!(doc(&harness).active_layer(), 1);
+}
+
+/// A node's ⋯ (and its row's context menu) selects its faces, and only
+/// its, replacing the selection.
+#[test]
+fn a_nodes_menu_selects_its_faces() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut scene = red_quad(-1.2, -0.2, -0.5, 0.5, z);
+    scene.append(
+        &red_quad(0.2, 1.2, -0.5, 0.5, z),
+        glam::Mat4::IDENTITY,
+        glam::Mat3::IDENTITY,
+        1.0,
+    );
+    let layer = harness.state().mesh_layer("pair.glb", scene);
+    harness
+        .state_mut()
+        .import_mesh_layer("pair.glb".into(), layer);
+    harness.step();
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    harness.state_mut().shared.active_object = Some(ActiveObject::Node { layer: 1, node: 1 });
+    harness.step();
+    open_layer_menu(&mut harness);
+    harness.get_by_label("Select contents").click();
+    harness.run_steps(2);
+    let d = doc(&harness);
+    let selected: Vec<(usize, usize)> = d
+        .selected_faces()
+        .iter()
+        .map(|(p, bits)| (p.key.node, bits.count()))
+        .collect();
+    assert_eq!(selected, [(1, 2)]);
+    assert_eq!(d.selected_count(), 0, "the splats selected before are not");
+    assert_eq!(harness.state().history.undo_name(), Some("Select Node"));
 }
 
 #[test]

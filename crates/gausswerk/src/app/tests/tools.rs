@@ -2,7 +2,7 @@
 //! jobs), Measure, Level and Align, COLMAP captures and view jobs.
 
 use super::*;
-use gw_plugin_api::Role;
+use gw_plugin_api::{ActiveObject, Role};
 
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
@@ -1303,25 +1303,37 @@ fn align_tool_fits_a_layer_to_point_pairs() {
 }
 
 #[test]
-fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
+fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
     let all_lit = lit_pixels(&mut harness);
+    // Crop (C) adds a box around the layer and makes it the active object,
+    // listed under its layer, with its Volume section; the tool stays.
     key(&mut harness, Key::C, Modifiers::NONE);
-    assert_eq!(
-        harness.state_mut().active_tool_name().as_deref(),
-        Some("Crop")
-    );
-    harness.get_by_label("Add box").click();
     harness.step();
     harness.step();
     let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::CropVolume {
+            layer: 0,
+            volume: 0
+        })
+    );
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Box Select")
+    );
+    // Its row under the layer, and its header under the outliner.
+    assert_eq!(harness.query_all_by_label_contains("Crop box").count(), 2);
+    harness.get_by_label("Volume");
     // Around the whole grid: nothing cut yet.
     assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), 10_000);
 
-    // Drag the +X face to the middle: the half with x > 0 is cut.
+    // Drag the +X face's dot to the middle: the half with x > 0 is cut. The
+    // press is the handle's, not Box Select's.
     let face = crop.volumes[0]
         .volume
         .matrix()
@@ -1330,6 +1342,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     let (from, to) = (screen_pos(&harness, face), screen_pos(&harness, middle));
     drag(&mut harness, from, to);
     harness.step();
+    assert_eq!(selected(&harness), 0);
     let crop = doc(&harness).layers()[0]
         .crop
         .clone()
@@ -1338,6 +1351,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     assert!(!crop.keeps(glam::Vec3::new(0.5, 0.0, 0.0)));
     let kept = gw_core::layer::flatten(doc(&harness)).len();
     assert!((4500..=5500).contains(&kept), "export keeps {kept}");
+    shot(&mut harness, "crop_volume");
 
     // Drawn: about half the pixels.
     let lit = lit_pixels(&mut harness);
@@ -1350,15 +1364,7 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
     harness.step();
     assert_eq!(selected(&harness), kept);
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    pick_tool(&mut harness, "Box Select");
-    let view = harness.state().viewport.rect;
-    drag(
-        &mut harness,
-        view.left_top() + egui::vec2(5.0, 5.0),
-        view.right_bottom() - egui::vec2(5.0, 5.0),
-    );
-    settle(&mut harness);
-    let boxed = selected(&harness);
+    let boxed = box_select_view(&mut harness);
     assert!(boxed.abs_diff(kept) < 100, "box selected {boxed} of {kept}");
     // Picking (focus) finds nothing on the cut half.
     let cut = screen_pos(&harness, glam::Vec3::new(0.5, 0.2, 0.0));
@@ -1369,58 +1375,109 @@ fn crop_hides_cut_splats_everywhere_and_apply_deletes_them() {
         harness.state().status
     );
 
-    // Apply: the cut splats are deleted, the crop is gone; undo restores both.
-    key(&mut harness, Key::C, Modifiers::NONE);
-    harness.get_by_label("Apply crop").click();
+    // Its eye turns it off without losing it.
+    harness.get_by_label("On").click();
+    harness.step();
+    assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), 10_000);
+    harness.get_by_label("On").click();
+    harness.step();
+    assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), kept);
+
+    // Apply this volume, in its ⋯: the cut splats are deleted, the volume
+    // is gone and its layer is the active object; undo restores both.
+    open_layer_menu(&mut harness);
+    harness.get_by_label("Apply this volume").click();
     harness.step();
     harness.step();
     let d = doc(&harness);
     assert!(d.layers()[0].crop.is_none());
     assert_eq!(d.live_count(), kept);
+    assert!(matches!(
+        harness.state().shared.active_object,
+        None | Some(ActiveObject::Layer(0))
+    ));
     harness.get_by_label_contains("Deleted");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     let d = doc(&harness);
     assert!(d.layers()[0].crop.is_some());
     assert_eq!(d.live_count(), 10_000);
-    // Enter applies too.
-    key(&mut harness, Key::Enter, Modifiers::NONE);
-    harness.step();
-    assert!(doc(&harness).layers()[0].crop.is_none());
-    key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.step();
-    assert!(doc(&harness).layers()[0].crop.is_some());
 
-    // A second volume, with nothing selected: a sphere half the size of the
-    // box, in its middle, cutting. The kept half loses about π/16 of itself.
-    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    a_second_volume_cuts_a_hole(&mut harness, kept, lit);
+}
+
+/// Box-selects over the whole view; returns how many splats are selected.
+fn box_select_view(harness: &mut Harness<'_, GausswerkApp>) -> usize {
+    let view = harness.state().viewport.rect;
+    drag(
+        harness,
+        view.left_top() + egui::vec2(5.0, 5.0),
+        view.right_bottom() - egui::vec2(5.0, 5.0),
+    );
+    settle(harness);
+    selected(harness)
+}
+
+/// For the crop test, after a box keeping `kept` splats, drawn as `lit`
+/// pixels: a second volume, with nothing selected, half the size of the
+/// box, in its middle, cutting. As a sphere, the kept half loses about π/16
+/// of itself. Removing it deletes nothing.
+fn a_second_volume_cuts_a_hole(harness: &mut Harness<'_, GausswerkApp>, kept: usize, lit: usize) {
+    key(harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.step();
-    harness.get_by_label("Add sphere").click();
+    key(harness, Key::C, Modifiers::NONE);
     harness.step();
     harness.step();
-    let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
+    harness.get_by_label("Sphere").click();
+    harness.step();
+    harness.step();
+    let crop = doc(harness).layers()[0].crop.clone().expect("a crop");
     assert_eq!(crop.volumes.len(), 2);
     assert!(crop.volumes[1].cut && crop.volumes[1].shape == gw_core::crop::CropShape::Sphere);
-    let holed = gw_core::layer::flatten(doc(&harness)).len();
+    assert_eq!(
+        harness.query_all_by_label_contains("Cut sphere 2").count(),
+        2
+    );
+    let holed = gw_core::layer::flatten(doc(harness)).len();
     let expected = kept as f32 * (1.0 - std::f32::consts::PI / 16.0);
     assert!(
         (holed as f32 - expected).abs() < 200.0,
         "export keeps {holed}, about {expected} expected"
     );
     // The GPU agrees: drawn pixels and a box selection over the view.
-    let lit_holed = lit_pixels(&mut harness);
+    let lit_holed = lit_pixels(harness);
     let ratio = lit_holed as f32 / lit as f32;
     assert!((0.7..0.9).contains(&ratio), "{lit_holed} of {lit} lit");
-    pick_tool(&mut harness, "Box Select");
-    drag(
-        &mut harness,
-        view.left_top() + egui::vec2(5.0, 5.0),
-        view.right_bottom() - egui::vec2(5.0, 5.0),
-    );
-    settle(&mut harness);
-    let boxed = selected(&harness);
+    let boxed = box_select_view(harness);
     assert!(
         boxed.abs_diff(holed) < 100,
         "box selected {boxed} of {holed}"
     );
+
+    // Applied alone, the sphere deletes what it cuts and goes; the box
+    // stays, and cuts what it did.
+    open_layer_menu(harness);
+    harness.get_by_label("Apply this volume").click();
+    harness.run_steps(2);
+    let d = doc(harness);
+    let crop = d.layers()[0].crop.clone().expect("the box stays");
+    assert_eq!(crop.volumes.len(), 1);
+    assert!(!crop.volumes[0].cut && crop.volumes[0].enabled);
+    assert_eq!(d.live_count(), 10_000 - (kept - holed));
+    assert_eq!(gw_core::layer::flatten(d).len(), holed);
+    key(harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    harness.get_by_label_contains("Cut sphere 2").click();
+    harness.run_steps(2);
+
+    open_layer_menu(harness);
+    harness.get_by_label("Remove").click();
+    harness.step();
+    harness.step();
+    let d = doc(harness);
+    assert_eq!(
+        d.layers()[0].crop.as_ref().map(|c| c.volumes.len()),
+        Some(1)
+    );
+    assert_eq!(d.live_count(), 10_000);
 }

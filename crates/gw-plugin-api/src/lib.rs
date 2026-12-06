@@ -633,6 +633,22 @@ pub trait MenuItem {
         None
     }
 
+    /// Also on the rail, in this role's flyout after its tools, for an
+    /// action that is a step of the role's task done in one click, such as
+    /// Crop in Clean up, which adds a crop volume: a click runs it, as its
+    /// menu entry does, and the role's button shows it until another member
+    /// is used. Named by [`Self::name`], with [`Self::icon`]. `None` (the
+    /// default): only in its menu.
+    fn role(&self) -> Option<Role> {
+        None
+    }
+
+    /// Its icon on the rail ([`Self::role`]): one of [`icons`]. A puzzle
+    /// piece by default.
+    fn icon(&self) -> &str {
+        icons::PUZZLE_PIECE
+    }
+
     /// Tooltip.
     fn hint(&self) -> Option<&str> {
         None
@@ -926,6 +942,19 @@ pub trait Panel {
     /// overlays.
     fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
 
+    /// The active object's handles in the viewport, for a section that
+    /// applies to it ([`Self::in_properties`], [`Section::applies_to`]):
+    /// what's changed by pointing at it, such as a crop volume's faces. Draw
+    /// them and move them with the pointer, editing through `ctx`. Called
+    /// every frame the object is active, whatever tool is active and
+    /// whether the sections show, after the tool, so they're drawn over
+    /// what it draws. Return whether the pointer is on a handle or dragging
+    /// one: while it is, the tool sees the viewport as not hovered, so a
+    /// press there is the handles' alone. `false` (the default): none.
+    fn handles(&mut self, _ctx: &mut ToolContext<'_>) -> bool {
+        false
+    }
+
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
     /// saves them when it quits and hands them back to
@@ -1036,6 +1065,8 @@ pub struct AppliesTo {
     pub mesh_nodes: bool,
     /// The scene as a whole ([`ActiveObject::Scene`]).
     pub scene: bool,
+    /// A splat layer's crop volumes ([`ActiveObject::CropVolume`]).
+    pub crop_volumes: bool,
 }
 
 impl AppliesTo {
@@ -1046,6 +1077,7 @@ impl AppliesTo {
         mesh_layers: false,
         mesh_nodes: false,
         scene: false,
+        crop_volumes: false,
     };
     /// Every layer.
     pub const LAYERS: Self = Self {
@@ -1068,6 +1100,11 @@ impl AppliesTo {
         scene: true,
         ..Self::NONE
     };
+    /// Crop volumes only.
+    pub const CROP_VOLUMES: Self = Self {
+        crop_volumes: true,
+        ..Self::NONE
+    };
 
     /// Whether it applies to `object` of `doc`.
     pub fn object(&self, object: ActiveObject, doc: &Document) -> bool {
@@ -1075,6 +1112,7 @@ impl AppliesTo {
             ActiveObject::Scene => self.scene,
             ActiveObject::Layer(layer) => doc.layers().get(layer).is_some_and(|l| self.layer(l)),
             ActiveObject::Node { .. } => self.mesh_nodes,
+            ActiveObject::CropVolume { .. } => self.crop_volumes,
         }
     }
 
@@ -1093,8 +1131,8 @@ impl AppliesTo {
 /// isn't the selection, which is what's picked inside layers and what
 /// commands work on.
 ///
-/// More kinds of object will come (crop volumes, measurements), so a
-/// `match` on it needs a `_` arm.
+/// More kinds of object will come (measurements), so a `match` on it
+/// needs a `_` arm.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActiveObject {
@@ -1105,6 +1143,9 @@ pub enum ActiveObject {
     /// A node of a mesh layer, which is the active layer: indices into the
     /// document's layers and that layer's nodes.
     Node { layer: usize, node: usize },
+    /// A volume of a splat layer's crop, which is the active layer: indices
+    /// into the document's layers and that layer's crop volumes.
+    CropVolume { layer: usize, volume: usize },
 }
 
 impl ActiveObject {
@@ -1112,13 +1153,15 @@ impl ActiveObject {
     pub fn layer(self) -> Option<usize> {
         match self {
             Self::Scene => None,
-            Self::Layer(layer) | Self::Node { layer, .. } => Some(layer),
+            Self::Layer(layer) | Self::Node { layer, .. } | Self::CropVolume { layer, .. } => {
+                Some(layer)
+            }
         }
     }
 
-    /// What it is in `doc`: a layer or node that's gone, or isn't of the
-    /// active layer (an undo or another plugin changed it), is the active
-    /// layer instead.
+    /// What it is in `doc`: a layer, node or crop volume that's gone, or
+    /// isn't of the active layer (an undo or another plugin changed it), is
+    /// the active layer instead.
     pub fn in_document(self, doc: &Document) -> Self {
         let active = doc.active_layer();
         let has_node = |layer: usize, node: usize| {
@@ -1128,10 +1171,20 @@ impl ActiveObject {
                 .and_then(|l| l.mesh_scene())
                 .is_some_and(|scene| node < scene.nodes.len())
         };
+        let has_volume = |layer: usize, volume: usize| {
+            doc.layers()
+                .get(layer)
+                .filter(|l| !l.removed)
+                .and_then(|l| l.crop.as_ref())
+                .is_some_and(|crop| volume < crop.volumes.len())
+        };
         match self {
             Self::Scene => Self::Scene,
             Self::Node { layer, node } if layer == active && has_node(layer, node) => self,
-            Self::Layer(_) | Self::Node { .. } => Self::Layer(active),
+            Self::CropVolume { layer, volume } if layer == active && has_volume(layer, volume) => {
+                self
+            }
+            Self::Layer(_) | Self::Node { .. } | Self::CropVolume { .. } => Self::Layer(active),
         }
     }
 }

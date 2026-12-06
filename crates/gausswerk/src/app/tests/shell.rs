@@ -307,13 +307,13 @@ fn a_role_button_shows_its_member_used_last() {
     // The active tool stays, and keeps its role's button.
     harness.get_by_label("Lasso Select (Q)");
 
-    // A tool's key makes it its role's member shown.
-    key(&mut harness, Key::C, Modifiers::NONE);
+    // An action picked in a flyout runs (Crop adds a crop volume), and its
+    // role's button shows it from then on.
+    harness.get_by_label("Decimate…").click_secondary();
     harness.run_steps(2);
-    assert_eq!(
-        harness.state_mut().active_tool_name().as_deref(),
-        Some("Crop")
-    );
+    harness.get_by_label("Crop (C)").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).layers()[0].crop.is_some());
     harness.get_by_label("Crop (C)");
     // Kept between sessions.
     let saved = harness.state_mut().persisted();

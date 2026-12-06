@@ -55,6 +55,10 @@ pub(super) struct ViewportTab {
     /// Escape cancelled the press still held (or released this frame): the
     /// tool gets [`gw_plugin_api::Tool::cancel_drag`] instead of `update`.
     pub(super) press_cancelled: bool,
+    /// The active object's handles had the pointer last frame (it was on
+    /// one, or dragging one): the tool sees the viewport as not hovered
+    /// ([`gw_plugin_api::Panel::handles`]).
+    handles_hot: bool,
     /// Where the splats get drawn this frame.
     pub(super) slot: Option<ViewportSlot>,
     /// In the Floating theme, where the viewport is drawn under the whole
@@ -71,6 +75,7 @@ impl Default for ViewportTab {
             rail_right: f32::NEG_INFINITY,
             press: false,
             press_cancelled: false,
+            handles_hot: false,
             slot: None,
             backdrop: None,
         }
@@ -271,6 +276,48 @@ impl GausswerkApp {
             self.request_focus(pos, ui.ctx().pixels_per_point());
         }
         self.run_tool(ui, &response);
+        self.run_handles(ui, &response);
+    }
+
+    /// The camera's matrices for the viewport `rect`.
+    fn view_info(&self, rect: egui::Rect) -> ViewInfo {
+        ViewInfo {
+            view: self.camera.view_matrix(),
+            proj: self
+                .camera
+                .projection_matrix(rect.width() / rect.height().max(1.0)),
+        }
+    }
+
+    /// Lets the sections of the active object draw and drag its handles
+    /// ([`gw_plugin_api::Panel::handles`]), after the tool, so they're
+    /// over what it drew; notes whether they have the pointer, which keeps
+    /// it from the tool next frame.
+    fn run_handles(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        self.viewport.handles_hot = false;
+        let busy = self.busy();
+        let camera = self.camera_focus();
+        let view = self.view_info(response.rect);
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+            return;
+        };
+        let object = super::shared::Shared::active_object(self.shared.active_object, doc);
+        let painter = ui.painter_at(response.rect);
+        let mut hot = false;
+        for (i, panel) in self.registry.panels_mut().iter_mut().enumerate() {
+            let section = panel.in_properties() && !panel.is_dialog();
+            if !section || !panel.section().applies_to.object(object, doc) {
+                continue;
+            }
+            let mut editor =
+                self.shared
+                    .context(doc, busy.clone(), target, camera, &mut self.frame_actions);
+            editor.set_asker(Some(Asker::Panel(i)));
+            let mut ctx =
+                ToolContext::new(ui, response, &painter, &self.scene_painter, view, editor);
+            hot |= panel.handles(&mut ctx);
+        }
+        self.viewport.handles_hot = hot;
     }
 
     /// Runs the active tool (or the axes editor in its place) in the
@@ -286,11 +333,18 @@ impl GausswerkApp {
             return;
         }
         let painter = ui.painter_at(rect);
-        let view = ViewInfo {
-            view: self.camera.view_matrix(),
-            proj: self
-                .camera
-                .projection_matrix(rect.width() / rect.height().max(1.0)),
+        let view = self.view_info(rect);
+        // While the active object's handles have the pointer, the tool
+        // sees the viewport as not hovered, pressed or dragged.
+        let quiet;
+        let response = if self.viewport.handles_hot {
+            let mut r = response.clone();
+            r.flags = egui::response::Flags::ENABLED;
+            r.interact_pointer_pos_or_nan = egui::Pos2::NAN;
+            quiet = r;
+            &quiet
+        } else {
+            response
         };
         // The tool's actions are kept apart first, to see whether it is
         // previewing a transform (which panels then show next frame).
@@ -332,12 +386,7 @@ impl GausswerkApp {
             return;
         };
         let painter = ui.painter_at(rect);
-        let view = ViewInfo {
-            view: self.camera.view_matrix(),
-            proj: self
-                .camera
-                .projection_matrix(rect.width() / rect.height().max(1.0)),
-        };
+        let view = self.view_info(rect);
         let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
         let sections_shown = self.column_shown() && self.dialogs.page().is_none();
         for panel in self.registry.panels_mut() {

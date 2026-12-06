@@ -1,6 +1,6 @@
 //! The Layers panel's tree: the Scene on top, then the layers grouped by
-//! kind, splats then meshes, each group in the order the user gave it, and a mesh layer of
-//! more than one node unfolding to its nodes. Layer order doesn't matter to
+//! kind, splats then meshes, each group in the order the user gave it, a mesh layer of
+//! more than one node unfolding to its nodes and a cropped splat layer to its crop volumes. Layer order doesn't matter to
 //! the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
 
@@ -8,6 +8,7 @@ use std::cell::Cell;
 
 use gw_plugin_api::egui;
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
+use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::{ActiveObject, EditorContext, icons};
 use gw_plugin_kit::widgets;
@@ -126,7 +127,8 @@ impl LayersPanel {
     }
 
     /// Layer `index`'s row, which unfolds to its nodes if it's a mesh layer
-    /// of more than one. Returns the row's rectangle, to drop layers on.
+    /// of more than one, or to its crop volumes. Returns the row's
+    /// rectangle, to drop layers on.
     fn layer_row(
         &mut self,
         ui: &mut egui::Ui,
@@ -136,6 +138,30 @@ impl LayersPanel {
         actions: &mut Vec<Action>,
     ) -> egui::Rect {
         let doc = ctx.document();
+        if let Some(crop) = doc.layers()[index]
+            .crop
+            .as_ref()
+            .filter(|c| !c.volumes.is_empty())
+        {
+            // Unfolded at first, so the volumes are seen to be there.
+            let id = ui.make_persistent_id(("layer volumes", index));
+            let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
+            if matches!(shown.object, ActiveObject::CropVolume { layer, .. } if layer == index) {
+                state.set_open(true);
+            }
+            let mut rect = egui::Rect::NOTHING;
+            state
+                .show_header(ui, |ui| {
+                    self.layer_line(ui, ctx, index, shown, actions);
+                    rect = ui.min_rect();
+                })
+                .body(|ui| {
+                    for volume in 0..crop.volumes.len() {
+                        volume_row(ui, crop, index, volume, shown, actions);
+                    }
+                });
+            return rect;
+        }
         let Some(scene) = doc.layers()[index]
             .mesh_scene()
             .filter(|s| s.nodes.len() > 1)
@@ -168,8 +194,8 @@ impl LayersPanel {
         rect
     }
 
-    /// What's on layer `index`'s row: its eye, its crop's toggle, and its
-    /// name with its count, or the field it's being renamed in.
+    /// What's on layer `index`'s row: its eye, and its name with its
+    /// count, or the field it's being renamed in.
     fn layer_line(
         &mut self,
         ui: &mut egui::Ui,
@@ -179,15 +205,8 @@ impl LayersPanel {
         actions: &mut Vec<Action>,
     ) {
         let layer = &ctx.document().layers()[index];
-        if eye(ui, layer.visible, "Show or hide this layer") {
+        if eye(ui, layer.visible, "Visible", "Show or hide this layer") {
             actions.push(Action::SetVisible(index, !layer.visible));
-        }
-        if let Some(crop) = &layer.crop
-            && widgets::icon_toggle(ui, crop.is_on(), icons::CROP, "Crop")
-                .on_hover_text("Turn the layer's crop on or off")
-                .clicked()
-        {
-            actions.push(Action::SetCropEnabled(index, !crop.is_on()));
         }
         if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
             let edit = ui.add(
@@ -372,6 +391,7 @@ fn node_row(
         if eye(
             ui,
             n.visible,
+            "Visible",
             "Show or hide this node and the nodes under it",
         ) {
             actions.push(Action::SetNodeVisible(layer, node, !n.visible));
@@ -399,6 +419,9 @@ fn node_row(
                 .right_text(count)
                 .min_size(egui::vec2(ui.available_width(), 0.0)),
         );
+        response.context_menu(|ui| {
+            LayersPanel::node_menu(ui, scene, layer, node, actions);
+        });
         if active && shown.reveals(layer, node) {
             if ui.clip_rect().contains_rect(response.rect) {
                 shown.revealed.set(true);
@@ -451,10 +474,81 @@ fn node_row(
     });
 }
 
-/// An eye that shows or hides what its row is; returns whether it was
-/// clicked. Named "Visible" for assistive technology and tests, and checked
-/// while shown.
-fn eye(ui: &mut egui::Ui, visible: bool, hover: &str) -> bool {
+/// The name of volume `k` of `crop`: what it does and its shape ("Crop
+/// box", "Cut sphere"), numbered when there are several.
+pub(crate) fn volume_name(crop: &Crop, k: usize) -> String {
+    let v = &crop.volumes[k];
+    let what = if v.cut { "Cut" } else { "Crop" };
+    let shape = match v.shape {
+        CropShape::Box => "box",
+        CropShape::Sphere => "sphere",
+    };
+    if crop.volumes.len() > 1 {
+        format!("{what} {shape} {}", k + 1)
+    } else {
+        format!("{what} {shape}")
+    }
+}
+
+/// The icon of a volume that keeps what's inside it, or cuts it away.
+pub(crate) fn volume_icon(cut: bool) -> &'static str {
+    if cut { icons::SCISSORS } else { icons::CROP }
+}
+
+/// Crop volume `volume` of layer `layer`'s row: its eye, which turns it
+/// off without losing it, and its name, which makes it the active object.
+fn volume_row(
+    ui: &mut egui::Ui,
+    crop: &Crop,
+    layer: usize,
+    volume: usize,
+    shown: &Shown,
+    actions: &mut Vec<Action>,
+) {
+    let v = &crop.volumes[volume];
+    ui.horizontal(|ui| {
+        // Lined up with the rows that have an arrow.
+        ui.add_space(ui.spacing().indent);
+        if eye(
+            ui,
+            v.enabled,
+            "On",
+            "Turn the volume on or off: off, it cuts nothing but stays",
+        ) {
+            actions.push(Action::SetVolumeEnabled(layer, volume, !v.enabled));
+        }
+        let mut text = egui::RichText::new(format!(
+            "{}  {}",
+            volume_icon(v.cut),
+            volume_name(crop, volume)
+        ));
+        if !v.enabled {
+            text = text.weak();
+        }
+        let active = shown.object == ActiveObject::CropVolume { layer, volume };
+        // A right text, if only an empty one, keeps the name at the left.
+        let response = ui
+            .add(
+                egui::Button::selectable(active, text)
+                    .right_text("")
+                    .min_size(egui::vec2(ui.available_width(), 0.0)),
+            )
+            .on_hover_text(if v.cut {
+                "Cuts away the layer's splats inside it"
+            } else {
+                "Keeps the layer's splats inside it (with several, inside any of them)"
+            });
+        if response.clicked() {
+            actions.push(Action::ActivateVolume(layer, volume));
+        }
+        response.context_menu(|ui| LayersPanel::volume_menu(ui, crop, layer, volume, actions));
+    });
+}
+
+/// An eye that shows or hides what its row is (or turns it on and off);
+/// returns whether it was clicked. Named `name` for assistive technology
+/// and tests, and checked while shown.
+fn eye(ui: &mut egui::Ui, visible: bool, name: &str, hover: &str) -> bool {
     let mut text = egui::RichText::new(if visible {
         icons::EYE
     } else {
@@ -465,7 +559,7 @@ fn eye(ui: &mut egui::Ui, visible: bool, hover: &str) -> bool {
     }
     let response = ui.add(egui::Button::new(text).frame(false));
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, visible, "Visible")
+        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, visible, name)
     });
     response.on_hover_text(hover).clicked()
 }

@@ -10,6 +10,17 @@ only.
 
 ### Changed
 
+- **Crop volumes are objects**, listed under their layer in the outliner, each with an eye
+  that turns it off without losing it. Crop (C, in Clean up on the rail and in Edit) adds
+  one, around the selection or the layer, and makes it the active object: its Volume
+  section holds its shape, what it keeps (inside or outside), its position, rotation and
+  size, and Fit to selection, and its handles show whatever tool is active: dots on its
+  faces resize it, and a gizmo moves and turns it, a press on them going to them and not
+  the tool. "Apply this volume" in its ⋯ deletes what it cuts and removes it, leaving the
+  layer's other volumes; "Apply all volumes" (there and in the layer's ⋯) applies every
+  volume that is on. The Crop tool and its options bar are gone.
+- **A mesh node's ⋯ and its row's context menu have Select contents**: its faces and those
+  of the nodes under it, with Shift, Ctrl and Shift+Ctrl to add, subtract and intersect.
 - **Commands open in a panel at the viewport's lower left**, by the rail: Decimate, Fill
   Holes, Primitives, Splats to Mesh, Mesh to Splats, Outer Shell and the other dialogs, the
   same way for each. At its bottom, `Close  Esc` and the command's button with `Enter`,
@@ -105,6 +116,12 @@ only.
 
 - **Breaking: the kit's `Flip` and `SceneMove::flip` are gone**, with the Flip buttons
   they drew: level again instead.
+- **`Panel::handles`**: a section gives the active object handles in the viewport,
+  drawn and dragged whatever tool is active; while the pointer is on one, the tool sees the
+  viewport as not hovered. **`ActiveObject::CropVolume`** is a splat layer's crop volume,
+  and **`AppliesTo::crop_volumes`** (`AppliesTo::CROP_VOLUMES`) a section's for it.
+- **`MenuItem::role`** puts a menu item on the rail, in its role's flyout after the tools,
+  as a one-click action with **`MenuItem::icon`**.
 - **Breaking: a crop's volumes are turned on and off one by one**: `Crop::enabled` is
   `CropVolume::enabled`, `Crop::is_on` says whether any is on and `Crop::volumes_on`
   lists them. `Edit::ApplyCrop` deletes what the volumes that are on cut and keeps the

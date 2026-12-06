@@ -66,11 +66,13 @@ impl Rail {
     }
 }
 
-/// A role's tool, by index, or command, by title.
+/// A role's tool, by index, command, by title, or one-click action (a
+/// menu item with a role, [`gw_plugin_api::MenuItem::role`]), by name.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Member {
     Tool(usize),
     Command(String),
+    Action(String),
 }
 
 /// How a command is named in lists: with an ellipsis, as it asks for
@@ -85,6 +87,7 @@ pub(super) fn flyout_label(role: Role) -> String {
 }
 
 /// A member as its role's button and flyout row show it.
+#[derive(Clone)]
 struct Row {
     icon: String,
     /// Its name in lists: a tool's, or a command's with "…".
@@ -111,13 +114,21 @@ impl Row {
 }
 
 impl GausswerkApp {
-    /// The members of `role`: its tools as registered, then its commands.
+    /// The members of `role`: its tools as registered, then its actions,
+    /// then its commands.
     fn role_members(&mut self, role: Role, panels: &[PanelInfo]) -> Vec<Member> {
         let tools = self.registry.tools_mut();
         let mut members: Vec<Member> = (0..tools.len())
             .filter(|&i| tools[i].role() == role)
             .map(Member::Tool)
             .collect();
+        members.extend(
+            self.registry
+                .menu_items_mut()
+                .iter()
+                .filter(|item| item.role() == Some(role))
+                .map(|item| Member::Action(item.name().to_owned())),
+        );
         members.extend(
             panels
                 .iter()
@@ -133,6 +144,7 @@ impl GausswerkApp {
         let name = |m: &Member| match m {
             Member::Tool(i) => tools[*i].name().to_owned(),
             Member::Command(title) => command_name(title),
+            Member::Action(name) => name.clone(),
         };
         let last = self
             .rail
@@ -179,6 +191,22 @@ impl GausswerkApp {
                 continue;
             }
             let shown = self.shown_member(role, &members);
+            let actions: Vec<Row> = self
+                .registry
+                .menu_items_mut()
+                .iter()
+                .filter(|item| item.role() == Some(role))
+                .map(|item| Row {
+                    icon: item.icon().to_owned(),
+                    name: item.name().to_owned(),
+                    key: item
+                        .shortcut()
+                        .map(|k| k.format(&egui::ModifierNames::NAMES, false)),
+                    active: false,
+                    hint: item.hint().map(str::to_owned),
+                    pin: None,
+                })
+                .collect();
             let tools = self.registry.tools_mut();
             let rows: Vec<Row> = members
                 .iter()
@@ -194,6 +222,11 @@ impl GausswerkApp {
                             pin: None,
                         }
                     }
+                    Member::Action(name) => actions
+                        .iter()
+                        .find(|row| row.name == *name)
+                        .cloned()
+                        .expect("an action of the role"),
                     Member::Command(title) => {
                         let at = panels.iter().position(|p| p.title == *title);
                         Row {
@@ -210,7 +243,7 @@ impl GausswerkApp {
             let at = members.iter().position(|m| *m == shown).unwrap_or(0);
             let tool = match shown {
                 Member::Tool(i) => Some(tools[i].as_ref()),
-                Member::Command(_) => None,
+                Member::Command(_) | Member::Action(_) => None,
             };
             if let Some(row) = role_button(ui, role, &rows, at, tool, &mut self.rail) {
                 picked = Some(members[row].clone());

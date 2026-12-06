@@ -1,17 +1,19 @@
 //! The Layers panel: the outliner, one tree of the layers by kind and the
-//! nodes of mesh layers (`tree.rs`), with visibility, renaming, reordering
-//! and merging by drag and drop and a menu per layer; and under it the
-//! active object's header. Picking a layer or a node there makes it the
-//! active object, whose sections Properties shows: a layer's Look and Light
-//! are here (`layer_properties.rs`).
+//! nodes of mesh layers and the crop volumes of splat layers (`tree.rs`),
+//! with visibility, renaming, reordering and merging by drag and drop and a
+//! menu per layer; and under it the active object's header. Picking a
+//! layer, a node or a volume there makes it the active object, whose
+//! sections Properties shows: a layer's Look and Light are here
+//! (`layer_properties.rs`).
 
 mod layer_properties;
 mod tree;
 
+use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
-use gw_plugin_api::{ActiveObject, EditorContext, Panel, gw_core, icons, modifier_mode};
+use gw_plugin_api::{ActiveObject, EditorContext, Panel, glam, gw_core, icons, modifier_mode};
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
@@ -38,6 +40,8 @@ pub struct LayersPanel {
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
     states: PerEdit<Vec<[usize; 3]>>,
+    /// How many splats a layer's crop volume cuts by itself.
+    cuts: PerEdit<usize, (usize, usize)>,
     /// The active node when the tree was last drawn: one made active
     /// since, outside the tree, is unfolded to and scrolled to.
     revealed: Option<(usize, usize)>,
@@ -67,8 +71,17 @@ enum Action {
     SetNodeVisible(usize, usize, bool),
     /// Show every node of the layer.
     ShowAllNodes(usize),
-    /// Turn the layer's crop on or off.
-    SetCropEnabled(usize, bool),
+    /// Make crop volume `.1` of layer `.0` the active object.
+    ActivateVolume(usize, usize),
+    /// Turn crop volume `.1` of layer `.0` on or off.
+    SetVolumeEnabled(usize, usize, bool),
+    /// Delete what the layer's crop volumes that are on cut, and remove
+    /// them.
+    ApplyCrop(usize),
+    /// Delete what crop volume `.1` of layer `.0` cuts, and remove it.
+    ApplyVolume(usize, usize),
+    /// Remove crop volume `.1` of layer `.0`.
+    RemoveVolume(usize, usize),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
@@ -76,6 +89,9 @@ enum Action {
     /// Select the layer's contents: replace the selection, or combine them
     /// with it as the modifier keys held on the click ask.
     Select(usize, SelectionMode),
+    /// Select the faces of node `.1` of layer `.0` and the nodes under
+    /// it, as `Select` does a layer's.
+    SelectNode(usize, usize, SelectionMode),
     Delete(usize),
     /// Clear the layer's SH bands above the given one.
     ReduceSh(usize, u8),
@@ -183,15 +199,43 @@ impl LayersPanel {
                     .collect();
                 Self::set_nodes_visible(ctx, layer, "Show All Nodes", hidden, true);
             }
-            Action::SetCropEnabled(index, enabled) => {
-                let crop = doc.layers()[index].crop.clone().map(|mut c| {
-                    for v in &mut c.volumes {
-                        v.enabled = enabled;
-                    }
-                    c
-                });
-                let name = if enabled { "Crop On" } else { "Crop Off" };
-                Self::change_layer(ctx, index, name, LayerChange::Crop(crop));
+            Action::ActivateVolume(layer, volume) => {
+                ctx.set_active_object(ActiveObject::CropVolume { layer, volume });
+            }
+            Action::SetVolumeEnabled(layer, volume, enabled) => {
+                let mut crop = doc.layers()[layer].crop.clone();
+                let Some(v) = crop.as_mut().and_then(|c| c.volumes.get_mut(volume)) else {
+                    return;
+                };
+                v.enabled = enabled;
+                let name = if enabled {
+                    "Crop Volume On"
+                } else {
+                    "Crop Volume Off"
+                };
+                Self::change_layer(ctx, layer, name, LayerChange::Crop(crop));
+            }
+            Action::ApplyCrop(layer) => {
+                Self::apply_crop(ctx, layer, "Apply Crop", Edit::ApplyCrop { layer });
+            }
+            Action::ApplyVolume(layer, volume) => {
+                let Some(edit) = apply_volume(doc, layer, volume) else {
+                    return;
+                };
+                Self::apply_crop(ctx, layer, "Apply Crop Volume", edit);
+            }
+            Action::RemoveVolume(layer, volume) => {
+                let Some(mut crop) = doc.layers()[layer].crop.clone() else {
+                    return;
+                };
+                if volume >= crop.volumes.len() {
+                    return;
+                }
+                crop.volumes.remove(volume);
+                // Without volumes, no crop.
+                let crop = (!crop.volumes.is_empty()).then_some(crop);
+                Self::change_layer(ctx, layer, "Remove Crop Volume", LayerChange::Crop(crop));
+                ctx.set_active_layer(layer);
             }
             Action::StartRename(index) => {
                 self.renaming = Some((index, doc.layers()[index].name.clone()));
@@ -219,6 +263,25 @@ impl LayersPanel {
                 };
                 let faces = Edit::SelectFaces {
                     faces: Faces::Layer(layer),
+                    mode,
+                };
+                ctx.edit(name, Edit::Batch(vec![splats, faces]));
+            }
+            Action::SelectNode(layer, node, mode) => {
+                let name = match mode {
+                    SelectionMode::Set => "Select Node",
+                    SelectionMode::Add => "Add Node to Selection",
+                    SelectionMode::Subtract => "Deselect Node",
+                    SelectionMode::Intersect => "Intersect Selection with Node",
+                };
+                // A mesh layer holds no splats: with `Set`, this clears
+                // the splats selected elsewhere, as selecting a layer does.
+                let splats = Edit::Select {
+                    splats: Splats::Layer(layer),
+                    mode,
+                };
+                let faces = Edit::SelectFaces {
+                    faces: Faces::Hits(node_faces(doc, layer, node)),
                     mode,
                 };
                 ctx.edit(name, Edit::Batch(vec![splats, faces]));
@@ -331,8 +394,6 @@ impl LayersPanel {
         }
     }
 
-    /// The active node's header: its name, and a line with its triangles
-    /// and how many nodes are right under it.
     /// The Scene's header: what it holds.
     fn scene_header(&mut self, ui: &mut egui::Ui, ctx: &EditorContext<'_>) {
         ui.add(egui::Label::new(egui::RichText::new("Scene").strong().size(15.0)).truncate());
@@ -364,12 +425,30 @@ impl LayersPanel {
         ui.add(count_line(parts.join(" · ")));
     }
 
-    fn node_header(ui: &mut egui::Ui, ctx: &EditorContext<'_>, layer: usize, node: usize) {
+    /// The active node's header: its name, with its commands in ⋯ at the
+    /// right, and a line with its triangles and how many nodes are right
+    /// under it.
+    fn node_header(
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        layer: usize,
+        node: usize,
+        actions: &mut Vec<Action>,
+    ) {
         let Some(scene) = ctx.document().layers()[layer].mesh_scene() else {
             return;
         };
         let n = &scene.nodes[node];
-        ui.add(egui::Label::new(egui::RichText::new(&n.name).strong().size(15.0)).truncate());
+        ui.horizontal(|ui| {
+            ui.add(egui::Label::new(egui::RichText::new(&n.name).strong().size(15.0)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(icons::DOTS_THREE, |ui| {
+                    Self::node_menu(ui, scene, layer, node, actions);
+                })
+                .response
+                .on_hover_text("Select its faces");
+            });
+        });
         let mut parts = Vec::new();
         if let Some(mesh) = &n.mesh {
             let triangles: usize = mesh.primitives.iter().map(|p| p.triangle_count()).sum();
@@ -385,6 +464,161 @@ impl LayersPanel {
         }
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.add(count_line(parts.join(" · ")));
+    }
+
+    /// Crop volume `volume` of layer `layer`'s header: its name, with its
+    /// commands in ⋯ at the right, and a line with its layer and what the
+    /// volume cuts by itself (what applying it deletes).
+    fn volume_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &EditorContext<'_>,
+        layer: usize,
+        volume: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let doc = ctx.document();
+        let Some(crop) = doc.layers()[layer].crop.as_ref() else {
+            return;
+        };
+        let cut = self.volume_cut(ctx, layer, volume);
+        ui.horizontal(|ui| {
+            let name = format!(
+                "{}  {}",
+                tree::volume_icon(crop.volumes[volume].cut),
+                tree::volume_name(crop, volume)
+            );
+            ui.add(egui::Label::new(egui::RichText::new(name).strong().size(15.0)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.menu_button(icons::DOTS_THREE, |ui| {
+                    Self::volume_menu(ui, crop, layer, volume, actions);
+                })
+                .response
+                .on_hover_text("Apply or remove the volume");
+            });
+        });
+        let line = format!(
+            "{} · {} splats cut",
+            doc.layers()[layer].name,
+            widgets::format_count(cut)
+        );
+        ui.spacing_mut().item_spacing.y = 2.0;
+        ui.add(count_line(line));
+    }
+
+    /// How many of layer `layer`'s splats its crop volume `volume` cuts
+    /// by itself, whatever the other volumes cut and whether it's on.
+    fn volume_cut(&mut self, ctx: &EditorContext<'_>, layer: usize, volume: usize) -> usize {
+        let doc = ctx.document();
+        *self.cuts.get(doc, (layer, volume), || {
+            let Some(&v) = doc.layers()[layer]
+                .crop
+                .as_ref()
+                .and_then(|c| c.volumes.get(volume))
+            else {
+                return 0;
+            };
+            let alone = gw_core::crop::Crop {
+                volumes: vec![gw_core::crop::CropVolume { enabled: true, ..v }],
+            };
+            let positions = &doc.splats().positions;
+            doc.layer_indices(layer)
+                .into_iter()
+                .filter(|&i| !alone.keeps(glam::Vec3::from(positions[i as usize])))
+                .count()
+        })
+    }
+
+    /// Makes `edit`, which applies crop volumes of layer `layer`, makes
+    /// the layer the active object, and says how many splats it deleted.
+    fn apply_crop(ctx: &mut EditorContext<'_>, layer: usize, name: &str, edit: Edit) {
+        let before = ctx.document().live_count();
+        ctx.edit(name, edit);
+        ctx.set_active_layer(layer);
+        let deleted = before.saturating_sub(ctx.document().live_count());
+        ctx.set_status(format!("Deleted {} splats", widgets::format_count(deleted)));
+    }
+
+    /// "Apply all volumes", for layer `layer`'s `crop`.
+    fn apply_all_button(
+        ui: &mut egui::Ui,
+        crop: &gw_core::crop::Crop,
+        layer: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        if ui
+            .add_enabled(crop.is_on(), egui::Button::new("Apply all volumes"))
+            .on_hover_text(
+                "Delete the splats the layer's crop volumes cut away, and remove the volumes \
+                 (those turned off stay)",
+            )
+            .on_disabled_hover_text("Every volume is off: turn one on first.")
+            .clicked()
+        {
+            actions.push(Action::ApplyCrop(layer));
+            ui.close();
+        }
+    }
+
+    /// The commands for node `node` of mesh layer `layer` (in `scene`):
+    /// in its row's context menu and in its header's ⋯.
+    pub(crate) fn node_menu(
+        ui: &mut egui::Ui,
+        scene: &gw_core::mesh::MeshScene,
+        layer: usize,
+        node: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let shown = scene.resolve().get(node).is_some_and(|r| r.visible);
+        if ui
+            .add_enabled(shown, egui::Button::new("Select contents"))
+            .on_hover_text(
+                "Select every face of the node and the nodes under it, instead of what was \
+                 selected · Shift: add · Ctrl: subtract · Shift+Ctrl: intersect",
+            )
+            .on_disabled_hover_text("The node is hidden: show it first.")
+            .clicked()
+        {
+            let mode = modifier_mode(ui.input(|i| i.modifiers)).unwrap_or(SelectionMode::Set);
+            actions.push(Action::SelectNode(layer, node, mode));
+            ui.close();
+        }
+    }
+
+    /// The commands for crop volume `volume` of layer `layer` (with
+    /// `crop`): in its row's context menu and in its header's ⋯.
+    fn volume_menu(
+        ui: &mut egui::Ui,
+        crop: &gw_core::crop::Crop,
+        layer: usize,
+        volume: usize,
+        actions: &mut Vec<Action>,
+    ) {
+        let on = crop.volumes.get(volume).is_some_and(|v| v.enabled);
+        if ui
+            .add_enabled(on, egui::Button::new("Apply this volume"))
+            .on_hover_text(
+                "Delete the splats this volume cuts away, and remove it; the layer's other \
+                 volumes stay",
+            )
+            .on_disabled_hover_text("The volume is off: turn it on first.")
+            .clicked()
+        {
+            actions.push(Action::ApplyVolume(layer, volume));
+            ui.close();
+        }
+        if crop.volumes.len() > 1 {
+            Self::apply_all_button(ui, crop, layer, actions);
+        }
+        ui.separator();
+        if ui
+            .button("Remove")
+            .on_hover_text("Remove the volume; no splat is deleted")
+            .clicked()
+        {
+            actions.push(Action::RemoveVolume(layer, volume));
+            ui.close();
+        }
     }
 
     /// The commands for layer `index`: in its row's context menu and in
@@ -424,6 +658,9 @@ impl LayersPanel {
             let mode = modifier_mode(ui.input(|i| i.modifiers)).unwrap_or(SelectionMode::Set);
             actions.push(Action::Select(index, mode));
             ui.close();
+        }
+        if let Some(crop) = &layer.crop {
+            Self::apply_all_button(ui, crop, index, actions);
         }
         Self::merge_menu(ui, ctx, index, actions);
         if let Some(scene) = layer.mesh_scene() {
@@ -576,7 +813,12 @@ impl Panel for LayersPanel {
         ui.separator();
         match ctx.active_object() {
             ActiveObject::Scene => self.scene_header(ui, ctx),
-            ActiveObject::Node { layer, node } => Self::node_header(ui, ctx, layer, node),
+            ActiveObject::Node { layer, node } => {
+                Self::node_header(ui, ctx, layer, node, &mut actions);
+            }
+            ActiveObject::CropVolume { layer, volume } => {
+                self.volume_header(ui, ctx, layer, volume, &mut actions);
+            }
             object => {
                 if let Some(layer) = object.layer() {
                     self.header(ui, ctx, layer, &mut actions);
@@ -587,6 +829,59 @@ impl Panel for LayersPanel {
             self.run(ctx, action);
         }
     }
+}
+
+/// The edit that applies crop volume `volume` of layer `layer` alone:
+/// `None` if it's off or gone. `Edit::ApplyCrop` applies the volumes that
+/// are on, so the others are turned off for it and back on after it, in
+/// one undo step.
+fn apply_volume(doc: &gw_core::Document, layer: usize, volume: usize) -> Option<Edit> {
+    let crop = doc.layers()[layer].crop.clone()?;
+    if !crop.volumes.get(volume)?.enabled {
+        return None;
+    }
+    let others_on = crop
+        .volumes
+        .iter()
+        .enumerate()
+        .any(|(k, v)| k != volume && v.enabled);
+    if !others_on {
+        return Some(Edit::ApplyCrop { layer });
+    }
+    let mut alone = crop.clone();
+    for (k, v) in alone.volumes.iter_mut().enumerate() {
+        v.enabled = k == volume;
+    }
+    let mut rest = crop;
+    rest.volumes.remove(volume);
+    let crop = |crop| Edit::ChangeLayer {
+        layer,
+        change: LayerChange::Crop(Some(crop)),
+    };
+    Some(Edit::Batch(vec![
+        crop(alone),
+        Edit::ApplyCrop { layer },
+        crop(rest),
+    ]))
+}
+
+/// Every face of node `node` of layer `layer` and the nodes under it that
+/// can be selected (shown), as selection hits.
+fn node_faces(doc: &gw_core::Document, layer: usize, node: usize) -> FaceHits {
+    let Some(scene) = doc.layers()[layer].mesh_scene() else {
+        return FaceHits::new();
+    };
+    let mut under = vec![false; scene.nodes.len()];
+    let mut stack = vec![node];
+    while let Some(n) = stack.pop() {
+        under[n] = true;
+        stack.extend(scene.children(Some(n)));
+    }
+    doc.placed_primitives()
+        .into_iter()
+        .filter(|p| p.key.layer == layer && under[p.key.node])
+        .map(|p| (p.key, vec![!0; p.primitive.triangle_count().div_ceil(32)]))
+        .collect()
 }
 
 /// A line of counts under the header's name, in the monospace face.

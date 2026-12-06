@@ -277,9 +277,24 @@ impl GausswerkApp {
             .collect()
     }
 
-    /// Runs the menu item named `name` as if clicked (its edit is made at the
-    /// end of the next frame). For tests.
-    #[cfg(test)]
+    /// Runs the one-click action `name` picked on the rail
+    /// ([`gw_plugin_api::MenuItem::role`]), noting it as its role's member
+    /// used last.
+    pub(super) fn run_rail_action(&mut self, name: &str) {
+        let role = self
+            .registry
+            .menu_items_mut()
+            .iter()
+            .find(|i| i.name() == name)
+            .and_then(|i| i.role());
+        if let Some(role) = role {
+            self.rail.used(role, name.to_owned());
+            self.run_menu_item(name);
+        }
+    }
+
+    /// Runs the menu item named `name` as if clicked, if it's enabled (its
+    /// edit is made at the end of the frame).
     pub(super) fn run_menu_item(&mut self, name: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();

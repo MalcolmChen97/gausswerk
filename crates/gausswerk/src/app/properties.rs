@@ -13,12 +13,14 @@ use super::GausswerkApp;
 use super::shared::Shared;
 
 /// The section open for each kind of object: switching between a splat
-/// layer, a mesh layer, a node and the scene keeps each one's.
+/// layer, a mesh layer, a node, a crop volume and the scene keeps each
+/// one's.
 #[derive(Default)]
 pub(super) struct OpenSections {
     splats: Open,
     meshes: Open,
     nodes: Open,
+    volumes: Open,
     scene: Open,
 }
 
@@ -37,6 +39,7 @@ impl OpenSections {
         match object {
             ActiveObject::Scene => &mut self.scene,
             ActiveObject::Node { .. } => &mut self.nodes,
+            ActiveObject::CropVolume { .. } => &mut self.volumes,
             ActiveObject::Layer(layer) if doc.layers()[layer].is_mesh() => &mut self.meshes,
             // Kinds of object to come share the splat layers' until they
             // get one of their own.

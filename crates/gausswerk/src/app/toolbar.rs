@@ -97,6 +97,7 @@ impl GausswerkApp {
         match chosen {
             Some(Member::Tool(i)) => self.set_tool(Some(i)),
             Some(Member::Command(title)) => self.show_panel(&title),
+            Some(Member::Action(name)) => self.run_rail_action(&name),
             None => {}
         }
     }
