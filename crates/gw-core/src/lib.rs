@@ -21,6 +21,7 @@ pub mod faces;
 pub mod kdtree;
 pub mod lattice;
 pub mod layer;
+pub mod lighting;
 pub mod measure;
 mod merge;
 pub mod mesh;

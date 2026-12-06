@@ -3,7 +3,8 @@
 
 use gw_plugin_api::egui::{self, Color32, Pos2, Shape, Stroke};
 use gw_plugin_api::glam::{Quat, Vec3};
-use gw_plugin_api::{CameraFocus, ToolContext, ViewInfo};
+use gw_plugin_api::gw_core::Edit;
+use gw_plugin_api::{CameraFocus, LightingSettings, ToolContext, ViewInfo};
 use gw_plugin_kit::overlay::{pointer_ray, to_screen};
 
 /// How near the sun, in points, a press grabs it.
@@ -16,6 +17,9 @@ const SUN: Color32 = Color32::from_rgb(255, 196, 64);
 #[derive(Default)]
 pub(crate) struct SunHandle {
     drag: Option<Drag>,
+    /// The lighting with the sun where it's dragged to, shown until the
+    /// drag ends and it becomes an edit.
+    held: Option<LightingSettings>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,6 +132,7 @@ impl SunHandle {
     pub(crate) fn update(&mut self, ctx: &mut ToolContext<'_>) -> bool {
         if !ctx.lighting().sun {
             self.drag = None;
+            self.held = None;
             return false;
         }
         let camera = ctx.camera();
@@ -140,7 +145,11 @@ impl SunHandle {
                 i.pointer.primary_down(),
             )
         });
-        let sun = ctx.lighting().sun_direction(camera.up_frame);
+        let mut settings = self
+            .held
+            .take()
+            .unwrap_or_else(|| ctx.document().lighting().clone());
+        let sun = settings.sun_direction(camera.up_frame);
         // Edits held back (a job runs): the sun shows, but doesn't move.
         let near = ctx.can_edit()
             && pointer.is_some_and(|pos| {
@@ -159,13 +168,20 @@ impl SunHandle {
                     && let Some((origin, along)) = pointer_ray(&view, rect, pos)
                     && let Some(to) = follow(&dome, drag, origin, along)
                 {
-                    ctx.lighting_mut().point_sun(to, camera.up_frame);
+                    settings.point_sun(to, camera.up_frame);
                 }
+                ctx.preview_lighting(settings.clone());
+                self.held = Some(settings.clone());
             } else {
+                // Let go: one undo step for the whole drag.
                 self.drag = None;
+                if settings != *ctx.document().lighting() {
+                    let lighting = settings.clone();
+                    ctx.edit("Move Sun", Edit::SetLighting { lighting });
+                }
             }
         }
-        let sun = ctx.lighting().sun_direction(camera.up_frame);
+        let sun = settings.sun_direction(camera.up_frame);
         draw(ctx.painter(), &view, rect, &dome, camera.up_frame, sun);
         self.drag.is_some() || (near && ctx.response().hovered())
     }

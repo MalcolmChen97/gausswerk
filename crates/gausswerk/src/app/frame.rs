@@ -202,6 +202,8 @@ impl GausswerkApp {
         let tool_name = self.active_tool_name();
         let mut previews = Previews::default();
         let before = self.drawn_state();
+        // Shown while a section asks for it each frame.
+        self.shared.lighting_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Edit(named) => {
@@ -227,6 +229,9 @@ impl GausswerkApp {
                 ToolAction::SetActiveObject(object) => self.set_active_object(object),
                 ToolAction::PreviewLayer { index, layer } => previews.layers.push((index, layer)),
                 ToolAction::PreviewLattice(lattice) => previews.lattice = Some(lattice),
+                ToolAction::PreviewLighting(lighting) => {
+                    self.shared.lighting_preview = Some(lighting);
+                }
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
                 ToolAction::BakeMesh(request, finish, handle) => {
                     self.bake_mesh(ctx, &request, finish, handle)
@@ -380,8 +385,9 @@ impl GausswerkApp {
             .environment
             .shadow_region
             .get(doc, || edit::scene_sphere(doc, None));
+        let settings = self.lighting().clone();
         let relight = lighting::relight(
-            &self.shared.lighting,
+            &settings,
             self.camera.up,
             self.environment
                 .irradiance
@@ -410,7 +416,7 @@ impl GausswerkApp {
                 splat_shadow_region: shadow_region,
                 ..self.viewport_lighting()
             },
-            splat_exposure: self.shared.lighting.splat_exposure(),
+            splat_exposure: settings.splat_exposure(),
             relight,
             histograms: self.readbacks.take_histograms(),
             values: self.readbacks.next_values(),

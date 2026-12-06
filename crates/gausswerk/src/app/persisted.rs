@@ -178,7 +178,7 @@ impl GausswerkApp {
             self.camera.fov_y = fov.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES).to_radians();
         }
         if let Some(lighting) = lighting.0 {
-            self.shared.lighting = lighting;
+            self.new_scene_lighting = lighting;
         }
         if let Some(walk) = walk.0 {
             self.walk.settings = walk;
@@ -216,7 +216,7 @@ impl GausswerkApp {
             fly_speed: self.camera.fly_speed.into(),
             orthographic: (self.camera.projection == Projection::Orthographic).into(),
             fov_degrees: self.camera.fov_y.to_degrees().into(),
-            lighting: self.shared.lighting.clone().into(),
+            lighting: self.scene_lighting().clone().into(),
             walk: self.walk.settings.clone().into(),
             navigation: self.navigation.settings.clone().into(),
             plugin_settings: plugin_settings.into(),

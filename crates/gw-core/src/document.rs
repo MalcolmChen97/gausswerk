@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 use crate::cloud::SplatsMut;
 use crate::faces::FaceStates;
+use crate::lighting::LightingSettings;
 use crate::measure::Measurement;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
@@ -202,6 +203,7 @@ pub struct Snapshot {
     units_per_meter: Option<f32>,
     plugin_data: Arc<PluginData>,
     measurements: Arc<Vec<Measurement>>,
+    lighting: Arc<LightingSettings>,
     revision: u64,
     /// Bumped with `revision` by the changes to `splats` and `layer_of`.
     splats_revision: u64,
@@ -369,6 +371,7 @@ impl Document {
             units_per_meter: None,
             plugin_data: Arc::new(PluginData::new()),
             measurements: Arc::default(),
+            lighting: Arc::default(),
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -444,6 +447,7 @@ impl Document {
                 measurements.retain(Measurement::is_valid);
                 measurements
             }),
+            lighting: Arc::default(),
             revision: 0,
             splats_revision: 0,
             id: Id::new(),
@@ -688,6 +692,14 @@ impl Document {
         Arc::make_mut(&mut self.contents.measurements)
     }
 
+    /// Sets the lighting: for whoever builds a document (a project's
+    /// reader, the app starting a new scene); edits go through
+    /// [`crate::Edit::SetLighting`].
+    pub fn set_lighting(&mut self, lighting: LightingSettings) {
+        self.contents.lighting = Arc::new(lighting);
+        self.contents.revision += 1;
+    }
+
     pub fn set_units_per_meter(&mut self, units: Option<f32>) {
         self.contents.units_per_meter = units;
         self.contents.revision += 1;
@@ -773,6 +785,11 @@ impl Snapshot {
     /// [`crate::measure`].
     pub fn measurements(&self) -> &[Measurement] {
         &self.measurements
+    }
+
+    /// The scene's lighting and background: see [`crate::lighting`].
+    pub fn lighting(&self) -> &LightingSettings {
+        &self.lighting
     }
 
     /// Incremented by every change, so derived data (like the selection's

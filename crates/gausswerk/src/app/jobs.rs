@@ -872,7 +872,7 @@ impl super::GausswerkApp {
                         .environment
                         .shadow_region
                         .get(doc, || super::edit::scene_sphere(doc, None)),
-                    ..crate::lighting::to_render(&self.shared.lighting, self.camera.up)
+                    ..crate::lighting::to_render(self.lighting(), self.camera.up)
                 };
                 let open = BakeScene {
                     doc,
@@ -901,8 +901,9 @@ impl super::GausswerkApp {
             .environment
             .shadow_region
             .get(doc, || super::edit::scene_sphere(doc, None));
+        let settings = self.scene_lighting().clone();
         let relight = crate::lighting::relight(
-            &self.shared.lighting,
+            &settings,
             self.camera.up,
             self.environment
                 .irradiance
@@ -912,7 +913,7 @@ impl super::GausswerkApp {
         // As the viewport shows the splats, without its previews; every
         // degree the splats have.
         let frame = FrameParams {
-            exposure: self.shared.lighting.splat_exposure(),
+            exposure: settings.splat_exposure(),
             relight,
             ..FrameParams::still(layer_params(doc, &[]), 3, false, false)
         };

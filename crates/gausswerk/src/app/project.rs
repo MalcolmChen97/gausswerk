@@ -127,7 +127,6 @@ impl GausswerkApp {
             environment: self.shared.environment.clone(),
             camera: Some(scene_camera(&self.camera)),
             view: Some(self.shared.view_settings.clone()),
-            lighting: Some(self.shared.lighting.clone()),
         })
     }
 
@@ -435,7 +434,6 @@ impl GausswerkApp {
             environment,
             camera,
             view,
-            lighting,
         } = scene;
         // A format that kept a share of what it read would keep the
         // document from ever being edited.
@@ -448,9 +446,6 @@ impl GausswerkApp {
         };
         if let Some(view) = view {
             self.shared.view_settings = view;
-        }
-        if let Some(lighting) = lighting {
-            self.shared.lighting = lighting;
         }
         self.set_document(name, document);
         // After `set_document`, which frames the scene.

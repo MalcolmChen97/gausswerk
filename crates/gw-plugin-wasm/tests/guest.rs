@@ -23,10 +23,10 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError,
-    JobOutcome, JobOutput, LightingSettings, MeshFormat, Notice, OverlayContext, Reader, Registry,
-    Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions,
-    SplatFormat, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget,
-    ViewInfo, ViewSettings, format_for, icons,
+    JobOutcome, JobOutput, MeshFormat, Notice, OverlayContext, Reader, Registry, Request,
+    RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
+    StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo,
+    ViewSettings, format_for, icons,
 };
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
@@ -484,7 +484,7 @@ fn with_busy_context<R>(
 ) -> R {
     let (mut selection, mut transform) =
         (SelectionSettings::default(), TransformSettings::default());
-    let (mut lighting, mut view) = (LightingSettings::default(), ViewSettings::default());
+    let mut view = ViewSettings::default();
     let target = TransformTarget {
         pivot: Vec3::ZERO,
         orientation: Quat::IDENTITY,
@@ -502,7 +502,6 @@ fn with_busy_context<R>(
         doc,
         &mut selection,
         &mut transform,
-        &mut lighting,
         &mut view,
         busy,
         target,

@@ -1,14 +1,19 @@
-//! The scene's lighting and background settings, shared by the app (which
-//! renders with them) and the Scene's lighting sections (which edit them through
-//! [`crate::EditorContext::lighting`]). They light meshes, and splats where
-//! they're relit; contact shadows darken splats too.
+//! The scene's lighting and background settings ([`LightingSettings`]): part
+//! of the document ([`crate::Snapshot::lighting`]), changed by
+//! [`crate::Edit::SetLighting`] like the rest of it, so undo, the unsaved
+//! mark and the locks of jobs cover them. They light meshes, and splats
+//! where they're relit; contact shadows darken splats too.
 
 use glam::{Quat, Vec3};
-use gw_core::environment::{HdrImage, ToneMapping};
 use serde::{Deserialize, Serialize};
 
-/// What the Scene's lighting sections set. Saved between sessions and in projects
-/// (the environment map itself isn't part of it).
+use crate::environment::{HdrImage, ToneMapping};
+use crate::{Command, Document};
+
+/// What the Scene's lighting sections set: the document's
+/// ([`crate::Snapshot::lighting`]), saved in projects; the app also starts
+/// a file opened as a new scene with the last scene's. The environment map
+/// itself isn't part of it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LightingSettings {
@@ -137,6 +142,27 @@ impl LightingSettings {
         if d.x.hypot(d.z) > 1e-6 {
             self.sun_azimuth = d.x.atan2(-d.z).to_degrees();
         }
+    }
+}
+
+/// Sets the document's lighting ([`crate::Edit::SetLighting`]).
+pub(crate) struct SetLighting {
+    pub name: String,
+    pub old: LightingSettings,
+    pub new: LightingSettings,
+}
+
+impl Command for SetLighting {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        doc.set_lighting(self.new.clone());
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        doc.set_lighting(self.old.clone());
     }
 }
 

@@ -149,6 +149,8 @@ struct Snapshot {
     active_layer: usize,
     units_per_meter: Option<f32>,
     plugin_data: PluginData,
+    measurements: Vec<crate::measure::Measurement>,
+    lighting: crate::lighting::LightingSettings,
 }
 
 impl Snapshot {
@@ -178,6 +180,8 @@ impl Snapshot {
             active_layer: doc.active_layer(),
             units_per_meter: doc.units_per_meter(),
             plugin_data: doc.plugin_data().clone(),
+            measurements: doc.measurements().to_vec(),
+            lighting: doc.lighting().clone(),
         }
     }
 
@@ -224,6 +228,8 @@ impl Snapshot {
             &other.units_per_meter,
         )?;
         same("plugin data", &self.plugin_data, &other.plugin_data)?;
+        same("measurements", &self.measurements, &other.measurements)?;
+        same("lighting", &self.lighting, &other.lighting)?;
         if self.faces != other.faces {
             let key = self
                 .faces

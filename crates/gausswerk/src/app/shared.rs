@@ -26,7 +26,9 @@ use gw_plugin_api::{
 pub(super) struct Shared {
     pub selection_settings: SelectionSettings,
     pub transform_settings: TransformSettings,
-    pub lighting: LightingSettings,
+    /// The lighting a section previewed this frame, while one of its
+    /// sliders is dragged (`None`: the document's).
+    pub lighting_preview: Option<LightingSettings>,
     pub view_settings: ViewSettings,
     /// The environment map lighting meshes; `None` = the default sky.
     pub environment: Option<Arc<HdrImage>>,
@@ -63,7 +65,6 @@ impl Shared {
             document,
             &mut self.selection_settings,
             &mut self.transform_settings,
-            &mut self.lighting,
             &mut self.view_settings,
             busy,
             target,
@@ -71,6 +72,7 @@ impl Shared {
             actions,
         )
         .with_environment(self.environment.as_ref())
+        .with_lighting_preview(self.lighting_preview.as_ref())
         .with_tool_preview(self.tool_preview)
         .with_histograms(self.histograms.as_ref())
         .with_sh_usage(Some(&self.sh_usage))

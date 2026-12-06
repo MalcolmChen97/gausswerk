@@ -36,9 +36,10 @@ fn real_scene_relit() {
     shot(&mut harness, "relit_0_captured");
     eprintln!("captured: luma {:.1}", mean_luma(&mut harness));
     // Relit by the sky alone; sky occlusion takes a few frames.
-    let lighting = &mut harness.state_mut().shared.lighting;
-    lighting.relight = true;
-    lighting.sun = false;
+    light(harness.state_mut(), |lighting| {
+        lighting.relight = true;
+        lighting.sun = false;
+    });
     let t = std::time::Instant::now();
     for _ in 0..20 {
         harness.step();
@@ -47,11 +48,12 @@ fn real_scene_relit() {
     shot(&mut harness, "relit_1_sky");
     eprintln!("sky: luma {:.1}", mean_luma(&mut harness));
     for (k, azimuth) in [-120.0, 0.0, 120.0].into_iter().enumerate() {
-        let lighting = &mut harness.state_mut().shared.lighting;
-        lighting.sun = true;
-        lighting.shadows = true;
-        lighting.sun_azimuth = azimuth;
-        lighting.sun_elevation = 35.0;
+        light(harness.state_mut(), |lighting| {
+            lighting.sun = true;
+            lighting.shadows = true;
+            lighting.sun_azimuth = azimuth;
+            lighting.sun_elevation = 35.0;
+        });
         let t = std::time::Instant::now();
         harness.step();
         eprintln!(
@@ -66,21 +68,22 @@ fn real_scene_relit() {
         .state_mut()
         .camera
         .frame_sphere(middle, radius * 0.2);
-    harness.state_mut().shared.lighting.relight = false;
+    light(harness.state_mut(), |l| l.relight = false);
     harness.step();
     shot(&mut harness, "relit_5_close_captured");
-    let lighting = &mut harness.state_mut().shared.lighting;
-    lighting.relight = true;
-    lighting.sky_occlusion = false;
+    light(harness.state_mut(), |lighting| {
+        lighting.relight = true;
+        lighting.sky_occlusion = false;
+    });
     harness.step();
     shot(&mut harness, "relit_6_close_no_sky_occlusion");
-    harness.state_mut().shared.lighting.sky_occlusion = true;
+    light(harness.state_mut(), |l| l.sky_occlusion = true);
     for _ in 0..20 {
         harness.step();
     }
     shot(&mut harness, "relit_7_close");
     // The sun's light alone shows its shadows plainly.
-    harness.state_mut().shared.lighting.environment_intensity = 0.0;
+    light(harness.state_mut(), |l| l.environment_intensity = 0.0);
     harness.step();
     shot(&mut harness, "relit_8_close_sun_only");
     harness
@@ -123,7 +126,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
     harness
         .state_mut()
         .import_mesh_layer("quad.glb".into(), layer);
-    harness.state_mut().shared.lighting.environment_rotation = 30.0;
+    light(harness.state_mut(), |l| l.environment_rotation = 30.0);
     open_panel(&mut harness, "Environment");
     harness.get_by_label("Capture from splats").click();
     harness.run_steps(2);
@@ -134,7 +137,7 @@ fn environment_captured_from_the_splats_lights_meshes() {
     let env = app.shared.environment.clone().expect("captured");
     assert_eq!(env.name, "Captured from the splats");
     // It's stored without a turn of its own.
-    assert_eq!(app.shared.lighting.environment_rotation, 0.0);
+    assert_eq!(app.lighting().environment_rotation, 0.0);
     let world_to_env = glam::Mat3::from_quat(app.camera.up.to_y_up());
     let toward = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, -z.signum()));
     let away = env.sample(world_to_env * glam::Vec3::new(0.0, 0.0, z.signum()));
@@ -207,7 +210,7 @@ fn contact_shadows_darken_splats_around_meshes() {
     );
 
     // The directions are worked through over a few frames.
-    harness.state_mut().shared.lighting.contact_shadows = true;
+    light(harness.state_mut(), |l| l.contact_shadows = true);
     for _ in 0..20 {
         harness.step();
     }
@@ -223,7 +226,7 @@ fn contact_shadows_darken_splats_around_meshes() {
     assert!((far_on - far_off).abs() < 1.0, "far {far_on} vs {far_off}");
 
     // Strength 0 turns them off at once.
-    harness.state_mut().shared.lighting.contact_strength = 0.0;
+    light(harness.state_mut(), |l| l.contact_strength = 0.0);
     harness.step();
     let below_none = luma_around(&mut harness, below);
     assert!(
@@ -255,19 +258,21 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     let captured = luma_around(&mut harness, center);
 
-    let lighting = &mut harness.state_mut().shared.lighting;
-    lighting.relight = true;
-    lighting.sun = false;
+    light(harness.state_mut(), |lighting| {
+        lighting.relight = true;
+        lighting.sun = false;
+    });
     harness.step();
     let sky_only = luma_around(&mut harness, center);
     // The sun on the horizon, from either side of the wall: the side seen
     // gets brighter, the other changes nothing.
     let mut with_sun = Vec::new();
     for azimuth in [0.0, 180.0] {
-        let lighting = &mut harness.state_mut().shared.lighting;
-        lighting.sun = true;
-        lighting.sun_elevation = 0.0;
-        lighting.sun_azimuth = azimuth;
+        light(harness.state_mut(), |lighting| {
+            lighting.sun = true;
+            lighting.sun_elevation = 0.0;
+            lighting.sun_azimuth = azimuth;
+        });
         harness.step();
         with_sun.push(luma_around(&mut harness, center));
     }
@@ -277,7 +282,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     // (Nearly: splats this flat still take 3 % of the sun as round ones.)
     assert!((back - sky_only).abs() < 4.0, "{back} vs sky {sky_only}");
     // Captured in a brighter light: darker (the sun is behind now).
-    harness.state_mut().shared.lighting.captured_light = 2.0;
+    light(harness.state_mut(), |l| l.captured_light = 2.0);
     harness.step();
     let dimmer = luma_around(&mut harness, center);
     assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);
@@ -331,21 +336,22 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
     );
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     let captured = luma_around(&mut harness, center);
-    let lighting = &mut harness.state_mut().shared.lighting;
-    lighting.relight = true;
-    lighting.sun = true;
-    lighting.sun_elevation = 30.0;
+    light(harness.state_mut(), |lighting| {
+        lighting.relight = true;
+        lighting.sun = true;
+        lighting.sun_elevation = 30.0;
+    });
     // The side the camera sees: whichever of the two is brighter.
     let (mut relit, mut toward) = (0.0f32, 0.0);
     for azimuth in [0.0, 180.0] {
-        harness.state_mut().shared.lighting.sun_azimuth = azimuth;
+        light(harness.state_mut(), |l| l.sun_azimuth = azimuth);
         harness.step();
         let luma = luma_around(&mut harness, center);
         if luma > relit {
             (relit, toward) = (luma, azimuth);
         }
     }
-    harness.state_mut().shared.lighting.sun_azimuth = toward;
+    light(harness.state_mut(), |l| l.sun_azimuth = toward);
     // Sky occlusion takes a few frames to work out, and the bake waits for it.
     for _ in 0..40 {
         harness.step();
@@ -374,7 +380,7 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
     // It looks as it did relit, and stays so with relighting off.
     let baked = luma_around(&mut harness, center);
     assert!((baked - relit).abs() < 6.0, "{baked} vs relit {relit}");
-    harness.state_mut().shared.lighting.relight = false;
+    light(harness.state_mut(), |l| l.relight = false);
     harness.step();
     let unrelit = luma_around(&mut harness, center);
     assert!((unrelit - baked).abs() < 1.0, "{unrelit} vs {baked}");
@@ -403,7 +409,7 @@ fn environment_background_fills_the_view() {
         .flat_map(|x| (0..height).map(move |y| (x, y)))
         .filter(|&(x, y)| in_view(x, y))
         .count();
-    harness.state_mut().shared.lighting.show_environment = true;
+    light(harness.state_mut(), |l| l.show_environment = true);
     harness.step();
     // The default sky is bright everywhere, also between the splats.
     let after = lit_pixels(&mut harness);
@@ -467,10 +473,10 @@ fn spheres_are_lit_by_sun_and_sky() {
     app.camera.distance = 3.0;
     app.camera.yaw = 0.0;
     app.camera.pitch = 0.35;
-    app.shared.lighting.show_environment = true;
-    app.shared.lighting.sun = true;
-    app.shared.lighting.sun_azimuth = 90.0;
-    app.shared.lighting.sun_elevation = 40.0;
+    light(app, |l| l.show_environment = true);
+    light(app, |l| l.sun = true);
+    light(app, |l| l.sun_azimuth = 90.0);
+    light(app, |l| l.sun_elevation = 40.0);
     harness.step();
     harness.step();
     shot(&mut harness, "pbr_spheres");
@@ -533,19 +539,19 @@ fn real_project_contact_shadows() {
     harness
         .state_mut()
         .open_project("scene".into(), Some(path.into()), project);
-    let lighting = &harness.state().shared.lighting;
+    let lighting = harness.state().lighting();
     eprintln!(
         "contact shadows {}, strength {}, reach {}",
         lighting.contact_shadows, lighting.contact_strength, lighting.contact_reach
     );
-    harness.state_mut().shared.lighting.contact_shadows = true;
+    light(harness.state_mut(), |l| l.contact_shadows = true);
     // A run is 64 directions, 4 a frame.
     for _ in 0..40 {
         harness.step();
     }
     let on = harness.render().expect("render");
     shot(&mut harness, "contact_on");
-    harness.state_mut().shared.lighting.contact_shadows = false;
+    light(harness.state_mut(), |l| l.contact_shadows = false);
     for _ in 0..3 {
         harness.step();
     }
@@ -618,15 +624,48 @@ fn the_environment_map_is_read_again_next_session() {
     assert!(app.environment.file.is_none() && !app.loader.is_busy());
 }
 
+/// A section's slider previews the lighting while it's dragged, and makes
+/// one undo step when let go.
+#[test]
+fn a_dragged_lighting_slider_is_one_undo_step() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.state_mut().shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
+    open_panel(&mut harness, "Exposure");
+    let slider = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Slider);
+    let rect = harness.get(slider).rect();
+    let at = rect.center();
+    press_and_move(&mut harness, at, at + egui::vec2(20.0, 0.0));
+    let app = harness.state();
+    let shown = app.lighting().exposure;
+    assert!(shown > 0.0, "{shown}");
+    assert_eq!(app.scene_lighting().exposure, 0.0, "not an edit yet");
+    for k in 1..=3 {
+        harness.event(Event::PointerMoved(
+            at + egui::vec2(20.0 + 5.0 * k as f32, 0.0),
+        ));
+        harness.step();
+    }
+    release(&mut harness, at + egui::vec2(35.0, 0.0));
+    harness.run_steps(2);
+    let app = harness.state_mut();
+    let edited = app.scene_lighting().exposure;
+    assert!(edited > shown, "{edited} vs {shown}");
+    assert_eq!(
+        app.history.done_names().collect::<Vec<_>>(),
+        ["Change Exposure"]
+    );
+    app.undo_document();
+    assert_eq!(app.scene_lighting().exposure, 0.0);
+}
+
 /// The sun's dome direction for `harness`'s camera, and where on screen
 /// it heads from the orbit point.
 fn sun_on_screen(harness: &Harness<'_, GausswerkApp>) -> (glam::Vec3, egui::Vec2) {
     let focus = harness.state().camera_focus();
-    let sun = harness
-        .state()
-        .shared
-        .lighting
-        .sun_direction(focus.up_frame);
+    let sun = harness.state().lighting().sun_direction(focus.up_frame);
     let center = screen_pos(harness, focus.target);
     let step = screen_pos(harness, focus.target + sun * focus.distance * 0.01);
     (sun, step - center)
@@ -642,14 +681,16 @@ fn the_sun_is_dragged_on_its_dome() {
     let toward_camera = (focus.eye - focus.target).normalize();
     {
         let app = harness.state_mut();
-        app.shared.lighting.sun = true;
+        light(app, |l| l.sun = true);
         app.shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
         // Pointed at the camera, the sun shows over the orbit point.
-        app.shared.lighting.point_sun(toward_camera, focus.up_frame);
+        light(app, |l| l.point_sun(toward_camera, focus.up_frame));
     }
     harness.step();
+    assert!(!harness.state().has_unsaved_changes());
     let center = screen_pos(&harness, focus.target);
     let right = center + egui::vec2(60.0, 0.0);
+    let pointed = harness.state().lighting().clone();
     drag(&mut harness, center, right);
     let (sun, heading) = sun_on_screen(&harness);
     assert!(sun.dot(toward_camera) > 0.0, "on the near half: {sun}");
@@ -657,6 +698,14 @@ fn the_sun_is_dragged_on_its_dome() {
         heading.x > 0.0 && heading.y.abs() < heading.x * 0.05,
         "{heading}"
     );
+    // The drag is one undo step, which marks the scene unsaved.
+    let app = harness.state_mut();
+    assert_eq!(app.history.undo_name(), Some("Move Sun"));
+    assert!(app.has_unsaved_changes());
+    app.undo_document();
+    assert_eq!(*app.lighting(), pointed);
+    app.redo_document();
+    harness.step();
     shot(&mut harness, "sun_handle");
 
     // It stays under the pointer: grabbed there again, dragged past the
@@ -693,10 +742,10 @@ fn the_sun_is_dragged_on_its_dome() {
             }),
         }));
     harness.run_steps(2);
-    let before = harness.state().shared.lighting.clone();
+    let before = harness.state().lighting().clone();
     // The sun stayed under the pointer, at `right`.
     drag(&mut harness, right, right + egui::vec2(0.0, 40.0));
-    assert_eq!(harness.state().shared.lighting, before);
+    assert_eq!(*harness.state().lighting(), before);
     use egui_kittest::kittest::NodeT as _;
     let toggle = harness.get_by_label("Relight splats");
     assert!(toggle.accesskit_node().is_disabled());

@@ -426,7 +426,7 @@ It also carries the editor's state, read through methods:
 | Call | Gives |
 |---|---|
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
-| `ctx.lighting()`, `ctx.view_settings()` | The scene's lights and how the viewport shows it (`lighting_mut()`, `view_settings_mut()`; changes show next frame). `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
+| `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
 | `ctx.environment()` | The environment map (`None`: the default sky) |
 | `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |

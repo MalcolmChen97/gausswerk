@@ -53,15 +53,16 @@ fn real_mesh_renders() {
     if let Some(zoom) = env("GAUSSWERK_TEST_ZOOM") {
         app.camera.distance /= zoom.parse::<f32>().unwrap();
     }
-    app.shared.lighting.show_environment = true;
-    app.shared.lighting.sun = true;
+    light(app, |l| l.show_environment = true);
+    light(app, |l| l.sun = true);
     // Optionally an environment map too, with the sun matched to it.
     if let Ok(hdri) = std::env::var("GAUSSWERK_TEST_HDRI") {
         let image = gw_io::read_environment(&hdri, &std::fs::read(&hdri).unwrap()).unwrap();
-        app.shared.lighting.match_sun_to(&image);
+        light(app, |l| l.match_sun_to(&image));
         eprintln!(
             "sun at azimuth {:.0}°, elevation {:.0}°",
-            app.shared.lighting.sun_azimuth, app.shared.lighting.sun_elevation
+            app.lighting().sun_azimuth,
+            app.lighting().sun_elevation
         );
         app.set_environment(Some(Arc::new(image)));
     }
@@ -1096,7 +1097,7 @@ fn real_splats_to_mesh() {
         },
     ]);
     make_edit(&mut harness, "Mesh", mesh);
-    harness.state_mut().shared.lighting.sun = true;
+    light(harness.state_mut(), |l| l.sun = true);
     harness.step();
     shoot(&mut harness, "mesh");
 }

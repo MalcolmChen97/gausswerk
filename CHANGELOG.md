@@ -15,6 +15,10 @@ only.
   until it's applied or cancelled, and say so; before, they changed the scene under the
   preview, which was then applied to what it no longer fit. The active object's handles
   don't show while such a command is open.
+- **The Scene's lighting is part of the scene.** Its changes (the sections' settings, the
+  sun's handle) are undo steps, a dragged slider one step, and mark the scene unsaved;
+  jobs and previews hold them back like other edits. A file opened as a new scene starts
+  with the last scene's lighting.
 - **While a job runs or a project is saved, the sections are disabled and say why**, and the
   active object's handles (crop volume faces, measurement points, the sun) show but don't
   move. Before, they could be dragged and snapped back, or, for the lighting, changed the
@@ -159,6 +163,11 @@ only.
   shows. Edits (`ctx.edit`, `edit_named`, `commit_transform`) asked meanwhile from any
   context but that command's are dropped, and `can_edit()` is false there. Build a `Busy`
   with `..Busy::default()`.
+- **Breaking: the lighting is the document's** (`Snapshot::lighting`, `gw_core::lighting`;
+  `gw_plugin_api::LightingSettings` re-exports it). `EditorContext::lighting_mut` is gone:
+  change it with `Edit::SetLighting`, previewed with `EditorContext::preview_lighting`
+  while dragged. `Scene::lighting` is gone: a project reader calls
+  `Document::set_lighting`. `EditorContext::new` takes no lighting.
 - **`Panel::handles` starts no drag while `can_edit()` is false** (a job runs, a project is
   saved): draw the handles, but return `false`, as the built-in ones do.
 - **`LightingSettings::sun_direction` and `point_sun`**: the sun's world direction from its

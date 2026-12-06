@@ -361,7 +361,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     }
     app.camera.distance = 7.5;
     app.camera.yaw = 0.25;
-    app.shared.lighting.exposure = 1.5;
+    light(app, |l| l.exposure = 1.5);
     app.project.path = Some(path.clone());
     assert!(app.has_unsaved_changes());
     // A save shares the document: no edits until it has let go of it.
@@ -379,7 +379,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let app = harness.state_mut();
     app.set_cloud("other".into(), grid_cloud());
     app.camera.distance = 1.0;
-    app.shared.lighting.exposure = 0.0;
+    light(app, |l| l.exposure = 0.0);
     app.loader.load_path(&ctx, path.clone(), LoadMode::Open);
     finish_files(&mut harness);
     std::fs::remove_file(&path).ok();
@@ -394,7 +394,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert_eq!(doc.active_layer(), 1);
     assert_eq!(app.camera.distance, 7.5);
     assert_eq!(app.camera.yaw, 0.25);
-    assert_eq!(app.shared.lighting.exposure, 1.5);
+    assert_eq!(app.lighting().exposure, 1.5);
     assert_eq!(app.project.path.as_ref(), Some(&path));
     assert!(app.history.undo_name().is_none());
     // The splats made it to the GPU.

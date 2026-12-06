@@ -31,20 +31,19 @@ use gw_core::{
 
 mod format;
 mod job;
-mod lighting;
 pub mod overlay;
 mod view;
 pub use format::{
     FileFormats, MeshFormat, ProjectFormat, Reader, Resolver, Scene, SceneCamera, SplatFile,
     SplatFormat, WriteSeek, format_for,
 };
+pub use gw_core::lighting::LightingSettings;
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
     FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink,
 };
-pub use lighting::LightingSettings;
 pub use overlay::ScenePainter;
 pub use view::{CameraMove, StandardView, ViewSettings};
 
@@ -1680,6 +1679,9 @@ pub enum ToolAction {
     /// Show the selected splats bent by this lattice, without changing the
     /// document yet. Apply it with an [`Edit::Deform`].
     PreviewLattice(Lattice),
+    /// Light the scene with these settings this frame, without changing
+    /// the document yet ([`EditorContext::preview_lighting`]).
+    PreviewLighting(LightingSettings),
     /// Apply a world-space transform to the target as one undoable edit.
     CommitTransform {
         delta: Mat4,
@@ -1958,9 +1960,9 @@ pub struct EditorContext<'a> {
     document: &'a Document,
     selection: &'a mut SelectionSettings,
     transform: &'a mut TransformSettings,
-    lighting: &'a mut LightingSettings,
     view_settings: &'a mut ViewSettings,
     environment: Option<&'a Arc<HdrImage>>,
+    lighting_preview: Option<&'a LightingSettings>,
     target: TransformTarget,
     camera: CameraFocus,
     tool_preview: Option<Mat4>,
@@ -1994,7 +1996,6 @@ impl<'a> EditorContext<'a> {
         document: &'a Document,
         selection: &'a mut SelectionSettings,
         transform: &'a mut TransformSettings,
-        lighting: &'a mut LightingSettings,
         view_settings: &'a mut ViewSettings,
         busy: Busy,
         target: TransformTarget,
@@ -2005,9 +2006,9 @@ impl<'a> EditorContext<'a> {
             document,
             selection,
             transform,
-            lighting,
             view_settings,
             environment: None,
+            lighting_preview: None,
             target,
             camera,
             tool_preview: None,
@@ -2033,6 +2034,13 @@ impl<'a> EditorContext<'a> {
     #[must_use]
     pub fn with_environment(mut self, environment: Option<&'a Arc<HdrImage>>) -> Self {
         self.environment = environment;
+        self
+    }
+
+    /// For the app: the lighting previewed last frame ([`Self::lighting`]).
+    #[must_use]
+    pub fn with_lighting_preview(mut self, preview: Option<&'a LightingSettings>) -> Self {
+        self.lighting_preview = preview;
         self
     }
 
@@ -2120,14 +2128,13 @@ impl<'a> EditorContext<'a> {
         self.transform
     }
 
-    /// The scene's lights.
-    pub fn lighting(&self) -> &LightingSettings {
-        self.lighting
-    }
-
-    /// The scene's lights, to change: changes show from the next frame.
-    pub fn lighting_mut(&mut self) -> &mut LightingSettings {
-        self.lighting
+    /// The scene's lights: the document's ([`gw_core::Snapshot::lighting`]),
+    /// or while a section drags one of its settings, as it previewed them
+    /// last frame ([`Self::preview_lighting`]). Change them with an
+    /// [`Edit::SetLighting`].
+    pub fn lighting(&self) -> &'a LightingSettings {
+        self.lighting_preview
+            .unwrap_or_else(|| self.document.lighting())
     }
 
     /// How the viewport shows the scene (View menu).
@@ -2328,6 +2335,15 @@ impl<'a> EditorContext<'a> {
         self.actions
             .retain(|a| !matches!(a, ToolAction::PreviewTransform(_)));
         self.actions.push(ToolAction::PreviewTransform(delta));
+    }
+
+    /// Lights the scene with `lighting` for this frame, as a slider being
+    /// dragged does, without changing the document: apply it with an
+    /// [`Edit::SetLighting`] once the drag ends, one undo step.
+    pub fn preview_lighting(&mut self, lighting: LightingSettings) {
+        self.actions
+            .retain(|a| !matches!(a, ToolAction::PreviewLighting(_)));
+        self.actions.push(ToolAction::PreviewLighting(lighting));
     }
 
     /// Previews the selected splats bent by `lattice` for this frame.

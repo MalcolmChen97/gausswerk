@@ -1,11 +1,11 @@
-//! How the Scene's lighting settings ([`LightingSettings`], in the plugin
-//! API) become the renderer's lights, and the lighting data worked out from
+//! How the Scene's lighting settings ([`LightingSettings`], the
+//! document's) become the renderer's lights, and the lighting data worked out from
 //! the scene: the environment's irradiance and where the sun casts shadows.
 
 use glam::{Mat3, Vec3};
 use gw_core::environment::HdrImage;
+use gw_core::lighting::LightingSettings;
 use gw_core::mesh::Id;
-use gw_plugin_api::LightingSettings;
 use gw_render::relight::{IrradianceSh, irradiance_sh};
 use gw_render::{Background, ContactShadows, Lighting, Relight, Sun, UpAxis};
 

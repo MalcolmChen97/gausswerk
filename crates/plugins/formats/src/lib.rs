@@ -265,13 +265,16 @@ impl ProjectFormat for GwProject {
     /// Projects hold every file they need.
     fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
         let Project {
-            document,
+            mut document,
             environment,
             settings,
         } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
         // Settings that don't parse (from a newer version, say) are left
         // out rather than refusing the scene.
         let settings: ProjectSettings = serde_json::from_value(settings).unwrap_or_default();
+        if let Some(lighting) = settings.lighting {
+            document.set_lighting(lighting);
+        }
         // Every field, with no `..Scene::new`: one added to the API should
         // stop this building until projects save it.
         Ok(Scene {
@@ -279,7 +282,6 @@ impl ProjectFormat for GwProject {
             environment: environment.map(Arc::new),
             camera: settings.camera.as_ref().and_then(CameraSettings::camera),
             view: settings.view,
-            lighting: settings.lighting,
         })
     }
 
@@ -287,7 +289,7 @@ impl ProjectFormat for GwProject {
         let settings = ProjectSettings {
             camera: scene.camera.as_ref().map(CameraSettings::new),
             view: scene.view.clone(),
-            lighting: scene.lighting.clone(),
+            lighting: Some(scene.document.lighting().clone()),
         };
         let save = ProjectSave {
             document: Arc::clone(&scene.document),
@@ -394,7 +396,13 @@ mod tests {
 
     #[test]
     fn projects_keep_the_camera_and_settings() {
-        let doc = gw_core::Document::with_layer(gw_core::Layer::mesh("Tri", triangle()));
+        let mut doc = gw_core::Document::with_layer(gw_core::Layer::mesh("Tri", triangle()));
+        let lighting = LightingSettings {
+            sun: true,
+            exposure: 1.5,
+            ..LightingSettings::default()
+        };
+        doc.set_lighting(lighting.clone());
         let camera = SceneCamera {
             orthographic: true,
             fly_speed: 2.5,
@@ -429,6 +437,7 @@ mod tests {
         assert!((got.fov_y - 0.7).abs() < 1e-5);
         let got = read.view.unwrap();
         assert_eq!((got.max_sh_degree, got.grid), (1, false));
-        assert!(read.lighting.is_none() && read.environment.is_none());
+        assert_eq!(*read.document.lighting(), lighting);
+        assert!(read.environment.is_none());
     }
 }

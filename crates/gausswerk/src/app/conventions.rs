@@ -660,6 +660,11 @@ fn edits_hold_only_what_the_wit_can_carry() {
              `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
         ),
         (
+            "LightingSettings",
+            "none yet: a record of its fields, with `set-lighting` \
+             (`sandboxed-plugin-gaps.md`, lighting)",
+        ),
+        (
             "FacePaint",
             "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
         ),
@@ -740,6 +745,8 @@ fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
     const MEASUREMENTS: &str = "plugins can't read or keep measurements yet \
         (`sandboxed-plugin-gaps.md`, measure)";
+    const LIGHTING: &str = "plugins can't read or set the scene's lighting yet \
+        (`sandboxed-plugin-gaps.md`, lighting)";
     const BY_NAME: &str = "settings set by name, a part at a time \
         (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
     // A kind, and its `editing` function or what it waits for.
@@ -774,6 +781,7 @@ fn every_edit_has_its_wit_function() {
                 ("AddMeasurement", Err(MEASUREMENTS)),
                 ("ChangeMeasurement", Err(MEASUREMENTS)),
                 ("RemoveMeasurement", Err(MEASUREMENTS)),
+                ("SetLighting", Err(LIGHTING)),
                 ("SetPluginData", Ok("set-plugin-data")),
                 ("Paint", Ok("paint-splats")),
                 ("PaintFaces", Err(MESHES)),
@@ -905,6 +913,7 @@ fn the_plugin_guide_covers_the_api() {
         ),
         ("EditorContext", "with_environment", LENDS),
         ("EditorContext", "with_tool_preview", LENDS),
+        ("EditorContext", "with_lighting_preview", LENDS),
         ("EditorContext", "with_histograms", LENDS),
         ("EditorContext", "with_sh_usage", LENDS),
         ("EditorContext", "with_counts", LENDS),

@@ -42,6 +42,7 @@ use eframe::{egui, egui_wgpu};
 use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
+use gw_core::lighting::LightingSettings;
 use gw_core::mesh::Id;
 use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
@@ -86,6 +87,9 @@ pub struct GausswerkApp {
     /// The environment loaded, one being captured from the splats, and what
     /// relighting with it needs.
     environment: environment::EnvironmentState,
+    /// The lighting a file opened as a new scene starts with: the last
+    /// scene's, kept between sessions (a project has its own).
+    new_scene_lighting: LightingSettings,
     /// What the active tool previews this frame (`shared.tool_preview`
     /// next frame).
     next_tool_preview: Option<Mat4>,
@@ -298,6 +302,7 @@ impl GausswerkApp {
             navigation: Navigation::default(),
             shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
+            new_scene_lighting: LightingSettings::default(),
             next_tool_preview: None,
             theme: Theme::default(),
             column: column::Column::default(),
@@ -422,7 +427,7 @@ impl GausswerkApp {
                 if import {
                     self.import_mesh_layer(loaded.name, layer);
                 } else {
-                    self.set_document(loaded.name, Document::with_layer(layer));
+                    self.new_scene(loaded.name, Document::with_layer(layer));
                 }
             }
             Content::Environment(image) => {
@@ -440,7 +445,31 @@ impl GausswerkApp {
     /// Replaces the scene with `cloud`.
     fn set_cloud(&mut self, name: String, cloud: SplatCloud) {
         let layer_name = edit::file_stem(&name).to_owned();
-        self.set_document(name, Document::new(cloud, layer_name));
+        self.new_scene(name, Document::new(cloud, layer_name));
+    }
+
+    /// Replaces the scene with `doc`, a file that isn't a project, lit as
+    /// the scene it replaces was.
+    fn new_scene(&mut self, name: String, mut doc: Document) {
+        doc.set_lighting(self.scene_lighting().clone());
+        self.set_document(name, doc);
+    }
+
+    /// The scene's lighting, as the document has it (or, without one, as a
+    /// new scene would start).
+    pub(super) fn scene_lighting(&self) -> &LightingSettings {
+        self.document
+            .as_ref()
+            .map_or(&self.new_scene_lighting, |doc| doc.lighting())
+    }
+
+    /// The lighting to draw with: the scene's, or as a section previews it
+    /// while one of its sliders is dragged.
+    pub(super) fn lighting(&self) -> &LightingSettings {
+        self.shared
+            .lighting_preview
+            .as_ref()
+            .unwrap_or_else(|| self.scene_lighting())
     }
 
     /// Lights with `image` (`None`: the default sky).
@@ -467,6 +496,9 @@ impl GausswerkApp {
         if let Some((center, radius)) = edit::scene_sphere(&doc, None) {
             self.camera.frame_sphere(center, radius);
         }
+        if let Some(old) = &self.document {
+            self.new_scene_lighting = old.lighting().clone();
+        }
         // Before the new scene is uploaded, so the GPU doesn't hold both.
         self.forget_scene();
         // Just opened: nothing to save yet.
@@ -485,7 +517,9 @@ impl GausswerkApp {
             self.events.push(AppEvent::Closed);
         }
         self.forget_scene();
-        self.document = None;
+        if let Some(doc) = self.document.take() {
+            self.new_scene_lighting = doc.lighting().clone();
+        }
         self.project.saved = None;
         self.project.file_name.clear();
         self.summary.clear();
@@ -643,7 +677,7 @@ impl GausswerkApp {
     /// The lighting the viewport renders with: the scene's, on the theme's
     /// background.
     fn viewport_lighting(&self) -> gw_render::Lighting {
-        let mut lighting = lighting::to_render(&self.shared.lighting, self.camera.up);
+        let mut lighting = lighting::to_render(self.lighting(), self.camera.up);
         let (bottom, top) = self.theme.viewport_background();
         let srgb = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
         lighting.background_color = srgb(bottom);

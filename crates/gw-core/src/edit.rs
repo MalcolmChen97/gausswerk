@@ -22,6 +22,7 @@ use crate::capture::CaptureRef;
 use crate::crop::{ApplyCrop, Crop};
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
+use crate::lighting::{LightingSettings, SetLighting};
 use crate::measure::{Measurement, SetMeasurements};
 use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
@@ -137,6 +138,8 @@ pub enum Edit {
     },
     /// Removes measurement `index`; those after it move down one.
     RemoveMeasurement { index: usize },
+    /// Sets the scene's lighting ([`Snapshot::lighting`]).
+    SetLighting { lighting: LightingSettings },
     /// Sets (or with `None`, removes) the value a plugin keeps under `key`,
     /// for the scene or for a layer.
     SetPluginData {
@@ -531,6 +534,7 @@ impl Edit {
             | Self::AddMeasurement { .. }
             | Self::ChangeMeasurement { .. }
             | Self::RemoveMeasurement { .. }
+            | Self::SetLighting { .. }
             | Self::SetPluginData { layer: None, .. }
             | Self::Deform { .. } => {}
         }
@@ -861,6 +865,16 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             new.remove(index);
             set_measurements(doc, name, new)?
+        }
+        Edit::SetLighting { lighting } => {
+            let old = doc.lighting().clone();
+            (old != lighting).then(|| {
+                Box::new(SetLighting {
+                    name: name.into(),
+                    old,
+                    new: lighting,
+                }) as Box<dyn Command>
+            })
         }
         Edit::SetUnits { per_meter } => {
             if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
@@ -1205,7 +1219,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 28] = [
+    const KINDS: [&str; 29] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1226,6 +1240,7 @@ mod tests {
         "AddMeasurement",
         "ChangeMeasurement",
         "RemoveMeasurement",
+        "SetLighting",
         "Paint",
         "PaintFaces",
         "MergeSplats",
@@ -1520,6 +1535,13 @@ mod tests {
             },
             "RemoveMeasurement" => Edit::RemoveMeasurement {
                 index: rng.below(doc.measurements().len().max(1)),
+            },
+            "SetLighting" => Edit::SetLighting {
+                lighting: LightingSettings {
+                    sun: rng.chance(2),
+                    exposure: rng.unit(),
+                    ..LightingSettings::default()
+                },
             },
             "Paint" => {
                 let count = 1 + rng.below(10);

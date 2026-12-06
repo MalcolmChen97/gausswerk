@@ -13,7 +13,7 @@ use gw_core::environment::HdrImage;
 use gw_core::mesh::MeshScene;
 use gw_core::{Document, SplatCloud, UpAxis};
 
-use crate::{LightingSettings, Registry, ViewSettings};
+use crate::{Registry, ViewSettings};
 
 /// A splat file as read. Build it with [`SplatFile::new`], adding what
 /// else the file says with the struct update syntax,
@@ -174,13 +174,14 @@ pub trait MeshFormat: Send + Sync {
 /// when read; the app keeps its own for what's left out.
 pub struct Scene {
     /// Shared rather than copied: big scenes are gigabytes. While a scene is
-    /// being written, the app doesn't edit the document.
+    /// being written, the app doesn't edit the document. It holds the
+    /// lighting too ([`gw_core::Snapshot::lighting`]): a reader sets it with
+    /// [`Document::set_lighting`].
     pub document: Arc<Document>,
     /// `None`: the default sky.
     pub environment: Option<Arc<HdrImage>>,
     pub camera: Option<SceneCamera>,
     pub view: Option<ViewSettings>,
-    pub lighting: Option<LightingSettings>,
 }
 
 impl Scene {
@@ -191,7 +192,6 @@ impl Scene {
             environment: None,
             camera: None,
             view: None,
-            lighting: None,
         }
     }
 }

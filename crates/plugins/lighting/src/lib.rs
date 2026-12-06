@@ -9,9 +9,9 @@ mod sun;
 
 use std::sync::Arc;
 
-use gw_core::Document;
 use gw_core::environment::HdrImage;
 use gw_core::environment::ToneMapping;
+use gw_core::{Document, Edit};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
@@ -35,8 +35,8 @@ impl gw_plugin_api::Plugin for LightingPlugin {
         registry.register_panel(EnvironmentSection::default());
         registry.register_panel(SunSection::default());
         registry.register_panel(RelightSection::default());
-        registry.register_panel(ContactShadowsSection);
-        registry.register_panel(ExposureSection);
+        registry.register_panel(ContactShadowsSection::default());
+        registry.register_panel(ExposureSection::default());
     }
 }
 
@@ -57,6 +57,74 @@ fn scene_section(order: i32) -> Section {
     }
 }
 
+/// A section's change to the lighting, which its widgets make on a copy:
+/// previewed while one is dragged or typed into, then one undo step.
+#[derive(Default)]
+struct LightingEdit {
+    /// The settings shown while a widget is held, not yet in the document.
+    held: Option<LightingSettings>,
+}
+
+impl LightingEdit {
+    /// Runs `widgets` on the lighting, and edits the document with what
+    /// they changed, as `name`.
+    fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        name: &str,
+        widgets: impl FnOnce(&mut egui::Ui, &mut LightingSettings),
+    ) {
+        let mut settings = self
+            .held
+            .take()
+            .unwrap_or_else(|| ctx.document().lighting().clone());
+        widgets(ui, &mut settings);
+        if settings == *ctx.document().lighting() {
+            return;
+        }
+        // A slider dragged or a number typed: each frame's value is shown,
+        // and the last one becomes the edit. Edits held back (a selection
+        // being worked out) wait the same way.
+        let held = ui.ctx().dragged_id().is_some() || ui.ctx().text_edit_focused();
+        if held || !ctx.can_edit() {
+            ctx.preview_lighting(settings.clone());
+            self.held = Some(settings);
+            // Released, nothing else may draw a frame: the edit is made in
+            // the next one.
+            ui.ctx().request_repaint();
+        } else {
+            set_lighting(ctx, name, settings);
+        }
+    }
+}
+
+/// Edits the document's lighting to `lighting`, one undo step.
+fn set_lighting(ctx: &mut EditorContext<'_>, name: &str, lighting: LightingSettings) {
+    ctx.edit(name, Edit::SetLighting { lighting });
+}
+
+/// A row's toggle of one of the lighting's switches: `on` picks it from
+/// the settings; a click flips it, one undo step named for `what`.
+fn toggle(
+    ui: &mut egui::Ui,
+    ctx: &mut EditorContext<'_>,
+    (icon, label, hint): (&str, &str, &str),
+    what: &str,
+    on: fn(&mut LightingSettings) -> &mut bool,
+) {
+    let mut settings = ctx.lighting().clone();
+    let was = *on(&mut settings);
+    if icon_toggle(ui, was, icon, label)
+        .on_hover_text(hint)
+        .clicked()
+    {
+        *on(&mut settings) = !was;
+        let verb = if was { "Off" } else { "On" };
+        set_lighting(ctx, &format!("Turn {what} {verb}"), settings);
+    }
+}
+
 /// The environment map: loaded, captured from the splats or the default
 /// sky, and how it lights and shows.
 #[derive(Default)]
@@ -69,6 +137,7 @@ pub struct EnvironmentSection {
     captured: Slot<Captured>,
     /// The capture whose end is waited for, to light the scene with it.
     capturing: Option<RequestId>,
+    edit: LightingEdit,
 }
 
 /// An environment captured from the splats, and the one under it.
@@ -131,7 +200,12 @@ impl Panel for EnvironmentSection {
             return;
         }
         if let Some(image) = self.captured.with(|c| c.map(|c| Arc::clone(&c.image))) {
-            ctx.lighting_mut().environment_rotation = 0.0;
+            // The capture is stored the scene's way round.
+            let lighting = LightingSettings {
+                environment_rotation: 0.0,
+                ..ctx.document().lighting().clone()
+            };
+            set_lighting(ctx, "Light with Captured Environment", lighting);
             ctx.set_environment(Some(image));
         }
     }
@@ -146,6 +220,7 @@ impl Panel for EnvironmentSection {
 #[derive(Default)]
 pub struct SunSection {
     handle: sun::SunHandle,
+    edit: LightingEdit,
 }
 
 impl Panel for SunSection {
@@ -192,17 +267,15 @@ impl Panel for SunSection {
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let settings = ctx.lighting_mut();
-        if icon_toggle(ui, settings.sun, icons::SUN, "Sun")
-            .on_hover_text("The sun lights the meshes, and relit splats")
-            .clicked()
-        {
-            settings.sun ^= true;
-        }
+        let hint = "The sun lights the meshes, and relit splats";
+        toggle(ui, ctx, (icons::SUN, "Sun", hint), "Sun", |s| &mut s.sun);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        sun_ui(ui, ctx);
+        let environment = ctx.environment();
+        self.edit.ui(ui, ctx, "Change Sun", |ui, settings| {
+            sun_ui(ui, environment, settings);
+        });
     }
 
     fn handles(&mut self, ctx: &mut gw_plugin_api::ToolContext<'_>) -> bool {
@@ -216,6 +289,7 @@ pub struct RelightSection {
     warnings: RelightWarnings,
     /// Baking the relit look into the splats.
     bake: PanelJob,
+    edit: LightingEdit,
 }
 
 impl Panel for RelightSection {
@@ -253,13 +327,8 @@ impl Panel for RelightSection {
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let settings = ctx.lighting_mut();
-        if icon_toggle(ui, settings.relight, icons::SPARKLE, "Relight splats")
-            .on_hover_text(RELIGHT)
-            .clicked()
-        {
-            settings.relight ^= true;
-        }
+        let toggled = (icons::SPARKLE, "Relight splats", RELIGHT);
+        toggle(ui, ctx, toggled, "Relighting", |s| &mut s.relight);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -268,7 +337,9 @@ impl Panel for RelightSection {
         } else {
             &[]
         };
-        relight_ui(ui, ctx.lighting_mut(), warnings);
+        self.edit.ui(ui, ctx, "Change Relighting", |ui, settings| {
+            relight_ui(ui, settings, warnings);
+        });
         if ctx.lighting().relight {
             self.bake_ui(ui, ctx);
         }
@@ -282,7 +353,10 @@ const RELIGHT: &str = "Splats follow the environment and the sun, like the meshe
                        can opt out (their Light section: Relit).";
 
 /// Contact shadows between meshes and splats.
-pub struct ContactShadowsSection;
+#[derive(Default)]
+pub struct ContactShadowsSection {
+    edit: LightingEdit,
+}
 
 /// What contact shadows are, for their toggle and their section.
 const CONTACT: &str = "Soft shadows from the sky between meshes and splats, so meshes sit in a \
@@ -324,27 +398,23 @@ impl Panel for ContactShadowsSection {
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let settings = ctx.lighting_mut();
-        if icon_toggle(
-            ui,
-            settings.contact_shadows,
-            icons::CIRCLE_HALF,
-            "Contact shadows",
-        )
-        .on_hover_text(CONTACT)
-        .clicked()
-        {
-            settings.contact_shadows ^= true;
-        }
+        let toggled = (icons::CIRCLE_HALF, "Contact shadows", CONTACT);
+        toggle(ui, ctx, toggled, "Contact Shadows", |s| {
+            &mut s.contact_shadows
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        contact_shadows_ui(ui, ctx.lighting_mut());
+        self.edit
+            .ui(ui, ctx, "Change Contact Shadows", contact_shadows_ui);
     }
 }
 
 /// Exposure and tone mapping.
-pub struct ExposureSection;
+#[derive(Default)]
+pub struct ExposureSection {
+    edit: LightingEdit,
+}
 
 impl Panel for ExposureSection {
     fn title(&self) -> &str {
@@ -383,7 +453,7 @@ impl Panel for ExposureSection {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        output_ui(ui, ctx.lighting_mut());
+        self.edit.ui(ui, ctx, "Change Exposure", output_ui);
     }
 }
 
@@ -429,29 +499,8 @@ impl EnvironmentSection {
                 ui.label(egui::RichText::new(&self.capture.status).small().weak());
             }
         }
-        let settings = ctx.lighting_mut();
-        egui::Grid::new("environment")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Intensity");
-                ui.add(egui::Slider::new(
-                    &mut settings.environment_intensity,
-                    0.0..=4.0,
-                ));
-                ui.end_row();
-                ui.label("Rotation");
-                ui.add(
-                    egui::Slider::new(&mut settings.environment_rotation, -180.0..=180.0)
-                        .suffix("°"),
-                );
-                ui.end_row();
-            });
-        ui.checkbox(&mut settings.show_environment, "Show as background");
-        ui.add_enabled(
-            settings.show_environment,
-            egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
-        )
-        .on_disabled_hover_text("Only when shown as background.");
+        self.edit
+            .ui(ui, ctx, "Change Environment", environment_settings_ui);
     }
 }
 
@@ -595,10 +644,32 @@ impl EnvironmentSection {
     }
 }
 
-fn sun_ui(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-    // Read before `lighting_mut` borrows the whole context.
-    let environment = ctx.environment();
-    let settings = ctx.lighting_mut();
+/// How the environment lights and shows.
+fn environment_settings_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
+    egui::Grid::new("environment")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label("Intensity");
+            ui.add(egui::Slider::new(
+                &mut settings.environment_intensity,
+                0.0..=4.0,
+            ));
+            ui.end_row();
+            ui.label("Rotation");
+            ui.add(
+                egui::Slider::new(&mut settings.environment_rotation, -180.0..=180.0).suffix("°"),
+            );
+            ui.end_row();
+        });
+    ui.checkbox(&mut settings.show_environment, "Show as background");
+    ui.add_enabled(
+        settings.show_environment,
+        egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
+    )
+    .on_disabled_hover_text("Only when shown as background.");
+}
+
+fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut LightingSettings) {
     ui.add_enabled_ui(settings.sun, |ui| {
         if let Some(env) = environment
             && ui
