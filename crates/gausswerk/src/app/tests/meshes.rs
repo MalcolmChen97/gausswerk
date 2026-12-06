@@ -810,6 +810,39 @@ fn paint_brush_paints_mesh_faces() {
     assert_eq!(harness.state().shared.face_counts.selected, 2);
 }
 
+/// A click selects what it sees, the nearer of a face and a splat: a
+/// mesh in front of the active splat layer gets the click, and its layer
+/// becomes active; beside it, the splats behind do.
+#[test]
+fn a_click_selects_the_mesh_in_front_of_the_splats() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.state_mut().set_active_layer(0);
+    harness.step();
+    let faces = |harness: &Harness<'_, GausswerkApp>| harness.state().shared.face_counts.selected;
+
+    // On the quad, the grid's splats behind it.
+    let on_quad = screen_pos(&harness, glam::Vec3::new(-0.5, 0.1, z));
+    click_at(&mut harness, on_quad);
+    assert_eq!(doc(&harness).active_layer(), 1);
+    assert_eq!((selected(&harness), faces(&harness)), (0, 1));
+    // Beside it, only splats.
+    let beside = screen_pos(&harness, glam::Vec3::new(0.5, 0.1, 0.0));
+    click_at(&mut harness, beside);
+    assert_eq!(doc(&harness).active_layer(), 0);
+    assert_eq!((selected(&harness), faces(&harness)), (1, 0));
+}
+
 #[test]
 fn gizmo_moves_selected_faces() {
     let Some(mut harness) = harness() else {

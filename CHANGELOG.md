@@ -12,8 +12,9 @@ only.
 
 - **The selection lies in the active layer**, as in SuperSplat: box, lasso and brush
   strokes and the Edit menu's Select items select there only, and making another layer
-  active clears the selection (undo brings it back, with its layer). A click on another
-  layer's splat or face makes that layer active and selects it. Picking a crop volume or a
+  active clears the selection (undo brings it back, with its layer). A click selects what
+  it sees, the nearer of the splat and the mesh face under it, and on another layer's
+  makes that layer active and selects it there. Picking a crop volume or a
   mesh node (in the outliner, or the node from the selection bar, which names the node of
   the selected faces) selects it instead of the splats or faces, so Move moves it;
   selecting splats or faces, or nothing, lets go of it. A layer's Select contents makes the

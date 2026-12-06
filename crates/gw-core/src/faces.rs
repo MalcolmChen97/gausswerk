@@ -1625,6 +1625,58 @@ impl FaceStroke {
         p.hit(t);
     }
 
+    /// The view depth at which viewport pixel `at` sees triangle
+    /// `triangle` of `key` (where a click there hits it), to weigh it
+    /// against splats seen there; `None` if `key` isn't placed, or the
+    /// triangle is edge-on or partly behind the camera.
+    pub fn depth_at(
+        &self,
+        doc: &Document,
+        key: &PlacedPrimitive,
+        triangle: usize,
+        at: [f32; 2],
+    ) -> Option<f32> {
+        let placed = doc
+            .placed_primitives()
+            .into_iter()
+            .find(|p| p.key == *key)?;
+        let p = placed.primitive;
+        let corners = p.indices.as_chunks::<3>().0.get(triangle)?;
+        let to_clip = self.view_proj * placed.matrix;
+        let [w, h] = self.size.map(|v| v as f32);
+        // Pixels, and NDC depth: a plane's NDC depth is affine in screen
+        // space, under perspective and orthographic projections alike.
+        let mut screen = [Vec3::ZERO; 3];
+        for (s, &i) in screen.iter_mut().zip(corners) {
+            let clip = to_clip * Vec3::from(p.positions[i as usize]).extend(1.0);
+            if clip.w <= 0.0 {
+                return None;
+            }
+            let ndc = clip.truncate() / clip.w;
+            *s = Vec3::new((ndc.x * 0.5 + 0.5) * w, (0.5 - ndc.y * 0.5) * h, ndc.z);
+        }
+        let [a, b, c] = screen;
+        let (ab, ac, ap) = (
+            b.truncate() - a.truncate(),
+            c.truncate() - a.truncate(),
+            Vec2::from(at) - a.truncate(),
+        );
+        let area = ab.perp_dot(ac);
+        if area.abs() < 1e-9 {
+            return None;
+        }
+        let (s, t) = (ap.perp_dot(ac) / area, ab.perp_dot(ap) / area);
+        let z = a.z + s * (b.z - a.z) + t * (c.z - a.z);
+        let ndc = Vec3::new(at[0] / w * 2.0 - 1.0, 1.0 - at[1] / h * 2.0, z);
+        let world = self.view_proj.inverse().project_point3(ndc);
+        Some(-self.key.view.transform_point3(world).z)
+    }
+
+    /// The camera's view matrix the stroke was made for.
+    pub fn view(&self) -> Mat4 {
+        self.key.view
+    }
+
     fn seen_at(&mut self, doc: &Document, point: Vec2) -> Option<u32> {
         let [w, h] = self.size;
         let (x, y) = (point.x.floor(), point.y.floor());
@@ -2214,6 +2266,12 @@ mod tests {
         s.step(&doc, &click, DepthLimit::Off, true);
         let hits = s.hits();
         assert_eq!((count(&hits), hits.contains_key(&front)), (1, true));
+        // Seen there at the front grid's depth, 4.
+        let words = &hits[&front];
+        let (w, bits) = words.iter().enumerate().find(|(_, b)| **b != 0).unwrap();
+        let triangle = w * 32 + bits.trailing_zeros() as usize;
+        let depth = s.depth_at(&doc, &front, triangle, [50.5, 50.5]).unwrap();
+        assert!((depth - 4.0).abs() < 1e-3, "{depth}");
 
         // A brush adds up over steps.
         let dab = |x: f32| SelectionShape::Capsule {

@@ -455,6 +455,23 @@ fn axes(harness: &Harness<'_, GausswerkApp>) -> glam::Quat {
         .orientation
 }
 
+/// Presses and releases the left button at `at`, without moving.
+fn click_at(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
+    let press = |pressed| Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    harness.event(press(true));
+    harness.step();
+    harness.event(press(false));
+    harness.step();
+    settle(harness);
+}
+
 /// Clicks `button` at `pos` with `modifiers` held, then waits for any focus
 /// pick and the camera's turn to finish.
 fn click_with(

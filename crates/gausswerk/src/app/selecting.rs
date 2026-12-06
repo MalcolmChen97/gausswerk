@@ -7,7 +7,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
-use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
+use glam::Vec3;
+use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
 use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
@@ -73,8 +74,8 @@ pub(super) struct PendingSelection {
     /// splats); `None` for a click, which hits any layer's (see
     /// [`clicked_layer`]), and for hits a tool or a plugin takes.
     pub(super) layer: Option<usize>,
-    /// It's a click ([`SelectionShape::Click`]).
-    pub(super) click: bool,
+    /// Where it clicked, for a click ([`SelectionShape::Click`]).
+    pub(super) click: Option<[f32; 2]>,
 }
 
 /// Faces to highlight: per placed primitive, a key for their vertex
@@ -134,9 +135,12 @@ impl GausswerkApp {
                 }
                 _ => None,
             };
-            let click = matches!(step.shape, SelectionShape::Click { .. });
+            let click = match step.shape {
+                SelectionShape::Click { at, .. } => Some(at),
+                _ => None,
+            };
             let layer = match (&self.document, &step.purpose) {
-                (Some(doc), StrokeUse::Select) if answer_to.is_none() && !click => {
+                (Some(doc), StrokeUse::Select) if answer_to.is_none() && click.is_none() => {
                     Some(doc.active_layer())
                 }
                 _ => None,
@@ -230,21 +234,28 @@ impl GausswerkApp {
                 // Hits read back for splats an undo has taken away since
                 // are left out.
                 let splats = Splats::mask_within(hits, doc.splats().len());
-                let faces = pending.faces.as_ref().map(FaceStroke::hits);
-                // A click on another layer's splat or face selects there.
-                let switch = (pending.click && mode == SelectionMode::Set)
-                    .then(|| clicked_layer(doc, &splats, faces.as_ref()))
-                    .flatten()
+                // A click selects what it sees, the nearer of the splat
+                // and the face it hit. In another layer, a plain click
+                // makes that layer active and selects there; one that adds
+                // or takes away changes nothing.
+                let elsewhere = pending
+                    .click
+                    .and_then(|at| clicked_layer(doc, &splats, pending.faces.as_ref(), at))
                     .filter(|&layer| layer != doc.active_layer());
+                let faces = pending.faces.as_ref().map(FaceStroke::hits);
                 let mut edits = vec![Edit::Select { splats, mode }];
                 if let Some(faces) = faces {
                     let faces = Faces::Hits(faces);
                     edits.push(Edit::SelectFaces { faces, mode });
                 }
-                if let Some(layer) = switch {
-                    self.set_active_layer(layer);
+                match elsewhere {
+                    Some(layer) if mode == SelectionMode::Set => self.set_active_layer(layer),
+                    Some(_) => edits.clear(),
+                    None => {}
                 }
-                self.can_edit() && self.edit(&*pending.label, Edit::Batch(edits))
+                !edits.is_empty()
+                    && self.can_edit()
+                    && self.edit(&*pending.label, Edit::Batch(edits))
             }
         };
         if made && let (Some(key), Some(doc)) = (pending.amend, &self.document) {
@@ -297,31 +308,46 @@ pub(super) fn highlight_faces(
     }
 }
 
-/// The layer a click selects in: the active one if it hit anything there,
-/// else that of the face it hit (meshes hide the splats behind them), else
-/// that of the splat. `None` if it hit nothing.
-fn clicked_layer(doc: &Document, splats: &Splats, faces: Option<&FaceHits>) -> Option<usize> {
-    let Splats::Mask(words) = splats else {
-        return None;
+/// The layer of what a click at `at` (viewport pixels) sees: of the splat
+/// and the face it hit, the nearer one. The GPU weighs splats alone, and
+/// `stroke` faces alone. `None` if it hit nothing.
+fn clicked_layer(
+    doc: &Document,
+    splats: &Splats,
+    stroke: Option<&FaceStroke>,
+    at: [f32; 2],
+) -> Option<usize> {
+    let first = |words: &[u32]| {
+        let (w, bits) = words.iter().enumerate().find(|(_, w)| **w != 0)?;
+        Some(w * 32 + bits.trailing_zeros() as usize)
     };
-    let splat = words
+    let splat = match splats {
+        Splats::Mask(words) => first(words),
+        _ => None,
+    };
+    let hits = stroke.map(FaceStroke::hits).unwrap_or_default();
+    let face = hits
         .iter()
-        .enumerate()
-        .find(|(_, w)| **w != 0)
-        .map(|(k, w)| {
-            let i = k * 32 + w.trailing_zeros() as usize;
-            usize::from(doc.layer_of()[i])
-        });
-    let face = faces.and_then(|hits| {
-        hits.iter()
-            .find(|(_, bits)| bits.iter().any(|&w| w != 0))
-            .map(|(key, _)| key.layer)
-    });
-    let active = doc.active_layer();
-    if splat == Some(active) || face == Some(active) {
-        return Some(active);
+        .find_map(|(key, words)| first(words).map(|t| (*key, t)));
+    match (splat, face, stroke) {
+        (Some(i), Some((key, triangle)), Some(stroke)) => {
+            let layer = usize::from(doc.layer_of()[i]);
+            let center = Vec3::from(doc.splats().positions[i]);
+            let world = doc.layer_matrix(layer).transform_point3(center);
+            let splat_depth = -stroke.view().transform_point3(world).z;
+            // Seen there by the face image, so the face counts when its depth
+            // can't be worked out.
+            let face_depth = stroke.depth_at(doc, &key, triangle, at);
+            Some(if face_depth.is_none_or(|d| d <= splat_depth) {
+                key.layer
+            } else {
+                layer
+            })
+        }
+        (Some(i), _, _) => Some(usize::from(doc.layer_of()[i])),
+        (None, Some((key, _)), _) => Some(key.layer),
+        (None, None, _) => None,
     }
-    face.or(splat)
 }
 
 /// The face selection `stroke` would make with `mode`, for highlighting;
