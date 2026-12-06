@@ -1131,7 +1131,7 @@ fn the_instructions_and_controls_list_the_tools_keys() {
 }
 
 /// The command panel at the viewport's lower left, right of the rail:
-/// `Cancel  Esc` and the verb's button with `Enter`. After a run it folds
+/// `Close  Esc` and the verb's button with `Enter`. After a run it folds
 /// to its header, which reads the result in place of a toast; unfolded,
 /// `Close  Esc`, and Update (all along for a command that keeps no
 /// settings, such as Primitives), which replaces the result. It's set up
@@ -1150,33 +1150,37 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     let view = harness.state().viewport.rect;
     assert!(panel.left() > harness.state().viewport.rail_right);
     assert!((panel.bottom() - (view.bottom() - EDGE_MARGIN)).abs() < 1.0);
-    harness.get_by_label("Cancel Esc");
+    // Nothing to cancel yet: it closes.
+    harness.get_by_label("Close Esc");
     assert!(harness.query_by_label("Update Enter").is_none());
     shot(&mut harness, "command_panel_set_up");
     harness.get_by_label("Create Plane Enter").click();
     harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
 
-    // Folded to its header, which says what it made; no toast does.
-    harness.get_by_label(&applied);
+    // Folded to its header, which says what it made; no toast does. It
+    // holds the footer's Close, which says what Escape does.
+    let header = harness.get_by_label(&applied).rect();
     assert!(harness.query_by_label("Create Plane Enter").is_none());
+    let close = harness.get_by_label("Close Esc").rect();
+    assert!(header.contains_rect(close), "{close:?} in {header:?}");
     let toasts = harness.state().toasts.texts().join(" | ");
     assert!(!toasts.contains("Plane"), "{toasts}");
     let before = (steps(&harness), harness.state().history.last_step());
     shot(&mut harness, "command_applied");
 
-    // Unfolded by a click anywhere on its header, its arrow at the right
-    // end: Close, and Update, which replaces the plane: the same number of
-    // layers and steps, a new step at the top.
-    let header = harness.get_by_label(&applied).rect();
+    // Unfolded by a click anywhere else on its header, its arrow at the
+    // right end: Close, now in the footer alone, and Update, which replaces
+    // the plane: the same number of layers and steps, a new step at the top.
     click_with(
         &mut harness,
         PointerButton::Primary,
-        egui::pos2(header.right() - 40.0, header.center().y),
+        egui::pos2(close.left() - 6.0, header.center().y),
         Modifiers::NONE,
     );
     harness.run_steps(3);
-    harness.get_by_label("Close Esc");
+    let header = harness.get_by_label(&applied).rect();
+    assert!(harness.get_by_label("Close Esc").rect().top() > header.bottom());
     harness.get_by_label("Update Enter").click();
     harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
@@ -1192,8 +1196,11 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(harness.query_by_label(&applied).is_none());
     harness.get_by_label("Create Plane Enter");
 
-    // Cancel closes it: nothing had happened.
-    harness.get_by_label("Cancel Esc").click();
+    // Close closes it: nothing had happened. Folded, its header's does.
+    harness.get_by_label_contains(" Primitives").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Create Plane Enter").is_none());
+    harness.get_by_label("Close Esc").click();
     harness.run_steps(2);
     assert!(!harness.state().dialogs.is_open("Primitives"));
 

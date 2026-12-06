@@ -284,6 +284,18 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     assert_eq!(bars.len(), 1);
     assert!(panel.contains_rect(bars[0]), "{bars:?} {panel:?}");
     shot(&mut harness, "decimate_running");
+    // Folded, its header keeps the progress and takes the footer's Cancel,
+    // which says what Escape does.
+    harness.get_by_label_contains(" Decimate").click();
+    harness.step();
+    let header = harness.get_by_label_contains(" Decimate").rect();
+    let bars = egui_kittest::kittest::By::new().role(egui::accesskit::Role::ProgressIndicator);
+    let bars: Vec<_> = harness.query_all(bars).map(|bar| bar.rect()).collect();
+    assert_eq!(bars.len(), 1);
+    assert!(header.contains_rect(bars[0]), "{bars:?} {header:?}");
+    let cancel = harness.get_by_label("Cancel Esc").rect();
+    assert!(header.contains_rect(cancel), "{cancel:?} {header:?}");
+    shot(&mut harness, "decimate_running_folded");
     finish_job(&mut harness);
     harness.step();
     let status = harness.state().status.clone();

@@ -9,11 +9,11 @@
 //! hidden.
 //!
 //! A command whose panel has an action ([`gw_plugin_api::Panel::action`])
-//! goes the same way for every plugin, with `Cancel  Esc` and the action's
+//! goes the same way for every plugin, with `Close  Esc` and the action's
 //! button with `Enter` at its bottom. Set up: the result line above them,
 //! the reason the action can't run under them. Running: the action's button
 //! and the settings are disabled; the job's progress shows in the header,
-//! and Cancel cancels it, changing nothing. Applied: the panel folds to its header, which reads the
+//! and `Cancel  Esc` in Close's place cancels it, changing nothing. Applied: the panel folds to its header, which reads the
 //! result in place of a toast; unfolded, `Close  Esc`, and once a setting
 //! changes (the panel's [`gw_plugin_api::Panel::save_settings`] differ from
 //! the run's, or it keeps none) Update replaces the result: it undoes it and
@@ -382,11 +382,11 @@ impl GausswerkApp {
         let shown = match self.dialogs.command.clone() {
             None => return egui::Rect::NOTHING,
             Some(Command::Panel(title)) => {
-                let mut close = false;
+                let (mut close, mut left) = (false, false);
                 let shown = self.command_area(ctx, rect, |app, ui| {
                     let panels = panel_infos(&mut app.registry);
                     let icon = Page::Panel(title.clone()).icon(&panels).to_owned();
-                    app.command_header(ui, &icon, &title);
+                    left = app.command_header(ui, &icon, &title);
                     let id = egui::Id::new(("command body", &title));
                     let open = !app.dialogs.folded;
                     super::folding::fold_body(ui, id, open, |ui| {
@@ -403,7 +403,11 @@ impl GausswerkApp {
                         close = app.command_footer(ui, &title);
                     });
                 });
-                if close {
+                if left {
+                    // As Escape.
+                    self.escape_dialogs();
+                    ctx.request_repaint();
+                } else if close {
                     self.dialogs.close_command();
                     // What it drew over the viewport goes (`OverlayContext::is_open`).
                     ctx.request_repaint();
@@ -447,10 +451,14 @@ impl GausswerkApp {
 
     /// The command panel's header: the command's icon and title (once
     /// applied, a check mark and the result), while its job runs the job's
-    /// progress, and at the right end the fold arrow. A click anywhere on it
-    /// folds or unfolds the panel. One button for assistive technology and
-    /// tests, named by the mark and title.
-    pub(super) fn command_header(&mut self, ui: &mut egui::Ui, icon: &str, title: &str) {
+    /// progress, and at the right end the fold arrow; folded, the footer's
+    /// `Close  Esc` (`Cancel` while there's something to drop) before it, so Escape's meaning stays in
+    /// sight. A click anywhere else on it folds or unfolds the panel. One
+    /// button for assistive technology and tests, named by the mark and
+    /// title. True when its Cancel was clicked.
+    pub(super) fn command_header(&mut self, ui: &mut egui::Ui, icon: &str, title: &str) -> bool {
+        let leave = self.command_leave();
+        let mut left = false;
         let result = self.dialogs.result().map(str::to_owned);
         // The one place the command's job shows (the panel's Cancel cancels
         // it): where it was started, rather than the top bar.
@@ -486,6 +494,13 @@ impl GausswerkApp {
                     icons::CARET_DOWN
                 };
                 ui.label(egui::RichText::new(arrow).color(visuals.weak_text_color()));
+                if folded {
+                    // Added after the row, so it takes its own clicks.
+                    left = ui
+                        .add(egui::Button::new(leave.0).shortcut_text("Esc"))
+                        .on_hover_text(leave.1)
+                        .clicked();
+                }
                 if let Some(fraction) = progress {
                     ui.label(
                         egui::RichText::new(format!("{:.0}%", fraction * 100.0))
@@ -494,7 +509,7 @@ impl GausswerkApp {
                     );
                     ui.add(
                         egui::ProgressBar::new(fraction)
-                            .desired_width(90.0)
+                            .desired_width(if folded { 50.0 } else { 90.0 })
                             .desired_height(6.0)
                             .fill(visuals.selection.bg_fill)
                             .animate(true),
@@ -523,12 +538,31 @@ impl GausswerkApp {
         if row.on_hover_text(hover).clicked() {
             self.dialogs.folded ^= true;
         }
+        left
     }
 
-    /// A command's bottom: the result line, then `Cancel  Esc` and its
+    /// The open command's way out, Escape's: its label and tooltip.
+    /// Cancel only when leaving drops something (the running job's result,
+    /// a command with handles' placed handles); otherwise Close, as a
+    /// command set up but not run, or whose run was cancelled, has nothing
+    /// to drop: its settings stay for next time.
+    pub(super) fn command_leave(&mut self) -> (&'static str, &'static str) {
+        let running = self.command_running();
+        match self.dialogs.command {
+            Some(Command::Tool(_)) => (
+                "Cancel",
+                "Drop what's placed and go back to the tool before",
+            ),
+            _ if running => ("Cancel", "Cancel the run, changing nothing"),
+            _ if self.dialogs.applied() => ("Close", "Close it, keeping what it made"),
+            _ => ("Close", "Close it: nothing has been changed"),
+        }
+    }
+
+    /// A command's bottom: the result line, then `Close  Esc` and its
     /// action's button with `Enter`, the reason it can't run under them.
     /// Running: the action's button disabled, Cancel cancelling the job
-    /// (which shows in the header). Applied: `Close  Esc`, and once a
+    /// (which shows in the header). Applied: Close again, and once a
     /// setting changes the result line and Update. A dialog without an
     /// action draws its own buttons: it has Close alone. True when it's to
     /// close.
@@ -571,13 +605,7 @@ impl GausswerkApp {
             // What running (or updating) would make.
             ui.label(&a.outcome);
         }
-        let leave = if action.is_none() || (applied && !running) {
-            ("Close", "Close it, keeping what it made")
-        } else if running {
-            ("Cancel", "Cancel the run, changing nothing")
-        } else {
-            ("Cancel", "Close it: nothing has happened")
-        };
+        let leave = self.command_leave();
         let main = main.as_ref().map(|(label, hint)| Main {
             label,
             hint,

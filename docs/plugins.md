@@ -227,7 +227,7 @@ flyouts and the palette. Choose its kind by what it's for:
   lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the
   palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
   tooltip, why it can't run now, and the result line: what running it would make, "≈ 2 026
-  splats") the app draws as the button at the bottom, beside Cancel, and `run_action()`
+  splats") the app draws as the button at the bottom, beside Close, and `run_action()`
   does it. While its job runs the button and the settings are disabled; the job's progress
   is in the panel's header, and the panel's Cancel cancels it. After a run the panel folds to its
   header, which reads what the run said it made (the job's message, a `set_status` or

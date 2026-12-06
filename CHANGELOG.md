@@ -12,14 +12,15 @@ only.
 
 - **Commands open in a panel at the viewport's lower left**, by the rail: Decimate, Fill
   Holes, Primitives, Splats to Mesh, Mesh to Splats, Outer Shell and the other dialogs, the
-  same way for each. At its bottom, `Cancel  Esc` and the command's button with `Enter`,
+  same way for each. At its bottom, `Close  Esc` and the command's button with `Enter`,
   with why it can't run under it. While its job runs, its progress is in the panel's header
-  and nowhere else; the panel's Cancel cancels it, changing nothing. After a run the panel folds to its header, which reads the result in place of a
+  and nowhere else, and Close becomes Cancel, which cancels it, changing nothing. After a run the panel folds to its header, which reads the result in place of a
   toast; unfolded, `Close  Esc`, and once a setting changes Update, which replaces the
   result with one made from the settings as they are now (cancelling an Update keeps the
   result it was replacing). After an undo or another edit it's set up again. It stays until
   another command opens or it's closed; a click on its header folds it, the arrow at its end
-  saying which way. Its settings are disabled while its job runs. The sections stay beside
+  saying which way, and folded, the header holds `Close  Esc` (or Cancel) so Escape's
+  meaning stays in sight. Its settings are disabled while its job runs. The sections stay beside
   it in the column.
 - **Align, Level and Lattice open the command panel too**, with their settings, while
   their handles are worked in the viewport: `Cancel  Esc` drops what was placed and the

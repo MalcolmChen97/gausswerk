@@ -84,9 +84,10 @@ impl GausswerkApp {
             let tool = &self.registry.tools_mut()[i];
             (tool.icon().to_owned(), tool.name().to_owned())
         };
+        let leave = self.command_leave();
         let (mut cancel, mut run) = (false, false);
         let shown = self.command_area(ctx, rect, |app, ui| {
-            app.command_header(ui, &icon, &name);
+            cancel = app.command_header(ui, &icon, &name);
             // Folded, its handles still work, and Enter and Escape.
             let open = !app.dialogs.folded;
             super::folding::fold_body(ui, egui::Id::new(("tool command body", i)), open, |ui| {
@@ -124,11 +125,9 @@ impl GausswerkApp {
                     can: why_not.is_none(),
                     why_not,
                 };
-                let leave = (
-                    "Cancel",
-                    "Drop what's placed and go back to the tool before",
-                );
-                (cancel, run) = dialogs::footer_buttons(ui, leave, Some(&main), enter);
+                let left;
+                (left, run) = dialogs::footer_buttons(ui, leave, Some(&main), enter);
+                cancel |= left;
                 if run {
                     tool.run_action(&mut editor);
                 }
