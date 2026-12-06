@@ -267,6 +267,38 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
     );
 }
 
+/// The selection bar suggests the commands that fit the selection (those
+/// working on selected splats), after the Edit menu's: a click opens one's
+/// panel.
+#[test]
+fn the_selection_bar_suggests_the_commands_that_fit() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Icons, named in their tooltips.
+    let decimate = icons::ARROWS_IN;
+    assert!(harness.query_by_label(decimate).is_none());
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(2);
+    let hide = harness
+        .get_by_label(&format!("{} Hide", icons::EYE_SLASH))
+        .rect();
+    let button = harness.get_by_label(decimate).rect();
+    assert!(button.left() > hide.right(), "{button:?} after {hide:?}");
+    harness.get_by_label(icons::BANDAIDS);
+    assert!(harness.query_by_label(icons::ARROWS_IN).is_some());
+    shot(&mut harness, "selection_bar_commands");
+    harness.get_by_label(decimate).click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    // Nothing selected: no bar, no suggestions.
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+    assert!(harness.query_by_label(icons::BANDAIDS).is_none());
+}
+
 /// The selection bar shows while something is selected and runs the Edit
 /// menu's commands; a right click (but not a right drag, which flies) opens
 /// the Edit menu in the viewport.

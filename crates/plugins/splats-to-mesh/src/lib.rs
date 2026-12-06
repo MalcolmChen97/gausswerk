@@ -386,6 +386,14 @@ impl Panel for MeshPanel {
         true
     }
 
+    /// Suggested for selected splats, which it then meshes.
+    fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
+        (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
+            order: 20,
+            ..gw_plugin_api::BarButton::new(self.icon())
+        })
+    }
+
     fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
         let has_splats = ctx.target().selected > 0 || !ctx.document().splats().is_empty();
         let why_not = ctx

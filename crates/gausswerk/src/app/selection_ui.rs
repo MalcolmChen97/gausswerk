@@ -95,6 +95,8 @@ impl GausswerkApp {
             .get(doc, (), || selection_home(doc))
             .clone();
         let mut go_home = None;
+        // A command the bar suggests, clicked: its panel opens.
+        let mut open = None;
         let id = egui::Id::new("selection_bar");
         // As wide as last frame.
         let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
@@ -151,12 +153,52 @@ impl GausswerkApp {
                             item.run(&mut editor);
                         }
                     }
+                    // The commands that fit the selection: the next step.
+                    let panels = self.registry.panels_mut();
+                    let mut commands: Vec<(i32, usize)> = panels
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, p)| p.is_dialog())
+                        .filter_map(|(k, p)| Some((p.selection_bar(&editor)?.order, k)))
+                        .collect();
+                    commands.sort_unstable();
+                    if !commands.is_empty() {
+                        ui.separator();
+                    }
+                    for (_, k) in commands {
+                        let panel = &panels[k];
+                        let Some(button) = panel.selection_bar(&editor) else {
+                            continue;
+                        };
+                        let text = if button.label.is_empty() {
+                            button.icon.to_owned()
+                        } else {
+                            format!("{} {}", button.icon, button.label)
+                        };
+                        let title = panel.title();
+                        let hint = match panel.hint() {
+                            Some(hint) => format!("{title}: {hint}"),
+                            None => title.to_owned(),
+                        };
+                        // Selected while its panel is open, as on the rail.
+                        let shown = self.dialogs.is_open(title);
+                        if ui
+                            .add(egui::Button::new(text).selected(shown))
+                            .on_hover_text(hint)
+                            .clicked()
+                        {
+                            open = Some(title.to_owned());
+                        }
+                    }
                 });
             });
         });
         self.viewport.selection_bar = Some(shown.response.rect);
         if let Some(object) = go_home {
             self.set_active_object(object);
+        }
+        if let Some(title) = open {
+            self.show_panel(&title);
         }
     }
 

@@ -1064,7 +1064,9 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         "{what:?} {undo:?} {step_back:?} {f1:?}"
     );
     // The selection bar, and above it the toasts. A remark replaces the one
-    // before. (With Move: Lattice's command panel would lift them.)
+    // before. (With Move: Lattice's command panel would lift them.) Wide
+    // enough for the bar beside the instructions.
+    harness.set_size(egui::vec2(1600.0, 800.0));
     key(&mut harness, Key::W, Modifiers::NONE);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.state_mut().say("One remark");
@@ -1098,6 +1100,17 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         "{instructions:?} {bar_area:?} {toasts:?}"
     );
     shot(&mut harness, "instruction_line");
+    // Too narrow for that: centered above them.
+    harness.set_size(egui::vec2(1200.0, 800.0));
+    harness.run_steps(3);
+    let area = |id: &str| ctx.memory(|m| m.area_rect(egui::Id::new(id))).unwrap();
+    let (bar_area, instructions) = (area("selection_bar"), area("instructions"));
+    let view = harness.state().viewport.rect;
+    assert!(
+        bar_area.bottom() + EDGE_MARGIN <= instructions.top() + 0.5
+            && (bar_area.center().x - view.center().x).abs() < 1.0,
+        "{instructions:?} {bar_area:?} {view:?}"
+    );
     key(&mut harness, Key::T, Modifiers::NONE);
     harness.state_mut().windows.controls = true;
     harness.run_steps(3);

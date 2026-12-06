@@ -928,6 +928,16 @@ pub trait Panel {
     /// edit, or a job making one), which Update can replace.
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
+    /// For a dialog that works on the selection (Decimate, Fill Holes): a
+    /// button in the selection bar while the selection is one it works on
+    /// (splats, say), after the menu items' buttons, which opens it. The
+    /// app suggests it there as the next step. `None` (the default): not
+    /// in the bar. Asked every frame the bar shows; ignored for panels
+    /// that aren't dialogs ([`Self::is_dialog`]).
+    fn selection_bar(&self, _ctx: &EditorContext<'_>) -> Option<BarButton<'_>> {
+        None
+    }
+
     /// Draws the panel. Only called while a document is loaded.
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>);
 

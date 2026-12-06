@@ -244,7 +244,11 @@ flyouts and the palette. Choose its kind by what it's for:
   which undoes the result and calls `run_action()` again, while the result is still the
   last undo step: it compares `save_settings()` with its value at the run, so a dialog
   that keeps none has Update all along. So the panel draws only its settings: no buttons
-  to run or close it, no progress, nothing about what a run made.
+  to run or close it, no progress, nothing about what a run made. A run whose job fails
+  shows why in the panel, whose button then reads Try again. A dialog that works on the
+  selection gives `selection_bar(ctx)` a `BarButton` while the selection is one it takes
+  (Decimate's, for selected splats): the selection bar suggests it after the menu items'
+  buttons, and a click opens it.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the

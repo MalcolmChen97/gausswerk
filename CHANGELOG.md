@@ -10,6 +10,9 @@ only.
 
 ### Changed
 
+- **The selection bar suggests the commands that fit the selection**: with splats selected,
+  Decimate, Fill Holes and Splats to Mesh follow Hide, Lock and Delete as icons, and a
+  click opens the command's panel.
 - **A failed job says so in a red toast that stays until closed**: what failed, that
   nothing was changed, and why. A command's failed run shows in its panel too, whose
   button reads Try again; failed after its panel was closed, the toast's Adjust opens it
@@ -176,6 +179,8 @@ only.
   change it with `Edit::SetLighting`, previewed with `EditorContext::preview_lighting`
   while dragged. `Scene::lighting` is gone: a project reader calls
   `Document::set_lighting`. `EditorContext::new` takes no lighting.
+- **`Panel::selection_bar(ctx)`**: a dialog that works on the selection gives a `BarButton`
+  while it fits, and the selection bar suggests it, opening its panel.
 - **Breaking: the environment map is the document's too** (`Snapshot::environment`).
   `EditorContext::set_environment` and `ToolAction::SetEnvironment` are gone: set it with
   `Edit::SetEnvironment`. `Scene::environment` is gone: a project reader calls

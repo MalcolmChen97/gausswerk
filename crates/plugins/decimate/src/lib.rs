@@ -238,6 +238,14 @@ impl Panel for DecimatePanel {
         true
     }
 
+    /// Suggested for selected splats, which it then decimates alone.
+    fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
+        (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
+            order: 0,
+            ..gw_plugin_api::BarButton::new(self.icon())
+        })
+    }
+
     fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
         let why_not = ctx
             .why_no_job()

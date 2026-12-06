@@ -120,6 +120,14 @@ impl Panel for FillPanel {
         true
     }
 
+    /// Suggested for selected splats: the surface it fills.
+    fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
+        (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
+            order: 10,
+            ..gw_plugin_api::BarButton::new(self.icon())
+        })
+    }
+
     fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
         let why_not = ctx
             .why_no_job()

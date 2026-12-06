@@ -151,8 +151,9 @@ choose between:
    attributes, clipboard, measure.
 5. **Menu items and panels:** shortcuts as names, state by calling in, submenus, groups,
    selection bar buttons, clipboard commands; panels' dialog and Properties placement,
-   icon, keywords, and modifier keys in events. Users: edit-menu, view-menu, clipboard,
-   attributes, layers, every dialog.
+   their selection bar buttons (`Panel::selection_bar`), icon, keywords, and modifier
+   keys in events. Users: edit-menu, view-menu, clipboard, attributes, layers, every
+   dialog.
 6. **Overlays:** text anchored in the scene, lines over the cloud, 2D overlays for panels;
    anchored marks need no call when the camera moves. Waits for the marks decision.
 7. **Richer UI:** grids, lists and trees with drag and drop, context menus, images that
