@@ -1,17 +1,15 @@
 # Design note: what sandboxed plugins can't do yet
 
-Status: a survey of contract 0.2.1, with what 0.2.2 added since (layer and
-scene edits, `paint-splats`, `deform`, splat sets, `requests` for GPU hits and values and
-job ends, `tool-marks`) taken out. It lists what stops each built-in plugin from being
-written as a sandboxed one. How sandboxed plugins work is in `sandboxed-plugins.md`.
+What stops each built-in plugin from being written as a sandboxed one against contract
+0.2.3. How sandboxed plugins work is in `sandboxed-plugins.md`.
 
 ## The finding
 
-None of the 24 plugins in `crates/plugins/` can be written against the WIT today with the
-same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+None of the plugins in `crates/plugins/` can be written against the WIT with the same
+behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
-`editing` has a function for every `gw_core::Edit` kind but those `app/conventions.rs`
-lists with what they wait for.
+`editing` has a function for every `gw_core::Edit` kind but those
+`app/conventions.rs` lists with what they wait for.
 
 Two more hold for every plugin: `gw-plugin-kit` is on egui, so what it gives
 (`fit_surface`, `PlanePicker`, `format_length`) needs copies in the SDK; and no
@@ -39,14 +37,14 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
 | measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool | design |
 | lattice | The preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
-| layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus | design |
+| layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
+| linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | Previewing a setting while it's dragged; the environment map (`set-environment`, the map's pixels); capturing one (GPU views); a file dialog | design |
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
-| outliner | Reading and editing a mesh layer's nodes; picking a node; previewing a moved node | design |
 | outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
 
@@ -113,12 +111,12 @@ choose between:
 
 1. **Mesh layers:** `document.mesh-scene(layer)`, a `mesh-builder` for new layers, a
    node's visibility and transform; then faces, hit by strokes and picks, selected,
-   tinted in a preview. Design. Users: outliner, outer-shell, primitives, mesh-to-splats,
+   tinted in a preview. Design. Users: layers, outer-shell, primitives, mesh-to-splats,
    splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard, level and measure.
 2. **A tool's lifecycle:** undo, redo and Escape inside the tool, and leaving it with a
    step open, through one export given the kind by name and answering whether it was
-   used. Design. Today Ctrl+Z in a sandboxed align, level, measure or lattice undoes the
-   document's last edit. Users: align, level, measure, lattice, outliner.
+   used. Design. Without it, Ctrl+Z in a sandboxed align, level, measure or lattice would
+   undo the document's last edit. Users: align, level, measure, lattice, layers.
 3. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
 4. **What the app knows, as resources:** the camera's focus (panels and menu items get
    none) and the transform target (pivot, axes, what's selected, faces). Additive.
@@ -188,16 +186,17 @@ choose between:
    copied in, 4 GB of memory, a format's whole file at once. Host functions for heavy
    ops and streaming readers help; none fixes it.
 2. **GPU-sized work** (the bake, training): host services, never guest code.
-3. **Every edit kind needs a host wrapper.** `set-splats` is the escape for splat data;
-   nothing like it exists for layers, meshes or settings.
+3. **Every edit kind needs a host wrapper.** `set-splats` is the escape for splat data
+   and `set-setting` for the lighting; nothing like them exists for layers or meshes.
 4. **Writing into folders** (Export Aligned's hard links): a host call that copies files
    into a folder would cover most of it.
 
 ## Smaller losses
 
-- No description or keywords in the command palette.
+- No keywords in the command palette (a hint is the description).
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
-- Sandboxed menu items are disabled whenever edits can't be made, camera moves included.
+- Sandboxed menu items are disabled whenever edits can't be made (a job, a selection
+  worked out, a save, another command's preview), those that don't edit too.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
 - A job's progress and cancel show in the top bar only, not in its panel.
 
