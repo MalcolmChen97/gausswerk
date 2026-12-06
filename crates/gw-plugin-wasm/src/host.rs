@@ -3,13 +3,16 @@
 
 use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
+use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{LayerContent, Snapshot, SplatCloud, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
 use crate::bindings::gausswerk::plugin::host::{
-    Host, HostDocument, LayerInfo, LayerKind, SplatState as States,
+    Host, HostDocument, LayerInfo, LayerKind, Measurement as WitMeasurement, SettingValue,
+    SplatState as States,
 };
 use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
@@ -60,6 +63,8 @@ pub(crate) trait Doc {
     fn units_per_meter(&self) -> Option<f32>;
     /// The scene's plugin data (`None`), or layer `layer`'s.
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
+    fn lighting(&self) -> &LightingSettings;
+    fn measurements(&self) -> &[Measurement];
 }
 
 /// What a plugin reads of a layer besides its transform.
@@ -147,6 +152,14 @@ impl Doc for Snapshot {
             Some(l) => self.layers().get(l).map(|l| &l.plugin_data),
         }
     }
+
+    fn lighting(&self) -> &LightingSettings {
+        Snapshot::lighting(self)
+    }
+
+    fn measurements(&self) -> &[Measurement] {
+        Snapshot::measurements(self)
+    }
 }
 
 /// What a job reads of a document, copied to a worker apart in the
@@ -168,6 +181,8 @@ pub(crate) struct Copied {
     layer_order: Vec<u32>,
     units_per_meter: Option<f32>,
     plugin_data: PluginData,
+    lighting: LightingSettings,
+    measurements: Vec<Measurement>,
 }
 
 #[cfg(wire)]
@@ -215,6 +230,34 @@ fn get_layers(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Vec<LayerF
         .collect()
 }
 
+/// The lighting and the measurements.
+#[cfg(wire)]
+fn put_scene(
+    out: &mut crate::wire::Out,
+    lighting: &LightingSettings,
+    measurements: &[Measurement],
+) {
+    put_lighting(out, lighting);
+    out.len(measurements.len());
+    for m in measurements {
+        crate::measure::put(out, m);
+    }
+}
+
+/// The lighting as JSON, as projects save it: its fields cross without a
+/// line here for each.
+#[cfg(wire)]
+pub(crate) fn put_lighting(out: &mut crate::wire::Out, lighting: &LightingSettings) {
+    out.str(&serde_json::to_string(lighting).expect("lighting is plain data"));
+}
+
+#[cfg(wire)]
+pub(crate) fn get_lighting(
+    input: &mut crate::wire::In<'_>,
+) -> crate::wire::Result<LightingSettings> {
+    serde_json::from_str(&input.str()?).map_err(|e| format!("lighting: {e}"))
+}
+
 #[cfg(wire)]
 const SELECTABLE: u8 = 1;
 #[cfg(wire)]
@@ -249,6 +292,7 @@ impl Copied {
         out.pod(&Doc::layer_order(doc));
         out.some(doc.units_per_meter().as_ref(), |out, u| out.f32(*u));
         put_data(out, doc.plugin_data());
+        put_scene(out, Doc::lighting(doc), Doc::measurements(doc));
     }
 }
 
@@ -268,6 +312,7 @@ impl crate::wire::Wire for Copied {
         out.pod(&self.layer_order);
         out.some(self.units_per_meter.as_ref(), |out, u| out.f32(*u));
         put_data(out, &self.plugin_data);
+        put_scene(out, &self.lighting, &self.measurements);
     }
 
     fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
@@ -283,6 +328,10 @@ impl crate::wire::Wire for Copied {
         let layer_order: Vec<u32> = input.pod()?;
         let units_per_meter = input.some(crate::wire::In::f32)?;
         let plugin_data = get_data(input)?;
+        let lighting = get_lighting(input)?;
+        let measurements = (0..input.len()?)
+            .map(|_| crate::measure::get(input))
+            .collect::<crate::wire::Result<_>>()?;
         let n = splats.len();
         if layer_of.len() != n || flags.len() != n || states.len() != n {
             return Err("a document whose splats and states don't agree".into());
@@ -311,6 +360,8 @@ impl crate::wire::Wire for Copied {
             layer_order,
             units_per_meter,
             plugin_data,
+            lighting,
+            measurements,
         })
     }
 }
@@ -371,7 +422,16 @@ impl Doc for Copied {
             Some(l) => self.layers.get(l).map(|l| &l.plugin_data),
         }
     }
+
+    fn lighting(&self) -> &LightingSettings {
+        &self.lighting
+    }
+
+    fn measurements(&self) -> &[Measurement] {
+        &self.measurements
+    }
 }
+
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
 pub struct LentDocument;
@@ -677,6 +737,23 @@ impl HostDocument for State {
             doc.plugin_data(layer.map(|l| l as usize))
                 .and_then(|data| data.get(&key).cloned())
         })
+    }
+
+    fn measurements(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<WitMeasurement>> {
+        with_document(|doc| {
+            doc.measurements()
+                .iter()
+                .map(crate::measure::to_wit)
+                .collect()
+        })
+    }
+
+    fn setting(
+        &mut self,
+        _: Resource<LentDocument>,
+        name: String,
+    ) -> engine::Result<Option<SettingValue>> {
+        with_document(|doc| crate::settings::get(doc.lighting(), &name))
     }
 
     // Only called for owned handles, which plugins never get.

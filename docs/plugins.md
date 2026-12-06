@@ -755,7 +755,11 @@ undoable edits.
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
-  `move-scene`, `set-units`, `move-selection` and `commit-transform`, `paint-splats`
+  `move-scene`, `set-units`, `set-setting` (the lighting by name, read with the
+  document's `setting`; settings with one label in a row are one undo step, as Golden
+  Hour's in `scene.rs`), `add-`, `change-` and `remove-measurement` (read with
+  `measurements`; the Tape Measure keeps what it measured on Enter), `move-selection`
+  and `commit-transform`, `paint-splats`
   (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
   `select-set` and `change-set-states` (of a `splat-set`: all, the selected or
   unselected, a layer's, or a mask), called while a call runs, each made an undoable

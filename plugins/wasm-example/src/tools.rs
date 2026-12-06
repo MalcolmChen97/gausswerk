@@ -6,7 +6,8 @@
 //! options are kept between sessions (`tool-settings`), and [ and ] change
 //! its size (`tool-keys`). The Tape Measure asks the GPU for the surface
 //! under the pointer (`pick-surface`, answered in `picked`) and measures
-//! between two clicks. Box Select 3D is in `box_select.rs`; its calls are
+//! between two clicks; Enter keeps the measurement in the scene
+//! (`add-measurement`). Box Select 3D is in `box_select.rs`; its calls are
 //! passed on from here.
 
 use std::sync::Mutex;
@@ -19,8 +20,8 @@ use crate::exports::gausswerk::plugin::tools::{
     Camera, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
     ToolGroup, ToolInfo,
 };
-use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::host::log;
+use crate::gausswerk::plugin::editing::{StateChange, add_measurement, change_states};
+use crate::gausswerk::plugin::host::{Measurement, log};
 use crate::gausswerk::plugin::tool_control::{
     Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, HitPaint, hide_gizmo, pick_surface,
     preview_hits, show_gizmo,
@@ -99,7 +100,7 @@ pub(crate) fn tools() -> Vec<ToolInfo> {
             name: "Tape Measure".into(),
             group: ToolGroup::Other,
             icon: Some("ruler".into()),
-            hint: Some("Click two points: measure between them".into()),
+            hint: Some("Click two points: measure between them · Enter: keep it".into()),
             shortcut: None,
             selects: false,
             keys: Vec::new(),
@@ -244,6 +245,7 @@ pub(crate) fn load_tool_settings(tool: String, saved: String) {
 fn keys(tool: &str) -> Vec<String> {
     let keys: &[&str] = match tool {
         "erase" => &["[", "]"],
+        "tape" => &["enter"],
         box_select::ID => &[
             "enter",
             "c",
@@ -264,6 +266,7 @@ fn keys(tool: &str) -> Vec<String> {
 pub(crate) fn key(tool: String, event: KeyEvent, doc: &Document) -> Result<Response, String> {
     match tool.as_str() {
         "erase" => Ok(erase_key(&event)),
+        "tape" => tape_key(&event),
         box_select::ID => box_select::key(event, doc),
         "marks" => marks_key(&event),
         _ => Err(format!("no tool {tool}")),
@@ -514,6 +517,31 @@ fn tape(pointer: Pointer) -> Result<Response, String> {
     tape.camera = Some(pointer.camera);
     Ok(Response {
         actions: Vec::new(),
+        stroke: None,
+        marks: tape_marks(&tape),
+    })
+}
+
+/// Enter keeps the tape in the scene, as the app's Measure tool keeps
+/// what it measured: listed under Measurements and saved with the project.
+fn tape_key(event: &KeyEvent) -> Result<Response, String> {
+    let tape = TAPE.lock().unwrap();
+    let mut actions = Vec::new();
+    if event.pressed && !event.repeat {
+        let [a, b] = tape.ends[..] else {
+            return Err("click two points to measure first".into());
+        };
+        let tape = Measurement {
+            name: format!("Tape {:.3}", distance(a, b)),
+            visible: true,
+            kind: "distance".into(),
+            points: vec![a, b],
+        };
+        add_measurement(&tape, "Keep Measurement")?;
+        actions.push(Action::Status("Kept under Measurements".into()));
+    }
+    Ok(Response {
+        actions,
         stroke: None,
         marks: tape_marks(&tape),
     })

@@ -18,6 +18,7 @@ use crate::engine;
 use crate::engine::Store;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
+use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
@@ -27,6 +28,7 @@ use gw_plugin_api::gw_core::{
 
 use crate::Action;
 use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, SplatSet, StateChange};
+use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::engine::Resource;
@@ -368,6 +370,23 @@ mod wire_impls {
                     put_which(out, splats);
                     out.u8(mode(*m));
                 }
+                Edit::SetLighting { lighting } => {
+                    out.u8(18);
+                    crate::host::put_lighting(out, lighting);
+                }
+                Edit::AddMeasurement { measurement } => {
+                    out.u8(19);
+                    crate::measure::put(out, measurement);
+                }
+                Edit::ChangeMeasurement { index, measurement } => {
+                    out.u8(20);
+                    out.u32(*index as u32);
+                    crate::measure::put(out, measurement);
+                }
+                Edit::RemoveMeasurement { index } => {
+                    out.u8(21);
+                    out.u32(*index as u32);
+                }
                 other => unreachable!("`editing` makes no such edit: {other:?}"),
             }
         }
@@ -453,6 +472,19 @@ mod wire_impls {
                     splats: get_which(input)?,
                     mode: get_mode(input)?,
                 },
+                18 => Edit::SetLighting {
+                    lighting: crate::host::get_lighting(input)?,
+                },
+                19 => Edit::AddMeasurement {
+                    measurement: crate::measure::get(input)?,
+                },
+                20 => Edit::ChangeMeasurement {
+                    index: input.u32()? as usize,
+                    measurement: crate::measure::get(input)?,
+                },
+                21 => Edit::RemoveMeasurement {
+                    index: input.u32()? as usize,
+                },
                 n => return Err(format!("edit {n}")),
             };
             Ok(Self { label, edit })
@@ -510,9 +542,107 @@ impl EditState {
     fn splats(&self) -> engine::Result<usize> {
         Ok(with_document(|doc| doc.splats().len())? + self.added)
     }
+
+    /// The lighting as the call's edits leave it: its last `set-setting`'s,
+    /// else the lent document's.
+    fn lighting(&self) -> engine::Result<LightingSettings> {
+        let set = self.edits.iter().rev().find_map(|e| match &e.edit {
+            Edit::SetLighting { lighting } => Some(lighting.clone()),
+            _ => None,
+        });
+        match set {
+            Some(lighting) => Ok(lighting),
+            None => with_document(|doc| doc.lighting().clone()),
+        }
+    }
+
+    /// Keeps `lighting`: in the last edit if that sets the lighting with
+    /// `label` too, so that settings in a row are one undo step.
+    fn push_lighting(&mut self, label: String, lighting: LightingSettings) -> Result<(), String> {
+        if self.open
+            && let Some(Labeled {
+                label: last,
+                edit: Edit::SetLighting { lighting: kept },
+            }) = self.edits.last_mut()
+            && *last == label
+        {
+            *kept = lighting;
+            return Ok(());
+        }
+        let bytes = label.len() + size_of::<LightingSettings>();
+        self.push(label, Edit::SetLighting { lighting }, bytes)
+    }
+
+    /// Measurement `index`, if the scene has it once the call's edits
+    /// before are made.
+    fn measurement(&self, index: u32) -> engine::Result<Result<usize, String>> {
+        let kept = with_document(|doc| doc.measurements().len())?;
+        let count = self.edits.iter().fold(kept, |n, e| match e.edit {
+            Edit::AddMeasurement { .. } => n + 1,
+            Edit::RemoveMeasurement { .. } => n.saturating_sub(1),
+            _ => n,
+        });
+        let index = index as usize;
+        Ok((index < count)
+            .then_some(index)
+            .ok_or_else(|| format!("no measurement {index}")))
+    }
 }
 
 impl Host for State {
+    fn set_setting(
+        &mut self,
+        name: String,
+        value: SettingValue,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let mut lighting = self.edit.lighting()?;
+        Ok(crate::settings::set(&mut lighting, &name, value)
+            .and_then(|()| self.edit.push_lighting(label, lighting)))
+    }
+
+    fn add_measurement(
+        &mut self,
+        measurement: WitMeasurement,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        Ok(
+            crate::measure::from_wit(measurement).and_then(|measurement| {
+                let bytes = label.len() + crate::measure::bytes(&measurement);
+                self.edit
+                    .push(label, Edit::AddMeasurement { measurement }, bytes)
+            }),
+        )
+    }
+
+    fn change_measurement(
+        &mut self,
+        index: u32,
+        measurement: WitMeasurement,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let index = self.edit.measurement(index)?;
+        Ok(index.and_then(|index| {
+            let measurement = crate::measure::from_wit(measurement)?;
+            let bytes = label.len() + crate::measure::bytes(&measurement);
+            let edit = Edit::ChangeMeasurement { index, measurement };
+            self.edit.push(label, edit, bytes)
+        }))
+    }
+
+    fn remove_measurement(
+        &mut self,
+        index: u32,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let index = self.edit.measurement(index)?;
+        Ok(index.and_then(|index| {
+            let bytes = label.len();
+            self.edit
+                .push(label, Edit::RemoveMeasurement { index }, bytes)
+        }))
+    }
+
     fn change_states(
         &mut self,
         indices: Vec<u32>,
@@ -1467,6 +1597,7 @@ mod tests {
     #[test]
     fn edits_cross_as_bytes_whole() {
         use crate::wire::{decode, encode};
+        use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
         let values = SplatValues {
             opacities: Some(vec![1.0, 2.0]),
             sh_rest: Some(vec![0.5; 18]),
@@ -1567,6 +1698,36 @@ mod tests {
                 splats: Which::Unselected,
                 change: Change::Lock,
             },
+            Edit::SetLighting {
+                lighting: LightingSettings {
+                    sun: true,
+                    sun_color: [1.0, 0.5, 0.25],
+                    tone_mapping: 1,
+                    ..LightingSettings::default()
+                },
+            },
+            Edit::AddMeasurement {
+                measurement: Measurement {
+                    name: "tape".into(),
+                    visible: false,
+                    kind: MeasureKind::Distance {
+                        points: vec![Vec3::ZERO, Vec3::X],
+                    },
+                },
+            },
+            Edit::ChangeMeasurement {
+                index: 2,
+                measurement: Measurement {
+                    name: "height".into(),
+                    visible: true,
+                    kind: MeasureKind::FromPlane {
+                        point: Vec3::ZERO,
+                        normal: Vec3::Y,
+                        targets: vec![Vec3::ONE],
+                    },
+                },
+            },
+            Edit::RemoveMeasurement { index: 1 },
         ];
         for edit in edits {
             let edit = labeled("Label", edit);

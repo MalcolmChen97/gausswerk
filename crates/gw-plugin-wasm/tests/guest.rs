@@ -16,6 +16,8 @@ use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::measure::MeasureKind;
 use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{
@@ -2195,6 +2197,56 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
     assert_eq!(doc.units_per_meter(), None);
 }
 
+/// Golden Hour sets four of the lighting's settings by name, as one undo
+/// step.
+#[test]
+fn a_plugin_sets_the_lighting_by_name() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let (done, status) = edit_in_app(&mut registry, "Golden Hour", &mut doc);
+    assert_eq!(status, None);
+    assert_eq!(done.done_names().collect::<Vec<_>>(), ["Golden Hour"]);
+    let lighting = doc.lighting();
+    assert!(lighting.sun && lighting.shadows);
+    assert_eq!(lighting.sun_elevation, 8.0);
+    assert_eq!(lighting.sun_color, [1.0, 0.55, 0.25]);
+    undo(done, &mut doc);
+    assert_eq!(*doc.lighting(), LightingSettings::default());
+}
+
+/// A plugin reads a setting and the measurements, keeps measurements,
+/// changes and removes them, each its own undo step; a setting the app
+/// hasn't fails.
+#[test]
+fn a_plugin_keeps_measurements_and_reads_settings() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let (done, status) = edit_in_app(&mut registry, "Light and Measure", &mut doc);
+    assert_eq!(
+        status.as_deref(),
+        Some("exposure 0, 0 kept; no setting lighting.fog")
+    );
+    assert_eq!(done.done_names().count(), 5);
+    let [line] = doc.measurements() else {
+        panic!("one measurement, not {:?}", doc.measurements());
+    };
+    assert_eq!(line.name, "Renamed");
+    let ends = vec![Vec3::ZERO, Vec3::X];
+    assert_eq!(line.kind, MeasureKind::Distance { points: ends });
+    assert_eq!(doc.lighting().exposure, 1.0);
+    undo(done, &mut doc);
+    assert!(doc.measurements().is_empty());
+    assert_eq!(doc.lighting().exposure, 0.0);
+}
+
 #[test]
 fn a_plugin_merges_splats() {
     let Some(plugin) = load(limits()) else {
@@ -3011,6 +3063,22 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     assert_eq!(status.as_deref(), Some("Distance: 3.000"));
     let scene = &harness.state().scene;
     assert_eq!((scene.lines.len(), scene.markers.len()), (1, 2));
+
+    // Enter keeps the tape in the scene: one undoable edit.
+    press_key(&mut harness, egui::Modifiers::NONE, egui::Key::Enter);
+    let state = harness.state_mut();
+    let kept = state.actions.drain(..).find_map(|a| match a {
+        ToolAction::Edit(named) => Some(named),
+        _ => None,
+    });
+    let applied = History::default().apply(&mut state.doc, kept.expect("an edit"));
+    assert_eq!(applied, Ok(true));
+    let [kept] = state.doc.measurements() else {
+        panic!("one measurement, not {:?}", state.doc.measurements());
+    };
+    assert_eq!(kept.name, "Tape 3.000");
+    let ends = vec![Vec3::X, Vec3::new(4.0, 0.0, 0.0)];
+    assert_eq!(kept.kind, MeasureKind::Distance { points: ends });
 
     // Another tool picked: a pick still out is dropped with it.
     harness.hover_at(a);

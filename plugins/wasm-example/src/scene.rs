@@ -4,13 +4,17 @@
 //! job is lent). Hide Other Layers hides every layer but the active one and
 //! keeps which in the scene's plugin data, for Show Hidden Layers to show
 //! them again, with notices and a camera move. The events the plugin heard
-//! are kept for a test to read.
+//! are kept for a test to read. Golden Hour sets the lighting by name, a
+//! setting at a time, as one undo step.
 
 use std::sync::Mutex;
 
 use gausswerk_plugin::app_control::{Notice, move_camera, notify, set_active_layer, set_tool};
-use gausswerk_plugin::editing::{commit_transform, set_layer_visible, set_plugin_data};
-use gausswerk_plugin::host::{LayerKind, SplatState};
+use gausswerk_plugin::editing::{
+    add_measurement, change_measurement, commit_transform, remove_measurement, set_layer_visible,
+    set_plugin_data, set_setting,
+};
+use gausswerk_plugin::host::{LayerKind, Measurement, SettingValue, SplatState};
 use gausswerk_plugin::prelude::*;
 
 /// Where Hide Other Layers keeps the layers it hid: their indices, by
@@ -19,6 +23,58 @@ const HIDDEN: &str = "wasm-example/hidden";
 
 /// The events heard, oldest first, as `Debug` prints what they say.
 static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A low, warm sun that casts shadows: the settings with one label in a
+/// row are one undo step.
+pub(crate) fn golden_hour() -> Result<Vec<Action>, String> {
+    let label = "Golden Hour";
+    set_setting("lighting.sun", &SettingValue::Flag(true), label)?;
+    set_setting("lighting.sun-elevation", &SettingValue::Number(8.0), label)?;
+    let warm = SettingValue::Color((1.0, 0.55, 0.25));
+    set_setting("lighting.sun-color", &warm, label)?;
+    set_setting("lighting.shadows", &SettingValue::Flag(true), label)?;
+    Ok(Vec::new())
+}
+
+/// For the host's tests: reads the exposure and the measurements, keeps a
+/// distance and a height, renames the first and removes the second, and
+/// brightens by a stop. Then asks for a setting the app hasn't, which
+/// fails: its error is the status, with what was read.
+pub(crate) fn light_and_measure(doc: &Document) -> Result<Vec<Action>, String> {
+    let Some(SettingValue::Number(exposure)) = doc.setting("lighting.exposure") else {
+        return Err("no exposure".into());
+    };
+    let kept = doc.measurements().len() as u32;
+    let line = Measurement {
+        name: "Line".into(),
+        visible: true,
+        kind: "distance".into(),
+        points: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
+    };
+    add_measurement(&line, "Add Line")?;
+    let height = Measurement {
+        name: "Height".into(),
+        visible: false,
+        kind: "from-plane".into(),
+        points: vec![(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 3.0, 0.0)],
+    };
+    add_measurement(&height, "Add Height")?;
+    let renamed = Measurement {
+        name: "Renamed".into(),
+        ..line
+    };
+    change_measurement(kept, &renamed, "Rename Line")?;
+    remove_measurement(kept + 1, "Remove Height")?;
+    set_setting(
+        "lighting.exposure",
+        &SettingValue::Number(exposure + 1.0),
+        "Brighter",
+    )?;
+    let failed = set_setting("lighting.fog", &SettingValue::Flag(true), "Fog").unwrap_err();
+    Ok(vec![Action::Status(format!(
+        "exposure {exposure}, {kept} kept; {failed}"
+    ))])
+}
 
 /// Hides each shown layer but the active one, and keeps which.
 pub(crate) fn hide_others(doc: &Document) -> Result<Vec<Action>, String> {

@@ -37,13 +37,13 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
-| measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool; keeping a measurement (`add-measurement` and its kin, with a record of its name, visibility, kind by name and points) | design |
+| measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool | design |
 | lattice | The preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus | design |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
-| lighting | Reading the scene's lighting and setting it (`set-lighting`, a record of its fields, previewed while dragged), and its environment map (`set-environment`, the map's pixels); capturing one (GPU views); a file dialog | design |
+| lighting | Previewing a setting while it's dragged; the environment map (`set-environment`, the map's pixels); capturing one (GPU views); a file dialog | design |
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
 | outliner | Reading and editing a mesh layer's nodes; picking a node; previewing a moved node | design |
@@ -140,8 +140,9 @@ choose between:
 
 ### Reshape before adding
 
-1. **Lighting and view settings** by name (`get-setting`, `set-setting`). Users:
-   lighting, view-menu, similar.
+1. **View settings** by name, as the lighting's are (`document.setting`,
+   `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
+   Users: view-menu, similar.
 2. **Layers' color adjustment** read as its effect, set by name like contact shadows.
    Users: paint, similar, attributes, clipboard, fill, layers.
 3. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
@@ -205,8 +206,8 @@ choose between:
    most of layers, a paste and Set length as one undo step.
 2. The camera's focus, the transform target and colors as shown: fill, primitives, paint,
    similar and the rest of transform.
-3. Settings by name and menu state by calling in: view-menu, edit-menu for splats,
-   lighting's settings.
+3. View settings by name, as the lighting's are, and menu state by calling in:
+   view-menu, edit-menu for splats.
 4. Mesh layers and faces: the most plugins for one seam.
 5. A tool's lifecycle, for the Ctrl+Z trap.
 

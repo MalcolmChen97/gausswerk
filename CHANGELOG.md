@@ -272,6 +272,14 @@ only.
   (WIT 0.2.3): `tool-roles` lists a role by tool id, any of the seven
   (`Plugin::tool_roles` in the SDK). The example's Erase Brush is Clean up and its Tape
   Measure Measure.
+- **Sandboxed plugins set the lighting and keep measurements** (WIT 0.2.3): the
+  document's `setting` reads the lighting a value at a time by name
+  (`lighting.sun-elevation`, ...; the WIT file lists them), and `editing.set-setting`
+  sets one, the settings with one label in a row one undo step. `measurements` reads
+  the kept measurements, `add-measurement`, `change-measurement` and
+  `remove-measurement` edit them (a record with its kind by name). The example's Golden
+  Hour lights the scene with a low, warm sun, and its Tape Measure keeps what it
+  measured on Enter.
 - **Breaking: `Tool::group`, `ToolGroup`, `Panel::category` and `PanelCategory` are
   gone**: give `Tool::role` and `Panel::role` instead, `Panel::is_outliner` for the
   outliner and `Panel::icon` for a panel's icon.

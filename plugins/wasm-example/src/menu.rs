@@ -89,6 +89,12 @@ pub fn items() -> Vec<MenuItem> {
             "Shows the layers Hide Other Layers hid, and frames the scene.",
         ),
         item(
+            "golden",
+            "Golden Hour",
+            Menu::View,
+            "Lights the scene with a low, warm sun that casts shadows.",
+        ),
+        item(
             "describe",
             "Describe the Scene",
             Menu::View,
@@ -130,6 +136,12 @@ pub fn items() -> Vec<MenuItem> {
                 "Edit Layers",
                 Menu::Edit,
                 "Renames, moves, relights, copies and reduces layer 0, and doubles the scene.",
+            ),
+            item(
+                "light-measure",
+                "Light and Measure",
+                Menu::Edit,
+                "Keeps two measurements, changes and removes them, and brightens by a stop.",
             ),
             item(
                 "merge-two",
@@ -192,6 +204,7 @@ pub fn run(id: String, doc: &Document) -> Result<Vec<Action>, String> {
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
         "describe" => Ok(scene::describe(doc)),
+        "golden" => scene::golden_hour(),
         "hide-others" => scene::hide_others(doc),
         "show-hidden" => scene::show_hidden(doc),
         "ask-app" if cfg!(feature = "misbehave") => scene::ask_app(),
@@ -222,6 +235,7 @@ pub fn run(id: String, doc: &Document) -> Result<Vec<Action>, String> {
         "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
         "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(),
         "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
+        "light-measure" if cfg!(feature = "misbehave") => scene::light_and_measure(doc),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
         "brighter" => select_brighter(doc),

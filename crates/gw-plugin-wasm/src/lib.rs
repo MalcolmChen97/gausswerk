@@ -49,6 +49,7 @@ mod job;
 #[cfg(web_threads)]
 mod lane;
 mod manifest;
+mod measure;
 #[cfg_attr(
     not(wcmp),
     allow(dead_code, reason = "used on wcmp only; its tests run everywhere")
@@ -58,6 +59,7 @@ mod mesh;
 mod panel;
 mod requests;
 mod rights;
+mod settings;
 #[cfg(wcmp)]
 mod side;
 mod stderr;

@@ -123,6 +123,30 @@ interface host {
         transform: list<f32>,
     }
 
+    // A measurement kept in the scene, as the Measurements section lists
+    // it. Since 0.2.3.
+    record measurement {
+        name: string,
+        // Drawn in the viewport.
+        visible: bool,
+        // What it measures, by name, in the scene's space: "distance", the
+        // lengths along `points` (two or more); "from-plane", how far each
+        // point after the first two is from the plane through the first,
+        // square to the second (a direction), as a height above a floor is.
+        kind: string,
+        points: list<tuple<f32, f32, f32>>,
+    }
+
+    // A setting's value (see `document.setting`). Since 0.2.3.
+    variant setting-value {
+        flag(bool),
+        number(f32),
+        // Linear red, green and blue.
+        color(tuple<f32, f32, f32>),
+        // One of a setting's choices, by name.
+        choice(string),
+    }
+
     // The open document, lent to the plugin for one call (`borrow<document>`
     // in an export's arguments): its handle is only valid until the call
     // returns. Reads are by range so large clouds needn't be copied at once.
@@ -184,6 +208,35 @@ interface host {
         // that layer's (none for a layer that isn't there). See
         // `editing.set-plugin-data`. Since 0.2.1.
         plugin-data: func(key: string, layer: option<u32>) -> option<string>;
+        // The measurements kept in the scene, in the order the Measurements
+        // section lists them: what `editing.change-measurement` counts
+        // by. Since 0.2.3.
+        measurements: func() -> list<measurement>;
+        // The scene's setting `name`, none for a name the app doesn't
+        // have. Names are checked when called, not when the plugin loads,
+        // so a name can be added without a new version. The lighting's,
+        // each with its kind and, for a number, its range:
+        //   lighting.environment-intensity  number, 0 or more
+        //   lighting.environment-rotation   number, degrees about the up axis
+        //   lighting.show-environment       flag: the map behind everything
+        //   lighting.background-blur        number, 0 to 1
+        //   lighting.sun                    flag
+        //   lighting.sun-azimuth            number, degrees (0: the map's middle)
+        //   lighting.sun-elevation          number, -90 to 90 degrees
+        //   lighting.sun-intensity          number, 0 or more
+        //   lighting.sun-color              color
+        //   lighting.shadows                flag: the sun casts shadows
+        //   lighting.exposure               number, stops
+        //   lighting.tone-mapping           choice: pbr-neutral, aces, none
+        //   lighting.exposure-splats        flag: the exposure brightens splats too
+        //   lighting.contact-shadows        flag
+        //   lighting.contact-strength       number, 0 to 1
+        //   lighting.contact-reach          number, above 0, in mesh sizes
+        //   lighting.relight                flag: relit layers take the light
+        //   lighting.captured-light         number, above 0
+        //   lighting.sky-occlusion          flag
+        // Since 0.2.3.
+        setting: func(name: string) -> option<setting-value>;
     }
 
     // A line in the app's log, tagged with the plugin's name.
@@ -797,6 +850,7 @@ interface jobs {
 interface editing {
     use splat-io.{splats};
     use types.{rgb, selection-mode};
+    use host.{measurement, setting-value};
 
     enum state-change {
         // Gone from the scene and from saved files; undo brings it back.
@@ -874,6 +928,19 @@ interface editing {
     // Sets the scene's units in a meter (`none`: not known), as measuring
     // a known length does. Since 0.2.2.
     set-units: func(per-meter: option<f32>, label: string) -> result<_, string>;
+    // Sets the scene's setting `name` (see `document.setting`). The
+    // call's settings with one `label` in a row are one undo step. Fails
+    // for a name the app doesn't have, or a value of another kind or out of
+    // its range. Since 0.2.3.
+    set-setting: func(name: string, value: setting-value, label: string) -> result<_, string>;
+    // Keeps `measurement` in the scene, after the others. Since 0.2.3.
+    add-measurement: func(measurement: measurement, label: string) -> result<_, string>;
+    // Replaces measurement `index` (in `document.measurements`). Since
+    // 0.2.3.
+    change-measurement: func(index: u32, measurement: measurement, label: string) -> result<_, string>;
+    // Removes measurement `index`; those after it move down one. Since
+    // 0.2.3.
+    remove-measurement: func(index: u32, label: string) -> result<_, string>;
     // Moves the selected splats (or, with none selected, the active layer)
     // by `delta`, a 4x4 matrix column by column in the scene's space; with
     // `soft`, what's within that distance of the selection too, less the

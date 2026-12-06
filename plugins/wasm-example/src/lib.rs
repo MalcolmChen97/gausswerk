@@ -8,12 +8,12 @@
 //! |---|---|---|
 //! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
-//! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene | reading layers and states, plugin data kept in the scene, `app-control`, `events` |
+//! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting`), measurements |
 //! | `opacity_filter.rs` | the Opacity Filter panel | widgets as data (a slider, a plot, an image), an overlay, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
-//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail (`roles`) |
+//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail (`roles`), keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`tool-marks`), `move-selection` |
 //! | `points.rs` | point lists (.xyz) | a splat format, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats, files fetched from the list's folder, materials and textures |
