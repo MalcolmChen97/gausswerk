@@ -473,6 +473,12 @@ fn yes() -> bool {
     true
 }
 
+/// For `skip_serializing_if`, which hands over a reference.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_yes(b: &bool) -> bool {
+    *b
+}
+
 /// Re-reads a layer's capture from its folder and moves it into its saved
 /// frame. A capture that can't be read (moved, or on the web, where there
 /// are no folders) leaves the layer without one rather than failing the
@@ -650,7 +656,9 @@ impl FrameEntry {
 struct CropEntry {
     #[serde(flatten)]
     first: CropVolumeEntry,
-    #[serde(default = "yes")]
+    /// Written by versions whose crop was turned on and off as a whole:
+    /// `false` turns every volume off.
+    #[serde(default = "yes", skip_serializing)]
     enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     more: Vec<CropVolumeEntry>,
@@ -665,6 +673,8 @@ struct CropVolumeEntry {
     /// Cuts away what's inside.
     #[serde(default, rename = "invert")]
     cut: bool,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    enabled: bool,
 }
 
 impl From<&CropVolume> for CropVolumeEntry {
@@ -673,6 +683,7 @@ impl From<&CropVolume> for CropVolumeEntry {
             shape: v.shape.label().to_lowercase(),
             volume: v.volume.into(),
             cut: v.cut,
+            enabled: v.enabled,
         }
     }
 }
@@ -688,6 +699,7 @@ impl CropVolumeEntry {
             shape,
             volume,
             cut: self.cut,
+            enabled: self.enabled,
         })
     }
 }
@@ -698,7 +710,7 @@ impl CropEntry {
         let (first, more) = c.volumes.split_first()?;
         Some(Self {
             first: first.into(),
-            enabled: c.enabled,
+            enabled: true,
             more: more.iter().map(CropVolumeEntry::from).collect(),
         })
     }
@@ -709,11 +721,12 @@ impl CropEntry {
         let volumes: Vec<CropVolume> = std::iter::once(&self.first)
             .chain(&self.more)
             .filter_map(CropVolumeEntry::to_volume)
+            .map(|v| CropVolume {
+                enabled: v.enabled && self.enabled,
+                ..v
+            })
             .collect();
-        (!volumes.is_empty()).then_some(Crop {
-            volumes,
-            enabled: self.enabled,
-        })
+        (!volumes.is_empty()).then_some(Crop { volumes })
     }
 }
 
@@ -815,6 +828,7 @@ mod tests {
         let mut crop = Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE);
         crop.volumes.push(CropVolume {
             cut: true,
+            enabled: false,
             ..CropVolume::around(CropShape::Box, Vec3::ZERO, Vec3::splat(0.5))
         });
         doc.layer_mut(0).crop = Some(crop);
@@ -933,7 +947,7 @@ mod tests {
             "volume": {"translation": [1, 2, 3], "rotation": [0, 0, 0, 1], "scale": [2, 2, 2]}}"#;
         let entry: CropEntry = serde_json::from_str(json).unwrap();
         let crop = entry.to_crop().unwrap();
-        assert!(crop.enabled);
+        assert!(crop.is_on());
         assert_eq!(crop.volumes.len(), 1);
         let v = crop.volumes[0];
         assert!(v.cut && v.shape == CropShape::Sphere);
@@ -941,6 +955,15 @@ mod tests {
         // And a crop of one volume is written as before.
         let written = serde_json::to_value(CropEntry::new(&crop).unwrap()).unwrap();
         assert!(written.get("more").is_none() && written["invert"] == true);
+        // A crop turned off as a whole has every volume off.
+        let json = r#"{"shape": "box", "enabled": false,
+            "volume": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]},
+            "more": [{"shape": "sphere",
+                "volume": {"translation": [0, 0, 0], "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]}}]}"#;
+        let entry: CropEntry = serde_json::from_str(json).unwrap();
+        let crop = entry.to_crop().unwrap();
+        assert_eq!(crop.volumes.len(), 2);
+        assert!(!crop.is_on());
     }
 
     #[test]

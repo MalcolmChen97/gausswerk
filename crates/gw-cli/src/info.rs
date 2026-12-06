@@ -69,7 +69,7 @@ fn describe(scene: &Scene) -> Value {
                 "visible": layer.visible,
                 "splats": drawn_in(doc, l),
                 "sh_band": bands[l],
-                "cropped": layer.crop.as_ref().is_some_and(|c| c.enabled),
+                "cropped": layer.crop.as_ref().is_some_and(|c| c.is_on()),
             })
         })
         .collect();

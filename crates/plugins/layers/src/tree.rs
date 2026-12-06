@@ -183,11 +183,11 @@ impl LayersPanel {
             actions.push(Action::SetVisible(index, !layer.visible));
         }
         if let Some(crop) = &layer.crop
-            && widgets::icon_toggle(ui, crop.enabled, icons::CROP, "Crop")
+            && widgets::icon_toggle(ui, crop.is_on(), icons::CROP, "Crop")
                 .on_hover_text("Turn the layer's crop on or off")
                 .clicked()
         {
-            actions.push(Action::SetCropEnabled(index, !crop.enabled));
+            actions.push(Action::SetCropEnabled(index, !crop.is_on()));
         }
         if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
             let edit = ui.add(

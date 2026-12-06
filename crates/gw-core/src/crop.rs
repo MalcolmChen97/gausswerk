@@ -2,7 +2,8 @@
 //! everywhere (drawing, picking, selecting, export, collision), until the
 //! crop is applied (the cut splats become deleted) or removed. A crop is a
 //! list of volumes, each keeping what's inside it or cutting it away, so
-//! several boxes can trim a layer that no single box fits.
+//! several boxes can trim a layer that no single box fits. Each volume can
+//! be turned off without losing it.
 
 use glam::Vec3;
 
@@ -36,6 +37,8 @@ pub struct CropVolume {
     pub volume: Trs,
     /// Cuts away what's inside instead of keeping it.
     pub cut: bool,
+    /// Turned off, it's kept but cuts nothing.
+    pub enabled: bool,
 }
 
 impl CropVolume {
@@ -55,6 +58,7 @@ impl CropVolume {
                 scale: half,
             },
             cut: false,
+            enabled: true,
         }
     }
 
@@ -75,12 +79,11 @@ impl CropVolume {
 }
 
 /// A layer's crop: a splat is kept if it's inside one of the keeping
-/// volumes (or there are none) and inside none of the cutting ones.
+/// volumes that are on (or none are) and inside none of the cutting ones
+/// that are on.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Crop {
     pub volumes: Vec<CropVolume>,
-    /// Turned off, the crop is kept but cuts nothing.
-    pub enabled: bool,
 }
 
 impl Crop {
@@ -88,7 +91,6 @@ impl Crop {
     pub fn new(volume: CropVolume) -> Self {
         Self {
             volumes: vec![volume],
-            enabled: true,
         }
     }
 
@@ -98,14 +100,21 @@ impl Crop {
         Self::new(CropVolume::around(shape, min, max))
     }
 
+    /// Whether any of its volumes is on: whether it cuts anything.
+    pub fn is_on(&self) -> bool {
+        self.volumes.iter().any(|v| v.enabled)
+    }
+
+    /// The volumes that are on.
+    pub fn volumes_on(&self) -> impl Iterator<Item = &CropVolume> {
+        self.volumes.iter().filter(|v| v.enabled)
+    }
+
     /// Whether a splat centered at `local` (layer space) is kept.
     pub fn keeps(&self, local: Vec3) -> bool {
-        if !self.enabled {
-            return true;
-        }
         let mut any_keep = false;
         let mut kept = false;
-        for v in &self.volumes {
+        for v in self.volumes_on() {
             let inside = v.contains(local);
             if v.cut {
                 if inside {
@@ -150,9 +159,10 @@ pub fn fit_box(doc: &Document, layer: usize, selected_only: bool) -> Option<(Vec
 }
 
 /// The splats applying layer `layer`'s crop deletes: those of the layer
-/// (not deleted already) it doesn't keep. `None` if it has no crop turned on.
+/// (not deleted already) it doesn't keep. `None` if none of its crop's
+/// volumes is on.
 pub fn cut(doc: &Document, layer: usize) -> Option<Vec<u32>> {
-    let crop = doc.layers()[layer].crop.as_ref().filter(|c| c.enabled)?;
+    let crop = doc.layers()[layer].crop.as_ref().filter(|c| c.is_on())?;
     Some(
         doc.layer_indices(layer)
             .into_iter()
@@ -161,8 +171,9 @@ pub fn cut(doc: &Document, layer: usize) -> Option<Vec<u32>> {
     )
 }
 
-/// Applies a layer's crop: the splats it cuts become deleted, and the crop
-/// is removed. Undo brings both back.
+/// Applies a layer's crop: the splats its volumes that are on cut become
+/// deleted, and those volumes are removed; the ones turned off stay. Undo
+/// brings both back.
 pub(crate) struct ApplyCrop {
     layer: usize,
     crop: Crop,
@@ -171,7 +182,7 @@ pub(crate) struct ApplyCrop {
 }
 
 impl ApplyCrop {
-    /// `None` if layer `layer` has no crop turned on.
+    /// `None` if none of layer `layer`'s crop volumes is on.
     pub fn new(doc: &Document, layer: usize) -> Option<Self> {
         let crop = doc.layers()[layer].crop.clone()?;
         Some(Self {
@@ -195,7 +206,14 @@ impl Command for ApplyCrop {
 
     fn apply(&mut self, doc: &mut Document) {
         doc.set_flags(&self.cut, SplatState::DELETED, true);
-        doc.layer_mut(self.layer).crop = None;
+        let off: Vec<CropVolume> = self
+            .crop
+            .volumes
+            .iter()
+            .filter(|v| !v.enabled)
+            .copied()
+            .collect();
+        doc.layer_mut(self.layer).crop = (!off.is_empty()).then_some(Crop { volumes: off });
     }
 
     fn revert(&mut self, doc: &mut Document) {
@@ -218,6 +236,7 @@ mod tests {
                 scale: Vec3::new(2.0, 1.0, 1.0),
             },
             cut: false,
+            enabled: true,
         }
     }
 
@@ -236,11 +255,9 @@ mod tests {
         });
         assert!(!cut.keeps(Vec3::new(1.0, 0.0, 0.0)));
         assert!(cut.keeps(Vec3::splat(100.0)));
-        let off = Crop {
-            enabled: false,
-            ..c
-        };
-        assert!(off.keeps(Vec3::splat(100.0)));
+        let mut off = c;
+        off.volumes[0].enabled = false;
+        assert!(off.keeps(Vec3::splat(100.0)) && !off.is_on());
     }
 
     #[test]
@@ -264,25 +281,23 @@ mod tests {
             )
         };
         // Keep 0..1 and 2..3 along x, cut 2.5..3.5.
-        let crop = Crop {
+        let mut crop = Crop {
             volumes: vec![unit(0.0, false), unit(2.0, false), unit(2.5, true)],
-            enabled: true,
         };
         let at = |x| crop.keeps(Vec3::new(x, 0.5, 0.5));
         assert!(at(0.5) && at(2.2));
         assert!(!at(1.5) && !at(2.7) && !at(3.2) && !at(5.0));
         // Only cuts: everything else stays.
+        // A volume turned off counts for nothing.
+        crop.volumes[2].enabled = false;
+        assert!(crop.keeps(Vec3::new(2.7, 0.5, 0.5)));
         let holes = Crop {
             volumes: vec![unit(0.0, true), unit(2.0, true)],
-            enabled: true,
         };
         assert!(!holes.keeps(Vec3::new(0.5, 0.5, 0.5)));
         assert!(holes.keeps(Vec3::new(1.5, 0.5, 0.5)) && holes.keeps(Vec3::splat(-9.0)));
         // No volumes cut nothing.
-        let empty = Crop {
-            volumes: vec![],
-            enabled: true,
-        };
+        let empty = Crop { volumes: vec![] };
         assert!(empty.keeps(Vec3::ZERO));
     }
 
@@ -311,5 +326,15 @@ mod tests {
         apply.revert(&mut doc);
         assert!(!doc.states()[2].is_deleted() && doc.states()[3].is_deleted());
         assert!(doc.layers()[0].crop.is_some());
+
+        // A volume turned off stays, and cuts nothing.
+        let mut off = CropVolume::around(CropShape::Box, Vec3::splat(-1.0), Vec3::splat(0.5));
+        off.enabled = false;
+        doc.layer_mut(0).crop.as_mut().unwrap().volumes.push(off);
+        let mut apply = ApplyCrop::new(&doc, 0).unwrap();
+        assert_eq!(apply.count(), 1);
+        apply.apply(&mut doc);
+        assert_eq!(doc.layers()[0].crop, Some(Crop::new(off)));
+        assert!(ApplyCrop::new(&doc, 0).is_none());
     }
 }

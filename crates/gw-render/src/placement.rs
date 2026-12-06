@@ -118,15 +118,17 @@ impl From<&CropVolume> for LayerGpu {
 }
 
 /// The layer table for `layers`, at most `max` entries: one per layer (at
-/// most `max`), then the crop volumes of those turned on, as many as fit.
+/// most `max`), then their crop volumes that are on, as many as fit.
 /// A layer whose volumes don't all fit isn't cropped on the GPU.
 pub(crate) fn layer_table(layers: &[LayerParams], max: usize) -> Vec<LayerGpu> {
     let layers = &layers[..layers.len().min(max)];
     let mut table: Vec<LayerGpu> = layers.iter().map(LayerGpu::from).collect();
     for (i, l) in layers.iter().enumerate() {
-        let Some(Crop { volumes, .. }) = l.crop.as_ref().filter(|c| c.enabled) else {
-            continue;
-        };
+        let volumes: Vec<CropVolume> = l
+            .crop
+            .iter()
+            .flat_map(|c| c.volumes_on().copied())
+            .collect();
         if volumes.is_empty() || table.len() + volumes.len() > max {
             continue;
         }
@@ -233,20 +235,30 @@ mod tests {
             crop: Some(crop.clone()),
             ..Default::default()
         };
+        let mut off = crop.clone();
+        for v in &mut off.volumes {
+            v.enabled = false;
+        }
         let off = LayerParams {
-            crop: Some(Crop {
-                enabled: false,
-                ..crop
-            }),
+            crop: Some(off),
             ..Default::default()
         };
-        let layers = [LayerParams::default(), off, cropped.clone()];
+        let mut half = crop.clone();
+        half.volumes[0].enabled = false;
+        let half = LayerParams {
+            crop: Some(half),
+            ..Default::default()
+        };
+        let layers = [LayerParams::default(), off, cropped.clone(), half];
         let table = layer_table(&layers, 256);
-        assert_eq!(table.len(), 5);
+        assert_eq!(table.len(), 7);
         assert_eq!(table[0].crops, [0.0; 4]);
         assert_eq!(table[1].crops, [0.0; 4]);
-        assert_eq!(table[2].crops, [3.0, 2.0, 0.0, 0.0]);
-        assert_eq!((table[3].params[3], table[4].params[3]), (1.0, -2.0));
+        assert_eq!(table[2].crops, [4.0, 2.0, 0.0, 0.0]);
+        assert_eq!((table[4].params[3], table[5].params[3]), (1.0, -2.0));
+        // Only the volume that's on.
+        assert_eq!(table[3].crops, [6.0, 1.0, 0.0, 0.0]);
+        assert_eq!(table[6].params[3], -2.0);
         // No room for the volumes: the layer isn't cropped.
         let table = layer_table(&[LayerParams::default(), cropped], 3);
         assert_eq!(table.len(), 2);

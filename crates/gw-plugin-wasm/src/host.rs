@@ -83,7 +83,7 @@ fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
             meshes: matches!(l.content, LayerContent::Mesh(_)),
             visible: l.visible,
             removed: l.removed,
-            cropped: l.crop.as_ref().is_some_and(|c| c.enabled),
+            cropped: l.crop.as_ref().is_some_and(|c| c.is_on()),
             plugin_data: l.plugin_data.clone(),
         })
         .collect()

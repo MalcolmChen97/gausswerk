@@ -167,7 +167,7 @@ impl CropTool {
             }
         }
         ui.separator();
-        let mut enabled = crop.enabled;
+        let mut enabled = crop.is_on();
         if ui
             .checkbox(&mut enabled, "On")
             .on_hover_text("Turned off, the crop is kept but cuts nothing")
@@ -284,7 +284,13 @@ impl CropTool {
             }
             Action::SetEnabled(enabled) => {
                 let name = if enabled { "Crop On" } else { "Crop Off" };
-                (crop.map(|c| Crop { enabled, ..c }), name)
+                let crop = crop.map(|mut c| {
+                    for v in &mut c.volumes {
+                        v.enabled = enabled;
+                    }
+                    c
+                });
+                (crop, name)
             }
             Action::RemoveVolume => {
                 let Some(mut c) = crop else { return };
@@ -630,7 +636,7 @@ impl Tool for CropTool {
         for k in order {
             let v = &shown.volumes[k];
             let world = layer * v.volume.matrix();
-            draw(ctx, v, world, shown.enabled, k == self.active);
+            draw(ctx, v, world, v.enabled, k == self.active);
         }
     }
 

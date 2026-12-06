@@ -105,6 +105,10 @@ only.
 
 - **Breaking: the kit's `Flip` and `SceneMove::flip` are gone**, with the Flip buttons
   they drew: level again instead.
+- **Breaking: a crop's volumes are turned on and off one by one**: `Crop::enabled` is
+  `CropVolume::enabled`, `Crop::is_on` says whether any is on and `Crop::volumes_on`
+  lists them. `Edit::ApplyCrop` deletes what the volumes that are on cut and keeps the
+  ones turned off. Build a `CropVolume` with `..CropVolume::around(..)`.
 - `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
   toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
   show in the instructions at the viewport's lower right, a row each for the hint's parts

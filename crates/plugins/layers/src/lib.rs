@@ -184,10 +184,12 @@ impl LayersPanel {
                 Self::set_nodes_visible(ctx, layer, "Show All Nodes", hidden, true);
             }
             Action::SetCropEnabled(index, enabled) => {
-                let crop = doc.layers()[index]
-                    .crop
-                    .clone()
-                    .map(|c| gw_core::crop::Crop { enabled, ..c });
+                let crop = doc.layers()[index].crop.clone().map(|mut c| {
+                    for v in &mut c.volumes {
+                        v.enabled = enabled;
+                    }
+                    c
+                });
                 let name = if enabled { "Crop On" } else { "Crop Off" };
                 Self::change_layer(ctx, index, name, LayerChange::Crop(crop));
             }
