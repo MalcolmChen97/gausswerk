@@ -33,7 +33,7 @@ impl menus::Guest for Minimal {
             id: "faint".into(),
             label: "Select Faint Splats".into(),
             menu: Menu::Edit,
-            hint: Some("Selects splats less than 10% opaque".into()),
+            hint: Some("Selects splats less than 10% opaque.".into()),
         }]
     }
 

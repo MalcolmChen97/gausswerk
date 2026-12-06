@@ -13,7 +13,7 @@
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
-//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings |
+//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail (`roles`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`tool-marks`), `move-selection` |
 //! | `points.rs` | point lists (.xyz) | a splat format, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats, files fetched from the list's folder, materials and textures |
@@ -170,6 +170,10 @@ impl Plugin for Example {
 
     fn marks(tool: String, camera: Camera, _doc: &Document) -> Result<Option<Vec<Mark>>, String> {
         tools::tool_marks(tool, camera)
+    }
+
+    fn tool_roles() -> Vec<(String, Role)> {
+        tools::roles()
     }
 
     fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {

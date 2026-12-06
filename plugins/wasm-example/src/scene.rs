@@ -1,5 +1,5 @@
 //! The scene's layers. Describe the Scene says what the document says of
-//! its layers and its splats' states, read in chunks, in the status bar (a
+//! its layers and its splats' states, read in chunks, in a passing message (a
 //! menu item, and the same in a job, which reads the copy of the document a
 //! job is lent). Hide Other Layers hides every layer but the active one and
 //! keeps which in the scene's plugin data, for Show Hidden Layers to show

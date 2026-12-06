@@ -16,7 +16,7 @@ func MenuItems() []menus.MenuItem {
 		Id:    "faint",
 		Label: "Select Faint Splats (Go)",
 		Menu:  menus.Menu_Edit,
-		Hint:  witTypes.Some("Selects splats less than 10% opaque"),
+		Hint:  witTypes.Some("Selects splats less than 10% opaque."),
 	}}
 }
 

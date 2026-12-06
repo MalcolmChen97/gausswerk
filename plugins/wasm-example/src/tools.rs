@@ -12,6 +12,7 @@
 use std::sync::Mutex;
 
 use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
+use crate::exports::gausswerk::plugin::roles::Role;
 use crate::exports::gausswerk::plugin::tools::KeyEvent;
 use crate::exports::gausswerk::plugin::tools::SurfacePick;
 use crate::exports::gausswerk::plugin::tools::{
@@ -77,9 +78,7 @@ pub(crate) fn tools() -> Vec<ToolInfo> {
             name: "Erase Brush".into(),
             group: ToolGroup::Paint,
             icon: Some("eraser".into()),
-            hint: Some(
-                "Drag over splats to delete them (or hide them); [ and ] change the size".into(),
-            ),
+            hint: Some("Drag: delete the splats (or hide them) · [ / ]: brush size".into()),
             shortcut: Some("x".into()),
             selects: false,
             keys: Vec::new(),
@@ -89,7 +88,7 @@ pub(crate) fn tools() -> Vec<ToolInfo> {
             name: "Band Select".into(),
             group: ToolGroup::Select,
             icon: Some("rows".into()),
-            hint: Some("Drag up or down to select a band across the view".into()),
+            hint: Some("Drag up or down: select a band across the view".into()),
             shortcut: None,
             selects: true,
             keys: Vec::new(),
@@ -100,7 +99,7 @@ pub(crate) fn tools() -> Vec<ToolInfo> {
             name: "Tape Measure".into(),
             group: ToolGroup::Other,
             icon: Some("ruler".into()),
-            hint: Some("Click two points on the surface to measure between them".into()),
+            hint: Some("Click two points: measure between them".into()),
             shortcut: None,
             selects: false,
             keys: Vec::new(),
@@ -301,6 +300,15 @@ pub(crate) fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result
         stroke: None,
         marks: tape_marks(&tape),
     })
+}
+
+/// The tools whose role on the app's rail isn't their group's: the eraser
+/// is for cleaning up, though it paints, and the tape for measuring.
+pub(crate) fn roles() -> Vec<(String, Role)> {
+    vec![
+        ("erase".into(), Role::CleanUp),
+        ("tape".into(), Role::Measure),
+    ]
 }
 
 /// Tool `tool`'s marks, asked for outside its calls: Box Select 3D's,

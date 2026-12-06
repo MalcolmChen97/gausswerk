@@ -268,7 +268,10 @@ only.
 - Roles: `Role` (Select, Transform, CleanUp, Color, Measure, Create, and More for what
   fits none), given by `Tool::role` and `Panel::role`, places tools and commands on the
   rails; `Panel::is_outliner` marks the panel at the column's top. Sandboxed plugins'
-  `tool-group` and `category` give their roles.
+  `tool-group` and `category` give their roles, or for a tool the new `roles` export
+  (WIT 0.2.3): `tool-roles` lists a role by tool id, any of the seven
+  (`Plugin::tool_roles` in the SDK). The example's Erase Brush is Clean up and its Tape
+  Measure Measure.
 - **Breaking: `Tool::group`, `ToolGroup`, `Panel::category` and `PanelCategory` are
   gone**: give `Tool::role` and `Panel::role` instead, `Panel::is_outliner` for the
   outliner and `Panel::icon` for a panel's icon.

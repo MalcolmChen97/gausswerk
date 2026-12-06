@@ -86,7 +86,7 @@ pub fn info() -> ToolInfo {
         group: ToolGroup::Select,
         icon: Some("cube".into()),
         hint: Some(
-            "Click the surface to place a box, drag its gizmo to move, turn or size it · \
+            "Click the surface: place a box · Drag the gizmo: move, turn or size it · \
              Enter: select what's inside · C: count it · Arrows: nudge the selection \
              (Shift: and what's near it) · Delete: remove it"
                 .into(),
@@ -199,8 +199,8 @@ pub fn set_option(event: Event) {
     }
 }
 
-/// The box follows the gizmo; once let go, the status bar says where it
-/// is. (Nothing to undo: the box is the tool's, not the document's.)
+/// The box follows the gizmo; once let go, a passing message says where
+/// it is. (Nothing to undo: the box is the tool's, not the document's.)
 pub fn gizmo_moved(transform: GizmoTransform, done: bool) -> Response {
     let mut tool = BOX.lock().unwrap();
     tool.placed = Some(transform);

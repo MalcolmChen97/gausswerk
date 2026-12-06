@@ -10,7 +10,8 @@
 // through undo.
 //
 // Exports come in one interface per area (`about`, `menus`, `panels`,
-// `tools`, `formats`, `jobs`, `events`, `answering`, `tool-marks`). Only `about` is required: the host looks
+// `tools`, `formats`, `jobs`, `events`, `answering`, `tool-marks`,
+// `roles`). Only `about` is required: the host looks
 // for each of the others on its own, and a plugin without one has none of
 // what it adds.
 //
@@ -30,7 +31,7 @@
 // (`tests/compat.rs`) checks that a guest built for any of them still fits
 // this one.
 
-package gausswerk:plugin@0.2.2;
+package gausswerk:plugin@0.2.3;
 
 interface types {
     // A point in the scene (world space unless said otherwise).
@@ -214,7 +215,7 @@ interface menus {
         id: string,
         label: string,
         menu: menu,
-        // Tooltip.
+        // Tooltip: a sentence, with its full stop.
         hint: option<string>,
     }
 
@@ -364,7 +365,7 @@ interface panels {
         // header, a text cursor, an image on the GPU).
         id: string,
         label: string,
-        // Tooltip.
+        // Tooltip: a sentence, with its full stop.
         hint: option<string>,
         // Greyed out if false.
         enabled: bool,
@@ -977,7 +978,7 @@ interface app-control {
     // bar: for what the user should see even while looking elsewhere.
     // Fails for a message over 1000 characters.
     notify: func(notice: notice, message: string) -> result<_, string>;
-    // Picks the tool named `name` (as the tool strip names it), or with
+    // Picks the tool named `name` (as the tools rail names it), or with
     // `none` no tool, as the user would. A name no tool has picks none
     // and is logged.
     set-tool: func(name: option<string>) -> result<_, string>;
@@ -1163,7 +1164,7 @@ interface answering {
     answered: func(id: u64, doc: borrow<document>) -> result<list<action>, string>;
 }
 
-// Viewport tools, shown in the tool strip next to the app's own. While one
+// Viewport tools, shown on the tools rail next to the app's own. While one
 // is active it has the left mouse button in the viewport (Alt + left still
 // orbits): the host sends it what the pointer does, the keys it asked for,
 // the surface points it asked for and the drags of its gizmo, and it
@@ -1187,7 +1188,7 @@ interface tools {
     record tool-info {
         // Passed back to the tool's calls; unique within the plugin.
         id: string,
-        // Shown in the tool strip, and the undo label of its strokes.
+        // Shown on the tools rail, and the undo label of its strokes.
         name: string,
         group: tool-group,
         // A Phosphor icon's name (phosphoricons.com), e.g. "eraser"; none,
@@ -1468,6 +1469,26 @@ interface events {
 }
 
 // The smallest plugin: menu items.
+// Which group the plugin's tools are in on the app's tools rail, by the
+// user's task (the app's docs/ux-grammar.md, "Roles"), whatever their
+// `tool-group` says. Asked once, when the plugin loads.
+interface roles {
+    enum role {
+        select,
+        transform,
+        clean-up,
+        color,
+        measure,
+        create,
+        // What fits none of the others: the rails' last group.
+        more,
+    }
+
+    // Tools' roles, by tool id. A tool not listed keeps the role its
+    // `tool-group` gives it.
+    tool-roles: func() -> list<tuple<string, role>>;
+}
+
 world plugin {
     import host;
     export about;
@@ -1492,4 +1513,5 @@ world full-plugin {
     export events;
     export answering;
     export tool-marks;
+    export roles;
 }

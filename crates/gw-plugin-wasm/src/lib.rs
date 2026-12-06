@@ -95,7 +95,7 @@ pub use bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
 use bindings::exports::gausswerk::plugin::{
-    about, answering, events, formats, panels, tool_marks, tools,
+    about, answering, events, formats, panels, roles, tool_marks, tools,
 };
 use bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use bindings::gausswerk::plugin::types;
@@ -120,7 +120,7 @@ pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built
 /// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)
 /// are refused with a message saying so.
-pub const WIT_VERSION: &str = "0.2.2";
+pub const WIT_VERSION: &str = "0.2.3";
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -687,6 +687,8 @@ impl Prepared {
         let takes_answers = answering.is_some();
         let tool_marks = export!(tool_marks);
         let redraws_marks = tool_marks.is_some();
+        // Asked once, here, so not kept.
+        let roles = export!(roles);
         store.data_mut().requests.answering = takes_answers;
         // What the plugin adds, through one of its exports; nothing
         // without it.
@@ -706,6 +708,10 @@ impl Prepared {
         let menu_items = ask!(menus, call_menu_items);
         let panel_infos = ask!(panels, call_panels);
         let tool_infos = ask!(tools, call_tools);
+        let tool_roles = ask!(roles, call_tool_roles)
+            .into_iter()
+            .map(|(tool, role)| (tool, tool::role(role)))
+            .collect();
         let (format_infos, mesh_format_infos) = (
             ask!(formats, call_formats),
             ask!(formats, call_mesh_formats),
@@ -743,6 +749,7 @@ impl Prepared {
             formats: format_infos,
             mesh_formats: mesh_format_infos,
             tools: tool_infos,
+            tool_roles,
             instance: Rc::new(Instance {
                 calls,
                 outbox,
@@ -1768,6 +1775,8 @@ pub struct WasmPlugin {
     formats: Vec<formats::FormatInfo>,
     mesh_formats: Vec<formats::MeshFormatInfo>,
     tools: Vec<tools::ToolInfo>,
+    /// The tools' roles the plugin gives (`roles`), by tool id.
+    tool_roles: std::collections::HashMap<String, gw_plugin_api::Role>,
     instance: Rc<Instance>,
 }
 
@@ -1907,7 +1916,8 @@ impl Plugin for WasmPlugin {
                 })
                 .collect();
             let instance = Rc::clone(&self.instance);
-            let tool = tool::WasmTool::new(info.clone(), shortcut, keys, instance);
+            let role = self.tool_roles.get(&info.id).copied();
+            let tool = tool::WasmTool::new(info.clone(), role, shortcut, keys, instance);
             registry.register_tool(tool);
         }
         for info in &self.formats {
@@ -2065,12 +2075,13 @@ mod tests {
 
     #[test]
     fn guests_of_this_minor_version_and_no_later_patch_are_run() {
-        assert_eq!(WIT_VERSION, "0.2.2", "update these cases with the version");
+        assert_eq!(WIT_VERSION, "0.2.3", "update these cases with the version");
         assert!(compatible("0.2.0"));
         assert!(compatible("0.2.1"));
         assert!(compatible("0.2.2"));
+        assert!(compatible("0.2.3"));
         // A guest built for a later host may use what this one lacks.
-        assert!(!compatible("0.2.3"));
+        assert!(!compatible("0.2.4"));
         assert!(!compatible("0.1.14"));
         assert!(!compatible("0.3.0"));
         assert!(!compatible("1.2.0"));

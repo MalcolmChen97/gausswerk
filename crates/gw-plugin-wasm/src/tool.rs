@@ -24,11 +24,11 @@ use gw_plugin_api::{
 };
 
 use crate::answer::{Asking, Pending, Reply};
-use crate::bindings::exports::gausswerk::plugin::tools;
 use crate::bindings::exports::gausswerk::plugin::tools::{
     Camera, KeyEvent, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape,
     Stroke as PluginStroke, SurfacePick, ToolInfo,
 };
+use crate::bindings::exports::gausswerk::plugin::{roles, tools};
 use crate::bindings::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
 use crate::gizmo::{self, Moved, Request, Shown};
 use crate::host::{self, State};
@@ -272,9 +272,24 @@ fn paint_preview(paint: &HitPaint) -> Result<PaintPreview, String> {
     })
 }
 
+/// The app's role for one the plugin gives (`roles`).
+pub(crate) fn role(role: roles::Role) -> Role {
+    match role {
+        roles::Role::Select => Role::Select,
+        roles::Role::Transform => Role::Transform,
+        roles::Role::CleanUp => Role::CleanUp,
+        roles::Role::Color => Role::Color,
+        roles::Role::Measure => Role::Measure,
+        roles::Role::Create => Role::Create,
+        roles::Role::More => Role::More,
+    }
+}
+
 /// One of a component's tools.
 pub(crate) struct WasmTool {
     info: ToolInfo,
+    /// The one the plugin gives (`roles`), or else its group's.
+    role: Role,
     icon: &'static str,
     shortcut: Option<egui::Key>,
     /// The keys it asked for, and their names.
@@ -321,11 +336,18 @@ impl WasmTool {
     /// it hears while active ([`tool_key`]).
     pub fn new(
         info: ToolInfo,
+        role: Option<Role>,
         shortcut: Option<egui::Key>,
         keys: Vec<(egui::Key, &'static str)>,
         instance: Rc<Instance>,
     ) -> Self {
         Self {
+            role: role.unwrap_or(match info.group {
+                tools::ToolGroup::Select => Role::Select,
+                tools::ToolGroup::Transform | tools::ToolGroup::Deform => Role::Transform,
+                tools::ToolGroup::Paint => Role::Color,
+                tools::ToolGroup::Other => Role::More,
+            }),
             icon: icon(info.icon.as_deref()),
             info,
             shortcut,
@@ -632,12 +654,7 @@ impl Tool for WasmTool {
     }
 
     fn role(&self) -> Role {
-        match self.info.group {
-            tools::ToolGroup::Select => Role::Select,
-            tools::ToolGroup::Transform | tools::ToolGroup::Deform => Role::Transform,
-            tools::ToolGroup::Paint => Role::Color,
-            tools::ToolGroup::Other => Role::More,
-        }
+        self.role
     }
 
     fn hint(&self) -> Option<String> {

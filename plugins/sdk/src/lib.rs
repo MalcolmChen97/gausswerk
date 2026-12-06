@@ -58,7 +58,7 @@ pub mod bindings {
 }
 
 pub use bindings::exports::gausswerk::plugin::{
-    answering, events, formats, jobs, menus, panels, tool_marks, tools,
+    answering, events, formats, jobs, menus, panels, roles, tool_marks, tools,
 };
 pub use bindings::gausswerk::plugin::{
     app_control, editing, files, host, job_control, mesh_io, requests, splat_io, tool_control,
@@ -76,6 +76,7 @@ pub mod prelude {
         Category, Choice, Event, Image, Number, PanelInfo, Plot, Series, Shape, Slider, TextArea,
         Value, Widget, WidgetKind,
     };
+    pub use crate::roles::Role;
     pub use crate::tools::{
         Camera, Circle, KeyEvent, Mark, Modifiers, Path, Pointer, PointerKind, Response,
         ScreenShape, Stroke, StrokeUse, SurfacePick, ToolGroup, ToolInfo,
@@ -234,6 +235,15 @@ pub trait Plugin {
     fn marks(tool: String, camera: Camera, doc: &Document) -> Result<Option<Vec<Mark>>, String> {
         let _ = (tool, camera, doc);
         Ok(None)
+    }
+
+    // `roles`.
+
+    /// The tools' roles on the app's tools rail, by tool id, where the
+    /// user's task isn't the one their `ToolGroup` gives: an eraser is
+    /// `Role::CleanUp`, though it paints. Asked once, when the plugin loads.
+    fn tool_roles() -> Vec<(String, roles::Role)> {
+        Vec::new()
     }
 
     // `formats`. Called in a fresh instance on a worker thread: statics
@@ -437,7 +447,7 @@ macro_rules! export {
         const _: () = {
             use $crate::bindings::exports::gausswerk::plugin as e;
             use $crate::{
-                files, formats, host, job_control, mesh_io, splat_io, tool_control, tools,
+                files, formats, host, job_control, mesh_io, roles, splat_io, tool_control, tools,
             };
 
             /// What wit-bindgen's export macro is handed: each interface's
@@ -544,6 +554,12 @@ macro_rules! export {
                 }
             }
 
+            impl e::roles::Guest for Exports {
+                fn tool_roles() -> Vec<(String, roles::Role)> {
+                    <$plugin as $crate::Plugin>::tool_roles()
+                }
+            }
+
             impl e::tool_marks::Guest for Exports {
                 fn marks(
                     tool: String,
@@ -618,8 +634,8 @@ macro_rules! export {
                 }
             }
 
-    $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
-        };
+            $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
+};
     };
 }
 
@@ -646,7 +662,7 @@ impl MenuItem {
         }
     }
 
-    /// With tooltip `hint`.
+    /// With tooltip `hint`: a sentence, with its full stop.
     pub fn hint(self, hint: &str) -> Self {
         Self {
             hint: Some(hint.into()),
@@ -677,7 +693,7 @@ impl Widget {
         }
     }
 
-    /// With tooltip `hint`.
+    /// With tooltip `hint`: a sentence, with its full stop.
     pub fn hint(self, hint: &str) -> Self {
         Self {
             hint: Some(hint.into()),

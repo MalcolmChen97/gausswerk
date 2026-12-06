@@ -13,8 +13,8 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   selection (`AppliesTo` has no way to say so).
 - Create's commands named by what they make first ("Mesh from Splats", "Splats from Mesh"), and
   Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
-- A WIT function for a sandboxed plugin to pick any role: theirs come from their tool group and
-  panel category.
+- Sandboxed panels as commands (dialogs) with a role of their own: they're pages today, so
+  only a sandboxed tool picks its role (`roles`).
 - Move, Rotate and Scale as one tool with a combined gizmo (`transform-gizmo-egui` takes several
   modes at once), which would save two buttons on the tools rail.
 - Ask a few people who have never used Gausswerk to go through the first-run flow

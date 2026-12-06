@@ -53,7 +53,7 @@ pub fn view(doc: &Document) -> Vec<Widget> {
         ]);
         if doc.layer_cropped(*i) {
             let crop = button("crop", "Apply Crop", true);
-            widgets.push(hint(crop, "Deletes the splats its crop leaves out"));
+            widgets.push(hint(crop, "Deletes the splats its crop leaves out."));
         }
         widgets.extend([
             button("remove", "Remove", true),

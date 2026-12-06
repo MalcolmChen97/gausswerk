@@ -776,7 +776,10 @@ undoable edits.
   (`Plugin::marks` in the SDK) is asked for the active tool's marks when it's picked and
   after each change to the document or the plugin, as Box Select 3D shows its count by
   the box. Its arrow keys nudge what's selected along the box (`move-selection`, with
-  Shift a soft falloff), the box with it.
+  Shift a soft falloff), the box with it. A tool's `group` gives its role on the rail;
+  one whose task is another (an eraser cleans up, though it paints) says so in the
+  `roles` export (`Plugin::tool_roles` in the SDK), as the Erase Brush and Tape Measure
+  do.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
