@@ -5,14 +5,15 @@
 //! keeps which in the scene's plugin data, for Show Hidden Layers to show
 //! them again, with notices and a camera move. The events the plugin heard
 //! are kept for a test to read. Golden Hour sets the lighting by name, a
-//! setting at a time, as one undo step.
+//! setting at a time, as one undo step; Scale to Meters moves the scene and
+//! sets its units in one step (`open-step`).
 
 use std::sync::Mutex;
 
 use gausswerk_plugin::app_control::{Notice, move_camera, notify, set_active_layer, set_tool};
 use gausswerk_plugin::editing::{
-    add_measurement, change_measurement, commit_transform, remove_measurement, set_layer_visible,
-    set_plugin_data, set_setting,
+    add_measurement, change_measurement, commit_transform, move_scene, open_step,
+    remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
 use gausswerk_plugin::host::{LayerKind, Measurement, SettingValue, SplatState};
 use gausswerk_plugin::prelude::*;
@@ -33,6 +34,27 @@ pub(crate) fn golden_hour() -> Result<Vec<Action>, String> {
     let warm = SettingValue::Color((1.0, 0.55, 0.25));
     set_setting("lighting.sun-color", &warm, label)?;
     set_setting("lighting.shadows", &SettingValue::Flag(true), label)?;
+    Ok(Vec::new())
+}
+
+/// Scales the scene to meters once its units are known (measured): a move
+/// of the scene and its units as one undo step, as the app's Set length
+/// makes them.
+pub(crate) fn scale_to_meters(doc: &Document) -> Result<Vec<Action>, String> {
+    let Some(per_meter) = doc.units_per_meter() else {
+        return Err("the scene's units aren't known: measure a known length first".into());
+    };
+    if per_meter == 1.0 {
+        return Ok(vec![Action::Status(
+            "The scene is in meters already".into(),
+        )]);
+    }
+    // Bound to a name: `let _ = ..` would drop the handle, and close the
+    // step, at once. Dropping it closes the step, as the call's end would.
+    let step = open_step("Scale to Meters")?;
+    move_scene(&[1.0, 0.0, 0.0, 0.0], 1.0 / per_meter, &[0.0; 3], "Scale")?;
+    set_units(Some(1.0), "Units")?;
+    drop(step);
     Ok(Vec::new())
 }
 

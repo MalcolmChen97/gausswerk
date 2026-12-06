@@ -4,8 +4,8 @@
 
 use crate::gausswerk::plugin::editing::{
     Paint, SplatSet, StateChange, add_layer, change_set_states, change_states, deform,
-    duplicate_layer, merge_splats, move_scene, paint_splats, reduce_sh, select_set, set_layer_name,
-    set_layer_relit, set_layer_transform, set_splats, set_units,
+    duplicate_layer, merge_splats, move_scene, open_step, paint_splats, reduce_sh, select_set,
+    set_layer_name, set_layer_relit, set_layer_transform, set_splats, set_units,
 };
 use crate::gausswerk::plugin::splat_io::Splats;
 use crate::gausswerk::plugin::types::{Action, SelectionMode};
@@ -151,6 +151,23 @@ pub fn layer_edits() -> Result<Vec<Action>, String> {
     set_units(Some(1.0), "Set Units")?;
     let failed = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
     Ok(vec![Action::Status(failed)])
+}
+
+/// Hides splat 1 and locks splat 2 in a step, which makes them one undo
+/// step; deletes splat 3 in another and cancels it. Opening a step inside
+/// a step fails, and so does cancelling one that's closed: their errors
+/// are the status.
+pub fn step_edits() -> Result<Vec<Action>, String> {
+    let grouped = open_step("Hide and Lock")?;
+    change_states(&[1], StateChange::Hide, "Hide")?;
+    change_states(&[2], StateChange::Lock, "Lock")?;
+    let nested = open_step("Inside").err().unwrap_or_default();
+    drop(grouped);
+    let cancelled = open_step("Delete")?;
+    change_states(&[3], StateChange::Delete, "Delete")?;
+    cancelled.cancel()?;
+    let closed = cancelled.cancel().unwrap_err();
+    Ok(vec![Action::Status(format!("{nested}; {closed}"))])
 }
 
 /// Merges splats 1 and 2 into one between them, which splat 1 becomes.

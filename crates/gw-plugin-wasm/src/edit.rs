@@ -27,7 +27,9 @@ use gw_plugin_api::gw_core::{
 };
 
 use crate::Action;
-use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, SplatSet, StateChange};
+use crate::bindings::gausswerk::plugin::editing::{
+    Host, HostPaint, HostStep, SplatSet, StateChange,
+};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
@@ -259,237 +261,268 @@ mod wire_impls {
     impl Wire for Labeled {
         fn put(&self, out: &mut Out) {
             out.str(&self.label);
-            match &self.edit {
-                Edit::SetStates { splats, change: c } => {
-                    out.u8(0);
-                    put_which(out, splats);
-                    out.u8(change(*c));
-                }
-                Edit::SetSplats { splats, values } => {
-                    out.u8(1);
-                    out.pod(splats);
-                    put_values(out, values);
-                }
-                Edit::AddLayer {
-                    name,
-                    content: NewLayer::Splats(cloud),
-                    settings,
-                    select,
-                } if settings.is_empty() => {
-                    out.u8(2);
-                    out.str(name);
-                    put_cloud(out, cloud, true);
-                    out.bool(*select);
-                }
-                Edit::ChangeLayer { layer, change } => {
-                    out.u8(3);
-                    out.u32(*layer as u32);
-                    put_change(out, change);
-                }
-                Edit::SetPluginData { key, layer, value } => {
-                    out.u8(4);
-                    out.str(key);
-                    out.some(layer.as_ref(), |out, l| out.u32(*l as u32));
-                    out.some(value.as_ref(), |out, v| out.str(v));
-                }
-                Edit::RemoveLayer { layer } => {
-                    out.u8(5);
-                    out.u32(*layer as u32);
-                }
-                Edit::DuplicateLayer { layer } => {
-                    out.u8(6);
-                    out.u32(*layer as u32);
-                }
-                Edit::MoveLayer {
-                    layer,
-                    target,
-                    above,
-                } => {
-                    out.u8(7);
-                    out.u32(*layer as u32);
-                    out.u32(*target as u32);
-                    out.bool(*above);
-                }
-                Edit::MergeLayer { src, dst } => {
-                    out.u8(8);
-                    out.u32(*src as u32);
-                    out.u32(*dst as u32);
-                }
-                Edit::ApplyCrop { layer } => {
-                    out.u8(9);
-                    out.u32(*layer as u32);
-                }
-                Edit::ReduceSh { layer, keep } => {
-                    out.u8(10);
-                    out.u32(*layer as u32);
-                    out.u8(*keep);
-                }
-                Edit::MoveScene { scene_move } => {
-                    out.u8(11);
-                    out.floats(&scene_move.rotation.to_array());
-                    out.f32(scene_move.scale);
-                    out.floats(&scene_move.translation.to_array());
-                }
-                Edit::SetUnits { per_meter } => {
-                    out.u8(12);
-                    out.some(per_meter.as_ref(), |out, u| out.f32(*u));
-                }
-                Edit::MoveSelection { delta, soft } => {
-                    out.u8(13);
-                    out.floats(&delta.to_cols_array());
-                    out.some(soft.as_ref(), |out, r| out.f32(*r));
-                }
-                Edit::MergeSplats {
-                    splats,
-                    sizes,
-                    weights,
-                    merged,
-                } => {
-                    out.u8(14);
-                    out.pod(splats);
-                    out.pod(sizes);
-                    out.pod(weights);
-                    put_cloud(out, merged, true);
-                }
-                Edit::Paint {
-                    splats,
-                    weights,
-                    paint,
-                } => {
-                    out.u8(15);
-                    out.pod(splats);
-                    out.pod(weights);
-                    put_paint(out, paint);
-                }
-                Edit::Deform { lattice } => {
-                    out.u8(16);
-                    put_lattice(out, lattice);
-                }
-                Edit::Select { splats, mode: m } => {
-                    out.u8(17);
-                    put_which(out, splats);
-                    out.u8(mode(*m));
-                }
-                Edit::SetLighting { lighting } => {
-                    out.u8(18);
-                    crate::host::put_lighting(out, lighting);
-                }
-                Edit::AddMeasurement { measurement } => {
-                    out.u8(19);
-                    crate::measure::put(out, measurement);
-                }
-                Edit::ChangeMeasurement { index, measurement } => {
-                    out.u8(20);
-                    out.u32(*index as u32);
-                    crate::measure::put(out, measurement);
-                }
-                Edit::RemoveMeasurement { index } => {
-                    out.u8(21);
-                    out.u32(*index as u32);
-                }
-                other => unreachable!("`editing` makes no such edit: {other:?}"),
-            }
+            put_edit(out, &self.edit);
         }
 
         fn get(input: &mut In<'_>) -> Result<Self> {
             let label = input.str()?;
-            let edit = match input.u8()? {
-                0 => Edit::SetStates {
-                    splats: get_which(input)?,
-                    change: get_change(input)?,
-                },
-                // The values are checked against the splats when it's made.
-                1 => Edit::SetSplats {
-                    splats: input.pod()?,
-                    values: get_values(input)?,
-                },
-                2 => Edit::AddLayer {
-                    name: input.str()?,
-                    content: NewLayer::Splats(get_cloud(input, false)?),
-                    settings: Vec::new(),
-                    select: input.bool()?,
-                },
-                3 => Edit::ChangeLayer {
-                    layer: input.u32()? as usize,
-                    change: get_change_of_layer(input)?,
-                },
-                4 => Edit::SetPluginData {
-                    key: input.str()?,
-                    layer: input.some(|input| Ok(input.u32()? as usize))?,
-                    value: input.some(In::str)?,
-                },
-                5 => Edit::RemoveLayer {
-                    layer: input.u32()? as usize,
-                },
-                6 => Edit::DuplicateLayer {
-                    layer: input.u32()? as usize,
-                },
-                7 => Edit::MoveLayer {
-                    layer: input.u32()? as usize,
-                    target: input.u32()? as usize,
-                    above: input.bool()?,
-                },
-                8 => Edit::MergeLayer {
-                    src: input.u32()? as usize,
-                    dst: input.u32()? as usize,
-                },
-                9 => Edit::ApplyCrop {
-                    layer: input.u32()? as usize,
-                },
-                10 => Edit::ReduceSh {
-                    layer: input.u32()? as usize,
-                    keep: input.u8()?,
-                },
-                11 => Edit::MoveScene {
-                    scene_move: SceneMove {
-                        rotation: Quat::from_array(input.floats()?),
-                        scale: input.f32()?,
-                        translation: Vec3::from_array(input.floats()?),
-                    },
-                },
-                12 => Edit::SetUnits {
-                    per_meter: input.some(In::f32)?,
-                },
-                13 => Edit::MoveSelection {
-                    delta: Mat4::from_cols_array(&input.floats()?),
-                    soft: input.some(In::f32)?,
-                },
-                14 => Edit::MergeSplats {
-                    splats: input.pod()?,
-                    sizes: input.pod()?,
-                    weights: input.pod()?,
-                    merged: get_cloud(input, false)?,
-                },
-                15 => Edit::Paint {
-                    splats: input.pod()?,
-                    weights: input.pod()?,
-                    paint: get_paint(input)?,
-                },
-                16 => Edit::Deform {
-                    lattice: get_lattice(input)?,
-                },
-                17 => Edit::Select {
-                    splats: get_which(input)?,
-                    mode: get_mode(input)?,
-                },
-                18 => Edit::SetLighting {
-                    lighting: crate::host::get_lighting(input)?,
-                },
-                19 => Edit::AddMeasurement {
-                    measurement: crate::measure::get(input)?,
-                },
-                20 => Edit::ChangeMeasurement {
-                    index: input.u32()? as usize,
-                    measurement: crate::measure::get(input)?,
-                },
-                21 => Edit::RemoveMeasurement {
-                    index: input.u32()? as usize,
-                },
-                n => return Err(format!("edit {n}")),
-            };
+            let edit = get_edit(input)?;
             Ok(Self { label, edit })
         }
     }
+
+    fn put_edit(out: &mut Out, edit: &Edit) {
+        match edit {
+            Edit::SetStates { splats, change: c } => {
+                out.u8(0);
+                put_which(out, splats);
+                out.u8(change(*c));
+            }
+            Edit::SetSplats { splats, values } => {
+                out.u8(1);
+                out.pod(splats);
+                put_values(out, values);
+            }
+            Edit::AddLayer {
+                name,
+                content: NewLayer::Splats(cloud),
+                settings,
+                select,
+            } if settings.is_empty() => {
+                out.u8(2);
+                out.str(name);
+                put_cloud(out, cloud, true);
+                out.bool(*select);
+            }
+            Edit::ChangeLayer { layer, change } => {
+                out.u8(3);
+                out.u32(*layer as u32);
+                put_change(out, change);
+            }
+            Edit::SetPluginData { key, layer, value } => {
+                out.u8(4);
+                out.str(key);
+                out.some(layer.as_ref(), |out, l| out.u32(*l as u32));
+                out.some(value.as_ref(), |out, v| out.str(v));
+            }
+            Edit::RemoveLayer { layer } => {
+                out.u8(5);
+                out.u32(*layer as u32);
+            }
+            Edit::DuplicateLayer { layer } => {
+                out.u8(6);
+                out.u32(*layer as u32);
+            }
+            Edit::MoveLayer {
+                layer,
+                target,
+                above,
+            } => {
+                out.u8(7);
+                out.u32(*layer as u32);
+                out.u32(*target as u32);
+                out.bool(*above);
+            }
+            Edit::MergeLayer { src, dst } => {
+                out.u8(8);
+                out.u32(*src as u32);
+                out.u32(*dst as u32);
+            }
+            Edit::ApplyCrop { layer } => {
+                out.u8(9);
+                out.u32(*layer as u32);
+            }
+            Edit::ReduceSh { layer, keep } => {
+                out.u8(10);
+                out.u32(*layer as u32);
+                out.u8(*keep);
+            }
+            Edit::MoveScene { scene_move } => {
+                out.u8(11);
+                out.floats(&scene_move.rotation.to_array());
+                out.f32(scene_move.scale);
+                out.floats(&scene_move.translation.to_array());
+            }
+            Edit::SetUnits { per_meter } => {
+                out.u8(12);
+                out.some(per_meter.as_ref(), |out, u| out.f32(*u));
+            }
+            Edit::MoveSelection { delta, soft } => {
+                out.u8(13);
+                out.floats(&delta.to_cols_array());
+                out.some(soft.as_ref(), |out, r| out.f32(*r));
+            }
+            Edit::MergeSplats {
+                splats,
+                sizes,
+                weights,
+                merged,
+            } => {
+                out.u8(14);
+                out.pod(splats);
+                out.pod(sizes);
+                out.pod(weights);
+                put_cloud(out, merged, true);
+            }
+            Edit::Paint {
+                splats,
+                weights,
+                paint,
+            } => {
+                out.u8(15);
+                out.pod(splats);
+                out.pod(weights);
+                put_paint(out, paint);
+            }
+            Edit::Deform { lattice } => {
+                out.u8(16);
+                put_lattice(out, lattice);
+            }
+            Edit::Select { splats, mode: m } => {
+                out.u8(17);
+                put_which(out, splats);
+                out.u8(mode(*m));
+            }
+            Edit::SetLighting { lighting } => {
+                out.u8(18);
+                crate::host::put_lighting(out, lighting);
+            }
+            Edit::AddMeasurement { measurement } => {
+                out.u8(19);
+                crate::measure::put(out, measurement);
+            }
+            Edit::ChangeMeasurement { index, measurement } => {
+                out.u8(20);
+                out.u32(*index as u32);
+                crate::measure::put(out, measurement);
+            }
+            Edit::RemoveMeasurement { index } => {
+                out.u8(21);
+                out.u32(*index as u32);
+            }
+            Edit::Batch(parts) => {
+                out.u8(22);
+                out.len(parts.len());
+                parts.iter().for_each(|part| put_edit(out, part));
+            }
+            other => unreachable!("`editing` makes no such edit: {other:?}"),
+        }
+    }
+
+    fn get_edit(input: &mut In<'_>) -> Result<Edit> {
+        Ok(match input.u8()? {
+            0 => Edit::SetStates {
+                splats: get_which(input)?,
+                change: get_change(input)?,
+            },
+            // The values are checked against the splats when it's made.
+            1 => Edit::SetSplats {
+                splats: input.pod()?,
+                values: get_values(input)?,
+            },
+            2 => Edit::AddLayer {
+                name: input.str()?,
+                content: NewLayer::Splats(get_cloud(input, false)?),
+                settings: Vec::new(),
+                select: input.bool()?,
+            },
+            3 => Edit::ChangeLayer {
+                layer: input.u32()? as usize,
+                change: get_change_of_layer(input)?,
+            },
+            4 => Edit::SetPluginData {
+                key: input.str()?,
+                layer: input.some(|input| Ok(input.u32()? as usize))?,
+                value: input.some(In::str)?,
+            },
+            5 => Edit::RemoveLayer {
+                layer: input.u32()? as usize,
+            },
+            6 => Edit::DuplicateLayer {
+                layer: input.u32()? as usize,
+            },
+            7 => Edit::MoveLayer {
+                layer: input.u32()? as usize,
+                target: input.u32()? as usize,
+                above: input.bool()?,
+            },
+            8 => Edit::MergeLayer {
+                src: input.u32()? as usize,
+                dst: input.u32()? as usize,
+            },
+            9 => Edit::ApplyCrop {
+                layer: input.u32()? as usize,
+            },
+            10 => Edit::ReduceSh {
+                layer: input.u32()? as usize,
+                keep: input.u8()?,
+            },
+            11 => Edit::MoveScene {
+                scene_move: SceneMove {
+                    rotation: Quat::from_array(input.floats()?),
+                    scale: input.f32()?,
+                    translation: Vec3::from_array(input.floats()?),
+                },
+            },
+            12 => Edit::SetUnits {
+                per_meter: input.some(In::f32)?,
+            },
+            13 => Edit::MoveSelection {
+                delta: Mat4::from_cols_array(&input.floats()?),
+                soft: input.some(In::f32)?,
+            },
+            14 => Edit::MergeSplats {
+                splats: input.pod()?,
+                sizes: input.pod()?,
+                weights: input.pod()?,
+                merged: get_cloud(input, false)?,
+            },
+            15 => Edit::Paint {
+                splats: input.pod()?,
+                weights: input.pod()?,
+                paint: get_paint(input)?,
+            },
+            16 => Edit::Deform {
+                lattice: get_lattice(input)?,
+            },
+            17 => Edit::Select {
+                splats: get_which(input)?,
+                mode: get_mode(input)?,
+            },
+            18 => Edit::SetLighting {
+                lighting: crate::host::get_lighting(input)?,
+            },
+            19 => Edit::AddMeasurement {
+                measurement: crate::measure::get(input)?,
+            },
+            20 => Edit::ChangeMeasurement {
+                index: input.u32()? as usize,
+                measurement: crate::measure::get(input)?,
+            },
+            21 => Edit::RemoveMeasurement {
+                index: input.u32()? as usize,
+            },
+            22 => Edit::Batch(
+                (0..input.len()?)
+                    .map(|_| get_edit(input))
+                    .collect::<Result<_>>()?,
+            ),
+            n => return Err(format!("edit {n}")),
+        })
+    }
+}
+
+/// The host's side of a `step` handle: which step it opened. Public
+/// because the bindings name it in their public types.
+pub struct Step {
+    id: u64,
+}
+
+/// The step open in the call under way: its edits are `edits[start..]`.
+struct OpenStep {
+    id: u64,
+    label: String,
+    start: usize,
 }
 
 /// A store's part in edits.
@@ -497,6 +530,9 @@ pub(crate) struct EditState {
     /// A call that may edit is running.
     open: bool,
     edits: Vec<Labeled>,
+    step: Option<OpenStep>,
+    /// Steps opened so far, which numbers the next.
+    steps: u64,
     /// Splats the call's `add-layer`s add: indices up to the lent
     /// document's splats and these name splats.
     added: usize,
@@ -510,6 +546,8 @@ impl EditState {
         Self {
             open: false,
             edits: Vec::new(),
+            step: None,
+            steps: 0,
             added: 0,
             held: 0,
             room,
@@ -518,11 +556,7 @@ impl EditState {
 
     /// Keeps `edit`, which holds `bytes`.
     fn push(&mut self, label: String, edit: Edit, bytes: usize) -> Result<(), String> {
-        if !self.open {
-            return Err(
-                "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`".into(),
-            );
-        }
+        self.check_open()?;
         if self.held + bytes > self.room {
             return Err(too_large(self.room));
         }
@@ -538,6 +572,60 @@ impl EditState {
         Ok(())
     }
 
+    fn check_open(&self) -> Result<(), String> {
+        if self.open {
+            return Ok(());
+        }
+        Err(
+            "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`".into(),
+        )
+    }
+
+    /// Opens a step named `label`: the edits from here on are one.
+    fn open_step(&mut self, label: String) -> Result<u64, String> {
+        self.check_open()?;
+        if self.step.is_some() {
+            return Err("a step is open already: steps don't nest".into());
+        }
+        self.steps += 1;
+        self.step = Some(OpenStep {
+            id: self.steps,
+            label,
+            start: self.edits.len(),
+        });
+        Ok(self.steps)
+    }
+
+    /// Makes the open step's edits one, named its label, and closes it.
+    fn close_step(&mut self) {
+        let Some(step) = self.step.take() else {
+            return;
+        };
+        let parts: Vec<Edit> = self.edits.drain(step.start..).map(|e| e.edit).collect();
+        let edit = match <[Edit; 1]>::try_from(parts) {
+            Ok([one]) => one,
+            Err(parts) if parts.is_empty() => return,
+            Err(parts) => Edit::Batch(parts),
+        };
+        self.edits.push(Labeled {
+            label: step.label,
+            edit,
+        });
+    }
+
+    /// Takes back step `id`'s edits and closes it, if it's the one open.
+    fn cancel_step(&mut self, id: u64) -> Result<(), String> {
+        match &self.step {
+            Some(step) if step.id == id => {
+                self.edits.truncate(step.start);
+                self.added = added(&self.edits);
+                self.step = None;
+                Ok(())
+            }
+            _ => Err("the step is closed".into()),
+        }
+    }
+
     /// How many splats the call's edits may name.
     fn splats(&self) -> engine::Result<usize> {
         Ok(with_document(|doc| doc.splats().len())? + self.added)
@@ -546,7 +634,7 @@ impl EditState {
     /// The lighting as the call's edits leave it: its last `set-setting`'s,
     /// else the lent document's.
     fn lighting(&self) -> engine::Result<LightingSettings> {
-        let set = self.edits.iter().rev().find_map(|e| match &e.edit {
+        let set = flat(&self.edits).into_iter().rev().find_map(|e| match e {
             Edit::SetLighting { lighting } => Some(lighting.clone()),
             _ => None,
         });
@@ -557,9 +645,12 @@ impl EditState {
     }
 
     /// Keeps `lighting`: in the last edit if that sets the lighting with
-    /// `label` too, so that settings in a row are one undo step.
+    /// `label` too (and is in the open step, if one is), so that settings
+    /// in a row are one undo step.
     fn push_lighting(&mut self, label: String, lighting: LightingSettings) -> Result<(), String> {
+        let start = self.step.as_ref().map_or(0, |s| s.start);
         if self.open
+            && self.edits.len() > start
             && let Some(Labeled {
                 label: last,
                 edit: Edit::SetLighting { lighting: kept },
@@ -577,7 +668,7 @@ impl EditState {
     /// before are made.
     fn measurement(&self, index: u32) -> engine::Result<Result<usize, String>> {
         let kept = with_document(|doc| doc.measurements().len())?;
-        let count = self.edits.iter().fold(kept, |n, e| match e.edit {
+        let count = flat(&self.edits).into_iter().fold(kept, |n, e| match e {
             Edit::AddMeasurement { .. } => n + 1,
             Edit::RemoveMeasurement { .. } => n.saturating_sub(1),
             _ => n,
@@ -590,6 +681,13 @@ impl EditState {
 }
 
 impl Host for State {
+    fn open_step(&mut self, label: String) -> engine::Result<Result<Resource<Step>, String>> {
+        Ok(match self.edit.open_step(label) {
+            Ok(id) => Ok(self.table.push(Step { id })?),
+            Err(e) => Err(e),
+        })
+    }
+
     fn set_setting(
         &mut self,
         name: String,
@@ -1067,6 +1165,22 @@ impl PaintSettings {
     }
 }
 
+impl HostStep for State {
+    fn cancel(&mut self, step: Resource<Step>) -> engine::Result<Result<(), String>> {
+        let id = self.table.get(&step)?.id;
+        Ok(self.edit.cancel_step(id))
+    }
+
+    // Dropping the handle closes its step, if it's still open.
+    fn drop(&mut self, step: Resource<Step>) -> engine::Result<()> {
+        let id = self.table.delete(step)?.id;
+        if self.edit.step.as_ref().is_some_and(|s| s.id == id) {
+            self.edit.close_step();
+        }
+        Ok(())
+    }
+}
+
 impl HostPaint for State {
     fn new(&mut self) -> engine::Result<Resource<PaintSettings>> {
         Ok(self.table.push(PaintSettings(Paint::default()))?)
@@ -1359,10 +1473,13 @@ pub(crate) fn allowing<R>(
     let state = &mut store.data_mut().edit;
     state.open = true;
     state.edits.clear();
+    state.step = None;
     state.held = 0;
     state.added = 0;
     let result = f(store);
     let state = &mut store.data_mut().edit;
+    // A step still open closes with its call.
+    state.close_step();
     state.open = false;
     if !matches!(result, Ok(Ok(_))) {
         state.edits.clear();
@@ -1380,14 +1497,28 @@ pub(crate) fn take(store: &mut Store<State>) -> Vec<Labeled> {
 
 /// How many splats `edits` add.
 pub(crate) fn added(edits: &[Labeled]) -> usize {
-    let added = |e: &Labeled| match &e.edit {
+    let added = |e: &Edit| match e {
         Edit::AddLayer {
             content: NewLayer::Splats(cloud),
             ..
         } => cloud.len(),
         _ => 0,
     };
-    edits.iter().map(added).sum()
+    flat(edits).into_iter().map(added).sum()
+}
+
+/// `edits`, with a step's batch as its parts, in order.
+fn flat(edits: &[Labeled]) -> Vec<&Edit> {
+    // `'a` ties the edits gathered to the one they're borrowed from.
+    fn gather<'a>(edit: &'a Edit, into: &mut Vec<&'a Edit>) {
+        match edit {
+            Edit::Batch(parts) => parts.iter().for_each(|p| gather(p, into)),
+            edit => into.push(edit),
+        }
+    }
+    let mut all = Vec::new();
+    edits.iter().for_each(|e| gather(&e.edit, &mut all));
+    all
 }
 
 /// A `select` action's edit: the splats at `indices` but those past `len`
@@ -1728,6 +1859,10 @@ mod tests {
                 },
             },
             Edit::RemoveMeasurement { index: 1 },
+            Edit::Batch(vec![
+                Edit::SetUnits { per_meter: None },
+                Edit::Batch(vec![Edit::RemoveLayer { layer: 0 }]),
+            ]),
         ];
         for edit in edits {
             let edit = labeled("Label", edit);

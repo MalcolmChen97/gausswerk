@@ -757,10 +757,6 @@ fn edits_hold_only_what_the_wit_can_carry() {
 #[test]
 fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
-    const MEASUREMENTS: &str = "plugins can't read or keep measurements yet \
-        (`sandboxed-plugin-gaps.md`, measure)";
-    const LIGHTING: &str = "plugins can't read or set the scene's lighting yet \
-        (`sandboxed-plugin-gaps.md`, lighting)";
     const BY_NAME: &str = "settings set by name, a part at a time \
         (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
     // A kind, and its `editing` function or what it waits for.
@@ -792,11 +788,15 @@ fn every_edit_has_its_wit_function() {
                 ("ChangeLayer", Ok("set-layer-visible")),
                 ("MoveScene", Ok("move-scene")),
                 ("SetUnits", Ok("set-units")),
-                ("AddMeasurement", Err(MEASUREMENTS)),
-                ("ChangeMeasurement", Err(MEASUREMENTS)),
-                ("RemoveMeasurement", Err(MEASUREMENTS)),
-                ("SetLighting", Err(LIGHTING)),
-                ("SetEnvironment", Err(LIGHTING)),
+                ("AddMeasurement", Ok("add-measurement")),
+                ("ChangeMeasurement", Ok("change-measurement")),
+                ("RemoveMeasurement", Ok("remove-measurement")),
+                ("SetLighting", Ok("set-setting")),
+                (
+                    "SetEnvironment",
+                    Err("plugins can't hand over an environment map's pixels yet \
+                     (`sandboxed-plugin-gaps.md`, lighting)"),
+                ),
                 ("SetPluginData", Ok("set-plugin-data")),
                 ("Paint", Ok("paint-splats")),
                 ("PaintFaces", Err(MESHES)),
@@ -804,11 +804,7 @@ fn every_edit_has_its_wit_function() {
                 ("Deform", Ok("deform")),
                 ("ApplyCrop", Ok("apply-crop")),
                 ("ReduceSh", Ok("reduce-sh")),
-                (
-                    "Batch",
-                    Err("a call's edits are an undo step each until the step that \
-                     stays open (`sandboxed-plugin-gaps.md`)"),
-                ),
+                ("Batch", Ok("open-step")),
             ],
         ),
         (

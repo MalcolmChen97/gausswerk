@@ -95,6 +95,12 @@ pub fn items() -> Vec<MenuItem> {
             "Lights the scene with a low, warm sun that casts shadows.",
         ),
         item(
+            "meters",
+            "Scale to Meters",
+            Menu::View,
+            "Scales the scene so that its units are meters, once a known length has been measured.",
+        ),
+        item(
             "describe",
             "Describe the Scene",
             Menu::View,
@@ -136,6 +142,12 @@ pub fn items() -> Vec<MenuItem> {
                 "Edit Layers",
                 Menu::Edit,
                 "Renames, moves, relights, copies and reduces layer 0, and doubles the scene.",
+            ),
+            item(
+                "step-edits",
+                "Edits in Steps",
+                Menu::Edit,
+                "Hides and locks a splat as one step, and deletes one in a step it cancels.",
             ),
             item(
                 "light-measure",
@@ -205,6 +217,7 @@ pub fn run(id: String, doc: &Document) -> Result<Vec<Action>, String> {
         "axes" => edits::add_axes(),
         "describe" => Ok(scene::describe(doc)),
         "golden" => scene::golden_hour(),
+        "meters" => scene::scale_to_meters(doc),
         "hide-others" => scene::hide_others(doc),
         "show-hidden" => scene::show_hidden(doc),
         "ask-app" if cfg!(feature = "misbehave") => scene::ask_app(),
@@ -236,6 +249,7 @@ pub fn run(id: String, doc: &Document) -> Result<Vec<Action>, String> {
         "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(),
         "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
         "light-measure" if cfg!(feature = "misbehave") => scene::light_and_measure(doc),
+        "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
         "brighter" => select_brighter(doc),

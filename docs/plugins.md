@@ -763,7 +763,10 @@ undoable edits.
   (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
   `select-set` and `change-set-states` (of a `splat-set`: all, the selected or
   unselected, a layer's, or a mask), called while a call runs, each made an undoable
-  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes. The
+  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes. Edits
+  asked for while a step is open (`open-step`, named by its label) are one undo step
+  instead, as Scale to Meters' move and units are; the step closes when its handle is
+  dropped or the call returns, and `cancel` takes its edits back. The
   Layers panel lists the layers as the app's Layers panel orders them (the document's
   `layer-order`, which `move-layer` goes by) and offers Apply Crop where a crop is on
   (`layer-cropped`).

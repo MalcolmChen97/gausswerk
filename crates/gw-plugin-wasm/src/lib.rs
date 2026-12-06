@@ -149,6 +149,7 @@ mod bindings {
             "gausswerk:plugin/mesh-io.mesh-scene": crate::mesh::Writing,
             "gausswerk:plugin/files.resolver": crate::files::Lent,
             "gausswerk:plugin/editing.paint": crate::edit::PaintSettings,
+            "gausswerk:plugin/editing.step": crate::edit::Step,
         },
     });
 }

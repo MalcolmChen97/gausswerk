@@ -941,6 +941,20 @@ interface editing {
     // Removes measurement `index`; those after it move down one. Since
     // 0.2.3.
     remove-measurement: func(index: u32, label: string) -> result<_, string>;
+
+    // A step: the edits asked for while it's open are one undo step named
+    // its label (theirs are ignored), as Set length's move and units are.
+    // It closes when its handle is dropped or its call returns, whichever
+    // comes first; a handle kept past its call does nothing. Since 0.2.3.
+    resource step {
+        // Takes back the edits asked for since the step opened, and closes
+        // it. Fails once it's closed.
+        cancel: func() -> result<_, string>;
+    }
+
+    // Opens a step named `label`. Fails while another is open (steps
+    // don't nest) or outside the calls that may edit. Since 0.2.3.
+    open-step: func(label: string) -> result<step, string>;
     // Moves the selected splats (or, with none selected, the active layer)
     // by `delta`, a 4x4 matrix column by column in the scene's space; with
     // `soft`, what's within that distance of the selection too, less the

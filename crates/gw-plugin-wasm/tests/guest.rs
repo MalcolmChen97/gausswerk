@@ -2197,6 +2197,50 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
     assert_eq!(doc.units_per_meter(), None);
 }
 
+/// Edits asked for in a step are one undo step; a cancelled step's are
+/// gone. Steps don't nest, and a closed one can't be cancelled.
+#[test]
+fn a_plugin_groups_edits_in_steps() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let before = doc.state_counts();
+    let (done, status) = edit_in_app(&mut registry, "Edits in Steps", &mut doc);
+    assert_eq!(
+        status.as_deref(),
+        Some("a step is open already: steps don't nest; the step is closed")
+    );
+    assert_eq!(done.done_names().collect::<Vec<_>>(), ["Hide and Lock"]);
+    let states = doc.states();
+    assert!(states[1].is_hidden() && states[2].is_locked());
+    assert!(!states[3].is_deleted(), "cancelled");
+    undo(done, &mut doc);
+    assert_eq!(doc.state_counts(), before);
+}
+
+/// Scale to Meters moves the scene and sets its units as one undo step.
+#[test]
+fn a_plugin_scales_the_scene_to_meters_in_one_step() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    doc.set_units_per_meter(Some(2.0));
+    let (done, status) = edit_in_app(&mut registry, "Scale to Meters", &mut doc);
+    assert_eq!(status, None);
+    assert_eq!(done.done_names().collect::<Vec<_>>(), ["Scale to Meters"]);
+    assert_eq!(doc.units_per_meter(), Some(1.0));
+    assert_eq!(doc.layers()[0].transform.scale, Vec3::splat(0.5));
+    undo(done, &mut doc);
+    assert_eq!(doc.units_per_meter(), Some(2.0));
+    assert_eq!(doc.layers()[0].transform.scale, Vec3::ONE);
+}
+
 /// Golden Hour sets four of the lighting's settings by name, as one undo
 /// step.
 #[test]

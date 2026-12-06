@@ -33,7 +33,7 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Shortcuts, enabled state, selection bar buttons; mesh faces | design |
-| clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces; one undo step per paste | design |
+| clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
@@ -64,7 +64,8 @@ Before adding a seam:
    shared options, crop shapes, as tools' keys already are. Checked when called, not
    linked; a name the app dropped answers nothing.
 4. **Primitives and a way to group them**, not a function per feature: Level Scene, Set
-   length, a paste or applying a crop are a few primitive edits as one undo step.
+   length, a paste or applying a crop are a few primitive edits in one step
+   (`open-step`).
 5. **What the host needs within a frame, the plugin tells it by calling in**
    (`menu-control.set-enabled(id, on, why)`), since imports grow and exported records
    don't.
@@ -73,26 +74,27 @@ Before adding a seam:
 
 ### A step that stays open
 
-Previews, amended selections, several edits as one undo step and edits made on leaving a
-tool are one thing: an edit step the plugin opens, refills while the host shows it, then
-commits or drops.
+`editing.open-step` makes a call's edits one undo step; the step closes when its handle
+is dropped or its call returns. Previews, amended selections and edits made on leaving a
+tool are the same step kept open past its call: refilled at each round of a drag while
+the host shows it, then closed or cancelled. Kept open is a choice the guest makes when
+it opens one (a new function, as a step closing with its call is fixed within 0.2):
 
 ```wit
-// In `editing`. `editing` calls made while a step is open go into it, shown
-// as a preview until committed (one undoable edit named `label`) or dropped.
-open-step: func(label: string) -> step;
+// In `editing`: a step shown as a preview until it's closed or cancelled,
+// across calls.
+open-preview: func(label: string) -> result<step, string>;
 
 resource step {
+    cancel: func() -> result<_, string>;
     clear: func();      // for the next round of a drag
-    commit: func() -> result<_, string>;
-    drop: func();
 }
 ```
 
 The host shows what it can preview cheaply that way (a layer's transform or settings, a
 crop, the selection) and applies and undoes the rest, which copies what it changes: fine
-for a few hundred splats, not a lattice over a million. Open: how long a step outlives
-its call, and what a job's step means.
+for a few hundred splats, not a lattice over a million. Open: what a job's preview
+means, and a preview left open when its tool is left.
 
 ### Widgets and marks first
 
@@ -146,10 +148,9 @@ choose between:
 2. **Layers' color adjustment** read as its effect, set by name like contact shadows.
    Users: paint, similar, attributes, clipboard, fill, layers.
 3. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
-4. **Previews, amended selections and one undo step per call** through the step, not a
-   `preview-*` function or flag each (today only a tool's `hits` and a job make one
-   step of a call's edits). Users: transform, align, crop, layers, outliner, similar,
-   attributes, clipboard, measure.
+4. **Previews and amended selections** through a step kept open, not a `preview-*`
+   function or flag each. Users: transform, align, crop, layers, similar, attributes,
+   lighting.
 5. **Menu items and panels:** shortcuts as names, state by calling in, submenus, groups,
    selection bar buttons, clipboard commands; panels' dialog and Properties placement,
    their selection bar buttons (`Panel::selection_bar`), icon, keywords, and modifier
@@ -202,8 +203,8 @@ choose between:
 
 ## Where to start
 
-1. The step, with crops by shape name: crop, transform, the lattice's apply on leaving,
-   most of layers, a paste and Set length as one undo step.
+1. The step kept open, with crops by shape name: crop, transform, the lattice's apply on
+   leaving, most of layers.
 2. The camera's focus, the transform target and colors as shown: fill, primitives, paint,
    similar and the rest of transform.
 3. View settings by name, as the lighting's are, and menu state by calling in:

@@ -280,6 +280,11 @@ only.
   `remove-measurement` edit them (a record with its kind by name). The example's Golden
   Hour lights the scene with a low, warm sun, and its Tape Measure keeps what it
   measured on Enter.
+- **Sandboxed plugins make several edits one undo step** (WIT 0.2.3): the edits asked
+  for while a step is open (`editing.open-step`, named by its label) are one undoable
+  edit; the step closes when its handle is dropped or the call returns, and `cancel`
+  takes its edits back. The example's Scale to Meters moves the scene and sets its
+  units in one step, as Set length does.
 - **Breaking: `Tool::group`, `ToolGroup`, `Panel::category` and `PanelCategory` are
   gone**: give `Tool::role` and `Panel::role` instead, `Panel::is_outliner` for the
   outliner and `Panel::icon` for a panel's icon.
