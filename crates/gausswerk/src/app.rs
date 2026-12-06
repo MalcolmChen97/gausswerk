@@ -619,7 +619,25 @@ impl GausswerkApp {
             selection: self.selecting.pending.is_some(),
             job: self.jobs.running().map(|(name, _)| name.to_owned()),
             saving: self.is_saving(),
+            preview: self.viewport.preview.clone(),
         }
+    }
+
+    /// What keeps the active tool's edits from running: what keeps
+    /// anyone's, but its own preview.
+    fn tool_busy(&self) -> Busy {
+        Busy {
+            preview: None,
+            ..self.busy()
+        }
+    }
+
+    /// Whether the active tool's edits run now: as [`Self::can_edit`], but
+    /// its own preview doesn't stop them. Other edits that get this far
+    /// came from the tool, as the others' contexts drop theirs meanwhile
+    /// ([`gw_plugin_api::Busy::preview`]).
+    fn tool_can_edit(&self) -> bool {
+        self.document.is_some() && self.tool_busy().allows_edits()
     }
 
     /// The lighting the viewport renders with: the scene's, on the theme's
@@ -919,7 +937,7 @@ impl GausswerkApp {
             // busy for good. (A finished one is still read back and applied.)
             self.selecting.drop_unfinished();
             if let Some(named) = pending
-                && self.can_edit()
+                && self.tool_can_edit()
             {
                 self.apply_edit(named);
             }

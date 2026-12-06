@@ -375,8 +375,9 @@ kind has its `editing` function in the WIT, or says what it waits for. Deleting 
 sets a flag; deleted splats are dropped when the file is saved, which keeps undo cheap.
 
 Edits and selections only run while `ctx.can_edit()` is true (not while a job runs, a
-selection is worked out on the GPU or a project is saved). Grey out your buttons with it,
-and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
+selection is worked out on the GPU, a project is saved, or a command with handles shows
+its preview: `Busy::preview`, which the command's own context leaves out). Grey out your
+buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 
 ### What else the context offers
 

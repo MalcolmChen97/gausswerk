@@ -205,7 +205,7 @@ impl GausswerkApp {
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Edit(named) => {
-                    if self.can_edit() {
+                    if self.tool_can_edit() {
                         self.apply_edit(named);
                     }
                 }

@@ -232,8 +232,10 @@ impl VolumeSection {
                 i.pointer.primary_down(),
             )
         });
+        // Edits held back (a job runs): the dots show, but don't move.
         if self.face_drag.is_none()
             && pressed
+            && ctx.can_edit()
             && ctx.response().hovered()
             && let Some(pos) = pointer
             && let Some((d, volume, axis, sign)) = nearest_dot(ctx, layer, active, crop, pos)
@@ -481,7 +483,7 @@ impl Panel for VolumeSection {
                     .is_some_and(|(d, ..)| d <= HANDLE_REACH)
             });
         let hovered = ctx.response().hovered();
-        self.face_drag.is_some() || (hovered && near)
+        self.face_drag.is_some() || (hovered && near && ctx.can_edit())
     }
 }
 

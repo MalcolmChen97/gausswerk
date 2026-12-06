@@ -141,10 +141,12 @@ impl SunHandle {
             )
         });
         let sun = ctx.lighting().sun_direction(camera.up_frame);
-        let near = pointer.is_some_and(|pos| {
-            to_screen(&view, rect, dome.point(sun))
-                .is_some_and(|at| at.distance(pos) <= HANDLE_REACH)
-        });
+        // Edits held back (a job runs): the sun shows, but doesn't move.
+        let near = ctx.can_edit()
+            && pointer.is_some_and(|pos| {
+                to_screen(&view, rect, dome.point(sun))
+                    .is_some_and(|at| at.distance(pos) <= HANDLE_REACH)
+            });
         if self.drag.is_none() && pressed && near && ctx.response().hovered() {
             self.drag = Some(Drag {
                 far: dome.is_far(sun),

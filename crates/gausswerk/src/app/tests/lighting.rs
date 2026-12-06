@@ -676,4 +676,30 @@ fn the_sun_is_dragged_on_its_dome() {
     assert!(heading.x > 0.0, "{heading}");
     // The tool never saw the drags: nothing was selected.
     assert_eq!(selected(&harness), 0);
+
+    // While a job runs, the sun shows but doesn't move, and the Scene's
+    // sections are disabled.
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let waits = gate.clone();
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::RunJob(Job {
+            name: "Test Job".into(),
+            handle: JobHandle::default(),
+            work: Box::new(move |_: &gw_plugin_api::Progress| {
+                waits.wait();
+                Ok(JobOutput::default())
+            }),
+        }));
+    harness.run_steps(2);
+    let before = harness.state().shared.lighting.clone();
+    // The sun stayed under the pointer, at `right`.
+    drag(&mut harness, right, right + egui::vec2(0.0, 40.0));
+    assert_eq!(harness.state().shared.lighting, before);
+    use egui_kittest::kittest::NodeT as _;
+    let toggle = harness.get_by_label("Relight splats");
+    assert!(toggle.accesskit_node().is_disabled());
+    gate.wait();
+    finish_job(&mut harness);
 }

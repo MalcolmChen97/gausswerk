@@ -167,9 +167,11 @@ impl MeasurementSection {
             )
         });
         let nearest = pointer.and_then(|pos| self.nearest_point(ctx, active, pos));
-        let near = nearest.is_some_and(|(d, ..)| d <= HANDLE_REACH);
+        // Edits held back (a job runs): the points show, but don't move.
+        let near = nearest.is_some_and(|(d, ..)| d <= HANDLE_REACH) && ctx.can_edit();
         if self.drag.is_none()
             && pressed
+            && near
             && ctx.response().hovered()
             && let Some((d, measurement, point)) = nearest
             && d <= HANDLE_REACH

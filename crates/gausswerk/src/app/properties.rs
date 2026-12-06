@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use gw_core::Document;
-use gw_plugin_api::{ActiveObject, EditorContext, Panel, icons};
+use gw_plugin_api::{ActiveObject, Busy, EditorContext, Panel, icons};
 
 use super::GausswerkApp;
 use super::shared::Shared;
@@ -54,6 +54,15 @@ impl GausswerkApp {
     pub(super) fn properties_tab(&mut self, ui: &mut egui::Ui) {
         let camera = self.camera_focus();
         let busy = self.busy();
+        // Sections change the scene directly: disabled, saying why, while a
+        // job, a save or a command's preview holds edits back. Not while a
+        // selection is worked out: that takes a frame or two, and they'd
+        // flicker.
+        let held = Busy {
+            selection: false,
+            ..busy.clone()
+        }
+        .why_no_edit();
         let reveal = self.reveal_section.take();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
@@ -91,13 +100,25 @@ impl GausswerkApp {
             // `title()` borrows the panel, which `ui` needs mutably.
             let title = panel.title().to_owned();
             let is_open = open.as_ref() == Some(&title);
-            if section_row(ui, &title, is_open, row > 0, panel, &mut ctx) {
+            let line = row > 0;
+            if section_row(
+                ui,
+                (&title, is_open, line),
+                held.as_deref(),
+                panel,
+                &mut ctx,
+            ) {
                 *open = (!is_open).then(|| title.clone());
             }
             // A section of another object's opens as it was, not animated.
             let id = ui.id().with(("section", &title, object));
             super::folding::fold_body(ui, id, open.as_ref() == Some(&title), |ui| {
-                ui.indent(("section", &title), |ui| panel.ui(ui, &mut ctx));
+                let body = ui.add_enabled_ui(held.is_none(), |ui| {
+                    ui.indent(("section", &title), |ui| panel.ui(ui, &mut ctx));
+                });
+                if let Some(why) = &held {
+                    body.response.on_disabled_hover_text(why);
+                }
                 ui.add_space(6.0);
             });
         }
@@ -106,15 +127,14 @@ impl GausswerkApp {
 
 /// The row of section `title`: a hairline above if `line`, its title, a
 /// dot while it's edited, then at the right end the fold arrow, its row
-/// controls and its summary. A click on the row, off its controls, opens or
+/// controls (disabled while `held`, with the reason) and its summary. A click on the row, off its controls, opens or
 /// folds it: returns whether it was clicked. The row is one button for
 /// assistive technology and tests, named by the title, so the title is
 /// painted, not a label of its own.
 fn section_row(
     ui: &mut egui::Ui,
-    title: &str,
-    open: bool,
-    line: bool,
+    (title, open, line): (&str, bool, bool),
+    held: Option<&str>,
     panel: &mut dyn Panel,
     ctx: &mut EditorContext<'_>,
 ) -> bool {
@@ -168,7 +188,10 @@ fn section_row(
                 icons::CARET_RIGHT
             };
             ui.label(egui::RichText::new(arrow).color(visuals.weak_text_color()));
-            panel.row_ui(ui, ctx);
+            let controls = ui.add_enabled_ui(held.is_none(), |ui| panel.row_ui(ui, ctx));
+            if let Some(why) = held {
+                controls.response.on_disabled_hover_text(why);
+            }
             if let Some(summary) = summary {
                 ui.add(egui::Label::new(egui::RichText::new(summary).weak()).truncate());
             }

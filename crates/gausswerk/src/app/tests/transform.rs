@@ -244,6 +244,13 @@ fn lattice_bends_the_selection() {
     shot(&mut harness, "lattice_bent");
     assert_eq!(positions(&harness), original, "only previewed so far");
 
+    // While the bend shows, nothing else changes the scene: Delete waits.
+    assert_eq!(harness.state().busy().preview.as_deref(), Some("Lattice"));
+    key(&mut harness, Key::Delete, Modifiers::NONE);
+    harness.step();
+    assert_eq!(edits(&harness), before);
+    assert_eq!(selected(&harness), original.len());
+
     // Undo steps back inside the tool: applying then does nothing.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Enter, Modifiers::NONE);

@@ -951,6 +951,8 @@ pub trait Panel {
     /// what it draws. Return whether the pointer is on a handle or dragging
     /// one: while it is, the tool sees the viewport as not hovered, so a
     /// press there is the handles' alone. `false` (the default): none.
+    /// While [`EditorContext::can_edit`] is false (a job runs), draw them
+    /// but start no drag and return `false`: their edits would be dropped.
     fn handles(&mut self, _ctx: &mut ToolContext<'_>) -> bool {
         false
     }
@@ -1885,18 +1887,25 @@ pub struct Busy {
     pub job: Option<String>,
     /// A project save is writing the document.
     pub saving: bool,
+    /// The command with handles whose preview shows (a bent lattice, an
+    /// alignment placed), if any: the scene keeps still under it, so
+    /// everything but that command waits. The command's own context
+    /// doesn't have it.
+    pub preview: Option<String>,
 }
 
 impl Busy {
     /// Whether nothing keeps edits from running.
     pub fn allows_edits(&self) -> bool {
-        !self.selection && self.job.is_none() && !self.saving
+        !self.selection && self.job.is_none() && !self.saving && self.preview.is_none()
     }
 
     /// Why edits don't run now (`None` when they do).
     pub fn why_no_edit(&self) -> Option<String> {
         if self.job.is_some() {
             self.why_no_job()
+        } else if let Some(command) = &self.preview {
+            Some(format!("Apply or cancel {command} first."))
         } else if self.selection {
             Some("Wait for the selection to finish.".into())
         } else if self.saving {
@@ -2211,9 +2220,10 @@ impl<'a> EditorContext<'a> {
         self.active_object
     }
 
-    /// Whether edits run now: no selection is being worked out, no job runs
-    /// and no project is being saved. Edits asked for meanwhile are dropped,
-    /// and so are selections: check this before starting one too.
+    /// Whether edits run now: no selection is being worked out, no job runs,
+    /// no project is being saved and no other command's preview shows
+    /// ([`Busy::preview`]). Edits asked for meanwhile are dropped, and so
+    /// are selections: check this before starting one too.
     pub fn can_edit(&self) -> bool {
         self.busy.allows_edits()
     }
@@ -2238,7 +2248,7 @@ impl<'a> EditorContext<'a> {
     /// adds no undo step.
     pub fn edit(&mut self, name: impl Into<String>, edit: Edit) {
         let named = Named::new(name, edit, self.document);
-        self.actions.push(ToolAction::Edit(named));
+        self.edit_named(named);
     }
 
     /// Asks for an edit made earlier, against the document as it was then
@@ -2247,7 +2257,11 @@ impl<'a> EditorContext<'a> {
     /// an undo has since taken away what it names, or it's for another
     /// document.
     pub fn edit_named(&mut self, named: Named) {
-        self.actions.push(ToolAction::Edit(named));
+        // Another command's preview shows: the edit would change the scene
+        // under it.
+        if self.busy.preview.is_none() {
+            self.actions.push(ToolAction::Edit(named));
+        }
     }
 
     /// Queues a GPU selection step. At most one is evaluated per frame; later
@@ -2326,6 +2340,9 @@ impl<'a> EditorContext<'a> {
     /// Applies a world-space transform to the target (the selection, or the
     /// whole cloud if nothing is selected).
     pub fn commit_transform(&mut self, delta: Mat4, name: impl Into<String>) {
+        if self.busy.preview.is_some() {
+            return;
+        }
         self.actions.push(ToolAction::CommitTransform {
             delta,
             name: name.into(),

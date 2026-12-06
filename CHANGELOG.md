@@ -10,6 +10,15 @@ only.
 
 ### Changed
 
+- **A command with handles keeps the scene still while its preview shows.** With a
+  lattice bent or an alignment placed, sections, undo, Delete and the other edits wait
+  until it's applied or cancelled, and say so; before, they changed the scene under the
+  preview, which was then applied to what it no longer fit. The active object's handles
+  don't show while such a command is open.
+- **While a job runs or a project is saved, the sections are disabled and say why**, and the
+  active object's handles (crop volume faces, measurement points, the sun) show but don't
+  move. Before, they could be dragged and snapped back, or, for the lighting, changed the
+  scene under the job.
 - **The sun has a handle in the viewport.** With the Scene picked and the sun on, the sun
   sits on a dome around the orbit point: dragged, it stays under the pointer, and past the
   dome's outline it slides along the edge and comes back on the far half, drawn fainter.
@@ -146,6 +155,12 @@ only.
 
 ### Plugin API
 
+- **Breaking: `Busy` has a `preview` field**: the command with handles whose preview
+  shows. Edits (`ctx.edit`, `edit_named`, `commit_transform`) asked meanwhile from any
+  context but that command's are dropped, and `can_edit()` is false there. Build a `Busy`
+  with `..Busy::default()`.
+- **`Panel::handles` starts no drag while `can_edit()` is false** (a job runs, a project is
+  saved): draw the handles, but return `false`, as the built-in ones do.
 - **`LightingSettings::sun_direction` and `point_sun`**: the sun's world direction from its
   azimuth and elevation, and back, for the scene's up (`CameraFocus::up_frame`). The kit's
   **`overlay::pointer_ray`** is the line through the scene under a point of the viewport.

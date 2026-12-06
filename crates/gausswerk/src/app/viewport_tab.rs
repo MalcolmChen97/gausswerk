@@ -63,6 +63,10 @@ pub(super) struct ViewportTab {
     /// one, or dragging one): the tool sees the viewport as not hovered
     /// ([`gw_plugin_api::Panel::handles`]).
     handles_hot: bool,
+    /// The command with handles whose preview showed last frame: until it's
+    /// applied or cancelled, nothing else changes the scene
+    /// ([`gw_plugin_api::Busy::preview`]).
+    pub(super) preview: Option<String>,
     /// Where the splats get drawn this frame.
     pub(super) slot: Option<ViewportSlot>,
     /// In the Floating theme, where the viewport is drawn under the whole
@@ -81,6 +85,7 @@ impl Default for ViewportTab {
             press: false,
             press_cancelled: false,
             handles_hot: false,
+            preview: None,
             slot: None,
             backdrop: None,
         }
@@ -300,6 +305,10 @@ impl GausswerkApp {
     /// it from the tool next frame.
     fn run_handles(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.viewport.handles_hot = false;
+        // A command with handles owns the pointer.
+        if self.dialogs.tool_command().is_some() {
+            return;
+        }
         let busy = self.busy();
         let camera = self.camera_focus();
         let view = self.view_info(response.rect);
@@ -329,7 +338,9 @@ impl GausswerkApp {
     /// viewport, keeping its actions for when every panel has been drawn.
     fn run_tool(&mut self, ui: &mut egui::Ui, response: &egui::Response) {
         let rect = response.rect;
-        let busy = self.busy();
+        // The tool's own preview doesn't stop it.
+        let busy = self.tool_busy();
+        self.viewport.preview = None;
         let camera = self.camera_focus();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
@@ -380,7 +391,22 @@ impl GausswerkApp {
             ToolAction::PreviewTransform(delta) => Some(*delta),
             _ => None,
         });
+        let previews = actions.iter().any(|a| {
+            matches!(
+                a,
+                ToolAction::PreviewTransform(_)
+                    | ToolAction::PreviewLayer { .. }
+                    | ToolAction::PreviewLattice(_)
+            )
+        });
         self.frame_actions.extend(actions);
+        if previews
+            && let Some(i) = self.dialogs.tool_command()
+            && self.active_tool == Some(i)
+            && !self.target.editing_axes
+        {
+            self.viewport.preview = Some(self.registry.tools_mut()[i].name().to_owned());
+        }
     }
 
     /// Lets every panel, then every tool that isn't running, draw over the

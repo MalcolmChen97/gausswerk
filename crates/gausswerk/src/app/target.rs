@@ -55,7 +55,7 @@ impl GausswerkApp {
         let soft = self
             .soft_field()
             .map(|_| self.shared.transform_settings.soft_radius);
-        if !self.can_edit() {
+        if !self.tool_can_edit() {
             return;
         }
         let frame = self
