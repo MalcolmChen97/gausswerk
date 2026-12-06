@@ -517,6 +517,21 @@ impl GausswerkApp {
             return false;
         };
         let name = named.name.clone();
+        // Selecting (or selecting nothing) hands the active object back to
+        // its layer when it's a part of one, a node or a crop volume: Move
+        // then moves the selection, and the outline and handles of what it
+        // no longer moves go (`docs/ux-grammar.md`).
+        if only_selects(&named.edit)
+            && let Some(object) = self.shared.active_object
+            && matches!(
+                object,
+                gw_plugin_api::ActiveObject::Node { .. }
+                    | gw_plugin_api::ActiveObject::CropVolume { .. }
+            )
+            && let Some(layer) = object.layer()
+        {
+            self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));
+        }
         match self.history.apply(doc, named) {
             Ok(true) => {
                 self.events.push(AppEvent::Edited { name });
@@ -1334,3 +1349,12 @@ impl eframe::App for GausswerkApp {
 
 #[cfg(test)]
 mod tests;
+
+/// Whether `edit` changes the selection and nothing else.
+fn only_selects(edit: &Edit) -> bool {
+    match edit {
+        Edit::Select { .. } | Edit::SelectFaces { .. } => true,
+        Edit::Batch(parts) => !parts.is_empty() && parts.iter().all(only_selects),
+        _ => false,
+    }
+}

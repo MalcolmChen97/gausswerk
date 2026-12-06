@@ -227,7 +227,9 @@ flyouts and the palette. Choose its kind by what it's for:
   crop volume's face dots and gizmo): called every frame the object is active, whatever
   tool is active, after the tool, it draws them, drags them through its `ToolContext`, and
   returns whether the pointer is on one or dragging one, which keeps the press from the
-  tool;
+  tool. The tool runs first, so `ctx.layer_preview` there gives the layer as the tool
+  previews it this frame, for handles that follow a drag (a crop volume's dots while Move
+  drags it);
 - a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
   (Decimate, Fill Holes, the example's Thin Out), opened in its panel at the viewport's
   lower left from the flyout of its `role` on the rail (a `Role`, as for tools) or the

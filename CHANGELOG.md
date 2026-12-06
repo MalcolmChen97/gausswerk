@@ -67,7 +67,9 @@ only.
 - **The selection bar names the object the selection lies in** ("2 faces selected in
   Seat"), when one holds all of it: a click on the name makes it the active object and
   clears the selection, so Move then moves it. Crop fitted to the selection clears it too,
-  in the same undo step.
+  in the same undo step. Selecting splats or faces, or nothing, while a node or a crop
+  volume is active makes its layer the active object, so its outline and handles go
+  rather than stay on screen while Move moves the selection.
 - **One column instead of docked panels.** Beside the viewport, one card: the layer tree
   and the active object's header on top, then its sections. A page from the Edit or View
   menu or the palette (History, a plugin's panel) opens in the sections' place; × or
@@ -126,6 +128,8 @@ only.
   drawn and dragged whatever tool is active; while the pointer is on one, the tool sees the
   viewport as not hovered. **`ActiveObject::CropVolume`** is a splat layer's crop volume,
   and **`AppliesTo::crop_volumes`** (`AppliesTo::CROP_VOLUMES`) a section's for it.
+- **`EditorContext::layer_preview`**: a layer as previewed so far this frame, for
+  handles that follow what the tool drags.
 - **`MenuItem::role`** puts a menu item on the rail, in its role's flyout after the tools,
   as a one-click action with **`MenuItem::icon`**.
 - **Breaking: a crop's volumes are turned on and off one by one**: `Crop::enabled` is

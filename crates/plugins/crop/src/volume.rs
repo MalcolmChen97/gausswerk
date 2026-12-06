@@ -450,7 +450,7 @@ impl Panel for VolumeSection {
             .flatten();
         let why_not = selection
             .is_none()
-            .then_some("Select splats of the layer first.");
+            .then_some("Select splats of the layer, then pick this volume again in the outliner.");
         if widgets::add_unless(ui, why_not, egui::Button::new("Fit to selection"))
             .on_hover_text("Size and place the volume around the selected splats")
             .clicked()
@@ -479,7 +479,13 @@ impl Panel for VolumeSection {
         if let Some(shown) = &dragged {
             preview(ctx, layer, shown.clone());
         }
-        let shown = dragged.unwrap_or(crop);
+        // Else as the tool previews it (Move dragging the volume).
+        let shown = dragged.unwrap_or_else(|| {
+            ctx.layer_preview(layer)
+                .and_then(|l| l.crop.clone())
+                .filter(|c| c.volumes.len() == crop.volumes.len())
+                .unwrap_or(crop)
+        });
         let placed = ctx.document().layers()[layer].transform.matrix();
         // The active volume last, on top.
         let order = (0..shown.volumes.len())

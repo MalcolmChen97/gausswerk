@@ -1383,8 +1383,12 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     harness.step();
     assert_eq!(gw_core::layer::flatten(doc(&harness)).len(), kept);
 
-    // Apply this volume, in its ⋯: the cut splats are deleted, the volume
-    // is gone and its layer is the active object; undo restores both.
+    // Selecting handed the active object back to the layer: the volume's
+    // row picks it again. Apply this volume, in its ⋯: the cut splats are
+    // deleted, the volume is gone and its layer is the active object; undo
+    // restores both.
+    harness.get_by_label_contains("Crop box").click();
+    harness.run_steps(2);
     open_layer_menu(&mut harness);
     harness.get_by_label("Apply this volume").click();
     harness.step();
@@ -1434,7 +1438,26 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     let center = placed.transform_point3(before.translation);
     let at = screen_pos(&harness, center);
     let up = (screen_pos(&harness, center + glam::Vec3::Y * 0.1) - at).normalized();
-    drag(&mut harness, at + up * 50.0, at + up * 110.0);
+    // Mid-drag, the volume's outline and dots follow the gizmo.
+    let press = |pos, pressed| egui::Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(egui::Event::PointerMoved(at + up * 50.0));
+    harness.step();
+    harness.event(press(at + up * 50.0, true));
+    harness.step();
+    for k in 1..=4 {
+        harness.event(egui::Event::PointerMoved(
+            at + up * (50.0 + 15.0 * k as f32),
+        ));
+        harness.step();
+    }
+    shot(&mut harness, "crop_volume_moving");
+    harness.event(press(at + up * 110.0, false));
+    settle(&mut harness);
     shot(&mut harness, "crop_volume_moved");
     let after = doc(&harness).layers()[0]
         .crop
@@ -1453,6 +1476,37 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
         Some("Move Crop Volume")
     );
     assert_eq!(doc(&harness).live_count(), 10_000);
+
+    // Selecting hands the active object back to the volume's layer: Move
+    // then moves the selection, and the volume's handles go. So does
+    // selecting nothing.
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Layer(0))
+    );
+    harness.get_by_label_contains("Crop box").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::CropVolume {
+            layer: 0,
+            volume: 0
+        }),
+        "picking it leaves the selection"
+    );
+    assert!(selected(&harness) > 0);
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    harness.get_by_label_contains("Crop box").click();
+    harness.run_steps(2);
+    key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Layer(0))
+    );
 }
 
 /// Box-selects over the whole view; returns how many splats are selected.
@@ -1504,7 +1558,10 @@ fn a_second_volume_cuts_a_hole(harness: &mut Harness<'_, GausswerkApp>, kept: us
     );
 
     // Applied alone, the sphere deletes what it cuts and goes; the box
-    // stays, and cuts what it did.
+    // stays, and cuts what it did. (The box selection handed the active
+    // object back to the layer: its row picks it again.)
+    harness.get_by_label_contains("Cut sphere 2").click();
+    harness.run_steps(2);
     open_layer_menu(harness);
     harness.get_by_label("Apply this volume").click();
     harness.run_steps(2);

@@ -170,7 +170,6 @@ impl GausswerkApp {
         });
         self.viewport.selection_bar = Some(shown.response.rect);
         if let Some(object) = go_home {
-            self.set_active_object(object);
             let mode = SelectionMode::Subtract;
             let none = Edit::Batch(vec![
                 Edit::Select {
@@ -183,6 +182,9 @@ impl GausswerkApp {
                 },
             ]);
             self.edit("Clear Selection", none);
+            // After it: clearing the selection hands a node back to its
+            // layer.
+            self.set_active_object(object);
         }
     }
 

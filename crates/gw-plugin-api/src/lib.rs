@@ -2137,6 +2137,17 @@ impl<'a> EditorContext<'a> {
         self.tool_preview
     }
 
+    /// Layer `index` as previewed so far this frame
+    /// ([`Self::preview_layer`]), if anyone has: the active tool runs
+    /// before [`Panel::handles`], so handles drawn there follow what the
+    /// tool is dragging (Move dragging a crop volume).
+    pub fn layer_preview(&self, index: usize) -> Option<&Layer> {
+        self.actions.iter().rev().find_map(|action| match action {
+            ToolAction::PreviewLayer { index: i, layer } if *i == index => Some(layer),
+            _ => None,
+        })
+    }
+
     /// The last histograms counted for anyone's request
     /// ([`Self::request_histograms`]); check their `tag`.
     pub fn histograms(&self) -> Option<&'a Histograms> {
