@@ -267,7 +267,7 @@ impl PanelJob {
         self.running = Some(handle);
     }
 
-    /// Whether the job is still running (as of the last [`Self::ui`]).
+    /// Whether the job is still running (as of the last [`Self::poll`]).
     pub fn is_running(&self) -> bool {
         self.running.is_some()
     }
@@ -286,15 +286,6 @@ impl PanelJob {
                 false
             }
         }
-    }
-
-    /// [`Self::poll`], from when the panel drew the job's progress.
-    #[deprecated(
-        since = "0.7.0",
-        note = "the app shows a job's progress: call `PanelJob::poll`"
-    )]
-    pub fn ui(&mut self, _ui: &mut egui::Ui) -> bool {
-        self.poll()
     }
 }
 

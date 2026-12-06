@@ -106,19 +106,10 @@ pub trait Tool {
     }
 
     /// Its role: the group its button is in on the tools rail (the
-    /// commands rail for a command with handles, [`Tool::action`]). By
-    /// default derived from [`Tool::group`]
-    /// (Deform is Transform, Paint is Color, Other is More).
+    /// commands rail for a command with handles, [`Tool::action`]). More
+    /// by default.
     fn role(&self) -> Role {
-        #[expect(deprecated, reason = "the role of a tool written for groups")]
-        self.group().role()
-    }
-
-    /// Its group in the tool strip before there were roles.
-    #[deprecated(since = "0.7.0", note = "use `Tool::role`")]
-    #[expect(deprecated, reason = "the deprecated item's own type")]
-    fn group(&self) -> ToolGroup {
-        ToolGroup::Other
+        Role::More
     }
 
     /// What the tool does, in one sentence with its full stop, for its tooltip
@@ -470,96 +461,6 @@ impl Role {
     }
 }
 
-/// Groups of tools in the tool strip before there were roles.
-#[deprecated(since = "0.7.0", note = "use `Role`")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToolGroup {
-    Select,
-    Transform,
-    /// Bending and warping, such as the lattice.
-    Deform,
-    Paint,
-    Other,
-}
-
-#[expect(deprecated, reason = "the deprecated type's own items")]
-impl ToolGroup {
-    pub const ALL: [ToolGroup; 5] = [
-        Self::Select,
-        Self::Transform,
-        Self::Deform,
-        Self::Paint,
-        Self::Other,
-    ];
-
-    /// The role of a tool in this group.
-    pub fn role(self) -> Role {
-        match self {
-            Self::Select => Role::Select,
-            Self::Transform | Self::Deform => Role::Transform,
-            Self::Paint => Role::Color,
-            Self::Other => Role::More,
-        }
-    }
-}
-
-/// What a panel was for before there were roles: a command's role, the
-/// outliner (the first Scene page) and a panel's default icon come from it
-/// for a panel written for categories.
-#[deprecated(
-    since = "0.7.0",
-    note = "use `Panel::role`, `Panel::is_outliner` and `Panel::icon`"
-)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PanelCategory {
-    /// What's in the scene: layers, nodes.
-    Scene,
-    /// Exact edits of what's there, such as numeric transforms.
-    Edit,
-    /// Setting the scene up: its lighting, the capture it was trained from.
-    Setup,
-    /// Makes new splats: primitives, filled holes, baked meshes.
-    Generate,
-    /// Turns splats into something else: fewer splats, meshes.
-    Process,
-    Other,
-}
-
-#[expect(deprecated, reason = "the deprecated type's own items")]
-impl PanelCategory {
-    pub const ALL: [PanelCategory; 6] = [
-        Self::Scene,
-        Self::Edit,
-        Self::Setup,
-        Self::Generate,
-        Self::Process,
-        Self::Other,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Scene => "Scene",
-            Self::Edit => "Edit",
-            Self::Setup => "Setup",
-            Self::Generate => "Generate",
-            Self::Process => "Process",
-            Self::Other => "Other",
-        }
-    }
-
-    /// The icon of its panels that don't pick their own ([`Panel::icon`]).
-    pub fn icon(self) -> &'static str {
-        match self {
-            Self::Scene => icons::STACK,
-            Self::Edit => icons::SLIDERS_HORIZONTAL,
-            Self::Setup => icons::SUN,
-            Self::Generate => icons::SPARKLE,
-            Self::Process => icons::MAGIC_WAND,
-            Self::Other => icons::PUZZLE_PIECE,
-        }
-    }
-}
-
 /// The app menus that plugins add items to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
@@ -569,14 +470,6 @@ pub enum Menu {
     Edit,
     /// How the scene is shown.
     View,
-    /// Listed in the Edit menu, after its own items: the app's menus hold
-    /// the document, editing, the view and help, and commands with settings
-    /// are panels ([`Panel::is_dialog`]) on the commands rail.
-    #[deprecated(
-        since = "0.7.0",
-        note = "the Splats menu is gone: use `Menu::Edit`, or a command panel for one with settings"
-    )]
-    Splats,
 }
 
 /// An entry in one of the app's menus, and optionally a keyboard shortcut,
@@ -804,43 +697,24 @@ pub trait Panel {
     /// Its title, which also names it to [`ToolAction::ShowPanel`].
     fn title(&self) -> &str;
 
-    /// What it was for before there were roles.
-    #[deprecated(since = "0.7.0", note = "use `Panel::role` and `Panel::is_outliner`")]
-    #[expect(deprecated, reason = "the deprecated item's own type")]
-    fn category(&self) -> PanelCategory {
-        PanelCategory::Other
-    }
-
-    /// A command's role: its button's group on the commands rail. By default
-    /// derived from [`Panel::category`] (Edit is Transform, Generate is
-    /// Create, Process is Clean up, the rest More). Only commands
-    /// ([`Self::is_dialog`]) are on the commands rail.
+    /// A command's role: its button's group on the commands rail, More by
+    /// default. Only commands ([`Self::is_dialog`]) are on the commands rail.
     fn role(&self) -> Role {
-        #[expect(deprecated, reason = "the role of a panel written for categories")]
-        match self.category() {
-            PanelCategory::Edit => Role::Transform,
-            PanelCategory::Generate => Role::Create,
-            PanelCategory::Process => Role::CleanUp,
-            PanelCategory::Scene | PanelCategory::Setup | PanelCategory::Other => Role::More,
-        }
+        Role::More
     }
 
     /// Whether it's the outliner, the tree of the scene's objects at the top
     /// of the column (the built-in Layers panel); the first panel that says so
-    /// is. By default, a [`Panel::category`] Scene panel that's neither a
-    /// command nor a section.
+    /// is.
     fn is_outliner(&self) -> bool {
-        #[expect(deprecated, reason = "the outliner of a panel written for categories")]
-        let scene = self.category() == PanelCategory::Scene;
-        scene && !self.is_dialog() && !self.in_properties()
+        false
     }
 
     /// Shown before its title in the View menu and the command palette, and
-    /// as a command's button on the commands rail: one of [`icons`]. By default a puzzle piece, or for a
-    /// panel written for categories, its category's.
+    /// as a command's button on the commands rail: one of [`icons`]. A puzzle
+    /// piece by default.
     fn icon(&self) -> &str {
-        #[expect(deprecated, reason = "the icon of a panel written for categories")]
-        self.category().icon()
+        icons::PUZZLE_PIECE
     }
 
     /// What it is for, in a sentence with its full stop: its tooltip on the

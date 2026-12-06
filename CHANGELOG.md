@@ -231,8 +231,9 @@ only.
 - The bars float over the viewport, within a tool's `ToolContext::response` rect: a tool
   that draws under the pointer (a brush's ring) checks `response().contains_pointer()`,
   which is false over them.
-- `Menu::Splats` is deprecated: the Splats menu is gone, and its items are listed in the
-  Edit menu. Sandboxed plugins' `splats` menu items are too.
+- **Breaking: `Menu::Splats` is gone**, with the Splats menu: use `Menu::Edit`, or a
+  command panel for an item with settings. Sandboxed plugins' `splats` menu items are
+  listed in the Edit menu.
 - `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
   (label, hint, why it can't run, result line), which the app draws at the bottom of the
   command panel beside Cancel, then Update once a setting changes (the app compares
@@ -241,9 +242,9 @@ only.
 - Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left,
   beside the sections, and don't float while the panels are hidden.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
-- `PanelJob::poll` follows the job; `PanelJob::ui` is deprecated and draws nothing: the
-  app shows a job's progress and Cancel in one place, a command's in its panel, any other
-  in the top bar.
+- **Breaking: `PanelJob::ui` is gone**: call `PanelJob::poll`, which follows the job
+  without drawing it. The app shows a job's progress and Cancel in one place, a command's
+  in its panel, any other in the top bar.
 - What a command's run says it made (its job's message, `set_status` or a
   `Notice::Done`) shows in the command panel's header rather than a toast.
 - `Tool::action` and `Tool::run_action` make a tool a command with handles: its main
@@ -266,10 +267,11 @@ only.
   the active object doesn't have makes the active layer, or else the Scene, active.
 - Roles: `Role` (Select, Transform, CleanUp, Color, Measure, Create, and More for what
   fits none), given by `Tool::role` and `Panel::role`, places tools and commands on the
-  rails; `Panel::is_outliner` marks the panel at the column's top. `Tool::group`,
-  `ToolGroup`, `Panel::category` and `PanelCategory` are deprecated: a plugin that
-  still gives them gets its role, outliner and icon from them until they're removed.
-  Sandboxed plugins' `tool-group` and `category` give their roles the same way.
+  rails; `Panel::is_outliner` marks the panel at the column's top. Sandboxed plugins'
+  `tool-group` and `category` give their roles.
+- **Breaking: `Tool::group`, `ToolGroup`, `Panel::category` and `PanelCategory` are
+  gone**: give `Tool::role` and `Panel::role` instead, `Panel::is_outliner` for the
+  outliner and `Panel::icon` for a panel's icon.
 - **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.

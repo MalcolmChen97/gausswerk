@@ -209,11 +209,6 @@ impl GausswerkApp {
         }
         // Cut, copy and paste come first (the Clipboard plugin).
         self.menu_items_ui(ui, Menu::Edit);
-        #[expect(
-            deprecated,
-            reason = "the items of plugins written for the Splats menu"
-        )]
-        self.menu_items_ui(ui, Menu::Splats);
         ui.separator();
         let preferences =
             egui::Button::new("Preferences").shortcut_text(ctx.format_shortcut(&PREFERENCES));

@@ -157,9 +157,6 @@ tool used before comes back. Leaving it another way keeps the work (`take_pendin
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
-A plugin written for 0.6 gives a `Tool::group` (`ToolGroup`) and a `Panel::category`
-(`PanelCategory`) instead of roles: both are deprecated, and still give it a role (and a
-panel its icon, and the outliner its place) until they're removed.
 `deactivate` is called when another tool is chosen: drop any half-finished interaction
 there.
 
@@ -264,10 +261,9 @@ Height Filter's plane).
 
 ### Menu items
 
-A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`; `Menu::Splats` is
-deprecated, its items listed in Edit), a `group` and optionally a `shortcut` and `hint`.
-`enabled` greys it out, and `disabled_hint` should then say what it waits for ("Select
-some splats first."). `run` runs it. Besides plain items:
+A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a `group` and
+optionally a `shortcut` and `hint`. `enabled` greys it out, and `disabled_hint` should then
+say what it waits for ("Select some splats first."). `run` runs it. Besides plain items:
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
   `clipboard()` (`plugins/clipboard`).

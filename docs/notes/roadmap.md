@@ -17,8 +17,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   panel category.
 - Move, Rotate and Scale as one tool with a combined gizmo (`transform-gizmo-egui` takes several
   modes at once), which would save two buttons on the tools rail.
-- Remove what the move deprecated (`PanelJob::ui`, `Tool::group`, `Panel::category`,
-  `Menu::Splats`), with a `**Breaking:**` line each.
 - Ask a few people who have never used Gausswerk to go through the first-run flow
   (`docs/ux-grammar.md`, "Testing the grammar").
 

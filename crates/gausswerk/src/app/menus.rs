@@ -58,12 +58,6 @@ pub(super) fn label(menu: Menu) -> &'static str {
         Menu::File => "File",
         Menu::Edit => "Edit",
         Menu::View => "View",
-        // Listed in the Edit menu.
-        #[expect(
-            deprecated,
-            reason = "the items of plugins written for the Splats menu"
-        )]
-        Menu::Splats => "Edit",
     }
 }
 
