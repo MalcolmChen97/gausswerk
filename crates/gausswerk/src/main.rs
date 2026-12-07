@@ -65,12 +65,18 @@ fn main() -> eframe::Result {
     )
     .init();
     // Release builds have no console to print a panic to (see the top of
-    // this file), so show it instead of vanishing without a word.
+    // this file), and Windows logs nothing for one (it's an orderly exit,
+    // not a crash), so show it and keep it in a file, with its backtrace,
+    // instead of vanishing without a word.
     if cfg!(not(debug_assertions)) {
         let default_hook = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
             default_hook(info);
-            show_error(&format!("Gausswerk crashed.\n\n{info}"));
+            let kept = keep_crash(&info.to_string());
+            let kept = kept.map_or(String::new(), |path| {
+                format!("\n\nWritten to {}.", path.display())
+            });
+            show_error(&format!("Gausswerk crashed.\n\n{info}{kept}"));
         }));
     }
 
@@ -98,6 +104,50 @@ fn main() -> eframe::Result {
         show_error(&format!("Gausswerk could not start.\n\n{e}"));
     }
     result
+}
+
+/// The app's folder for this machine's files (a cache, the last crash):
+/// `%LOCALAPPDATA%\Gausswerk` on Windows (the roaming data folder, where
+/// eframe keeps the UI state, would be copied between machines with the
+/// user's profile), `~/Library/Caches/Gausswerk` on macOS and
+/// `$XDG_CACHE_HOME/gausswerk` (or `~/.cache/gausswerk`) elsewhere.
+#[cfg(not(target_arch = "wasm32"))]
+fn local_dir() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    // A relative path in one of these variables is a mistake; ignore it.
+    let var = |name| {
+        std::env::var_os(name)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
+    if cfg!(windows) {
+        var("LOCALAPPDATA").map(|p| p.join("Gausswerk"))
+    } else if cfg!(target_os = "macos") {
+        std::env::home_dir().map(|p| p.join("Library/Caches/Gausswerk"))
+    } else {
+        var("XDG_CACHE_HOME")
+            .or_else(|| std::env::home_dir().map(|p| p.join(".cache")))
+            .map(|p| p.join("gausswerk"))
+    }
+}
+
+/// Writes a panic's `message`, the version and a backtrace to
+/// `last-crash.txt` in [`local_dir`], replacing the one before: its
+/// modified time says when. Returns where, if it could.
+#[cfg(not(target_arch = "wasm32"))]
+fn keep_crash(message: &str) -> Option<std::path::PathBuf> {
+    let dir = local_dir()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    let path = dir.join("last-crash.txt");
+    let thread = std::thread::current();
+    let text = format!(
+        "Gausswerk {}, thread {}\n\n{message}\n\n{}",
+        env!("CARGO_PKG_VERSION"),
+        thread.name().unwrap_or("unnamed"),
+        std::backtrace::Backtrace::force_capture(),
+    );
+    std::fs::write(&path, text).ok()?;
+    Some(path)
 }
 
 /// Shows `message` in a native error dialog and waits until it is closed.

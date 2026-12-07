@@ -223,8 +223,8 @@ fn plugin_dir() -> Option<PathBuf> {
 }
 
 /// A host for plugins. On the desktop it keeps their compiled code in
-/// `plugin-cache` in the app's cache folder (see `cache_dir`), so each is
-/// compiled once; browsers compile them fast enough.
+/// `plugin-cache` in the app's folder on this machine (`crate::local_dir`),
+/// so each is compiled once; browsers compile them fast enough.
 fn new_host() -> Option<PluginHost> {
     let host = match PluginHost::new(Default::default()) {
         Ok(host) => host,
@@ -234,7 +234,7 @@ fn new_host() -> Option<PluginHost> {
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let host = match cache_dir() {
+    let host = match crate::local_dir() {
         Some(cache) => host.with_cache(cache.join("plugin-cache")),
         None => host,
     };
@@ -1056,30 +1056,6 @@ fn take_plugins(dropped: &mut Vec<egui::DroppedFileHandle>) -> Vec<egui::Dropped
         .partition::<Vec<_>, _>(|file| is_plugin(file.path()));
     *dropped = others;
     plugins
-}
-
-/// The app's folder for files it can make again, on this machine only:
-/// `%LOCALAPPDATA%\Gausswerk` on Windows (the roaming data folder, where
-/// eframe keeps the UI state, would be copied between machines with the
-/// user's profile), `~/Library/Caches/Gausswerk` on macOS and
-/// `$XDG_CACHE_HOME/gausswerk` (or `~/.cache/gausswerk`) elsewhere.
-#[cfg(not(target_arch = "wasm32"))]
-fn cache_dir() -> Option<PathBuf> {
-    // A relative path in one of these variables is a mistake; ignore it.
-    let var = |name| {
-        std::env::var_os(name)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    if cfg!(windows) {
-        var("LOCALAPPDATA").map(|p| p.join("Gausswerk"))
-    } else if cfg!(target_os = "macos") {
-        std::env::home_dir().map(|p| p.join("Library/Caches/Gausswerk"))
-    } else {
-        var("XDG_CACHE_HOME")
-            .or_else(|| std::env::home_dir().map(|p| p.join(".cache")))
-            .map(|p| p.join("gausswerk"))
-    }
 }
 
 /// Without a GPU: the app's own steps (registering late) are left out, and
