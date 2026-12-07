@@ -1,22 +1,18 @@
-# Builds Windows, Linux, macOS and web packages when a `v*` tag is pushed, and attaches them
-# to a GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
+# Builds Windows, Linux and web packages when a `v*` tag is pushed, and attaches them to a
+# GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
 # To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit,
 # then `git tag v0.3.0 && git push origin main v0.3.0`.
 #
-# Run by hand (Actions → Release → Run workflow), it builds the packages without releasing
-# them, as the run's artifacts: by default only macOS's, to try a change to its packaging,
-# which can't be built on Windows or Linux. A macOS runner's minutes cost ten times a Linux
-# one's in a private repository.
+# The macOS package is built only by hand (Actions → Release → Run workflow, or
+# `gh workflow run release.yml`), as the run's artifact, until it has been tried on a Mac:
+# a tag's release doesn't wait on it. Attach it to the release with
+# `gh run download <run> -n macos && gh release upload v0.3.0 gausswerk-v0.3.0-macos-arm64.zip`.
+# A macOS runner's minutes cost ten times a Linux one's in a private repository.
 name: Release
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
-    inputs:
-      macos_only:
-        description: Build only the macOS package
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -44,9 +40,10 @@ jobs:
     if: ${{ !failure() && !cancelled() }}
     strategy:
       matrix:
-        # Windows; an older Ubuntu, so the Linux binary runs on older glibc versions too;
-        # macOS on Apple silicon (macos-latest is arm64), for Macs since 2020.
-        include: ${{ fromJSON(inputs.macos_only && '[{"os":"macos-latest","name":"macos"}]' || '[{"os":"windows-latest","name":"windows"},{"os":"ubuntu-22.04","name":"linux"},{"os":"macos-latest","name":"macos"}]') }}
+        # A tag: Windows, and an older Ubuntu, so the Linux binary runs on older glibc
+        # versions too. By hand: macOS on Apple silicon (macos-latest is arm64), for Macs
+        # since 2020.
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '[{"os":"macos-latest","name":"macos"}]' || '[{"os":"windows-latest","name":"windows"},{"os":"ubuntu-22.04","name":"linux"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -82,7 +79,8 @@ jobs:
             codesign --force --sign - pkg/Gausswerk.app
             cp target/dist/gwcli LICENSE pkg/
             # ditto keeps what the bundle needs (its signature among it); zip may not.
-            ditto -c -k pkg gausswerk-${{ github.ref_name }}-macos-arm64.zip
+            # Named by the version, not the ref: a run by hand is on a branch.
+            ditto -c -k pkg "gausswerk-v$version-macos-arm64.zip"
           else
             cp target/dist/gausswerk target/dist/gwcli LICENSE pkg/
             tar czf gausswerk-${{ github.ref_name }}-linux-x64.tar.gz -C pkg .
@@ -92,7 +90,7 @@ jobs:
 
   web:
     needs: version
-    if: ${{ !failure() && !cancelled() && !inputs.macos_only }}
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
