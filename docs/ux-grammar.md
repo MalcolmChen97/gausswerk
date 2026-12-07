@@ -313,8 +313,9 @@ The shell places each contribution by its kind and role; no plugin picks its own
     instructions: where they meet it covers them.
 
 Until a scene is open, the viewport holds the welcome screen, and around it shows only what works
-without a scene: the top bar and the two rails. The column, the options bar and the view bar come
-with the scene; a page opened before then brings the column.
+without a scene: the top bar's menus and search. The rails, the options bar, the view bar, the
+column, undo and redo come with the scene, and tools' keys work from then on; a page opened before
+then brings the column.
 
 Panels are rounded surfaces over the viewport. Numbers (counts, values, results, shortcuts) use
 the monospace face.

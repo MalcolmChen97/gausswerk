@@ -208,10 +208,12 @@ fn the_welcome_screen_opens_files() {
     harness.get_by_label("Recent");
     harness.get_by_label("Gausswerk logo");
     harness.get_by_label_contains("What's new");
-    // Only what works without a scene: no column, no view bar.
+    // Only what works without a scene: no column, rails, bars or undo.
     assert!(harness.query_by_label("Open a file to edit.").is_none());
     assert!(harness.query_by_label("Grid").is_none());
-    for area in ["view bar", "tool options"] {
+    assert!(harness.query_by_label_contains("Box Select").is_none());
+    assert!(harness.query_by_label_contains("Undo").is_none());
+    for area in ["view bar", "tool options", "rail", "commands rail"] {
         let rect = harness.ctx.memory(|m| m.area_rect(egui::Id::new(area)));
         assert!(rect.is_none(), "{area}");
     }

@@ -1326,8 +1326,9 @@ impl GausswerkApp {
         }
 
         // Letter shortcuts, but not while flying (WASD/QE are movement keys,
-        // Shift and Ctrl change speed).
-        if flying {
+        // Shift and Ctrl change speed), nor with no scene, where the rails
+        // that would show the tool picked are hidden.
+        if flying || self.document.is_none() {
             return;
         }
         // Each key with the tools on it, in rail order (by role, then as

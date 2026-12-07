@@ -20,9 +20,10 @@ use crate::loader::LoadMode;
 const FOLD_MENUS_BELOW: f32 = 640.0;
 
 impl GausswerkApp {
-    /// The top bar. At the left the menus, undo and redo with the history,
-    /// and the file's name with its unsaved dot; at the right what's being
-    /// saved or loaded, the running job and the command search.
+    /// The top bar. At the left the menus, and with a scene open undo and
+    /// redo with the history, and the file's name with its unsaved dot; at
+    /// the right what's being saved or loaded, the running job and the
+    /// command search.
     pub(super) fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         egui::MenuBar::new().ui(ui, |ui| {
             // The right end first, so the file's name knows its room.
@@ -43,9 +44,9 @@ impl GausswerkApp {
             } else {
                 self.menus(ui, ctx);
             }
-            ui.separator();
-            self.undo_redo_buttons(ui);
             if self.document.is_some() {
+                ui.separator();
+                self.undo_redo_buttons(ui);
                 let dot = if self.has_unsaved_changes() {
                     " •"
                 } else {
