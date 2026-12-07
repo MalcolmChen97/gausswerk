@@ -553,6 +553,33 @@ fn pages_open_in_place_of_the_sections() {
     harness.run_steps(2);
 }
 
+/// The Scene is picked instead of splats, as a part is: picking it clears
+/// the selection, and selecting lets go of it, making the layer active again.
+#[test]
+fn picking_the_scene_clears_the_selection() {
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+    harness
+        .get_by_label(&format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST))
+        .click();
+    harness.run_steps(2);
+    assert_eq!(selected(&harness), 0);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(gw_plugin_api::ActiveObject::Scene)
+    );
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    assert_eq!(selected(&harness), 10_000);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(gw_plugin_api::ActiveObject::Layer(0))
+    );
+}
+
 /// The Scene is the tree's first row: picking it shows what it holds and
 /// its lighting sections. Asking for one of them from a layer picks the
 /// Scene, and a layer's Light leads to it.

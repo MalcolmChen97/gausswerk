@@ -1,4 +1,4 @@
-//! The Splats to Mesh panel: turns the selected (or all visible) splats
+//! The Splats to Mesh panel: turns the selected (or the active layer's) splats
 //! into a smooth, closed mesh layer (see `gw_op_meshing`).
 
 use std::sync::Arc;
@@ -14,6 +14,7 @@ use gw_plugin_api::{
     ViewRequest, gw_core,
 };
 
+use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
 
 /// The Splats to Mesh plugin.
@@ -157,19 +158,25 @@ impl MeshPanel {
     /// a background job.
     fn convert(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
-        let source = if self.others_block {
-            MeshSource::gather_with_blockers(doc)
-        } else {
-            MeshSource::gather(doc)
+        let layer = active_splat_layer(ctx);
+        let source = match layer {
+            _ if ctx.target().selected > 0 && self.others_block => {
+                MeshSource::gather_with_blockers(doc)
+            }
+            _ if ctx.target().selected > 0 => MeshSource::gather(doc),
+            Some(layer) => MeshSource::gather_in(doc, layer),
+            None => None,
         };
         let Some(source) = source else {
             return;
         };
+        // The selection lies in the active layer.
+        let meshed_layer = layer.unwrap_or(doc.active_layer());
         let blockers = source.blockers;
         // Hiding is built against the document as it is now, as the job's
         // edit is.
         let hide = if self.hide_splats {
-            hide_edits(doc, source.from_selection)
+            hide_edits(meshed_layer, source.from_selection)
         } else {
             Vec::new()
         };
@@ -189,7 +196,7 @@ impl MeshPanel {
         // The views of the chosen layer's capture, rendered at the lattice's
         // detail, if they're used.
         let views = self
-            .capture_layer(doc)
+            .capture_layer(doc, meshed_layer)
             .filter(|_| self.use_views)
             .zip(source.cell(&settings))
             .and_then(|(layer, cell)| {
@@ -268,39 +275,29 @@ impl MeshPanel {
         self.job.start(handle);
     }
 
-    /// The splat layer whose capture's views can help: the active layer if
-    /// it's shown and has one, else the first shown layer that has one.
-    fn capture_layer(&self, doc: &Document) -> Option<usize> {
-        let usable = |i: usize| {
-            doc.layers()
-                .get(i)
-                .is_some_and(|l| l.is_shown() && !l.is_mesh() && l.capture.is_some())
-        };
-        if usable(doc.active_layer()) {
-            return Some(doc.active_layer());
-        }
-        (0..doc.layers().len()).find(|&i| usable(i))
+    /// `layer`, the one meshed, if its capture's views can help: it's
+    /// shown and has one.
+    fn capture_layer(&self, doc: &Document, layer: usize) -> Option<usize> {
+        doc.layers()
+            .get(layer)
+            .is_some_and(|l| l.is_shown() && !l.is_mesh() && l.capture.is_some())
+            .then_some(layer)
     }
 }
 
-/// The edits hiding the splats meshed: the selected ones if
-/// `from_selection`, else the shown splat layers.
-fn hide_edits(doc: &Document, from_selection: bool) -> Vec<Edit> {
+/// The edit hiding the splats meshed: the selected ones if
+/// `from_selection`, else `layer`.
+fn hide_edits(layer: usize, from_selection: bool) -> Vec<Edit> {
     if from_selection {
         vec![Edit::SetStates {
             splats: Splats::Selected,
             change: StateChange::Hide,
         }]
     } else {
-        doc.layers()
-            .iter()
-            .enumerate()
-            .filter(|(_, l)| l.is_shown() && !l.is_mesh())
-            .map(|(layer, _)| Edit::ChangeLayer {
-                layer,
-                change: LayerChange::Visible(false),
-            })
-            .collect()
+        vec![Edit::ChangeLayer {
+            layer,
+            change: LayerChange::Visible(false),
+        }]
     }
 }
 
@@ -391,20 +388,23 @@ impl Panel for MeshPanel {
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
-        let has_splats = ctx.target().selected > 0 || !ctx.document().splats().is_empty();
+        let selected = ctx.target().selected;
+        let layer = active_splat_layer(ctx);
         let why_not = ctx
             .why_no_job()
             .or(self
                 .job
                 .is_running()
                 .then(|| "Converting. Wait for it to finish.".into()))
-            .or((!has_splats).then(|| "There are no splats to convert.".into()));
+            .or((selected == 0 && layer.is_none())
+                .then(|| "Pick a splat layer, or select splats.".into()));
         Some(CommandAction {
-            hint: "Makes a smooth mesh of the splats' surface as a new layer. Undo, change \
-                   settings and convert again to tweak."
+            hint: "Makes a smooth mesh of the splats' surface as a new layer: of the \
+                   selected splats, otherwise of the active layer. Undo, change settings \
+                   and convert again to tweak."
                 .into(),
             why_not,
-            outcome: self.subject_line(ctx.target().selected),
+            outcome: self.subject_line(selected, layer.map(|l| &*ctx.document().layers()[l].name)),
             ..CommandAction::new("Convert to mesh")
         })
     }
@@ -417,14 +417,20 @@ impl Panel for MeshPanel {
         // What it would mesh is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
-        self.settings_ui(ui, ctx.target().selected > 0);
-        self.capture_ui(ui, ctx.document());
+        let selected = ctx.target().selected > 0;
+        self.settings_ui(ui, selected);
+        // The selection lies in the active layer.
+        let meshed = active_splat_layer(ctx).or(selected.then(|| ctx.document().active_layer()));
+        if let Some(layer) = meshed {
+            self.capture_ui(ui, ctx.document(), layer);
+        }
     }
 }
 
 impl MeshPanel {
-    /// Which splats converting now would mesh, given how many are selected.
-    fn subject_line(&self, selected: usize) -> String {
+    /// Which splats converting now would mesh, given how many are selected
+    /// and the name of the splat layer that's active, if one is.
+    fn subject_line(&self, selected: usize, layer: Option<&str>) -> String {
         if selected > 0 && self.others_block {
             format!(
                 "{} selected splats, the other shown ones blocking",
@@ -432,8 +438,10 @@ impl MeshPanel {
             )
         } else if selected > 0 {
             format!("{} selected splats", format_count(selected))
+        } else if let Some(name) = layer {
+            format!("The visible splats of “{name}”")
         } else {
-            "All visible splats".to_owned()
+            String::new()
         }
     }
 
@@ -699,9 +707,10 @@ impl MeshPanel {
 }
 
 impl MeshPanel {
-    /// The option to use a capture's views, if a shown layer has a capture.
-    fn capture_ui(&mut self, ui: &mut egui::Ui, doc: &Document) {
-        let Some(layer) = self.capture_layer(doc) else {
+    /// The option to use a capture's views, if `layer`, the one meshed, has
+    /// a capture.
+    fn capture_ui(&mut self, ui: &mut egui::Ui, doc: &Document, layer: usize) {
+        let Some(layer) = self.capture_layer(doc, layer) else {
             return;
         };
         let name = &doc.layers()[layer].name;

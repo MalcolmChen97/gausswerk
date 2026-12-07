@@ -19,8 +19,8 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::widgets;
 
-use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{PanelJob, format_count};
+use gw_plugin_kit::{Slot, active_mesh_layer};
 
 /// The Outer Shell plugin.
 pub struct OuterShellPlugin;
@@ -151,7 +151,7 @@ impl Panel for ShellPanel {
     }
 
     fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
-        let Some(key) = self.key(ctx.document()) else {
+        let Some(key) = self.key(ctx.document(), active_mesh_layer(ctx)) else {
             return;
         };
         let hidden = self.measured.with(|measured| {
@@ -176,15 +176,16 @@ impl Panel for ShellPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         self.hidden_shown = None;
         let doc = ctx.document();
-        let Some((index, layer, _)) = widgets::active_mesh_layer(
+        let Some((index, layer, _)) = widgets::mesh_layer(
             ui,
             doc,
+            active_mesh_layer(ctx),
             "Make a mesh layer active to split off the faces that can't be seen from \
              outside, such as the inside of a scanned building.",
         ) else {
             return;
         };
-        let Some(key) = self.key(doc) else {
+        let Some(key) = self.key(doc, active_mesh_layer(ctx)) else {
             return;
         };
 
@@ -280,11 +281,11 @@ impl Panel for ShellPanel {
 }
 
 impl ShellPanel {
-    /// What a measurement of the active layer is for: the layer, its shown
-    /// faces and place, and the blockers. `None` without an active mesh
+    /// What a measurement of mesh layer `index` is for: the layer, its
+    /// shown faces and place, and the blockers. `None` without a mesh
     /// layer.
-    fn key(&self, doc: &gw_core::Document) -> Option<Key> {
-        let index = doc.active_layer();
+    fn key(&self, doc: &gw_core::Document, index: Option<usize>) -> Option<Key> {
+        let index = index?;
         let layer = doc.layers().get(index).filter(|l| !l.removed)?;
         let scene = layer.mesh_scene()?;
         Some(Key {

@@ -15,8 +15,8 @@ use gw_plugin_api::{
 
 use self::refine::{LayerInfo, RefineSettings};
 
-use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
+use gw_plugin_kit::{PerEdit, active_splat_layer};
 
 /// The Decimate plugin.
 pub struct DecimatePlugin;
@@ -41,9 +41,9 @@ pub struct DecimatePanel {
     /// Train the splats kept against views of those decimated.
     refine: bool,
     refine_settings: RefineSettings,
-    /// The number of visible, unlocked splats: counting takes a pass over
-    /// all splats, too slow to repeat every frame on large scenes.
-    visible: PerEdit<usize>,
+    /// The number of visible, unlocked splats in a layer: counting takes a
+    /// pass over all splats, too slow to repeat every frame on large scenes.
+    visible: PerEdit<usize, usize>,
     /// How many splats decimating would take, as of the last frame drawn,
     /// for [`Panel::action`] (which can't count them itself).
     available: usize,
@@ -83,22 +83,31 @@ impl DecimatePanel {
         }
     }
 
-    /// The splats a decimation would take: the selection, or all visible
-    /// unlocked ones.
-    fn available(&mut self, doc: &Document, selected: usize) -> usize {
+    /// The splats a decimation would take: the selection, or the visible,
+    /// unlocked ones of `layer` (none without one).
+    fn available(&mut self, doc: &Document, selected: usize, layer: Option<usize>) -> usize {
         if selected > 0 {
             return selected;
         }
-        *self
-            .visible
-            .get(doc, (), || doc.count_where(|i| doc.is_selectable(i)))
+        let Some(layer) = layer else {
+            return 0;
+        };
+        *self.visible.get(doc, layer, || {
+            doc.count_where(|i| doc.is_selectable(i) && usize::from(doc.layer_of()[i]) == layer)
+        })
     }
 
     /// Gathers the splats here (that needs the document) and merges them in
     /// a background job, then has the app refine them if that's on.
     fn decimate(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
-        let Some(source) = DecimateSource::gather(doc) else {
+        let source = match active_splat_layer(ctx) {
+            Some(layer) => DecimateSource::gather_in(doc, layer),
+            // Without a splat layer, only the selection (see `action`).
+            None if ctx.target().selected > 0 => DecimateSource::gather(doc),
+            None => None,
+        };
+        let Some(source) = source else {
             return;
         };
         let settings = DecimateSettings {
@@ -243,31 +252,37 @@ impl Panel for DecimatePanel {
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
+        let selected = ctx.target().selected;
+        let layer = active_splat_layer(ctx);
         let why_not = ctx
             .why_no_job()
             .or(self
                 .job
                 .is_running()
                 .then(|| "Decimating. Wait for it to finish.".into()))
+            .or((selected == 0 && layer.is_none())
+                .then(|| "Pick a splat layer, or select splats.".into()))
             .or((self.available <= 1).then(|| "There's nothing to merge.".into()));
-        let target = self.budget().target(self.available);
-        let outcome = if ctx.target().selected > 0 {
-            format!(
+        let (available, target) = (self.available, self.budget().target(self.available));
+        let outcome = match layer {
+            _ if selected > 0 => format!(
                 "{} selected splats → {}",
-                format_count(self.available),
+                format_count(available),
                 format_count(target)
-            )
-        } else {
-            format!(
-                "{} visible splats → {}",
-                format_count(self.available),
+            ),
+            Some(layer) => format!(
+                "“{}”: {} splats → {}",
+                ctx.document().layers()[layer].name,
+                format_count(available),
                 format_count(target)
-            )
+            ),
+            None => String::new(),
         };
         Some(CommandAction {
             hint: "Merges neighbouring splats until the budget is met, starting with the \
                    merges that change the look least. Merged-away splats are deleted \
-                   (undo brings them back). With splats selected, only those."
+                   (undo brings them back). Works on the selected splats, otherwise on \
+                   the active layer."
                 .into(),
             why_not,
             outcome,
@@ -281,7 +296,7 @@ impl Panel for DecimatePanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let selected = ctx.target().selected;
-        let available = self.available(ctx.document(), selected);
+        let available = self.available(ctx.document(), selected, active_splat_layer(ctx));
         self.available = available;
         // What it would make is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.

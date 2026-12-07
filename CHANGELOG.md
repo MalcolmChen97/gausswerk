@@ -24,6 +24,15 @@ only.
 - **While a job runs or a project is saved, the instructions say editing is paused**, and a
   key or click that would change the scene (Delete, Undo, a selection) makes them flash
   rather than doing nothing without a word.
+- **Commands work on the selection, otherwise on the active layer.** With nothing
+  selected, Decimate and Splats to Mesh take the active layer's visible splats, not every
+  layer's (Splats to Mesh then hides that layer), and their result line names it. With the
+  Scene or a measurement active they're disabled and say to pick a splat layer; Mesh to
+  Splats and Outer Shell likewise take the active object's layer.
+- **Picking the Scene clears the selection**, as picking a part does, and selecting lets go
+  of it, making the layer active again.
+- **Select by Attributes previews and charts the active layer's splats only**, the ones it
+  selects.
 - **A command with handles keeps the scene still while its preview shows.** With a
   lattice bent or an alignment placed, sections, undo, Delete, picking another layer or
   a part and the other edits wait until it's applied or cancelled, and say so. The active object's handles don't show
@@ -207,7 +216,14 @@ only.
   `Edit::SelectFaces` act there (with `Set`, what's selected elsewhere is deselected):
   to select in another layer, `ctx.set_active_layer(layer)` first, which clears the
   selection as an undo step of its own. A crop change (`LayerChange::Crop`) deselects
-  the splats it cuts away. `gw_render::SelectionRequest` has a `layer` the GPU hits only.
+  the splats it cuts away. `gw_render::SelectionRequest` has a `layer` the GPU hits only,
+  filters (`SelectionShape::Attributes`, `Shader`) too, and `ctx.request_histograms`
+  counts the active layer's splats.
+- **`gw_plugin_kit::active_splat_layer` and `active_mesh_layer`**: the layer a command
+  works on when nothing is selected, the active object's; `None` with the Scene or a
+  measurement active, which have none, or a layer of the other kind.
+- **Breaking: the kit's `widgets::active_mesh_layer(ui, doc, hint)` is
+  `widgets::mesh_layer(ui, doc, index, hint)`**: pass `active_mesh_layer(ctx)` as `index`.
 - **Breaking: the kit's `Flip` and `SceneMove::flip` are gone**, with the Flip buttons
   they drew: level again instead.
 - **`Panel::handles`**: a section gives the active object handles in the viewport,

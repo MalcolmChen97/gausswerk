@@ -278,7 +278,8 @@ struct Blob {
 /// Meshing doesn't need the document, so it can run on another thread.
 pub struct MeshSource {
     blobs: Vec<Blob>,
-    /// Whether the splats are the selection (else everything visible).
+    /// Whether the splats are the selection (else a layer's or every
+    /// visible one).
     pub from_selection: bool,
     /// Number of blockers: splats that shape the surface but whose own
     /// surface isn't kept ([`MeshSource::gather_with_blockers`]).
@@ -294,7 +295,7 @@ impl MeshSource {
     /// their layers' transforms and color adjustments applied. `None` if
     /// there are none.
     pub fn gather(doc: &Document) -> Option<Self> {
-        Self::gather_as(doc, false)
+        Self::gather_as(doc, None, false)
     }
 
     /// The selected splats as [`MeshSource::gather`] takes them, with the
@@ -302,19 +303,32 @@ impl MeshSource {
     /// carving and the views, but faces of their surface aren't kept (see
     /// the module docs). With no selection, the same as `gather`.
     pub fn gather_with_blockers(doc: &Document) -> Option<Self> {
-        Self::gather_as(doc, true)
+        Self::gather_as(doc, None, true)
     }
 
-    fn gather_as(doc: &Document, with_blockers: bool) -> Option<Self> {
+    /// The selected splats, or with no selection the visible ones of
+    /// `layer`, as [`MeshSource::gather`] takes them.
+    pub fn gather_in(doc: &Document, layer: usize) -> Option<Self> {
+        Self::gather_as(doc, Some(layer), false)
+    }
+
+    fn gather_as(doc: &Document, layer: Option<usize>, with_blockers: bool) -> Option<Self> {
         let selected = doc.selected_indices();
         let from_selection = !selected.is_empty();
-        let blocking = with_blockers && from_selection;
-        let indices = if blocking {
-            doc.indices_where(|i| doc.is_selected(i) || doc.is_drawn(i))
+        let in_layer = |i: usize| layer.is_none_or(|l| usize::from(doc.layer_of()[i]) == l);
+        let meshed = |i: usize| {
+            if from_selection {
+                doc.is_selected(i)
+            } else {
+                doc.is_drawn(i) && in_layer(i)
+            }
+        };
+        let indices = if with_blockers {
+            doc.indices_where(|i| meshed(i) || doc.is_drawn(i))
         } else if from_selection {
             selected
         } else {
-            doc.indices_where(|i| doc.is_drawn(i))
+            doc.indices_where(meshed)
         };
         if indices.is_empty() {
             return None;
@@ -348,7 +362,7 @@ impl MeshSource {
                     ],
                     alpha: sigmoid(splats.opacities[i]) * dim * opacity,
                     color: *color * sh_dc_to_rgb(splats.sh_dc[i]),
-                    meshed: !blocking || doc.is_selected(i),
+                    meshed: !with_blockers || meshed(i),
                 }
             })
             .collect::<Vec<Blob>>();

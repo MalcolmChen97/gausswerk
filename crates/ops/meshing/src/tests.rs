@@ -233,6 +233,27 @@ fn samples_lie_on_multiples_of_the_cell_size() {
     }
 }
 
+#[test]
+fn with_nothing_selected_a_layers_splats_are_gathered() {
+    let mut doc = Document::new(sphere_cloud(0.5, 2_000), "test");
+    doc.add_layer(
+        gw_core::Layer::new("second"),
+        SplatCloud::default(),
+        gw_core::SplatState::default(),
+        usize::MAX,
+    );
+    doc.move_to_layer(&(0..500).collect::<Vec<u32>>(), 1);
+    let source = MeshSource::gather_in(&doc, 1).unwrap();
+    assert!(!source.from_selection);
+    assert_eq!(source.blobs.len(), 500);
+    assert_eq!(MeshSource::gather(&doc).unwrap().blobs.len(), 2_000);
+    // A selection, which lies in the active layer, is gathered instead.
+    doc.set_flags(&[600, 601], gw_core::SplatState::SELECTED, true);
+    let source = MeshSource::gather_in(&doc, 1).unwrap();
+    assert!(source.from_selection);
+    assert_eq!(source.blobs.len(), 2);
+}
+
 /// Meshes `cloud` with the splats `select` picks selected, the others
 /// blocking (`blockers`) or left out.
 fn mesh_selected(

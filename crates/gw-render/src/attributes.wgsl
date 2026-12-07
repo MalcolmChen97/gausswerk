@@ -26,6 +26,8 @@ fn is_log(a: u32) -> bool {
     return a == SIZE || a == AREA || a == ELONGATION;
 }
 
+const ANY_LAYER: u32 = 0xffffffffu;
+
 const BINS: u32 = 128u;
 // Per attribute: below the domain, the bins, above it.
 const SLOTS: u32 = 130u;
@@ -43,6 +45,8 @@ struct AttributeParams {
     counts: vec4<u32>,
     // x: number of rules.
     rule_count: vec4<u32>,
+    // x: only splats of this layer count; ANY_LAYER: any layer's.
+    scope: vec4<u32>,
     // Per rule: x = min, y = max, z = attribute, w = flags (bit 0: invert,
     // bit 1: the range wraps around).
     rules: array<vec4<f32>, 16>,
@@ -228,7 +232,7 @@ fn splat_values(i: u32, layer: LayerGpu) -> array<f32, 14> {
 
 struct Splat {
     // False for splats that can't be selected (hidden, locked, deleted, in
-    // a hidden layer, or past the count).
+    // a hidden layer, outside the scope's layer, or past the count).
     ok: bool,
     selected: bool,
     layer: LayerGpu,
@@ -243,7 +247,8 @@ fn splat_at(i: u32) -> Splat {
     let word = state[i];
     let flags = state_flags(word);
     s.layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-    s.ok = (flags & UNSELECTABLE) == 0u && layer_shows(s.layer, centers[i].xyz);
+    let scoped = params.scope.x == ANY_LAYER || state_layer(word) == params.scope.x;
+    s.ok = scoped && (flags & UNSELECTABLE) == 0u && layer_shows(s.layer, centers[i].xyz);
     s.selected = (flags & SELECTED) != 0u;
     return s;
 }

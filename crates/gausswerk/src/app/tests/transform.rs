@@ -221,9 +221,9 @@ fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 }
 
 /// While a command's preview holds the scene, the selection can't be
-/// cleared, so making another layer active, or picking a part, would leave
-/// it outside the active layer: the active layer and object stay, and a
-/// remark says why.
+/// cleared: making another layer active, which would leave it outside the
+/// active layer, and picking the Scene or a part, which clears it, are
+/// refused. The active layer and object stay, and a remark says why.
 #[test]
 fn the_active_layer_stays_while_a_preview_holds_the_selection() {
     let Some(mut harness) = harness() else {
@@ -279,10 +279,10 @@ fn the_active_layer_stays_while_a_preview_holds_the_selection() {
     harness.step();
     assert_eq!(doc(&harness).active_layer(), 0);
     assert_eq!(selected(&harness), grid);
-    assert_eq!(
-        harness.state().shared.active_object,
-        Some(gw_plugin_api::ActiveObject::Scene),
-        "the Scene, which isn't a part, is picked; the volume isn't"
+    let object = harness.state().shared.active_object;
+    assert!(
+        matches!(object, None | Some(gw_plugin_api::ActiveObject::Layer(0))),
+        "neither the Scene nor the volume is picked: {object:?}"
     );
 }
 #[test]

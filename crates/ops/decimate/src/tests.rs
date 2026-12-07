@@ -387,6 +387,30 @@ fn splats_merge_only_within_their_layer_and_selection() {
 }
 
 #[test]
+fn with_nothing_selected_only_the_layer_asked_is_merged() {
+    let mut splats = grid(10, 0.1);
+    splats.extend(grid(10, 0.1));
+    let mut doc = doc_of(&splats);
+    doc.add_layer(
+        Layer::new("second"),
+        gw_core::SplatCloud::default(),
+        gw_core::SplatState::default(),
+        usize::MAX,
+    );
+    doc.move_to_layer(&(100..200).collect::<Vec<u32>>(), 1);
+    let source = DecimateSource::gather_in(&doc, 1).unwrap();
+    assert!(!source.from_selection);
+    let command = source.decimate(&count(20), &Progress::default()).unwrap();
+    make(&mut History::default(), &mut doc, command);
+    let kept = live(&doc);
+    assert_eq!(
+        kept.iter().filter(|&&i| doc.layer_of()[i] == 0).count(),
+        100
+    );
+    assert_eq!(kept.len(), 120);
+}
+
+#[test]
 fn stops_when_nothing_is_left_to_merge() {
     // One splat per layer: nothing can merge.
     let mut doc = doc_of(&[S::at(Vec3::ZERO), S::at(Vec3::ZERO)]);

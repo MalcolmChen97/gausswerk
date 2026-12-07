@@ -67,24 +67,24 @@ pub fn add_unless(ui: &mut Ui, why_not: Option<&str>, widget: impl egui::Widget)
     }
 }
 
-/// The active layer, its index and its scene, if it's a mesh layer. If it
-/// isn't, shows `hint` (what making one active is for) and returns `None`,
-/// so a panel working on mesh layers can return early:
-/// `let Some((index, layer, scene)) = active_mesh_layer(ui, ctx.document(), "..") else { return };`
+/// The mesh layer at `index` (the one a command works on,
+/// [`crate::active_mesh_layer`]), with its index and scene. Without one,
+/// shows `hint` (what making one active is for) and returns `None`, so a
+/// panel working on mesh layers can return early:
+/// `let Some((index, layer, scene)) = mesh_layer(ui, doc, active_mesh_layer(ctx), "..") else { return };`
 ///
 /// The `'d` says the layer and scene are borrowed from `doc`, not from
 /// `ui`: they stay usable while `ui` is borrowed again to add widgets.
-pub fn active_mesh_layer<'d>(
+pub fn mesh_layer<'d>(
     ui: &mut Ui,
     doc: &'d Document,
+    index: Option<usize>,
     hint: &str,
 ) -> Option<(usize, &'d Layer, &'d MeshScene)> {
-    let index = doc.active_layer();
-    let found = doc
-        .layers()
-        .get(index)
-        .filter(|layer| !layer.removed)
-        .and_then(|layer| Some((index, layer, layer.mesh_scene()?)));
+    let found = index.and_then(|index| {
+        let layer = doc.layers().get(index).filter(|layer| !layer.removed)?;
+        Some((index, layer, layer.mesh_scene()?))
+    });
     if found.is_none() {
         ui.label(RichText::new(hint).small().weak());
     }

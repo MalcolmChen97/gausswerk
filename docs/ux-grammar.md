@@ -116,13 +116,18 @@ sections all about it.
 - **A click selects what it sees,** the nearest splat or face under the pointer. A plain click on
   another layer's makes that layer active and selects there; a click that adds or takes away
   leaves other layers alone.
-- **Parts are selected instead of splats or faces.** Picking one (in the outliner, the viewport or
-  the selection bar) makes it the active object and clears the selection. Selecting splats or
-  faces, or nothing, lets go of it, and its layer is active again. A part just made is selected.
+- **Parts and the Scene are picked instead of splats or faces.** Picking one (in the outliner, the
+  viewport or the selection bar) makes it the active object and clears the selection. Selecting
+  splats or faces, or nothing, lets go of it, and its layer is active again (for the Scene or a
+  measurement, the layer that was). A part just made is selected.
 - **The transform tools move the selection, otherwise the active object.** Their gizmo sits on
   what moves, and the placement section says when the selection is what moves. With nothing
   they could move (the Scene active, nothing selected) they show no gizmo and the instructions say
   why, rather than falling back to something that isn't picked.
+- **Commands work on the selection, otherwise on the active layer** (a part's layer, for a part).
+  With no layer active (the Scene or a measurement) and nothing selected, a command that works on
+  a layer is disabled and says to pick one, as the transform tools show no gizmo. None works on
+  every layer at once.
 - **What is cut away or hidden is deselected.**
 
 ## The context area

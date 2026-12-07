@@ -26,6 +26,7 @@ struct AttributeParams {
     lab: [f32; 4],
     counts: [u32; 4],
     rule_count: [u32; 4],
+    scope: [u32; 4],
     rules: [[f32; 4]; MAX_RULES],
     domains: [[f32; 4]; 16],
 }
@@ -42,7 +43,8 @@ pub(crate) struct SplatLayout {
 }
 
 impl AttributeParams {
-    fn new(references: &References, splats: SplatLayout) -> Self {
+    /// Over the splats of `layer`, or of any layer for `None`.
+    fn new(references: &References, splats: SplatLayout, layer: Option<u16>) -> Self {
         let coeffs = (splats.sh_degree + 1) * (splats.sh_degree + 1);
         Self {
             up: references.up.extend(0.0).to_array(),
@@ -52,6 +54,7 @@ impl AttributeParams {
                 .to_array(),
             counts: [splats.count, splats.groups.0, splats.sh_words, coeffs],
             rule_count: [0; 4],
+            scope: [layer.map_or(u32::MAX, u32::from), 0, 0, 0],
             rules: [[0.0; 4]; MAX_RULES],
             domains: [[0.0; 4]; 16],
         }
@@ -184,17 +187,18 @@ impl AttributeBuffers {
         }
     }
 
-    /// Records the filter, which adds the splats passing it to the hit
-    /// bitset (cleared first by the selection if it begins a stroke).
+    /// Records the filter, which adds the splats of `layer` (any layer's for
+    /// `None`) passing it to the hit bitset (cleared first by the selection
+    /// if it begins a stroke).
     pub fn encode_filter(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &AttributePipelines,
-        filter: &AttributeFilter,
+        (filter, layer): (&AttributeFilter, Option<u16>),
         splats: SplatLayout,
     ) {
-        let mut params = AttributeParams::new(&filter.references, splats);
+        let mut params = AttributeParams::new(&filter.references, splats, layer);
         let rules = filter.rules.iter().take(MAX_RULES);
         params.rule_count[0] = rules.len() as u32;
         for (dst, rule) in params.rules.iter_mut().zip(rules) {
@@ -220,14 +224,15 @@ impl AttributeBuffers {
         self.asked.is_some()
     }
 
-    /// Records counting the histograms and copying them for readback.
-    /// Ignored while earlier ones are still being read back.
+    /// Records counting the histograms of `layer`'s splats (any layer's for
+    /// `None`) and copying them for readback. Ignored while earlier ones
+    /// are still being read back.
     pub fn encode_histograms(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &AttributePipelines,
-        request: &HistogramRequest,
+        (request, layer): (&HistogramRequest, Option<u16>),
         splats: SplatLayout,
     ) {
         if self.busy() {
@@ -238,7 +243,7 @@ impl AttributeBuffers {
             self.empty = true;
             return;
         }
-        let mut params = AttributeParams::new(&request.references, splats);
+        let mut params = AttributeParams::new(&request.references, splats, layer);
         for (dst, domain) in params.domains.iter_mut().zip(&request.domains) {
             *dst = match domain {
                 Some([lo, hi]) => [*lo, *hi, 0.0, 0.0],
@@ -459,6 +464,18 @@ pub(crate) mod tests {
         doc: &Document,
         shape: SelectionShape,
     ) -> (Vec<u32>, SplatRenderer) {
+        hits_in(device, queue, doc, shape, None)
+    }
+
+    /// The hits of a selection of `shape` over the splats of `layer` (every
+    /// layer's for `None`), and the renderer that made them.
+    pub(crate) fn hits_in(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        shape: SelectionShape,
+        layer: Option<u16>,
+    ) -> (Vec<u32>, SplatRenderer) {
         let (renderer, mut splats) = upload(device, queue, doc);
         let mut frame = frame(doc);
         frame.selection = Some(SelectionRequest {
@@ -467,7 +484,7 @@ pub(crate) mod tests {
             depth: gw_core::DepthLimit::Off,
             begin: true,
             finish: true,
-            layer: None,
+            layer,
         });
         for _ in 0..2 {
             let mut encoder = device.create_command_encoder(&Default::default());
@@ -564,6 +581,56 @@ pub(crate) mod tests {
         }
     }
 
+    /// The selectable splats of `layer` in `doc`, as a hit bitset.
+    pub(crate) fn selectable_in(doc: &Document, layer: u16) -> Vec<u32> {
+        let mut bits = vec![0u32; doc.splats().len().div_ceil(32)];
+        for i in 0..doc.splats().len() {
+            if doc.is_selectable(i) && doc.layer_of()[i] == layer {
+                bits[i / 32] |= 1 << (i % 32);
+            }
+        }
+        bits
+    }
+
+    #[test]
+    fn the_filter_and_histograms_keep_to_the_layer_asked() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let doc = random_doc(4000);
+        let every = AttributeFilter {
+            rules: vec![Rule::new(Attribute::Opacity, 0.0, OPEN)],
+            references: References::default(),
+        };
+        let shape = SelectionShape::Attributes(every.into());
+        let (hits, _) = hits_in(&device, &queue, &doc, shape, Some(1));
+        let expected = selectable_in(&doc, 1);
+        assert!(expected.iter().map(|w| w.count_ones()).sum::<u32>() > 100);
+        assert_eq!(differing(&hits, &expected), 0);
+
+        let (renderer, mut splats) = upload(&device, &queue, &doc);
+        let request = HistogramRequest::new(References::default(), 7);
+        let frame = frame(&doc);
+        for k in 0..2 {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
+            if k == 0 {
+                renderer.histograms(&queue, &mut encoder, &mut splats, &request, Some(0));
+            }
+            queue.submit([encoder.finish()]);
+        }
+        let gpu = loop {
+            device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            if let Some(h) = splats.poll_histograms(&device) {
+                break h;
+            }
+        };
+        let in_layer: u32 = selectable_in(&doc, 0).iter().map(|w| w.count_ones()).sum();
+        let total = gpu.get(Attribute::Opacity).unwrap().total();
+        assert_eq!(total, u64::from(in_layer));
+    }
+
     #[test]
     fn gpu_histograms_match_the_cpu_reference() {
         let Some((device, queue)) = device() else {
@@ -586,7 +653,7 @@ pub(crate) mod tests {
             let mut encoder = device.create_command_encoder(&Default::default());
             renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
             if k == 0 {
-                renderer.histograms(&queue, &mut encoder, &mut splats, &request);
+                renderer.histograms(&queue, &mut encoder, &mut splats, &request, None);
             }
             queue.submit([encoder.finish()]);
         }
@@ -647,7 +714,7 @@ pub(crate) mod tests {
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             let start = std::time::Instant::now();
             let mut encoder = device.create_command_encoder(&Default::default());
-            renderer.histograms(&queue, &mut encoder, &mut splats, &request);
+            renderer.histograms(&queue, &mut encoder, &mut splats, &request, None);
             queue.submit([encoder.finish()]);
             device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
             times.push(start.elapsed().as_secs_f64() * 1e3);

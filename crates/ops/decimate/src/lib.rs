@@ -274,7 +274,7 @@ pub struct DecimateSource {
     indices: Vec<u32>,
     blobs: Vec<Blob>,
     own: Vec<Own>,
-    /// The splats are the selection (not all visible ones).
+    /// The splats are the selection (not a layer's or every visible one).
     pub from_selection: bool,
 }
 
@@ -282,14 +282,25 @@ impl DecimateSource {
     /// The selected splats, or with no selection all visible, unlocked ones.
     /// `None` if there are none.
     pub fn gather(doc: &Document) -> Option<Self> {
+        Self::gather_as(doc, None)
+    }
+
+    /// The selected splats, or with no selection the visible, unlocked ones
+    /// of `layer`. `None` if there are none.
+    pub fn gather_in(doc: &Document, layer: usize) -> Option<Self> {
+        Self::gather_as(doc, Some(layer))
+    }
+
+    fn gather_as(doc: &Document, layer: Option<usize>) -> Option<Self> {
         let selected = doc.selected_indices();
         let from_selection = !selected.is_empty();
         let indices = if from_selection {
             selected
         } else {
+            let in_layer = |i: usize| layer.is_none_or(|l| usize::from(doc.layer_of()[i]) == l);
             // Selectable = not hidden, locked or deleted, in a shown layer.
             (0..doc.states().len() as u32)
-                .filter(|&i| doc.is_selectable(i as usize))
+                .filter(|&i| doc.is_selectable(i as usize) && in_layer(i as usize))
                 .collect()
         };
         if indices.is_empty() {

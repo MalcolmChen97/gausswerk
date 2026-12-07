@@ -1369,6 +1369,7 @@ impl SplatRenderer {
                         layers: &splats.layers,
                         output: &splats.selection.hits,
                     };
+                    let filter = (&**filter, request.layer);
                     self.filters
                         .encode(device, queue, encoder, filter, inputs, layout);
                     splats.selection.end(encoder, request);
@@ -1382,7 +1383,7 @@ impl SplatRenderer {
                         queue,
                         encoder,
                         &self.attributes,
-                        filter,
+                        (filter, request.layer),
                         layout,
                     );
                     splats.selection.end(encoder, request);
@@ -1572,7 +1573,7 @@ impl SplatRenderer {
     }
 
     /// Records counting histograms of every attribute over the selectable
-    /// splats (`gw_core::attributes`), to be read back with
+    /// splats of `layer` (every layer's for `None`; `gw_core::attributes`), to be read back with
     /// [`GpuSplats::poll_histograms`]. Ignored while the last ones are still
     /// being read back. Call after [`SplatRenderer::prepare`], which writes
     /// the layer table this uses.
@@ -1582,11 +1583,16 @@ impl SplatRenderer {
         encoder: &mut wgpu::CommandEncoder,
         splats: &mut GpuSplats,
         request: &HistogramRequest,
+        layer: Option<u16>,
     ) {
         let layout = splats.layout();
-        splats
-            .attributes
-            .encode_histograms(queue, encoder, &self.attributes, request, layout);
+        splats.attributes.encode_histograms(
+            queue,
+            encoder,
+            &self.attributes,
+            (request, layer),
+            layout,
+        );
     }
 
     /// Records working out `shader`'s value for every splat, to be read back

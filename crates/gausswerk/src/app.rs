@@ -599,17 +599,12 @@ impl GausswerkApp {
         let name = named.name.clone();
         // Selecting (or selecting nothing) hands the active object back to
         // its layer when it's a part of one, a node or a crop volume, and
-        // a measurement to the active layer, where the selection lies: Move
-        // then moves the selection, and the outline and handles of what it
-        // no longer moves go (`docs/ux-grammar.md`).
+        // a measurement or the Scene to the active layer, where the
+        // selection lies: Move then moves the selection, and the outline
+        // and handles of what it no longer moves go (`docs/ux-grammar.md`).
         if only_selects(&named.edit)
             && let Some(object) = self.shared.active_object
-            && matches!(
-                object,
-                gw_plugin_api::ActiveObject::Node { .. }
-                    | gw_plugin_api::ActiveObject::CropVolume { .. }
-                    | gw_plugin_api::ActiveObject::Measurement(_)
-            )
+            && !matches!(object, gw_plugin_api::ActiveObject::Layer(_))
         {
             let layer = object.layer().unwrap_or(doc.active_layer());
             self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));

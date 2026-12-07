@@ -13,6 +13,7 @@
 //!
 //! Plugins use it as they please; nothing in the API depends on it.
 
+mod active_layer;
 pub mod gizmo;
 pub mod overlay;
 mod per_edit;
@@ -22,6 +23,7 @@ mod slot;
 pub mod views;
 pub mod widgets;
 
+pub use active_layer::{active_mesh_layer, active_splat_layer};
 pub use per_edit::PerEdit;
 pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
 pub use slot::Slot;

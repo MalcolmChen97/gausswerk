@@ -37,7 +37,7 @@ struct ViewportCallback {
     frame: FrameParams,
     scene: SceneFrame,
     grid: Option<GridFrame>,
-    histograms: Option<HistogramRequest>,
+    histograms: Option<(HistogramRequest, Option<u16>)>,
     values: Option<gw_core::ShaderValues>,
 }
 
@@ -103,8 +103,8 @@ impl CallbackTrait for ViewportCallback {
             }
             if let Some(splats) = splats {
                 renderer.prepare(device, queue, encoder, splats, &self.frame);
-                if let Some(request) = &self.histograms {
-                    renderer.histograms(queue, encoder, splats, request);
+                if let Some((request, layer)) = &self.histograms {
+                    renderer.histograms(queue, encoder, splats, request, *layer);
                 }
                 if let Some(shader) = &self.values {
                     // The app asks for one at a time, so it isn't refused.
@@ -517,8 +517,9 @@ pub struct FrameExtras {
     pub splat_exposure: f32,
     /// See [`FrameParams::relight`].
     pub relight: Option<gw_render::Relight>,
-    /// Histograms of the splats' attributes to count this frame.
-    pub histograms: Option<HistogramRequest>,
+    /// Histograms of the splats' attributes to count this frame, over the
+    /// splats of the layer given (the active one, where the selection lies).
+    pub histograms: Option<(HistogramRequest, Option<u16>)>,
     /// A plugin's per-splat values to work out this frame.
     pub values: Option<gw_core::ShaderValues>,
     /// A plugin's colors for the splats (see [`FrameParams::colors`]).

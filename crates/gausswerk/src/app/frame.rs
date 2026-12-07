@@ -421,7 +421,10 @@ impl GausswerkApp {
             },
             splat_exposure: settings.splat_exposure(),
             relight,
-            histograms: self.readbacks.take_histograms(),
+            histograms: self.readbacks.take_histograms().map(|request| {
+                let layer = self.document.as_ref().map(|d| d.active_layer());
+                (request, layer.and_then(|l| u16::try_from(l).ok()))
+            }),
             values: self.readbacks.next_values(),
             splat_colors: self.shared.splat_colors.clone(),
             geometry: self.scene_painter.take(),

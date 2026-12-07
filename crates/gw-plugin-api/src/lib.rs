@@ -2243,8 +2243,9 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::SetLocalAxes(axes));
     }
 
-    /// Asks for histograms of the splats' attributes (counted on the GPU);
-    /// they show up in [`EditorContext::histograms`] with the request's tag.
+    /// Asks for histograms of the attributes of the active layer's splats,
+    /// where the selection lies (counted on the GPU); they show up in
+    /// [`EditorContext::histograms`] with the request's tag.
     /// The last request in a frame wins; one is counted at a time.
     pub fn request_histograms(&mut self, request: HistogramRequest) {
         self.actions

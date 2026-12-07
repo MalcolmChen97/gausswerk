@@ -253,6 +253,46 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
     assert_eq!(harness.state().toasts.texts(), ["Test Job cancelled."]);
 }
 
+/// With nothing selected, Decimate works on the active layer, which its
+/// result line names; with the Scene active it waits for a layer.
+#[test]
+fn decimate_works_on_the_active_layer() {
+    let Some(mut harness) = harness_with(splat_sphere(0.8, 2_000)) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut far = SplatCloud::with_capacity(4, 0);
+    for k in 0..4 {
+        far.positions.push([5.0 + k as f32 * 0.1, 5.0, 5.0]);
+        far.scales.push([0.05f32.ln(); 3]);
+        far.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        far.opacities.push(6.0);
+        far.sh_dc.push([0.0; 3]);
+    }
+    let add = Edit::AddLayer {
+        name: "Far".into(),
+        content: NewLayer::Splats(far),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Add", add);
+    harness.state_mut().set_active_layer(0);
+    open_panel(&mut harness, "Decimate");
+    let count = gw_plugin_kit::widgets::format_count;
+    harness.get_by_label_contains(&format!(": {} splats → {}", count(2_000), count(1_000)));
+    harness.state_mut().set_active_layer(1);
+    harness.run_steps(2);
+    harness.get_by_label("“Far”: 4 splats → 2");
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::SetActiveObject(ActiveObject::Scene));
+    harness.run_steps(2);
+    let button = harness.get_by_role_and_label(egui::accesskit::Role::Button, "Decimate Enter");
+    use egui_kittest::kittest::NodeT as _;
+    assert!(button.accesskit_node().is_disabled());
+}
+
 #[test]
 fn decimate_panel_merges_splats_and_undo_restores_them() {
     let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {

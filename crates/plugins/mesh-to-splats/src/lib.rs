@@ -15,9 +15,9 @@ use gw_plugin_api::{
 };
 use gw_plugin_api::{egui, gw_core};
 
-use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::views::{self, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
+use gw_plugin_kit::{PerEdit, active_mesh_layer};
 
 /// The Mesh to Splats plugin.
 pub struct MeshToSplatsPlugin;
@@ -151,14 +151,15 @@ impl Panel for BakePanel {
         let doc = ctx.document();
         self.area_shown = None;
         self.outcome_shown.clear();
-        let Some((_, layer, _)) = widgets::active_mesh_layer(
+        let Some((index, layer, _)) = widgets::mesh_layer(
             ui,
             doc,
+            active_mesh_layer(ctx),
             "Make a mesh layer active to bake it into splats, lit as it's shown.",
         ) else {
             return;
         };
-        let Some(plan) = self.plan(doc) else {
+        let Some(plan) = self.plan(doc, index) else {
             return;
         };
         self.area_shown = Some(plan.area);
@@ -231,9 +232,8 @@ impl Panel for BakePanel {
 }
 
 impl BakePanel {
-    /// What baking the active layer would make, if it's a mesh layer.
-    fn plan(&mut self, doc: &gw_core::Document) -> Option<Plan> {
-        let index = doc.active_layer();
+    /// What baking mesh layer `index` would make.
+    fn plan(&mut self, doc: &gw_core::Document, index: usize) -> Option<Plan> {
         let layer = doc
             .layers()
             .get(index)
@@ -259,13 +259,16 @@ impl BakePanel {
     /// Bakes the active mesh layer in a background job.
     fn bake(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
+        let Some(index) = active_mesh_layer(ctx) else {
+            return;
+        };
         let Some(Plan {
             index,
             area,
             merge_to,
             spacing,
             ..
-        }) = self.plan(doc)
+        }) = self.plan(doc, index)
         else {
             return;
         };

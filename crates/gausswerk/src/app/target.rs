@@ -104,16 +104,12 @@ impl GausswerkApp {
     }
 
     /// Makes `object` the active object, and its layer the active layer.
-    /// A part (a node or a crop volume) or a measurement is selected
-    /// instead of splats or faces: the selection is cleared. When it can't
-    /// be (see [`Self::set_active_layer`]), nothing changes.
+    /// Anything but a layer (a node, a crop volume, a measurement, the
+    /// Scene) is picked instead of splats or faces: the selection is
+    /// cleared. When it can't be (see [`Self::set_active_layer`]), nothing
+    /// changes.
     pub(super) fn set_active_object(&mut self, object: gw_plugin_api::ActiveObject) {
-        let part = matches!(
-            object,
-            gw_plugin_api::ActiveObject::Node { .. }
-                | gw_plugin_api::ActiveObject::CropVolume { .. }
-                | gw_plugin_api::ActiveObject::Measurement(_)
-        );
+        let part = !matches!(object, gw_plugin_api::ActiveObject::Layer(_));
         if part && !self.can_clear_selection() {
             self.refused_edit();
             return;

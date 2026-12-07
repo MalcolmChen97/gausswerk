@@ -1,6 +1,6 @@
 //! Select by Attributes: rules on splat attributes (color, opacity, size,
-//! shape, position), each with a histogram of the scene's splats to pick a
-//! range on. Splats passing every rule are selected, live: each change
+//! shape, position), each with a histogram of the active layer's splats
+//! (where the selection lies) to pick a range on. Splats passing every rule are selected, live: each change
 //! selects again, replacing the panel's last selection in the undo history
 //! (see `SelectionStep::amend`), previewed while a range is dragged.
 //!
@@ -91,6 +91,9 @@ struct HistogramView {
 struct Asked {
     doc: Id,
     revision: u64,
+    /// The histograms are of the active layer's splats, where the
+    /// selection lies.
+    layer: usize,
     references: References,
     domains: [Option<[f32; 2]>; Attribute::COUNT],
 }
@@ -126,6 +129,7 @@ impl HistogramView {
         let want = Asked {
             doc: doc.id(),
             revision: doc.revision(),
+            layer: doc.active_layer(),
             references,
             domains: self.domains,
         };

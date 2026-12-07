@@ -29,6 +29,8 @@ struct GwFilterParams {
     // Colors only: x = where `projected_out`'s records start, y = bit 0 an
     // sRGB target, bit 1 highlight selected splats.
     draw: vec4<u32>,
+    // x: only splats of this layer are asked; 0xffffffff: any layer's.
+    scope: vec4<u32>,
     values: array<vec4<f32>, 16>,
 };
 
@@ -125,9 +127,11 @@ fn gw_index(lid: u32, wg: vec3<u32>) -> u32 {
     return (wg.y * gw_params.counts.y + wg.x) * 256u + lid;
 }
 
-// Whether splat `i` is one plugins' shaders are asked about: selectable, and
-// shown (not cropped away, its layer visible).
+// Whether splat `i` is one plugins' shaders are asked about: selectable,
+// shown (not cropped away, its layer visible), and in the scope's layer.
 fn gw_asked(i: u32) -> bool {
-    return (state_flags(gw_state[i]) & GW_UNSELECTABLE) == 0u
+    let scope = gw_params.scope.x;
+    return (scope == 0xffffffffu || splat_layer_index(i) == scope)
+        && (state_flags(gw_state[i]) & GW_UNSELECTABLE) == 0u
         && layer_shows(splat_layer(i), gw_centers[i].xyz);
 }

@@ -29,6 +29,8 @@ const MAX_COMPILED: usize = 64;
 struct FilterParams {
     counts: [u32; 4],
     draw: [u32; 4],
+    /// x: only splats of this layer are asked; `u32::MAX`: any layer's.
+    scope: [u32; 4],
     values: [[f32; 4]; ShaderFilter::MAX_PARAMS],
 }
 
@@ -122,6 +124,8 @@ struct Shader<'a> {
     params: &'a [[f32; 4]],
     /// [`FilterParams::draw`].
     draw: [u32; 4],
+    /// The layer whose splats are asked; `None`: every layer's.
+    layer: Option<u16>,
 }
 
 /// Compiled filters and value shaders, shared by all clouds.
@@ -207,15 +211,16 @@ impl FilterPipelines {
         lock(&self.error).take()
     }
 
-    /// Records `filter` over the splats, adding those it keeps to the hit
-    /// bitset `inputs.output` (cleared first by the selection if it begins a
-    /// stroke). One that doesn't compile records nothing.
+    /// Records `filter` over the splats of `layer` (every layer's for
+    /// `None`), adding those it keeps to the hit bitset `inputs.output`
+    /// (cleared first by the selection if it begins a stroke). One that
+    /// doesn't compile records nothing.
     pub fn encode(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        filter: &ShaderFilter,
+        (filter, layer): (&ShaderFilter, Option<u16>),
         inputs: FilterInputs<'_>,
         splats: SplatLayout,
     ) {
@@ -224,6 +229,7 @@ impl FilterPipelines {
             source: &filter.source,
             params: &filter.params,
             draw: [0; 4],
+            layer,
         };
         if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats) {
             *lock(&self.error) = Some(e);
@@ -246,6 +252,7 @@ impl FilterPipelines {
             source: &values.source,
             params: &values.params,
             draw: [0; 4],
+            layer: None,
         };
         self.run(device, queue, encoder, shader, inputs, splats)
     }
@@ -277,6 +284,7 @@ impl FilterPipelines {
                 0,
                 0,
             ],
+            layer: None,
         };
         // Colors run whenever the splats are shaded again (each camera
         // move): a broken shader is reported once, not every frame.
@@ -310,6 +318,7 @@ impl FilterPipelines {
         let mut params = FilterParams {
             counts: [splats.count, splats.groups.0, splats.sh_words, 0],
             draw: shader.draw,
+            scope: [shader.layer.map_or(u32::MAX, u32::from), 0, 0, 0],
             values: [[0.0; 4]; ShaderFilter::MAX_PARAMS],
         };
         for (dst, value) in params.values.iter_mut().zip(shader.params) {
@@ -483,7 +492,9 @@ mod tests {
     use gw_core::attributes::{Attribute, AttributeFilter, OPEN, References, Rule};
     use gw_core::{SelectionShape, ShaderFilter, ShaderValues};
 
-    use crate::attributes::tests::{differing, hits_of, random_doc, values_of};
+    use crate::attributes::tests::{
+        differing, hits_in, hits_of, random_doc, selectable_in, values_of,
+    };
     use crate::radix_sort::tests::device;
 
     fn shader(source: &str, params: Vec<[f32; 4]>) -> SelectionShape {
@@ -561,6 +572,20 @@ mod tests {
         assert!(count(&expected) > 100);
         // Rounding may put a splat right at the threshold on either side.
         assert!(differing(&hits, &expected) <= 2);
+    }
+
+    #[test]
+    fn filters_ask_only_the_layer_of_the_selection() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let doc = random_doc(2000);
+        let every = shader("fn keep(i: u32) -> bool { return true; }", vec![]);
+        let (hits, _) = hits_in(&device, &queue, &doc, every, Some(0));
+        let expected = selectable_in(&doc, 0);
+        assert!(count(&expected) > 100);
+        assert_eq!(differing(&hits, &expected), 0);
     }
 
     #[test]
