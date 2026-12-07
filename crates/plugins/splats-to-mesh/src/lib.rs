@@ -90,6 +90,11 @@ pub struct MeshPanel {
     /// The cell size of the last mesh made, as `f32` bits (0 = none yet).
     /// The job sets it from its thread, hence an atomic in an `Arc`.
     last_cell: Arc<AtomicU32>,
+    /// What the last conversion meshed: its layer, and whether the selection
+    /// in it. Once it's made, the mesh is the active layer and those splats
+    /// are hidden, but the settings for them still count: Update meshes them
+    /// again.
+    meshed: Option<(usize, bool)>,
     subject: Subject,
     /// With a selection, the other shown splats shape the surface (they
     /// fill openings, so the flood fill stays out) without being meshed.
@@ -122,6 +127,7 @@ impl Default for MeshPanel {
             simplify_cells: 0.3,
             simplify_size: None,
             last_cell: Arc::default(),
+            meshed: None,
             subject: Subject::Object,
             others_block: false,
             hide_splats: true,
@@ -175,6 +181,7 @@ impl MeshPanel {
         // The selection lies in the active layer.
         let meshed_layer = layer.unwrap_or(doc.active_layer());
         let blockers = source.blockers;
+        self.meshed = Some((meshed_layer, source.from_selection));
         // Hiding is built against the document as it is now, as the job's
         // edit is.
         let hide = if self.hide_splats {
@@ -420,9 +427,17 @@ impl Panel for MeshPanel {
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
         let selected = ctx.target().selected > 0;
+        let (selected, meshed) = match (selected, active_splat_layer(ctx), self.meshed) {
+            // Neither splats selected nor a splat layer active, as once a
+            // mesh is made: the settings for what it was made of.
+            (false, None, Some((layer, from_selection))) => (from_selection, Some(layer)),
+            // The selection lies in the active layer.
+            (selected, layer, _) => (
+                selected,
+                layer.or(selected.then(|| ctx.document().active_layer())),
+            ),
+        };
         self.settings_ui(ui, selected);
-        // The selection lies in the active layer.
-        let meshed = active_splat_layer(ctx).or(selected.then(|| ctx.document().active_layer()));
         if let Some(layer) = meshed {
             self.capture_ui(ui, ctx.document(), layer);
         }
@@ -531,33 +546,46 @@ impl MeshPanel {
     /// the last mesh's cell size (0 for none).
     fn main_rows(&mut self, ui: &mut egui::Ui, last: f32) {
         let d = Self::default();
+        let mut picked_last = false;
         value_line(
             ui,
             "Cells",
             (&mut self.by_size, &d.by_size),
             "By count",
             |ui, v| {
-                ui.selectable_value(v, false, "By count").on_hover_text(
+                let choice = ui.selectable_value(v, false, "By count").on_hover_text(
                     "A number of cells along the longest side of what's meshed: \
                  smaller parts get finer cells.",
                 ) | ui.selectable_value(v, true, "By size").on_hover_text(
                     "Cells of a set size in scene units: the same detail whatever is \
                  meshed, so parts of a scene meshed one by one match.",
-                )
+                );
+                // The last mesh's cell size, to mesh another part with the
+                // same detail: an icon, as a number on the line takes the
+                // room of the value column's sliders.
+                if last > 0.0 {
+                    let button = ui.add(
+                        egui::Button::new(gw_plugin_api::icons::CLOCK_COUNTER_CLOCKWISE)
+                            .frame(false),
+                    );
+                    button.widget_info(|| {
+                        egui::WidgetInfo::labeled(
+                            egui::WidgetType::Button,
+                            true,
+                            "Use the last mesh's cells",
+                        )
+                    });
+                    picked_last = button
+                        .on_hover_text(format!(
+                            "Use the cell size of the last mesh made, {last:.5}, to mesh \
+                             another part with the same detail."
+                        ))
+                        .clicked();
+                }
+                choice
             },
         );
-        // The last mesh's cell size, to mesh another part with the same detail.
-        let use_last = |ui: &mut egui::Ui| {
-            last > 0.0
-                && ui
-                    .small_button(format!("Last: {last:.5}"))
-                    .on_hover_text(
-                        "Use the cell size of the last mesh made, to mesh another \
-                         part with the same detail.",
-                    )
-                    .clicked()
-        };
-        let picked_last = if self.by_size {
+        if self.by_size {
             // No default: a size in scene units depends on the scene.
             let value = self
                 .size
@@ -575,33 +603,27 @@ impl MeshPanel {
                     "Cell width in scene units. Details smaller than a cell or two \
                      are lost; halving it takes about 4 × as long.",
                 );
-                use_last(ui)
-            })
+            });
         } else {
-            let mut picked = false;
             value_line(
                 ui,
                 "Count",
                 (&mut self.count, &d.count),
                 &format!("{} cells", d.count),
                 |ui, v| {
-                    let slider = ui
-                        .add(
-                            egui::Slider::new(v, 32..=4096)
-                                .logarithmic(true)
-                                .suffix(" cells"),
-                        )
-                        .on_hover_text(
-                            "Cells along the longest side of what's meshed. Details smaller \
+                    ui.add(
+                        egui::Slider::new(v, 32..=4096)
+                            .logarithmic(true)
+                            .suffix(" cells"),
+                    )
+                    .on_hover_text(
+                        "Cells along the longest side of what's meshed. Details smaller \
                              than a cell or two are lost. Large grids are worked through in \
                              tiles; doubling it takes about 4 × as long.",
-                        );
-                    picked = use_last(ui);
-                    slider
+                    )
                 },
             );
-            picked
-        };
+        }
         if picked_last {
             self.by_size = true;
             self.size = Some(last);

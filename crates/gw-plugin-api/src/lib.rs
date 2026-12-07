@@ -773,8 +773,10 @@ pub trait Panel {
     /// the header reads the outcome; once a setting changes
     /// ([`Self::save_settings`] differs from what it was at the run, or
     /// always for a command that keeps none), Update undoes the run's
-    /// result (the first undo step made after it) and calls
-    /// [`Self::run_action`] again. That lasts while the result is the last
+    /// result (the first undo step made after it) and, unless this (asked
+    /// again then, on the document without the result) gives a reason it
+    /// can't, calls [`Self::run_action`] again; until then the reason it
+    /// gives is left out, as it judges the document with the result in it. That lasts while the result is the last
     /// undo step and the same layer is active; then the command is set up
     /// again. `None` (the default): a live command, whose result follows
     /// its settings as they change (Select by Attributes), drawing what

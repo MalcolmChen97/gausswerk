@@ -533,6 +533,55 @@ fn splats_convert_to_a_mesh_layer() {
     assert!(d.layers()[0].visible);
 }
 
+/// Once a mesh of the selected splats is made, it's the active layer and
+/// they're hidden, but Update still runs, on them: it undoes the mesh first.
+#[test]
+fn a_mesh_of_the_selection_updates() {
+    let Some(mut harness) = harness_with(splat_sphere(0.8, 2_000)) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(2);
+    open_panel(&mut harness, "Splats to Mesh");
+    harness.get_by_label("Convert to mesh Enter").click();
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    harness.run_steps(3);
+    let made = |harness: &Harness<'_, GausswerkApp>| {
+        let d = doc(harness);
+        assert_eq!(d.layers().len(), 2);
+        assert!(
+            d.layers()[0].visible,
+            "the selected splats are hidden, not the layer"
+        );
+        assert_eq!(d.selected_count(), 0, "the mesh is active");
+        harness.state().history.last_step()
+    };
+    let before = made(&harness);
+
+    // Unfolded, a setting changed: Update replaces the mesh.
+    let applied = format!("{} Splats to Mesh", icons::CHECK);
+    let header = harness.get_by_label(&applied).rect();
+    let close = harness.get_by_label("Close Esc").rect();
+    click_with(
+        &mut harness,
+        PointerButton::Primary,
+        egui::pos2(close.left() - 6.0, header.center().y),
+        Modifiers::NONE,
+    );
+    harness.run_steps(3);
+    harness.get_by_label("Unlit").click();
+    harness.run_steps(2);
+    harness.get_by_label("Update Enter").click();
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    harness.run_steps(3);
+    assert_ne!(made(&harness), before, "updated");
+    let status = harness.state().status.clone();
+    assert!(status.starts_with("Made"), "{status}");
+}
+
 #[test]
 fn mesh_faces_hide_and_lock() {
     let Some(mut harness) = harness() else {

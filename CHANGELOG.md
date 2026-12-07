@@ -194,8 +194,18 @@ only.
   label when the column is too narrow for them beside it, and nothing is drawn past the
   column's edge over the viewport.
 
+- **Update works after a command's result changed what it ran on**: after Splats to Mesh,
+  whose mesh becomes the active layer and hides the splats, Update was disabled, as
+  nothing was selected. It now asks the command again once the result is undone, and
+  runs on the selection the result was made from. Splats to Mesh keeps its settings for
+  those splats (Other shown splats block, the capture's views) while its mesh is active,
+  and its last mesh's cell size is an icon on the Cells line rather than a button that
+  squeezed the Count slider.
+
 ### Plugin API
 
+- **`Panel::action`'s reason it can't run is asked again for Update** after the result is
+  undone, on the document without it; with the result there it's left out.
 - **Breaking: `ToolAction::SetSplatColors` is `SetSplatColors { colors, by }`**, `by`
   the context's `Asker`: **a panel's splat colors go once it isn't open**
   (`OverlayContext::is_open`), as a preview, since undo can't take them back. A tool's, a

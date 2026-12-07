@@ -17,7 +17,7 @@
 //! result in place of a toast; unfolded, `Close  Esc`, and once a setting
 //! changes (the panel's [`gw_plugin_api::Panel::save_settings`] differ from
 //! the run's, or it keeps none) Update replaces the result: it undoes it and
-//! runs again. Cancelling an Update brings back the result it was replacing. Once its result is no longer the history's last step (an
+//! runs again, if the action, asked on the document without the result, can. Cancelling an Update brings back the result it was replacing. Once its result is no longer the history's last step (an
 //! undo, another edit), or the layer that was active when it landed no
 //! longer is, there's nothing left to adjust: it's set up again, with its
 //! settings. It stays open until another command opens, or Cancel or Close. Running
@@ -110,6 +110,10 @@ struct Run {
     /// Its result, for the header: what it said running would make, until
     /// its job or the plugin says what it made ([`Dialogs::claim_result`]).
     outcome: String,
+    /// What it said running would make, which Update would make again: the
+    /// command's action, asked now, describes the document with the result
+    /// in it, not the one Update runs on.
+    asked: String,
     /// The run an Update replaces, brought back if this one makes nothing.
     replaced: Option<Box<Run>>,
 }
@@ -609,10 +613,14 @@ impl GausswerkApp {
             }
         });
         // Why the main button can't be pressed; none while it runs, which
-        // the header shows.
+        // the header shows. Update runs on the document without the result
+        // (which may hide what the command ran on, or make another layer
+        // active), so what the action says about the document now doesn't
+        // count: it's asked again once the result is undone.
         let why_not = match &action {
             _ if running => None,
             Some(_) if !self.can_edit() => Some("Wait for the running job to finish.".to_owned()),
+            Some(_) if applied => None,
             Some(a) => a.why_not.clone(),
             None => None,
         };
@@ -623,12 +631,14 @@ impl GausswerkApp {
                     .wrap(),
             );
         }
-        if let Some(a) = &action
-            && main.is_some()
-            && !a.outcome.is_empty()
-        {
+        let outcome = match (&action, &self.dialogs.run) {
+            (Some(_), Some(run)) if applied => run.asked.as_str(),
+            (Some(a), _) => a.outcome.as_str(),
+            (None, _) => "",
+        };
+        if main.is_some() && !outcome.is_empty() {
             // What running (or updating) would make.
-            ui.label(&a.outcome);
+            ui.label(outcome);
         }
         let leave = self.command_leave();
         let main = main.as_ref().map(|(label, hint)| Main {
@@ -643,15 +653,34 @@ impl GausswerkApp {
             return false;
         }
         if run && let Some(a) = action {
-            let replaced = if applied {
-                self.undo_document();
-                self.dialogs.run.take().map(Box::new)
+            if applied {
+                self.update_dialog(title);
             } else {
-                None
-            };
-            self.run_dialog(title, a.outcome, replaced);
+                self.run_dialog(title, a.outcome, None);
+            }
         }
         cancel
+    }
+
+    /// Replaces the open command's result: undoes it and runs the action
+    /// again, on the document as it was before. If the action can't run
+    /// there (its settings now say why not), the result comes back and the
+    /// reason shows.
+    fn update_dialog(&mut self, title: &str) {
+        self.undo_document();
+        // What the action and the run see is this frame's target, from
+        // before the undo.
+        self.target.frame = self.transform_target();
+        let replaced = self.dialogs.run.take().map(Box::new);
+        match self.panel_action(title) {
+            Some(a) if a.why_not.is_none() => self.run_dialog(title, a.outcome, replaced),
+            a => {
+                self.redo_document();
+                self.target.frame = self.transform_target();
+                self.dialogs.run = replaced.map(|run| *run);
+                self.dialogs.failed = a.and_then(|a| a.why_not);
+            }
+        }
     }
 
     /// Runs the open command's action, noting the run: what it said it
@@ -664,6 +693,7 @@ impl GausswerkApp {
             layer: None,
             waited: 0,
             settings: self.panel_settings(title),
+            asked: outcome.clone(),
             outcome,
             replaced,
         });
