@@ -121,9 +121,8 @@ fn choice<T: Copy + PartialEq>(
     current: T,
     options: &[(&str, T, &str)],
 ) -> Option<T> {
-    let mut picked = None;
-    ui.label(label);
-    ui.horizontal(|ui| {
+    widgets::labeled_line(ui, label, |ui| {
+        let mut picked = None;
         for &(text, value, hint) in options {
             if ui
                 .selectable_label(current == value, text)
@@ -134,9 +133,8 @@ fn choice<T: Copy + PartialEq>(
                 picked = Some(value);
             }
         }
-    });
-    ui.end_row();
-    picked
+        picked
+    })
 }
 
 impl VolumeSection {
@@ -376,37 +374,32 @@ impl Panel for VolumeSection {
         };
         let v = crop.volumes[volume];
         let mut picked = None;
-        egui::Grid::new("crop volume kind")
-            .num_columns(2)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                let shapes = [
-                    (
-                        "Box",
-                        CropShape::Box,
-                        "A box, resized by the dots on its faces",
-                    ),
-                    (
-                        "Sphere",
-                        CropShape::Sphere,
-                        "A sphere, or an ellipsoid once a dot is dragged",
-                    ),
-                ];
-                if let Some(shape) = choice(ui, "Shape", v.shape, &shapes) {
-                    picked = Some((CropVolume { shape, ..v }, "Crop Volume Shape"));
-                }
-                let keeps = [
-                    (
-                        "Inside",
-                        false,
-                        "Keep the splats inside it (with several, inside any of them)",
-                    ),
-                    ("Outside", true, "Cut away the splats inside it"),
-                ];
-                if let Some(cut) = choice(ui, "Keep", v.cut, &keeps) {
-                    picked = Some((CropVolume { cut, ..v }, "Crop Volume Keep"));
-                }
-            });
+        let shapes = [
+            (
+                "Box",
+                CropShape::Box,
+                "A box, resized by the dots on its faces",
+            ),
+            (
+                "Sphere",
+                CropShape::Sphere,
+                "A sphere, or an ellipsoid once a dot is dragged",
+            ),
+        ];
+        if let Some(shape) = choice(ui, "Shape", v.shape, &shapes) {
+            picked = Some((CropVolume { shape, ..v }, "Crop Volume Shape"));
+        }
+        let keeps = [
+            (
+                "Inside",
+                false,
+                "Keep the splats inside it (with several, inside any of them)",
+            ),
+            ("Outside", true, "Cut away the splats inside it"),
+        ];
+        if let Some(cut) = choice(ui, "Keep", v.cut, &keeps) {
+            picked = Some((CropVolume { cut, ..v }, "Crop Volume Keep"));
+        }
         if let Some((changed, name)) = picked {
             set_crop(ctx, layer, with_volume(&crop, volume, changed), name);
         }

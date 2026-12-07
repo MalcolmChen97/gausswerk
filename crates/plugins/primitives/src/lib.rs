@@ -11,7 +11,7 @@ use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, 
 use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, glam, gw_core};
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::widgets::{self, labeled_line, value_line};
 
 /// The Primitives plugin.
 pub struct PrimitivesPlugin;
@@ -175,19 +175,29 @@ impl PrimitivesPanel {
 
     /// How finely a mesh primitive is divided.
     fn detail_fields(&mut self, ui: &mut egui::Ui) {
+        let d = MeshDetail::default();
         match self.kind {
-            Kind::Plane | Kind::Box => {
-                ui.label("Subdivisions");
-                ui.add(egui::DragValue::new(&mut self.detail.subdivisions).range(1..=256))
-                    .on_hover_text("Quads along each edge of a face, so parts can be selected.");
-            }
-            Kind::Disc | Kind::Sphere | Kind::Cylinder => {
-                ui.label("Segments");
-                ui.add(egui::DragValue::new(&mut self.detail.segments).range(3..=512))
-                    .on_hover_text("Vertices around the shape.");
-            }
-        }
-        ui.end_row();
+            Kind::Plane | Kind::Box => value_line(
+                ui,
+                "Subdivisions",
+                (&mut self.detail.subdivisions, &d.subdivisions),
+                &d.subdivisions.to_string(),
+                |ui, v| {
+                    ui.add(egui::DragValue::new(v).range(1..=256))
+                        .on_hover_text("Quads along each edge of a face, so parts can be selected.")
+                },
+            ),
+            Kind::Disc | Kind::Sphere | Kind::Cylinder => value_line(
+                ui,
+                "Segments",
+                (&mut self.detail.segments, &d.segments),
+                &d.segments.to_string(),
+                |ui, v| {
+                    ui.add(egui::DragValue::new(v).range(3..=512))
+                        .on_hover_text("Vertices around the shape.")
+                },
+            ),
+        };
     }
 
     /// Sets the size fields from the extents of the selection in its own axes.
@@ -206,17 +216,18 @@ impl PrimitivesPanel {
 
     fn size_fields(&mut self, ui: &mut egui::Ui, enabled: bool) {
         let speed = (self.size.max_element() * 0.005).max(1e-4);
+        // No defaults: a shape starts sized to the view.
         let field = |ui: &mut egui::Ui, label: &str, value: &mut f32| {
-            ui.label(label);
-            ui.add_enabled(
-                enabled,
-                egui::DragValue::new(value)
-                    .speed(speed)
-                    .range(1e-4..=f32::MAX)
-                    .max_decimals(4),
-            )
-            .on_disabled_hover_text("Fitted to the selection.");
-            ui.end_row();
+            labeled_line(ui, label, |ui| {
+                ui.add_enabled(
+                    enabled,
+                    egui::DragValue::new(value)
+                        .speed(speed)
+                        .range(1e-4..=f32::MAX)
+                        .max_decimals(4),
+                )
+                .on_disabled_hover_text("Fitted to the selection.");
+            });
         };
         match self.kind {
             Kind::Plane => {
@@ -458,16 +469,12 @@ impl Panel for PrimitivesPanel {
         .on_disabled_hover_text("Only when placed at the selection.");
         let fitted = self.at_selection && has_selection;
 
-        egui::Grid::new("primitive size")
-            .num_columns(2)
-            .show(ui, |ui| {
-                self.size_fields(ui, !(fitted && self.fit_size));
-                if mesh {
-                    self.detail_fields(ui);
-                    return;
-                }
-                let speed = (self.spacing * 0.01).max(1e-5);
-                ui.label("Spacing");
+        self.size_fields(ui, !(fitted && self.fit_size));
+        if mesh {
+            self.detail_fields(ui);
+        } else {
+            let speed = (self.spacing * 0.01).max(1e-5);
+            labeled_line(ui, "Spacing", |ui| {
                 ui.add_enabled(
                     !(fitted && self.match_spacing),
                     egui::DragValue::new(&mut self.spacing)
@@ -477,8 +484,8 @@ impl Panel for PrimitivesPanel {
                 )
                 .on_hover_text("Distance between neighbouring splats.")
                 .on_disabled_hover_text("Matched to the selected splats.");
-                ui.end_row();
             });
+        }
         ui.separator();
 
         if mesh && self.color_mode == ColorMode::Texture {
@@ -510,8 +517,13 @@ impl Panel for PrimitivesPanel {
         }
         if !mesh {
             widgets::advanced(ui, "primitive advanced", |ui| {
-                widgets::splat_style_ui(ui, "primitive style", &mut self.style, &mut self.jitter);
-                widgets::variation_ui(ui, &mut self.variation);
+                let d = Self::default();
+                widgets::splat_style_ui(
+                    ui,
+                    (&mut self.style, d.style),
+                    (&mut self.jitter, d.jitter),
+                );
+                widgets::variation_ui(ui, (&mut self.variation, d.variation));
             });
         }
     }

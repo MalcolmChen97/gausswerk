@@ -15,7 +15,7 @@ use gw_plugin_api::{
 
 use self::refine::{LayerInfo, RefineSettings};
 
-use gw_plugin_kit::widgets::{self, PanelJob, format_count};
+use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_splat_layer};
 
 /// The Decimate plugin.
@@ -307,83 +307,120 @@ impl Panel for DecimatePanel {
 
 impl DecimatePanel {
     fn settings_ui(&mut self, ui: &mut egui::Ui, available: usize) {
-        egui::Grid::new("decimate settings")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Keep");
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.by_count, false, "Percent")
-                        .on_hover_text("A share of the splats decimated.");
-                    ui.selectable_value(&mut self.by_count, true, "Count")
-                        .on_hover_text("At most this many splats.");
-                });
-                ui.end_row();
-                ui.label("");
-                if self.by_count {
-                    // Read before `DragValue` borrows `count` mutably.
-                    let speed = (self.count as f64 * 0.005).max(1.0);
+        let d = Self::default();
+        value_line(
+            ui,
+            "Keep",
+            (&mut self.by_count, &d.by_count),
+            "Percent",
+            |ui, v| {
+                ui.selectable_value(v, false, "Percent")
+                    .on_hover_text("A share of the splats decimated.")
+                    | ui.selectable_value(v, true, "Count")
+                        .on_hover_text("At most this many splats.")
+            },
+        );
+        if self.by_count {
+            // Read before `DragValue` borrows `count` mutably.
+            let speed = (self.count as f64 * 0.005).max(1.0);
+            // The field holds the count to the splats there are: its
+            // default too, or a reset would never land on it.
+            let default = d.count.min(available.max(1));
+            value_line(
+                ui,
+                "Count",
+                (&mut self.count, &default),
+                &format_count(default),
+                |ui, v| {
                     ui.add(
-                        egui::DragValue::new(&mut self.count)
+                        egui::DragValue::new(v)
                             .speed(speed)
                             .range(1..=available.max(1)),
                     )
-                    .on_hover_text("The number of splats to end up with.");
-                } else {
+                    .on_hover_text("The number of splats to end up with.")
+                },
+            );
+        } else {
+            value_line(
+                ui,
+                "Share",
+                (&mut self.percent, &d.percent),
+                &format!("{} %", d.percent),
+                |ui, v| {
                     ui.add(
-                        egui::Slider::new(&mut self.percent, 0.1..=100.0)
+                        egui::Slider::new(v, 0.1..=100.0)
                             .logarithmic(true)
                             .suffix(" %")
                             .max_decimals(1),
                     )
-                    .on_hover_text("The share of the splats to keep.");
-                }
-                ui.end_row();
-                ui.label("Color detail");
-                ui.add(egui::Slider::new(
-                    &mut self.settings.color_detail,
-                    0.0..=4.0,
-                ))
-                .on_hover_text(
+                    .on_hover_text("The share of the splats to keep.")
+                },
+            );
+        }
+        let color = d.settings.color_detail;
+        value_line(
+            ui,
+            "Color detail",
+            (&mut self.settings.color_detail, &color),
+            &color.to_string(),
+            |ui, v| {
+                ui.add(egui::Slider::new(v, 0.0..=4.0)).on_hover_text(
                     "How much color differences hold back merging: higher keeps \
-                         color edges and texture sharper, 0 merges by shape alone.",
-                );
-                ui.end_row();
-                ui.label("Refine");
-                ui.checkbox(&mut self.refine, "").on_hover_text(
+                     color edges and texture sharper, 0 merges by shape alone.",
+                )
+            },
+        );
+        value_line(
+            ui,
+            "Refine",
+            (&mut self.refine, &d.refine),
+            on_off(d.refine),
+            |ui, v| {
+                ui.checkbox(v, "").on_hover_text(
                     "After merging, trains the splats kept against views of the splats \
                      before merging, on the GPU, so that drawn together they look like \
                      those: colors (merged ones are averages), opacities and shapes \
                      settle where splats overlap, and edges sharpen. The views are from \
                      all around, closer in, and from the cameras of an attached capture \
                      that still see the splats. The settings are under Advanced.",
-                );
-                ui.end_row();
-            });
-        widgets::advanced(ui, "decimate advanced", |ui| self.advanced_ui(ui));
+                )
+            },
+        );
+        widgets::advanced(ui, "decimate advanced", |ui| {
+            self.advanced_ui(ui, &d.refine_settings);
+        });
     }
 
-    fn advanced_ui(&mut self, ui: &mut egui::Ui) {
+    fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &RefineSettings) {
         let settings = &mut self.refine_settings;
-        egui::Grid::new("decimate advanced settings")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Refine steps");
-                ui.add(egui::Slider::new(&mut settings.steps, 50..=5000).logarithmic(true))
+        value_line(
+            ui,
+            "Refine steps",
+            (&mut settings.steps, &d.steps),
+            &d.steps.to_string(),
+            |ui, v| {
+                ui.add(egui::Slider::new(v, 50..=5000).logarithmic(true))
                     .on_hover_text(
                         "Steps of training per layer, each against a fresh view: half \
                          from all around and above, half from closer in, and the \
                          capture's cameras besides. A few are held out to measure the \
                          result.",
-                    );
-                ui.end_row();
-                ui.label("View size");
-                ui.add(egui::Slider::new(&mut settings.view_size, 128..=4096).suffix(" px"))
+                    )
+            },
+        );
+        value_line(
+            ui,
+            "View size",
+            (&mut settings.view_size, &d.view_size),
+            &format!("{} px", d.view_size),
+            |ui, v| {
+                ui.add(egui::Slider::new(v, 128..=4096).suffix(" px"))
                     .on_hover_text(
                         "The views' largest size across: they're made about two pixels \
                          a splat, up to this. Smaller trains faster, but splats smaller \
                          than a pixel train poorly and can turn see-through.",
-                    );
-                ui.end_row();
-            });
+                    )
+            },
+        );
     }
 }

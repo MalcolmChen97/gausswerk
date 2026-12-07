@@ -1577,3 +1577,23 @@ fn the_top_bar_has_undo_the_history_and_the_file() {
     harness.get_by_label_contains("Help");
     shot(&mut harness, "top_bar_narrow");
 }
+
+/// A command's setting off its default has ↺, which sets it back; one the
+/// panel holds to the scene (Decimate's count, to the splats there are) is
+/// at its default when it's as close to it as it can be.
+#[test]
+fn a_command_setting_resets_to_its_default() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Decimate");
+    assert!(harness.query_by_label("Reset Keep").is_none());
+    harness.get_by_label("Count").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Count").is_none());
+    harness.get_by_label("Reset Keep").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Keep").is_none());
+    assert!(harness.query_by_label("Share").is_some(), "back to a share");
+}

@@ -24,9 +24,10 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   can't be dropped on dimmed (the target is highlighted already).
 - The active object outlined in the viewport with its name when it has no handles: only a mesh
   node is today, not a layer.
-- The grids left in sections without defaults (a crop volume's shape, a kept measurement's
-  points and readout) and in commands' settings, as value lines (`widgets::value_line`), so they
-  fit a narrow column too; commands' settings would then show ↺ against their defaults.
+- Commands' checkboxes and choices that aren't on a line (Fill's Only enclosed holes, Splats to
+  Mesh's Object/Room/Open and Fit to splats, Primitives' Make, shape and color) have no ↺ against
+  their defaults yet. A value line with an empty label (a checkbox naming itself) names its ↺
+  only "Reset": give it the checkbox's text first, so several on one panel can be told apart.
 - Several active objects at once (the grammar's sections showing "–" for values that differ):
   see Selection, several active layers.
 - Ask a few people who have never used Gausswerk to go through the first-run flow

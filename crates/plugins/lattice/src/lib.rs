@@ -21,7 +21,7 @@ use gw_plugin_api::{
     CommandAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey,
     ViewInfo, glam, gw_core, icons,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::widgets::{self, value_line};
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 
@@ -563,54 +563,68 @@ impl Tool for LatticeTool {
                 s.picked.fill(true);
             }
         });
-        egui::Grid::new("lattice options")
-            .num_columns(2)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("Points");
+        let d = Self::default();
+        // Fixed while the lattice is bent: no reset then either.
+        let points = if edited {
+            self.resolution
+        } else {
+            d.resolution
+        };
+        value_line(
+            ui,
+            "Points",
+            (&mut self.resolution, &points),
+            &d.resolution.map(|n| n.to_string()).join(" × "),
+            |ui, resolution| {
                 ui.add_enabled_ui(!edited, |ui| {
-                    ui.horizontal(|ui| {
-                        for (i, (axis, n)) in ["X", "Y", "Z"]
-                            .into_iter()
-                            .zip(&mut self.resolution)
-                            .enumerate()
-                        {
-                            let field = ui.add(
-                                egui::DragValue::new(n)
-                                    .range(2..=MAX_RESOLUTION)
-                                    .prefix(format!("{axis} ")),
-                            );
-                            widgets::axis_stripe(ui, &field, i);
-                        }
-                    });
-                })
-                .response
-                .on_hover_text("Control points per axis.")
-                .on_disabled_hover_text("Apply or cancel the lattice to change its points.");
-                ui.end_row();
-
-                ui.label("Bend");
-                ui.horizontal(|ui| {
-                    for interpolation in Interpolation::ALL {
-                        let tip = match interpolation {
-                            Interpolation::Smooth => {
-                                "Every point pulls on the whole lattice, bending it smoothly."
-                            }
-                            Interpolation::Linear => {
-                                "Each point only moves the cells next to it; cell borders \
-                                     can show as creases."
-                            }
-                        };
-                        ui.selectable_value(
-                            &mut self.interpolation,
-                            interpolation,
-                            interpolation.label(),
-                        )
-                        .on_hover_text(tip);
+                    let mut response = None::<egui::Response>;
+                    for (i, (axis, n)) in ["X", "Y", "Z"].into_iter().zip(resolution).enumerate() {
+                        let field = ui.add(
+                            egui::DragValue::new(n)
+                                .range(2..=MAX_RESOLUTION)
+                                .prefix(format!("{axis} ")),
+                        );
+                        widgets::axis_stripe(ui, &field, i);
+                        response = Some(match response {
+                            Some(r) => r | field,
+                            None => field,
+                        });
                     }
-                });
-                ui.end_row();
-            });
+                    response.expect("three fields")
+                })
+                .inner
+                .on_hover_text("Control points per axis.")
+                .on_disabled_hover_text("Apply or cancel the lattice to change its points.")
+            },
+        );
+        value_line(
+            ui,
+            "Bend",
+            (&mut self.interpolation, &d.interpolation),
+            d.interpolation.label(),
+            |ui, v| {
+                let mut response = None::<egui::Response>;
+                for interpolation in Interpolation::ALL {
+                    let tip = match interpolation {
+                        Interpolation::Smooth => {
+                            "Every point pulls on the whole lattice, bending it smoothly."
+                        }
+                        Interpolation::Linear => {
+                            "Each point only moves the cells next to it; cell borders \
+                             can show as creases."
+                        }
+                    };
+                    let button = ui
+                        .selectable_value(v, interpolation, interpolation.label())
+                        .on_hover_text(tip);
+                    response = Some(match response {
+                        Some(r) => r | button,
+                        None => button,
+                    });
+                }
+                response.expect("an interpolation")
+            },
+        );
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

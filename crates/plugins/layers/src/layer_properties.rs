@@ -6,7 +6,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{
     ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{icon_toggle_default, value_line};
+use gw_plugin_kit::widgets::{icon_toggle_default, on_off, value_line};
 
 use crate::LayersPanel;
 
@@ -293,11 +293,6 @@ impl Panel for LightSection {
         }
         scene_light_link(ui, ctx);
     }
-}
-
-/// A switch as a value line's reset button says it.
-fn on_off(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
 }
 
 /// The way from a layer's Light to the light itself, which is the Scene's.

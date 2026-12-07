@@ -255,28 +255,17 @@ impl MeasurementSection {
         let mut shown = self.shown(k, &kept);
         let names = point_names(&shown);
         let (mut changed, mut active) = (false, false);
-        egui::Grid::new("measurement points")
-            .num_columns(4)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                for (i, name) in names.iter().enumerate() {
-                    let mut p = shown.points()[i];
-                    ui.label(name);
-                    for (axis, value) in [&mut p.x, &mut p.y, &mut p.z].into_iter().enumerate() {
-                        let r = ui.add_sized(
-                            [60.0, 18.0],
-                            egui::DragValue::new(value).speed(0.01).max_decimals(4),
-                        );
-                        widgets::axis_stripe(ui, &r, axis);
-                        changed |= r.changed();
-                        active |= r.dragged() || r.has_focus();
-                    }
-                    ui.end_row();
-                    if changed {
-                        shown = shown.with_point(i, p);
-                    }
-                }
-            });
+        // No defaults: a point is where it was put.
+        widgets::xyz_header(ui, false);
+        for (i, name) in names.iter().enumerate() {
+            let mut p = shown.points()[i];
+            let edit = widgets::xyz_line(ui, name, (&mut p, None), 0.01, "");
+            changed |= edit.changed;
+            active |= edit.editing;
+            if edit.changed {
+                shown = shown.with_point(i, p);
+            }
+        }
         if changed {
             self.editing = Some((k, shown.clone()));
         }
@@ -407,19 +396,14 @@ impl Panel for MeasurementSection {
         let kept = &ctx.document().measurements()[k];
         let up = ctx.camera().up_frame * Vec3::Y;
         let rows = readout(&self.shown(k, kept), ctx.document().units_per_meter(), up);
-        egui::Grid::new("measurement readout")
-            .num_columns(2)
-            .spacing([12.0, 4.0])
-            .show(ui, |ui| {
-                for (name, value, more) in rows {
-                    ui.label(egui::RichText::new(name).weak());
-                    let value = ui.label(value);
-                    if let Some(more) = more {
-                        value.on_hover_text(more);
-                    }
-                    ui.end_row();
+        for (name, value, more) in rows {
+            widgets::labeled_line(ui, egui::RichText::new(name).weak(), |ui| {
+                let value = ui.label(value);
+                if let Some(more) = more {
+                    value.on_hover_text(more);
                 }
             });
+        }
         ui.add_space(4.0);
         self.fields(ui, ctx, k);
     }

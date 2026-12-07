@@ -185,7 +185,10 @@ only.
   under the pointer. They replace Placement's Reset transform, Look's Reset color and
   Units' Clear. **An on/off toggle on a section's row has a badge while it isn't at its
   default** (Sun, Relight, Contact Shadows, a layer's casts, receives and relit), and its
-  tooltip says the default.
+  tooltip says the default. **Commands' settings have ↺ too**, against the
+  command's defaults, and lay out as sections' values do, so they fit a narrow column; so do
+  a crop volume's shape, a kept measurement's points and its readout.
+
 - **The sections fit a narrow column**: sliders take the room their line has, a section's
   labels take the width the widest needs, a slider or X, Y and Z fields go under their
   label when the column is too narrow for them beside it, and nothing is drawn past the
@@ -198,6 +201,13 @@ only.
   **`xyz_header`** do X, Y and Z fields the same way, with ↺ when given a default.
 - **`Panel::can_reset` and `Panel::reset`**: a section that can reset has its row's dot
   reset it.
+- **`widgets::labeled_line`** lays out a line as `value_line` does for what has no default
+  (a readout, a size taken from the scene), and **`widgets::on_off`** says a switch's
+  default for a value line's tooltip.
+- **Breaking: the kit's `splat_style_ui` and `variation_ui` take the panel's defaults**,
+  with each value as a `(value, default)` pair, and show ↺ against them:
+  `splat_style_ui(ui, (&mut style, default_style), (&mut jitter, default_jitter))`;
+  `splat_style_ui` takes no id any more.
 - **`widgets::icon_toggle_default`**: a row's on/off toggle with a default, marked while it
   isn't at it.
 - **Breaking: `Busy` has a `preview` field**: the command with handles whose preview

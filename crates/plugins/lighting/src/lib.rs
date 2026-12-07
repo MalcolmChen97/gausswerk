@@ -21,7 +21,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{PanelJob, icon_toggle_default, value_line};
+use gw_plugin_kit::widgets::{PanelJob, icon_toggle_default, on_off, value_line};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -123,11 +123,6 @@ fn reset_lighting(ctx: &mut EditorContext<'_>, name: &str, to_defaults: fn(&mut 
 /// An angle as a value line's reset button says it.
 fn degrees(v: f32) -> String {
     format!("{v}°")
-}
-
-/// A switch as a value line's reset button says it.
-fn on_off(on: bool) -> &'static str {
-    if on { "on" } else { "off" }
 }
 
 /// The Environment section's settings at their defaults.

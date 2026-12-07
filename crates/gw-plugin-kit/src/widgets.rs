@@ -164,7 +164,7 @@ pub fn icon_toggle_default(
         ui.visuals().hyperlink_color,
         egui::Stroke::new(1.5, ui.visuals().panel_fill),
     );
-    let default = if default { "on" } else { "off" };
+    let default = on_off(default);
     response.on_hover_ui(move |ui| {
         help_tooltip(label, help)(ui);
         ui.label(RichText::new(format!("Changed: {default} by default.")).weak());
@@ -344,35 +344,65 @@ pub fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
     }
 }
 
-/// Random brightness changes per splat, for the panels that make splats.
-pub fn variation_ui(ui: &mut Ui, variation: &mut f32) {
-    ui.horizontal(|ui| {
-        ui.label("Variation");
-        ui.add(egui::Slider::new(variation, 0.0..=0.5))
-            .on_hover_text("Random brightness changes per splat.");
-    });
+/// Random brightness changes per splat, for the panels that make splats,
+/// with the panel's `default`.
+pub fn variation_ui(ui: &mut Ui, (variation, default): (&mut f32, f32)) {
+    value_line(
+        ui,
+        "Variation",
+        (variation, &default),
+        &default.to_string(),
+        |ui, v| {
+            ui.add(egui::Slider::new(v, 0.0..=0.5))
+                .on_hover_text("Random brightness changes per splat.")
+        },
+    );
 }
 
 /// Settings for how generated splats look, shared by the panels that make
-/// them (`id`: the grid's, unique in the panel).
-pub fn splat_style_ui(ui: &mut Ui, id: &str, style: &mut SplatStyle, jitter: &mut f32) {
-    egui::Grid::new(id).num_columns(2).show(ui, |ui| {
-        ui.label("Splat size");
-        ui.add(egui::Slider::new(&mut style.size, 0.3..=1.5).suffix(" × spacing"))
-            .on_hover_text("Around 0.7 the splats blend into a closed surface.");
-        ui.end_row();
-        ui.label("Thickness");
-        ui.add(egui::Slider::new(&mut style.thickness, 0.01..=1.0))
-            .on_hover_text("1 makes round blobs, small values flat discs.");
-        ui.end_row();
-        ui.label("Opacity");
-        ui.add(egui::Slider::new(&mut style.opacity, 0.01..=1.0));
-        ui.end_row();
-        ui.label("Jitter");
-        ui.add(egui::Slider::new(jitter, 0.0..=1.0))
-            .on_hover_text("Moves splats randomly so their regular pattern doesn't show.");
-        ui.end_row();
-    });
+/// them, with the panel's defaults.
+pub fn splat_style_ui(
+    ui: &mut Ui,
+    (style, defaults): (&mut SplatStyle, SplatStyle),
+    (jitter, default_jitter): (&mut f32, f32),
+) {
+    value_line(
+        ui,
+        "Splat size",
+        (&mut style.size, &defaults.size),
+        &format!("{} × spacing", defaults.size),
+        |ui, v| {
+            ui.add(egui::Slider::new(v, 0.3..=1.5).suffix(" × spacing"))
+                .on_hover_text("Around 0.7 the splats blend into a closed surface.")
+        },
+    );
+    value_line(
+        ui,
+        "Thickness",
+        (&mut style.thickness, &defaults.thickness),
+        &defaults.thickness.to_string(),
+        |ui, v| {
+            ui.add(egui::Slider::new(v, 0.01..=1.0))
+                .on_hover_text("1 makes round blobs, small values flat discs.")
+        },
+    );
+    value_line(
+        ui,
+        "Opacity",
+        (&mut style.opacity, &defaults.opacity),
+        &defaults.opacity.to_string(),
+        |ui, v| ui.add(egui::Slider::new(v, 0.01..=1.0)),
+    );
+    value_line(
+        ui,
+        "Jitter",
+        (jitter, &default_jitter),
+        &default_jitter.to_string(),
+        |ui, v| {
+            ui.add(egui::Slider::new(v, 0.0..=1.0))
+                .on_hover_text("Moves splats randomly so their regular pattern doesn't show.")
+        },
+    );
 }
 
 /// The soft selection toggle and radius ([`TransformSettings::soft`]). The
@@ -472,8 +502,9 @@ fn label_width(ui: &Ui, width: f32) -> f32 {
 /// Counts `label`'s width among the widest of its lines in `ui`, where
 /// its column is `used` wide; if it needed more than that and could have
 /// had it, the pass is laid out again.
-fn measure_label(ui: &Ui, label: &str, used: f32, cap: f32) {
-    let natural = egui::WidgetText::from(label)
+fn measure_label(ui: &Ui, label: &egui::WidgetText, used: f32, cap: f32) {
+    let natural = label
+        .clone()
         .into_galley(
             ui,
             Some(egui::TextWrapMode::Extend),
@@ -593,9 +624,10 @@ impl Line {
 
     /// The label, cut short with "…" if its column is too narrow (the
     /// whole of it then in its tooltip).
-    fn label(&mut self, ui: &mut Ui, label: &str) {
+    fn label(&mut self, ui: &mut Ui, label: impl Into<egui::WidgetText>) {
+        let label = label.into();
         let rect = self.label;
-        measure_label(ui, label, rect.width(), self.label_cap);
+        measure_label(ui, &label, rect.width(), self.label_cap);
         self.cell(ui, rect, |ui| ui.add(egui::Label::new(label).truncate()));
     }
 
@@ -630,6 +662,24 @@ impl Line {
         })
     }
 
+    /// A line with a reset button's column, its `label` laid out (none if
+    /// it's empty): beside the value, or on a line of its own above it
+    /// where beside it would leave a slider too short a rail.
+    fn start(ui: &mut Ui, label: impl Into<egui::WidgetText>) -> Self {
+        let label = label.into();
+        let labelled = !label.text().is_empty();
+        let mut line = Self::new(ui, labelled, true);
+        if labelled && line.value.width() - line.rest(ui) < MIN_SIDE_RAIL {
+            line.label = line.label.with_max_x(line.end.right());
+            line.label(ui, label);
+            line.finish(ui);
+            line = Self::new(ui, false, true);
+        } else if labelled {
+            line.label(ui, label);
+        }
+        line
+    }
+
     /// Takes the line's room from `ui`.
     fn finish(self, ui: &mut Ui) {
         let rect =
@@ -662,16 +712,7 @@ pub fn value_line<T: PartialEq + Clone>(
     default_text: &str,
     add: impl FnOnce(&mut Ui, &mut T) -> Response,
 ) -> Response {
-    let mut line = Line::new(ui, !label.is_empty(), true);
-    if !label.is_empty() && line.value.width() - line.rest(ui) < MIN_SIDE_RAIL {
-        // Too narrow beside the label: it goes above.
-        line.label = line.label.with_max_x(line.end.right());
-        line.label(ui, label);
-        line.finish(ui);
-        line = Line::new(ui, false, true);
-    } else if !label.is_empty() {
-        line.label(ui, label);
-    }
+    let mut line = Line::start(ui, label);
     let mut response = line.value(ui, |ui| add(ui, value));
     if *value != *default {
         let end = line.end;
@@ -688,6 +729,28 @@ pub fn value_line<T: PartialEq + Clone>(
     }
     line.finish(ui);
     response
+}
+
+/// "on" or "off": a switch's default as a [`value_line`] says it.
+pub fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// A line laid out as a [`value_line`] for what has no default to reset
+/// to (a measurement's readout, a size matched to the selection): `label`
+/// in the label column, `add`'s widgets in the value column, which ends
+/// where value lines' do, so the two line up. Its widgets are laid out
+/// left to right; put several that may not fit side by side in
+/// `ui.horizontal_wrapped`.
+pub fn labeled_line<R>(
+    ui: &mut Ui,
+    label: impl Into<egui::WidgetText>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let mut line = Line::start(ui, label);
+    let inner = line.value(ui, add);
+    line.finish(ui);
+    inner
 }
 
 /// The button at the end of a changed value's line, in the accent the

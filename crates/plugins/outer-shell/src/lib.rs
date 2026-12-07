@@ -19,7 +19,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::widgets;
 
-use gw_plugin_kit::widgets::{PanelJob, format_count};
+use gw_plugin_kit::widgets::{PanelJob, format_count, value_line};
 use gw_plugin_kit::{Slot, active_mesh_layer};
 
 /// The Outer Shell plugin.
@@ -84,11 +84,15 @@ pub struct ShellPanel {
     job: PanelJob,
 }
 
+/// The share of directions a face is seen from under which it's hidden,
+/// to start with.
+const DEFAULT_THRESHOLD: f32 = 0.05;
+
 impl Default for ShellPanel {
     fn default() -> Self {
         Self {
             settings: VisibilitySettings::default(),
-            threshold: 0.05,
+            threshold: DEFAULT_THRESHOLD,
             blockers: true,
             preview: true,
             mode: SelectionMode::Set,
@@ -214,18 +218,25 @@ impl Panel for ShellPanel {
                 ui.label(egui::RichText::new(&self.job.status).small().weak());
             }
         });
-        egui::Grid::new("shell settings")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Directions");
+        let d = VisibilitySettings::default();
+        value_line(
+            ui,
+            "Directions",
+            (&mut self.settings.directions, &d.directions),
+            &d.directions.to_string(),
+            |ui, v| {
+                ui.add(egui::Slider::new(v, 16..=1024).logarithmic(true))
+                    .on_hover_text("More directions measure more finely, and take longer.")
+            },
+        );
+        value_line(
+            ui,
+            "Detail",
+            (&mut self.settings.resolution, &d.resolution),
+            &format!("{} px", d.resolution),
+            |ui, v| {
                 ui.add(
-                    egui::Slider::new(&mut self.settings.directions, 16..=1024).logarithmic(true),
-                )
-                .on_hover_text("More directions measure more finely, and take longer.");
-                ui.end_row();
-                ui.label("Detail");
-                ui.add(
-                    egui::Slider::new(&mut self.settings.resolution, 256..=4096)
+                    egui::Slider::new(v, 256..=4096)
                         .logarithmic(true)
                         .suffix(" px"),
                 )
@@ -233,9 +244,9 @@ impl Panel for ShellPanel {
                     "Pixels across each view from the sky (views from below have half \
                      as many). Faces seen through gaps narrower than a pixel count as \
                      hidden there.",
-                );
-                ui.end_row();
-            });
+                )
+            },
+        );
         let others = key.blockers.len();
         ui.checkbox(&mut self.blockers, "Other mesh layers block")
             .on_hover_text(
@@ -319,27 +330,27 @@ impl ShellPanel {
     ) {
         let (index, scene) = (key.layer, &key.scene);
         ui.separator();
-        let mut dragging = false;
-        egui::Grid::new("shell split")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Hidden under");
-                dragging = ui
-                    .add(
-                        egui::Slider::new(&mut self.threshold, 0.0..=0.5)
-                            .custom_formatter(|v, _| format!("{:.1} %", v * 100.0))
-                            .custom_parser(|t| {
-                                let v = t.trim_end_matches('%').trim().parse::<f64>().ok()?;
-                                Some(v / 100.0)
-                            }),
-                    )
-                    .on_hover_text(
-                        "Faces seen from less than this share of the directions count as \
+        let dragging = value_line(
+            ui,
+            "Hidden under",
+            (&mut self.threshold, &DEFAULT_THRESHOLD),
+            &format!("{:.1} %", DEFAULT_THRESHOLD * 100.0),
+            |ui, v| {
+                ui.add(
+                    egui::Slider::new(v, 0.0..=0.5)
+                        .custom_formatter(|v, _| format!("{:.1} %", v * 100.0))
+                        .custom_parser(|t| {
+                            let v = t.trim_end_matches('%').trim().parse::<f64>().ok()?;
+                            Some(v / 100.0)
+                        }),
+                )
+                .on_hover_text(
+                    "Faces seen from less than this share of the directions count as \
                      hidden. Outer walls see about half of them.",
-                    )
-                    .dragged();
-                ui.end_row();
-            });
+                )
+            },
+        )
+        .dragged();
         let total = measured.sorted.len();
         let hidden = measured.sorted.partition_point(|&s| s < self.threshold);
         ui.label(
