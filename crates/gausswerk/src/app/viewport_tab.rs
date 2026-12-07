@@ -4,10 +4,11 @@
 
 use eframe::egui;
 use gw_plugin_api::{
-    Asker, OverlayContext, PanelKind, ScenePainter, ToolAction, ToolContext, ViewInfo,
+    Asker, OverlayContext, Panel, PanelKind, ScenePainter, ToolAction, ToolContext, ViewInfo,
 };
 
 use super::GausswerkApp;
+use super::dialogs::Dialogs;
 use crate::theme::Theme;
 
 use crate::viewport;
@@ -421,6 +422,31 @@ impl GausswerkApp {
         }
     }
 
+    /// Whether the sections show: the column does, with no page open in
+    /// their place.
+    fn sections_shown(&self) -> bool {
+        self.column_shown() && self.dialogs.page().is_none()
+    }
+
+    /// Draws the splats as they are again once the panel that colored them
+    /// isn't open: a panel's colors are a preview of what it would do, and
+    /// nothing else would take them back (undo doesn't see them).
+    pub(super) fn drop_closed_panels_colors(&mut self) {
+        let Some(i) = self.shared.splat_colors_panel else {
+            return;
+        };
+        let sections_shown = self.sections_shown();
+        let open = self
+            .registry
+            .panels_mut()
+            .get(i)
+            .is_some_and(|panel| panel_open(panel.as_ref(), sections_shown, &self.dialogs));
+        if !open {
+            self.shared.splat_colors = None;
+            self.shared.splat_colors_panel = None;
+        }
+    }
+
     /// Lets every panel, then every tool that isn't running, draw over the
     /// viewport ([`gw_plugin_api::Panel::viewport_overlay`],
     /// [`gw_plugin_api::Tool::viewport_overlay`]).
@@ -431,15 +457,9 @@ impl GausswerkApp {
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
         let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
-        let sections_shown = self.column_shown() && self.dialogs.page().is_none();
+        let sections_shown = self.sections_shown();
         for panel in self.registry.panels_mut() {
-            // A section is open while the sections show, a page while it's
-            // open in their place, a command while its panel shows.
-            let open = if matches!(panel.kind(), PanelKind::Section(_)) {
-                sections_shown
-            } else {
-                self.dialogs.is_open(panel.title())
-            };
+            let open = panel_open(panel.as_ref(), sections_shown, &self.dialogs);
             // `with_open` takes the context by value; the assignment hands
             // it back to `ctx`.
             ctx = ctx.with_open(open);
@@ -639,4 +659,15 @@ fn shadowed(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, wrap: bool) ->
         painter.galley(rect.min, galley, visuals.text_color());
     }
     response
+}
+
+/// Whether `panel` is open ([`OverlayContext::is_open`]): a section while
+/// the sections show, a page while it's open in their place, a command
+/// while its panel shows.
+fn panel_open(panel: &dyn Panel, sections_shown: bool, dialogs: &Dialogs) -> bool {
+    if matches!(panel.kind(), PanelKind::Section(_)) {
+        sections_shown
+    } else {
+        dialogs.is_open(panel.title())
+    }
 }

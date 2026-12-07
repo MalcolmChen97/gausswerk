@@ -217,6 +217,14 @@ fn the_height_filter_counts_selects_measures_colors_and_draws(
     assert!(r > 100 && r > 3 * b, "high: {r}, {b}");
     let [r, _, b, _] = color_at(harness, 0.9);
     assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
+    // A panel's colors are a preview: they go when it closes, which undo
+    // couldn't do, and come back when it opens, the box still ticked.
+    close_dialog(harness, "Height Filter");
+    harness.run_steps(2);
+    assert!(harness.state().shared.splat_colors.is_none());
+    open_panel(harness, "Height Filter");
+    harness.run_steps(2);
+    assert!(harness.state().shared.splat_colors.is_some());
     harness.get_by_label("Color by height").click_accesskit();
     harness.run_steps(2);
     assert!(harness.state().shared.splat_colors.is_none());
@@ -359,6 +367,14 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let after = pixels_near(&mut harness, red);
     assert!(after > before + 200, "{before} → {after} red pixels");
     shot(&mut harness, "sandboxed_panel_preview");
+    // A sandboxed page's colors go when it closes too, and come back when
+    // it opens.
+    harness.state_mut().dialogs.close_page();
+    harness.run_steps(2);
+    assert!(harness.state().shared.splat_colors.is_none());
+    harness.state_mut().show_panel("Opacity Filter");
+    step_answered(&mut harness, 2);
+    assert!(harness.state().shared.splat_colors.is_some());
 
     harness.get_by_label("Select").click();
     step_answered(&mut harness, 2);

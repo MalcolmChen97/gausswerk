@@ -248,7 +248,13 @@ impl GausswerkApp {
                         previews.selection = Some(step);
                     }
                 }
-                ToolAction::SetSplatColors(colors) => self.shared.splat_colors = colors,
+                ToolAction::SetSplatColors { colors, by } => {
+                    self.shared.splat_colors_panel = match by {
+                        Some(Asker::Panel(i)) if colors.is_some() => Some(i),
+                        _ => None,
+                    };
+                    self.shared.splat_colors = colors;
+                }
                 ToolAction::ShowPanel(title) => self.show_panel(&title),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),
@@ -261,6 +267,7 @@ impl GausswerkApp {
                 ToolAction::RunViewJob(job) => self.run_view_job(job),
             }
         }
+        self.drop_closed_panels_colors();
         // This pass drew the document and the active object as they were
         // before these actions: shown, a handle let go would jump back to
         // where its drag started for a frame. The next pass draws them as

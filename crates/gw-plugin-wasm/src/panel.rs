@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::Document;
+use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{EditorContext, OverlayContext, Panel, icons};
 
 use crate::answer::Asking;
@@ -57,6 +57,10 @@ pub(crate) struct WasmPanel {
     /// drawn.
     overlay: Vec<Shape>,
     asking_overlay: Asking<Key, Result<Vec<Shape>, CallError>>,
+    /// The colors the plugin's calls for the panel set last: the app
+    /// drops a panel's colors while it's closed, so they're set again when
+    /// it opens.
+    colors: Option<ShaderColors>,
 }
 
 impl WasmPanel {
@@ -73,6 +77,7 @@ impl WasmPanel {
             Category::Process => icons::MAGIC_WAND,
             Category::Other => icons::PUZZLE_PIECE,
         };
+        instance.panel_titles.borrow_mut().insert(title.clone());
         Self {
             id: info.id.clone(),
             title,
@@ -83,6 +88,27 @@ impl WasmPanel {
             images: Images::default(),
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
+            colors: None,
+        }
+    }
+
+    /// Sets the colors the plugin's calls for the panel set
+    /// ([`Instance::keep_panel_colors`]) with the panel's context, so the
+    /// app keeps them while it's open, and sets them again when it opens
+    /// after the app dropped them. Another's colors replace them for good.
+    fn show_colors(&mut self, ctx: &mut EditorContext<'_>) {
+        if let Some(colors) = self.instance.panel_colors.borrow_mut().remove(&self.title) {
+            ctx.set_splat_colors(colors.clone());
+            self.colors = colors;
+            return;
+        }
+        let Some(ours) = &self.colors else {
+            return;
+        };
+        match ctx.splat_colors() {
+            None => ctx.set_splat_colors(Some(ours.clone())),
+            Some(shown) if shown != ours => self.colors = None,
+            Some(_) => {}
         }
     }
 
@@ -138,6 +164,7 @@ impl Panel for WasmPanel {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
             return;
         }
+        self.show_colors(ctx);
         self.refresh(ui, ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
         // widgets, which an answer from the plugin replaces.

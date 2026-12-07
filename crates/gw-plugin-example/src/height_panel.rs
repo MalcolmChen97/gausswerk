@@ -18,7 +18,7 @@
 //!
 //! "Color by height" draws them: a [`ShaderColors`] defines
 //! `fn color(i: u32) -> vec4<f32>`, again with the same helpers, and
-//! `ctx.set_splat_colors` draws every splat with it until it's set again
+//! `ctx.set_splat_colors` draws every splat with it while the panel is open
 //! (here a blue to red ramp over the heights measured).
 //!
 //! "Show the plane" draws the height in the 3D scene, in

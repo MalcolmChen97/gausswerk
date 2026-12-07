@@ -771,6 +771,8 @@ impl Prepared {
                 hook_asks: RefCell::default(),
                 watching: RefCell::default(),
                 after_jobs: job::AfterJobs::new(),
+                panel_titles: RefCell::default(),
+                panel_colors: RefCell::default(),
             }),
         })
     }
@@ -1050,6 +1052,16 @@ struct Instance {
     watching: RefCell<Vec<(u64, String, JobHandle)>>,
     /// Their settings as last answered, for the app to save.
     saved: RefCell<BTreeMap<Owner, String>>,
+    /// Its panels' titles ([`panel::WasmPanel`]): the colors a call made
+    /// for one sets (an event's, an answer's to what it asked) are the
+    /// panel's (`panel_colors`).
+    panel_titles: RefCell<BTreeSet<String>>,
+    /// The colors (`set-splat-colors`) its panels' calls set, by the
+    /// panel's title, for the panel to set with its own context: the app
+    /// keeps a panel's colors only while it's open, and tells them by the
+    /// context they're set with. Set by the frame hook, the hook's would
+    /// stay.
+    panel_colors: RefCell<BTreeMap<String, Option<ShaderColors>>>,
 }
 
 /// A started component's store and the exports called on it, on its
@@ -1281,6 +1293,27 @@ impl Instance {
             })
         };
         self.call_editing(doc, call, self.answers.deliver(from, false));
+    }
+
+    /// Takes the colors `reply` sets out of it if `from` is one of the
+    /// plugin's panels, for that panel to set (`panel_colors`); says
+    /// whether it took any.
+    pub(crate) fn keep_panel_colors(&self, from: &str, reply: &mut Reply) -> bool {
+        if !self.panel_titles.borrow().contains(from) {
+            return false;
+        }
+        let (colors, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut reply.actions)
+            .into_iter()
+            .partition(|action| matches!(action, Action::SetSplatColors(_)));
+        reply.actions = rest;
+        let mut kept = self.panel_colors.borrow_mut();
+        let took = !colors.is_empty();
+        for action in colors {
+            if let Action::SetSplatColors(shader) = action {
+                kept.insert(from.to_owned(), shader.map(shader_colors));
+            }
+        }
+        took
     }
 
     /// Keeps the requests `reply` made, for the frame hook to ask for,
@@ -2028,14 +2061,14 @@ fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
             let (source, params) = shader_parts(shader);
             ctx.select_by_filter(ShaderFilter { source, params }, mode.into(), label);
         }
-        Action::SetSplatColors(shader) => {
-            ctx.set_splat_colors(shader.map(|shader| {
-                let (source, params) = shader_parts(shader);
-                ShaderColors { source, params }
-            }));
-        }
+        Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
         Action::Select(_) | Action::Status(_) => {}
     }
+}
+
+fn shader_colors(shader: Shader) -> ShaderColors {
+    let (source, params) = shader_parts(shader);
+    ShaderColors { source, params }
 }
 
 fn shader_parts(shader: Shader) -> (Arc<str>, Vec<[f32; 4]>) {

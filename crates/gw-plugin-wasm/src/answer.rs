@@ -331,6 +331,10 @@ impl FrameHook for WasmFrameHook {
                 Ok(mut reply) => {
                     // Asked for below, after the answers.
                     instance.keep_asks(&answer.from, &mut reply);
+                    // Set by the panel, next frame.
+                    if instance.keep_panel_colors(&answer.from, &mut reply) {
+                        ui.request_repaint();
+                    }
                     if instance.finish(reply, ctx) {
                         break;
                     }

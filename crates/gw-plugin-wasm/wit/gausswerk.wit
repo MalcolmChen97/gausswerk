@@ -72,6 +72,9 @@ interface types {
         // Selects the splats a GPU filter keeps: one undoable edit.
         select-by-filter(tuple<shader, selection-mode, string>),
         // Draws the splats with these colors from now on, or as they are.
+        // A panel's (from its `update` or the answers to what it asked) are
+        // a preview: they go while it's closed and come back when it opens.
+        // A menu item's, a job's or a tool's stay until set again.
         set-splat-colors(option<shader>),
         // A message said in passing, in a notice at the viewport's bottom.
         status(string),

@@ -196,6 +196,12 @@ only.
 
 ### Plugin API
 
+- **Breaking: `ToolAction::SetSplatColors` is `SetSplatColors { colors, by }`**, `by`
+  the context's `Asker`: **a panel's splat colors go once it isn't open**
+  (`OverlayContext::is_open`), as a preview, since undo can't take them back. A tool's, a
+  menu item's or a frame hook's stay. The example's Height Filter colors the splats again
+  when it opens with "Color by height" ticked; a sandboxed panel's colors (from its
+  `update` or the answers to what it asked) come back when it opens.
 - **`widgets::value_line`** lays out one value of a section: its label, its widget as wide
   as the line allows, and ↺ while it isn't at its default. **`widgets::xyz_line`** and
   **`xyz_header`** do X, Y and Z fields the same way, with ↺ when given a default.

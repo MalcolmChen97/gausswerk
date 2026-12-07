@@ -917,7 +917,7 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     harness.get_by_label("Show").click();
     harness.run();
     let colors = harness.state().actions.iter().find_map(|a| match a {
-        ToolAction::SetSplatColors(colors) => Some(colors.clone()),
+        ToolAction::SetSplatColors { colors, .. } => Some(colors.clone()),
         _ => None,
     });
     let colors = colors.flatten().expect("the preview's colors");
@@ -1948,7 +1948,10 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
     assert!(doc.states()[3].is_deleted());
     let actions = hand_back(&mut output, &mut registry, &doc);
     let [
-        ToolAction::SetSplatColors(Some(colors)),
+        ToolAction::SetSplatColors {
+            colors: Some(colors),
+            ..
+        },
         ToolAction::Select(_),
     ] = &actions[..]
     else {
@@ -3025,7 +3028,7 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
         &actions[..],
         [
             ToolAction::Say(_),
-            ToolAction::SetSplatColors(None),
+            ToolAction::SetSplatColors { colors: None, .. },
             ToolAction::Select(_)
         ]
     ));

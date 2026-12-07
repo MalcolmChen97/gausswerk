@@ -552,9 +552,12 @@ The same helpers serve the other two:
   so ask when the user does something, not every frame.
 - **A color per splat**: `ShaderColors`, whose source defines
   `fn color(i: u32) -> vec4<f32>` (`rgb` a color, `a` how much it replaces the splat's
-  own), set with `ctx.set_splat_colors`. It stays until set again and changes only the
-  drawing. There's one set for all plugins, so compare `ctx.splat_colors()` with yours
-  before setting `None`.
+  own), set with `ctx.set_splat_colors`. It changes only the drawing, so undo doesn't
+  take it back. A panel's colors are a preview of what it would do: they go once it isn't
+  open (`OverlayContext::is_open`), so set them again when it opens if they're still
+  wanted (`height_panel.rs` does, while its box is ticked). A tool's, a menu item's or a
+  frame hook's stay until set again. There's one set for all plugins, so compare
+  `ctx.splat_colors()` with yours before setting `None`.
 
 `height_panel.rs` uses all three: it selects above a height, measures the heights, and
 colors the splats by height.

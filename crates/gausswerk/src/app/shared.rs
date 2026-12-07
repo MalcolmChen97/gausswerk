@@ -33,6 +33,10 @@ pub(super) struct Shared {
     pub histograms: Option<Histograms>,
     /// A plugin's colors for the splats ([`ToolAction::SetSplatColors`]).
     pub splat_colors: Option<ShaderColors>,
+    /// The panel that set `splat_colors`, by its index in the registry:
+    /// they last while it's open. `None`: a tool's, a menu item's or a
+    /// frame hook's, which stay.
+    pub splat_colors_panel: Option<usize>,
     /// The SH bands each layer uses (Layers panel), counted a bit per frame.
     pub sh_usage: ShUsage,
     /// Cached so the UI doesn't count millions of splats every frame.

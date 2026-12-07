@@ -1619,9 +1619,13 @@ pub enum ToolAction {
         id: RequestId,
         request: Request,
     },
-    /// Draw the splats with these colors from now on, or as they are
-    /// (`None`); see [`EditorContext::set_splat_colors`].
-    SetSplatColors(Option<ShaderColors>),
+    /// Draw the splats with `colors`, or as they are (`None`); see
+    /// [`EditorContext::set_splat_colors`]. `by`: the context's asker,
+    /// which tells a panel's colors (gone once it closes) from others'.
+    SetSplatColors {
+        colors: Option<ShaderColors>,
+        by: Option<Asker>,
+    },
     /// Open the panel with this title and bring it to the front.
     ShowPanel(String),
     /// Show a file dialog and open the file chosen.
@@ -2207,11 +2211,17 @@ impl<'a> EditorContext<'a> {
     /// the next frame until they're set again: by anyone, so check
     /// [`EditorContext::splat_colors`] before taking them back. `None`
     /// draws the splats as they are. Only the drawing changes; the colors
-    /// aren't saved.
+    /// aren't saved, and undo doesn't see them. A panel's colors are a
+    /// preview: they go once it isn't open ([`OverlayContext::is_open`]),
+    /// so set them again when it opens if they're still wanted. A tool's,
+    /// a menu item's or a frame hook's stay.
     pub fn set_splat_colors(&mut self, colors: Option<ShaderColors>) {
         self.actions
-            .retain(|a| !matches!(a, ToolAction::SetSplatColors(_)));
-        self.actions.push(ToolAction::SetSplatColors(colors));
+            .retain(|a| !matches!(a, ToolAction::SetSplatColors { .. }));
+        self.actions.push(ToolAction::SetSplatColors {
+            colors,
+            by: self.asker,
+        });
     }
 
     /// Previews a world-space transform of the target for this frame.
