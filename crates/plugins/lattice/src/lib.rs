@@ -18,8 +18,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    DialogAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey, ViewInfo,
-    glam, gw_core, icons,
+    CommandAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey,
+    ViewInfo, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -613,7 +613,7 @@ impl Tool for LatticeTool {
             });
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let why_not = if self.session.is_none() {
             Some("Select splats to put a lattice around first.".to_owned())
         } else if !self.session.as_ref().is_some_and(Session::edited) {
@@ -621,10 +621,10 @@ impl Tool for LatticeTool {
         } else {
             ctx.why_no_edit()
         };
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Bend the selection as the lattice is bent".into(),
             why_not,
-            ..DialogAction::new("Deform")
+            ..CommandAction::new("Deform")
         })
     }
 

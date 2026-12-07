@@ -7,7 +7,7 @@ use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{Edit, LayerChange, NewLayer};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, Role, gw_core};
+use gw_plugin_api::{CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, gw_core};
 
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::widgets::{splat_style_ui, variation_ui};
@@ -112,12 +112,8 @@ impl Panel for FillPanel {
         &["gaps", "patch", "repair", "inpaint"]
     }
 
-    fn role(&self) -> Role {
-        Role::CleanUp
-    }
-
-    fn is_dialog(&self) -> bool {
-        true
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::CleanUp)
     }
 
     /// Suggested for selected splats: the surface it fills.
@@ -128,7 +124,7 @@ impl Panel for FillPanel {
         })
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let why_not = ctx
             .why_no_job()
             .or(self
@@ -137,12 +133,12 @@ impl Panel for FillPanel {
                 .then(|| "Filling. Wait for it to finish.".into()))
             .or((ctx.target().selected == 0)
                 .then(|| "Select the area around the holes first.".into()));
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Adds splats where the selected surface is see-through, as a new layer. \
                    Undo, change settings and fill again to tweak."
                 .into(),
             why_not,
-            ..DialogAction::new("Fill holes")
+            ..CommandAction::new("Fill holes")
         })
     }
 
@@ -151,7 +147,7 @@ impl Panel for FillPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        // Why it can't fill is the button's (`DialogAction::why_not`), what
+        // Why it can't fill is the button's (`CommandAction::why_not`), what
         // it made the panel's header; the app shows its progress.
         self.job.poll();
         self.settings_ui(ui);

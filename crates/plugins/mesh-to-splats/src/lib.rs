@@ -10,8 +10,8 @@ use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
-    BakeFinish, BakeRequest, DialogAction, EditorContext, JobError, Panel, Progress, RefineRequest,
-    Role,
+    BakeFinish, BakeRequest, CommandAction, EditorContext, JobError, Panel, PanelKind, Progress,
+    RefineRequest, Role,
 };
 use gw_plugin_api::{egui, gw_core};
 
@@ -116,15 +116,11 @@ impl Panel for BakePanel {
         &["bake", "convert"]
     }
 
-    fn role(&self) -> Role {
-        Role::Create
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Create)
     }
 
-    fn is_dialog(&self) -> bool {
-        true
-    }
-
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let why_not = ctx
             .why_no_job()
             .or(self
@@ -136,14 +132,14 @@ impl Panel for BakePanel {
                 Some(area) if area <= 0.0 => Some("The mesh has no surface to bake.".into()),
                 Some(_) => None,
             });
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Bakes the layer's look under the current lighting (environment, sun, \
                    shadows, exposure, tone mapping) into a new splat layer and hides the \
                    mesh layer. Undo to change settings and bake again."
                 .into(),
             why_not,
             outcome: self.outcome_shown.clone(),
-            ..DialogAction::new("Convert to splats")
+            ..CommandAction::new("Convert to splats")
         })
     }
 
@@ -176,7 +172,7 @@ impl Panel for BakePanel {
             ),
             None => format!("“{}”, splats {:.4} apart", layer.name, plan.spacing),
         };
-        // What it would make is the result line (`DialogAction::outcome`),
+        // What it would make is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
 

@@ -8,8 +8,8 @@ use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    Answer, DialogAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey, glam,
-    gw_core, icons,
+    Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
+    glam, gw_core, icons,
 };
 
 use gw_plugin_kit::SurfacePicker;
@@ -454,7 +454,7 @@ impl Tool for AlignTool {
         }
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let complete = self.pairs.iter().filter(|p| p.reference.is_some()).count();
         let missing = MIN_PAIRS.saturating_sub(complete);
         let why_not = match &self.fit {
@@ -470,13 +470,13 @@ impl Tool for AlignTool {
         let outcome = self.ok_fit().map_or_else(String::new, |fit| {
             format!("Error {}", format_length(fit.rms, self.units_per_meter))
         });
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Move, turn and scale the subject so the pairs meet; the error is how far \
                    apart they stay (root mean square)"
                 .into(),
             why_not,
             outcome,
-            ..DialogAction::new("Align")
+            ..CommandAction::new("Align")
         })
     }
 

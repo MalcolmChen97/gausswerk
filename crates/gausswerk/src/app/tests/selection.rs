@@ -933,7 +933,7 @@ fn select_by_attributes_combines_rules_live() {
         return;
     };
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(column::is_dialog(&panels, "Select by Attributes"));
+    assert!(column::is_command(&panels, "Select by Attributes"));
     open_panel(&mut harness, "Select by Attributes");
     // The histograms are counted on the GPU and narrowed in a few rounds.
     for _ in 0..20 {

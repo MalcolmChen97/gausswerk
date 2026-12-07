@@ -216,7 +216,7 @@ fn copy(ctx: &mut EditorContext<'_>, clipboard: &mut Clipboard) {
         return;
     };
     let what = copied.describe();
-    ctx.set_status(format!("Copied {what}"));
+    ctx.say(format!("Copied {what}"));
     ctx.copy_text(format!("{CLIPBOARD_MARKER} ({what})"));
     clipboard.copied = Some(copied);
 }

@@ -288,9 +288,7 @@ interface panels {
     use types.{action, rgb, line, marker};
     use host.{document};
 
-    // What the panel is for. It gives a command its role on the rail (edit:
-    // Transform, generate: Create, process: Clean up, the rest: More) and
-    // the panel its icon.
+    // What the panel is for, which gives it its icon.
     enum category {
         scene,
         edit,

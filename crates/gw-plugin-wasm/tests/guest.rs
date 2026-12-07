@@ -251,7 +251,7 @@ fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
                 Some(format!("{name} by {}", delta.w_axis.truncate()))
             }
             ToolAction::Notify(notice, message) => Some(format!("{notice:?}: {message}")),
-            ToolAction::Status(status) => Some(status.clone()),
+            ToolAction::Say(status) => Some(status.clone()),
             _ => None,
         })
         .collect();
@@ -290,7 +290,7 @@ fn a_plugin_hears_what_happens() {
     let doc = document();
     let actions = run_in_app(&mut registry, "Events Heard", &doc).expect("it runs");
     let heard = actions.iter().find_map(|a| match a {
-        ToolAction::Status(status) => Some(status.as_str()),
+        ToolAction::Say(status) => Some(status.as_str()),
         _ => None,
     });
     assert_eq!(
@@ -587,7 +587,7 @@ fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes
     assert_eq!(doc.selected_count(), 0);
 
     let actions = run_in_app(&mut registry, "Panic", &doc).unwrap();
-    assert!(matches!(&actions[..], [ToolAction::Status(s)] if s.contains("stopped")));
+    assert!(matches!(&actions[..], [ToolAction::Say(s)] if s.contains("stopped")));
     assert!(
         run_in_app(&mut registry, "Select Faint Splats", &doc).is_none(),
         "greyed out"
@@ -697,7 +697,7 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
     let statuses: Vec<_> = actions
         .iter()
         .filter_map(|a| match a {
-            ToolAction::Status(s) => Some(s.as_str()),
+            ToolAction::Say(s) => Some(s.as_str()),
             _ => None,
         })
         .collect();
@@ -1814,7 +1814,7 @@ fn a_panel_asks_the_gpu_and_hears_its_answers() {
     harness.state_mut().answer_hook(*measure, failed);
     harness.run();
     let status = harness.state().actions.iter().find_map(|a| match a {
-        ToolAction::Status(s) => Some(s.as_str()),
+        ToolAction::Say(s) => Some(s.as_str()),
         _ => None,
     });
     assert_eq!(status, Some("Brightness: line 2: unknown function"));
@@ -2037,7 +2037,7 @@ fn a_menu_items_gpu_work_is_asked_for_and_answered_through_the_frame_hook() {
         });
     }
     let status = actions.iter().find_map(|a| match a {
-        ToolAction::Status(s) => Some(s.as_str()),
+        ToolAction::Say(s) => Some(s.as_str()),
         _ => None,
     });
     assert_eq!(status, Some("3 splats brighter than grey"));
@@ -2087,7 +2087,7 @@ fn edit_in_app(
                     .apply(doc, named)
                     .unwrap_or_else(|e| panic!("{name}: {e}"));
             }
-            ToolAction::Status(s) => status = Some(s),
+            ToolAction::Say(s) => status = Some(s),
             _ => {}
         }
     }
@@ -2616,7 +2616,7 @@ impl ToolApp {
         self.actions
             .drain(..)
             .filter_map(|a| match a {
-                ToolAction::Status(s) => Some(s),
+                ToolAction::Say(s) => Some(s),
                 _ => None,
             })
             .next_back()
@@ -2898,7 +2898,7 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
         .drain(..)
         .filter_map(|a| match a {
             ToolAction::Edit(named) => Some(named),
-            ToolAction::Status(s) => {
+            ToolAction::Say(s) => {
                 assert!(s == "delete down" || s == "delete up", "{s}");
                 None
             }
@@ -3024,7 +3024,7 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     assert!(matches!(
         &actions[..],
         [
-            ToolAction::Status(_),
+            ToolAction::Say(_),
             ToolAction::SetSplatColors(None),
             ToolAction::Select(_)
         ]
@@ -3442,7 +3442,7 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
         harness.step();
         let actions = std::mem::take(&mut harness.state_mut().actions);
         let statuses = actions.into_iter().filter_map(|a| match a {
-            ToolAction::Status(s) => Some(s),
+            ToolAction::Say(s) => Some(s),
             _ => None,
         });
         statuses.collect::<Vec<_>>()

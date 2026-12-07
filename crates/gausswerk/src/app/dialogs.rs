@@ -30,7 +30,7 @@
 
 use eframe::egui;
 use gw_core::StepId;
-use gw_plugin_api::{ActiveObject, Asker, DialogAction, EditorContext, Panel, icons};
+use gw_plugin_api::{ActiveObject, Asker, CommandAction, EditorContext, Panel, PanelKind, icons};
 
 use super::column::{self, Page};
 use super::viewport_tab::{EDGE_MARGIN, show_pivoted};
@@ -233,7 +233,7 @@ impl GausswerkApp {
             self.reveal_section = Some(title.to_owned());
             self.dialogs.close_page();
             self.activate_object_with(title);
-        } else if column::is_dialog(&panels, title) {
+        } else if column::is_command(&panels, title) {
             // One command at a time: a command with handles is left (keeping
             // its work), its tool going back to the one before.
             if self.dialogs.tool_command().is_some() {
@@ -252,10 +252,14 @@ impl GausswerkApp {
             return;
         };
         let panels = self.registry.panels_mut();
-        let Some(applies) = panels
-            .iter()
-            .find(|p| p.title() == title)
-            .map(|p| p.section().applies_to)
+        let Some(applies) =
+            panels
+                .iter()
+                .find(|p| p.title() == title)
+                .and_then(|p| match p.kind() {
+                    PanelKind::Section(section) => Some(section.applies_to),
+                    _ => None,
+                })
         else {
             return;
         };
@@ -266,7 +270,7 @@ impl GausswerkApp {
         }
         if applies.object(layer, doc) {
             self.set_active_object(layer);
-        } else if applies.scene {
+        } else if applies.object(ActiveObject::Scene, doc) {
             self.set_active_object(ActiveObject::Scene);
         }
     }
@@ -286,7 +290,7 @@ impl GausswerkApp {
         let recent = &self.dialogs.recent;
         recent
             .iter()
-            .find(|t| column::is_dialog(&panels, t))
+            .find(|t| column::is_command(&panels, t))
             .cloned()
     }
 
@@ -330,7 +334,7 @@ impl GausswerkApp {
 
     /// The main action of the panel `title`, if it's a command
     /// ([`Panel::action`]).
-    pub(super) fn panel_action(&mut self, title: &str) -> Option<DialogAction> {
+    pub(super) fn panel_action(&mut self, title: &str) -> Option<CommandAction> {
         self.with_panel(title, |panel, ctx| panel.action(ctx))
             .flatten()
     }

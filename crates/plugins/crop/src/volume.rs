@@ -10,8 +10,8 @@ use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    ActiveObject, AppliesTo, EditorContext, Panel, Section, SectionGroup, ToolContext, glam,
-    gw_core, icons,
+    ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, ToolContext,
+    glam, gw_core, icons,
 };
 use gw_plugin_kit::overlay::to_screen;
 use gw_plugin_kit::widgets;
@@ -395,15 +395,11 @@ impl Panel for VolumeSection {
         &["crop", "box", "sphere", "keep", "cut"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        Section {
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(Section {
             applies_to: AppliesTo::CROP_VOLUMES,
             ..Section::new(SectionGroup::Placement)
-        }
+        })
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

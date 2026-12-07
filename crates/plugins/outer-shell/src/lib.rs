@@ -14,7 +14,9 @@ use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::{Edit, Faces};
 use gw_core::{Layer, SelectionMode};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, JobOutput, Panel, Role, glam, gw_core};
+use gw_plugin_api::{
+    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, glam, gw_core,
+};
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::Slot;
@@ -122,15 +124,11 @@ impl Panel for ShellPanel {
         &["interior", "inside", "hidden faces", "clean up"]
     }
 
-    fn role(&self) -> Role {
-        Role::Select
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Select)
     }
 
-    fn is_dialog(&self) -> bool {
-        true
-    }
-
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let why_not = ctx
             .why_no_edit()
             .or(self
@@ -142,13 +140,13 @@ impl Panel for ShellPanel {
                 Some(0) => Some("No face is hidden from outside.".into()),
                 Some(_) => None,
             });
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Selects the hidden faces. Fix the selection up with the selection tools \
                    (a click picks a face), then split them off (Edit → Split Off Selected \
                    Faces) or delete them."
                 .into(),
             why_not,
-            ..DialogAction::new("Select hidden faces")
+            ..CommandAction::new("Select hidden faces")
         })
     }
 

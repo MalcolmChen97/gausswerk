@@ -9,8 +9,8 @@ use gw_core::Document;
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    DialogAction, EditorContext, JobError, JobOutput, Panel, Refined, Role, SplatRefine, egui,
-    gw_core,
+    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Refined, Role,
+    SplatRefine, egui, gw_core,
 };
 
 use self::refine::{LayerInfo, RefineSettings};
@@ -230,12 +230,8 @@ impl Panel for DecimatePanel {
         ]
     }
 
-    fn role(&self) -> Role {
-        Role::CleanUp
-    }
-
-    fn is_dialog(&self) -> bool {
-        true
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::CleanUp)
     }
 
     /// Suggested for selected splats, which it then decimates alone.
@@ -246,7 +242,7 @@ impl Panel for DecimatePanel {
         })
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let why_not = ctx
             .why_no_job()
             .or(self
@@ -268,14 +264,14 @@ impl Panel for DecimatePanel {
                 format_count(target)
             )
         };
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Merges neighbouring splats until the budget is met, starting with the \
                    merges that change the look least. Merged-away splats are deleted \
                    (undo brings them back). With splats selected, only those."
                 .into(),
             why_not,
             outcome,
-            ..DialogAction::new("Decimate")
+            ..CommandAction::new("Decimate")
         })
     }
 
@@ -287,7 +283,7 @@ impl Panel for DecimatePanel {
         let selected = ctx.target().selected;
         let available = self.available(ctx.document(), selected);
         self.available = available;
-        // What it would make is the result line (`DialogAction::outcome`),
+        // What it would make is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
         self.settings_ui(ui, available);

@@ -11,8 +11,8 @@ use gw_core::Edit;
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_plugin_api::egui::{self, Color32, Painter, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    ActiveObject, Answer, AppliesTo, EditorContext, OverlayContext, Panel, RequestId, Section,
-    SectionGroup, ToolContext, ViewInfo, glam, gw_core, icons,
+    ActiveObject, Answer, AppliesTo, EditorContext, OverlayContext, Panel, PanelKind, RequestId,
+    Section, SectionGroup, ToolContext, ViewInfo, glam, gw_core, icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, pointer_ray, to_screen};
@@ -393,15 +393,11 @@ impl Panel for MeasurementSection {
         &["measure", "distance", "length", "height", "points"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        Section {
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(Section {
             applies_to: AppliesTo::MEASUREMENTS,
             ..Section::new(SectionGroup::Placement)
-        }
+        })
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

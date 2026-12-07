@@ -1043,7 +1043,7 @@ impl GausswerkApp {
         self.loader
             .set_formats(crate::loader::Formats::of(&self.registry));
         let panels = panel_infos(&mut self.registry);
-        if let Some(page) = panels[before..].iter().find(|p| !p.dialog && !p.section) {
+        if let Some(page) = panels[before..].iter().find(|p| p.is_page()) {
             self.show_panel(&page.title.clone());
         }
     }

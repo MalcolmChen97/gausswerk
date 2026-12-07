@@ -36,7 +36,8 @@ use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::overlay::GeometryMesh;
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, Panel, Request, RequestId, Role, icons,
+    Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelKind, Request, RequestId,
+    Role, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -226,17 +227,32 @@ impl Panel for HeightPanel {
         "Height Filter"
     }
 
-    fn role(&self) -> Role {
-        Role::Transform
-    }
-
     fn icon(&self) -> &str {
         icons::SLIDERS_HORIZONTAL
     }
 
-    /// A selection operation: a command (Transform ▸ Height Filter…).
-    fn is_dialog(&self) -> bool {
-        true
+    /// A selection operation: a command, on the commands rail in Select.
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Select)
+    }
+
+    /// Its main action, which the app draws at the command panel's bottom
+    /// (beside Close, with Enter), with the last count as the result line.
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
+        Some(CommandAction {
+            hint: "Selects the splats above the height.".into(),
+            why_not: ctx.why_no_edit(),
+            outcome: self
+                .counted
+                .map(|n| format!("{} splats above", widgets::format_count(n)))
+                .unwrap_or_default(),
+            ..CommandAction::new("Select above")
+        })
+    }
+
+    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
+        let filter = self.filter(ctx);
+        ctx.select_by_filter(filter, SelectionMode::Set, "Select Above Height");
     }
 
     fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
@@ -266,20 +282,18 @@ impl Panel for HeightPanel {
         ui.label("Splats above a height, along the scene's up axis (a filter run on the GPU).");
         ui.horizontal(|ui| {
             ui.label("Height");
-            ui.add(egui::DragValue::new(&mut self.height).speed(0.01));
-        });
-        let idle = ctx.can_edit();
-        ui.horizontal(|ui| {
             if ui
-                .add_enabled(idle, egui::Button::new("Select above"))
-                .clicked()
+                .add(egui::DragValue::new(&mut self.height).speed(0.01))
+                .changed()
             {
-                let filter = self.filter(ctx);
-                ctx.select_by_filter(filter, SelectionMode::Set, "Select Above Height");
+                // The count was for the height before.
+                self.counted = None;
             }
+            // Counting changes nothing: the result line shows what Select
+            // above would select.
             if ui
                 .add_enabled(
-                    idle && self.counting.is_none(),
+                    ctx.can_edit() && self.counting.is_none(),
                     egui::Button::new("Count above"),
                 )
                 .clicked()
@@ -289,9 +303,6 @@ impl Panel for HeightPanel {
                 self.counting = Some(id);
             }
         });
-        if let Some(n) = self.counted {
-            ui.label(format!("{} splats above", widgets::format_count(n)));
-        }
         ui.separator();
         // Measuring changes nothing, so it doesn't wait for `can_edit`.
         if ui

@@ -159,7 +159,7 @@ only.
   gesture first in a column ("Drag  select in a box", "Ctrl+Z  step back"; while flying or
   walking, the camera's keys). The selection bar is on the viewport's
   bottom edge, centered or beside the open command's panel (above it in a narrow window),
-  over the instructions where they meet, with toasts above it. Plugins' messages in passing (`set_status`:
+  over the instructions where they meet, with toasts above it. Plugins' messages in passing (`say`:
   "Copied 3 splats") show in one toast that the next replaces.
 - **The bars float over the viewport**: the options bar beside the tools rail, as wide as the
   active tool's options (Whole Gaussian among them as an icon); the view bar at its top
@@ -198,9 +198,8 @@ only.
 - **`LightingSettings::sun_direction` and `point_sun`**: the sun's world direction from its
   azimuth and elevation, and back, for the scene's up (`CameraFocus::up_frame`). The kit's
   **`overlay::pointer_ray`** is the line through the scene under a point of the viewport.
-- **Breaking: `AppliesTo` has a `measurements` field** (`AppliesTo::MEASUREMENTS`), for
-  sections of **`ActiveObject::Measurement`**, a kept measurement: build an `AppliesTo`
-  with `..AppliesTo::NONE` or another constant. The document keeps them
+- **`ActiveObject::Measurement`**, a kept measurement, with `AppliesTo::MEASUREMENTS`
+  for its sections. The document keeps them
   (`Snapshot::measurements`, `gw_core::measure`), changed by `Edit::AddMeasurement`,
   `ChangeMeasurement` and `RemoveMeasurement` (not yet for sandboxed plugins);
   `Edit::MoveScene` moves them, and `DocumentParts` has a `measurements` field.
@@ -214,7 +213,7 @@ only.
 - **`Panel::handles`**: a section gives the active object handles in the viewport,
   drawn and dragged whatever tool is active; while the pointer is on one, the tool sees the
   viewport as not hovered. **`ActiveObject::CropVolume`** is a splat layer's crop volume,
-  and **`AppliesTo::crop_volumes`** (`AppliesTo::CROP_VOLUMES`) a section's for it.
+  and **`AppliesTo::CROP_VOLUMES`** a section's for it.
 - **`EditorContext::layer_preview`**: a layer as previewed so far this frame, for
   handles that follow what the tool drags.
 - **`MenuItem::role`** puts a menu item on the tools rail, in its role's group after the tools,
@@ -223,8 +222,9 @@ only.
   `CropVolume::enabled`, `Crop::is_on` says whether any is on and `Crop::volumes_on`
   lists them. `Edit::ApplyCrop` deletes what the volumes that are on cut and keeps the
   ones turned off. Build a `CropVolume` with `..CropVolume::around(..)`.
-- `EditorContext::set_status` (and a sandboxed plugin's `status`) says its message in a
-  toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
+- **Breaking: `EditorContext::set_status` is `EditorContext::say`**, and
+  `ToolAction::Status` is `ToolAction::Say`: it (and a sandboxed plugin's `status`) says
+  its message in a toast that the next one replaces, as there's no status bar; `Tool::hint` and `Tool::keys`
   show in the instructions at the viewport's lower right, under the tool's name, a row
   each for the hint's parts written `gesture: what it does` (a part without `: ` says
   the tool's state, under its name).
@@ -234,31 +234,35 @@ only.
 - **Breaking: `Menu::Splats` is gone**, with the Splats menu: use `Menu::Edit`, or a
   command panel for an item with settings. Sandboxed plugins' `splats` menu items are
   listed in the Edit menu.
-- `Panel::action` and `Panel::run_action`: a dialog's main action as a `DialogAction`
+- `Panel::action` and `Panel::run_action`: a command's main action as a `CommandAction`
   (label, hint, why it can't run, result line), which the app draws at the bottom of the
-  command panel beside Cancel, then Update once a setting changes (the app compares
-  `Panel::save_settings` with its value at the run). Dialogs without one draw their own
-  buttons as before, above the panel's Close.
-- Dialogs (`Panel::is_dialog`) open in the command panel at the viewport's lower left,
-  beside the sections, and don't float while the panels are hidden.
+  command panel beside `Close  Esc`, then Update once a setting changes (the app compares
+  `Panel::save_settings` with its value at the run). A live command, whose result follows
+  its settings, has none and draws what else it needs, above the panel's Close.
+- **Breaking: `Panel::is_dialog` and `Panel::in_properties` are gone**: a panel says what
+  it is with `Panel::kind`, a `PanelKind`: `Page` (the default), `Section(Section)`,
+  `Command(Role)` or `Outliner`. Commands open in the command panel at the viewport's
+  lower left, beside the sections, and don't float while the panels are hidden.
 - `PanelJob::is_running`, for an action's `why_not` while its job runs.
 - **Breaking: `PanelJob::ui` is gone**: call `PanelJob::poll`, which follows the job
   without drawing it. The app shows a job's progress and Cancel in one place, a command's
   in its panel, any other in the top bar.
-- What a command's run says it made (its job's message, `set_status` or a
+- What a command's run says it made (its job's message, `say` or a
   `Notice::Done`) shows in the command panel's header rather than a toast.
 - `Tool::action` and `Tool::run_action` make a tool a command with handles: its main
-  action as a `DialogAction`, drawn in the command panel with the tool's `options_ui`,
+  action as a `CommandAction`, drawn in the command panel with the tool's `options_ui`,
   `Cancel  Esc` and the action's button with `Enter`; either leaves the tool for the one
-  before. `DialogAction::why_not` shows under the disabled button.
+  before. `CommandAction::why_not` shows under the disabled button.
 - Sections: `Panel::summary` (a fact at the row's end), `Panel::edited` (a
   dot while not at its defaults), `Panel::row_ui` (icon toggles on the row) and
-  `Panel::section` (a `Section`: its `SectionGroup`, its order in it, and the layers it
-  `AppliesTo`). By default a section is Information, after the built-in ones, for every
-  layer, with nothing on its row.
+  the `Section` in `PanelKind::Section`: its `SectionGroup`, its order in it, and the
+  objects it `AppliesTo`, a set of kinds of object joined with `|`
+  (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`), whose field is private so that kinds
+  added later are only new constants. `Section::default()` is Information, after the
+  built-in ones, for every layer, with nothing on its row.
 - The active object: `ActiveObject` (the scene, a layer or a node of a mesh layer),
-  `EditorContext::active_object` and `set_active_object`. `AppliesTo` has `mesh_nodes`
-  and `scene`, and `AppliesTo::NONE` and `SCENE` to build from.
+  `EditorContext::active_object` and `set_active_object`, with `AppliesTo::MESH_NODES`
+  and `AppliesTo::SCENE` for their sections.
 - **Breaking: `ToolAction::SetActiveObject`**: only code that matches on `ToolAction`
   needs a new arm.
 - Panels show in the app's column: a section among the active object's sections, a
@@ -266,8 +270,8 @@ only.
   a section is open while the sections show. `EditorContext::show_panel` on a section
   the active object doesn't have makes the active layer, or else the Scene, active.
 - Roles: `Role` (Select, Transform, CleanUp, Color, Measure, Create, and More for what
-  fits none), given by `Tool::role` and `Panel::role`, places tools and commands on the
-  rails; `Panel::is_outliner` marks the panel at the column's top. Sandboxed plugins'
+  fits none), given by `Tool::role` and `PanelKind::Command`, places tools and commands
+  on the rails; `PanelKind::Outliner` marks the panel at the column's top. Sandboxed plugins'
   `tool-group` and `category` give their roles, or for a tool the new `roles` export
   (WIT 0.2.3): `tool-roles` lists a role by tool id, any of the seven
   (`Plugin::tool_roles` in the SDK). The example's Erase Brush is Clean up and its Tape
@@ -286,8 +290,8 @@ only.
   takes its edits back. The example's Scale to Meters moves the scene and sets its
   units in one step, as Set length does.
 - **Breaking: `Tool::group`, `ToolGroup`, `Panel::category` and `PanelCategory` are
-  gone**: give `Tool::role` and `Panel::role` instead, `Panel::is_outliner` for the
-  outliner and `Panel::icon` for a panel's icon.
+  gone**: give `Tool::role` and `PanelKind::Command` instead, `PanelKind::Outliner`
+  for the outliner and `Panel::icon` for a panel's icon.
 - **Breaking: `gw_plugin_kit::trs` is gone**: its Position, Rotation and Scale fields
   are the Transform plugin's own, as no other plugin shows them. A plugin that used them
   keeps a copy of `crates/plugins/transform/src/trs.rs`.

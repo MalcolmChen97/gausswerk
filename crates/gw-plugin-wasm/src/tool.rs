@@ -551,7 +551,7 @@ impl WasmTool {
             Ok(answer) => answer,
             Err(e) => {
                 self.marks.clear();
-                ctx.set_status(format!("{}: {e}", self.info.name));
+                ctx.say(format!("{}: {e}", self.info.name));
                 return;
             }
         };

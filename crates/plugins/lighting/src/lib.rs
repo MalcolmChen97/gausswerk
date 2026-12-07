@@ -16,8 +16,8 @@ use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
-    OpenMode, Panel, Request, RequestId, Section, SectionGroup, ViewOutput, ViewRequest, gw_core,
-    icons,
+    OpenMode, Panel, PanelKind, Request, RequestId, Section, SectionGroup, ViewOutput, ViewRequest,
+    gw_core, icons,
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
@@ -162,12 +162,8 @@ impl Panel for EnvironmentSection {
         &["sky", "hdri", "background", "lighting", "capture"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        scene_section(0)
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(scene_section(0))
     }
 
     /// The environment's name.
@@ -242,12 +238,8 @@ impl Panel for SunSection {
         &["light", "shadows", "azimuth", "elevation", "lighting"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        scene_section(10)
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(scene_section(10))
     }
 
     /// How high it stands, while it shines.
@@ -313,12 +305,8 @@ impl Panel for RelightSection {
         &["relight", "splats", "bake", "sky occlusion", "lighting"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        scene_section(20)
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(scene_section(20))
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -384,12 +372,8 @@ impl Panel for ContactShadowsSection {
         &["ambient occlusion", "ao", "shadows", "lighting"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        scene_section(30)
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(scene_section(30))
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -435,12 +419,8 @@ impl Panel for ExposureSection {
         &["brightness", "ev", "tone mapping", "output", "lighting"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        scene_section(40)
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(scene_section(40))
     }
 
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {

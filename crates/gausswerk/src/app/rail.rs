@@ -154,7 +154,7 @@ impl GausswerkApp {
                     panels
                         .iter()
                         .zip(&hints)
-                        .filter(|(p, _)| p.dialog && p.role == role)
+                        .filter(|(p, _)| p.command() == Some(role))
                         .map(|(p, hint)| Button {
                             member: Member::Command(p.title.clone()),
                             icon: p.icon.clone(),

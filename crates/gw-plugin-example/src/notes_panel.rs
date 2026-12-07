@@ -8,7 +8,7 @@
 
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Edit;
-use gw_plugin_api::{EditorContext, Panel};
+use gw_plugin_api::{EditorContext, Panel, PanelKind, Section};
 
 /// Where the note is kept in a layer's plugin data.
 pub const NOTE_KEY: &str = "example/note";
@@ -32,12 +32,11 @@ impl Panel for NotesPanel {
 
     /// The note is the active layer's: one of its sections, with that
     /// layer's other properties, rather than a page of its own.
-    fn in_properties(&self) -> bool {
-        true
+    /// Its `Section` is the default: an Information section, after the
+    /// built-in ones, for every layer.
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(Section::default())
     }
-
-    // `section` keeps its default: an Information section, after the
-    // built-in ones, for every layer.
 
     /// A dot on its row while the layer has a note.
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {

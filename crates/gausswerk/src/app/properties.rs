@@ -1,5 +1,5 @@
 //! The sections of the active object, in the column's context area
-//! ([`gw_plugin_api::Panel::in_properties`]), such as Placement, Look and
+//! ([`gw_plugin_api::PanelKind::Section`]), such as Placement, Look and
 //! Light. Each is a row that can be read closed (its title, a dot while it
 //! isn't at its defaults, its on/off toggles and a fact), and opens below
 //! it, one at a time. Only those that apply to the active object show, in
@@ -7,7 +7,7 @@
 
 use eframe::egui;
 use gw_core::Document;
-use gw_plugin_api::{ActiveObject, Busy, EditorContext, Panel, icons};
+use gw_plugin_api::{ActiveObject, Busy, EditorContext, Panel, PanelKind, icons};
 
 use super::GausswerkApp;
 use super::shared::Shared;
@@ -77,8 +77,10 @@ impl GausswerkApp {
         let mut sections: Vec<_> = panels
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.in_properties() && !p.is_dialog())
-            .map(|(i, p)| (i, p.section()))
+            .filter_map(|(i, p)| match p.kind() {
+                PanelKind::Section(section) => Some((i, section)),
+                _ => None,
+            })
             .filter(|(_, s)| s.applies_to.object(object, doc))
             .collect();
         // Stable: the same group and order keep registration order.

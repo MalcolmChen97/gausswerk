@@ -1390,10 +1390,7 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo>
         .iter()
         .map(|p| column::PanelInfo {
             title: p.title().to_owned(),
-            role: p.role(),
-            outliner: p.is_outliner(),
-            dialog: p.is_dialog(),
-            section: p.in_properties() && !p.is_dialog(),
+            kind: p.kind(),
             icon: p.icon().to_owned(),
         })
         .collect()

@@ -66,8 +66,8 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(column::is_dialog(&panels, "Thin Out"));
-    assert!(column::is_dialog(&panels, "Height Filter"));
+    assert!(column::is_command(&panels, "Thin Out"));
+    assert!(column::is_command(&panels, "Height Filter"));
     assert!(column::is_section(&panels, "Notes"));
     open_panel(&mut harness, "Thin Out");
     harness.get_by_label("Thin out selection Enter").click();
@@ -175,7 +175,7 @@ fn the_height_filter_counts_selects_measures_colors_and_draws(
     // Height 0 along -Y: the half with y < 0.
     harness.get_by_label("5\u{a0}000 splats above");
     assert_eq!(selected(harness), 0);
-    harness.get_by_label("Select above").click();
+    harness.get_by_label("Select above Enter").click();
     settle(harness);
     assert_eq!(selected(harness), 5000);
     assert_eq!(
@@ -186,6 +186,16 @@ fn the_height_filter_counts_selects_measures_colors_and_draws(
         let y = doc(harness).splats().positions[i][1];
         assert_eq!(doc(harness).states()[i].is_selected(), y < 0.0, "{i}: {y}");
     }
+    // Applied, the command panel folds to its header (with Close): a click
+    // on the header beside Close unfolds it.
+    let close = harness.get_by_label("Close Esc").rect();
+    click_with(
+        harness,
+        PointerButton::Primary,
+        egui::pos2(close.left() - 6.0, close.center().y),
+        Modifiers::NONE,
+    );
+    harness.run_steps(3);
     // Per-splat values worked out on the GPU: the heights along -Y. Rows
     // of the grid are 2/99 apart, so the median is the row just above 0.
     harness.get_by_label("Measure heights").click();

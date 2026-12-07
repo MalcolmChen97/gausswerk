@@ -1340,7 +1340,7 @@ impl Instance {
                 Action::Select((indices, mode, label)) => {
                     ctx.edit_named(named(edit::select(indices, mode.into(), label, len)));
                 }
-                Action::Status(message) => ctx.set_status(message),
+                Action::Status(message) => ctx.say(message),
                 gpu => apply_gpu(gpu, ctx),
             }
         }

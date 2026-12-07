@@ -19,7 +19,7 @@ use gw_core::mesh::Id;
 use gw_core::{SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    EditorContext, Panel, Role, SelectionKey, SelectionStep, glam, gw_core, icons,
+    EditorContext, Panel, PanelKind, Role, SelectionKey, SelectionStep, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -494,18 +494,14 @@ impl Panel for AttributePanel {
         ]
     }
 
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
     fn icon(&self) -> &str {
         icons::SLIDERS_HORIZONTAL
     }
 
-    /// An operation: set up, run (live) and closed, as Decimate is. Its
-    /// histograms are there to set it up with.
-    fn is_dialog(&self) -> bool {
-        true
+    /// A live command, without a main action: the selection follows the
+    /// rules as they change. Its histograms are there to set it up with.
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Select)
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

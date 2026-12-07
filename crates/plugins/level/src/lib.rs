@@ -12,8 +12,8 @@ use gw_core::Edit;
 use gw_core::scene_setup::{SceneMove, floor_up, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    Answer, DialogAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey, glam,
-    gw_core, icons,
+    Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
+    glam, gw_core, icons,
 };
 use gw_plugin_kit::plane::{FitError, Plane};
 
@@ -342,7 +342,7 @@ impl Tool for LevelTool {
         }
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let (label, hint) = match self.mode {
             Mode::Floor => ("Level", "Turn every layer so the floor's plane is level"),
             Mode::Wall => (
@@ -355,11 +355,11 @@ impl Tool for LevelTool {
             |_| String::new(),
             |plan| format!("Turns by {:.2}°", plan.scene_move.angle_degrees()),
         );
-        Some(DialogAction {
+        Some(CommandAction {
             hint: hint.into(),
             why_not: plan.err().map(str::to_owned).or_else(|| ctx.why_no_edit()),
             outcome,
-            ..DialogAction::new(label)
+            ..CommandAction::new(label)
         })
     }
 

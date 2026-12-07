@@ -15,7 +15,9 @@ use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
-use gw_plugin_api::{ActiveObject, EditorContext, Panel, glam, gw_core, icons, modifier_mode};
+use gw_plugin_api::{
+    ActiveObject, EditorContext, Panel, PanelKind, glam, gw_core, icons, modifier_mode,
+};
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
@@ -605,7 +607,7 @@ impl LayersPanel {
         ctx.edit(name, edit);
         ctx.set_active_layer(layer);
         let deleted = before.saturating_sub(ctx.document().live_count());
-        ctx.set_status(format!("Deleted {} splats", widgets::format_count(deleted)));
+        ctx.say(format!("Deleted {} splats", widgets::format_count(deleted)));
     }
 
     /// "Apply all volumes", for layer `layer`'s `crop`.
@@ -877,8 +879,8 @@ impl Panel for LayersPanel {
         ]
     }
 
-    fn is_outliner(&self) -> bool {
-        true
+    fn kind(&self) -> PanelKind {
+        PanelKind::Outliner
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

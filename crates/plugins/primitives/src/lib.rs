@@ -10,7 +10,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
-use gw_plugin_api::{DialogAction, EditorContext, Panel, Role, glam, gw_core};
+use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, glam, gw_core};
 use gw_plugin_kit::widgets;
 
 /// The Primitives plugin.
@@ -370,7 +370,7 @@ impl PrimitivesPanel {
             },
         ]);
         ctx.edit(format!("Create {}", self.kind.label()), edit);
-        ctx.set_status(made);
+        ctx.say(made);
     }
 }
 
@@ -393,24 +393,20 @@ impl Panel for PrimitivesPanel {
         ]
     }
 
-    fn role(&self) -> Role {
-        Role::Create
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Create)
     }
 
-    fn is_dialog(&self) -> bool {
-        true
-    }
-
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let fitted = self.at_selection && ctx.target().is_selection();
         let why_not = ctx.why_no_edit().or(self
             .too_many(fitted)
             .then(|| "Too many. Make it smaller or coarser.".into()));
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Adds it as a new layer. Move it with the transform tools.".into(),
             why_not,
             outcome: self.outcome(fitted),
-            ..DialogAction::new(format!("Create {}", self.kind.label()))
+            ..CommandAction::new(format!("Create {}", self.kind.label()))
         })
     }
 

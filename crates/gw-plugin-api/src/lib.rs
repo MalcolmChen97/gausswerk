@@ -193,10 +193,10 @@ pub trait Tool {
 
     /// The tool's main action ("Align", "Level"), which makes it a command
     /// with handles: picked, it opens the command panel at the viewport's
-    /// lower left, as a dialog with an action does ([`Panel::action`]),
+    /// lower left, as a command panel's does ([`Panel::action`]),
     /// with its name, its [`Self::options_ui`], and at the bottom
     /// `Cancel  Esc` and this button with `Enter`, disabled with
-    /// [`DialogAction::why_not`] under it, [`DialogAction::outcome`]
+    /// [`CommandAction::why_not`] under it, [`CommandAction::outcome`]
     /// above. The pointer works on its handles in the viewport. The button
     /// or Enter calls [`Self::run_action`]; Cancel or Escape calls
     /// [`Self::cancel`]; either way the tool used before comes back. Leaving
@@ -204,7 +204,7 @@ pub trait Tool {
     /// [`Self::deactivate`]). So list neither Enter nor Escape in
     /// [`Self::keys`]: they're on the buttons. `None` (the default): an
     /// ordinary tool. Asked every frame it's active.
-    fn action(&self, _ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, _ctx: &EditorContext<'_>) -> Option<CommandAction> {
         None
     }
 
@@ -691,23 +691,16 @@ impl ClipboardCommand {
     }
 }
 
-/// A panel: a page or a section of the active object, in the column beside
-/// the viewport, or a command (a dialog), in its panel over the viewport.
+/// A panel: a page, a section of the active object or the outliner, in the
+/// column beside the viewport, or a command, in its panel over the
+/// viewport. Which one is its [`Panel::kind`].
 pub trait Panel {
     /// Its title, which also names it to [`ToolAction::ShowPanel`].
     fn title(&self) -> &str;
 
-    /// A command's role: its button's group on the commands rail, More by
-    /// default. Only commands ([`Self::is_dialog`]) are on the commands rail.
-    fn role(&self) -> Role {
-        Role::More
-    }
-
-    /// Whether it's the outliner, the tree of the scene's objects at the top
-    /// of the column (the built-in Layers panel); the first panel that says so
-    /// is.
-    fn is_outliner(&self) -> bool {
-        false
+    /// What it is, which says where the app shows it. A page by default.
+    fn kind(&self) -> PanelKind {
+        PanelKind::Page
     }
 
     /// Shown before its title in the View menu and the command palette, and
@@ -729,90 +722,64 @@ pub trait Panel {
         &[]
     }
 
-    /// Whether it's a command, opened from its button on the commands rail
-    /// (in its [`Self::role`]'s group) or the command palette in a panel at the viewport's lower
-    /// left: for operations that are set up and run now and then, such as
-    /// Decimate. One is open at a time: opening another closes it. It stays
-    /// open after running, to show the job's progress and the result, and
-    /// to update it; see [`Self::action`].
-    fn is_dialog(&self) -> bool {
-        false
-    }
-
-    /// Whether it's a section of the active object instead of a page of its
-    /// own: for what belongs to what's being worked on (the selection, the
-    /// active layer or node), so it's found in one place. Each section is a row
-    /// that opens it, one at a time: its title, a dot while it's
-    /// [`Self::edited`], then its [`Self::row_ui`] and [`Self::summary`]
-    /// at the row's right end, so a closed row can be read. Where it goes and
-    /// which layers it's for: [`Self::section`]. Ignored for dialogs.
-    fn in_properties(&self) -> bool {
-        false
-    }
-
-    /// Where the section goes among the others and which layers it's shown
-    /// for. By default ([`Section::default`]) last among the Information
-    /// sections, for every layer. Ignored unless [`Self::in_properties`].
-    fn section(&self) -> Section {
-        Section::default()
-    }
-
-    /// A fact at the right end of the section's row, a word or a number
+    /// For a section ([`PanelKind::Section`]): a fact at the right end of
+    /// its row, a word or a number
     /// ("8 cameras", "None"): never a description of its settings or of
     /// what changed, which a few words can't give for most values (and
     /// "changed since when?" has no one answer: the history has it). `None`
-    /// (the default): no text. Asked every frame a section is drawn
-    /// ([`Self::in_properties`]), so keep it cheap.
+    /// (the default): no text. Asked every frame the section is drawn, so
+    /// keep it cheap.
     fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
         None
     }
 
-    /// Whether the section's settings for what it's about (the active
-    /// layer, the selection) aren't at their defaults: the app puts a dot on
+    /// For a section: whether its settings for what it's about (the active
+    /// object, the selection) aren't at their defaults: the app puts a dot on
     /// its row, so a glance finds what was changed. Asked every frame a
     /// section is drawn, so keep it cheap. `false` by default.
     fn edited(&self, _ctx: &EditorContext<'_>) -> bool {
         false
     }
 
-    /// Small controls on the section's row, at its right end before the
-    /// summary, shown whether it's open or not: on/off settings as icon
+    /// For a section: small controls on its row, at its right end before
+    /// the summary, shown whether it's open or not: on/off settings as icon
     /// toggles (`gw_plugin_kit::widgets::icon_toggle`) named by their
     /// tooltips, changed without opening the section. Never a choice
     /// between modes, which goes inside the section, in words. The `ui`
     /// lays out right to left. Nothing by default.
     fn row_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
 
-    /// A dialog's main action ("Decimate", "Fill holes"), which makes the
-    /// dialog a command: the app draws it as a button at the panel's
-    /// bottom, disabled with [`DialogAction::why_not`] under it and as its
-    /// tooltip, with [`DialogAction::outcome`] above, and calls
-    /// [`Self::run_action`] when it's clicked (or Enter is pressed), so
-    /// every command runs the same way. While the job it started runs, the
-    /// panel shows its progress and Stop. After a run, the header reads
-    /// the outcome; once a setting changes ([`Self::save_settings`] differs
-    /// from what it was at the run, or always for a dialog that keeps
-    /// none), Update undoes the run's result (the first undo step made
-    /// after it) and calls [`Self::run_action`] again. That lasts while
-    /// the result is the last undo step and the same layer is active; then
-    /// the dialog is set up again. `None` (the default): the dialog draws
-    /// its own buttons. Asked every frame the dialog is shown; ignored for
-    /// panels that aren't dialogs ([`Self::is_dialog`]).
-    fn action(&self, _ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    /// For a command ([`PanelKind::Command`]): its main action
+    /// ("Decimate", "Fill holes"), which the app draws as a button at the
+    /// command panel's bottom beside `Close  Esc`, disabled with
+    /// [`CommandAction::why_not`] under it and as its tooltip, with
+    /// [`CommandAction::outcome`] above, and calls [`Self::run_action`]
+    /// when it's clicked (or Enter is pressed), so every command runs the
+    /// same way. While the job it started runs, the panel's header shows
+    /// its progress and Close reads Cancel, which cancels it. After a run,
+    /// the header reads the outcome; once a setting changes
+    /// ([`Self::save_settings`] differs from what it was at the run, or
+    /// always for a command that keeps none), Update undoes the run's
+    /// result (the first undo step made after it) and calls
+    /// [`Self::run_action`] again. That lasts while the result is the last
+    /// undo step and the same layer is active; then the command is set up
+    /// again. `None` (the default): a live command, whose result follows
+    /// its settings as they change (Select by Attributes), drawing what
+    /// else it needs itself. Asked every frame the command is shown.
+    fn action(&self, _ctx: &EditorContext<'_>) -> Option<CommandAction> {
         None
     }
 
-    /// Does the dialog's main action ([`Self::action`]): its button was
+    /// Does the command's main action ([`Self::action`]): its button was
     /// clicked, while it could run. Its result should be one undo step (one
     /// edit, or a job making one), which Update can replace.
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
-    /// For a dialog that works on the selection (Decimate, Fill Holes): a
+    /// For a command that works on the selection (Decimate, Fill Holes): a
     /// button in the selection bar while the selection is one it works on
     /// (splats, say), after the menu items' buttons, which opens it. The
     /// app suggests it there as the next step. `None` (the default): not
-    /// in the bar. Asked every frame the bar shows; ignored for panels
-    /// that aren't dialogs ([`Self::is_dialog`]).
+    /// in the bar. Asked every frame the bar shows.
     fn selection_bar(&self, _ctx: &EditorContext<'_>) -> Option<BarButton<'_>> {
         None
     }
@@ -830,8 +797,8 @@ pub trait Panel {
     /// overlays.
     fn viewport_overlay(&mut self, _ctx: &OverlayContext<'_>) {}
 
-    /// The active object's handles in the viewport, for a section that
-    /// applies to it ([`Self::in_properties`], [`Section::applies_to`]):
+    /// For a section: the active object's handles in the viewport, while
+    /// the section applies to it ([`Section::applies_to`]):
     /// what's changed by pointing at it, such as a crop volume's faces. Draw
     /// them and move them with the pointer, editing through `ctx`. Called
     /// every frame the object is active, whatever tool is active and
@@ -864,11 +831,42 @@ pub trait Panel {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
-/// A dialog's main action, which the app draws as a button at the dialog's
-/// bottom beside Cancel ([`Panel::action`]). Made with [`DialogAction::new`],
-/// the rest filled in with `..` from it.
+/// What a panel is ([`Panel::kind`]), which says where the app shows it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PanelKind {
+    /// A page, for what's looked at or changed now and then on its own:
+    /// opened from the View menu or the command palette, it takes the
+    /// context area until it's closed.
+    #[default]
+    Page,
+    /// A section of the active object, for what belongs to what's being
+    /// worked on (a layer, a node, a crop volume, the scene, the
+    /// selection), so it's found in one place: a row among the active
+    /// object's sections in the context area that opens it, one at a
+    /// time. The row shows its title, a dot while it's [`Panel::edited`],
+    /// then its [`Panel::row_ui`] and [`Panel::summary`], so a closed row
+    /// can be read. Where it goes and which objects it's for: the
+    /// [`Section`].
+    Section(Section),
+    /// A command, for an operation that's set up, run and closed
+    /// (Decimate): its button on the commands rail, in the [`Role`]'s
+    /// group, or the command palette opens it in the command panel at the
+    /// viewport's lower left. One is open at a time: opening another
+    /// closes it. It stays open after running, to show the job's progress
+    /// and the result, and to update it; see [`Panel::action`].
+    Command(Role),
+    /// The outliner, the tree of the scene's objects at the column's top
+    /// (the built-in Layers panel). The first panel that says so is; any
+    /// other is a page.
+    Outliner,
+}
+
+/// A command's main action, which the app draws as a button at the command
+/// panel's bottom beside `Close  Esc` ([`Panel::action`],
+/// [`Tool::action`]). Made with [`CommandAction::new`], the rest filled
+/// in with `..` from it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct DialogAction {
+pub struct CommandAction {
     /// The button's text: what it does, as a verb ("Decimate"). "Apply"
     /// when empty.
     pub label: String,
@@ -880,11 +878,11 @@ pub struct DialogAction {
     /// The result line: what running it now would make, in a few words,
     /// shown above the buttons ("80 000 → 40 000 splats"); nothing when
     /// empty. The place for the numbers the settings lead to, rather than a
-    /// line in the dialog's own body.
+    /// line in the command's own body.
     pub outcome: String,
 }
 
-impl DialogAction {
+impl CommandAction {
     /// An action labelled `label` that can run, without a tooltip.
     pub fn new(label: impl Into<String>) -> Self {
         Self {
@@ -894,8 +892,8 @@ impl DialogAction {
     }
 }
 
-/// Where a section ([`Panel::in_properties`]) goes among the others and
-/// which objects it's for: [`Panel::section`]. Build it from
+/// Where a section ([`PanelKind::Section`]) goes among the others and
+/// which objects it's for. Build it from
 /// [`Section::new`] or [`Section::default`] with `..`, so a field added
 /// later keeps its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -944,84 +942,75 @@ pub enum SectionGroup {
     Information,
 }
 
-/// Which active objects a section applies to ([`Section::applies_to`]).
-/// Build it from its constants with `..`, so a kind of object added later
-/// keeps its default.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AppliesTo {
-    pub splat_layers: bool,
-    pub mesh_layers: bool,
-    /// The nodes of a mesh layer ([`ActiveObject::Node`]).
-    pub mesh_nodes: bool,
-    /// The scene as a whole ([`ActiveObject::Scene`]).
-    pub scene: bool,
-    /// A splat layer's crop volumes ([`ActiveObject::CropVolume`]).
-    pub crop_volumes: bool,
-    /// The kept measurements ([`ActiveObject::Measurement`]).
-    pub measurements: bool,
-}
+/// Which active objects a section applies to ([`Section::applies_to`]):
+/// a set of kinds of object, made from its constants joined with `|`
+/// (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`, or with
+/// [`AppliesTo::union`] in a `const`). The set is private, so a kind of
+/// object added later is a constant more, and sets already made stay as
+/// they are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct AppliesTo(u32);
 
 impl AppliesTo {
-    /// Nothing: the start for a set of its own, `AppliesTo { scene: true,
-    /// ..AppliesTo::NONE }`.
-    pub const NONE: Self = Self {
-        splat_layers: false,
-        mesh_layers: false,
-        mesh_nodes: false,
-        scene: false,
-        crop_volumes: false,
-        measurements: false,
-    };
-    /// Every layer.
-    pub const LAYERS: Self = Self {
-        splat_layers: true,
-        mesh_layers: true,
-        ..Self::NONE
-    };
-    /// Splat layers only.
-    pub const SPLAT_LAYERS: Self = Self {
-        splat_layers: true,
-        ..Self::NONE
-    };
-    /// Mesh layers only.
-    pub const MESH_LAYERS: Self = Self {
-        mesh_layers: true,
-        ..Self::NONE
-    };
-    /// The scene only.
-    pub const SCENE: Self = Self {
-        scene: true,
-        ..Self::NONE
-    };
-    /// Crop volumes only.
-    pub const CROP_VOLUMES: Self = Self {
-        crop_volumes: true,
-        ..Self::NONE
-    };
-    /// Measurements only.
-    pub const MEASUREMENTS: Self = Self {
-        measurements: true,
-        ..Self::NONE
-    };
+    /// Nothing (the default).
+    pub const NONE: Self = Self(0);
+    /// Splat layers.
+    pub const SPLAT_LAYERS: Self = Self(1);
+    /// Mesh layers.
+    pub const MESH_LAYERS: Self = Self(1 << 1);
+    /// The nodes of a mesh layer ([`ActiveObject::Node`]).
+    pub const MESH_NODES: Self = Self(1 << 2);
+    /// The scene as a whole ([`ActiveObject::Scene`]).
+    pub const SCENE: Self = Self(1 << 3);
+    /// A splat layer's crop volumes ([`ActiveObject::CropVolume`]).
+    pub const CROP_VOLUMES: Self = Self(1 << 4);
+    /// The kept measurements ([`ActiveObject::Measurement`]).
+    pub const MEASUREMENTS: Self = Self(1 << 5);
+    /// Every layer, splats and meshes.
+    pub const LAYERS: Self = Self::SPLAT_LAYERS.union(Self::MESH_LAYERS);
+
+    /// What either applies to: `self | other`, for a `const`.
+    pub const fn union(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    /// Whether it applies to everything `other` does.
+    pub const fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
 
     /// Whether it applies to `object` of `doc`.
-    pub fn object(&self, object: ActiveObject, doc: &Document) -> bool {
+    pub fn object(self, object: ActiveObject, doc: &Document) -> bool {
         match object {
-            ActiveObject::Scene => self.scene,
+            ActiveObject::Scene => self.contains(Self::SCENE),
             ActiveObject::Layer(layer) => doc.layers().get(layer).is_some_and(|l| self.layer(l)),
-            ActiveObject::Node { .. } => self.mesh_nodes,
-            ActiveObject::CropVolume { .. } => self.crop_volumes,
-            ActiveObject::Measurement(_) => self.measurements,
+            ActiveObject::Node { .. } => self.contains(Self::MESH_NODES),
+            ActiveObject::CropVolume { .. } => self.contains(Self::CROP_VOLUMES),
+            ActiveObject::Measurement(_) => self.contains(Self::MEASUREMENTS),
         }
     }
 
     /// Whether it applies to `layer`.
-    pub fn layer(&self, layer: &gw_core::Layer) -> bool {
-        if layer.is_mesh() {
-            self.mesh_layers
+    pub fn layer(self, layer: &gw_core::Layer) -> bool {
+        self.contains(if layer.is_mesh() {
+            Self::MESH_LAYERS
         } else {
-            self.splat_layers
-        }
+            Self::SPLAT_LAYERS
+        })
+    }
+}
+
+impl std::ops::BitOr for AppliesTo {
+    type Output = Self;
+
+    fn bitor(self, other: Self) -> Self {
+        self.union(other)
+    }
+}
+
+impl std::ops::BitOrAssign for AppliesTo {
+    fn bitor_assign(&mut self, other: Self) {
+        *self = self.union(other);
     }
 }
 
@@ -1627,12 +1616,12 @@ pub enum ToolAction {
     /// Ask for a folder, then run a job on it (see [`FolderJob`]).
     RunFolderJob(FolderJob),
     /// Say a message in passing, in a notice at the viewport's bottom that
-    /// the next one replaces.
-    Status(String),
+    /// the next one replaces ([`EditorContext::say`]).
+    Say(String),
     /// Show a notice at the viewport's bottom (a toast).
     Notify(Notice, String),
     /// Make the tool with this name the active one (`None`: no tool), as
-    /// picking it in the tool strip does.
+    /// picking it on the tools rail does.
     SetTool(Option<String>),
     /// Move the camera.
     MoveCamera(CameraMove),
@@ -2102,8 +2091,9 @@ impl<'a> EditorContext<'a> {
         self.active_tool
     }
 
-    /// What the sections adjust: the scene, the active layer or one of its
-    /// nodes ([`Self::set_active_object`]).
+    /// What the sections adjust: the scene, the active layer, one of its
+    /// nodes or crop volumes, or a kept measurement
+    /// ([`Self::set_active_object`]).
     pub fn active_object(&self) -> ActiveObject {
         self.active_object
     }
@@ -2296,8 +2286,8 @@ impl<'a> EditorContext<'a> {
     /// the next one replaces, and that fades out by itself: for what a click
     /// or a command found ("Copied 3 splats"). Saying the same again changes
     /// nothing.
-    pub fn set_status(&mut self, message: impl Into<String>) {
-        self.actions.push(ToolAction::Status(message.into()));
+    pub fn say(&mut self, message: impl Into<String>) {
+        self.actions.push(ToolAction::Say(message.into()));
     }
 
     /// Shows `message` as a notice at the viewport's bottom for a few
@@ -2310,7 +2300,7 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Makes the tool named `name` the active one (`None`: no tool) at the
-    /// end of the frame, as picking it in the tool strip does: the tool that
+    /// end of the frame, as picking it on the tools rail does: the tool that
     /// was active applies what it had pending and is deactivated. A name no
     /// tool has is ignored (and logged).
     pub fn set_tool(&mut self, name: Option<&str>) {
@@ -2767,4 +2757,22 @@ impl Registry {
 
 fn settings_key(kind: &str, name: &str) -> String {
     format!("{kind}/{name}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::AppliesTo;
+
+    #[test]
+    fn applies_to_is_a_set_of_kinds_of_object() {
+        let set = AppliesTo::LAYERS | AppliesTo::MESH_NODES;
+        assert!(set.contains(AppliesTo::SPLAT_LAYERS));
+        assert!(set.contains(AppliesTo::MESH_LAYERS | AppliesTo::MESH_NODES));
+        assert!(!set.contains(AppliesTo::SCENE));
+        assert_eq!(AppliesTo::default(), AppliesTo::NONE);
+        let mut grown = AppliesTo::SCENE;
+        grown |= AppliesTo::MEASUREMENTS;
+        assert_eq!(grown, AppliesTo::SCENE.union(AppliesTo::MEASUREMENTS));
+        assert!(!grown.contains(AppliesTo::CROP_VOLUMES));
+    }
 }

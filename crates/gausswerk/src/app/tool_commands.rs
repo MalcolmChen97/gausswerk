@@ -8,12 +8,12 @@
 
 use super::dialogs::{self, Main};
 use super::*;
-use gw_plugin_api::DialogAction;
+use gw_plugin_api::CommandAction;
 
 impl GausswerkApp {
     /// The main action of the tool `i`, if it's a command with handles,
     /// asked with the frame's context.
-    pub(super) fn tool_action(&mut self, i: usize) -> Option<DialogAction> {
+    pub(super) fn tool_action(&mut self, i: usize) -> Option<CommandAction> {
         let (camera, busy, target) = (
             self.camera_focus(),
             self.tool_busy(),

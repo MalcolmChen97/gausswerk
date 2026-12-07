@@ -317,7 +317,7 @@ impl FrameHook for WasmFrameHook {
                         });
                     }
                     if let Some(status) = done.status {
-                        ctx.set_status(status);
+                        ctx.say(status);
                     }
                     // After the edit, as the GPU work is about the
                     // document it leaves.
@@ -335,7 +335,7 @@ impl FrameHook for WasmFrameHook {
                         break;
                     }
                 }
-                Err(e) => ctx.set_status(format!("{}: {e}", answer.from)),
+                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
             }
         }
         // After the answers, which may have started a job to hear the end of.

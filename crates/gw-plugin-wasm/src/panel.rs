@@ -10,7 +10,7 @@ use std::rc::Rc;
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::Document;
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, Role, icons};
+use gw_plugin_api::{EditorContext, OverlayContext, Panel, icons};
 
 use crate::answer::Asking;
 use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
@@ -43,9 +43,7 @@ type Key = (u64, u64);
 pub(crate) struct WasmPanel {
     id: String,
     title: String,
-    /// From the WIT category, as for a compiled-in panel written for
-    /// categories.
-    role: Role,
+    /// From the WIT category.
     icon: &'static str,
     instance: Rc<Instance>,
     /// What the last `view` gave, checked: the widgets, or why they can't
@@ -65,18 +63,19 @@ impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
     pub fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
-        let (role, icon) = match info.category {
-            Category::Scene => (Role::More, icons::STACK),
-            Category::Edit => (Role::Transform, icons::SLIDERS_HORIZONTAL),
-            Category::Setup => (Role::More, icons::SUN),
-            Category::Generate => (Role::Create, icons::SPARKLE),
-            Category::Process => (Role::CleanUp, icons::MAGIC_WAND),
-            Category::Other => (Role::More, icons::PUZZLE_PIECE),
+        // A sandboxed panel is a page (`PanelKind::Page`, the default), so
+        // it has no role on the rails.
+        let icon = match info.category {
+            Category::Scene => icons::STACK,
+            Category::Edit => icons::SLIDERS_HORIZONTAL,
+            Category::Setup => icons::SUN,
+            Category::Generate => icons::SPARKLE,
+            Category::Process => icons::MAGIC_WAND,
+            Category::Other => icons::PUZZLE_PIECE,
         };
         Self {
             id: info.id.clone(),
             title,
-            role,
             icon,
             instance,
             view: Ok(Vec::new()),
@@ -128,10 +127,6 @@ impl WasmPanel {
 impl Panel for WasmPanel {
     fn title(&self) -> &str {
         &self.title
-    }
-
-    fn role(&self) -> Role {
-        self.role
     }
 
     fn icon(&self) -> &str {

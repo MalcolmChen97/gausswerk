@@ -14,7 +14,7 @@
 //! page floats as a window instead (`dialogs.rs`).
 
 use eframe::egui;
-use gw_plugin_api::{Asker, CameraFocus, Role, icons};
+use gw_plugin_api::{Asker, CameraFocus, PanelKind, Role, icons};
 
 use gw_render::Projection;
 
@@ -59,46 +59,56 @@ impl Page {
     }
 }
 
-/// A plugin panel's title and what it is for.
+/// A plugin panel's title and what it is.
 #[derive(Clone, Debug)]
 pub struct PanelInfo {
     pub title: String,
-    /// A command's place on the rail ([`gw_plugin_api::Panel::role`]).
-    pub role: Role,
-    /// [`gw_plugin_api::Panel::is_outliner`].
-    pub outliner: bool,
-    /// It's a command, opened on its own ([`gw_plugin_api::Panel::is_dialog`]).
-    pub dialog: bool,
-    /// It's a section of the active object, shown in the context area
-    /// ([`gw_plugin_api::Panel::in_properties`]). Never true for a dialog.
-    pub section: bool,
+    /// [`gw_plugin_api::Panel::kind`].
+    pub kind: PanelKind,
     /// [`gw_plugin_api::Panel::icon`].
     pub icon: String,
 }
 
 impl PanelInfo {
-    /// Neither a section nor a dialog.
-    fn is_page(&self) -> bool {
-        !self.dialog && !self.section
+    /// Its role, if it's a command, opened in the command panel.
+    pub fn command(&self) -> Option<Role> {
+        match self.kind {
+            PanelKind::Command(role) => Some(role),
+            _ => None,
+        }
+    }
+
+    /// Whether it's a section of the active object, shown in the context
+    /// area.
+    pub fn is_section(&self) -> bool {
+        matches!(self.kind, PanelKind::Section(_))
+    }
+
+    /// Neither a section nor a command: a page, or the outliner (an
+    /// outliner after the first is shown as a page).
+    pub fn is_page(&self) -> bool {
+        matches!(self.kind, PanelKind::Page | PanelKind::Outliner)
     }
 }
 
 /// Whether `title` is a panel that opens as a command.
-pub fn is_dialog(panels: &[PanelInfo], title: &str) -> bool {
-    panels.iter().any(|p| p.title == title && p.dialog)
+pub fn is_command(panels: &[PanelInfo], title: &str) -> bool {
+    panels
+        .iter()
+        .any(|p| p.title == title && p.command().is_some())
 }
 
 /// Whether `title` is a panel shown as a section.
 pub fn is_section(panels: &[PanelInfo], title: &str) -> bool {
-    panels.iter().any(|p| p.title == title && p.section)
+    panels.iter().any(|p| p.title == title && p.is_section())
 }
 
 /// The panel at the column's top: the first that says it's the outliner
-/// and is neither a section nor a dialog (the Layers panel).
+/// (the Layers panel).
 pub fn outliner(panels: &[PanelInfo]) -> Option<&str> {
     panels
         .iter()
-        .find(|p| p.outliner && p.is_page())
+        .find(|p| p.kind == PanelKind::Outliner)
         .map(|p| p.title.as_str())
 }
 

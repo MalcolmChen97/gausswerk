@@ -388,7 +388,7 @@ impl GausswerkApp {
             });
         }
         // A section unfolds among the active object's sections.
-        for (panel, (hint, keywords)) in panels.iter().zip(&hints).filter(|(p, _)| p.section) {
+        for (panel, (hint, keywords)) in panels.iter().zip(&hints).filter(|(p, _)| p.is_section()) {
             out.push(Entry {
                 hint: hint.clone(),
                 keywords: keywords.clone(),
@@ -401,14 +401,17 @@ impl GausswerkApp {
                 )
             });
         }
-        for (panel, (hint, keywords)) in panels.iter().zip(hints).filter(|(p, _)| p.dialog) {
+        for (panel, (hint, keywords)) in panels.iter().zip(hints) {
+            let Some(role) = panel.command() else {
+                continue;
+            };
             out.push(Entry {
                 hint,
                 keywords,
                 ..Entry::new(
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
-                    format!("Command · {}", panel.role.label()),
+                    format!("Command · {}", role.label()),
                     &panel.icon,
                     Action::Page(Page::Panel(panel.title.clone())),
                 )

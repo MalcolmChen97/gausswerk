@@ -665,7 +665,7 @@ fn pages_leave_out_sections_commands_and_the_outliner() {
     let pages = column::pages(&panels);
     assert_eq!(pages[0], column::Page::History);
     let has = |title: &str| pages.contains(&column::Page::Panel(title.into()));
-    assert!(column::is_dialog(&panels, "Decimate"));
+    assert!(column::is_command(&panels, "Decimate"));
     assert!(!has("Decimate"));
     assert!(column::is_section(&panels, "Placement"));
     assert!(!has("Placement"));
@@ -1383,15 +1383,15 @@ impl gw_plugin_api::Panel for Failing {
         "Failing"
     }
 
-    fn is_dialog(&self) -> bool {
-        true
+    fn kind(&self) -> gw_plugin_api::PanelKind {
+        gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More)
     }
 
     fn action(
         &self,
         _ctx: &gw_plugin_api::EditorContext<'_>,
-    ) -> Option<gw_plugin_api::DialogAction> {
-        Some(gw_plugin_api::DialogAction::new("Fail"))
+    ) -> Option<gw_plugin_api::CommandAction> {
+        Some(gw_plugin_api::CommandAction::new("Fail"))
     }
 
     fn run_action(&mut self, ctx: &mut gw_plugin_api::EditorContext<'_>) {

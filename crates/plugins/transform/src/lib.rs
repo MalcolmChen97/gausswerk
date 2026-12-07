@@ -25,8 +25,8 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    ActiveObject, AppliesTo, EditorContext, Panel, Role, Section, SectionGroup, SharedOptions,
-    Tool, ToolContext, ToolKey, TransformTarget, glam, gw_core, icons,
+    ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Role, Section, SectionGroup,
+    SharedOptions, Tool, ToolContext, ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::widgets;
@@ -641,10 +641,6 @@ impl Panel for TransformPanel {
         ]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
     fn save_settings(&self) -> Option<String> {
         Some(self.shared.pivot.get().key().into())
     }
@@ -680,14 +676,11 @@ impl Panel for TransformPanel {
         false
     }
 
-    fn section(&self) -> Section {
-        Section {
-            applies_to: AppliesTo {
-                mesh_nodes: true,
-                ..AppliesTo::LAYERS
-            },
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(Section {
+            applies_to: AppliesTo::LAYERS | AppliesTo::MESH_NODES,
             ..Section::new(SectionGroup::Placement)
-        }
+        })
     }
 
     /// With a selection, that it moves the selection rather than the

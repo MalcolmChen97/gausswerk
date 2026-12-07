@@ -3,7 +3,9 @@
 //! run there.
 
 use eframe::egui;
-use gw_plugin_api::{Asker, OverlayContext, ScenePainter, ToolAction, ToolContext, ViewInfo};
+use gw_plugin_api::{
+    Asker, OverlayContext, PanelKind, ScenePainter, ToolAction, ToolContext, ViewInfo,
+};
 
 use super::GausswerkApp;
 use crate::theme::Theme;
@@ -327,8 +329,10 @@ impl GausswerkApp {
         let painter = ui.painter_at(response.rect);
         let mut hot = false;
         for (i, panel) in self.registry.panels_mut().iter_mut().enumerate() {
-            let section = panel.in_properties() && !panel.is_dialog();
-            if !section || !panel.section().applies_to.object(object, doc) {
+            let PanelKind::Section(section) = panel.kind() else {
+                continue;
+            };
+            if !section.applies_to.object(object, doc) {
                 continue;
             }
             let mut editor =
@@ -431,7 +435,7 @@ impl GausswerkApp {
         for panel in self.registry.panels_mut() {
             // A section is open while the sections show, a page while it's
             // open in their place, a command while its panel shows.
-            let open = if panel.in_properties() && !panel.is_dialog() {
+            let open = if matches!(panel.kind(), PanelKind::Section(_)) {
                 sections_shown
             } else {
                 self.dialogs.is_open(panel.title())

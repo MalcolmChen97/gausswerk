@@ -10,8 +10,8 @@ use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::egui;
 use gw_plugin_api::{
-    DialogAction, EditorContext, JobError, JobOutput, Panel, Role, Span, ViewOutput, ViewRequest,
-    gw_core,
+    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Role, Span, ViewOutput,
+    ViewRequest, gw_core,
 };
 
 use gw_plugin_kit::widgets::{self, PanelJob, format_count};
@@ -378,12 +378,8 @@ impl Panel for MeshPanel {
         &["mesh", "surface", "reconstruct", "convert", "meshing"]
     }
 
-    fn role(&self) -> Role {
-        Role::Create
-    }
-
-    fn is_dialog(&self) -> bool {
-        true
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::Create)
     }
 
     /// Suggested for selected splats, which it then meshes.
@@ -394,7 +390,7 @@ impl Panel for MeshPanel {
         })
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let has_splats = ctx.target().selected > 0 || !ctx.document().splats().is_empty();
         let why_not = ctx
             .why_no_job()
@@ -403,13 +399,13 @@ impl Panel for MeshPanel {
                 .is_running()
                 .then(|| "Converting. Wait for it to finish.".into()))
             .or((!has_splats).then(|| "There are no splats to convert.".into()));
-        Some(DialogAction {
+        Some(CommandAction {
             hint: "Makes a smooth mesh of the splats' surface as a new layer. Undo, change \
                    settings and convert again to tweak."
                 .into(),
             why_not,
             outcome: self.subject_line(ctx.target().selected),
-            ..DialogAction::new("Convert to mesh")
+            ..CommandAction::new("Convert to mesh")
         })
     }
 
@@ -418,7 +414,7 @@ impl Panel for MeshPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        // What it would mesh is the result line (`DialogAction::outcome`),
+        // What it would mesh is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
         self.settings_ui(ui, ctx.target().selected > 0);

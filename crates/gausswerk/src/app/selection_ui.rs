@@ -8,7 +8,7 @@ use eframe::egui;
 use gw_core::Document;
 use gw_plugin_kit::widgets::{self, format_count};
 
-use gw_plugin_api::{ActiveObject, Menu};
+use gw_plugin_api::{ActiveObject, Menu, PanelKind};
 
 use super::{GausswerkApp, edit, palette};
 
@@ -159,7 +159,7 @@ impl GausswerkApp {
                     let mut commands: Vec<(i32, usize)> = panels
                         .iter()
                         .enumerate()
-                        .filter(|(_, p)| p.is_dialog())
+                        .filter(|(_, p)| matches!(p.kind(), PanelKind::Command(_)))
                         .filter_map(|(k, p)| Some((p.selection_bar(&editor)?.order, k)))
                         .collect();
                     commands.sort_unstable();

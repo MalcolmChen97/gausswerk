@@ -103,7 +103,7 @@ when the API only grows:
   with `..` for the rest: `SelectionStep { mode, finish, ..SelectionStep::new(shape) }`.
 - **Enums the app hands you** that may grow are `#[non_exhaustive]` (`JobOutcome`,
   `Orientation`, `ViewImage`): match with a `_` arm, or use their methods.
-- **Enums you hand the app** (`ToolAction`, `Menu`, `Role`, ...) may gain kinds
+- **Enums you hand the app** (`ToolAction`, `Menu`, `Role`, `PanelKind`, ...) may gain kinds
   too, but aren't marked, so the app's own matches stay exhaustive: don't match on them
   without a `_` arm.
 - **Structs the app hands you** (the contexts, the settings) may gain fields: read them
@@ -115,7 +115,7 @@ when the API only grows:
 | Trait | What it is | Example |
 |---|---|---|
 | `Tool` | A viewport tool on the tools rail: it owns the left mouse button while active | `probe_tool.rs` |
-| `Panel` | A page, a section of the active object, or a command (dialog) | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
+| `Panel` | A page, a section of the active object, or a command: its `kind()` | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |
 | `ProjectFormat` | A whole scene: layers, camera, view, lighting, environment map | `xyz_scene_format.rs` |
@@ -147,7 +147,7 @@ without `: ` says what state the tool is in ("Next, point 2 on the reference"). 
 panel's, so a button there can make its edit.
 A tool whose work ends in one action (place points, then align; bend a lattice, then
 apply it) is a **command with handles**: its `action()` returns that action's
-`DialogAction`, as a dialog's does, and while it's active the app shows the command
+`CommandAction`, as a command panel's does, and while it's active the app shows the command
 panel at the viewport's lower left with its name, its `options_ui` (top to bottom there,
 in place of the options bar) and `Cancel  Esc` beside the action's button with `Enter`.
 The button or Enter calls `run_action()`, which makes the edit (and says what it did
@@ -201,59 +201,63 @@ Read these for more:
 ### Panels
 
 A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport (the
-outliner on top, the panel whose `is_outliner()` is true, the built-in Layers panel, and
-the context area below it), or, for a command, in its panel at the viewport's lower left. Its `icon` shows before its title in the View menu and the
-palette, and is a command's button on the commands rail. Choose its kind by what it's for:
+outliner on top and the context area below it), or, for a command, in its panel at the
+viewport's lower left. Its `kind()`, a `PanelKind`, says which it is, by what it's for
+(a page by default). Its `icon` shows before its title in the View menu and the palette,
+and is a command's button on the commands rail.
 
-- a **page** for what's looked at or changed now and then on its own (lighting): opened
-  from the View menu or the palette, it takes the context area until it's closed;
-- a **section** (`in_properties()`) for what belongs to the active object or
-  the selection (Placement, Look, Light, the example's Notes), shown in the context area
-  while no page is open. The active object
-  (`ctx.active_object()`, an `ActiveObject`) is what's picked in the Layers tree or the
-  viewport: a layer, which is also the active layer, a node of a mesh layer, a crop
-  volume of a splat layer, a kept measurement (of the scene, not of a layer), or the
-  scene as a whole (the tree's first row, whose sections are the lighting);
-  `ctx.set_active_object`
-  picks one, and `ctx.show_panel` on a section picks one it applies to if the active one
-  isn't. It's a row that opens below
-  it, one at a time, so a closed row should say what a glance needs: `Panel::summary` puts
-  a fact at its right end, a word or a number ("8 cameras", "None"), never a description
-  of the settings; `Panel::edited` puts a dot on it while the section isn't at its
-  defaults; `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`;
+- `PanelKind::Page`, for what's looked at or changed now and then on its own: opened from
+  the View menu or the palette, it takes the context area until it's closed.
+- `PanelKind::Section(section)`, for what belongs to the active object or the selection
+  (Placement, Look, Light, the example's Notes), shown in the context area while no page
+  is open. The active object (`ctx.active_object()`, an `ActiveObject`) is what's picked
+  in the outliner or the viewport: a layer, which is also the active layer, a node of a
+  mesh layer, a crop volume of a splat layer, a kept measurement (of the scene, not of a
+  layer), or the scene as a whole (the tree's first row, whose sections are the lighting);
+  `ctx.set_active_object` picks one, and `ctx.show_panel` on a section picks one it
+  applies to if the active one isn't. A section is a row that opens below it, one at a
+  time, so a closed row should say what a glance needs: `Panel::summary` puts a fact at
+  its right end, a word or a number ("8 cameras", "None"), never a description of the
+  settings; `Panel::edited` puts a dot on it while the section isn't at its defaults;
+  `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`;
   `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
-  shows a further `on_hover_text` as a second card), changed without opening it (a choice between modes goes inside, in words).
-  `Panel::section` gives its group (Placement, Appearance or Information, drawn in that
-  order), its order in the group (the built-in ones number theirs 0, 10, 20…) and the
-  objects it applies to (`AppliesTo`: splat layers, mesh layers, mesh nodes, crop
-  volumes, measurements, the scene; built from its constants with `..`): it isn't shown for others. By
-  default it's an Information section after the built-in ones, for every layer. Rarely
-  used settings go under `widgets::advanced`. `Panel::handles` gives the object handles
-  in the viewport, what's changed by pointing at it (the Crop plugin's Volume section: a
-  crop volume's face dots and gizmo): called every frame the object is active, whatever
-  tool is active, after the tool, it draws them, drags them through its `ToolContext`, and
-  returns whether the pointer is on one or dragging one, which keeps the press from the
-  tool. The tool runs first, so `ctx.layer_preview` there gives the layer as the tool
-  previews it this frame, for handles that follow a drag (a crop volume's dots while Move
-  drags it);
-- a **dialog** (`is_dialog()`), a command, for an operation that's set up, run and closed
-  (Decimate, Fill Holes, the example's Thin Out), opened in its panel at the viewport's
-  lower left from its button on the commands rail beside it (in its `role`'s group, a
-  `Role` as for tools) or the palette. One is open at a time. Its main action is `action()`, a `DialogAction` (label,
-  tooltip, why it can't run now, and the result line: what running it would make, "≈ 2 026
-  splats") the app draws as the button at the bottom, beside Close, and `run_action()`
-  does it. While its job runs the button and the settings are disabled; the job's progress
-  is in the panel's header, and the panel's Cancel cancels it. After a run the panel folds to its
-  header, which reads what the run said it made (the job's message, a `set_status` or
-  a `Notice::Done`), in place of a toast. Once a setting changes the app offers Update,
-  which undoes the result and calls `run_action()` again, while the result is still the
-  last undo step: it compares `save_settings()` with its value at the run, so a dialog
-  that keeps none has Update all along. So the panel draws only its settings: no buttons
-  to run or close it, no progress, nothing about what a run made. A run whose job fails
-  shows why in the panel, whose button then reads Try again. A dialog that works on the
-  selection gives `selection_bar(ctx)` a `BarButton` while the selection is one it takes
-  (Decimate's, for selected splats): the selection bar suggests it after the menu items'
-  buttons, and a click opens it.
+  shows a further `on_hover_text` as a second card), changed without opening it (a choice
+  between modes goes inside, in words). The `Section` gives its group (Placement,
+  Appearance or Information, drawn in that order), its order in the group (the built-in
+  ones number theirs 0, 10, 20…) and the objects it applies to: an `AppliesTo`, the kinds
+  of object joined with `|` (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`; in a `const`,
+  `AppliesTo::LAYERS.union(..)`): it isn't shown for others. Build it with `..` from
+  `Section::new(group)` (every layer) or `Section::default()` (an Information section
+  after the built-in ones, for every layer). Rarely used settings go under
+  `widgets::advanced`. `Panel::handles` gives the object handles in the viewport, what's
+  changed by pointing at it (the Crop plugin's Volume section: a crop volume's face dots
+  and gizmo): called every frame the object is active, whatever tool is active, after the
+  tool, it draws them, drags them through its `ToolContext`, and returns whether the
+  pointer is on one or dragging one, which keeps the press from the tool. The tool runs
+  first, so `ctx.layer_preview` there gives the layer as the tool previews it this frame,
+  for handles that follow a drag (a crop volume's dots while Move drags it).
+- `PanelKind::Command(role)`, for an operation that's set up, run and closed (Decimate,
+  Fill Holes, the example's Thin Out): opened in the command panel at the viewport's lower
+  left from its button on the commands rail beside it (in its `Role`'s group, as for
+  tools) or the palette. One is open at a time. Its main action is `action()`, a
+  `CommandAction` (label, tooltip, why it can't run now, and the result line: what running
+  it would make, "≈ 2 026 splats") the app draws as the button at the bottom, beside
+  `Close  Esc`, and `run_action()` does it. While its job runs the button and the
+  settings are disabled; the job's progress is in the panel's header, and Close becomes
+  Cancel, which cancels it. After a run the panel folds to its header, which reads what the
+  run said it made (the job's message, a `ctx.say` or a `Notice::Done`), in place of a
+  toast. Once a setting changes the app offers Update, which undoes the result and calls
+  `run_action()` again, while the result is still the last undo step: it compares
+  `save_settings()` with its value at the run, so a command that keeps none has Update
+  all along. So the panel draws only its settings: no buttons to run or close it, no
+  progress, nothing about what a run made. A run whose job fails shows why in the panel,
+  whose button then reads Try again. A command that works on the selection gives
+  `selection_bar(ctx)` a `BarButton` while the selection is one it takes (Decimate's,
+  for selected splats): the selection bar suggests it after the menu items' buttons, and
+  a click opens it. A live command, whose result follows its settings as they change
+  (Select by Attributes), has no `action()`.
+- `PanelKind::Outliner` is the tree of the scene's objects at the column's top: the
+  built-in Layers panel.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the
@@ -403,9 +407,9 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts attribute histograms on the GPU |
-| `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `set_status` says something in passing, in one notice the next replaces |
+| `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `say` says something in passing, in one notice the next replaces |
 | `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the rail does; `ctx.active_tool()` is the active one's name |
-| `ctx.open_dialog(mode)`, `show_panel`, `move_camera`, `copy_text`, `set_status`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
+| `ctx.open_dialog(mode)`, `show_panel`, `move_camera`, `copy_text`, `say`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
 ### Answers that come later
 

@@ -5,7 +5,9 @@
 
 use gw_core::Edit;
 use gw_plugin_api::egui;
-use gw_plugin_api::{AppliesTo, EditorContext, Panel, Section, SectionGroup, gw_core, icons};
+use gw_plugin_api::{
+    AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
+};
 
 /// The range offered, as walking's.
 const RANGE: std::ops::RangeInclusive<f32> = 1e-3..=1e3;
@@ -42,15 +44,11 @@ impl Panel for UnitsSection {
         &["scale", "meters", "size", "units per meter", "real world"]
     }
 
-    fn in_properties(&self) -> bool {
-        true
-    }
-
-    fn section(&self) -> Section {
-        Section {
+    fn kind(&self) -> PanelKind {
+        PanelKind::Section(Section {
             applies_to: AppliesTo::SCENE,
             ..Section::new(SectionGroup::Placement)
-        }
+        })
     }
 
     /// A unit's length, or that it isn't known.

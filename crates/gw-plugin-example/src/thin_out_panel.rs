@@ -10,7 +10,7 @@
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
-use gw_plugin_api::{DialogAction, EditorContext, Panel, Role, icons, serde_json};
+use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, icons, serde_json};
 
 /// The panel's settings, remembered between sessions (see
 /// `save_settings`). serde comes through the plugin API, so `crate` tells
@@ -36,19 +36,15 @@ impl Panel for ThinOutPanel {
         "Thin Out"
     }
 
-    /// On the rail with the operations that clean splats up (Decimate).
-    fn role(&self) -> Role {
-        Role::CleanUp
-    }
-
     fn icon(&self) -> &str {
         icons::MAGIC_WAND
     }
 
     /// Set up and run now and then: a command (Clean up ▸ Thin Out…) opened
     /// in place of the sections, rather than a page of its own.
-    fn is_dialog(&self) -> bool {
-        true
+    /// On the rail with the operations that clean splats up (Decimate).
+    fn kind(&self) -> PanelKind {
+        PanelKind::Command(Role::CleanUp)
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -89,15 +85,15 @@ impl Panel for ThinOutPanel {
         });
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<DialogAction> {
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         // Edits wait while a selection is being read back from the GPU or a
         // background job runs (the app would drop them).
         let why_not = ctx
             .why_no_edit()
             .or((ctx.target().selected == 0).then(|| "Select some splats first.".into()));
-        Some(DialogAction {
+        Some(CommandAction {
             why_not,
-            ..DialogAction::new("Thin out selection")
+            ..CommandAction::new("Thin out selection")
         })
     }
 

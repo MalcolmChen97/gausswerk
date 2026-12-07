@@ -71,7 +71,7 @@ impl MenuItem for AddCrop {
         let (crop, volume) = match crop {
             None => {
                 let Some((lo, hi)) = selected.or_else(|| fit_box(doc, layer, false)) else {
-                    ctx.set_status("The layer has no splats to crop");
+                    ctx.say("The layer has no splats to crop");
                     return;
                 };
                 (Crop::around(CropShape::Box, lo, hi), 0)

@@ -252,7 +252,7 @@ impl GausswerkApp {
                 ToolAction::ShowPanel(title) => self.show_panel(&title),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
                 ToolAction::RunFolderJob(job) => self.run_folder_job(ctx, job),
-                ToolAction::Status(message) => self.say(message),
+                ToolAction::Say(message) => self.say(message),
                 ToolAction::Notify(notice, message) => self.notify(notice, message),
                 ToolAction::SetTool(name) => self.set_tool_named(name.as_deref()),
                 ToolAction::MoveCamera(camera_move) => self.move_camera(camera_move),
