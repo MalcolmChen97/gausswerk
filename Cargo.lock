@@ -1848,7 +1848,7 @@ dependencies = [
 
 [[package]]
 name = "gausswerk"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -2175,7 +2175,7 @@ dependencies = [
 
 [[package]]
 name = "gw-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "clap",
  "glam 0.34.3",
@@ -2188,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "gw-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
@@ -2198,7 +2198,7 @@ dependencies = [
 
 [[package]]
 name = "gw-io"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "base64",
  "bytemuck",
@@ -2219,7 +2219,7 @@ dependencies = [
 
 [[package]]
 name = "gw-op-collision"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "glam 0.34.3",
  "gw-core",
@@ -2229,7 +2229,7 @@ dependencies = [
 
 [[package]]
 name = "gw-op-decimate"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "glam 0.34.3",
  "gw-core",
@@ -2239,7 +2239,7 @@ dependencies = [
 
 [[package]]
 name = "gw-op-meshing"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "glam 0.34.3",
  "gw-core",
@@ -2249,7 +2249,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-align"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2257,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-api"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "egui",
  "egui-phosphor",
@@ -2270,7 +2270,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-attributes"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2278,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-capture"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-plugin-api",
@@ -2287,7 +2287,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-clipboard"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2295,7 +2295,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-crop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2303,7 +2303,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-decimate"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-op-decimate",
  "gw-plugin-api",
@@ -2312,14 +2312,14 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-edit-menu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
 ]
 
 [[package]]
 name = "gw-plugin-example"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-fill"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2335,7 +2335,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-formats"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-plugin-api",
@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-kit"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "egui",
  "glam 0.34.3",
@@ -2356,7 +2356,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-lattice"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2364,7 +2364,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-layers"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2372,7 +2372,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-level"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2380,7 +2380,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-lighting"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2388,7 +2388,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-linked"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-plugin-api",
@@ -2399,7 +2399,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-measure"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2407,7 +2407,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-mesh-to-splats"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-op-decimate",
@@ -2421,7 +2421,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-outer-shell"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2430,7 +2430,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-paint"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-primitives"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-select"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-similar"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2463,7 +2463,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-splats-to-mesh"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-op-meshing",
@@ -2473,7 +2473,7 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-transform"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
@@ -2481,14 +2481,14 @@ dependencies = [
 
 [[package]]
 name = "gw-plugin-view-menu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "gw-plugin-api",
 ]
 
 [[package]]
 name = "gw-plugin-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2518,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "gw-render"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
@@ -2539,7 +2539,7 @@ dependencies = [
 
 [[package]]
 name = "gw-threads"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "js-sys",
  "log",

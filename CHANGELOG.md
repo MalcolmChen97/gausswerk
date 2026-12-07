@@ -8,6 +8,8 @@ only.
 
 ## Unreleased
 
+## 0.7.0
+
 ### Added
 
 - **A macOS app, for Macs with Apple silicon** (M1 and later), attached to the release
