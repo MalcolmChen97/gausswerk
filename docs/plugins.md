@@ -114,7 +114,7 @@ when the API only grows:
 
 | Trait | What it is | Example |
 |---|---|---|
-| `Tool` | A viewport tool in the tool strip: it owns the left mouse button while active | `probe_tool.rs` |
+| `Tool` | A viewport tool on the tools rail: it owns the left mouse button while active | `probe_tool.rs` |
 | `Panel` | A page, a section of the active object, or a command (dialog) | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |

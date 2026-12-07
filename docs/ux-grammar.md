@@ -47,15 +47,18 @@ adjusted in its sections, saved with the project and undone like anything else.
    applies to the whole scene. If it lasts and has a place in the scene, it may be a new kind of
    object.
 
-### Commands: set up and run, or with handles
+### Commands: set up and run, with handles, or live
 
 - **Set up and run.** The panel holds the settings and a result line ("1 200 000 → 600 000
   splats") that says what running now would do.
 - **With handles.** A tool with a command panel: the command's handles show in the viewport,
   where the pointer places and drags them, and the change is previewed there before it's
   applied.
+- **Live.** The result follows the settings as they change (selecting by rules): there's no main
+  button, since every change runs it again, in place of its last result. The panel holds the settings and
+  says what they've made ("12 480 selected"); `Close  Esc` leaves it, keeping the result.
 
-Both open the same way, show in the same panel and end with the same keys.
+All three open the same way, show in the same panel and end with the same key.
 
 ### No modes
 
@@ -254,7 +257,8 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
    highlighted in the outliner. The open command is its panel and its rail button's accent
    outline. A job is in its command's panel, or else the top bar. Unsaved changes are the dot
    after the file's name.
-3. **Every command has the same lifecycle.**
+3. **Every command has the same lifecycle** (a live one runs at each change instead of at its
+   main button).
 4. **One way to each command, plus shortcuts.** Commands with a panel: the commands rail and the
    palette, and the selection bar when they fit a selection. Quick commands without settings: the
    Edit menu, the selection bar and their keys. The menus hold the document, editing, the view and
