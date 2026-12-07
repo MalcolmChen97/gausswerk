@@ -186,7 +186,7 @@ only.
   Units' Clear. **An on/off toggle on a section's row has a badge while it isn't at its
   default** (Sun, Relight, Contact Shadows, a layer's casts, receives and relit), and its
   tooltip says the default. **Commands' settings have ↺ too**, against the
-  command's defaults, and lay out as sections' values do, so they fit a narrow column; so do
+  command's defaults (their checkboxes and choices included), and lay out as sections' values do, so they fit a narrow column; so do
   a crop volume's shape, a kept measurement's points and its readout.
 
 - **The sections fit a narrow column**: sliders take the room their line has, a section's
@@ -203,7 +203,8 @@ only.
   reset it.
 - **`widgets::labeled_line`** lays out a line as `value_line` does for what has no default
   (a readout, a size taken from the scene), and **`widgets::on_off`** says a switch's
-  default for a value line's tooltip.
+  default for a value line's tooltip. **`widgets::checkbox_line`** puts a checkbox on a
+  line of its own with ↺, named for the checkbox ("Reset Unlit").
 - **Breaking: the kit's `splat_style_ui` and `variation_ui` take the panel's defaults**,
   with each value as a `(value, default)` pair, and show ↺ against them:
   `splat_style_ui(ui, (&mut style, default_style), (&mut jitter, default_jitter))`;

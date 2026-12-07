@@ -183,7 +183,8 @@ only while leaving drops something (a running job, placed handles), Close when i
 The shell draws all but the settings.
 
 - The settings are lines, as a section's values are (Sections, rule 5): ↺ on one not at the
-  command's default.
+  command's default. What only changes the view (Preview) isn't a setting, and what the user
+  builds up (a rule, a list's entries) has no default: neither has ↺.
 - A disabled main button says why under it, and only there.
 - The keys are on the buttons, so the instructions don't repeat them.
 - A click anywhere on the header folds the panel to that one line, with the same arrow as a

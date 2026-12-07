@@ -15,7 +15,9 @@ use gw_plugin_api::{
 };
 
 use gw_plugin_kit::active_splat_layer;
-use gw_plugin_kit::widgets::{self, PanelJob, format_count, labeled_line, value_line};
+use gw_plugin_kit::widgets::{
+    self, PanelJob, checkbox_line, format_count, labeled_line, value_line,
+};
 
 /// The Splats to Mesh plugin.
 pub struct SplatsToMeshPlugin;
@@ -446,16 +448,31 @@ impl MeshPanel {
     }
 
     fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
-        ui.horizontal(|ui| {
-            for subject in Subject::ALL {
-                ui.selectable_value(&mut self.subject, subject, subject.label())
-                    .on_hover_text(subject.hint());
-            }
-        });
-        ui.add_enabled(
-            has_selection,
-            egui::Checkbox::new(&mut self.others_block, "Other shown splats block"),
-        )
+        let d = Self::default();
+        value_line(
+            ui,
+            "Mesh",
+            (&mut self.subject, &d.subject),
+            d.subject.label(),
+            |ui, v| {
+                Subject::ALL
+                    .into_iter()
+                    .map(|subject| {
+                        ui.selectable_value(v, subject, subject.label())
+                            .on_hover_text(subject.hint())
+                    })
+                    .reduce(|a, b| a | b)
+                    .expect("a subject")
+            },
+        );
+        ui.add_enabled_ui(has_selection, |ui| {
+            checkbox_line(
+                ui,
+                "Other shown splats block",
+                (&mut self.others_block, d.others_block),
+            )
+        })
+        .inner
         .on_hover_text(
             "Mesh the selected splats, with the other shown ones shaping the surface \
              but not meshed: plugs over windows keep the inside from being carved \
@@ -468,10 +485,14 @@ impl MeshPanel {
             Width::Size(size) => size > 0.0,
         };
         ui.indent("rims", |ui| {
-            ui.add_enabled(
-                has_selection && self.others_block && simplifying,
-                egui::Checkbox::new(&mut self.settings.keep_rims, "Keep the cut exact"),
-            )
+            ui.add_enabled_ui(has_selection && self.others_block && simplifying, |ui| {
+                checkbox_line(
+                    ui,
+                    "Keep the cut exact",
+                    (&mut self.settings.keep_rims, d.settings.keep_rims),
+                )
+            })
+            .inner
             .on_hover_text(
                 "Don't simplify the rim where the mesh is cut open, so it meets a mesh \
                  of the rest made the same way (the rest selected, these blocking, the \
@@ -482,14 +503,22 @@ impl MeshPanel {
         });
         let last = f32::from_bits(self.last_cell.load(Ordering::Relaxed));
         self.main_rows(ui, last);
-        ui.checkbox(&mut self.settings.fit, "Fit to splats")
-            .on_hover_text(
-                "Move the surface into the middle of the splats it wraps. Without it, \
+        checkbox_line(
+            ui,
+            "Fit to splats",
+            (&mut self.settings.fit, d.settings.fit),
+        )
+        .on_hover_text(
+            "Move the surface into the middle of the splats it wraps. Without it, \
                  surfaces lie around their outermost splats and come out puffed up.",
-            );
-        ui.checkbox(&mut self.hide_splats, "Hide the splats")
-            .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
-        ui.checkbox(&mut self.unlit, "Unlit").on_hover_text(
+        );
+        checkbox_line(
+            ui,
+            "Hide the splats",
+            (&mut self.hide_splats, d.hide_splats),
+        )
+        .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
+        checkbox_line(ui, "Unlit", (&mut self.unlit, d.unlit)).on_hover_text(
             "Show the splats' colors as they are. Untick to light the mesh like other \
                  meshes, which shows its shape better.",
         );
@@ -793,36 +822,49 @@ impl MeshPanel {
             return;
         };
         let name = &doc.layers()[layer].name;
-        ui.checkbox(&mut self.use_views, "Use the capture's views")
-            .on_hover_text(format!(
-                "Render the splats' depth from the cameras of “{name}”'s capture: the \
+        let d = Self::default();
+        checkbox_line(
+            ui,
+            "Use the capture's views",
+            (&mut self.use_views, d.use_views),
+        )
+        .on_hover_text(format!(
+            "Render the splats' depth from the cameras of “{name}”'s capture: the \
                  surface goes where the photos see it (not around the outermost \
                  splats), and floaters they saw through go. What's filled as inside \
                  stays the same."
-            ));
+        ));
         let (depth, normals) = (has_priors(doc, layer), has_normals(doc, layer));
         if depth || normals {
             ui.add_enabled_ui(self.use_views, |ui| {
                 ui.indent("priors", |ui| {
                     if depth {
-                        ui.checkbox(&mut self.use_priors, "Fill thin spots from depth priors")
-                            .on_hover_text(
-                                "Where the splats are too faint to show a surface from a \
+                        checkbox_line(
+                            ui,
+                            "Fill thin spots from depth priors",
+                            (&mut self.use_priors, d.use_priors),
+                        )
+                        .on_hover_text(
+                            "Where the splats are too faint to show a surface from a \
                                  view, use that photo's depth estimate instead (refit to \
                                  the splats' depth; views that still disagree are left \
                                  out). Only near splats: what you deleted stays deleted.",
-                            );
+                        );
                     }
                     if normals {
-                        ui.checkbox(&mut self.use_normals, "Sharpen with normal priors")
-                            .on_hover_text(
-                                "Use the photos' normal estimates: rays they show grazing \
+                        checkbox_line(
+                            ui,
+                            "Sharpen with normal priors",
+                            (&mut self.use_normals, d.use_normals),
+                        )
+                        .on_hover_text(
+                            "Use the photos' normal estimates: rays they show grazing \
                                  a surface count less, and the mesh's vertices move onto \
                                  the surfaces the views see, which brings back edges and \
                                  corners that smoothing rounds off (by up to a cell). \
                                  Views whose normals disagree with the splats are left \
                                  out.",
-                            );
+                        );
                     }
                 });
             });

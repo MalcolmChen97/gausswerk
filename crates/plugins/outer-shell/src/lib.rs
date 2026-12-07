@@ -19,7 +19,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::widgets;
 
-use gw_plugin_kit::widgets::{PanelJob, format_count, value_line};
+use gw_plugin_kit::widgets::{PanelJob, checkbox_line, format_count, value_line};
 use gw_plugin_kit::{Slot, active_mesh_layer};
 
 /// The Outer Shell plugin.
@@ -248,12 +248,18 @@ impl Panel for ShellPanel {
             },
         );
         let others = key.blockers.len();
-        ui.checkbox(&mut self.blockers, "Other mesh layers block")
-            .on_hover_text(
-                "The other shown mesh layers block the views like the measured one, without \
+        // Built for its blockers' default: the rest is the panel's state.
+        let blockers = Self::default().blockers;
+        checkbox_line(
+            ui,
+            "Other mesh layers block",
+            (&mut self.blockers, blockers),
+        )
+        .on_hover_text(
+            "The other shown mesh layers block the views like the measured one, without \
                  being measured: put stand-ins over windows or other openings that let the \
                  sky in. Showing, hiding or changing them takes a new measurement.",
-            );
+        );
         if self.blockers && others > 0 {
             ui.label(
                 egui::RichText::new(format!(

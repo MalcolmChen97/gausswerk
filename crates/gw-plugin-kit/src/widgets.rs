@@ -695,8 +695,8 @@ impl Line {
 /// `value` isn't `default`, a reset button: it marks the value as changed,
 /// says the default in its tooltip ("Reset to `default_text`") and sets
 /// `value` back to `default`, the returned response then marked changed.
-/// An empty `label` gives the line's start to the widget, for a checkbox,
-/// which names itself. Whatever doesn't fit a narrow column is cut at its
+/// An empty `label` gives the line's start to the widget (a checkbox,
+/// which names itself, is [`checkbox_line`]). Whatever doesn't fit a narrow column is cut at its
 /// edge, never drawn past the panel.
 ///
 /// ```ignore
@@ -712,16 +712,38 @@ pub fn value_line<T: PartialEq + Clone>(
     default_text: &str,
     add: impl FnOnce(&mut Ui, &mut T) -> Response,
 ) -> Response {
+    let name = format!("Reset {label}");
+    line_with_reset(ui, (label, &name), (value, default), default_text, add)
+}
+
+/// A checkbox on a line of its own, its `text` naming it, with a
+/// [`value_line`]'s reset button while `value` isn't `default`; the
+/// button's name ("Reset `text`") tells it from other checkboxes'.
+pub fn checkbox_line(ui: &mut Ui, text: &str, (value, default): (&mut bool, bool)) -> Response {
+    let name = format!("Reset {text}");
+    line_with_reset(
+        ui,
+        ("", &name),
+        (value, &default),
+        on_off(default),
+        |ui, v| ui.checkbox(v, text),
+    )
+}
+
+/// A [`value_line`] labelled `label` (none if empty), its reset button
+/// named `name`.
+fn line_with_reset<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    (label, name): (&str, &str),
+    (value, default): (&mut T, &T),
+    default_text: &str,
+    add: impl FnOnce(&mut Ui, &mut T) -> Response,
+) -> Response {
     let mut line = Line::start(ui, label);
     let mut response = line.value(ui, |ui| add(ui, value));
     if *value != *default {
         let end = line.end;
-        let name = if label.is_empty() {
-            "Reset".to_owned()
-        } else {
-            format!("Reset {label}")
-        };
-        let reset = line.cell(ui, end, |ui| reset_button(ui, &name, default_text));
+        let reset = line.cell(ui, end, |ui| reset_button(ui, name, default_text));
         if reset.clicked() {
             *value = default.clone();
             response.mark_changed();

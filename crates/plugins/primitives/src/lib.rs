@@ -11,7 +11,7 @@ use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, 
 use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, glam, gw_core};
-use gw_plugin_kit::widgets::{self, labeled_line, value_line};
+use gw_plugin_kit::widgets::{self, checkbox_line, labeled_line, value_line};
 
 /// The Primitives plugin.
 pub struct PrimitivesPlugin;
@@ -434,34 +434,59 @@ impl Panel for PrimitivesPanel {
             self.sized = true;
         }
         let has_selection = ctx.target().is_selection();
-        let mesh = self.output == Output::Mesh;
+        let d = Self::default();
 
-        ui.horizontal(|ui| {
-            ui.label("Make");
-            ui.selectable_value(&mut self.output, Output::Splats, "Splats")
-                .on_hover_text("Flat splats on the surface, for patching holes.");
-            ui.selectable_value(&mut self.output, Output::Mesh, "Mesh")
-                .on_hover_text("Triangles, for stand-ins such as blockers over windows.");
-        });
-        ui.horizontal_wrapped(|ui| {
-            for kind in Kind::ALL {
-                ui.selectable_value(&mut self.kind, kind, kind.label());
-            }
-        });
+        value_line(
+            ui,
+            "Make",
+            (&mut self.output, &d.output),
+            "Splats",
+            |ui, v| {
+                ui.selectable_value(v, Output::Splats, "Splats")
+                    .on_hover_text("Flat splats on the surface, for patching holes.")
+                    | ui.selectable_value(v, Output::Mesh, "Mesh")
+                        .on_hover_text("Triangles, for stand-ins such as blockers over windows.")
+            },
+        );
+        let mesh = self.output == Output::Mesh;
+        value_line(
+            ui,
+            "Shape",
+            (&mut self.kind, &d.kind),
+            d.kind.label(),
+            |ui, v| {
+                ui.horizontal_wrapped(|ui| {
+                    Kind::ALL
+                        .into_iter()
+                        .map(|kind| ui.selectable_value(v, kind, kind.label()))
+                        .reduce(|a, b| a | b)
+                        .expect("a kind")
+                })
+                .inner
+            },
+        );
         ui.separator();
 
-        ui.checkbox(&mut self.at_selection, "At the selection")
-            .on_hover_text(
-                "Place it in the selection, turned to its axes (a plane lies in a flat \
-                 selection). Without a selection, or unticked, it goes to the point the \
-                 camera orbits around (middle-click to move that).",
-            );
+        checkbox_line(
+            ui,
+            "At the selection",
+            (&mut self.at_selection, d.at_selection),
+        )
+        .on_hover_text(
+            "Place it in the selection, turned to its axes (a plane lies in a flat \
+             selection). Without a selection, or unticked, it goes to the point the \
+             camera orbits around (middle-click to move that).",
+        );
         ui.add_enabled_ui(self.at_selection, |ui| {
             ui.indent("fit", |ui| {
-                ui.checkbox(&mut self.fit_size, "Fit size to it");
+                checkbox_line(ui, "Fit size to it", (&mut self.fit_size, d.fit_size));
                 if !mesh {
-                    ui.checkbox(&mut self.match_spacing, "Match its splat size")
-                        .on_hover_text("Set the spacing from the size of the selected splats.");
+                    checkbox_line(
+                        ui,
+                        "Match its splat size",
+                        (&mut self.match_spacing, d.match_spacing),
+                    )
+                    .on_hover_text("Set the spacing from the size of the selected splats.");
                 }
             });
         })
@@ -488,26 +513,50 @@ impl Panel for PrimitivesPanel {
         }
         ui.separator();
 
-        if mesh && self.color_mode == ColorMode::Texture {
-            // A mesh primitive has one color.
-            self.color_mode = ColorMode::Average;
+        // A mesh primitive has one color: Texture makes it the average
+        // (`create`), shown as that, and is its default. The choice is kept
+        // for splats unless it's changed here.
+        let (mut shown, color_default) = match (mesh, self.color_mode) {
+            (true, ColorMode::Texture) => (ColorMode::Average, ColorMode::Average),
+            (true, mode) => (mode, ColorMode::Average),
+            (false, mode) => (mode, d.color_mode),
+        };
+        let before = shown;
+        let color_text = if mesh { "Average" } else { "Texture" };
+        value_line(
+            ui,
+            "Color",
+            (&mut shown, &color_default),
+            color_text,
+            |ui, v| {
+                ui.horizontal_wrapped(|ui| {
+                    let mut r = ui.selectable_value(v, ColorMode::Solid, "Solid")
+                        | ui.selectable_value(v, ColorMode::Average, "Average")
+                            .on_hover_text("The average color of the selected splats and faces.");
+                    if !mesh {
+                        r |= ui
+                            .selectable_value(v, ColorMode::Texture, "Texture")
+                            .on_hover_text(
+                                "Each splat gets the color of a random selected splat, so the \
+                                 primitive takes on the selection's texture.",
+                            );
+                    }
+                    r
+                })
+                .inner
+            },
+        );
+        if shown != before {
+            self.color_mode = shown;
         }
-
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Color");
-            ui.selectable_value(&mut self.color_mode, ColorMode::Solid, "Solid");
-            ui.selectable_value(&mut self.color_mode, ColorMode::Average, "Average")
-                .on_hover_text("The average color of the selected splats and faces.");
-            if !mesh {
-                ui.selectable_value(&mut self.color_mode, ColorMode::Texture, "Texture")
-                    .on_hover_text(
-                        "Each splat gets the color of a random selected splat, so the \
-                         primitive takes on the selection's texture.",
-                    );
-            }
-        });
         if self.color_mode == ColorMode::Solid {
-            ui.color_edit_button_srgb(&mut self.solid);
+            value_line(
+                ui,
+                "Solid color",
+                (&mut self.solid, &d.solid),
+                "grey",
+                |ui, v| ui.color_edit_button_srgb(v),
+            );
         } else if !has_selection {
             ui.label(
                 egui::RichText::new("Nothing selected: the solid color is used.")
@@ -517,7 +566,6 @@ impl Panel for PrimitivesPanel {
         }
         if !mesh {
             widgets::advanced(ui, "primitive advanced", |ui| {
-                let d = Self::default();
                 widgets::splat_style_ui(
                     ui,
                     (&mut self.style, d.style),

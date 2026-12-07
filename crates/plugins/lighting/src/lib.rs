@@ -21,7 +21,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{PanelJob, icon_toggle_default, on_off, value_line};
+use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -743,12 +743,10 @@ fn environment_settings_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
         &degrees(d.environment_rotation),
         |ui, v| ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°")),
     );
-    value_line(
+    checkbox_line(
         ui,
-        "",
-        (&mut settings.show_environment, &d.show_environment),
-        on_off(d.show_environment),
-        |ui, v| ui.checkbox(v, "Show as background"),
+        "Show as background",
+        (&mut settings.show_environment, d.show_environment),
     );
     let shown = settings.show_environment;
     value_line(
@@ -802,18 +800,10 @@ fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut
             "warm white",
             |ui, v| ui.color_edit_button_rgb(v),
         );
-        value_line(
-            ui,
-            "",
-            (&mut settings.shadows, &d.shadows),
-            on_off(d.shadows),
-            |ui, v| {
-                ui.checkbox(v, "Hard shadows").on_hover_text(
-                    "Meshes cast shadows in the sunlight, and so do splat layers that cast \
-                     contact shadows (their Light section: Casts). With relit splats, splats and \
-                     meshes shade each other.",
-                )
-            },
+        checkbox_line(ui, "Hard shadows", (&mut settings.shadows, d.shadows)).on_hover_text(
+            "Meshes cast shadows in the sunlight, and so do splat layers that cast \
+             contact shadows (their Light section: Casts). With relit splats, splats and \
+             meshes shade each other.",
         );
     });
 }
@@ -843,18 +833,15 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
                 )
             },
         );
-        value_line(
+        checkbox_line(
             ui,
-            "",
-            (&mut settings.sky_occlusion, &d.sky_occlusion),
-            on_off(d.sky_occlusion),
-            |ui, v| {
-                ui.checkbox(v, "Sky occlusion").on_hover_text(
-                    "Work out how much of the sky each splat sees (worked out over a few \
-                     frames after changes), so places that saw little of the captured sky, \
-                     like under eaves and trees, still get the sun's full light.",
-                )
-            },
+            "Sky occlusion",
+            (&mut settings.sky_occlusion, d.sky_occlusion),
+        )
+        .on_hover_text(
+            "Work out how much of the sky each splat sees (worked out over a few \
+             frames after changes), so places that saw little of the captured sky, \
+             like under eaves and trees, still get the sun's full light.",
         );
         ui.label(
             egui::RichText::new(
@@ -942,18 +929,14 @@ fn output_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
                 )
         },
     );
-    value_line(
+    checkbox_line(
         ui,
-        "",
-        (&mut settings.exposure_splats, &d.exposure_splats),
-        on_off(d.exposure_splats),
-        |ui, v| {
-            ui.checkbox(v, "Exposure applies to splats too")
-                .on_hover_text(
-                    "Brighten or darken the splats with the meshes, so they keep matching. Splats \
-                 have nothing above white, so brightening them clips their highlights.",
-                )
-        },
+        "Exposure applies to splats too",
+        (&mut settings.exposure_splats, d.exposure_splats),
+    )
+    .on_hover_text(
+        "Brighten or darken the splats with the meshes, so they keep matching. Splats \
+         have nothing above white, so brightening them clips their highlights.",
     );
 }
 

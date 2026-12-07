@@ -1597,3 +1597,40 @@ fn a_command_setting_resets_to_its_default() {
     assert!(harness.query_by_label("Reset Keep").is_none());
     assert!(harness.query_by_label("Share").is_some(), "back to a share");
 }
+
+/// Checkboxes on lines of their own name their ↺ for themselves, so two
+/// changed on one panel can be told apart.
+#[test]
+fn a_command_checkbox_resets_by_its_own_name() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Splats to Mesh");
+    harness.get_by_label("Unlit").click();
+    harness.get_by_label("Hide the splats").click();
+    harness.run_steps(2);
+    harness.get_by_label("Reset Unlit").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Unlit").is_none());
+    assert!(harness.query_by_label("Reset Hide the splats").is_some());
+}
+
+/// A mesh primitive can't take its splats' default color (Texture): its own
+/// default is what it falls back to, so the color has no ↺ for it, and back
+/// to splats the choice is still Texture.
+#[test]
+fn a_mesh_primitive_color_is_at_its_default() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    open_panel(&mut harness, "Primitives");
+    harness.get_by_label("Mesh").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Color").is_none());
+    harness.get_by_label("Reset Make").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Make").is_none());
+    assert!(harness.query_by_label("Reset Color").is_none());
+}

@@ -6,7 +6,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{
     ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{icon_toggle_default, on_off, value_line};
+use gw_plugin_kit::widgets::{checkbox_line, icon_toggle_default, value_line};
 
 use crate::LayersPanel;
 
@@ -260,19 +260,11 @@ impl Panel for LightSection {
         let default = Layer::new("");
         let mut contact = layer.contact_shadows;
         let captured = default.contact_shadows.captured;
-        value_line(
-            ui,
-            "",
-            (&mut contact.captured, &captured),
-            on_off(captured),
-            |ui, v| {
-                ui.checkbox(v, "Part of the capture").on_hover_text(
-                    "Captured together with what's around it, so how those splats shade each \
-                 other is in their colors already and isn't added again. Turn it off for \
-                 splats added to the scene (like a model baked to splats): they then shade \
-                 the captured splats, and are shaded by everything, as meshes are.",
-                )
-            },
+        checkbox_line(ui, "Part of the capture", (&mut contact.captured, captured)).on_hover_text(
+            "Captured together with what's around it, so how those splats shade each \
+             other is in their colors already and isn't added again. Turn it off for \
+             splats added to the scene (like a model baked to splats): they then shade \
+             the captured splats, and are shaded by everything, as meshes are.",
         );
         if contact != layer.contact_shadows {
             let change = LayerChange::ContactShadows(contact);
@@ -280,13 +272,11 @@ impl Panel for LightSection {
         }
         let mut baked = layer.light_baked;
         let unbaked = default.light_baked;
-        value_line(ui, "", (&mut baked, &unbaked), on_off(unbaked), |ui, v| {
-            ui.checkbox(v, "Light baked in").on_hover_text(
-                "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
-                 Lighting): they're shown as they are, without the exposure and contact \
-                 shadows that would light them a second time.",
-            )
-        });
+        checkbox_line(ui, "Light baked in", (&mut baked, unbaked)).on_hover_text(
+            "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
+             Lighting): they're shown as they are, without the exposure and contact \
+             shadows that would light them a second time.",
+        );
         if baked != layer.light_baked {
             let change = LayerChange::LightBaked(baked);
             LayersPanel::change_layer(ctx, index, "Light Baked In", change);

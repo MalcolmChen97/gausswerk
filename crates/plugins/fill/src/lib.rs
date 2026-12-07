@@ -10,7 +10,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, gw_core};
 
 use gw_plugin_kit::widgets::{self, PanelJob};
-use gw_plugin_kit::widgets::{splat_style_ui, value_line, variation_ui};
+use gw_plugin_kit::widgets::{checkbox_line, splat_style_ui, value_line, variation_ui};
 
 /// The Fill Holes plugin.
 pub struct FillPlugin;
@@ -193,11 +193,15 @@ impl FillPanel {
                 )
             },
         );
-        ui.checkbox(&mut s.enclosed_only, "Only enclosed holes")
-            .on_hover_text(
-                "Leave gaps that reach the edge of the selected area alone; untick to \
+        checkbox_line(
+            ui,
+            "Only enclosed holes",
+            (&mut s.enclosed_only, ds.enclosed_only),
+        )
+        .on_hover_text(
+            "Leave gaps that reach the edge of the selected area alone; untick to \
                  also fill along the edges, e.g. where the scan ends.",
-            );
+        );
         widgets::advanced(ui, "fill advanced", |ui| {
             value_line(
                 ui,
