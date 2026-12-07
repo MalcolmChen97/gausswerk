@@ -18,6 +18,12 @@ const FAINT: f32 = 0.1;
 /// as the app runs it, so state can be kept between calls.
 static BY_OPACITY_ON: AtomicBool = AtomicBool::new(false);
 
+/// The menu items on the tools rail too: deleting faint splats is a step
+/// of cleaning up.
+pub fn roles() -> Vec<MenuItemRole> {
+    vec![MenuItemRole::new("delete-faint", Role::CleanUp).icon("broom")]
+}
+
 /// Every menu item, those for the host's tests with the `misbehave`
 /// feature.
 pub fn items() -> Vec<MenuItem> {

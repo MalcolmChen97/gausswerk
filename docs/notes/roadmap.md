@@ -122,10 +122,6 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 **Open:**
 
-- Before releasing WIT 0.2.3, read its additions once more as an API review: within 0.2
-  they can't change once released. They are tool roles (`roles`), settings by name
-  (`setting`, `set-setting`), measurements (`measurements`, `add-`, `change-` and
-  `remove-measurement`) and steps (`open-step`, `step.cancel`).
 - Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Finding and
   keeping plugins" and "Open on the web"):
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web

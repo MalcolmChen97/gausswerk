@@ -851,7 +851,7 @@ impl Tool for WasmTool {
 
 /// The glyph of Phosphor icon `name` ("arrows-out" is `ARROWS_OUT`); a
 /// puzzle piece for none, or one that isn't there.
-fn icon(name: Option<&str>) -> &'static str {
+pub(crate) fn icon(name: Option<&str>) -> &'static str {
     let wanted = name.map(|n| n.to_uppercase().replace('-', "_"));
     icons::ICONS
         .iter()

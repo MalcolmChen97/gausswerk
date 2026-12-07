@@ -76,7 +76,7 @@ pub mod prelude {
         Category, Choice, Event, Image, Number, PanelInfo, Plot, Series, Shape, Slider, TextArea,
         Value, Widget, WidgetKind,
     };
-    pub use crate::roles::Role;
+    pub use crate::roles::{MenuItemRole, Role};
     pub use crate::tools::{
         Camera, Circle, KeyEvent, Mark, Modifiers, Path, Pointer, PointerKind, Response,
         ScreenShape, Stroke, StrokeUse, SurfacePick, ToolGroup, ToolInfo,
@@ -243,6 +243,15 @@ pub trait Plugin {
     /// user's task isn't the one their `ToolGroup` gives: an eraser is
     /// `Role::CleanUp`, though it paints. Asked once, when the plugin loads.
     fn tool_roles() -> Vec<(String, roles::Role)> {
+        Vec::new()
+    }
+
+    /// The menu items on the app's tools rail too, each in its role's
+    /// group after the tools: an action that is a step of the role's task
+    /// done in one click, as the example's Delete Faint Splats is in Clean
+    /// up. A click runs it as its menu entry does. Asked once, when the
+    /// plugin loads.
+    fn menu_item_roles() -> Vec<roles::MenuItemRole> {
         Vec::new()
     }
 
@@ -558,6 +567,9 @@ macro_rules! export {
                 fn tool_roles() -> Vec<(String, roles::Role)> {
                     <$plugin as $crate::Plugin>::tool_roles()
                 }
+                fn menu_item_roles() -> Vec<roles::MenuItemRole> {
+                    <$plugin as $crate::Plugin>::menu_item_roles()
+                }
             }
 
             impl e::tool_marks::Guest for Exports {
@@ -666,6 +678,26 @@ impl MenuItem {
     pub fn hint(self, hint: &str) -> Self {
         Self {
             hint: Some(hint.into()),
+            ..self
+        }
+    }
+}
+
+impl roles::MenuItemRole {
+    /// Menu item `id` on the rail in `role`'s group, with no icon (a
+    /// puzzle piece).
+    pub fn new(id: &str, role: roles::Role) -> Self {
+        Self {
+            id: id.into(),
+            role,
+            icon: None,
+        }
+    }
+
+    /// With Phosphor icon `icon` (phosphoricons.com), e.g. "broom".
+    pub fn icon(self, icon: &str) -> Self {
+        Self {
+            icon: Some(icon.into()),
             ..self
         }
     }

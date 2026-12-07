@@ -134,8 +134,9 @@ interface host {
         visible: bool,
         // What it measures, by name, in the scene's space: "distance", the
         // lengths along `points` (two or more); "from-plane", how far each
-        // point after the first two is from the plane through the first,
-        // square to the second (a direction), as a height above a floor is.
+        // point after the first two (one or more) is from the plane through
+        // the first, square to the second (a direction), as a height above a
+        // floor is.
         kind: string,
         points: list<tuple<f32, f32, f32>>,
     }
@@ -1056,8 +1057,8 @@ interface app-control {
         error,
     }
 
-    // A notice at the viewport's corner, which also goes in the status
-    // bar: for what the user should see even while looking elsewhere.
+    // A notice at the viewport's corner: for what the user should see
+    // even while looking elsewhere.
     // Fails for a message over 1000 characters.
     notify: func(notice: notice, message: string) -> result<_, string>;
     // Picks the tool named `name` (as the tools rail names it), or with
@@ -1550,10 +1551,10 @@ interface events {
     on-events: func(events: list<app-event>);
 }
 
-// The smallest plugin: menu items.
-// Which group the plugin's tools are in on the app's tools rail, by the
-// user's task (the app's docs/ux-grammar.md, "Roles"), whatever their
-// `tool-group` says. Asked once, when the plugin loads.
+// Places on the app's tools rail, grouped by the user's task (the app's
+// docs/ux-grammar.md, "Roles"): which group the plugin's tools are in,
+// whatever their `tool-group` says, and which of its menu items are on the
+// rail too. Each asked once, when the plugin loads.
 interface roles {
     enum role {
         select,
@@ -1569,7 +1570,26 @@ interface roles {
     // Tools' roles, by tool id. A tool not listed keeps the role its
     // `tool-group` gives it.
     tool-roles: func() -> list<tuple<string, role>>;
+
+    // A menu item that is on the tools rail too.
+    record menu-item-role {
+        // The menu item's `id` (see `menus.menu-item`).
+        id: string,
+        role: role,
+        // A Phosphor icon's name, as a tool's is; none, or one the app
+        // doesn't know, is a puzzle piece.
+        icon: option<string>,
+    }
+
+    // The menu items that are on the rail too, each in its role's group
+    // after the tools, named by its label: an action that is a step of the
+    // role's task done in one click, such as adding a crop volume in Clean
+    // up. A click runs it as its menu entry does, unless that is greyed
+    // out. A menu item not listed is only in its menu.
+    menu-item-roles: func() -> list<menu-item-role>;
 }
+
+// The smallest plugin: menu items.
 
 world plugin {
     import host;

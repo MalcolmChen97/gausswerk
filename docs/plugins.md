@@ -807,7 +807,8 @@ undoable edits.
   Shift a soft falloff), the box with it. A tool's `group` gives its role on the rail;
   one whose task is another (an eraser cleans up, though it paints) says so in the
   `roles` export (`Plugin::tool_roles` in the SDK), as the Erase Brush and Tape Measure
-  do.
+  do. The same export puts menu items on the rail too, each with a role and an icon
+  (`menu-item-roles`, `Plugin::menu_item_roles`), as Delete Faint Splats is in Clean up.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and

@@ -6,7 +6,7 @@
 //!
 //! | Module | What it adds | What it shows |
 //! |---|---|---|
-//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
+//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items, one on the rail too (`menu-item-roles`), selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting`), measurements, edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter panel | widgets as data (a slider, a plot, an image), an overlay, a GPU preview, settings kept between sessions |
@@ -174,6 +174,10 @@ impl Plugin for Example {
 
     fn tool_roles() -> Vec<(String, Role)> {
         tools::roles()
+    }
+
+    fn menu_item_roles() -> Vec<MenuItemRole> {
+        menu::roles()
     }
 
     fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {

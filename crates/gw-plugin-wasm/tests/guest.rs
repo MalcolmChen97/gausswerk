@@ -1134,6 +1134,29 @@ fn a_plugins_manifest_is_read_before_it_starts() {
 }
 
 #[test]
+fn a_menu_item_can_be_on_the_tools_rail_too() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let items = registry.menu_items_mut();
+    let rail = |label: &str| {
+        let item = items.iter().find(|m| m.name() == label).expect(label);
+        (item.role(), item.icon().to_owned())
+    };
+    // From `menu-item-roles`.
+    assert_eq!(
+        rail("Delete Faint Splats"),
+        (Some(Role::CleanUp), icons::BROOM.to_owned())
+    );
+    assert_eq!(
+        rail("Select Faint Splats"),
+        (None, icons::PUZZLE_PIECE.to_owned())
+    );
+}
+
+#[test]
 fn a_plugin_with_only_menus_has_nothing_else() {
     let host = PluginHost::new(limits()).unwrap();
     let plugin = host.load(&minimal()).expect("it loads");

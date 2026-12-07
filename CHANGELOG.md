@@ -337,8 +337,10 @@ only.
   on the rails; `PanelKind::Outliner` marks the panel at the column's top. Sandboxed plugins'
   `tool-group` and `category` give their roles, or for a tool the new `roles` export
   (WIT 0.2.3): `tool-roles` lists a role by tool id, any of the seven
-  (`Plugin::tool_roles` in the SDK). The example's Erase Brush is Clean up and its Tape
-  Measure Measure.
+  (`Plugin::tool_roles` in the SDK), and `menu-item-roles` puts menu items on the rail
+  too, each with a role and an icon (`Plugin::menu_item_roles`). The example's Erase Brush
+  is Clean up, its Tape Measure Measure, and its Delete Faint Splats is on the rail in
+  Clean up.
 - **Sandboxed plugins set the lighting and keep measurements** (WIT 0.2.3): the
   document's `setting` reads the lighting a value at a time by name
   (`lighting.sun-elevation`, ...; the WIT file lists them), and `editing.set-setting`

@@ -715,6 +715,10 @@ impl Prepared {
             .into_iter()
             .map(|(tool, role)| (tool, tool::role(role)))
             .collect();
+        let menu_item_roles = ask!(roles, call_menu_item_roles)
+            .into_iter()
+            .map(|r| (r.id, (tool::role(r.role), tool::icon(r.icon.as_deref()))))
+            .collect();
         let (format_infos, mesh_format_infos) = (
             ask!(formats, call_formats),
             ask!(formats, call_mesh_formats),
@@ -753,6 +757,7 @@ impl Prepared {
             mesh_formats: mesh_format_infos,
             tools: tool_infos,
             tool_roles,
+            menu_item_roles,
             instance: Rc::new(Instance {
                 calls,
                 outbox,
@@ -1813,6 +1818,9 @@ pub struct WasmPlugin {
     tools: Vec<tools::ToolInfo>,
     /// The tools' roles the plugin gives (`roles`), by tool id.
     tool_roles: std::collections::HashMap<String, gw_plugin_api::Role>,
+    /// The menu items on the tools rail too (`roles`), by menu item id:
+    /// their roles and icons.
+    menu_item_roles: std::collections::HashMap<String, (gw_plugin_api::Role, &'static str)>,
     instance: Rc<Instance>,
 }
 
@@ -1912,6 +1920,7 @@ impl Plugin for WasmPlugin {
         for item in &self.menu_items {
             registry.register_menu_item(WasmMenuItem {
                 item: item.clone(),
+                rail: self.menu_item_roles.get(&item.id).copied(),
                 instance: Rc::clone(&self.instance),
             });
         }
@@ -1992,6 +2001,8 @@ fn taken(registry: &mut Registry, key: egui::Key) -> bool {
 /// One of a component's menu items.
 struct WasmMenuItem {
     item: PluginMenuItem,
+    /// Its role and icon on the tools rail, if it's there too.
+    rail: Option<(gw_plugin_api::Role, &'static str)>,
     instance: Rc<Instance>,
 }
 
@@ -2008,6 +2019,15 @@ impl MenuItem for WasmMenuItem {
             // The Splats menu is gone; its items are the Edit menu's.
             menus::Menu::Splats => Menu::Edit,
         }
+    }
+
+    fn role(&self) -> Option<gw_plugin_api::Role> {
+        self.rail.map(|(role, _)| role)
+    }
+
+    fn icon(&self) -> &str {
+        self.rail
+            .map_or(gw_plugin_api::icons::PUZZLE_PIECE, |(_, icon)| icon)
     }
 
     fn hint(&self) -> Option<&str> {
