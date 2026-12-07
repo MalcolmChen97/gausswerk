@@ -161,12 +161,12 @@ fn draw_on(size: u32, detail: Detail, backdrop: Backdrop) -> Vec<u8> {
                     continue;
                 }
                 let alpha = splat.opacity * (-0.5 * d.powf(splat.falloff)).exp();
-                // "Over": on an opaque sample, the colour moves towards
-                // the splat's by its alpha.
-                for c in 0..3 {
-                    pixel[c] = alpha * color[c] + (1.0 - alpha) * pixel[c];
+                // "Over", premultiplied: each part moves towards the
+                // splat's by its alpha.
+                let splat = [color[0], color[1], color[2], 1.0];
+                for c in 0..4 {
+                    pixel[c] += alpha * (splat[c] - pixel[c]);
                 }
-                pixel[3] = alpha + (1.0 - alpha) * pixel[3];
             }
         }
     }

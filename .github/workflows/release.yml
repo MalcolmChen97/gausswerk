@@ -1,11 +1,22 @@
-# Builds Windows, Linux and web packages when a `v*` tag is pushed, and attaches them to a
-# GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
+# Builds Windows, Linux, macOS and web packages when a `v*` tag is pushed, and attaches them
+# to a GitHub release for that tag, with that version's section of CHANGELOG.md as its notes.
 # To release: set the version in the root Cargo.toml, write its CHANGELOG.md section, commit,
 # then `git tag v0.3.0 && git push origin main v0.3.0`.
+#
+# Run by hand (Actions → Release → Run workflow), it builds the packages without releasing
+# them, as the run's artifacts: by default only macOS's, to try a change to its packaging,
+# which can't be built on Windows or Linux. A macOS runner's minutes cost ten times a Linux
+# one's in a private repository.
 name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      macos_only:
+        description: Build only the macOS package
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -14,6 +25,7 @@ jobs:
   # The tag must name the version in Cargo.toml, which the app writes into the files it
   # saves: a tag pushed before the bump would ship binaries that say the old version.
   version:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +40,13 @@ jobs:
 
   build:
     needs: version
+    # Also when `version` was skipped (a run by hand).
+    if: ${{ !failure() && !cancelled() }}
     strategy:
       matrix:
-        include:
-          - { os: windows-latest, name: windows }
-          # An older Ubuntu so the binary runs on older glibc versions too.
-          - { os: ubuntu-22.04, name: linux }
+        # Windows; an older Ubuntu, so the Linux binary runs on older glibc versions too;
+        # macOS on Apple silicon (macos-latest is arm64), for Macs since 2020.
+        include: ${{ fromJSON(inputs.macos_only && '[{"os":"macos-latest","name":"macos"}]' || '[{"os":"windows-latest","name":"windows"},{"os":"ubuntu-22.04","name":"linux"},{"os":"macos-latest","name":"macos"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +54,8 @@ jobs:
       - name: Linux system libraries
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      # With sandboxed plugins (wasm-plugins), loaded from `plugins/` next to the exe.
+      # With sandboxed plugins (wasm-plugins), loaded from `plugins/` next to the exe
+      # (on macOS from Application Support: see the app's `plugin_dir`).
       # The dist profile (root Cargo.toml) is release made smaller. Stripped: no
       # symbol table in the Linux binary (the Windows one keeps its symbols in the
       # .pdb, which isn't shipped); panic messages keep their file and line.
@@ -54,6 +68,21 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             cp target/dist/gausswerk.exe target/dist/gwcli.exe LICENSE pkg/
             7z a gausswerk-${{ github.ref_name }}-windows-x64.zip ./pkg/*
+          elif [ "$RUNNER_OS" = macOS ]; then
+            # An app bundle: the executable, its description and its icon.
+            version=$(cargo pkgid -p gausswerk | sed 's/.*[#@]//')
+            app=pkg/Gausswerk.app/Contents
+            mkdir -p "$app/MacOS" "$app/Resources"
+            cp target/dist/gausswerk "$app/MacOS/"
+            cp crates/gausswerk/assets/icon.icns "$app/Resources/Gausswerk.icns"
+            sed "s/@VERSION@/$version/g" crates/gausswerk/macos/Info.plist > "$app/Info.plist"
+            # Signed ad hoc (no identity): Apple silicon runs only signed code, and the
+            # signature seals the bundle, which Gatekeeper checks. Without a Developer ID
+            # and notarization, the first start needs Open Anyway (CHANGELOG.md says how).
+            codesign --force --sign - pkg/Gausswerk.app
+            cp target/dist/gwcli LICENSE pkg/
+            # ditto keeps what the bundle needs (its signature among it); zip may not.
+            ditto -c -k pkg gausswerk-${{ github.ref_name }}-macos-arm64.zip
           else
             cp target/dist/gausswerk target/dist/gwcli LICENSE pkg/
             tar czf gausswerk-${{ github.ref_name }}-linux-x64.tar.gz -C pkg .
@@ -63,6 +92,7 @@ jobs:
 
   web:
     needs: version
+    if: ${{ !failure() && !cancelled() && !inputs.macos_only }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -84,6 +114,7 @@ jobs:
 
   release:
     needs: [build, web]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

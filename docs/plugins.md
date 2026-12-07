@@ -823,7 +823,8 @@ GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run
 ```
 
 Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable (on
-the web, in the browser's storage for the site). A component that doesn't load is
+macOS in `~/Library/Application Support/Gausswerk/plugins`, outside the signed app bundle;
+on the web, in the browser's storage for the site). A component that doesn't load is
 skipped, with the reason in the log. Users install a plugin with Help → Plugins →
 Install plugin…, or by dropping its `.wasm` on the window; one with the id of a plugin
 already there replaces it. The host's tests (`cargo test -p gw-plugin-wasm`) build the

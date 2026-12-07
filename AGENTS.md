@@ -142,7 +142,7 @@ cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # 
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
-git tag vX.Y.Z && git push origin main vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section: release.yml checks the tag, builds Windows/Linux/web zips
+git tag vX.Y.Z && git push origin main vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section: release.yml checks the tag, builds Windows/Linux/macOS/web zips (run by hand, it builds only macOS's, as artifacts)
 ```
 
 ## Environment

@@ -8,6 +8,15 @@ only.
 
 ## Unreleased
 
+### Added
+
+- **A macOS app, for Macs with Apple silicon** (M1 and later), in the release as
+  `gausswerk-vX.Y.Z-macos-arm64.zip`: `Gausswerk.app` with the logo as its icon, and
+  `gwcli`. It isn't signed by an Apple developer account, so macOS stops it the first
+  time: open it once, then in System Settings → Privacy & Security choose Open Anyway
+  (on macOS 14 and earlier, Control-click the app and choose Open). On macOS, sandboxed
+  plugins live in `~/Library/Application Support/Gausswerk/plugins`.
+
 ### Changed
 
 - **A new application icon**: a ball of Gaussian splats on a rounded navy square, lit warm

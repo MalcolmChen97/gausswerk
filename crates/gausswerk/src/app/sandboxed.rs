@@ -213,13 +213,19 @@ enum Installing {
 }
 
 /// The plugins folder: `GAUSSWERK_PLUGIN_DIR`, or else `plugins` next to
-/// the executable.
+/// the executable. On macOS, `~/Library/Application Support/Gausswerk/plugins`:
+/// the executable is inside the app's bundle, whose signature covers what's
+/// in it, so a plugin installed next to it would break the signature.
 #[cfg(not(target_arch = "wasm32"))]
 fn plugin_dir() -> Option<PathBuf> {
-    match std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
-        Some(dir) => Some(PathBuf::from(dir)),
-        None => Some(std::env::current_exe().ok()?.with_file_name("plugins")),
+    if let Some(dir) = std::env::var_os("GAUSSWERK_PLUGIN_DIR") {
+        return Some(PathBuf::from(dir));
     }
+    if cfg!(target_os = "macos") {
+        let home = std::env::home_dir()?;
+        return Some(home.join("Library/Application Support/Gausswerk/plugins"));
+    }
+    Some(std::env::current_exe().ok()?.with_file_name("plugins"))
 }
 
 /// A host for plugins. On the desktop it keeps their compiled code in

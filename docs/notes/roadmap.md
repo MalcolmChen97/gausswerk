@@ -409,6 +409,14 @@ with solved vertex placement, and along rims.
   cells of distance, so with Simplify by size, finer cells let colors hold back less.
 - A preview of the grid bounds.
 
+## Packaging
+
+- macOS: sign with a Developer ID and notarize (Apple's developer program, its
+  certificate and an app password as the release workflow's secrets), so the app opens
+  without Open Anyway. Intel Macs, as a universal binary (`lipo` of an `x86_64` build
+  beside the `aarch64` one), if anyone asks for them. The macOS build isn't in CI, only
+  in the release workflow (run by hand to try it).
+
 ## Code health
 
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
