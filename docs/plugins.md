@@ -229,7 +229,9 @@ and is a command's button on the commands rail.
   `AppliesTo::LAYERS.union(..)`): it isn't shown for others. Build it with `..` from
   `Section::new(group)` (every layer) or `Section::default()` (an Information section
   after the built-in ones, for every layer). Rarely used settings go under
-  `widgets::advanced`. `Panel::handles` gives the object handles in the viewport, what's
+  `widgets::advanced`. Lay a section's values out as lines that fit any width of the column:
+  `widgets::value_line` (a label, the widget, and ↺ while the value isn't at its default,
+  which sets it back), and `widgets::xyz_line` under `widgets::xyz_header` for X, Y and Z. `Panel::handles` gives the object handles in the viewport, what's
   changed by pointing at it (the Crop plugin's Volume section: a crop volume's face dots
   and gizmo): called every frame the object is active, whatever tool is active, after the
   tool, it draws them, drags them through its `ToolContext`, and returns whether the

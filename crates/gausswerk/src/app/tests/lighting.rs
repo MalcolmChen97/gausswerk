@@ -836,3 +836,27 @@ fn the_sun_is_dragged_on_its_dome() {
     gate.wait();
     finish_job(&mut harness);
 }
+
+/// A Sun value changed from its default has a reset button at its line's
+/// end, which sets the default back as one undo step.
+#[test]
+fn a_changed_value_resets_to_its_default() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    light(harness.state_mut(), |l| {
+        l.sun = true;
+        l.sun_elevation = 20.0;
+    });
+    run_from_palette(&mut harness, "sun");
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Azimuth").is_none());
+    harness.get_by_label("Reset Elevation").click();
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).lighting().sun_elevation, 50.0);
+    assert!(harness.query_by_label("Reset Elevation").is_none());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).lighting().sun_elevation, 20.0);
+}

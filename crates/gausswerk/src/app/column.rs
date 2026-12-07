@@ -189,6 +189,10 @@ impl GausswerkApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(context), |ui| {
             frame.show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
+                // A vertical scroll area clips only top and bottom: across,
+                // what's too wide for the column would draw on over the
+                // viewport. Cut it at the card's edge.
+                ui.set_clip_rect(ui.clip_rect().intersect(context));
                 match self.dialogs.page().cloned() {
                     Some(page) => self.page_ui(ui, &page),
                     None => {

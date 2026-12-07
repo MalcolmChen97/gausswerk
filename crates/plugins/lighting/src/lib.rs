@@ -21,7 +21,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{PanelJob, icon_toggle_help};
+use gw_plugin_kit::widgets::{PanelJob, icon_toggle_help, value_line};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -655,6 +655,7 @@ fn environment_settings_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
 }
 
 fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut LightingSettings) {
+    let d = LightingSettings::default();
     ui.add_enabled_ui(settings.sun, |ui| {
         if let Some(env) = environment
             && ui
@@ -664,26 +665,48 @@ fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut
         {
             settings.match_sun_to(env);
         }
-        egui::Grid::new("sun").num_columns(2).show(ui, |ui| {
-            ui.label("Azimuth");
-            ui.add(egui::Slider::new(&mut settings.sun_azimuth, -180.0..=180.0).suffix("°"));
-            ui.end_row();
-            ui.label("Elevation");
-            ui.add(egui::Slider::new(&mut settings.sun_elevation, -90.0..=90.0).suffix("°"));
-            ui.end_row();
-            ui.label("Intensity");
-            ui.add(egui::Slider::new(&mut settings.sun_intensity, 0.0..=20.0).logarithmic(true));
-            ui.end_row();
-            ui.label("Color");
-            ui.color_edit_button_rgb(&mut settings.sun_color);
-            ui.end_row();
-        });
-        ui.checkbox(&mut settings.shadows, "Hard shadows")
-            .on_hover_text(
-                "Meshes cast shadows in the sunlight, and so do splat layers that cast \
-                 contact shadows (their Light section: Casts). With relit splats, splats and \
-                 meshes shade each other.",
-            );
+        let degrees = |v: f32| format!("{v}°");
+        value_line(
+            ui,
+            "Azimuth",
+            (&mut settings.sun_azimuth, &d.sun_azimuth),
+            &degrees(d.sun_azimuth),
+            |ui, v| ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°")),
+        );
+        value_line(
+            ui,
+            "Elevation",
+            (&mut settings.sun_elevation, &d.sun_elevation),
+            &degrees(d.sun_elevation),
+            |ui, v| ui.add(egui::Slider::new(v, -90.0..=90.0).suffix("°")),
+        );
+        value_line(
+            ui,
+            "Intensity",
+            (&mut settings.sun_intensity, &d.sun_intensity),
+            &d.sun_intensity.to_string(),
+            |ui, v| ui.add(egui::Slider::new(v, 0.0..=20.0).logarithmic(true)),
+        );
+        value_line(
+            ui,
+            "Color",
+            (&mut settings.sun_color, &d.sun_color),
+            "warm white",
+            |ui, v| ui.color_edit_button_rgb(v),
+        );
+        value_line(
+            ui,
+            "",
+            (&mut settings.shadows, &d.shadows),
+            if d.shadows { "on" } else { "off" },
+            |ui, v| {
+                ui.checkbox(v, "Hard shadows").on_hover_text(
+                    "Meshes cast shadows in the sunlight, and so do splat layers that cast \
+                     contact shadows (their Light section: Casts). With relit splats, splats and \
+                     meshes shade each other.",
+                )
+            },
+        );
     });
 }
 

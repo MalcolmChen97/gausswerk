@@ -159,9 +159,13 @@ or on the Scene.
    summary never describes settings in prose or says what changed.
 4. **Two levels inside.** The common settings show; the rest is under an "Advanced" fold that the
    shell draws the same way everywhere.
-5. **One open at a time.** Opening a section closes the other. The open section is remembered per
+5. **A value is a line.** Its label in a column the section's lines share, the value as wide as
+   the rest, and at the end, while it isn't at its default, ↺: its tooltip says the default, and
+   a click resets the value as one undo step. In a narrow column, X, Y and Z fields go under
+   their label; what still doesn't fit is cut at the column's edge, never drawn past it.
+6. **One open at a time.** Opening a section closes the other. The open section is remembered per
    kind of object.
-6. **Search when there are many.** From about ten sections, a filter field at the top.
+7. **Search when there are many.** From about ten sections, a filter field at the top.
 
 With several objects active, only sections that apply to all of them show, a field whose values
 differ shows "–", and a change applies to all of them.
@@ -272,7 +276,7 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
    selection. The palette lists the recently used first.
 6. **Fixed zones with a fixed meaning.**
 7. **Color and shape mean one thing each.** Filled: the active tool. Accent outline and tint: the
-   open command. Red: destructive or failed. A dot on a row: not at its defaults. The preview has
+   open command. Red: destructive or failed. A dot on a row: not at its defaults; ↺ at a value's end: not at its default. The preview has
    a look of its own. None of these is decoration.
 8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
    never a sentence and never on two lines. Every icon has a tooltip, one card, that starts with

@@ -113,27 +113,6 @@ fn active_volume(ctx: &EditorContext<'_>) -> Option<(usize, usize, Crop)> {
     (volume < crop.volumes.len()).then_some((layer, volume, crop))
 }
 
-/// Shows editable X, Y and Z fields in a row of a grid. Returns (changed,
-/// still being edited).
-fn xyz_row(ui: &mut egui::Ui, label: &str, v: &mut Vec3, speed: f64, suffix: &str) -> (bool, bool) {
-    let (mut changed, mut active) = (false, false);
-    ui.label(label);
-    for (axis, value) in [&mut v.x, &mut v.y, &mut v.z].into_iter().enumerate() {
-        let r = ui.add_sized(
-            [54.0, 18.0],
-            egui::DragValue::new(value)
-                .speed(speed)
-                .suffix(suffix)
-                .max_decimals(4),
-        );
-        widgets::axis_stripe(ui, &r, axis);
-        changed |= r.changed();
-        active |= r.dragged() || r.has_focus();
-    }
-    ui.end_row();
-    (changed, active)
-}
-
 /// A row of words to pick one of: `options` (their label, value and
 /// tooltip). Returns the one clicked, if it isn't `current`.
 fn choice<T: Copy + PartialEq>(
@@ -176,27 +155,15 @@ impl VolumeSection {
             .filter(|(at, _)| *at == (layer, volume))
             .map_or_else(|| Fields::of(&v), |(_, f)| f);
         let (mut changed, mut active) = (false, false);
-        egui::Grid::new("crop volume fields")
-            .num_columns(4)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                ui.label("");
-                for axis in ["X", "Y", "Z"] {
-                    ui.add_sized(
-                        [54.0, 0.0],
-                        egui::Label::new(egui::RichText::new(axis).weak()),
-                    );
-                }
-                ui.end_row();
-                for (c, a) in [
-                    xyz_row(ui, "Position", &mut fields.position, 0.01, ""),
-                    xyz_row(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
-                    xyz_row(ui, "Size", &mut fields.size, 0.01, ""),
-                ] {
-                    changed |= c;
-                    active |= a;
-                }
-            });
+        widgets::xyz_header(ui);
+        for (c, a) in [
+            widgets::xyz_line(ui, "Position", &mut fields.position, 0.01, ""),
+            widgets::xyz_line(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
+            widgets::xyz_line(ui, "Size", &mut fields.size, 0.01, ""),
+        ] {
+            changed |= c;
+            active |= a;
+        }
         if changed {
             self.editing = Some(((layer, volume), fields));
         }

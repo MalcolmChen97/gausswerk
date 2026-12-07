@@ -397,9 +397,438 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
     auto
 }
 
+/// The label column's width on a line [`value_line`] or [`xyz_line`]
+/// lays out `width` wide: a share of the line, so the lines of a section,
+/// and of every section, line up, kept within what a label needs and what
+/// leaves the value room.
+fn label_width(width: f32) -> f32 {
+    (width * 0.36).clamp(48.0, 110.0)
+}
+
+/// The narrowest a slider's rail gets on a value line: still a rail to
+/// drag, though the line is too narrow for its value.
+const MIN_RAIL: f32 = 16.0;
+
+/// Where the parts of one value line go across the room `ui` has left: a
+/// label column, the value's column and, at the end, the column of its
+/// reset button. Each part is laid out in a child `Ui` clipped to its
+/// column, so a value too wide for a narrow column is cut at the column's
+/// edge rather than drawn over its neighbour or past the panel.
+struct Line {
+    label: egui::Rect,
+    value: egui::Rect,
+    end: egui::Rect,
+    /// The lowest a part reached: a checkbox's text may wrap.
+    bottom: f32,
+    /// Under which the value's column keeps what isn't a slider's rail.
+    id: egui::Id,
+}
+
+impl Line {
+    /// The columns of a line; `label` false leaves out the label column,
+    /// the value starting at the line's start (a checkbox, which names
+    /// itself), and `end` false the end's, the value reaching the line's
+    /// end (a value without a reset button).
+    fn new(ui: &Ui, label: bool, end: bool) -> Self {
+        let room = ui.available_rect_before_wrap();
+        let height = ui.spacing().interact_size.y;
+        let gap = ui.spacing().item_spacing.x;
+        let top = room.top();
+        let rows = top..=top + height;
+        let end_left = if end {
+            (room.right() - height).max(room.left())
+        } else {
+            room.right()
+        };
+        let end = egui::Rect::from_x_y_ranges(end_left..=room.right(), rows.clone());
+        let label_right = room.left()
+            + if label {
+                label_width(room.width())
+            } else {
+                0.0
+            };
+        let value_left = if label {
+            label_right + gap
+        } else {
+            room.left()
+        };
+        let value_right = if end.width() > 0.0 {
+            end.left() - gap
+        } else {
+            end.left()
+        };
+        let value_right = value_right.max(value_left);
+        Self {
+            label: egui::Rect::from_x_y_ranges(room.left()..=label_right, rows.clone()),
+            value: egui::Rect::from_x_y_ranges(value_left..=value_right, rows),
+            end,
+            bottom: top + height,
+            id: ui.next_auto_id(),
+        }
+    }
+
+    /// Runs `add` in a child of `ui` laid out left to right in `rect`,
+    /// clipped to its sides (a point past them, where a hovered or focused
+    /// widget's outline goes).
+    fn cell<R>(&mut self, ui: &mut Ui, rect: egui::Rect, add: impl FnOnce(&mut Ui) -> R) -> R {
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        let clip = child.clip_rect();
+        let sides = rect.x_range().expand(1.0).intersection(clip.x_range());
+        child.set_clip_rect(egui::Rect::from_x_y_ranges(sides, clip.y_range()));
+        // Text wraps at the column's end (a checkbox's), as it would in a
+        // vertical layout, instead of running past it.
+        child.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+        let inner = add(&mut child);
+        self.bottom = self.bottom.max(child.min_rect().bottom());
+        inner
+    }
+
+    /// The label, cut short with "…" if its column is too narrow (the
+    /// whole of it then in its tooltip).
+    fn label(&mut self, ui: &mut Ui, label: &str) {
+        let rect = self.label;
+        self.cell(ui, rect, |ui| ui.add(egui::Label::new(label).truncate()));
+    }
+
+    /// Runs `add` in the value's column, with sliders and combo boxes
+    /// made as wide as it: a slider's rail takes what its value and text
+    /// leave, as measured the last time.
+    fn value<R>(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+        let rect = self.value;
+        let id = self.id;
+        let gap = ui.spacing().item_spacing.x;
+        let guess = ui.spacing().interact_size.x + gap;
+        let rest = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(guess);
+        let rail = (rect.width() - rest).max(MIN_RAIL);
+        self.cell(ui, rect, |ui| {
+            ui.spacing_mut().slider_width = rail;
+            ui.spacing_mut().combo_width = rect.width();
+            let inner = add(ui);
+            // Only ever wider, so a value growing a digit while dragged
+            // doesn't move the rail under the pointer. What isn't a slider
+            // measures less than the guess, and changes nothing.
+            let measured = ui.min_rect().width() - rail;
+            if measured > rest + 0.5 {
+                ui.data_mut(|d| d.insert_temp(id, measured));
+                ui.ctx().request_discard("a value line fits its slider");
+            }
+            inner
+        })
+    }
+
+    /// Takes the line's room from `ui`.
+    fn finish(self, ui: &mut Ui) {
+        let rect =
+            egui::Rect::from_min_max(self.label.min, egui::pos2(self.end.right(), self.bottom));
+        ui.advance_cursor_after_rect(rect);
+    }
+}
+
+/// One value's line in a section: `label` in a column every line shares,
+/// the widget `add` makes for `value` as wide as the rest of the line
+/// allows (sliders and combo boxes fill it), and at its end, while
+/// `value` isn't `default`, a reset button: it marks the value as changed,
+/// says the default in its tooltip ("Reset to `default_text`") and sets
+/// `value` back to `default`, the returned response then marked changed.
+/// An empty `label` gives the line's start to the widget, for a checkbox,
+/// which names itself. Whatever doesn't fit a narrow column is cut at its
+/// edge, never drawn past the panel.
+///
+/// ```ignore
+/// let d = LightingSettings::default();
+/// value_line(ui, "Intensity", (&mut s.sun_intensity, &d.sun_intensity), "3", |ui, v| {
+///     ui.add(egui::Slider::new(v, 0.0..=20.0))
+/// });
+/// ```
+pub fn value_line<T: PartialEq + Clone>(
+    ui: &mut Ui,
+    label: &str,
+    (value, default): (&mut T, &T),
+    default_text: &str,
+    add: impl FnOnce(&mut Ui, &mut T) -> Response,
+) -> Response {
+    let mut line = Line::new(ui, !label.is_empty(), true);
+    if !label.is_empty() {
+        line.label(ui, label);
+    }
+    let mut response = line.value(ui, |ui| add(ui, value));
+    if *value != *default {
+        let end = line.end;
+        let name = if label.is_empty() {
+            "Reset".to_owned()
+        } else {
+            format!("Reset {label}")
+        };
+        let reset = line.cell(ui, end, |ui| reset_button(ui, &name, default_text));
+        if reset.clicked() {
+            *value = default.clone();
+            response.mark_changed();
+        }
+    }
+    line.finish(ui);
+    response
+}
+
+/// The button at the end of a changed value's line, in the accent the
+/// section row's dot has, named `name` for assistive technology and
+/// tests.
+fn reset_button(ui: &mut Ui, name: &str, default_text: &str) -> Response {
+    let icon = RichText::new(icons::ARROW_COUNTER_CLOCKWISE).color(ui.visuals().hyperlink_color);
+    let response = ui.add(egui::Button::new(icon).frame(false));
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), name));
+    response.on_hover_text(format!("Reset to {default_text}"))
+}
+
+/// The narrowest an X, Y or Z field gets beside its label: narrower, the
+/// label goes above the fields ([`xyz_line`]).
+const MIN_XYZ_FIELD: f32 = 44.0;
+
+/// The columns of the X, Y and Z fields on a line laid out now in `ui`,
+/// and whether their label goes on a line above them, the line being too
+/// narrow for them beside it.
+fn xyz_layout(ui: &Ui) -> (bool, Line) {
+    let line = Line::new(ui, true, false);
+    let gap = xyz_gap(ui);
+    let stacked = line.value.width() < 3.0 * MIN_XYZ_FIELD + 2.0 * gap;
+    (stacked, line)
+}
+
+/// The X, Y and Z over the fields of the [`xyz_line`]s under it, each
+/// centred over its field.
+pub fn xyz_header(ui: &mut Ui) {
+    let (stacked, mut line) = xyz_layout(ui);
+    if stacked {
+        line = Line::new(ui, false, false);
+    }
+    for (axis, rect) in ["X", "Y", "Z"].into_iter().zip(xyz_columns(ui, line.value)) {
+        line.cell(ui, rect, |ui| {
+            ui.centered_and_justified(|ui| ui.label(RichText::new(axis).weak()));
+        });
+    }
+    line.finish(ui);
+}
+
+/// A line of X, Y and Z number fields for `v`, under `label` (the label
+/// column [`value_line`]s have): the three share the rest of the line, each
+/// marked with its axis's color ([`axis_stripe`]). Where that column is
+/// too narrow for them, the label takes a line of its own above them and
+/// they the whole of the next. Returns whether a field changed `v`, and
+/// whether one is still being dragged or typed into.
+pub fn xyz_line(
+    ui: &mut Ui,
+    label: &str,
+    v: &mut gw_plugin_api::glam::Vec3,
+    speed: f64,
+    suffix: &str,
+) -> (bool, bool) {
+    let (mut changed, mut active) = (false, false);
+    let (stacked, mut line) = xyz_layout(ui);
+    if stacked {
+        line.label = line.label.with_max_x(line.end.right());
+        line.label(ui, label);
+        line.finish(ui);
+        line = Line::new(ui, false, false);
+    } else {
+        line.label(ui, label);
+    }
+    let fields = xyz_columns(ui, line.value);
+    let values = [&mut v.x, &mut v.y, &mut v.z];
+    for (axis, (value, rect)) in values.into_iter().zip(fields).enumerate() {
+        let field = egui::DragValue::new(value)
+            .speed(speed)
+            .suffix(suffix)
+            .max_decimals(4);
+        let r = line.cell(ui, rect, |ui| {
+            let r = ui.add_sized(rect.size(), field);
+            axis_stripe(ui, &r, axis);
+            r
+        });
+        changed |= r.changed();
+        active |= r.dragged() || r.has_focus();
+    }
+    line.finish(ui);
+    (changed, active)
+}
+
+/// The gap between X, Y and Z fields.
+fn xyz_gap(ui: &Ui) -> f32 {
+    ui.spacing().item_spacing.x.min(6.0)
+}
+
+/// The value column `value` cut into three fields with gaps between.
+fn xyz_columns(ui: &Ui, value: egui::Rect) -> [egui::Rect; 3] {
+    let gap = xyz_gap(ui);
+    let width = ((value.width() - 2.0 * gap) / 3.0).max(0.0);
+    std::array::from_fn(|i| {
+        let left = value.left() + i as f32 * (width + gap);
+        egui::Rect::from_x_y_ranges(left..=left + width, value.y_range())
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::format_count;
+    use super::*;
+
+    /// Runs `add` in a panel `width` points wide (in a wider window, which
+    /// doesn't clip it), three times (value lines fit their sliders to what
+    /// the last pass measured), and returns the shapes drawn and the
+    /// panel's rect.
+    fn shapes_in(
+        width: f32,
+        mut add: impl FnMut(&mut Ui),
+    ) -> (Vec<egui::epaint::ClippedShape>, egui::Rect) {
+        let ctx = egui::Context::default();
+        let panel = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(width, 400.0));
+        let mut shapes = Vec::new();
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800.0, 400.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                ui.scope_builder(egui::UiBuilder::new().max_rect(panel), &mut add);
+            });
+            // No renderer takes the font atlas: dropping it unhandled panics.
+            out.textures_delta.clear();
+            shapes = out.shapes;
+        }
+        (shapes, panel)
+    }
+
+    /// What's drawn of each shape: its bounds, cut to its clip rect if
+    /// `clipped`; the empty ones left out.
+    fn drawn(shapes: &[egui::epaint::ClippedShape], clipped: bool) -> Vec<egui::Rect> {
+        shapes
+            .iter()
+            .map(|s| {
+                let bounds = s.shape.visual_bounding_rect();
+                if clipped {
+                    bounds.intersect(s.clip_rect)
+                } else {
+                    bounds
+                }
+            })
+            .filter(|r| r.is_positive())
+            .collect()
+    }
+
+    /// A slider, a checkbox with a long text and X, Y and Z fields.
+    fn lines(ui: &mut Ui, position: f32) {
+        let mut value = -123.5_f32;
+        value_line(ui, "Elevation", (&mut value, &50.0), "50°", |ui, v| {
+            ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°"))
+        });
+        let mut on = false;
+        value_line(ui, "", (&mut on, &true), "on", |ui, v| {
+            ui.checkbox(v, "Exposure applies to splats too")
+        });
+        let mut v = gw_plugin_api::glam::Vec3::new(position, 0.0, 1.0);
+        xyz_header(ui);
+        xyz_line(ui, "Position", &mut v, 0.01, "");
+    }
+
+    /// As narrow as the column gets, the lines fit whole: the X, Y and Z
+    /// fields under their label.
+    #[test]
+    fn value_lines_fit_a_narrow_column() {
+        for width in [190.0, 300.0] {
+            let (shapes, panel) = shapes_in(width, |ui| lines(ui, -12.5));
+            for rect in drawn(&shapes, false) {
+                assert!(
+                    panel.expand(1.0).contains_rect(rect),
+                    "{rect:?} past a panel {width} wide"
+                );
+            }
+        }
+    }
+
+    /// Narrower still, what doesn't fit is cut at the panel's edge.
+    #[test]
+    fn value_lines_too_wide_are_cut_at_the_edge() {
+        let (shapes, panel) = shapes_in(120.0, |ui| lines(ui, -1234.5678));
+        let unclipped = drawn(&shapes, false);
+        assert!(
+            unclipped.iter().any(|r| r.right() > panel.right() + 1.0),
+            "nothing to cut"
+        );
+        for rect in drawn(&shapes, true) {
+            assert!(
+                panel.expand(1.0).contains_rect(rect),
+                "{rect:?} drawn past the panel"
+            );
+        }
+    }
+
+    /// The right end of everything drawn, clip rects and all.
+    fn right_end(shapes: &[egui::epaint::ClippedShape]) -> f32 {
+        drawn(shapes, true)
+            .iter()
+            .map(|r| r.right())
+            .fold(f32::MIN, f32::max)
+    }
+
+    /// In a wide panel the slider's value ends where the line's value
+    /// column does, a reset button's width from the panel's edge.
+    #[test]
+    fn a_slider_fills_its_line() {
+        let (shapes, panel) = shapes_in(300.0, |ui| {
+            let mut value = 3.0_f32;
+            value_line(ui, "Intensity", (&mut value, &3.0), "3", |ui, v| {
+                ui.add(egui::Slider::new(v, 0.0..=20.0))
+            });
+        });
+        let end = right_end(&shapes);
+        assert!(
+            end > panel.right() - 40.0 && end <= panel.right(),
+            "ends at {end}"
+        );
+    }
+
+    #[test]
+    fn the_reset_button_sets_the_default() {
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(300.0, 200.0));
+        let mut value = 7.0_f32;
+        let mut button = egui::Pos2::ZERO;
+        let mut changed = false;
+        let press = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        for frame in 0..4 {
+            let events = match frame {
+                2 => vec![egui::Event::PointerMoved(button), press(button, true)],
+                3 => vec![press(button, false)],
+                _ => Vec::new(),
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                let r = value_line(ui, "Intensity", (&mut value, &3.0), "3", |ui, v| {
+                    ui.add(egui::Slider::new(v, 0.0..=20.0))
+                });
+                changed |= r.changed();
+                // The reset button: the line's end, level with the slider.
+                let end = ui.max_rect().right() - ui.spacing().interact_size.y / 2.0;
+                button = egui::pos2(end, r.rect.center().y);
+            });
+            out.textures_delta.clear();
+        }
+        assert_eq!(value, 3.0);
+        assert!(changed);
+    }
 
     #[test]
     fn counts_are_grouped_in_thousands() {

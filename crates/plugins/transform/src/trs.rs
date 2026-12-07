@@ -1,9 +1,10 @@
 //! Position, rotation and scale fields: the X, Y and Z rows the Placement
 //! section edits, with the transform they stand for.
 
-use gw_plugin_api::egui::{self, DragValue};
+use gw_plugin_api::egui;
 use gw_plugin_api::glam::{EulerRot, Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::Trs;
+use gw_plugin_kit::widgets;
 
 /// The smallest scale the fields go down to (see [`trs_fields`]).
 pub const MIN_SCALE: f32 = 1e-4;
@@ -54,36 +55,6 @@ impl TrsFields {
     }
 }
 
-/// Size of one X, Y or Z field in the transform grid.
-const FIELD_SIZE: [f32; 2] = [54.0, 18.0];
-
-/// Shows editable XYZ fields. Returns (changed, still being edited).
-fn vec3_row(
-    ui: &mut egui::Ui,
-    label: &str,
-    v: &mut Vec3,
-    speed: f64,
-    suffix: &str,
-) -> (bool, bool) {
-    let mut changed = false;
-    let mut active = false;
-    ui.label(label);
-    for (axis, value) in [&mut v.x, &mut v.y, &mut v.z].into_iter().enumerate() {
-        let r = ui.add_sized(
-            FIELD_SIZE,
-            DragValue::new(value)
-                .speed(speed)
-                .suffix(suffix)
-                .max_decimals(4),
-        );
-        crate::widgets::axis_stripe(ui, &r, axis);
-        changed |= r.changed();
-        active |= r.dragged() || r.has_focus();
-    }
-    ui.end_row();
-    (changed, active)
-}
-
 impl TrsFields {
     /// Splits a transform around `pivot` back into fields, the inverse of
     /// [`TrsFields::delta_around`].
@@ -101,31 +72,15 @@ pub fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool)
     let before_scale = fields.scale;
     let mut changed = false;
     let mut active = false;
-    egui::Grid::new("transform fields")
-        .num_columns(4)
-        .spacing([6.0, 4.0])
-        .show(ui, |ui| {
-            ui.label("");
-            // Each header is centred in a cell as wide as the fields below
-            // it. (Not `vertical_centered`: a Grid gives its last column
-            // everything up to the panel's right edge, so "Z" would be
-            // centred in that instead of over its column.)
-            for axis in ["X", "Y", "Z"] {
-                ui.add_sized(
-                    [FIELD_SIZE[0], 0.0],
-                    egui::Label::new(egui::RichText::new(axis).weak()),
-                );
-            }
-            ui.end_row();
-            for (c, a) in [
-                vec3_row(ui, "Position", &mut fields.translation, 0.01, ""),
-                vec3_row(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
-                vec3_row(ui, "Scale", &mut fields.scale, 0.005, ""),
-            ] {
-                changed |= c;
-                active |= a;
-            }
-        });
+    widgets::xyz_header(ui);
+    for (c, a) in [
+        widgets::xyz_line(ui, "Position", &mut fields.translation, 0.01, ""),
+        widgets::xyz_line(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
+        widgets::xyz_line(ui, "Scale", &mut fields.scale, 0.005, ""),
+    ] {
+        changed |= c;
+        active |= a;
+    }
     if *uniform && fields.scale != before_scale {
         // Apply the edited component's ratio to all three.
         let ratio = (fields.scale / before_scale).to_array();
@@ -174,8 +129,7 @@ pub fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool)
 mod tests {
     use super::*;
 
-    /// The X, Y and Z headers sit over their columns, Z (the grid's last
-    /// column) too, in a panel much wider than the grid.
+    /// The X, Y and Z headers sit over their fields, in a wide panel.
     #[test]
     fn axis_headers_are_centred_over_their_fields() {
         let ctx = egui::Context::default();
