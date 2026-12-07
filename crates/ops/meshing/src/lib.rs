@@ -298,12 +298,12 @@ impl MeshSource {
         Self::gather_as(doc, None, false)
     }
 
-    /// The selected splats as [`MeshSource::gather`] takes them, with the
-    /// other visible splats as blockers: they count in the field, the
-    /// carving and the views, but faces of their surface aren't kept (see
-    /// the module docs). With no selection, the same as `gather`.
-    pub fn gather_with_blockers(doc: &Document) -> Option<Self> {
-        Self::gather_as(doc, None, true)
+    /// The splats [`MeshSource::gather_in`] takes (with `layer` `None`,
+    /// [`MeshSource::gather`]), with the other visible splats as blockers:
+    /// they count in the field, the carving and the views, but faces of
+    /// their surface aren't kept (see the module docs).
+    pub fn gather_with_blockers(doc: &Document, layer: Option<usize>) -> Option<Self> {
+        Self::gather_as(doc, layer, true)
     }
 
     /// The selected splats, or with no selection the visible ones of

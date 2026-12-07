@@ -194,12 +194,14 @@ only.
   label when the column is too narrow for them beside it, and nothing is drawn past the
   column's edge over the viewport.
 
+- **Splats to Mesh's Other shown splats block works on a whole layer too**: with nothing
+  selected, the active layer is meshed with the other shown layers' splats blocking, so
+  the checkbox no longer needs a selection.
 - **Update works after a command's result changed what it ran on**: after Splats to Mesh,
   whose mesh becomes the active layer and hides the splats, Update was disabled, as
   nothing was selected. It now asks the command again once the result is undone, and
   runs on the selection the result was made from. Splats to Mesh keeps its settings for
-  those splats (Other shown splats block, the capture's views) while its mesh is active,
-  and its last mesh's cell size is an icon on the Cells line rather than a button that
+  those splats (the capture's views) while its mesh is active, and its last mesh's cell size is an icon on the Cells line rather than a button that
   squeezed the Count slider.
 
 ### Plugin API

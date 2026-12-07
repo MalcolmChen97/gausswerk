@@ -247,6 +247,9 @@ fn with_nothing_selected_a_layers_splats_are_gathered() {
     assert!(!source.from_selection);
     assert_eq!(source.blobs.len(), 500);
     assert_eq!(MeshSource::gather(&doc).unwrap().blobs.len(), 2_000);
+    // The other layer's splats block.
+    let source = MeshSource::gather_with_blockers(&doc, Some(1)).unwrap();
+    assert_eq!((source.blobs.len(), source.blockers), (2_000, 1_500));
     // A selection, which lies in the active layer, is gathered instead.
     doc.set_flags(&[600, 601], gw_core::SplatState::SELECTED, true);
     let source = MeshSource::gather_in(&doc, 1).unwrap();
@@ -268,7 +271,7 @@ fn mesh_selected(
     let mut doc = Document::new(cloud, "test");
     doc.set_flags(&picked, gw_core::SplatState::SELECTED, true);
     let source = if blockers {
-        MeshSource::gather_with_blockers(&doc)
+        MeshSource::gather_with_blockers(&doc, None)
     } else {
         MeshSource::gather(&doc)
     }

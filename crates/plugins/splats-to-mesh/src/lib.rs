@@ -90,14 +90,13 @@ pub struct MeshPanel {
     /// The cell size of the last mesh made, as `f32` bits (0 = none yet).
     /// The job sets it from its thread, hence an atomic in an `Arc`.
     last_cell: Arc<AtomicU32>,
-    /// What the last conversion meshed: its layer, and whether the selection
-    /// in it. Once it's made, the mesh is the active layer and those splats
-    /// are hidden, but the settings for them still count: Update meshes them
-    /// again.
-    meshed: Option<(usize, bool)>,
+    /// The layer the last conversion meshed. Once it's made, the mesh is the
+    /// active layer, but the settings for that layer still count: Update
+    /// meshes it again.
+    meshed: Option<usize>,
     subject: Subject,
-    /// With a selection, the other shown splats shape the surface (they
-    /// fill openings, so the flood fill stays out) without being meshed.
+    /// The other shown splats shape the surface (they fill openings, so the
+    /// flood fill stays out) without being meshed.
     others_block: bool,
     hide_splats: bool,
     /// Show the splats' colors as they are, without the scene's lighting.
@@ -167,13 +166,11 @@ impl MeshPanel {
     fn convert(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
         let layer = active_splat_layer(ctx);
-        let source = match layer {
-            _ if ctx.target().selected > 0 && self.others_block => {
-                MeshSource::gather_with_blockers(doc)
-            }
-            _ if ctx.target().selected > 0 => MeshSource::gather(doc),
-            Some(layer) => MeshSource::gather_in(doc, layer),
-            None => None,
+        let source = match (ctx.target().selected > 0, layer) {
+            (false, None) => None,
+            _ if self.others_block => MeshSource::gather_with_blockers(doc, layer),
+            (true, _) => MeshSource::gather(doc),
+            (false, Some(layer)) => MeshSource::gather_in(doc, layer),
         };
         let Some(source) = source else {
             return;
@@ -181,7 +178,7 @@ impl MeshPanel {
         // The selection lies in the active layer.
         let meshed_layer = layer.unwrap_or(doc.active_layer());
         let blockers = source.blockers;
-        self.meshed = Some((meshed_layer, source.from_selection));
+        self.meshed = Some(meshed_layer);
         // Hiding is built against the document as it is now, as the job's
         // edit is.
         let hide = if self.hide_splats {
@@ -426,18 +423,12 @@ impl Panel for MeshPanel {
         // What it would mesh is the result line (`CommandAction::outcome`),
         // what it made the panel's header; the app shows its progress.
         self.job.poll();
-        let selected = ctx.target().selected > 0;
-        let (selected, meshed) = match (selected, active_splat_layer(ctx), self.meshed) {
-            // Neither splats selected nor a splat layer active, as once a
-            // mesh is made: the settings for what it was made of.
-            (false, None, Some((layer, from_selection))) => (from_selection, Some(layer)),
-            // The selection lies in the active layer.
-            (selected, layer, _) => (
-                selected,
-                layer.or(selected.then(|| ctx.document().active_layer())),
-            ),
-        };
-        self.settings_ui(ui, selected);
+        self.settings_ui(ui);
+        // The selection lies in the active layer. With neither, as once a
+        // mesh is made, the layer it was made of.
+        let meshed = active_splat_layer(ctx)
+            .or((ctx.target().selected > 0).then(|| ctx.document().active_layer()))
+            .or(self.meshed);
         if let Some(layer) = meshed {
             self.capture_ui(ui, ctx.document(), layer);
         }
@@ -455,6 +446,10 @@ impl MeshPanel {
             )
         } else if selected > 0 {
             format!("{} selected splats", format_count(selected))
+        } else if let Some(name) = layer
+            && self.others_block
+        {
+            format!("The visible splats of “{name}”, the other shown ones blocking")
         } else if let Some(name) = layer {
             format!("The visible splats of “{name}”")
         } else {
@@ -462,7 +457,7 @@ impl MeshPanel {
         }
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui, has_selection: bool) {
+    fn settings_ui(&mut self, ui: &mut egui::Ui) {
         let d = Self::default();
         value_line(
             ui,
@@ -480,27 +475,24 @@ impl MeshPanel {
                     .expect("a subject")
             },
         );
-        ui.add_enabled_ui(has_selection, |ui| {
-            checkbox_line(
-                ui,
-                "Other shown splats block",
-                (&mut self.others_block, d.others_block),
-            )
-        })
-        .inner
-        .on_hover_text(
-            "Mesh the selected splats, with the other shown ones shaping the surface \
-             but not meshed: plugs over windows keep the inside from being carved \
-             out, and a part meshed with the rest of the scene shown is the whole \
-             scene's mesh, cut open at the part's edge.",
+        checkbox_line(
+            ui,
+            "Other shown splats block",
+            (&mut self.others_block, d.others_block),
         )
-        .on_disabled_hover_text("Select the splats to mesh first.");
+        .on_hover_text(
+            "Mesh the selected splats (or the active layer's), with the other shown \
+             ones, in this layer or others, shaping the surface but not meshed: plugs \
+             over windows keep the inside from being carved out, and a part meshed \
+             with the rest of the scene shown is the whole scene's mesh, cut open at \
+             the part's edge.",
+        );
         let simplifying = match self.simplify() {
             Width::Cells(n) => n > 0.0,
             Width::Size(size) => size > 0.0,
         };
         ui.indent("rims", |ui| {
-            ui.add_enabled_ui(has_selection && self.others_block && simplifying, |ui| {
+            ui.add_enabled_ui(self.others_block && simplifying, |ui| {
                 checkbox_line(
                     ui,
                     "Keep the cut exact",
