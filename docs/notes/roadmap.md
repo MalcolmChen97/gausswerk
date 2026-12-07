@@ -113,6 +113,10 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 **Open:**
 
+- Before releasing WIT 0.2.3, read its additions once more as an API review: within 0.2
+  they can't change once released. They are tool roles (`roles`), settings by name
+  (`setting`, `set-setting`), measurements (`measurements`, `add-`, `change-` and
+  `remove-measurement`) and steps (`open-step`, `step.cancel`).
 - Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Finding and
   keeping plugins" and "Open on the web"):
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
@@ -145,8 +149,8 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 - Sandboxed plugins have no views job (`run_view_job`; `plugin-gpu.md`, seam 1). A job
   asks the GPU through the plugin's own instance: its end, heard in `answered`, which
   can ask for hits and values.
-- An open step (`sandboxed-plugin-gaps.md`): edits that can be replaced until committed,
-  previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
+- A step kept open across calls (`sandboxed-plugin-gaps.md`, `open-preview`): edits
+  that can be replaced until committed, previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
   natively too.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
