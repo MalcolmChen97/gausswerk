@@ -7,16 +7,20 @@
 //! larger splats, is for 32 px and below, so the splats still show in a
 //! browser tab, a title bar or the taskbar.
 //!
+//! The welcome screen shows [`ball_rgba`], the ball alone, without its square.
+//!
 //! The app uses [`window_rgba`] for its window icon; `examples/icon.rs` writes
 //! [`rgba`] in every size to `assets/icon.ico` (the Windows executable and the
 //! web favicon). Change the drawing here and rerun that example.
 
 /// Pixels per side of the window icon. Windows scales it down for the title
 /// bar and the taskbar; the executable's own icon comes from `assets/icon.ico`.
+#[cfg(not(target_arch = "wasm32"))]
 pub const WINDOW_ICON_SIZE: u32 = 64;
 
 /// The size Windows shows the window icon at: the title bar (16–20 px) and
 /// the taskbar (24 px at 100 % scaling). It picks the window icon's drawing.
+#[cfg(not(target_arch = "wasm32"))]
 const WINDOW_ICON_SHOWN_AT: u32 = 24;
 
 /// The largest size drawn with [`Detail::Coarse`].
@@ -76,34 +80,66 @@ pub fn rgba(size: u32) -> Vec<u8> {
 
 /// The window icon: handed over at [`WINDOW_ICON_SIZE`], in the drawing for
 /// the size Windows shows it at.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn window_rgba() -> Vec<u8> {
     draw(WINDOW_ICON_SIZE, Detail::for_size(WINDOW_ICON_SHOWN_AT))
 }
 
+/// How much of the icon's side the fine ball spans, splats and all: about.
+const BALL_SHARE: f32 = 0.7;
+
+/// The fine ball alone, on nothing, about `size` pixels across: its width
+/// and height, and its RGBA8 pixels (sRGB, straight alpha), cut to the
+/// ball.
+pub fn ball_rgba(size: u32) -> ([usize; 2], Vec<u8>) {
+    let side = (size as f32 / BALL_SHARE).ceil() as u32;
+    let pixels = draw_on(side, Detail::Fine, Backdrop::None);
+    crop_to_drawn(side as usize, &pixels)
+}
+
+/// What the splats are drawn on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Backdrop {
+    /// The navy rounded square, which the splats are clipped to.
+    Square,
+    /// Nothing: what the splats don't cover is clear.
+    None,
+}
+
 /// The icon in the given drawing as `size` × `size` RGBA8 pixels.
 pub fn draw(size: u32, detail: Detail) -> Vec<u8> {
+    draw_on(size, detail, Backdrop::Square)
+}
+
+fn draw_on(size: u32, detail: Detail, backdrop: Backdrop) -> Vec<u8> {
     let n = (size * SUPERSAMPLE) as usize;
     let to_unit = 1.0 / n as f32;
 
-    // The rounded square with its gradient: an sRGB colour (0–1) and whether
-    // the sample is inside it.
-    let mut canvas: Vec<Option<[f32; 3]>> = (0..n * n)
+    // Per sample: an sRGB colour (0–1) premultiplied by its alpha, which is
+    // the alpha's last. `None` outside the rounded square: nothing is drawn
+    // there. The square is opaque, with its gradient.
+    let mut canvas: Vec<Option<[f32; 4]>> = (0..n * n)
         .map(|i| {
             let p = [
                 ((i % n) as f32 + 0.5) * to_unit,
                 ((i / n) as f32 + 0.5) * to_unit,
             ];
-            in_rounded_square(p).then(|| {
-                let t = ((p[1] - MARGIN) / (1.0 - 2.0 * MARGIN)).clamp(0.0, 1.0);
-                [0, 1, 2].map(|c| {
-                    (BACKGROUND_TOP[c] as f32 * (1.0 - t) + BACKGROUND_BOTTOM[c] as f32 * t) / 255.0
-                })
-            })
+            match backdrop {
+                Backdrop::None => Some([0.0; 4]),
+                Backdrop::Square => in_rounded_square(p).then(|| {
+                    let t = ((p[1] - MARGIN) / (1.0 - 2.0 * MARGIN)).clamp(0.0, 1.0);
+                    let [r, g, b] = [0, 1, 2].map(|c| {
+                        (BACKGROUND_TOP[c] as f32 * (1.0 - t) + BACKGROUND_BOTTOM[c] as f32 * t)
+                            / 255.0
+                    });
+                    [r, g, b, 1.0]
+                }),
+            }
         })
         .collect();
 
     // Splats painted back to front, blended like an SVG or a browser does
-    // (in sRGB), and clipped to the rounded square.
+    // (in sRGB), and clipped to the rounded square if there is one.
     for splat in splats(detail) {
         let color = PALETTE[splat.color].map(|c| c as f32 / 255.0);
         let (sin, cos) = splat.angle.sin_cos();
@@ -125,39 +161,70 @@ pub fn draw(size: u32, detail: Detail) -> Vec<u8> {
                     continue;
                 }
                 let alpha = splat.opacity * (-0.5 * d.powf(splat.falloff)).exp();
+                // "Over": on an opaque sample, the colour moves towards
+                // the splat's by its alpha.
                 for c in 0..3 {
-                    pixel[c] += alpha * (color[c] - pixel[c]);
+                    pixel[c] = alpha * color[c] + (1.0 - alpha) * pixel[c];
                 }
+                pixel[3] = alpha + (1.0 - alpha) * pixel[3];
             }
         }
     }
 
-    // Down to `size`: average in linear light, coverage as alpha.
+    // Down to `size`: average in linear light, each sample weighed by its
+    // alpha; the alphas' average (no sample: 0) as alpha.
     let ss = SUPERSAMPLE as usize;
     let mut out = Vec::with_capacity((size * size * 4) as usize);
     for y in 0..size as usize {
         for x in 0..size as usize {
             let mut sum = [0.0f32; 3];
-            let mut covered = 0usize;
+            let mut covered = 0.0f32;
             for sy in 0..ss {
                 for sx in 0..ss {
-                    if let Some(c) = canvas[(y * ss + sy) * n + x * ss + sx] {
+                    if let Some(c) = canvas[(y * ss + sy) * n + x * ss + sx]
+                        && c[3] > 0.0
+                    {
                         for i in 0..3 {
-                            sum[i] += to_linear(c[i]);
+                            sum[i] += to_linear(c[i] / c[3]) * c[3];
                         }
-                        covered += 1;
+                        covered += c[3];
                     }
                 }
             }
-            if covered == 0 {
+            if covered == 0.0 {
                 out.extend_from_slice(&[0, 0, 0, 0]);
             } else {
-                out.extend(sum.map(|c| to_srgb(c / covered as f32)));
-                out.push((covered as f32 / (ss * ss) as f32 * 255.0).round() as u8);
+                out.extend(sum.map(|c| to_srgb(c / covered)));
+                out.push((covered / (ss * ss) as f32 * 255.0).round() as u8);
             }
         }
     }
     out
+}
+
+/// The part of the `side` × `side` RGBA8 `pixels` that isn't clear (all of
+/// it if none is): its width and height, and its pixels.
+fn crop_to_drawn(side: usize, pixels: &[u8]) -> ([usize; 2], Vec<u8>) {
+    let drawn = |x: usize, y: usize| pixels[(y * side + x) * 4 + 3] > 0;
+    let rows: Vec<usize> = (0..side)
+        .filter(|&y| (0..side).any(|x| drawn(x, y)))
+        .collect();
+    let columns: Vec<usize> = (0..side)
+        .filter(|&x| (0..side).any(|y| drawn(x, y)))
+        .collect();
+    let (Some(&top), Some(&bottom), Some(&left), Some(&right)) =
+        (rows.first(), rows.last(), columns.first(), columns.last())
+    else {
+        return ([side, side], pixels.to_vec());
+    };
+    let out = (top..=bottom)
+        .flat_map(|y| {
+            pixels[(y * side + left) * 4..(y * side + right + 1) * 4]
+                .iter()
+                .copied()
+        })
+        .collect();
+    ([right + 1 - left, bottom + 1 - top], out)
 }
 
 /// One splat in unit-square coordinates (y down).

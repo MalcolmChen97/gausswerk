@@ -14,6 +14,10 @@ only.
   from the upper left with a teal rim light. At 32 px and below (a browser tab, the title
   bar, the taskbar) the ball is drawn larger, from fewer and bigger splats, so they still
   show.
+- **The welcome screen shows the logo**: the icon's ball of splats, large, above the name,
+  and under the buttons the version, linked to its release notes. Until a file is open, the
+  column, the options bar and the view bar stay hidden, so they don't offer settings for
+  a scene that isn't there.
 - **The selection bar suggests the commands that fit the selection**: with splats selected,
   Decimate, Fill Holes and Splats to Mesh follow Hide, Lock and Delete as icons, and a
   click opens the command's panel.

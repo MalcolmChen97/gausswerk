@@ -206,6 +206,15 @@ fn the_welcome_screen_opens_files() {
     harness.run_steps(2);
     harness.get_by_label_contains("Open a File");
     harness.get_by_label("Recent");
+    harness.get_by_label("Gausswerk logo");
+    harness.get_by_label_contains("What's new");
+    // Only what works without a scene: no column, no view bar.
+    assert!(harness.query_by_label("Open a file to edit.").is_none());
+    assert!(harness.query_by_label("Grid").is_none());
+    for area in ["view bar", "tool options"] {
+        let rect = harness.ctx.memory(|m| m.area_rect(egui::Id::new(area)));
+        assert!(rect.is_none(), "{area}");
+    }
     shot(&mut harness, "welcome");
     harness.get_by_label_contains("scan.ply").click();
     harness.run_steps(2);

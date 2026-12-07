@@ -1,16 +1,30 @@
-//! The welcome screen, which the viewport shows until a file is open: how
-//! to open one, the files it can read, the files opened lately (natively)
-//! and where to find commands. Also File → Open Recent.
+//! The welcome screen, which the viewport shows until a file is open: the
+//! logo, how to open a file, the files it can read, the files opened lately
+//! (natively), where to find commands, and the version with what's new in
+//! it. Also File → Open Recent.
 
 use eframe::egui;
 use gw_plugin_api::icons;
 
+use super::about::VERSION;
 use super::{GausswerkApp, OPEN, palette};
 
 /// How many files File → Open Recent and the welcome screen list.
 const RECENT_FILES: usize = 8;
 /// The welcome screen's column width, at most.
 const WIDTH: f32 = 380.0;
+
+/// The logo's size in a viewport of `height` points: a few fixed sizes,
+/// so that resizing the window doesn't draw it again each frame, and none
+/// where it would push the buttons out of sight.
+fn logo_size(height: f32) -> Option<f32> {
+    match height {
+        h if h >= 720.0 => Some(128.0),
+        h if h >= 600.0 => Some(96.0),
+        h if h >= 480.0 => Some(64.0),
+        _ => None,
+    }
+}
 
 impl GausswerkApp {
     /// Puts `path` first in the recent files.
@@ -71,7 +85,7 @@ impl GausswerkApp {
         let ctx = ui.ctx().clone();
         let width = WIDTH.min(rect.width() - 32.0).max(120.0);
         // A column in the middle, a little above center.
-        let top = rect.top() + (rect.height() * 0.16).max(16.0);
+        let top = rect.top() + (rect.height() * 0.1).max(16.0);
         let column = egui::Rect::from_min_max(
             egui::pos2(rect.center().x - width / 2.0, top),
             egui::pos2(rect.center().x + width / 2.0, rect.bottom()),
@@ -84,9 +98,15 @@ impl GausswerkApp {
         ui.set_clip_rect(rect);
         let ui = &mut ui;
 
-        ui.label(egui::RichText::new("Gausswerk").size(26.0).strong());
-        ui.label(egui::RichText::new("View, clean up and edit Gaussian splats.").weak());
-        ui.add_space(18.0);
+        ui.vertical_centered(|ui| {
+            if let Some(size) = logo_size(rect.height()) {
+                self.logo(ui, size);
+                ui.add_space(10.0);
+            }
+            ui.label(egui::RichText::new("Gausswerk").size(28.0).strong());
+            ui.label(egui::RichText::new("View, clean up and edit Gaussian splats.").weak());
+        });
+        ui.add_space(22.0);
 
         if self.loader.is_loading() {
             ui.horizontal(|ui| {
@@ -134,6 +154,37 @@ impl GausswerkApp {
         {
             self.windows.controls = true;
         }
+
+        ui.add_space(18.0);
+        ui.vertical_centered(|ui| {
+            let text = egui::RichText::new(format!("Version {VERSION} · What's new"))
+                .color(ui.visuals().weak_text_color());
+            let url = format!("{}/releases/tag/v{VERSION}", env!("CARGO_PKG_REPOSITORY"));
+            ui.add(egui::Hyperlink::from_label_and_url(text, url).open_in_new_tab(true))
+                .on_hover_text("This version's release notes, in the browser.");
+        });
+    }
+
+    /// The logo, `size` points across: the icon's ball of splats without
+    /// its square, which would look like an app icon set on the page.
+    fn logo(&mut self, ui: &mut egui::Ui, size: f32) {
+        let pixels = (size * ui.ctx().pixels_per_point()).round() as u32;
+        let texture = match &self.welcome_logo {
+            Some((drawn, texture)) if *drawn == pixels => texture,
+            _ => {
+                let ([w, h], rgba) = crate::icon::ball_rgba(pixels);
+                let image = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+                let texture =
+                    ui.ctx()
+                        .load_texture("welcome logo", image, egui::TextureOptions::LINEAR);
+                &self.welcome_logo.insert((pixels, texture)).1
+            }
+        };
+        let [w, h] = texture.size().map(|s| s as f32);
+        let scale = size / w.max(h);
+        ui.add(
+            egui::Image::new((texture.id(), egui::vec2(w, h) * scale)).alt_text("Gausswerk logo"),
+        );
     }
 
     /// The file types it opens, by kind.

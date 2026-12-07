@@ -30,23 +30,31 @@ impl GausswerkApp {
     /// shorter); the options bar right of it, as wide as the tool's options;
     /// the view bar at the top right; the commands rail at the bottom left,
     /// folded into one button when it doesn't fit under the tools rail.
+    /// With no scene open, only the rails: the bars would set what isn't
+    /// there.
     pub(super) fn toolbars(&mut self, ctx: &egui::Context, rect: egui::Rect) -> Bars {
         let frame = self.theme.float_frame(&ctx.global_style());
-        let area = egui::Area::new(egui::Id::new("view bar"))
-            .pivot(egui::Align2::RIGHT_TOP)
-            .fixed_pos(rect.right_top() + egui::vec2(-EDGE_MARGIN, EDGE_MARGIN))
-            .constrain_to(rect);
-        let view_bar = show_pivoted(ctx, area, |ui| {
-            frame
-                .inner_margin(egui::Margin::symmetric(6, 4))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        view_toggles(ui, &mut self.shared.view_settings, &mut self.camera);
+        let scene = self.document.is_some();
+        let corner = rect.right_top() + egui::vec2(-EDGE_MARGIN, EDGE_MARGIN);
+        let view_bar = if scene {
+            let area = egui::Area::new(egui::Id::new("view bar"))
+                .pivot(egui::Align2::RIGHT_TOP)
+                .fixed_pos(corner)
+                .constrain_to(rect);
+            show_pivoted(ctx, area, |ui| {
+                frame
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            view_toggles(ui, &mut self.shared.view_settings, &mut self.camera);
+                        });
                     });
-                });
-        })
-        .response
-        .rect;
+            })
+            .response
+            .rect
+        } else {
+            egui::Rect::from_min_max(corner, corner)
+        };
         let (top, bottom) = (rect.top() + EDGE_MARGIN, rect.bottom() - EDGE_MARGIN);
         let margin = egui::Margin::symmetric(4, 6);
         let tools_rail = egui::Area::new(egui::Id::new("rail"))
@@ -72,14 +80,16 @@ impl GausswerkApp {
         let left = tools_rail.right() + EDGE_MARGIN;
         // None left in a window too narrow for it: the bar scrolls.
         let options_width = (view_bar.left() - left - EDGE_MARGIN).max(0.0);
-        egui::Area::new(egui::Id::new("tool options"))
-            .fixed_pos(egui::pos2(left, top))
-            .constrain_to(rect)
-            .show(ctx, |ui| {
-                // An area offers what it had last frame: room to grow into.
-                ui.set_max_width(options_width);
-                self.options_bar(ui, frame, options_width)
-            });
+        if scene {
+            egui::Area::new(egui::Id::new("tool options"))
+                .fixed_pos(egui::pos2(left, top))
+                .constrain_to(rect)
+                .show(ctx, |ui| {
+                    // An area offers what it had last frame: room to grow into.
+                    ui.set_max_width(options_width);
+                    self.options_bar(ui, frame, options_width)
+                });
+        }
         // Folded when it didn't fit under the tools rail, unfolded (as last
         // measured, at first assumed to fit).
         let unfolded_id = egui::Id::new("commands rail unfolded height");

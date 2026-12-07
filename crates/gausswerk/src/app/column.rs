@@ -142,9 +142,11 @@ pub struct Column {
 }
 
 impl GausswerkApp {
-    /// Whether the column is shown: while the panels aren't hidden.
+    /// Whether the column is shown: while the panels aren't hidden, and
+    /// a scene or a page is open. With neither, it would only say to open a
+    /// file, which the welcome screen says better with the room.
     pub(super) fn column_shown(&self) -> bool {
-        !self.panels_hidden
+        !self.panels_hidden && (self.document.is_some() || self.dialogs.page().is_some())
     }
 
     /// The column: the outliner part, the divider, the context area.

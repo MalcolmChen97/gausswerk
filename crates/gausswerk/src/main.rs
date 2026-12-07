@@ -5,8 +5,8 @@
 mod app;
 #[cfg(all(target_arch = "wasm32", feature = "automation"))]
 mod automation;
-// The web app's icon is the favicon (`assets/icon.ico`).
-#[cfg(not(target_arch = "wasm32"))]
+// The web app's window icon is the favicon (`assets/icon.ico`); both
+// show the logo on the welcome screen.
 mod icon;
 mod lighting;
 mod loader;

@@ -102,6 +102,8 @@ pub struct GausswerkApp {
     /// Files opened and projects saved, most recent first, for the welcome
     /// screen and File → Open Recent (natively).
     recent_files: Vec<std::path::PathBuf>,
+    /// The welcome screen's logo, drawn for a size in pixels.
+    welcome_logo: Option<(u32, egui::TextureHandle)>,
     /// Index into `registry.tools_mut()`; `None` = plain navigation.
     active_tool: Option<usize>,
     /// For each tool key, the tool picked with it (or otherwise) last.
@@ -320,6 +322,7 @@ impl GausswerkApp {
             theme: Theme::default(),
             column: column::Column::default(),
             recent_files: Vec::new(),
+            welcome_logo: None,
             active_tool: None,
             last_on_key: HashMap::new(),
             reveal_section: None,
@@ -846,11 +849,20 @@ impl GausswerkApp {
         }
         menu.show(ui, |ui| self.menu_bar(ui, ctx));
 
-        // In the Floating theme the column is a card a gap from the window's
-        // edge and the bars, over the viewport's backdrop; in the others it
-        // sits against them, a line from the viewport. The viewport takes
-        // the rest, up to the column's card: what floats over it keeps
+        if self.column_shown() {
+            self.column_panel(ui);
+        }
+        // The rest, up to the column's card: what floats over it keeps
         // `EDGE_MARGIN` from its edges, the same gap as the column's.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.viewport_tab(ui));
+    }
+
+    /// The column, at the right. In the Floating theme it's a card a gap
+    /// from the window's edge and the bars, over the viewport's backdrop; in
+    /// the others it sits against them, a line from the viewport.
+    fn column_panel(&mut self, ui: &mut egui::Ui) {
         let gap = if self.theme.floating() {
             Theme::floating_gap()
         } else {
@@ -868,9 +880,6 @@ impl GausswerkApp {
                 left: 0,
             }))
             .show(ui, |ui| self.column_ui(ui));
-        egui::CentralPanel::default()
-            .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.viewport_tab(ui));
     }
 
     /// Hides the top bar and column, leaving the viewport (with its rail and
