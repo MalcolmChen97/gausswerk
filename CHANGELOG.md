@@ -25,8 +25,8 @@ only.
   key or click that would change the scene (Delete, Undo, a selection) makes them flash
   rather than doing nothing without a word.
 - **A command with handles keeps the scene still while its preview shows.** With a
-  lattice bent or an alignment placed, sections, undo, Delete and the other edits wait
-  until it's applied or cancelled, and say so. The active object's handles don't show
+  lattice bent or an alignment placed, sections, undo, Delete, picking another layer or
+  a part and the other edits wait until it's applied or cancelled, and say so. The active object's handles don't show
   while such a command is open.
 - **The Scene's lighting is part of the scene**, its environment map too. Its changes (the
   sections' settings, the sun's handle, loading an HDRI, a capture from the splats, going

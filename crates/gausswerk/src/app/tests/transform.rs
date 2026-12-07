@@ -220,6 +220,71 @@ fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     row
 }
 
+/// While a command's preview holds the scene, the selection can't be
+/// cleared, so making another layer active, or picking a part, would leave
+/// it outside the active layer: the active layer and object stay, and a
+/// remark says why.
+#[test]
+fn the_active_layer_stays_while_a_preview_holds_the_selection() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut far = SplatCloud::with_capacity(1, 0);
+    far.positions.push([5.0, 5.0, 5.0]);
+    far.scales.push([0.05f32.ln(); 3]);
+    far.rotations.push([1.0, 0.0, 0.0, 0.0]);
+    far.opacities.push(6.0);
+    far.sh_dc.push([0.0; 3]);
+    let add = Edit::AddLayer {
+        name: "Far".into(),
+        content: NewLayer::Splats(far),
+        settings: Vec::new(),
+        select: false,
+    };
+    make_edit(&mut harness, "Add", add);
+    harness.state_mut().set_active_layer(0);
+    harness.state_mut().camera.distance *= 1.8;
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    let grid = selected(&harness);
+    assert!(grid > 0);
+    key(&mut harness, Key::T, Modifiers::NONE);
+    bend_top_row(&mut harness);
+    assert_eq!(harness.state().busy().preview.as_deref(), Some("Lattice"));
+
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::SetActiveLayer(1));
+    harness.step();
+    assert_eq!(doc(&harness).active_layer(), 0);
+    assert_eq!(selected(&harness), grid);
+    assert_eq!(harness.state().status, "Apply or cancel Lattice first.");
+
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::SetActiveObject(
+            gw_plugin_api::ActiveObject::Scene,
+        ));
+    harness
+        .state_mut()
+        .frame_actions
+        .push(ToolAction::SetActiveObject(
+            gw_plugin_api::ActiveObject::CropVolume {
+                layer: 1,
+                volume: 0,
+            },
+        ));
+    harness.step();
+    assert_eq!(doc(&harness).active_layer(), 0);
+    assert_eq!(selected(&harness), grid);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(gw_plugin_api::ActiveObject::Scene),
+        "the Scene, which isn't a part, is picked; the volume isn't"
+    );
+}
 #[test]
 fn lattice_bends_the_selection() {
     let Some(mut harness) = harness() else {

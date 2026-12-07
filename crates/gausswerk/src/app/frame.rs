@@ -228,7 +228,9 @@ impl GausswerkApp {
                     previews.transform = None;
                     self.commit_transform(delta, name);
                 }
-                ToolAction::SetActiveLayer(layer) => self.set_active_layer(layer),
+                ToolAction::SetActiveLayer(layer) => {
+                    self.set_active_layer(layer);
+                }
                 ToolAction::SetActiveObject(object) => self.set_active_object(object),
                 ToolAction::PreviewLayer { index, layer } => previews.layers.push((index, layer)),
                 ToolAction::PreviewLattice(lattice) => previews.lattice = Some(lattice),

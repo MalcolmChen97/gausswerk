@@ -73,49 +73,77 @@ impl GausswerkApp {
     /// Which layer is active isn't an edit, but the selection lies in the
     /// active layer only (`docs/ux-grammar.md`): a selection in another one
     /// is cleared first, as an edit, whose undo brings it back with its
-    /// layer ([`Self::follow_selection`]).
-    pub(super) fn set_active_layer(&mut self, layer: usize) {
+    /// layer ([`Self::follow_selection`]). While edits wait (a job, a
+    /// command's preview) and there's a selection to clear, or while the
+    /// document is being saved, the active layer stays, saying why
+    /// ([`Self::refused_edit`]). Whether it's `layer` now.
+    pub(super) fn set_active_layer(&mut self, layer: usize) -> bool {
         let Some(doc) = &self.document else {
-            return;
+            return false;
         };
         if !doc.layers().get(layer).is_some_and(|l| !l.removed) {
-            return;
+            return false;
         }
-        if layer != doc.active_layer() {
-            self.clear_selection();
-        }
-        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
-            doc.set_active_layer(layer);
-            self.target.cache = None;
+        if layer == doc.active_layer() {
             self.shared.active_object = None;
+            return true;
         }
+        if !self.can_clear_selection() {
+            self.refused_edit();
+            return false;
+        }
+        self.clear_selection();
+        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+            self.refused_edit();
+            return false;
+        };
+        doc.set_active_layer(layer);
+        self.target.cache = None;
+        self.shared.active_object = None;
+        true
     }
 
     /// Makes `object` the active object, and its layer the active layer.
     /// A part (a node or a crop volume) or a measurement is selected
-    /// instead of splats or faces: the selection is cleared.
+    /// instead of splats or faces: the selection is cleared. When it can't
+    /// be (see [`Self::set_active_layer`]), nothing changes.
     pub(super) fn set_active_object(&mut self, object: gw_plugin_api::ActiveObject) {
-        if let Some(layer) = object.layer() {
-            self.set_active_layer(layer);
-        }
-        if matches!(
+        let part = matches!(
             object,
             gw_plugin_api::ActiveObject::Node { .. }
                 | gw_plugin_api::ActiveObject::CropVolume { .. }
                 | gw_plugin_api::ActiveObject::Measurement(_)
-        ) {
+        );
+        if part && !self.can_clear_selection() {
+            self.refused_edit();
+            return;
+        }
+        if let Some(layer) = object.layer()
+            && !self.set_active_layer(layer)
+        {
+            return;
+        }
+        if part {
             self.clear_selection();
         }
         self.shared.active_object = Some(object);
     }
 
+    /// Whether there's nothing selected, or edits run now to clear it.
+    fn can_clear_selection(&self) -> bool {
+        self.can_edit() || !self.has_selection()
+    }
+
+    /// Whether any splat or face is selected.
+    fn has_selection(&self) -> bool {
+        self.document
+            .as_ref()
+            .is_some_and(|doc| doc.selected_count() > 0 || doc.selected_face_count() > 0)
+    }
+
     /// Clears the selection as an undoable edit, if there is one.
     fn clear_selection(&mut self) {
-        let selected = self
-            .document
-            .as_ref()
-            .is_some_and(|doc| doc.selected_count() > 0 || doc.selected_face_count() > 0);
-        if selected && self.can_edit() {
+        if self.has_selection() && self.can_edit() {
             let mode = SelectionMode::Subtract;
             let none = Edit::Batch(vec![
                 Edit::Select {

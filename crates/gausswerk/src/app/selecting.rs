@@ -249,7 +249,13 @@ impl GausswerkApp {
                     edits.push(Edit::SelectFaces { faces, mode });
                 }
                 match elsewhere {
-                    Some(layer) if mode == SelectionMode::Set => self.set_active_layer(layer),
+                    // Selecting there would leave the selection outside
+                    // the active layer.
+                    Some(layer) if mode == SelectionMode::Set => {
+                        if !self.set_active_layer(layer) {
+                            edits.clear();
+                        }
+                    }
                     Some(_) => edits.clear(),
                     None => {}
                 }

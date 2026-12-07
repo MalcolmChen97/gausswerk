@@ -756,10 +756,17 @@ impl GausswerkApp {
     }
 
     /// A key or click that would have changed the scene was held back: the
-    /// instructions, which say editing is paused, flash, if it is.
+    /// instructions, which say editing is paused, flash, if it is; while a
+    /// command's preview holds the scene, a remark says to apply or cancel
+    /// it first. (Not for the moment a GPU selection takes: it ends by
+    /// itself.)
     fn refused_edit(&mut self) {
         if self.paused().is_some() {
             self.viewport.flash = true;
+        } else if self.viewport.preview.is_some()
+            && let Some(why) = self.why_no_edit()
+        {
+            self.say(why);
         }
     }
 
