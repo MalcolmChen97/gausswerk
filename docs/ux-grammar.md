@@ -153,7 +153,8 @@ or on the Scene.
 2. **A fixed order.** Sections declare a group and an order within it, and the shell sorts them:
    placement first, then appearance, then information. A third-party section lands in its group,
    not last.
-3. **A closed row can be read.** The title; a dot when the section isn't at its defaults; on/off
+3. **A closed row can be read.** The title; a dot when the section isn't at its defaults (under the
+   pointer ↺: a click resets the whole section, one undo step); on/off
    settings as icon toggles on the row (never a choice between modes, which goes inside as
    words); and at most a summary that is a plain fact, a word or a number ("8 cameras", "None"). A
    summary never describes settings in prose or says what changed.
@@ -161,7 +162,8 @@ or on the Scene.
    shell draws the same way everywhere.
 5. **A value is a line.** Its label in a column the section's lines share, the value as wide as
    the rest, and at the end, while it isn't at its default, ↺: its tooltip says the default, and
-   a click resets the value as one undo step. In a narrow column, X, Y and Z fields go under
+   a click resets the value as one undo step. A reset has no button of its own ("Reset color"):
+   ↺ and the row's dot are the resets. In a narrow column, a slider and X, Y and Z fields go under
    their label; what still doesn't fit is cut at the column's edge, never drawn past it.
 6. **One open at a time.** Opening a section closes the other. The open section is remembered per
    kind of object.

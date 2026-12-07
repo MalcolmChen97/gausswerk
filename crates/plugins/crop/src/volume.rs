@@ -155,14 +155,15 @@ impl VolumeSection {
             .filter(|(at, _)| *at == (layer, volume))
             .map_or_else(|| Fields::of(&v), |(_, f)| f);
         let (mut changed, mut active) = (false, false);
-        widgets::xyz_header(ui);
-        for (c, a) in [
-            widgets::xyz_line(ui, "Position", &mut fields.position, 0.01, ""),
-            widgets::xyz_line(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
-            widgets::xyz_line(ui, "Size", &mut fields.size, 0.01, ""),
+        // No defaults: a volume is placed where it's needed.
+        widgets::xyz_header(ui, false);
+        for edit in [
+            widgets::xyz_line(ui, "Position", (&mut fields.position, None), 0.01, ""),
+            widgets::xyz_line(ui, "Rotation", (&mut fields.rotation_deg, None), 0.5, "°"),
+            widgets::xyz_line(ui, "Size", (&mut fields.size, None), 0.01, ""),
         ] {
-            changed |= c;
-            active |= a;
+            changed |= edit.changed;
+            active |= edit.editing;
         }
         if changed {
             self.editing = Some(((layer, volume), fields));

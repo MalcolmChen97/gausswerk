@@ -8,6 +8,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{
     AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
 };
+use gw_plugin_kit::widgets::value_line;
 
 /// The range offered, as walking's.
 const RANGE: std::ops::RangeInclusive<f32> = 1e-3..=1e3;
@@ -66,6 +67,14 @@ impl Panel for UnitsSection {
         ctx.document().units_per_meter().is_some()
     }
 
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        ctx.edit("Reset Units", Edit::SetUnits { per_meter: None });
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let set = ctx.document().units_per_meter();
         if set.is_none() {
@@ -79,29 +88,39 @@ impl Panel for UnitsSection {
                 .weak(),
             );
         }
-        let mut value = self.dragging.or(set).unwrap_or(1.0);
+        let mut value = set;
+        let dragging = &mut self.dragging;
         let why_not = ctx.why_no_edit();
-        let slider = egui::Slider::new(&mut value, RANGE)
-            .logarithmic(true)
-            .text("Units per meter");
-        let response = ui.add_enabled(why_not.is_none(), slider).on_hover_text(
-            "How many scene units make one meter. A larger value means the scene is \
-                 smaller in meters, so a walking player is bigger in it. Saved with the \
-                 project; the wheel changes it while walking.",
-        );
-        if response.dragged() {
-            self.dragging = Some(value);
-        } else if response.drag_stopped() || response.changed() {
-            self.dragging = None;
-            Self::set(ctx, Some(value));
+        let line = ui.add_enabled_ui(why_not.is_none(), |ui| {
+            value_line(
+                ui,
+                "Units per meter",
+                (&mut value, &None),
+                "not set",
+                |ui, v| {
+                    // Unset, the slider shows 1 (as many units as meters).
+                    let mut per_meter = dragging.or(*v).unwrap_or(1.0);
+                    let slider = egui::Slider::new(&mut per_meter, RANGE).logarithmic(true);
+                    let response = ui.add(slider).on_hover_text(
+                        "How many scene units make one meter. A larger value means the scene is \
+                     smaller in meters, so a walking player is bigger in it. Saved with the \
+                     project; the wheel changes it while walking.",
+                    );
+                    if response.dragged() {
+                        *dragging = Some(per_meter);
+                    } else if response.drag_stopped() || response.changed() {
+                        *dragging = None;
+                        *v = Some(per_meter);
+                    }
+                    response
+                },
+            );
+        });
+        if let Some(why) = &why_not {
+            line.response.on_disabled_hover_text(why);
         }
-        if set.is_some()
-            && ui
-                .add_enabled(why_not.is_none(), egui::Button::new("Clear"))
-                .on_hover_text("Back to scene units, with the scale guessed for walking.")
-                .clicked()
-        {
-            Self::set(ctx, None);
+        if value != set {
+            Self::set(ctx, value);
         }
     }
 }

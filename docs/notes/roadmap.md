@@ -24,9 +24,9 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   can't be dropped on dimmed (the target is highlighted already).
 - The active object outlined in the viewport with its name when it has no handles: only a mesh
   node is today, not a layer.
-- Value lines (`widgets::value_line`, with ↺) in the sections still laid out in grids: the
-  Scene's Environment, Relight, Contact Shadows, Exposure and Units, a layer's Look and Light,
-  and resets on Placement's X, Y and Z lines; and resetting a whole section from its row's dot.
+- The grids left in sections without defaults (a crop volume's shape, a kept measurement's
+  points and readout) and in commands' settings, as value lines (`widgets::value_line`), so they
+  fit a narrow column too; commands' settings would then show ↺ against their defaults.
 - Several active objects at once (the grammar's sections showing "–" for values that differ):
   see Selection, several active layers.
 - Ask a few people who have never used Gausswerk to go through the first-run flow

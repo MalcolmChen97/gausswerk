@@ -128,7 +128,7 @@ impl GausswerkApp {
 }
 
 /// The row of section `title`: a hairline above if `line`, its title, a
-/// dot while it's edited, then at the right end the fold arrow, its row
+/// dot while it's edited ([`edited_dot`]), then at the right end the fold arrow, its row
 /// controls (disabled while `held`, with the reason) and its summary. A click on the row, off its controls, opens or
 /// folds it: returns whether it was clicked. The row is one button for
 /// assistive technology and tests, named by the title, so the title is
@@ -168,12 +168,13 @@ fn section_row(
     ui.painter()
         .galley(name.min + egui::vec2(0.4, 0.0), galley, text);
     if panel.edited(ctx) {
-        let dot = egui::pos2(name.right() + 9.0, rect.center().y);
-        ui.painter()
-            .circle_filled(dot, 3.0, visuals.hyperlink_color);
-        let at = egui::Rect::from_center_size(dot, egui::vec2(10.0, 10.0));
-        ui.interact(at, ui.id().with(("edited", title)), egui::Sense::hover())
-            .on_hover_text("Changed from its defaults.");
+        edited_dot(
+            ui,
+            (title, name.right() + 9.0, rect.center().y),
+            held,
+            panel,
+            ctx,
+        );
     }
     let summary = panel.summary(ctx);
     let right = egui::Rect::from_min_max(egui::pos2(name.right() + 20.0, rect.top()), rect.max);
@@ -200,4 +201,52 @@ fn section_row(
         },
     );
     row.clicked()
+}
+
+/// The dot at (`x`, `y`) on the row of section `title`, which isn't at its
+/// defaults. If the section can reset, the dot is a button that does,
+/// shown as ↺ under the pointer; not while edits are `held`, which its
+/// tooltip then says.
+fn edited_dot(
+    ui: &mut egui::Ui,
+    (title, x, y): (&str, f32, f32),
+    held: Option<&str>,
+    panel: &mut dyn Panel,
+    ctx: &mut EditorContext<'_>,
+) {
+    let dot = egui::pos2(x, y);
+    let at = egui::Rect::from_center_size(dot, egui::vec2(16.0, 16.0));
+    let resets = panel.can_reset() && held.is_none();
+    let sense = if resets {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let response = ui.interact(at, ui.id().with(("edited", title)), sense);
+    let accent = ui.visuals().hyperlink_color;
+    if resets && response.hovered() {
+        ui.painter().text(
+            dot,
+            egui::Align2::CENTER_CENTER,
+            icons::ARROW_COUNTER_CLOCKWISE,
+            egui::TextStyle::Body.resolve(ui.style()),
+            accent,
+        );
+    } else {
+        ui.painter().circle_filled(dot, 3.0, accent);
+    }
+    if !panel.can_reset() {
+        response.on_hover_text("Changed from its defaults.");
+        return;
+    }
+    // Not "Reset {title}": a value of the section may be named as it is.
+    let name = format!("Reset {title} section");
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, resets, &name));
+    let response = match held {
+        Some(why) => response.on_hover_text(format!("Changed from its defaults. {why}")),
+        None => response.on_hover_text("Changed from its defaults. Click to reset them all."),
+    };
+    if response.clicked() {
+        panel.reset(ctx);
+    }
 }

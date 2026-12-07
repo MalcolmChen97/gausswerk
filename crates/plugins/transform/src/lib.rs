@@ -415,7 +415,9 @@ impl TransformPanel {
         let mut fields = self
             .cloud_edit
             .map_or_else(|| TrsFields::from_trs(current), |(_, f)| f);
-        let (changed, active) = trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
+        let identity = Some(TrsFields::IDENTITY);
+        let uniform = &mut ctx.transform_mut().uniform_scale;
+        let (changed, active) = trs_fields(ui, &mut fields, identity, uniform);
         if changed {
             let start = self.cloud_edit.map_or(current, |(start, _)| start);
             self.cloud_edit = Some((start, fields));
@@ -428,9 +430,6 @@ impl TransformPanel {
                 ctx.commit_transform(delta, "Transform");
                 self.cloud_edit = None;
             }
-        }
-        if ui.button("Reset transform").clicked() && current != Trs::IDENTITY {
-            ctx.commit_transform(current.matrix().inverse(), "Reset Transform");
         }
     }
 
@@ -448,7 +447,13 @@ impl TransformPanel {
             return;
         }
         let mut fields = self.relative;
-        trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
+        let identity = Some(TrsFields::IDENTITY);
+        trs_fields(
+            ui,
+            &mut fields,
+            identity,
+            &mut ctx.transform_mut().uniform_scale,
+        );
         self.relative = fields;
         let delta = fields.delta_around(target.pivot, ctx.transform().axes(&target));
         let pending = fields != TrsFields::IDENTITY;
@@ -545,8 +550,14 @@ impl TransformPanel {
             .node_edit
             .filter(|(n, _)| *n == active)
             .map_or_else(|| TrsFields::from_trs(Trs::from_matrix(local)), |(_, f)| f);
-        let (changed, editing) =
-            trs_fields(ui, &mut fields, &mut ctx.transform_mut().uniform_scale);
+        // No defaults: an imported node's transform is where its file put
+        // it, not the identity.
+        let (changed, editing) = trs_fields(
+            ui,
+            &mut fields,
+            None,
+            &mut ctx.transform_mut().uniform_scale,
+        );
         if changed {
             self.node_edit = Some((active, fields));
         }
@@ -704,6 +715,23 @@ impl Panel for TransformPanel {
         doc.layers()
             .get(doc.active_layer())
             .is_some_and(|layer| layer.transform != Trs::IDENTITY)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    /// With a selection, no change waiting; else the active layer back
+    /// where it was loaded. (Never asked for a node, which isn't
+    /// [`Self::edited`].)
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        if ctx.target().is_selection() {
+            self.relative = TrsFields::IDENTITY;
+            return;
+        }
+        let doc = ctx.document();
+        let current = doc.layers()[doc.active_layer()].transform;
+        ctx.commit_transform(current.matrix().inverse(), "Reset Placement");
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

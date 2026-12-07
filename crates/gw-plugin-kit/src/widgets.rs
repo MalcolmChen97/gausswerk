@@ -397,17 +397,79 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
     auto
 }
 
-/// The label column's width on a line [`value_line`] or [`xyz_line`]
-/// lays out `width` wide: a share of the line, so the lines of a section,
-/// and of every section, line up, kept within what a label needs and what
-/// leaves the value room.
-fn label_width(width: f32) -> f32 {
-    (width * 0.36).clamp(48.0, 110.0)
+/// The widest the label column gets, as a share of its line: the rest is
+/// the value's.
+const LABEL_SHARE: f32 = 0.45;
+
+/// The widest label of the value lines laid out in one `Ui`, this pass and
+/// the one before, which sizes their label column so they line up (as a
+/// grid sizes its columns from the last pass).
+#[derive(Clone, Copy, Default)]
+struct Labels {
+    /// The pass `widest` is of.
+    pass: u64,
+    widest: f32,
+    /// The widest of the pass before.
+    last: f32,
+}
+
+/// Where the value lines laid out in `ui` keep their [`Labels`].
+fn labels_id(ui: &Ui) -> egui::Id {
+    ui.id().with("value line labels")
+}
+
+/// The label column's width on a line `width` wide in `ui`: as wide as
+/// its lines' widest label, up to [`LABEL_SHARE`] of the line.
+fn label_width(ui: &Ui, width: f32) -> f32 {
+    let labels = ui
+        .data(|d| d.get_temp::<Labels>(labels_id(ui)))
+        .unwrap_or_default();
+    let widest = if labels.pass == ui.ctx().cumulative_pass_nr() {
+        labels.last.max(labels.widest)
+    } else {
+        labels.widest
+    };
+    widest.min(width * LABEL_SHARE)
+}
+
+/// Counts `label`'s width among the widest of its lines in `ui`, where
+/// its column is `used` wide; if it needed more than that and could have
+/// had it, the pass is laid out again.
+fn measure_label(ui: &Ui, label: &str, used: f32, cap: f32) {
+    let natural = egui::WidgetText::from(label)
+        .into_galley(
+            ui,
+            Some(egui::TextWrapMode::Extend),
+            f32::INFINITY,
+            egui::TextStyle::Body,
+        )
+        .size()
+        .x;
+    let pass = ui.ctx().cumulative_pass_nr();
+    ui.data_mut(|d| {
+        let labels = d.get_temp_mut_or_default::<Labels>(labels_id(ui));
+        if labels.pass != pass {
+            *labels = Labels {
+                pass,
+                widest: 0.0,
+                last: labels.widest,
+            };
+        }
+        labels.widest = labels.widest.max(natural);
+    });
+    if natural > used + 0.5 && used < cap - 0.5 {
+        ui.ctx()
+            .request_discard("a value line's label column grows");
+    }
 }
 
 /// The narrowest a slider's rail gets on a value line: still a rail to
 /// drag, though the line is too narrow for its value.
 const MIN_RAIL: f32 = 16.0;
+
+/// The shortest a slider's rail gets beside its label: shorter, the label
+/// goes above the value ([`value_line`]).
+const MIN_SIDE_RAIL: f32 = 48.0;
 
 /// Where the parts of one value line go across the room `ui` has left: a
 /// label column, the value's column and, at the end, the column of its
@@ -416,11 +478,15 @@ const MIN_RAIL: f32 = 16.0;
 /// edge rather than drawn over its neighbour or past the panel.
 struct Line {
     label: egui::Rect,
+    /// The widest the label column could have been.
+    label_cap: f32,
     value: egui::Rect,
     end: egui::Rect,
     /// The lowest a part reached: a checkbox's text may wrap.
     bottom: f32,
-    /// Under which the value's column keeps what isn't a slider's rail.
+    /// Under which the value lines of a `Ui` keep the widest that isn't a
+    /// slider's rail in their value columns (its value, its text), so their
+    /// rails are as long as each other.
     id: egui::Id,
 }
 
@@ -443,7 +509,7 @@ impl Line {
         let end = egui::Rect::from_x_y_ranges(end_left..=room.right(), rows.clone());
         let label_right = room.left()
             + if label {
-                label_width(room.width())
+                label_width(ui, room.width())
             } else {
                 0.0
             };
@@ -460,10 +526,11 @@ impl Line {
         let value_right = value_right.max(value_left);
         Self {
             label: egui::Rect::from_x_y_ranges(room.left()..=label_right, rows.clone()),
+            label_cap: room.width() * LABEL_SHARE,
             value: egui::Rect::from_x_y_ranges(value_left..=value_right, rows),
             end,
             bottom: top + height,
-            id: ui.next_auto_id(),
+            id: ui.id().with("value line rest"),
         }
     }
 
@@ -491,7 +558,15 @@ impl Line {
     /// whole of it then in its tooltip).
     fn label(&mut self, ui: &mut Ui, label: &str) {
         let rect = self.label;
+        measure_label(ui, label, rect.width(), self.label_cap);
         self.cell(ui, rect, |ui| ui.add(egui::Label::new(label).truncate()));
+    }
+
+    /// What the value's column keeps beside a slider's rail: the widest
+    /// measured on the lines of its `Ui`, or a guess before any was.
+    fn rest(&self, ui: &Ui) -> f32 {
+        let guess = ui.spacing().interact_size.x + ui.spacing().item_spacing.x;
+        ui.data(|d| d.get_temp::<f32>(self.id)).unwrap_or(guess)
     }
 
     /// Runs `add` in the value's column, with sliders and combo boxes
@@ -500,9 +575,7 @@ impl Line {
     fn value<R>(&mut self, ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         let rect = self.value;
         let id = self.id;
-        let gap = ui.spacing().item_spacing.x;
-        let guess = ui.spacing().interact_size.x + gap;
-        let rest = ui.data(|d| d.get_temp::<f32>(id)).unwrap_or(guess);
+        let rest = self.rest(ui);
         let rail = (rect.width() - rest).max(MIN_RAIL);
         self.cell(ui, rect, |ui| {
             ui.spacing_mut().slider_width = rail;
@@ -530,7 +603,8 @@ impl Line {
 
 /// One value's line in a section: `label` in a column every line shares,
 /// the widget `add` makes for `value` as wide as the rest of the line
-/// allows (sliders and combo boxes fill it), and at its end, while
+/// allows (sliders and combo boxes fill it; where that leaves a slider
+/// too short a rail, the label goes on a line above), and at its end, while
 /// `value` isn't `default`, a reset button: it marks the value as changed,
 /// says the default in its tooltip ("Reset to `default_text`") and sets
 /// `value` back to `default`, the returned response then marked changed.
@@ -552,7 +626,13 @@ pub fn value_line<T: PartialEq + Clone>(
     add: impl FnOnce(&mut Ui, &mut T) -> Response,
 ) -> Response {
     let mut line = Line::new(ui, !label.is_empty(), true);
-    if !label.is_empty() {
+    if !label.is_empty() && line.value.width() - line.rest(ui) < MIN_SIDE_RAIL {
+        // Too narrow beside the label: it goes above.
+        line.label = line.label.with_max_x(line.end.right());
+        line.label(ui, label);
+        line.finish(ui);
+        line = Line::new(ui, false, true);
+    } else if !label.is_empty() {
         line.label(ui, label);
     }
     let mut response = line.value(ui, |ui| add(ui, value));
@@ -587,22 +667,23 @@ fn reset_button(ui: &mut Ui, name: &str, default_text: &str) -> Response {
 /// label goes above the fields ([`xyz_line`]).
 const MIN_XYZ_FIELD: f32 = 44.0;
 
-/// The columns of the X, Y and Z fields on a line laid out now in `ui`,
-/// and whether their label goes on a line above them, the line being too
-/// narrow for them beside it.
-fn xyz_layout(ui: &Ui) -> (bool, Line) {
-    let line = Line::new(ui, true, false);
+/// The columns of a line of X, Y and Z fields laid out now in `ui` (with a
+/// reset button's column if `reset`), and whether their label goes on a
+/// line above them, the line being too narrow for them beside it.
+fn xyz_layout(ui: &Ui, reset: bool) -> (bool, Line) {
+    let line = Line::new(ui, true, reset);
     let gap = xyz_gap(ui);
     let stacked = line.value.width() < 3.0 * MIN_XYZ_FIELD + 2.0 * gap;
     (stacked, line)
 }
 
 /// The X, Y and Z over the fields of the [`xyz_line`]s under it, each
-/// centred over its field.
-pub fn xyz_header(ui: &mut Ui) {
-    let (stacked, mut line) = xyz_layout(ui);
+/// centred over its field. `reset`: whether the lines have a default, and
+/// so a reset button's column.
+pub fn xyz_header(ui: &mut Ui, reset: bool) {
+    let (stacked, mut line) = xyz_layout(ui, reset);
     if stacked {
-        line = Line::new(ui, false, false);
+        line = Line::new(ui, false, reset);
     }
     for (axis, rect) in ["X", "Y", "Z"].into_iter().zip(xyz_columns(ui, line.value)) {
         line.cell(ui, rect, |ui| {
@@ -612,26 +693,40 @@ pub fn xyz_header(ui: &mut Ui) {
     line.finish(ui);
 }
 
+/// What an [`xyz_line`] did this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct XyzEdit {
+    /// A field changed the value, or the reset button did.
+    pub changed: bool,
+    /// A field is still being dragged or typed into.
+    pub editing: bool,
+    /// The reset button set the value to its default.
+    pub reset: bool,
+}
+
 /// A line of X, Y and Z number fields for `v`, under `label` (the label
-/// column [`value_line`]s have): the three share the rest of the line, each
-/// marked with its axis's color ([`axis_stripe`]). Where that column is
-/// too narrow for them, the label takes a line of its own above them and
-/// they the whole of the next. Returns whether a field changed `v`, and
-/// whether one is still being dragged or typed into.
+/// column [`value_line`]s have): the three share the rest of the line,
+/// each marked with its axis's color ([`axis_stripe`]). With a `default`,
+/// the line ends in a reset button while `v` isn't it, as a value line
+/// does. Where the line is too narrow for the fields beside the label, the
+/// label takes a line of its own above them.
 pub fn xyz_line(
     ui: &mut Ui,
     label: &str,
-    v: &mut gw_plugin_api::glam::Vec3,
+    (v, default): (
+        &mut gw_plugin_api::glam::Vec3,
+        Option<gw_plugin_api::glam::Vec3>,
+    ),
     speed: f64,
     suffix: &str,
-) -> (bool, bool) {
-    let (mut changed, mut active) = (false, false);
-    let (stacked, mut line) = xyz_layout(ui);
+) -> XyzEdit {
+    let mut edit = XyzEdit::default();
+    let (stacked, mut line) = xyz_layout(ui, default.is_some());
     if stacked {
         line.label = line.label.with_max_x(line.end.right());
         line.label(ui, label);
         line.finish(ui);
-        line = Line::new(ui, false, false);
+        line = Line::new(ui, false, default.is_some());
     } else {
         line.label(ui, label);
     }
@@ -647,11 +742,29 @@ pub fn xyz_line(
             axis_stripe(ui, &r, axis);
             r
         });
-        changed |= r.changed();
-        active |= r.dragged() || r.has_focus();
+        edit.changed |= r.changed();
+        edit.editing |= r.dragged() || r.has_focus();
+    }
+    if let Some(default) = default
+        && *v != default
+    {
+        let shown = format!(
+            "{}{suffix}, {}{suffix}, {}{suffix}",
+            default.x, default.y, default.z
+        );
+        let name = format!("Reset {label}");
+        let end = line.end;
+        if line
+            .cell(ui, end, |ui| reset_button(ui, &name, &shown))
+            .clicked()
+        {
+            *v = default;
+            edit.changed = true;
+            edit.reset = true;
+        }
     }
     line.finish(ui);
-    (changed, active)
+    edit
 }
 
 /// The gap between X, Y and Z fields.
@@ -730,8 +843,14 @@ mod tests {
             ui.checkbox(v, "Exposure applies to splats too")
         });
         let mut v = gw_plugin_api::glam::Vec3::new(position, 0.0, 1.0);
-        xyz_header(ui);
-        xyz_line(ui, "Position", &mut v, 0.01, "");
+        xyz_header(ui, true);
+        xyz_line(
+            ui,
+            "Position",
+            (&mut v, Some(gw_plugin_api::glam::Vec3::ZERO)),
+            0.01,
+            "",
+        );
     }
 
     /// As narrow as the column gets, the lines fit whole: the X, Y and Z
@@ -752,7 +871,16 @@ mod tests {
     /// Narrower still, what doesn't fit is cut at the panel's edge.
     #[test]
     fn value_lines_too_wide_are_cut_at_the_edge() {
-        let (shapes, panel) = shapes_in(120.0, |ui| lines(ui, -1234.5678));
+        let (shapes, panel) = shapes_in(120.0, |ui| {
+            lines(ui, -1234.5678);
+            let mut on = false;
+            value_line(ui, "Wide", (&mut on, &true), "on", |ui, _| {
+                ui.add_sized(
+                    [300.0, 18.0],
+                    egui::Button::new("A widget wider than the panel"),
+                )
+            });
+        });
         let unclipped = drawn(&shapes, false);
         assert!(
             unclipped.iter().any(|r| r.right() > panel.right() + 1.0),

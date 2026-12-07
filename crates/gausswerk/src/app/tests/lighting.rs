@@ -860,3 +860,39 @@ fn a_changed_value_resets_to_its_default() {
     harness.run_steps(2);
     assert_eq!(doc(&harness).lighting().sun_elevation, 20.0);
 }
+
+/// A section's dot resets the whole section as one undo step, and leaves
+/// the other sections' settings alone.
+#[test]
+fn a_section_resets_from_its_dot() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    light(harness.state_mut(), |l| {
+        l.sun = true;
+        l.sun_elevation = 20.0;
+        l.sun_intensity = 1.0;
+        l.exposure = 1.0;
+    });
+    run_from_palette(&mut harness, "sun");
+    harness.run_steps(2);
+    harness.get_by_label("Reset Sun section").click();
+    harness.run_steps(2);
+    let lighting = doc(&harness).lighting().clone();
+    let defaults = gw_plugin_api::LightingSettings::default();
+    assert!(!lighting.sun);
+    assert_eq!(lighting.sun_elevation, defaults.sun_elevation);
+    assert_eq!(lighting.sun_intensity, defaults.sun_intensity);
+    assert_eq!(lighting.exposure, 1.0, "Exposure isn't the Sun's");
+    assert_eq!(
+        harness.state().history.done_names().last(),
+        Some("Reset Sun")
+    );
+    // At its defaults, the dot is gone.
+    assert!(harness.query_by_label("Reset Sun section").is_none());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.run_steps(2);
+    assert_eq!(doc(&harness).lighting().sun_elevation, 20.0);
+    assert!(doc(&harness).lighting().sun);
+}

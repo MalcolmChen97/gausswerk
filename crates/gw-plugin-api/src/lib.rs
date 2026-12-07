@@ -741,6 +741,19 @@ pub trait Panel {
         false
     }
 
+    /// For a section: whether [`Self::reset`] puts it back at its
+    /// defaults, which makes the dot on its row a button that does. `false`
+    /// by default: the dot only marks it.
+    fn can_reset(&self) -> bool {
+        false
+    }
+
+    /// For a section that [`Self::can_reset`]: puts what it's about back at
+    /// the defaults [`Self::edited`] compares with, as one undo step named
+    /// "Reset" and its title. Called when its row's dot is clicked, while
+    /// it's [`Self::edited`] and edits can be made.
+    fn reset(&mut self, _ctx: &mut EditorContext<'_>) {}
+
     /// For a section: small controls on its row, at its right end before
     /// the summary, shown whether it's open or not: on/off settings as icon
     /// toggles (`gw_plugin_kit::widgets::icon_toggle`) named by their

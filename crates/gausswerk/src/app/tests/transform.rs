@@ -634,3 +634,46 @@ fn soft_move_carries_the_splats_near_the_selection() {
         );
     }
 }
+
+/// A Placement row's ↺ sets that row back; the section's dot, the whole
+/// transform. Each is one undo step.
+#[test]
+fn placement_resets_a_row_or_the_whole_transform() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let moved = gw_core::Trs {
+        translation: glam::Vec3::new(1.0, 2.0, 3.0),
+        rotation: glam::Quat::from_rotation_y(0.5),
+        scale: glam::Vec3::splat(2.0),
+    };
+    let change = LayerChange::Transform(moved);
+    make_edit(&mut harness, "Move", Edit::ChangeLayer { layer: 0, change });
+    open_panel(&mut harness, "Placement");
+    harness.run_steps(2);
+    harness.get_by_label("Reset Position").click();
+    harness.run_steps(2);
+    let t = doc(&harness).layers()[0].transform;
+    assert!(t.translation.length() < 1e-5, "{t:?}");
+    assert!(
+        (t.scale - glam::Vec3::splat(2.0)).length() < 1e-5,
+        "scale kept: {t:?}"
+    );
+    // Uniform scale doesn't spread a reset's ratio: all three are 1.
+    harness.state_mut().shared.transform_settings.uniform_scale = true;
+    harness.get_by_label("Reset Scale").click();
+    harness.run_steps(2);
+    let t = doc(&harness).layers()[0].transform;
+    assert!((t.scale - glam::Vec3::ONE).length() < 1e-5, "{t:?}");
+    harness.get_by_label("Reset Placement section").click();
+    harness.run_steps(2);
+    let t = doc(&harness).layers()[0].transform;
+    let turned = t.rotation.angle_between(glam::Quat::IDENTITY);
+    assert!(t.translation.length() < 1e-5 && turned < 1e-4, "{t:?}");
+    assert!((t.scale - glam::Vec3::ONE).length() < 1e-5, "{t:?}");
+    assert_eq!(
+        harness.state().history.done_names().last(),
+        Some("Reset Placement")
+    );
+}

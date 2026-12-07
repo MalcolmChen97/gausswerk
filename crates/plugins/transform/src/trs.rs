@@ -64,24 +64,47 @@ impl TrsFields {
     }
 }
 
-/// Edits all three rows; returns (changed, still being edited). `uniform`
-/// is the shared uniform-scale setting
+/// Edits all three rows; returns (changed, still being edited). With
+/// `defaults`, each row ends in a reset button while it differs from them.
+/// `uniform` is the shared uniform-scale setting
 /// (`gw_plugin_api::TransformSettings::uniform_scale`). Scales stay at least
 /// [`MIN_SCALE`] from zero.
-pub fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool) -> (bool, bool) {
+pub fn trs_fields(
+    ui: &mut egui::Ui,
+    fields: &mut TrsFields,
+    defaults: Option<TrsFields>,
+    uniform: &mut bool,
+) -> (bool, bool) {
     let before_scale = fields.scale;
-    let mut changed = false;
-    let mut active = false;
-    widgets::xyz_header(ui);
-    for (c, a) in [
-        widgets::xyz_line(ui, "Position", &mut fields.translation, 0.01, ""),
-        widgets::xyz_line(ui, "Rotation", &mut fields.rotation_deg, 0.5, "°"),
-        widgets::xyz_line(ui, "Scale", &mut fields.scale, 0.005, ""),
-    ] {
-        changed |= c;
-        active |= a;
-    }
-    if *uniform && fields.scale != before_scale {
+    widgets::xyz_header(ui, defaults.is_some());
+    let rows = [
+        widgets::xyz_line(
+            ui,
+            "Position",
+            (&mut fields.translation, defaults.map(|d| d.translation)),
+            0.01,
+            "",
+        ),
+        widgets::xyz_line(
+            ui,
+            "Rotation",
+            (&mut fields.rotation_deg, defaults.map(|d| d.rotation_deg)),
+            0.5,
+            "°",
+        ),
+        widgets::xyz_line(
+            ui,
+            "Scale",
+            (&mut fields.scale, defaults.map(|d| d.scale)),
+            0.005,
+            "",
+        ),
+    ];
+    let changed = rows.iter().any(|r| r.changed);
+    let active = rows.iter().any(|r| r.editing);
+    // A reset sets all three to the default; only a field typed or dragged
+    // spreads its ratio.
+    if *uniform && !rows[2].reset && fields.scale != before_scale {
         // Apply the edited component's ratio to all three.
         let ratio = (fields.scale / before_scale).to_array();
         let r = ratio
@@ -90,7 +113,8 @@ pub fn trs_fields(ui: &mut egui::Ui, fields: &mut TrsFields, uniform: &mut bool)
             .unwrap_or(1.0);
         fields.scale = before_scale * r;
     }
-    if fields.scale != before_scale {
+    // A reset's scale is the default's, of whichever sign.
+    if !rows[2].reset && fields.scale != before_scale {
         fields.scale = keep_off_zero(fields.scale, before_scale);
     }
     ui.checkbox(uniform, "Uniform scale").on_hover_text(
@@ -121,7 +145,7 @@ fn keep_off_zero(scale: Vec3, before: Vec3) -> Vec3 {
 
 /// Shows fields a gizmo drag is driving: read-only until the drag ends.
 pub fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
-    ui.add_enabled_ui(false, |ui| trs_fields(ui, &mut fields, &mut uniform));
+    ui.add_enabled_ui(false, |ui| trs_fields(ui, &mut fields, None, &mut uniform));
     ui.label(egui::RichText::new("Gizmo in use…").small().weak());
 }
 
@@ -145,7 +169,7 @@ mod tests {
         for _ in 0..2 {
             let mut out = ctx.run_ui(input(), |ui| {
                 let mut fields = TrsFields::IDENTITY;
-                trs_fields(ui, &mut fields, &mut false);
+                trs_fields(ui, &mut fields, None, &mut false);
             });
             // No renderer takes the font atlas: dropping it unhandled panics.
             out.textures_delta.clear();

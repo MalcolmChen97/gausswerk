@@ -104,6 +104,76 @@ fn set_lighting(ctx: &mut EditorContext<'_>, name: &str, lighting: LightingSetti
     ctx.edit(name, Edit::SetLighting { lighting });
 }
 
+/// Whether `s` differs from what `to_defaults` (a section's) makes of it:
+/// whether that section isn't at its defaults.
+fn differs(s: &LightingSettings, to_defaults: fn(&mut LightingSettings)) -> bool {
+    let mut defaults = s.clone();
+    to_defaults(&mut defaults);
+    defaults != *s
+}
+
+/// Puts a section's settings back at their defaults (`to_defaults`), one
+/// undo step named `name`.
+fn reset_lighting(ctx: &mut EditorContext<'_>, name: &str, to_defaults: fn(&mut LightingSettings)) {
+    let mut settings = ctx.lighting().clone();
+    to_defaults(&mut settings);
+    set_lighting(ctx, name, settings);
+}
+
+/// An angle as a value line's reset button says it.
+fn degrees(v: f32) -> String {
+    format!("{v}°")
+}
+
+/// A switch as a value line's reset button says it.
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+/// The Environment section's settings at their defaults.
+fn environment_defaults(s: &mut LightingSettings) {
+    let d = LightingSettings::default();
+    s.environment_intensity = d.environment_intensity;
+    s.environment_rotation = d.environment_rotation;
+    s.show_environment = d.show_environment;
+    s.background_blur = d.background_blur;
+}
+
+/// The Sun section's settings at their defaults, the sun off.
+fn sun_defaults(s: &mut LightingSettings) {
+    let d = LightingSettings::default();
+    s.sun = d.sun;
+    s.sun_azimuth = d.sun_azimuth;
+    s.sun_elevation = d.sun_elevation;
+    s.sun_intensity = d.sun_intensity;
+    s.sun_color = d.sun_color;
+    s.shadows = d.shadows;
+}
+
+/// The Relight section's settings at their defaults, relighting off.
+fn relight_defaults(s: &mut LightingSettings) {
+    let d = LightingSettings::default();
+    s.relight = d.relight;
+    s.captured_light = d.captured_light;
+    s.sky_occlusion = d.sky_occlusion;
+}
+
+/// The Contact Shadows section's settings at their defaults, off.
+fn contact_defaults(s: &mut LightingSettings) {
+    let d = LightingSettings::default();
+    s.contact_shadows = d.contact_shadows;
+    s.contact_strength = d.contact_strength;
+    s.contact_reach = d.contact_reach;
+}
+
+/// The Exposure section's settings at their defaults.
+fn exposure_defaults(s: &mut LightingSettings) {
+    let d = LightingSettings::default();
+    s.exposure = d.exposure;
+    s.tone_mapping = d.tone_mapping;
+    s.exposure_splats = d.exposure_splats;
+}
+
 /// A row's toggle of one of the lighting's switches: `on` picks it from
 /// the settings; a click flips it, one undo step named for `what`.
 fn toggle(
@@ -176,12 +246,22 @@ impl Panel for EnvironmentSection {
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        let (s, d) = (ctx.lighting(), LightingSettings::default());
-        ctx.environment().is_some()
-            || s.environment_intensity != d.environment_intensity
-            || s.environment_rotation != d.environment_rotation
-            || s.show_environment != d.show_environment
-            || s.background_blur != d.background_blur
+        ctx.environment().is_some() || differs(ctx.lighting(), environment_defaults)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    /// The default sky, and its settings at their defaults.
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        let mut lighting = ctx.lighting().clone();
+        environment_defaults(&mut lighting);
+        let mut edits = vec![Edit::SetLighting { lighting }];
+        if ctx.environment().is_some() {
+            edits.push(Edit::SetEnvironment { environment: None });
+        }
+        ctx.edit("Reset Environment", Edit::Batch(edits));
     }
 
     fn answered(&mut self, id: RequestId, answer: Answer, ctx: &mut EditorContext<'_>) {
@@ -251,13 +331,15 @@ impl Panel for SunSection {
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        let (s, d) = (ctx.lighting(), LightingSettings::default());
-        s.sun != d.sun
-            || s.sun_azimuth != d.sun_azimuth
-            || s.sun_elevation != d.sun_elevation
-            || s.sun_intensity != d.sun_intensity
-            || s.sun_color != d.sun_color
-            || s.shadows != d.shadows
+        differs(ctx.lighting(), sun_defaults)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        reset_lighting(ctx, "Reset Sun", sun_defaults);
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -310,10 +392,15 @@ impl Panel for RelightSection {
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        let (s, d) = (ctx.lighting(), LightingSettings::default());
-        s.relight != d.relight
-            || s.captured_light != d.captured_light
-            || s.sky_occlusion != d.sky_occlusion
+        differs(ctx.lighting(), relight_defaults)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        reset_lighting(ctx, "Reset Relight", relight_defaults);
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -377,10 +464,15 @@ impl Panel for ContactShadowsSection {
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        let (s, d) = (ctx.lighting(), LightingSettings::default());
-        s.contact_shadows != d.contact_shadows
-            || s.contact_strength != d.contact_strength
-            || s.contact_reach != d.contact_reach
+        differs(ctx.lighting(), contact_defaults)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        reset_lighting(ctx, "Reset Contact Shadows", contact_defaults);
     }
 
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -428,10 +520,15 @@ impl Panel for ExposureSection {
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        let (s, d) = (ctx.lighting(), LightingSettings::default());
-        s.exposure != d.exposure
-            || s.tone_mapping != d.tone_mapping
-            || s.exposure_splats != d.exposure_splats
+        differs(ctx.lighting(), exposure_defaults)
+    }
+
+    fn can_reset(&self) -> bool {
+        true
+    }
+
+    fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        reset_lighting(ctx, "Reset Exposure", exposure_defaults);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -631,27 +728,42 @@ impl EnvironmentSection {
 
 /// How the environment lights and shows.
 fn environment_settings_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
-    egui::Grid::new("environment")
-        .num_columns(2)
-        .show(ui, |ui| {
-            ui.label("Intensity");
-            ui.add(egui::Slider::new(
-                &mut settings.environment_intensity,
-                0.0..=4.0,
-            ));
-            ui.end_row();
-            ui.label("Rotation");
-            ui.add(
-                egui::Slider::new(&mut settings.environment_rotation, -180.0..=180.0).suffix("°"),
-            );
-            ui.end_row();
-        });
-    ui.checkbox(&mut settings.show_environment, "Show as background");
-    ui.add_enabled(
-        settings.show_environment,
-        egui::Slider::new(&mut settings.background_blur, 0.0..=1.0).text("Blur"),
-    )
-    .on_disabled_hover_text("Only when shown as background.");
+    let d = LightingSettings::default();
+    value_line(
+        ui,
+        "Intensity",
+        (
+            &mut settings.environment_intensity,
+            &d.environment_intensity,
+        ),
+        &d.environment_intensity.to_string(),
+        |ui, v| ui.add(egui::Slider::new(v, 0.0..=4.0)),
+    );
+    value_line(
+        ui,
+        "Rotation",
+        (&mut settings.environment_rotation, &d.environment_rotation),
+        &degrees(d.environment_rotation),
+        |ui, v| ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°")),
+    );
+    value_line(
+        ui,
+        "",
+        (&mut settings.show_environment, &d.show_environment),
+        on_off(d.show_environment),
+        |ui, v| ui.checkbox(v, "Show as background"),
+    );
+    let shown = settings.show_environment;
+    value_line(
+        ui,
+        "Blur",
+        (&mut settings.background_blur, &d.background_blur),
+        &d.background_blur.to_string(),
+        |ui, v| {
+            ui.add_enabled(shown, egui::Slider::new(v, 0.0..=1.0))
+                .on_disabled_hover_text("Only when shown as background.")
+        },
+    );
 }
 
 fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut LightingSettings) {
@@ -665,7 +777,6 @@ fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut
         {
             settings.match_sun_to(env);
         }
-        let degrees = |v: f32| format!("{v}°");
         value_line(
             ui,
             "Azimuth",
@@ -698,7 +809,7 @@ fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut
             ui,
             "",
             (&mut settings.shadows, &d.shadows),
-            if d.shadows { "on" } else { "off" },
+            on_off(d.shadows),
             |ui, v| {
                 ui.checkbox(v, "Hard shadows").on_hover_text(
                     "Meshes cast shadows in the sunlight, and so do splat layers that cast \
@@ -715,26 +826,39 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
     if !settings.relight {
         ui.label(egui::RichText::new(RELIGHT).small().weak());
     }
+    let d = LightingSettings::default();
     ui.add_enabled_ui(settings.relight, |ui| {
-        egui::Grid::new("relight").num_columns(2).show(ui, |ui| {
-            ui.label("Captured light").on_hover_text(
-                "How bright the sky was when the splats were captured, relative to the \
-                 environment map. Raise it if relit splats look too bright, lower it if \
-                 they look too dark.",
-            );
-            ui.add(
-                egui::Slider::new(&mut settings.captured_light, 0.25..=4.0)
-                    .logarithmic(true)
-                    .suffix("×"),
-            );
-            ui.end_row();
-        });
-        ui.checkbox(&mut settings.sky_occlusion, "Sky occlusion")
-            .on_hover_text(
-                "Work out how much of the sky each splat sees (worked out over a few frames \
-                 after changes), so places that saw little of the captured sky, like under \
-                 eaves and trees, still get the sun's full light.",
-            );
+        value_line(
+            ui,
+            "Captured light",
+            (&mut settings.captured_light, &d.captured_light),
+            &format!("{}×", d.captured_light),
+            |ui, v| {
+                ui.add(
+                    egui::Slider::new(v, 0.25..=4.0)
+                        .logarithmic(true)
+                        .suffix("×"),
+                )
+                .on_hover_text(
+                    "How bright the sky was when the splats were captured, relative to \
+                         the environment map. Raise it if relit splats look too bright, lower \
+                         it if they look too dark.",
+                )
+            },
+        );
+        value_line(
+            ui,
+            "",
+            (&mut settings.sky_occlusion, &d.sky_occlusion),
+            on_off(d.sky_occlusion),
+            |ui, v| {
+                ui.checkbox(v, "Sky occlusion").on_hover_text(
+                    "Work out how much of the sky each splat sees (worked out over a few \
+                     frames after changes), so places that saw little of the captured sky, \
+                     like under eaves and trees, still get the sun's full light.",
+                )
+            },
+        );
         ui.label(
             egui::RichText::new(
                 "Works best on matte surfaces captured under an overcast sky. Reflections \
@@ -768,48 +892,71 @@ fn contact_shadows_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
     if !settings.contact_shadows {
         ui.label(egui::RichText::new(CONTACT).small().weak());
     }
+    let d = LightingSettings::default();
     ui.add_enabled_ui(settings.contact_shadows, |ui| {
-        egui::Grid::new("contact shadows")
-            .num_columns(2)
-            .show(ui, |ui| {
-                ui.label("Strength");
-                ui.add(egui::Slider::new(&mut settings.contact_strength, 0.0..=1.0));
-                ui.end_row();
-                ui.label("Reach")
-                    .on_hover_text("How far away things still block the sky, in mesh sizes.");
-                ui.add(egui::Slider::new(&mut settings.contact_reach, 0.5..=20.0).suffix("×"));
-                ui.end_row();
-            });
+        value_line(
+            ui,
+            "Strength",
+            (&mut settings.contact_strength, &d.contact_strength),
+            &d.contact_strength.to_string(),
+            |ui, v| ui.add(egui::Slider::new(v, 0.0..=1.0)),
+        );
+        value_line(
+            ui,
+            "Reach",
+            (&mut settings.contact_reach, &d.contact_reach),
+            &format!("{}×", d.contact_reach),
+            |ui, v| {
+                ui.add(egui::Slider::new(v, 0.5..=20.0).suffix("×"))
+                    .on_hover_text("How far away things still block the sky, in mesh sizes.")
+            },
+        );
     });
 }
 
 fn output_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
-    egui::Grid::new("output").num_columns(2).show(ui, |ui| {
-        ui.label("Exposure");
-        ui.add(egui::Slider::new(&mut settings.exposure, -6.0..=6.0).suffix(" EV"));
-        ui.end_row();
-        ui.label("Tone mapping");
-        egui::ComboBox::from_id_salt("tone mapping")
-            .selected_text(settings.tone_mapping().label())
-            .show_ui(ui, |ui| {
-                for (i, t) in ToneMapping::ALL.iter().enumerate() {
-                    ui.selectable_value(&mut settings.tone_mapping, i, t.label());
-                }
-            })
-            .response
-            .on_hover_text(
-                "For meshes and relit splats; other splats keep the look they were captured \
+    let d = LightingSettings::default();
+    value_line(
+        ui,
+        "Exposure",
+        (&mut settings.exposure, &d.exposure),
+        &format!("{} EV", d.exposure),
+        |ui, v| ui.add(egui::Slider::new(v, -6.0..=6.0).suffix(" EV")),
+    );
+    value_line(
+        ui,
+        "Tone mapping",
+        (&mut settings.tone_mapping, &d.tone_mapping),
+        d.tone_mapping().label(),
+        |ui, v| {
+            let selected = ToneMapping::ALL.get(*v).copied().unwrap_or_default();
+            egui::ComboBox::from_id_salt("tone mapping")
+                .selected_text(selected.label())
+                .show_ui(ui, |ui| {
+                    for (i, t) in ToneMapping::ALL.iter().enumerate() {
+                        ui.selectable_value(v, i, t.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "For meshes and relit splats; other splats keep the look they were captured \
                  with. PBR Neutral leaves all but the brightest colors nearly unchanged, so \
                  meshes match unrelit splats best.",
-            );
-    });
-    ui.checkbox(
-        &mut settings.exposure_splats,
-        "Exposure applies to splats too",
-    )
-    .on_hover_text(
-        "Brighten or darken the splats with the meshes, so they keep matching. Splats have \
-         nothing above white, so brightening them clips their highlights.",
+                )
+        },
+    );
+    value_line(
+        ui,
+        "",
+        (&mut settings.exposure_splats, &d.exposure_splats),
+        on_off(d.exposure_splats),
+        |ui, v| {
+            ui.checkbox(v, "Exposure applies to splats too")
+                .on_hover_text(
+                    "Brighten or darken the splats with the meshes, so they keep matching. Splats \
+                 have nothing above white, so brightening them clips their highlights.",
+                )
+        },
     );
 }
 

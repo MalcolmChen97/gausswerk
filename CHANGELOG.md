@@ -179,17 +179,23 @@ only.
 - **Preferences** (Edit ▸ Preferences, Ctrl+,) holds the theme and the navigation
   settings: fly speed, eye height, look and orbit speed, zoom to the cursor, smoothing
   and inverted look.
-- **A changed value in the Sun section has ↺ at its line's end**: its tooltip says the
-  default, and a click sets it back as one undo step.
-- **The sections fit a narrow column**: sliders take the room their line has, X, Y and Z
-  fields (Placement, a crop volume) go under their label when the column is too narrow for
-  them beside it, and nothing is drawn past the column's edge over the viewport.
+- **A changed value in a section has ↺ at its line's end** (the Scene's lighting and Units,
+  a layer's Placement, Look and Light): its tooltip says the default, and a click sets it
+  back as one undo step. **The dot on a section's row resets the whole section**, as ↺
+  under the pointer. They replace Placement's Reset transform, Look's Reset color and
+  Units' Clear.
+- **The sections fit a narrow column**: sliders take the room their line has, a section's
+  labels take the width the widest needs, a slider or X, Y and Z fields go under their
+  label when the column is too narrow for them beside it, and nothing is drawn past the
+  column's edge over the viewport.
 
 ### Plugin API
 
 - **`widgets::value_line`** lays out one value of a section: its label, its widget as wide
   as the line allows, and ↺ while it isn't at its default. **`widgets::xyz_line`** and
-  **`xyz_header`** do X, Y and Z fields the same way.
+  **`xyz_header`** do X, Y and Z fields the same way, with ↺ when given a default.
+- **`Panel::can_reset` and `Panel::reset`**: a section that can reset has its row's dot
+  reset it.
 - **Breaking: `Busy` has a `preview` field**: the command with handles whose preview
   shows. Edits (`ctx.edit`, `edit_named`, `commit_transform`) asked meanwhile from any
   context but that command's are dropped, and `can_edit()` is false there. Build a `Busy`
