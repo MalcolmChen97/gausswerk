@@ -21,7 +21,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::Slot;
-use gw_plugin_kit::widgets::{PanelJob, icon_toggle_help, value_line};
+use gw_plugin_kit::widgets::{PanelJob, icon_toggle_default, value_line};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;
@@ -175,7 +175,8 @@ fn exposure_defaults(s: &mut LightingSettings) {
 }
 
 /// A row's toggle of one of the lighting's switches: `on` picks it from
-/// the settings; a click flips it, one undo step named for `what`.
+/// the settings; a click flips it, one undo step named for `what`. Marked
+/// while it isn't at its default.
 fn toggle(
     ui: &mut egui::Ui,
     ctx: &mut EditorContext<'_>,
@@ -185,7 +186,8 @@ fn toggle(
 ) {
     let mut settings = ctx.lighting().clone();
     let was = *on(&mut settings);
-    if icon_toggle_help(ui, was, icon, label, hint).clicked() {
+    let default = *on(&mut LightingSettings::default());
+    if icon_toggle_default(ui, (was, default), icon, label, hint).clicked() {
         *on(&mut settings) = !was;
         let verb = if was { "Off" } else { "On" };
         set_lighting(ctx, &format!("Turn {what} {verb}"), settings);

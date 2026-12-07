@@ -134,6 +134,43 @@ pub fn icon_toggle_help(
     response.on_hover_ui(help_tooltip(label, help))
 }
 
+/// Like [`icon_toggle_help`], for a setting with a default (a section
+/// row's on/off settings, [`gw_plugin_api::Panel::row_ui`]): while
+/// `selected` isn't `default`, a badge in the accent on its corner marks it
+/// as changed, as the dot on a section's row marks the section, and its
+/// tooltip says so under `help`.
+pub fn icon_toggle_default(
+    ui: &mut Ui,
+    (selected, default): (bool, bool),
+    icon: &str,
+    label: &str,
+    help: &str,
+) -> Response {
+    let button = egui::Button::selectable(selected, RichText::new(icon).size(ICON_SIZE));
+    let response = ui.add(button);
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Button, response.enabled(), selected, label)
+    });
+    if selected == default {
+        return response.on_hover_ui(help_tooltip(label, help));
+    }
+    // On the corner, ringed in the background's color so it reads on the
+    // button's fill (the accent's own, when it's on) and off it.
+    let at = response.rect.right_top() + egui::vec2(-2.0, 2.0);
+    let painter = ui.painter();
+    painter.circle(
+        at,
+        3.0,
+        ui.visuals().hyperlink_color,
+        egui::Stroke::new(1.5, ui.visuals().panel_fill),
+    );
+    let default = if default { "on" } else { "off" };
+    response.on_hover_ui(move |ui| {
+        help_tooltip(label, help)(ui);
+        ui.label(RichText::new(format!("Changed: {default} by default.")).weak());
+    })
+}
+
 /// Like [`icon_toggle`], with `value` set to `option` when clicked.
 pub fn icon_value<T: PartialEq>(
     ui: &mut Ui,
@@ -917,6 +954,22 @@ mod tests {
             end > panel.right() - 40.0 && end <= panel.right(),
             "ends at {end}"
         );
+    }
+
+    /// A toggle off its default has a badge; at its default, none.
+    #[test]
+    fn a_toggle_off_its_default_has_a_badge() {
+        let circles = |on: bool| {
+            let (shapes, _) = shapes_in(200.0, |ui| {
+                icon_toggle_default(ui, (on, false), icons::SUN, "Sun", "");
+            });
+            shapes
+                .iter()
+                .filter(|s| matches!(s.shape, egui::Shape::Circle(_)))
+                .count()
+        };
+        assert_eq!(circles(false), 0);
+        assert_eq!(circles(true), 1);
     }
 
     #[test]

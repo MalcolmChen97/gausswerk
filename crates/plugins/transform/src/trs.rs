@@ -39,6 +39,33 @@ impl TrsFields {
         Quat::from_euler(EulerRot::XYZ, r.x, r.y, r.z)
     }
 
+    /// The transform the fields stand for, edited from `base`: a part
+    /// they leave as `base` shows it stays exactly `base`'s, and a part
+    /// changed in them is taken as given. Going through a matrix instead
+    /// (`to_trs` times `base` inverted, applied to `base`) gives every part
+    /// back a few ulps off, so a reset wouldn't land on its default, and a
+    /// turn read back from degrees comes out a hair off.
+    pub fn onto(self, base: Trs) -> Trs {
+        let shown = Self::from_trs(base);
+        Trs {
+            translation: if self.translation == shown.translation {
+                base.translation
+            } else {
+                self.translation
+            },
+            rotation: if self.rotation_deg == shown.rotation_deg {
+                base.rotation
+            } else {
+                self.rotation()
+            },
+            scale: if self.scale == shown.scale {
+                base.scale
+            } else {
+                self.scale
+            },
+        }
+    }
+
     pub fn to_trs(self) -> Trs {
         Trs {
             translation: self.translation,
@@ -202,6 +229,28 @@ mod tests {
                 "header at x {header}, its field at x {field}"
             );
         }
+    }
+
+    /// A part reset to its default is exactly it; a part left alone is
+    /// exactly what it was.
+    #[test]
+    fn fields_onto_a_transform_keep_what_they_dont_change() {
+        let base = Trs {
+            translation: Vec3::new(0.3, 0.1, 0.0),
+            rotation: Quat::from_euler(EulerRot::XYZ, 0.2, 0.5, 0.1),
+            scale: Vec3::splat(1.3),
+        };
+        let mut fields = TrsFields::from_trs(base);
+        fields.translation = Vec3::ZERO;
+        let moved = fields.onto(base);
+        assert_eq!(moved.translation, Vec3::ZERO);
+        assert_eq!((moved.rotation, moved.scale), (base.rotation, base.scale));
+        fields.rotation_deg = Vec3::ZERO;
+        assert_eq!(fields.onto(base).rotation, Quat::IDENTITY);
+        assert_eq!(
+            TrsFields::from_trs(fields.onto(base)).rotation_deg,
+            Vec3::ZERO
+        );
     }
 
     #[test]

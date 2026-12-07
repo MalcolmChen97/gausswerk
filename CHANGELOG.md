@@ -183,7 +183,9 @@ only.
   a layer's Placement, Look and Light): its tooltip says the default, and a click sets it
   back as one undo step. **The dot on a section's row resets the whole section**, as ↺
   under the pointer. They replace Placement's Reset transform, Look's Reset color and
-  Units' Clear.
+  Units' Clear. **An on/off toggle on a section's row has a badge while it isn't at its
+  default** (Sun, Relight, Contact Shadows, a layer's casts, receives and relit), and its
+  tooltip says the default.
 - **The sections fit a narrow column**: sliders take the room their line has, a section's
   labels take the width the widest needs, a slider or X, Y and Z fields go under their
   label when the column is too narrow for them beside it, and nothing is drawn past the
@@ -196,6 +198,8 @@ only.
   **`xyz_header`** do X, Y and Z fields the same way, with ↺ when given a default.
 - **`Panel::can_reset` and `Panel::reset`**: a section that can reset has its row's dot
   reset it.
+- **`widgets::icon_toggle_default`**: a row's on/off toggle with a default, marked while it
+  isn't at it.
 - **Breaking: `Busy` has a `preview` field**: the command with handles whose preview
   shows. Edits (`ctx.edit`, `edit_named`, `commit_transform`) asked meanwhile from any
   context but that command's are dropped, and `can_edit()` is false there. Build a `Busy`

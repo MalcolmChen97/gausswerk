@@ -423,12 +423,17 @@ impl TransformPanel {
             self.cloud_edit = Some((start, fields));
         }
         if let Some((start, fields)) = self.cloud_edit {
-            let delta = fields.to_trs().matrix() * start.matrix().inverse();
             if active {
+                let delta = fields.to_trs().matrix() * start.matrix().inverse();
                 ctx.preview_transform(delta);
             } else {
-                ctx.commit_transform(delta, "Transform");
+                // The layer's transform as the fields have it, not a move
+                // by their difference: see `TrsFields::onto`.
                 self.cloud_edit = None;
+                let transform = fields.onto(start);
+                if transform != start {
+                    set_layer_transform(ctx, "Transform", transform);
+                }
             }
         }
     }
@@ -604,6 +609,14 @@ impl TransformPanel {
     }
 }
 
+/// Sets the active layer's transform to `transform`, one undo step named
+/// `name`.
+fn set_layer_transform(ctx: &mut EditorContext<'_>, name: &str, transform: Trs) {
+    let layer = ctx.document().active_layer();
+    let change = LayerChange::Transform(transform);
+    ctx.edit(name, Edit::ChangeLayer { layer, change });
+}
+
 /// The active layer's own transform, read only: with splats selected the
 /// fields are relative to the selection, and edits of the whole scene (Level
 /// Scene, Set length) change the layers' transforms.
@@ -729,9 +742,7 @@ impl Panel for TransformPanel {
             self.relative = TrsFields::IDENTITY;
             return;
         }
-        let doc = ctx.document();
-        let current = doc.layers()[doc.active_layer()].transform;
-        ctx.commit_transform(current.matrix().inverse(), "Reset Placement");
+        set_layer_transform(ctx, "Reset Placement", Trs::IDENTITY);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

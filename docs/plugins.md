@@ -221,7 +221,8 @@ and is a command's button on the commands rail.
   settings; `Panel::edited` puts a dot on it while the section isn't at its defaults, which
   resets the section when clicked if `Panel::can_reset` (`Panel::reset` makes the edit, one undo
   step named "Reset" and the title);
-  `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle`;
+  `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle_default`,
+  which marks one that isn't at its default as the dot marks the section; `widgets::icon_toggle`;
   `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
   shows a further `on_hover_text` as a second card), changed without opening it (a choice
   between modes goes inside, in words). The `Section` gives its group (Placement,

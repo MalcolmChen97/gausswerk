@@ -155,8 +155,8 @@ or on the Scene.
    not last.
 3. **A closed row can be read.** The title; a dot when the section isn't at its defaults (under the
    pointer ↺: a click resets the whole section, one undo step); on/off
-   settings as icon toggles on the row (never a choice between modes, which goes inside as
-   words); and at most a summary that is a plain fact, a word or a number ("8 cameras", "None"). A
+   settings as icon toggles on the row, each with a badge while it isn't at its default (never a
+   choice between modes, which goes inside as words); and at most a summary that is a plain fact, a word or a number ("8 cameras", "None"). A
    summary never describes settings in prose or says what changed.
 4. **Two levels inside.** The common settings show; the rest is under an "Advanced" fold that the
    shell draws the same way everywhere.

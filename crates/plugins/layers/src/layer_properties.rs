@@ -6,7 +6,7 @@ use gw_plugin_api::egui;
 use gw_plugin_api::{
     ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{icon_toggle_help, value_line};
+use gw_plugin_kit::widgets::{icon_toggle_default, value_line};
 
 use crate::LayersPanel;
 
@@ -196,12 +196,13 @@ impl Panel for LightSection {
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document().active_layer();
         let layer = ctx.document().layers()[index].clone();
+        let default = Layer::new("");
         ui.spacing_mut().item_spacing.x = 2.0;
         // Right to left: the last one first.
         if !layer.is_mesh()
-            && icon_toggle_help(
+            && icon_toggle_default(
                 ui,
-                layer.relit,
+                (layer.relit, default.relit),
                 icons::SUN,
                 "Relit",
                 "Follows the environment and the sun when splats are relit (the \
@@ -214,9 +215,9 @@ impl Panel for LightSection {
             LayersPanel::change_layer(ctx, index, "Relit", change);
         }
         let mut contact = layer.contact_shadows;
-        if icon_toggle_help(
+        if icon_toggle_default(
             ui,
-            contact.receives,
+            (contact.receives, default.contact_shadows.receives),
             icons::SQUARE_HALF_BOTTOM,
             "Receives shadows",
             &format!("{CONTACT}\n\nGets darker where something blocks its sky."),
@@ -225,9 +226,9 @@ impl Panel for LightSection {
         {
             contact.receives = !contact.receives;
         }
-        if icon_toggle_help(
+        if icon_toggle_default(
             ui,
-            contact.casts,
+            (contact.casts, default.contact_shadows.casts),
             icons::CIRCLE_HALF_TILT,
             "Casts shadows",
             &format!(
