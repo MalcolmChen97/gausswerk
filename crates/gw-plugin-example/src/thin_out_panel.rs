@@ -6,11 +6,16 @@
 //! [`EditorContext`]: the document (read-only) and ways to ask the app for
 //! things. Edits are [`gw_core::Edit`]s handed over with `ctx.edit`, so
 //! they land in the undo history like every built-in edit.
+//!
+//! Its settings are value lines ([`value_line`]), as the built-in
+//! commands' are: a label, the field, and ↺ while the value isn't the
+//! panel's `Default`, which sets it back.
 
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, icons, serde_json};
+use gw_plugin_kit::widgets::value_line;
 
 /// The panel's settings, remembered between sessions (see
 /// `save_settings`). serde comes through the plugin API, so `crate` tells
@@ -62,27 +67,44 @@ impl Panel for ThinOutPanel {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
-        ui.label(
-            "Keeps a random share of the selected splats selected and deselects \
-             the rest. Delete what's left selected to thin out the area.",
+        let d = Self::default();
+        value_line(
+            ui,
+            "Keep",
+            (&mut self.keep, &d.keep),
+            &format!("{} %", d.keep * 100.0),
+            |ui, keep| {
+                // Stored as a share, shown as a percentage.
+                let mut percent = *keep * 100.0;
+                let response = ui
+                    .add(egui::Slider::new(&mut percent, 1.0..=99.0).suffix(" %"))
+                    .on_hover_text("The share of the selected splats kept selected.");
+                if response.changed() {
+                    *keep = percent / 100.0;
+                }
+                response
+            },
         );
-        let mut percent = self.keep * 100.0;
-        if ui
-            .add(
-                egui::Slider::new(&mut percent, 1.0..=99.0)
-                    .suffix(" %")
-                    .text("Keep selected"),
-            )
-            .changed()
-        {
-            self.keep = percent / 100.0;
-        }
-        ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut self.seed).prefix("Seed "));
-            if ui.button("New seed").clicked() {
-                self.seed = self.seed.wrapping_add(1);
-            }
-        });
+        value_line(
+            ui,
+            "Seed",
+            (&mut self.seed, &d.seed),
+            &d.seed.to_string(),
+            |ui, seed| {
+                let field = ui.add(egui::DragValue::new(seed)).on_hover_text(
+                    "Picks which splats are kept: the same seed keeps the same ones.",
+                );
+                let mut new = ui
+                    .button(icons::DICE_FIVE)
+                    .on_hover_text("A new seed, which keeps other splats.");
+                if new.clicked() {
+                    *seed = seed.wrapping_add(1);
+                    new.mark_changed();
+                }
+                // One response for the line: changed if either changed it.
+                field | new
+            },
+        );
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
@@ -92,6 +114,9 @@ impl Panel for ThinOutPanel {
             .why_no_edit()
             .or((ctx.target().selected == 0).then(|| "Select some splats first.".into()));
         Some(CommandAction {
+            hint: "Keeps a random share of the selected splats selected and deselects the \
+                   rest: delete what's left selected to thin out the area."
+                .into(),
             why_not,
             ..CommandAction::new("Thin out selection")
         })

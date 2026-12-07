@@ -27,6 +27,11 @@
 //! `ctx.scene().mesh` and an outline with `ctx.scene().line_strip`. Unlike the
 //! 2D painter's shapes, these are depth tested: the opaque outline hides
 //! the splats behind it, and meshes in front hide both.
+//!
+//! Its settings are value lines, as the built-in commands' are:
+//! [`widgets::value_line`] and [`widgets::checkbox_line`] show ↺ while a
+//! setting isn't the panel's `Default`, and [`widgets::labeled_line`] lines
+//! up what has no default (the buttons, the heights measured).
 
 use std::sync::Arc;
 
@@ -279,55 +284,65 @@ impl Panel for HeightPanel {
         if self.colored && others {
             self.colored = false;
         }
-        ui.label("Splats above a height, along the scene's up axis (a filter run on the GPU).");
-        ui.horizontal(|ui| {
-            ui.label("Height");
-            if ui
-                .add(egui::DragValue::new(&mut self.height).speed(0.01))
-                .changed()
-            {
-                // The count was for the height before.
-                self.counted = None;
-            }
-            // Counting changes nothing: the result line shows what Select
-            // above would select.
-            if ui
-                .add_enabled(
-                    ctx.can_edit() && self.counting.is_none(),
-                    egui::Button::new("Count above"),
-                )
-                .clicked()
-            {
-                let id = RequestId::new();
-                ctx.ask(id, Request::Hits(self.filter(ctx)));
-                self.counting = Some(id);
-            }
+        let d = Self::default();
+        let height = widgets::value_line(
+            ui,
+            "Height",
+            (&mut self.height, &d.height),
+            &d.height.to_string(),
+            |ui, height| {
+                ui.add(egui::DragValue::new(height).speed(0.01))
+                    .on_hover_text("Along the scene's up axis, in its units.")
+            },
+        );
+        if height.changed() {
+            // The count was for the height before.
+            self.counted = None;
+        }
+        // No label: the buttons line up with the fields.
+        widgets::labeled_line(ui, "", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                // Counting changes nothing: the result line shows what
+                // Select above would select.
+                if ui
+                    .add_enabled(
+                        ctx.can_edit() && self.counting.is_none(),
+                        egui::Button::new("Count above"),
+                    )
+                    .clicked()
+                {
+                    let id = RequestId::new();
+                    ctx.ask(id, Request::Hits(self.filter(ctx)));
+                    self.counting = Some(id);
+                }
+                // Measuring changes nothing, so it doesn't wait for
+                // `can_edit`.
+                if ui
+                    .add_enabled(
+                        self.measuring.is_none(),
+                        egui::Button::new("Measure heights"),
+                    )
+                    .clicked()
+                {
+                    let id = RequestId::new();
+                    ctx.ask(id, Request::Values(self.heights(ctx)));
+                    self.measuring = Some(id);
+                }
+            });
         });
-        ui.separator();
-        // Measuring changes nothing, so it doesn't wait for `can_edit`.
-        if ui
-            .add_enabled(
-                self.measuring.is_none(),
-                egui::Button::new("Measure heights"),
-            )
-            .clicked()
-        {
-            let id = RequestId::new();
-            ctx.ask(id, Request::Values(self.heights(ctx)));
-            self.measuring = Some(id);
+        if let Some(measured) = &self.measured {
+            widgets::labeled_line(ui, "Heights", |ui| {
+                // Wrapped: a line cuts what's too wide for the column.
+                let text = match measured {
+                    Ok(summary) => egui::RichText::new(summary),
+                    Err(error) => egui::RichText::new(error).color(ui.visuals().error_fg_color),
+                };
+                ui.add(egui::Label::new(text).wrap())
+            });
         }
-        match &self.measured {
-            Some(Ok(summary)) => {
-                ui.label(summary);
-            }
-            Some(Err(error)) => {
-                ui.colored_label(ui.visuals().error_fg_color, error);
-            }
-            None => {}
-        }
-        ui.checkbox(&mut self.colored, "Color by height");
+        widgets::checkbox_line(ui, "Color by height", (&mut self.colored, d.colored));
         self.update_colors(ctx);
-        ui.checkbox(&mut self.show_plane, "Show the plane");
+        widgets::checkbox_line(ui, "Show the plane", (&mut self.show_plane, d.show_plane));
         // The overlay can't see the camera's up axis, and finding the
         // bounds takes a while on big scenes, so it's worked out here, once
         // per edit.
