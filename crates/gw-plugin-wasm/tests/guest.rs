@@ -499,6 +499,7 @@ fn with_busy_context<R>(
         up_frame: Quat::IDENTITY,
         eye: Vec3::Z,
         orthographic: false,
+        fov_y: 1.0,
     };
     let ctx = EditorContext::new(
         doc,
@@ -838,7 +839,16 @@ impl App {
             view: Mat4::IDENTITY,
             proj: Mat4::IDENTITY,
         };
-        let ctx = OverlayContext::new(&self.doc, ui.painter(), &scene, ui.max_rect(), view);
+        let camera = CameraFocus {
+            target: Vec3::ZERO,
+            distance: 1.0,
+            up_frame: Quat::IDENTITY,
+            eye: Vec3::Z,
+            orthographic: false,
+            fov_y: 1.0,
+        };
+        let rect = ui.max_rect();
+        let ctx = OverlayContext::new(&self.doc, ui.painter(), &scene, rect, (view, camera));
         for panel in self.registry.panels_mut() {
             panel.viewport_overlay(&ctx);
         }

@@ -1,6 +1,7 @@
 //! Output: Render Image saves the view as the viewport shows it.
 
 use super::*;
+use gw_plugin_api::ActiveObject;
 
 /// A file of its own in the temp folder, gone if it was there.
 fn temp_file(name: &str) -> std::path::PathBuf {
@@ -111,6 +112,71 @@ fn render_image_of_another_shape_shows_what_its_frame_holds() {
     assert!(is_red(picture.get_pixel(150, 150).0));
     let corner = picture.get_pixel(2, 2).0;
     assert!(!is_red(corner) && corner[3] == 255, "{corner:?}");
+}
+
+/// View → Save View keeps the camera as an object: listed, active, with
+/// its section. Its row's button goes back to it, and Set from viewport
+/// moves it, as an undo step.
+#[test]
+fn saved_views_keep_the_camera_to_go_back_to() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    run_from_palette(&mut harness, "Save View");
+    harness.run_steps(2);
+    let saved = harness.state().camera.pose();
+    let views = doc(&harness).views().to_vec();
+    assert_eq!(views.len(), 1);
+    assert_eq!((views[0].name.as_str(), views[0].pose), ("View 1", saved));
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::View(0))
+    );
+    // Its row and its header, and its section with the camera.
+    assert_eq!(harness.query_all_by_label_contains("View 1").count(), 2);
+    harness.get_by_label_contains("Perspective · 50°");
+    harness.get_by_label("Looks at");
+    shot(&mut harness, "saved_view");
+
+    // Orbited away, the row's button goes back.
+    harness.state_mut().camera.orbit(0.8, 0.3);
+    harness.state_mut().camera.distance *= 3.0;
+    harness.step();
+    assert!(harness.state().camera.eye().distance(saved.eye) > 0.1);
+    shot(&mut harness, "saved_view_seen");
+    harness.get_by_label(gw_plugin_api::icons::SIGN_IN).click();
+    harness.run_steps(2);
+    let back = harness.state().camera.pose();
+    assert!(back.eye.abs_diff_eq(saved.eye, 1e-3), "{back:?} {saved:?}");
+    assert!(back.target.abs_diff_eq(saved.target, 1e-5));
+
+    // Set from viewport makes it the camera as it is, as an undo step.
+    harness.state_mut().camera.orbit(-0.5, 0.0);
+    harness.step();
+    harness.get_by_label("Set from viewport").click();
+    harness.run_steps(2);
+    let here = harness.state().camera.pose();
+    assert_eq!(doc(&harness).views()[0].pose, here);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Set View from Viewport")
+    );
+    harness.state_mut().undo_document();
+    harness.step();
+    assert_eq!(doc(&harness).views()[0].pose, saved);
+
+    // Deleted from its header's menu, the layer is active again.
+    harness
+        .get_by_label(gw_plugin_api::icons::DOTS_THREE)
+        .click();
+    harness.run_steps(2);
+    harness.get_by_label("Delete").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).views().is_empty());
+    let object = harness.state().shared.active_object;
+    let object = super::super::shared::Shared::active_object(object, doc(&harness));
+    assert_eq!(object, ActiveObject::Layer(0));
 }
 
 #[test]

@@ -54,7 +54,7 @@ impl Default for ViewSettings {
 }
 
 /// A camera move asked for with [`crate::EditorContext::move_camera`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum CameraMove {
     /// Fit the whole scene in view.
     FrameScene,
@@ -64,6 +64,10 @@ pub enum CameraMove {
     Look(StandardView),
     /// Switch between a perspective and an orthographic view.
     ToggleProjection,
+    /// Go to a view: look from its eye at its target, which the camera
+    /// then orbits, with its field of view and projection (a saved view's,
+    /// [`crate::CameraFocus::pose`]). One that isn't valid is ignored.
+    Go(gw_core::saved_view::ViewPose),
 }
 
 /// The sides a scene can be looked at from, relative to its up axis.

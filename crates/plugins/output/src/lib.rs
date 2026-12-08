@@ -1,9 +1,11 @@
-//! Output: pictures of the scene to show elsewhere. Render Image draws the
+//! Output: pictures of the scene to show elsewhere, and the views they're
+//! taken from (`views.rs`). Render Image draws the
 //! view as the viewport shows it (lit, with its meshes and background, but
 //! without the grid, the selection's tint or handles) at the size asked for,
 //! and saves it as an image file.
 
 pub mod framing;
+pub mod views;
 
 use gw_io::picture::{PictureFormat, write_picture};
 use gw_plugin_api::egui::{self, Color32};
@@ -24,6 +26,8 @@ impl gw_plugin_api::Plugin for OutputPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(RenderImagePanel::default());
+        registry.register_panel(views::ViewSection::default());
+        registry.register_menu_item(views::SaveView);
     }
 }
 

@@ -313,6 +313,7 @@ impl GausswerkApp {
             up_frame: self.camera.up.to_y_up().inverse(),
             eye: self.camera.eye(),
             orthographic: self.camera.projection == Projection::Orthographic,
+            fov_y: self.camera.fov_y,
         }
     }
 

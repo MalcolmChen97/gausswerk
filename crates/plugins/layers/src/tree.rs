@@ -1,5 +1,6 @@
 //! The Layers panel's tree: the Scene on top, then the layers grouped by
-//! kind, splats then meshes (then the measurements, `measurements.rs`), each group in the order the user gave it, a mesh layer of
+//! kind, splats then meshes (then the measurements, `measurements.rs`, and
+//! the saved views, `views.rs`), each group in the order the user gave it, a mesh layer of
 //! more than one node unfolding to its nodes and a cropped splat layer to its crop volumes. Layer order doesn't matter to
 //! the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
@@ -115,6 +116,7 @@ impl LayersPanel {
                 });
         }
         self.measurement_group(ui, ctx, actions);
+        self.view_group(ui, ctx, actions);
         if let Some(dragged) = dragged {
             self.drop_target(ui, ctx, dragged, &rows, actions);
         }

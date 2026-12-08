@@ -1,6 +1,7 @@
 //! The Layers panel: the outliner, one tree of the layers by kind and the
 //! nodes of mesh layers and the crop volumes of splat layers (`tree.rs`),
-//! then the kept measurements (`measurements.rs`),
+//! then the kept measurements (`measurements.rs`) and the saved views
+//! (`views.rs`),
 //! with visibility, renaming, reordering and merging by drag and drop and a
 //! menu per layer; and under it the active object's header. Picking a
 //! layer, a node or a volume there makes it the active object, whose
@@ -10,6 +11,7 @@
 mod layer_properties;
 mod measurements;
 mod tree;
+mod views;
 
 use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
@@ -42,6 +44,8 @@ pub struct LayersPanel {
     renaming: Option<(usize, String)>,
     /// The same for a measurement.
     renaming_measurement: Option<(usize, String)>,
+    /// The same for a saved view.
+    renaming_view: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer.
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
@@ -98,6 +102,17 @@ enum Action {
     StartRenameMeasurement(usize),
     RenameMeasurement(usize, String),
     RemoveMeasurement(usize),
+    /// Make saved view `.0` the active object.
+    ActivateView(usize),
+    /// Move the camera to saved view `.0`.
+    GoToView(usize),
+    SetViewVisible(usize, bool),
+    /// Make saved view `.0` the viewport's camera as it is now.
+    SetViewFromViewport(usize),
+    /// Edit the name in the view's row.
+    StartRenameView(usize),
+    RenameView(usize, String),
+    RemoveView(usize),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
@@ -233,31 +248,10 @@ impl LayersPanel {
         }
     }
 
-    fn run(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
+    /// The crop volumes' actions.
+    fn run_volume(ctx: &mut EditorContext<'_>, action: Action) {
         let doc = ctx.document();
         match action {
-            Action::Activate(index) => ctx.set_active_layer(index),
-            Action::ActivateScene => ctx.set_active_object(ActiveObject::Scene),
-            Action::ActivateNode(layer, node) => {
-                ctx.set_active_object(ActiveObject::Node { layer, node });
-            }
-            Action::SetVisible(index, visible) => {
-                let name = if visible { "Show Layer" } else { "Hide Layer" };
-                Self::change_layer(ctx, index, name, LayerChange::Visible(visible));
-            }
-            Action::SetNodeVisible(layer, node, visible) => {
-                let name = if visible { "Show Node" } else { "Hide Node" };
-                Self::set_nodes_visible(ctx, layer, name, [node], visible);
-            }
-            Action::ShowAllNodes(layer) => {
-                let hidden: Vec<usize> = doc.layers()[layer]
-                    .mesh_scene()
-                    .map(|scene| (0..scene.nodes.len()).filter(|&n| !scene.nodes[n].visible))
-                    .into_iter()
-                    .flatten()
-                    .collect();
-                Self::set_nodes_visible(ctx, layer, "Show All Nodes", hidden, true);
-            }
             Action::ActivateVolume(layer, volume) => {
                 ctx.set_active_object(ActiveObject::CropVolume { layer, volume });
             }
@@ -310,11 +304,53 @@ impl LayersPanel {
                 Self::change_layer(ctx, layer, "Remove Crop Volume", LayerChange::Crop(crop));
                 ctx.set_active_layer(layer);
             }
+            _ => {}
+        }
+    }
+
+    fn run(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
+        let doc = ctx.document();
+        match action {
+            Action::Activate(index) => ctx.set_active_layer(index),
+            Action::ActivateScene => ctx.set_active_object(ActiveObject::Scene),
+            Action::ActivateNode(layer, node) => {
+                ctx.set_active_object(ActiveObject::Node { layer, node });
+            }
+            Action::SetVisible(index, visible) => {
+                let name = if visible { "Show Layer" } else { "Hide Layer" };
+                Self::change_layer(ctx, index, name, LayerChange::Visible(visible));
+            }
+            Action::SetNodeVisible(layer, node, visible) => {
+                let name = if visible { "Show Node" } else { "Hide Node" };
+                Self::set_nodes_visible(ctx, layer, name, [node], visible);
+            }
+            Action::ShowAllNodes(layer) => {
+                let hidden: Vec<usize> = doc.layers()[layer]
+                    .mesh_scene()
+                    .map(|scene| (0..scene.nodes.len()).filter(|&n| !scene.nodes[n].visible))
+                    .into_iter()
+                    .flatten()
+                    .collect();
+                Self::set_nodes_visible(ctx, layer, "Show All Nodes", hidden, true);
+            }
+            Action::ActivateVolume(..)
+            | Action::SetVolumeEnabled(..)
+            | Action::ApplyCrop(_)
+            | Action::ApplyVolume(..)
+            | Action::FitVolume(..)
+            | Action::RemoveVolume(..) => Self::run_volume(ctx, action),
             Action::ActivateMeasurement(_)
             | Action::SetMeasurementVisible(..)
             | Action::StartRenameMeasurement(_)
             | Action::RenameMeasurement(..)
             | Action::RemoveMeasurement(_) => self.run_measurement(ctx, action),
+            Action::ActivateView(_)
+            | Action::GoToView(_)
+            | Action::SetViewVisible(..)
+            | Action::SetViewFromViewport(_)
+            | Action::StartRenameView(_)
+            | Action::RenameView(..)
+            | Action::RemoveView(_) => self.run_view(ctx, action),
             Action::StartRename(index) => {
                 self.renaming = Some((index, doc.layers()[index].name.clone()));
             }
@@ -900,6 +936,7 @@ impl Panel for LayersPanel {
                 self.volume_header(ui, ctx, layer, volume, &mut actions);
             }
             ActiveObject::Measurement(k) => self.measurement_header(ui, ctx, k, &mut actions),
+            ActiveObject::View(k) => self.view_header(ui, ctx, k, &mut actions),
             object => {
                 if let Some(layer) = object.layer() {
                     self.header(ui, ctx, layer, &mut actions);

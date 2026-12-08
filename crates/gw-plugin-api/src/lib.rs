@@ -987,6 +987,8 @@ impl AppliesTo {
     pub const CROP_VOLUMES: Self = Self(1 << 4);
     /// The kept measurements ([`ActiveObject::Measurement`]).
     pub const MEASUREMENTS: Self = Self(1 << 5);
+    /// The saved views ([`ActiveObject::View`]).
+    pub const VIEWS: Self = Self(1 << 6);
     /// Every layer, splats and meshes.
     pub const LAYERS: Self = Self::SPLAT_LAYERS.union(Self::MESH_LAYERS);
 
@@ -1008,6 +1010,7 @@ impl AppliesTo {
             ActiveObject::Node { .. } => self.contains(Self::MESH_NODES),
             ActiveObject::CropVolume { .. } => self.contains(Self::CROP_VOLUMES),
             ActiveObject::Measurement(_) => self.contains(Self::MEASUREMENTS),
+            ActiveObject::View(_) => self.contains(Self::VIEWS),
         }
     }
 
@@ -1059,14 +1062,17 @@ pub enum ActiveObject {
     /// ([`gw_core::Snapshot::measurements`]). It belongs to the scene, not
     /// a layer.
     Measurement(usize),
+    /// A saved view: an index into the document's views
+    /// ([`gw_core::Snapshot::views`]). It belongs to the scene.
+    View(usize),
 }
 
 impl ActiveObject {
     /// The layer it is or belongs to; `None` for the scene and its
-    /// measurements.
+    /// measurements and views.
     pub fn layer(self) -> Option<usize> {
         match self {
-            Self::Scene | Self::Measurement(_) => None,
+            Self::Scene | Self::Measurement(_) | Self::View(_) => None,
             Self::Layer(layer) | Self::Node { layer, .. } | Self::CropVolume { layer, .. } => {
                 Some(layer)
             }
@@ -1075,7 +1081,7 @@ impl ActiveObject {
 
     /// What it is in `doc`: a layer, node or crop volume that's gone, or
     /// isn't of the active layer (an undo or another plugin changed it), or
-    /// a measurement that's gone, is the active layer instead.
+    /// a measurement or view that's gone, is the active layer instead.
     pub fn in_document(self, doc: &Document) -> Self {
         let active = doc.active_layer();
         let has_node = |layer: usize, node: usize| {
@@ -1099,9 +1105,12 @@ impl ActiveObject {
                 self
             }
             Self::Measurement(k) if k < doc.measurements().len() => self,
-            Self::Layer(_) | Self::Node { .. } | Self::CropVolume { .. } | Self::Measurement(_) => {
-                Self::Layer(active)
-            }
+            Self::View(k) if k < doc.views().len() => self,
+            Self::Layer(_)
+            | Self::Node { .. }
+            | Self::CropVolume { .. }
+            | Self::Measurement(_)
+            | Self::View(_) => Self::Layer(active),
         }
     }
 }
@@ -1116,6 +1125,7 @@ pub struct OverlayContext<'a> {
     scene: &'a ScenePainter,
     rect: egui::Rect,
     view: ViewInfo,
+    camera: CameraFocus,
     open: bool,
 }
 
@@ -1127,7 +1137,7 @@ impl<'a> OverlayContext<'a> {
         painter: &'a egui::Painter,
         scene: &'a ScenePainter,
         rect: egui::Rect,
-        view: ViewInfo,
+        (view, camera): (ViewInfo, CameraFocus),
     ) -> Self {
         Self {
             document,
@@ -1135,6 +1145,7 @@ impl<'a> OverlayContext<'a> {
             scene,
             rect,
             view,
+            camera,
             open: true,
         }
     }
@@ -1169,6 +1180,12 @@ impl<'a> OverlayContext<'a> {
     /// The camera's matrices.
     pub fn view(&self) -> ViewInfo {
         self.view
+    }
+
+    /// Where the viewport's camera looks, and the scene's up direction
+    /// (as [`EditorContext::camera`]).
+    pub fn camera(&self) -> CameraFocus {
+        self.camera
     }
 
     /// For [`Panel::viewport_overlay`]: whether the panel is open (a
@@ -1573,6 +1590,21 @@ pub struct CameraFocus {
     pub eye: Vec3,
     /// An orthographic view rather than a perspective one.
     pub orthographic: bool,
+    /// The vertical field of view, in radians.
+    pub fov_y: f32,
+}
+
+impl CameraFocus {
+    /// Where the camera is and what it sees, to save as a view (and go
+    /// back to with [`CameraMove::Go`]).
+    pub fn pose(&self) -> gw_core::saved_view::ViewPose {
+        gw_core::saved_view::ViewPose {
+            eye: self.eye,
+            target: self.target,
+            fov_y: self.fov_y,
+            orthographic: self.orthographic,
+        }
+    }
 }
 
 /// What a notice ([`EditorContext::notify`]) is about, which sets its icon,

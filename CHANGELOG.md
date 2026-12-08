@@ -16,6 +16,11 @@ only.
   viewport's, HD, Full HD, 4K, square or any; a frame in the viewport shows what a picture
   of another shape holds. A PNG can leave the background out, see-through. On the web the
   file downloads.
+- **Saved views**: View → Save View keeps the camera as an object of the scene, listed under
+  Views in the outliner, with an eye that shows or hides its camera in the viewport and a
+  button that goes there. Its Viewpoint section holds where it is, what it looks at, its
+  field of view and projection, and Set from viewport makes it the camera as it is now.
+  Views are saved with the project, and move with the scene when it's levelled or rescaled.
 
 ### Plugin API
 
@@ -24,9 +29,24 @@ only.
 - `ViewOutput::Shown { transparent }` draws the whole scene as the viewport shows it, into a
   `ShownView` (`ViewImage::into_shown`).
 - `Role::Output`, for commands that make pictures of the scene.
+- Saved views in the document (`gw_core::saved_view`, `Snapshot::views`), changed with
+  `Edit::AddView`, `ChangeView` and `RemoveView`; `ActiveObject::View` and
+  `AppliesTo::VIEWS` for their sections. `CameraFocus::pose` is the camera as a
+  `ViewPose`, and `CameraMove::Go` goes to one. `OverlayContext::camera` gives overlays
+  the camera, and the scene's up with it.
 - **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.
 - **Breaking: `ViewOutput` has a new kind, `Shown`**: a `match` on it needs an arm for it.
 - **Breaking: `Request` has a new kind, `SaveFile`**: a `match` on it needs an arm for it.
+- **Breaking: `Edit` has new kinds, `AddView`, `ChangeView` and `RemoveView`**: a `match`
+  on it needs arms for them.
+- **Breaking: `CameraFocus` has a new field, `fov_y`** (the vertical field of view, in
+  radians): a test that builds one sets it.
+- **Breaking: `CameraMove` has a new kind, `Go`, and is no longer `Eq`** (it holds a
+  pose's floats): a `match` on it needs an arm for it; compare with `==` as before.
+- **Breaking: `OverlayContext::new` takes the view and the camera as a pair,
+  `(view, camera)`**: a test that builds one passes a `CameraFocus` too.
+- **Breaking: `DocumentParts` has a new field, `views`**: whoever builds a document from
+  parts sets it (`Vec::new()` for none).
 
 ## 0.7.0
 

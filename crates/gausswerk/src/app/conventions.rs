@@ -657,6 +657,11 @@ const CARRIED: &[(&str, &str)] = &[
          `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
     ),
     (
+        "SavedView",
+        "none yet: a record of its name, visibility, eye, target, field of view \
+         and projection, with `add-view` and its kin (`sandboxed-plugin-gaps.md`, output)",
+    ),
+    (
         "LightingSettings",
         "none yet: a record of its fields, with `set-lighting` \
          (`sandboxed-plugin-gaps.md`, lighting)",
@@ -757,6 +762,8 @@ fn edits_hold_only_what_the_wit_can_carry() {
 #[test]
 fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
+    const VIEWS: &str = "plugins can't read the saved views yet \
+        (`sandboxed-plugin-gaps.md`, output)";
     const BY_NAME: &str = "settings set by name, a part at a time \
         (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
     // A kind, and its `editing` function or what it waits for.
@@ -791,6 +798,9 @@ fn every_edit_has_its_wit_function() {
                 ("AddMeasurement", Ok("add-measurement")),
                 ("ChangeMeasurement", Ok("change-measurement")),
                 ("RemoveMeasurement", Ok("remove-measurement")),
+                ("AddView", Err(VIEWS)),
+                ("ChangeView", Err(VIEWS)),
+                ("RemoveView", Err(VIEWS)),
                 ("SetLighting", Ok("set-setting")),
                 (
                     "SetEnvironment",

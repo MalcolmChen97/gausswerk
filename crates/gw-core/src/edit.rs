@@ -29,6 +29,7 @@ use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
+use crate::saved_view::{SavedView, SetViews};
 use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits};
 use crate::set_splats::{SetSplats, SplatValues};
 use crate::sh_bands::ReduceShBands;
@@ -125,7 +126,7 @@ pub enum Edit {
     /// away, as hiding does.
     ChangeLayer { layer: usize, change: LayerChange },
     /// Moves the whole scene: every layer's transform, removed ones included,
-    /// and the measurements.
+    /// the measurements and the saved views.
     MoveScene { scene_move: SceneMove },
     /// Sets the scene's units per meter (`None`: unknown).
     SetUnits { per_meter: Option<f32> },
@@ -139,6 +140,13 @@ pub enum Edit {
     },
     /// Removes measurement `index`; those after it move down one.
     RemoveMeasurement { index: usize },
+    /// Keeps `view` in the document, after the others
+    /// ([`Snapshot::views`]).
+    AddView { view: SavedView },
+    /// Replaces saved view `index`.
+    ChangeView { index: usize, view: SavedView },
+    /// Removes saved view `index`; those after it move down one.
+    RemoveView { index: usize },
     /// Sets the scene's lighting ([`Snapshot::lighting`]).
     SetLighting { lighting: LightingSettings },
     /// Sets the environment map the scene is lit with
@@ -538,6 +546,9 @@ impl Edit {
             | Self::AddMeasurement { .. }
             | Self::ChangeMeasurement { .. }
             | Self::RemoveMeasurement { .. }
+            | Self::AddView { .. }
+            | Self::ChangeView { .. }
+            | Self::RemoveView { .. }
             | Self::SetLighting { .. }
             | Self::SetEnvironment { .. }
             | Self::SetPluginData { layer: None, .. }
@@ -561,6 +572,29 @@ fn set_measurements(
     let old = doc.measurements().to_vec();
     Ok((old != new).then(|| {
         Box::new(SetMeasurements {
+            name: name.into(),
+            old,
+            new,
+        }) as Box<dyn Command>
+    }))
+}
+
+/// The command that makes `new` the document's saved views: `None` if
+/// they're already those.
+fn set_views(
+    doc: &Document,
+    name: &str,
+    new: Vec<SavedView>,
+) -> Result<Option<Box<dyn Command>>, EditError> {
+    if !new.iter().all(SavedView::is_valid) {
+        return Err(EditError::Invalid(
+            "a view needs a finite eye apart from its target, and a field of view \
+             between 0 and 180°",
+        ));
+    }
+    let old = doc.views().to_vec();
+    Ok((old != new).then(|| {
+        Box::new(SetViews {
             name: name.into(),
             old,
             new,
@@ -837,18 +871,39 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             let changes = command.changes.iter().any(|(_, old, new)| old != new);
             let old = doc.measurements().to_vec();
-            let moved = SetMeasurements {
+            let measured = SetMeasurements {
                 name: name.into(),
                 new: old.iter().map(|m| m.moved(&scene_move)).collect(),
                 old,
             };
-            match (changes, moved.new != moved.old) {
-                (false, false) => None,
-                (true, false) => Some(Box::new(command) as Box<dyn Command>),
-                (false, true) => Some(Box::new(moved) as Box<dyn Command>),
-                (true, true) => Some(Box::new(Batch {
+            let old = doc.views().to_vec();
+            let viewed = SetViews {
+                name: name.into(),
+                new: old
+                    .iter()
+                    .map(|v| SavedView {
+                        pose: v.pose.moved(&scene_move),
+                        ..v.clone()
+                    })
+                    .collect(),
+                old,
+            };
+            let mut commands: Vec<Box<dyn Command>> = Vec::new();
+            if changes {
+                commands.push(Box::new(command));
+            }
+            if measured.new != measured.old {
+                commands.push(Box::new(measured));
+            }
+            if viewed.new != viewed.old {
+                commands.push(Box::new(viewed));
+            }
+            match commands.len() {
+                0 => None,
+                1 => commands.pop(),
+                _ => Some(Box::new(Batch {
                     name: name.into(),
-                    commands: vec![Box::new(command), Box::new(moved)],
+                    commands,
                 })),
             }
         }
@@ -870,6 +925,25 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             new.remove(index);
             set_measurements(doc, name, new)?
+        }
+        Edit::AddView { view } => {
+            let mut new = doc.views().to_vec();
+            new.push(view);
+            set_views(doc, name, new)?
+        }
+        Edit::ChangeView { index, view } => {
+            let mut new = doc.views().to_vec();
+            *new.get_mut(index)
+                .ok_or(EditError::Invalid("no such view"))? = view;
+            set_views(doc, name, new)?
+        }
+        Edit::RemoveView { index } => {
+            let mut new = doc.views().to_vec();
+            if index >= new.len() {
+                return Err(EditError::Invalid("no such view"));
+            }
+            new.remove(index);
+            set_views(doc, name, new)?
         }
         Edit::SetLighting { lighting } => {
             let old = doc.lighting().clone();
@@ -1234,7 +1308,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 30] = [
+    const KINDS: [&str; 33] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1255,6 +1329,9 @@ mod tests {
         "AddMeasurement",
         "ChangeMeasurement",
         "RemoveMeasurement",
+        "AddView",
+        "ChangeView",
+        "RemoveView",
         "SetLighting",
         "SetEnvironment",
         "Paint",
@@ -1281,6 +1358,26 @@ mod tests {
                 sun: rng.chance(2),
                 exposure: rng.unit(),
                 ..LightingSettings::default()
+            },
+        }
+    }
+
+    /// A view from a point to another (the same point now and then, which
+    /// no edit keeps).
+    fn saved_view(rng: &mut Rng) -> SavedView {
+        let (same, visible, orthographic) = (rng.chance(8), rng.chance(2), rng.chance(2));
+        let fov_y = 0.2 + rng.unit();
+        let mut point = || glam::Vec3::new(rng.unit(), rng.unit(), rng.unit());
+        let eye = point();
+        let target = if same { eye } else { point() };
+        SavedView {
+            name: "v".into(),
+            visible,
+            pose: crate::saved_view::ViewPose {
+                eye,
+                target,
+                fov_y,
+                orthographic,
             },
         }
     }
@@ -1484,6 +1581,35 @@ mod tests {
         }
     }
 
+    /// An edit of the scene's measurements or saved views, of `kind`.
+    fn scene_object(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
+        let measurements = doc.measurements().len().max(1);
+        let views = doc.views().len().max(1);
+        match kind {
+            "AddMeasurement" => Edit::AddMeasurement {
+                measurement: measurement(rng),
+            },
+            "ChangeMeasurement" => Edit::ChangeMeasurement {
+                index: rng.below(measurements),
+                measurement: measurement(rng),
+            },
+            "RemoveMeasurement" => Edit::RemoveMeasurement {
+                index: rng.below(measurements),
+            },
+            "AddView" => Edit::AddView {
+                view: saved_view(rng),
+            },
+            "ChangeView" => Edit::ChangeView {
+                index: rng.below(views),
+                view: saved_view(rng),
+            },
+            "RemoveView" => Edit::RemoveView {
+                index: rng.below(views),
+            },
+            _ => unreachable!("{kind} isn't a scene object's edit"),
+        }
+    }
+
     fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
         let layers = doc.layers().len();
         let layer = rng.below(layers);
@@ -1560,16 +1686,8 @@ mod tests {
                 layer: rng.chance(2).then_some(layer),
                 value: (!rng.chance(3)).then(|| format!("v{}", rng.below(4))),
             },
-            "AddMeasurement" => Edit::AddMeasurement {
-                measurement: measurement(rng),
-            },
-            "ChangeMeasurement" => Edit::ChangeMeasurement {
-                index: rng.below(doc.measurements().len().max(1)),
-                measurement: measurement(rng),
-            },
-            "RemoveMeasurement" => Edit::RemoveMeasurement {
-                index: rng.below(doc.measurements().len().max(1)),
-            },
+            "AddMeasurement" | "ChangeMeasurement" | "RemoveMeasurement" | "AddView"
+            | "ChangeView" | "RemoveView" => scene_object(rng, doc, kind),
             "SetLighting" | "SetEnvironment" => lighting(rng, kind),
             "Paint" => {
                 let count = 1 + rng.below(10);

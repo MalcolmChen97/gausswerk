@@ -33,7 +33,8 @@ Four things a user does, each with a fixed place, plus the objects they do them 
 | See it differently | View | The View menu; the view bar for the common toggles | Any |
 
 **Objects** are what the outliner lists: the Scene, layers, and the parts of layers (a mesh
-layer's nodes, the volumes that crop a layer) and of the scene (measurements). The active object
+layer's nodes, the volumes that crop a layer) and of the scene (measurements, saved views). The
+active object
 is what the sections adjust. A result meant to outlast a command becomes an object: it's listed,
 adjusted in its sections, saved with the project and undone like anything else.
 
@@ -94,7 +95,8 @@ Scene
 │       └─ Crop box     a part, under its layer
 ├─ Meshes
 │   └─ Chair.glb        expands to its nodes
-└─ Measurements
+├─ Measurements
+└─ Views                a saved camera each, with a button that goes there
 ```
 
 - Rows have visibility and lock toggles; a row's own commands (rename, duplicate, merge into,
@@ -118,14 +120,14 @@ sections all about it.
   leaves other layers alone.
 - **Parts and the Scene are picked instead of splats or faces.** Picking one (in the outliner, the
   viewport or the selection bar) makes it the active object and clears the selection. Selecting
-  splats or faces, or nothing, lets go of it, and its layer is active again (for the Scene or a
-  measurement, the layer that was). A part just made is selected.
+  splats or faces, or nothing, lets go of it, and its layer is active again (for the Scene, a
+  measurement or a view, the layer that was). A part just made is selected.
 - **The transform tools move the selection, otherwise the active object.** Their gizmo sits on
   what moves, and the placement section says when the selection is what moves. With nothing
   they could move (the Scene active, nothing selected) they show no gizmo and the instructions say
   why, rather than falling back to something that isn't picked.
 - **Commands work on the selection, otherwise on the active layer** (a part's layer, for a part).
-  With no layer active (the Scene or a measurement) and nothing selected, a command that works on
+  With no layer active (the Scene, a measurement or a view) and nothing selected, a command that works on
   a layer is disabled and says to pick one, as the transform tools show no gizmo. None works on
   every layer at once.
 - **What is cut away or hidden is deselected.**

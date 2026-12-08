@@ -31,6 +31,7 @@ pub mod parallel;
 pub mod plugin_data;
 pub mod primitive;
 pub mod progress;
+pub mod saved_view;
 pub mod scene_geometry;
 pub mod scene_setup;
 mod selection;

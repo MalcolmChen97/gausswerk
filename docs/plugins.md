@@ -271,8 +271,9 @@ and is a command's button on the commands rail.
   built-in Layers panel.
 
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
-`rect()`; check `OverlayContext::is_open()` for what only goes with the open panel (the
-Height Filter's plane).
+`rect()`, seen through `view()` (and `camera()`, for the scene's up); check
+`OverlayContext::is_open()` for what only goes with the open panel (the Height Filter's
+plane).
 
 ### Menu items
 
@@ -375,9 +376,11 @@ The kinds of edit, each documented on `Edit`:
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
   (name, visibility, transform, color, crop, a node's transform, ...);
-- the scene: `MoveScene` (level, rescale; it moves the measurements too), `SetUnits`,
-  and the kept measurements (`gw_core::measure::Measurement`, in world space):
-  `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`; splat positions: `MoveSelection`,
+- the scene: `MoveScene` (level, rescale; it moves the measurements and views too),
+  `SetUnits`, the kept measurements (`gw_core::measure::Measurement`, in world space):
+  `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`, and the saved views
+  (`gw_core::saved_view::SavedView`, a camera's `ViewPose`): `AddView`, `ChangeView`,
+  `RemoveView`; splat positions: `MoveSelection`,
   or `ctx.commit_transform`, which adds soft selection as the user set it;
 - heavier work done as the edit is applied: `Paint`, `PaintFaces`, `Deform` (a
   lattice), `ApplyCrop`, `ReduceSh`;
@@ -452,7 +455,7 @@ It also carries the editor's state, read through methods:
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
 | `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
 | `ctx.environment()` | The environment map (`None`: the default sky): the document's, changed with `Edit::SetEnvironment` |
-| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks |
+| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
 | `ctx.histograms()`, `ctx.sh_usage()` | The last histograms counted (check their `tag`), the SH bands each layer uses |
 | `ctx.tool_preview()` | The transform a tool previewed last frame, to show live |

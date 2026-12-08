@@ -1084,6 +1084,7 @@ impl GausswerkApp {
             CameraMove::FrameSelection => self.frame_scene(),
             CameraMove::ToggleProjection => self.camera.toggle_projection(),
             CameraMove::Look(side) => self.camera.look_from(orientation::direction(side)),
+            CameraMove::Go(pose) => self.camera.set_pose(&pose),
         }
     }
 

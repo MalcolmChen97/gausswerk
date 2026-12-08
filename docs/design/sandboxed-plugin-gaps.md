@@ -46,7 +46,7 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
 | outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
-| output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay | design |
+| output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views (reading them, `add-view` and its kin, going to one) | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
 
 ## Keeping seams general

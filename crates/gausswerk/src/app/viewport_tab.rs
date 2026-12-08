@@ -456,7 +456,8 @@ impl GausswerkApp {
         };
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
-        let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, view);
+        let camera = self.camera_focus();
+        let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, (view, camera));
         let sections_shown = self.sections_shown();
         for panel in self.registry.panels_mut() {
             let open = panel_open(panel.as_ref(), sections_shown, &self.dialogs);

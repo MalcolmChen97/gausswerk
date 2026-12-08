@@ -236,11 +236,12 @@ are done.
 
 ## Output
 
-Pictures of the scene to show elsewhere (`crates/plugins/output`). Render Image saves stills;
-what's left:
+Pictures of the scene to show elsewhere (`crates/plugins/output`). Render Image saves stills,
+and saved views (View → Save View) keep cameras to go back to; what's left:
 
-- Saved views: outliner objects in a Views group under the Scene (camera, field of view, "Set
-  from viewport"), saved in the project, each with an action to go there.
+- Render Image from a saved view, without going there, and a view's own picture size.
+- Saved views' handles in the viewport (dragging the camera or what it looks at), and their
+  frames drawn at the shape they're rendered at rather than the viewport's.
 - Camera paths: a Path object whose keys are views with a time each, and while it's active a
   timeline strip in the viewport (scrub, play, add a key from the view).
 - Video along a path: AV1 in MP4 (rav1e) on the desktop, WebCodecs on the web. Drawing many

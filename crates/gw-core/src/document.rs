@@ -11,6 +11,7 @@ use crate::lighting::LightingSettings;
 use crate::measure::Measurement;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
+use crate::saved_view::SavedView;
 use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState, StateFlags};
 
 /// Splats per task in the passes over all splats that run in parallel.
@@ -204,6 +205,7 @@ pub struct Snapshot {
     units_per_meter: Option<f32>,
     plugin_data: Arc<PluginData>,
     measurements: Arc<Vec<Measurement>>,
+    views: Arc<Vec<SavedView>>,
     lighting: Arc<LightingSettings>,
     environment: Option<Arc<HdrImage>>,
     revision: u64,
@@ -344,6 +346,8 @@ pub struct DocumentParts {
     pub plugin_data: PluginData,
     /// Those that aren't [`Measurement::is_valid`] are dropped.
     pub measurements: Vec<Measurement>,
+    /// Those that aren't [`SavedView::is_valid`] are dropped.
+    pub views: Vec<SavedView>,
 }
 
 /// Why [`Document::from_parts`] refused its parts.
@@ -373,6 +377,7 @@ impl Document {
             units_per_meter: None,
             plugin_data: Arc::new(PluginData::new()),
             measurements: Arc::default(),
+            views: Arc::default(),
             lighting: Arc::default(),
             environment: None,
             revision: 0,
@@ -410,6 +415,7 @@ impl Document {
             units_per_meter,
             plugin_data,
             mut measurements,
+            mut views,
         } = parts;
         let n = splats.len();
         if layers.is_empty() {
@@ -449,6 +455,10 @@ impl Document {
             measurements: Arc::new({
                 measurements.retain(Measurement::is_valid);
                 measurements
+            }),
+            views: Arc::new({
+                views.retain(SavedView::is_valid);
+                views
             }),
             lighting: Arc::default(),
             environment: None,
@@ -696,6 +706,12 @@ impl Document {
         Arc::make_mut(&mut self.contents.measurements)
     }
 
+    /// The saved views, to change.
+    pub fn views_mut(&mut self) -> &mut Vec<SavedView> {
+        self.contents.revision += 1;
+        Arc::make_mut(&mut self.contents.views)
+    }
+
     /// Sets the lighting: for whoever builds a document (a project's
     /// reader, the app starting a new scene); edits go through
     /// [`crate::Edit::SetLighting`].
@@ -797,6 +813,12 @@ impl Snapshot {
     /// [`crate::measure`].
     pub fn measurements(&self) -> &[Measurement] {
         &self.measurements
+    }
+
+    /// The saved views, in the order the user keeps them: see
+    /// [`crate::saved_view`].
+    pub fn views(&self) -> &[SavedView] {
+        &self.views
     }
 
     /// The scene's lighting and background: see [`crate::lighting`].

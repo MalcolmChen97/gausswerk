@@ -1,7 +1,7 @@
-use glam::camera::rh::proj;
 use glam::{Mat4, Quat, Vec3};
 pub use gw_core::UpAxis;
 use gw_core::bounds::robust_bounds;
+use gw_core::saved_view::ViewPose;
 
 /// A camera that orbits around a target point.
 ///
@@ -88,28 +88,43 @@ impl OrbitCamera {
         camera_to_canonical.inverse() * to_canonical
     }
 
+    /// Its projection is its pose's ([`ViewPose::projection`]), so a
+    /// saved view drawn elsewhere sees what the viewport saw.
     pub fn projection_matrix(&self, aspect: f32) -> Mat4 {
-        let far = self.distance * 1000.0 + 1000.0;
-        match self.projection {
-            Projection::Perspective => {
-                let near = (self.distance * 0.001).max(1e-4);
-                proj::directx::perspective(self.fov_y, aspect, near, far)
-            }
-            Projection::Orthographic => {
-                let half_height = self.half_height_at_target();
-                let half_width = half_height * aspect;
-                // The shaders don't cull by depth in orthographic views (they
-                // draw what's behind the eye too), so the range is symmetric.
-                proj::directx::orthographic(
-                    -half_width,
-                    half_width,
-                    -half_height,
-                    half_height,
-                    -far,
-                    far,
-                )
-            }
+        self.pose().projection(aspect)
+    }
+
+    /// Where it is and what it sees, to save as a view.
+    pub fn pose(&self) -> ViewPose {
+        ViewPose {
+            eye: self.eye(),
+            target: self.target,
+            fov_y: self.fov_y,
+            orthographic: self.projection == Projection::Orthographic,
         }
+    }
+
+    /// Goes to `pose`: orbiting the pose's target from its eye. A pose that
+    /// isn't valid ([`ViewPose::is_valid`]) is ignored.
+    pub fn set_pose(&mut self, pose: &ViewPose) {
+        if !pose.is_valid() {
+            return;
+        }
+        let offset = self.world_to_canonical() * (pose.eye - pose.target);
+        let distance = offset.length();
+        self.yaw = offset.x.atan2(offset.z);
+        self.pitch = (offset.y / distance)
+            .clamp(-1.0, 1.0)
+            .asin()
+            .clamp(-Self::MAX_PITCH, Self::MAX_PITCH);
+        self.distance = distance;
+        self.target = pose.target;
+        self.fov_y = pose.fov_y;
+        self.projection = if pose.orthographic {
+            Projection::Orthographic
+        } else {
+            Projection::Perspective
+        };
     }
 
     /// Half the height of the view at the target's depth, in world units.
@@ -383,6 +398,44 @@ mod tests {
         let behind = cam.eye() + (cam.eye() - cam.target) * 3.0;
         let ndc = (cam.projection_matrix(1.5) * cam.view_matrix()).project_point3(behind);
         assert!(ndc.is_finite() && (0.0..=1.0).contains(&ndc.z), "{ndc}");
+    }
+
+    /// A pose saved and gone back to, from another camera of another up
+    /// axis, is the same view: what the camera sees, and how.
+    #[test]
+    fn going_to_a_saved_pose_shows_the_same_view() {
+        let mut a = OrbitCamera {
+            target: Vec3::new(1.0, -2.0, 0.5),
+            yaw: 0.7,
+            pitch: -0.4,
+            distance: 3.0,
+            fov_y: 0.6,
+            projection: Projection::Orthographic,
+            up: UpAxis::PosZ,
+            ..OrbitCamera::default()
+        };
+        let pose = a.pose();
+        let mut b = OrbitCamera {
+            up: UpAxis::PosZ,
+            ..OrbitCamera::default()
+        };
+        b.set_pose(&pose);
+        assert!(b.pose().eye.abs_diff_eq(pose.eye, 1e-4), "{:?}", b.pose());
+        assert_eq!((b.fov_y, b.projection), (a.fov_y, a.projection));
+        let up = a.up.to_y_up().inverse() * Vec3::Y;
+        for m in [b.view_matrix(), pose.view_matrix(up)] {
+            assert!(m.abs_diff_eq(a.view_matrix(), 1e-4), "{m}");
+        }
+        assert!(
+            b.projection_matrix(1.5)
+                .abs_diff_eq(a.projection_matrix(1.5), 1e-4)
+        );
+        // A pose that isn't one leaves the camera be.
+        a.set_pose(&ViewPose {
+            eye: pose.target,
+            ..pose
+        });
+        assert_eq!(a.pose(), pose);
     }
 
     #[test]

@@ -18,7 +18,8 @@
 //!   if any are ([`faces`]);
 //! - `environment.hdr`: the document's environment map, if it has one.
 //!
-//! The manifest also holds the kept measurements, in world space.
+//! The manifest also holds the kept measurements and the saved views, in
+//! world space.
 //!
 //! Deleted splats and removed layers aren't saved: like the undo history,
 //! they only live as long as the session.
@@ -34,6 +35,7 @@ use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::faces::FaceStates;
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::plugin_data::PluginData;
+use gw_core::saved_view::{SavedView, ViewPose};
 use gw_core::{
     ColorAdjust, ContactShadowSettings, Document, DocumentParts, Layer, LayerContent, SplatCloud,
     SplatState, StateFlags, Trs, sh_bands,
@@ -165,6 +167,7 @@ impl ProjectSave {
                 .iter()
                 .map(MeasurementEntry::from)
                 .collect(),
+            views: doc.views().iter().map(ViewEntry::from).collect(),
         };
         zip.start_file(MANIFEST, stored).map_err(zip_error)?;
         let json = serde_json::to_vec_pretty(&manifest)
@@ -340,6 +343,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
             .filter(|u| u.is_finite() && *u > 0.0),
         plugin_data: manifest.plugin_data.clone(),
         measurements: manifest.measurements(),
+        views: manifest.views(),
     })
     .map_err(|e| IoError::Invalid(e.to_string()))?;
     // Captures were read before the splats; check them against them now.
@@ -434,6 +438,9 @@ struct Manifest {
     /// The kept measurements (`Document::measurements`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     measurements: Vec<MeasurementEntry>,
+    /// The saved views (`Document::views`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    views: Vec<ViewEntry>,
 }
 
 impl Manifest {
@@ -443,6 +450,54 @@ impl Manifest {
             .iter()
             .filter_map(MeasurementEntry::to_measurement)
             .collect()
+    }
+
+    /// The saved views that make a view.
+    fn views(&self) -> Vec<SavedView> {
+        self.views.iter().filter_map(ViewEntry::to_view).collect()
+    }
+}
+
+/// A saved view: its camera as in `ViewPose`, its field of view in degrees.
+#[derive(Serialize, Deserialize)]
+struct ViewEntry {
+    name: String,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    visible: bool,
+    eye: [f32; 3],
+    target: [f32; 3],
+    fov_y_degrees: f32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    orthographic: bool,
+}
+
+impl From<&SavedView> for ViewEntry {
+    fn from(v: &SavedView) -> Self {
+        Self {
+            name: v.name.clone(),
+            visible: v.visible,
+            eye: v.pose.eye.to_array(),
+            target: v.pose.target.to_array(),
+            fov_y_degrees: v.pose.fov_y.to_degrees(),
+            orthographic: v.pose.orthographic,
+        }
+    }
+}
+
+impl ViewEntry {
+    /// `None` for one that doesn't make a view.
+    fn to_view(&self) -> Option<SavedView> {
+        let view = SavedView {
+            name: self.name.clone(),
+            visible: self.visible,
+            pose: ViewPose {
+                eye: Vec3::from(self.eye),
+                target: Vec3::from(self.target),
+                fov_y: self.fov_y_degrees.to_radians(),
+                orthographic: self.orthographic,
+            },
+        };
+        view.is_valid().then_some(view)
     }
 }
 
@@ -956,6 +1011,28 @@ mod tests {
                 },
             },
         ];
+        *doc.views_mut() = vec![
+            SavedView {
+                name: "Porch".into(),
+                visible: true,
+                pose: ViewPose {
+                    eye: Vec3::new(4.0, 1.6, 3.0),
+                    target: Vec3::new(0.0, 1.0, 0.0),
+                    fov_y: 0.8,
+                    orthographic: false,
+                },
+            },
+            SavedView {
+                name: "Plan".into(),
+                visible: false,
+                pose: ViewPose {
+                    eye: Vec3::new(0.0, 10.0, 0.0),
+                    target: Vec3::ZERO,
+                    fov_y: 0.5,
+                    orthographic: true,
+                },
+            },
+        ];
         doc
     }
 
@@ -1105,6 +1182,22 @@ mod tests {
         // Radiance HDR keeps about 1 % precision.
         assert!((env.pixels[0][1] - 0.5).abs() < 0.01 && (env.pixels[1][0] - 2.0).abs() < 0.02);
         assert_eq!(project.settings["camera"]["fov"], 50);
+    }
+
+    #[test]
+    fn saved_views_round_trip() {
+        let doc = Arc::new(document());
+        let back = round_trip(&doc).document;
+        assert_eq!(back.views().len(), 2);
+        for (a, b) in back.views().iter().zip(doc.views()) {
+            assert_eq!(
+                (&a.name, a.visible, a.pose.orthographic),
+                (&b.name, b.visible, b.pose.orthographic)
+            );
+            assert!(a.pose.eye == b.pose.eye && a.pose.target == b.pose.target);
+            // Kept in degrees in the file.
+            assert!((a.pose.fov_y - b.pose.fov_y).abs() < 1e-6);
+        }
     }
 
     #[test]
