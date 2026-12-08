@@ -31,7 +31,7 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use gw_core::camera_path::{CameraPath, PathKey};
+use gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::faces::FaceStates;
 use gw_core::measure::{MeasureKind, Measurement};
@@ -551,6 +551,28 @@ struct KeyEntry {
     time: f32,
     #[serde(flatten)]
     pose: PoseEntry,
+    /// `stop` or `linear`; none for smooth. A name, so one a later
+    /// version adds reads as smooth rather than failing the project.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    motion: Option<String>,
+}
+
+impl KeyEntry {
+    fn motion_name(motion: KeyMotion) -> Option<String> {
+        match motion {
+            KeyMotion::Smooth => None,
+            KeyMotion::Stop => Some("stop".into()),
+            KeyMotion::Linear => Some("linear".into()),
+        }
+    }
+
+    fn motion(&self) -> KeyMotion {
+        match self.motion.as_deref() {
+            Some("stop") => KeyMotion::Stop,
+            Some("linear") => KeyMotion::Linear,
+            _ => KeyMotion::Smooth,
+        }
+    }
 }
 
 impl From<&CameraPath> for PathEntry {
@@ -565,6 +587,7 @@ impl From<&CameraPath> for PathEntry {
                 .map(|k| KeyEntry {
                     time: k.time,
                     pose: PoseEntry::from(&k.pose),
+                    motion: KeyEntry::motion_name(k.motion),
                 })
                 .collect(),
         }
@@ -575,8 +598,8 @@ impl PathEntry {
     /// `None` for one that doesn't make a path.
     fn to_path(&self) -> Option<CameraPath> {
         let keys = self.keys.iter().map(|k| PathKey {
-            time: k.time,
-            pose: k.pose.to_pose(),
+            motion: k.motion(),
+            ..PathKey::new(k.time, k.pose.to_pose())
         });
         let path = CameraPath {
             name: self.name.clone(),
@@ -1126,13 +1149,10 @@ mod tests {
             visible: true,
             duration: 4.0,
             keys: vec![
+                PathKey::new(0.0, porch),
                 PathKey {
-                    time: 0.0,
-                    pose: porch,
-                },
-                PathKey {
-                    time: 2.5,
-                    pose: doc.views()[1].pose,
+                    motion: KeyMotion::Linear,
+                    ..PathKey::new(2.5, doc.views()[1].pose)
                 },
             ],
         }];
@@ -1305,7 +1325,7 @@ mod tests {
         let (a, b) = (&back.paths()[0], &doc.paths()[0]);
         assert_eq!((&a.name, a.keys.len(), a.duration), (&b.name, 2, 4.0));
         for (a, b) in a.keys.iter().zip(&b.keys) {
-            assert_eq!(a.time, b.time);
+            assert_eq!((a.time, a.motion), (b.time, b.motion));
             assert_eq!(
                 (a.pose.eye, a.pose.orthographic),
                 (b.pose.eye, b.pose.orthographic)

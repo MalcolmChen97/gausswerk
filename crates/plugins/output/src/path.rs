@@ -1,10 +1,10 @@
 //! A camera path's motion (`gw_core::camera_path`): where its camera is
 //! between keys, and the changes to its keys that the timeline and the
-//! section make. The camera eases out of the first key and into the last,
-//! and goes through the keys between without stopping.
+//! section make. How the camera moves through each key is the key's
+//! [`KeyMotion`].
 
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
+use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 
 /// The least time between two keys, in seconds.
@@ -12,12 +12,9 @@ pub const MIN_GAP: f32 = 0.05;
 
 /// The camera of `path` at `time`: the keys' cameras at their times, and
 /// between them a curve through them (a cubic Hermite spline of each of the
-/// eye, the target and the field of view). Its slope at a key between two
-/// others is the one from the key before to the key after (Catmull-Rom over
-/// uneven times), so the motion doesn't stop there; at the first and last
-/// key it's zero, so the camera eases off and comes to rest. Before the
-/// first key and after the last, theirs. An orthographic key holds until
-/// the next.
+/// eye, the target and the field of view), whose slopes at each key are its
+/// motion's ([`slopes`]). Before the first key and after the last, theirs.
+/// An orthographic key holds until the next.
 pub fn pose_at(path: &CameraPath, time: f32) -> ViewPose {
     let keys = &path.keys;
     let Some(next) = keys.iter().position(|k| k.time > time) else {
@@ -30,19 +27,9 @@ pub fn pose_at(path: &CameraPath, time: f32) -> ViewPose {
     let span = b.time - a.time;
     let s = (time - a.time) / span;
     let curve = |part: fn(&ViewPose) -> Vec3| {
-        let at = |k: usize| part(&keys[k].pose);
-        let slope = |k: usize| {
-            if k == 0 || k + 1 == keys.len() {
-                Vec3::ZERO
-            } else {
-                (at(k + 1) - at(k - 1)) / (keys[k + 1].time - keys[k - 1].time)
-            }
-        };
-        hermite(
-            [at(next - 1), at(next)],
-            [slope(next - 1) * span, slope(next) * span],
-            s,
-        )
+        let out = slopes(keys, next - 1, part)[1];
+        let into = slopes(keys, next, part)[0];
+        hermite([part(&a.pose), part(&b.pose)], [out * span, into * span], s)
     };
     let pose = ViewPose {
         eye: curve(|p| p.eye),
@@ -66,6 +53,43 @@ pub fn pose_at(path: &CameraPath, time: f32) -> ViewPose {
     } else {
         a.pose
     }
+}
+
+/// How fast `part` of the camera changes per second at key `k` of `keys`,
+/// coming in and going out:
+/// - For [`KeyMotion::Smooth`], the slope from the key before to the key after
+///   (Catmull-Rom over uneven times), either way, so the motion doesn't stop
+///   there; zero at the first and last key, so it eases off and comes to rest.
+/// - For [`KeyMotion::Stop`], zero.
+/// - For [`KeyMotion::Linear`], the straight line's from the key before, and to
+///   the key after (zero past the ends), so a curve between two such keys
+///   is that line, at a steady speed.
+fn slopes(keys: &[PathKey], k: usize, part: fn(&ViewPose) -> Vec3) -> [Vec3; 2] {
+    let at = |k: usize| part(&keys[k].pose);
+    let chord = |a: usize, b: usize| (at(b) - at(a)) / (keys[b].time - keys[a].time);
+    let last = keys.len() - 1;
+    match keys[k].motion {
+        KeyMotion::Stop => [Vec3::ZERO; 2],
+        KeyMotion::Smooth if k == 0 || k == last => [Vec3::ZERO; 2],
+        KeyMotion::Smooth => [chord(k - 1, k + 1); 2],
+        KeyMotion::Linear => [
+            if k == 0 { Vec3::ZERO } else { chord(k - 1, k) },
+            if k == last {
+                Vec3::ZERO
+            } else {
+                chord(k, k + 1)
+            },
+        ],
+    }
+}
+
+/// `path` with key `k` moving as `motion` through it.
+pub fn with_motion(path: &CameraPath, k: usize, motion: KeyMotion) -> CameraPath {
+    let mut path = path.clone();
+    if let Some(key) = path.keys.get_mut(k) {
+        key.motion = motion;
+    }
+    path
 }
 
 /// A camera for a path without keys, which no edit keeps.
@@ -105,7 +129,7 @@ pub fn add_key(path: &CameraPath, time: f32, pose: ViewPose) -> (CameraPath, usi
     }
     let time = time.clamp(0.0, path.duration);
     let index = path.keys.partition_point(|k| k.time < time);
-    path.keys.insert(index, PathKey { time, pose });
+    path.keys.insert(index, PathKey::new(time, pose));
     (path, index)
 }
 
@@ -196,15 +220,15 @@ mod tests {
     use super::*;
 
     fn key(time: f32, x: f32) -> PathKey {
-        PathKey {
+        PathKey::new(
             time,
-            pose: ViewPose {
+            ViewPose {
                 eye: Vec3::new(x, 1.0, 5.0),
                 target: Vec3::new(x, 0.0, 0.0),
                 fov_y: 1.0,
                 orthographic: false,
             },
-        }
+        )
     }
 
     fn path(keys: &[(f32, f32)]) -> CameraPath {
@@ -241,6 +265,30 @@ mod tests {
     }
 
     #[test]
+    fn a_stop_key_brings_the_camera_to_rest_and_linear_keys_go_straight() {
+        let speed = |p: &CameraPath, t: f32| {
+            (pose_at(p, t + 1e-3).eye - pose_at(p, t - 1e-3).eye).length() / 2e-3
+        };
+        let smooth = path(&[(0.0, 0.0), (1.0, 1.0), (3.0, 3.0)]);
+        let stop = with_motion(&smooth, 1, KeyMotion::Stop);
+        assert!(speed(&smooth, 1.0) > 0.9);
+        assert!(speed(&stop, 1.0) < 0.01, "{}", speed(&stop, 1.0));
+        assert_eq!(pose_at(&stop, 1.0), stop.keys[1].pose);
+
+        // Every key linear: a steady speed, the same just after the start
+        // as halfway.
+        let mut line = path(&[(0.0, 0.0), (2.0, 2.0), (3.0, 4.0)]);
+        for k in 0..3 {
+            line = with_motion(&line, k, KeyMotion::Linear);
+        }
+        assert!((speed(&line, 0.01) - 1.0).abs() < 1e-2);
+        assert!((pose_at(&line, 0.5).eye.x - 0.5).abs() < 1e-5);
+        assert!((pose_at(&line, 2.5).eye.x - 3.0).abs() < 1e-5);
+        // A sharp change of speed at the middle key, as a line has.
+        assert!((speed(&line, 2.1) - 2.0).abs() < 1e-2);
+    }
+
+    #[test]
     fn a_key_goes_at_the_playhead_or_updates_the_one_there() {
         let p = path(&[(0.0, 0.0), (2.0, 1.0)]);
         let pose = key(0.0, 5.0).pose;
@@ -253,7 +301,7 @@ mod tests {
         // On a key: that key, with the new camera.
         let (updated, k) = add_key(&p, 2.01, pose);
         assert_eq!((k, updated.keys.len()), (1, 2));
-        assert_eq!(updated.keys[1], PathKey { time: 2.0, pose });
+        assert_eq!(updated.keys[1], PathKey::new(2.0, pose));
     }
 
     #[test]

@@ -11,12 +11,40 @@ use crate::Document;
 use crate::saved_view::ViewPose;
 use crate::scene_setup::SceneMove;
 
-/// A camera on a path at a time.
+/// A camera on a path at a time. Build one with [`PathKey::new`] (and
+/// `..` from it), as later versions may add fields.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PathKey {
     /// Seconds from the path's start.
     pub time: f32,
     pub pose: ViewPose,
+    /// How the camera moves through it.
+    pub motion: KeyMotion,
+}
+
+impl PathKey {
+    /// A key of `pose` at `time`, passed through smoothly.
+    pub fn new(time: f32, pose: ViewPose) -> Self {
+        Self {
+            time,
+            pose,
+            motion: KeyMotion::default(),
+        }
+    }
+}
+
+/// How a path's camera moves through a key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeyMotion {
+    /// On along a curve through the keys before and after, without
+    /// stopping; at the path's first and last key, it comes to rest.
+    #[default]
+    Smooth,
+    /// It slows down to a stop at the key, and starts off again from it.
+    Stop,
+    /// Straight on to the keys on either side, at a steady speed: between
+    /// two such keys the camera moves in a straight line.
+    Linear,
 }
 
 /// A camera path.
@@ -96,15 +124,15 @@ mod tests {
     use glam::Vec3;
 
     fn key(time: f32) -> PathKey {
-        PathKey {
+        PathKey::new(
             time,
-            pose: ViewPose {
+            ViewPose {
                 eye: Vec3::new(time, 1.0, 5.0),
                 target: Vec3::ZERO,
                 fov_y: 1.0,
                 orthographic: false,
             },
-        }
+        )
     }
 
     fn path(times: &[f32]) -> CameraPath {

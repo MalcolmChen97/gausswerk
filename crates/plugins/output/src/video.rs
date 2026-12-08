@@ -529,16 +529,7 @@ mod tests {
             name: "Path".into(),
             visible: true,
             duration: 2.0,
-            keys: vec![
-                PathKey {
-                    time: 0.0,
-                    pose: pose(0.0),
-                },
-                PathKey {
-                    time: 2.0,
-                    pose: pose(2.0),
-                },
-            ],
+            keys: vec![PathKey::new(0.0, pose(0.0)), PathKey::new(2.0, pose(2.0))],
         };
         assert_eq!(frame_count(&path, 30), 61);
         let cameras = frame_cameras(&path, 30, [64, 32], Vec3::Y);

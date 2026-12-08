@@ -1456,8 +1456,12 @@ mod tests {
             .map(|_| {
                 time += rng.unit() * 2.0 - 0.1;
                 crate::camera_path::PathKey {
-                    time,
-                    pose: saved_view(rng).pose,
+                    motion: [
+                        crate::camera_path::KeyMotion::Smooth,
+                        crate::camera_path::KeyMotion::Stop,
+                        crate::camera_path::KeyMotion::Linear,
+                    ][rng.below(3)],
+                    ..crate::camera_path::PathKey::new(time, saved_view(rng).pose)
                 }
             })
             .collect();

@@ -4,15 +4,16 @@
 //! the viewport's bottom: its length, a ruler that moves the playhead (and
 //! the camera with it while Follow is on: moving the camera turns it off,
 //! so a shot framed for a key stays while the playhead moves), its keys
-//! below the ruler to drag in time, and a button that keys the viewport's
-//! camera at the playhead. Its Keys section
+//! below the ruler to drag in time (each drawn in the shape of its
+//! motion, which right-clicking it changes), and a button that keys the
+//! viewport's camera at the playhead. Its Keys section
 //! lists the keys for exact times, and every visible path is drawn in the
 //! viewport as its eye's line with a camera at each key, but while one
 //! plays: the viewport is its camera then, a preview of the shot. The
 //! motion itself is `path.rs`'s.
 
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
-use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
+use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
@@ -85,10 +86,7 @@ impl MenuItem for NewPath {
             name: next_name(paths),
             visible: true,
             duration: NEW_DURATION,
-            keys: vec![PathKey {
-                time: 0.0,
-                pose: ctx.camera().pose(),
-            }],
+            keys: vec![PathKey::new(0.0, ctx.camera().pose())],
         };
         // Picking a path clears the selection: here in the same undo step.
         let mode = gw_core::SelectionMode::Subtract;
@@ -147,6 +145,10 @@ pub(crate) struct PathSection {
     dragged: Moving,
     /// A key whose time is typed in the section.
     typed: Moving,
+    /// The key the timeline's context menu is for.
+    menu_key: Option<usize>,
+    /// Playing starts again from the beginning at the end.
+    looping: bool,
     /// A duration being changed: the path, the field, and seconds.
     duration: Option<(usize, Field, f32)>,
     /// The active path, as the handles last saw it (they run only while
@@ -163,6 +165,8 @@ impl PathSection {
             went: None,
             dragged: None,
             typed: None,
+            menu_key: None,
+            looping: false,
             duration: None,
             active: None,
         }
@@ -265,9 +269,13 @@ impl PathSection {
         }
         // A long frame (a hitch, a dialog) doesn't skip the path ahead.
         let dt = ui.input(|i| i.stable_dt).min(0.1);
-        let time = self.playhead.1 + dt;
+        let mut time = self.playhead.1 + dt;
         if time >= path.duration {
-            self.playing.set(false);
+            if self.looping {
+                time = 0.0;
+            } else {
+                self.playing.set(false);
+            }
         }
         self.go(ctx, k, path, time);
         ui.ctx().request_repaint();
@@ -338,7 +346,8 @@ impl PathSection {
             });
         }
         let response = response.on_hover_text(if hovered_key.is_some() {
-            "Drag the key to change its time; click it to put the playhead there."
+            "Drag the key to change its time; click it to put the playhead there; \
+             right-click it for how the camera moves through it."
         } else {
             "Click or drag to move the playhead (and the camera, while it follows)."
         });
@@ -391,6 +400,33 @@ impl PathSection {
             };
             self.scrub(ctx, k, &shown, time);
         }
+        if response.secondary_clicked() {
+            self.menu_key = response
+                .interact_pointer_pos()
+                .and_then(|p| track.key_under(&shown, p));
+        }
+        let mut action = None;
+        if let Some(i) = self.menu_key
+            && let Some(key) = shown.keys.get(i)
+        {
+            response.context_menu(|ui| {
+                if let Some(motion) = motion_menu(ui, key.motion) {
+                    action = Some(KeyAction::Motion(i, motion));
+                }
+                ui.separator();
+                let only = (shown.keys.len() < 2).then_some("A path keeps one key at least.");
+                let delete = egui::Button::new(format!("{} Delete key", icons::TRASH));
+                if widgets::add_unless(ui, only, delete).clicked() {
+                    action = Some(KeyAction::Delete(i));
+                }
+                if action.is_some() {
+                    ui.close();
+                }
+            });
+        }
+        if let Some(action) = action {
+            self.act(ctx, k, &saved, action);
+        }
         let hovered = if self.dragged.is_some() {
             self.dragged.map(|(_, i, _)| i)
         } else {
@@ -407,7 +443,7 @@ impl PathSection {
         let mut action = None;
         let mut typing = false;
         egui::Grid::new("path keys")
-            .num_columns(5)
+            .num_columns(6)
             .spacing([6.0, 4.0])
             .show(ui, |ui| {
                 for (i, key) in shown.keys.iter().enumerate() {
@@ -423,6 +459,16 @@ impl PathSection {
                         self.typed = Some((k, i, time));
                     }
                     typing |= field.dragged() || field.has_focus();
+                    let motion = ui.menu_button(motion_icon(key.motion), |ui| {
+                        if let Some(motion) = motion_menu(ui, key.motion) {
+                            action = Some(KeyAction::Motion(i, motion));
+                            ui.close();
+                        }
+                    });
+                    motion.response.on_hover_text(format!(
+                        "How the camera moves through the key: {}.",
+                        motion_name(key.motion)
+                    ));
                     let go = ui
                         .small_button(icons::SIGN_IN)
                         .on_hover_text("Go to the key.");
@@ -457,19 +503,37 @@ impl PathSection {
                 );
             }
         }
+        if let Some(action) = action {
+            self.act(ctx, k, &saved, action);
+        }
+    }
+
+    /// Does what a key's row or menu asked for, on path `k` as `saved`.
+    fn act(
+        &mut self,
+        ctx: &mut EditorContext<'_>,
+        k: usize,
+        saved: &CameraPath,
+        action: KeyAction,
+    ) {
         match action {
-            Some(KeyAction::Go(i)) => self.go(ctx, k, &saved, saved.keys[i].time),
-            Some(KeyAction::Set(i)) => {
+            KeyAction::Go(i) => self.go(ctx, k, saved, saved.keys[i].time),
+            KeyAction::Set(i) => {
                 let mut path = saved.clone();
                 path.keys[i].pose = ctx.camera().pose();
                 ctx.edit("Update Key", Edit::ChangePath { index: k, path });
             }
-            Some(KeyAction::Delete(i)) => {
-                if let Some(path) = path::remove_key(&saved, i) {
+            KeyAction::Motion(i, motion) => {
+                let path = path::with_motion(saved, i, motion);
+                if path != *saved {
+                    ctx.edit("Change Key Motion", Edit::ChangePath { index: k, path });
+                }
+            }
+            KeyAction::Delete(i) => {
+                if let Some(path) = path::remove_key(saved, i) {
                     ctx.edit("Delete Key", Edit::ChangePath { index: k, path });
                 }
             }
-            None => {}
         }
     }
 
@@ -544,7 +608,52 @@ impl PathSection {
 enum KeyAction {
     Go(usize),
     Set(usize),
+    Motion(usize, KeyMotion),
     Delete(usize),
+}
+
+/// The motions a key can have, each with its glyph (as the timeline draws
+/// it), name, and what it does.
+const MOTIONS: [(KeyMotion, &str, &str, &str); 3] = [
+    (
+        KeyMotion::Smooth,
+        icons::CIRCLE,
+        "Smooth",
+        "The camera goes on through the key without stopping (at the path's \
+         first and last key, it starts and ends at rest).",
+    ),
+    (
+        KeyMotion::Stop,
+        icons::SQUARE,
+        "Stop",
+        "The camera slows down to a stop at the key, and starts off again.",
+    ),
+    (
+        KeyMotion::Linear,
+        icons::DIAMOND,
+        "Linear",
+        "The camera goes straight on to the keys on either side, at a steady speed.",
+    ),
+];
+
+fn motion_icon(motion: KeyMotion) -> &'static str {
+    MOTIONS.iter().find(|m| m.0 == motion).map_or("", |m| m.1)
+}
+
+fn motion_name(motion: KeyMotion) -> &'static str {
+    MOTIONS.iter().find(|m| m.0 == motion).map_or("", |m| m.2)
+}
+
+/// The motions as a menu's entries, `now` checked; the one clicked.
+fn motion_menu(ui: &mut egui::Ui, now: KeyMotion) -> Option<KeyMotion> {
+    let mut chosen = None;
+    for (motion, icon, name, what) in MOTIONS {
+        let entry = egui::Button::selectable(motion == now, format!("{icon} {name}"));
+        if ui.add(entry).on_hover_text(what).clicked() {
+            chosen = Some(motion);
+        }
+    }
+    chosen
 }
 
 /// Whether the viewport's camera `now` isn't where playing put it, `went`
@@ -637,20 +746,13 @@ impl Track {
         let on = path::key_at(path, playhead);
         for (i, key) in path.keys.iter().enumerate() {
             let r = if hovered == Some(i) { 6.5 } else { 5.0 };
-            let c = at(key.time);
-            let points = vec![
-                c + egui::vec2(0.0, -r),
-                c + egui::vec2(r, 0.0),
-                c + egui::vec2(0.0, r),
-                c + egui::vec2(-r, 0.0),
-            ];
             // The key at the playhead is ringed: the key button updates it.
             let edge = if on == Some(i) {
                 Stroke::new(2.0, strong)
             } else {
                 Stroke::new(1.0, visuals.extreme_bg_color)
             };
-            painter.add(egui::Shape::convex_polygon(points, PATH, edge));
+            painter.add(key_shape(at(key.time), r, key.motion, edge));
         }
         // The playhead: a line through both, with a handle in the ruler.
         let x = self.x(playhead);
@@ -709,6 +811,36 @@ impl Track {
                 );
             }
         }
+    }
+}
+
+/// A key on the timeline: centered on `c`, `r` from it to its tips, shaped
+/// by its motion as its glyph in [`MOTIONS`] is.
+fn key_shape(c: Pos2, r: f32, motion: KeyMotion, edge: Stroke) -> egui::Shape {
+    match motion {
+        KeyMotion::Smooth => egui::Shape::Circle(egui::epaint::CircleShape {
+            center: c,
+            radius: r * 0.8,
+            fill: PATH,
+            stroke: edge,
+        }),
+        KeyMotion::Stop => egui::Shape::Rect(egui::epaint::RectShape::new(
+            egui::Rect::from_center_size(c, egui::Vec2::splat(r * 1.5)),
+            1.0,
+            PATH,
+            edge,
+            egui::StrokeKind::Middle,
+        )),
+        KeyMotion::Linear => egui::Shape::convex_polygon(
+            vec![
+                c + egui::vec2(0.0, -r),
+                c + egui::vec2(r, 0.0),
+                c + egui::vec2(0.0, r),
+                c + egui::vec2(-r, 0.0),
+            ],
+            PATH,
+            edge,
+        ),
     }
 }
 
@@ -782,6 +914,18 @@ impl Panel for PathSection {
                 let from = if time >= path.duration { 0.0 } else { time };
                 self.go(ctx, k, &path, from);
             }
+        }
+        let tip = if self.looping {
+            "Loop is on: playing starts again from the beginning at the end."
+        } else {
+            "Loop: playing starts again from the beginning at the end."
+        };
+        if ui
+            .add(egui::Button::selectable(self.looping, icons::REPEAT))
+            .on_hover_text(tip)
+            .clicked()
+        {
+            self.looping = !self.looping;
         }
         ui.label(egui::RichText::new(format!("{:.1} /", self.playhead.1)).monospace());
         self.duration_field(ui, ctx, k, Field::Bar);

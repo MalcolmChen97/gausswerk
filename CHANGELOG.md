@@ -23,17 +23,20 @@ only.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
 - **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
   Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
-  active its timeline shows at the viewport's bottom: its length, a ruler that moves the
-  playhead anywhere along it, Follow (the camera moves with the playhead; moving the camera
-  turns it off, so a shot framed for a new key stays while the playhead goes to its time),
-  the keys under the ruler to drag in time, Play, and a button that adds the viewport's camera as a key at the playhead, or
-  updates the key the playhead is on. The camera eases out of the first key and into the
-  last, goes through the others without stopping, and holds still after the last. Its Keys
-  section sets each key's time, goes to it or sets it from the viewport, and spreads the keys
-  over the path's length. While a path plays, the viewport is a clean preview of its shot:
-  the paths' and saved views' cameras aren't drawn. Paths are saved with the project. Their
-  and saved views' cameras are cut at the viewport's near plane, so none shoots out across
-  the viewport when it passes the eye.
+  active its timeline shows at the viewport's bottom: Play, Loop, its length, a ruler that
+  moves the playhead anywhere along it, Follow (the camera moves with the playhead; moving
+  the camera turns it off, so a shot framed for a new key stays while the playhead goes to
+  its time), the keys under the ruler to drag in time, and a button that adds the
+  viewport's camera as a key at the playhead, or updates the key the playhead is on. The
+  camera eases out of the first key and into the last, goes through the others without
+  stopping, and holds still after the last; a key can instead be a stop (the camera slows
+  to rest there) or linear (straight on at a steady speed), set in its row or by
+  right-clicking it on the timeline, which draws each kind in its own shape. Its Keys
+  section sets each key's time, goes to it or sets it from the viewport, and spreads the
+  keys over the path's length. While a path plays, the viewport is a clean preview of its
+  shot: the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
+  Their and saved views' cameras are cut at the viewport's near plane, so none shoots out
+  across the viewport when it passes the eye.
 - **Render Video** (Output, on the commands rail and in the palette) flies a camera path
   (the active one, or one picked in the command) and saves it as an MP4 video in AV1: HD,
   Full HD, 4K, square, portrait or any size, at 24, 30 or 60 frames a second, with a
@@ -55,7 +58,7 @@ only.
   `ViewPose`, and `CameraMove::Go` goes to one. `OverlayContext::camera` gives overlays
   the camera, and the scene's up with it.
 - Camera paths in the document (`gw_core::camera_path`, `Snapshot::paths`: a duration and
-  keys of a time and a `ViewPose` each), changed with
+  keys of a time, a `ViewPose` and a `KeyMotion` each, built with `PathKey::new`), changed with
   `Edit::AddPath`, `ChangePath` and `RemovePath`; `ActiveObject::Path` and
   `AppliesTo::PATHS` for their sections.
 - `EditorContext::run_view_stream` hands a job's work its views one at a time, in the

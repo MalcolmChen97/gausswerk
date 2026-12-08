@@ -200,6 +200,7 @@ fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: b
 /// halfway between keys move the camera along.
 #[test]
 fn a_camera_path_is_keyed_on_its_timeline() {
+    use gw_plugin_api::gw_core::camera_path::KeyMotion;
     use gw_plugin_api::icons;
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
@@ -290,6 +291,18 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     assert!((moved - 6.0).abs() < 0.05, "{moved}");
     assert_eq!(harness.state().history.undo_name(), Some("Move Key"));
 
+    // Right-clicking the key: how the camera moves through it.
+    let at = on_timeline(&harness, moved, 10.0, true);
+    click_with(&mut harness, PointerButton::Secondary, at, Modifiers::NONE);
+    harness.run_steps(2);
+    harness.get_by_label_contains("Stop").click();
+    harness.run_steps(2);
+    assert_eq!(path(&harness).keys[1].motion, KeyMotion::Stop);
+    assert_eq!(
+        harness.state().history.undo_name(),
+        Some("Change Key Motion")
+    );
+
     // Play moves the camera on from the playhead.
     let at = on_timeline(&harness, 1.0, 10.0, false);
     click_at(&mut harness, at);
@@ -300,6 +313,17 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     assert!(playing.eye.distance(first.eye) > 1e-4 && playing.eye.distance(third.eye) > 1e-4);
     harness.get_by_label(icons::PAUSE).click();
     harness.run_steps(2);
+
+    // Looping, playing goes on from the start at the end.
+    harness.get_by_label(icons::REPEAT).click();
+    let at = on_timeline(&harness, 9.9, 10.0, false);
+    click_at(&mut harness, at);
+    harness.get_by_label(icons::PLAY).click();
+    harness.run_steps(20);
+    // Still playing past the end: Pause shows, not Play.
+    harness.get_by_label(icons::PAUSE).click();
+    harness.run_steps(2);
+    harness.get_by_label(icons::REPEAT).click();
 
     // Halfway between the keys, halfway between their cameras: the camera
     // eases out of one and into the other alike.
