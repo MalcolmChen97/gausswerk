@@ -251,7 +251,8 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 - Render Video's encoding: rav1e is built without its assembly (which needs NASM to build),
   several times slower than with it. The frames are drawn at their own size, which
   reallocates the scene's multisampled targets for each and back for the viewport: a
-  target of their own would save that.- Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
+  target of their own would save that.
+- Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
   (supersampled) for smoother edges.
 - Sandboxed plugins can't render or save pictures (`docs/design/sandboxed-plugin-gaps.md`).
 
