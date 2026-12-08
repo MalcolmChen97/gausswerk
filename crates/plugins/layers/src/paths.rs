@@ -205,5 +205,5 @@ impl LayersPanel {
 fn summary(path: &CameraPath) -> String {
     let keys = path.keys.len();
     let s = if keys == 1 { "" } else { "s" };
-    format!("{keys} key{s} · {:.1} s", path.duration())
+    format!("{keys} key{s} · {:.1} s", path.duration)
 }

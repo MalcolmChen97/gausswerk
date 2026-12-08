@@ -23,11 +23,13 @@ only.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
 - **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
   Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
-  active its timeline shows at the viewport's bottom: play it, drag through it, drag its keys
-  in time, and add the viewport's camera as a key. The camera eases out of the first key and
-  into the last, and goes through the others without stopping. Its Keys section sets each
-  key's time, goes to it or sets it from the viewport, and stretches the whole path to a
-  duration. Paths are saved with the project.
+  active its timeline shows at the viewport's bottom: its length, a ruler that moves the
+  playhead (and the camera with it) anywhere along it, the keys under the ruler to drag in
+  time, Play, and a button that adds the viewport's camera as a key at the playhead, or
+  updates the key the playhead is on. The camera eases out of the first key and into the
+  last, goes through the others without stopping, and holds still after the last. Its Keys
+  section sets each key's time, goes to it or sets it from the viewport, and spreads the keys
+  over the path's length. Paths are saved with the project.
 
 ### Plugin API
 
@@ -41,7 +43,8 @@ only.
   `AppliesTo::VIEWS` for their sections. `CameraFocus::pose` is the camera as a
   `ViewPose`, and `CameraMove::Go` goes to one. `OverlayContext::camera` gives overlays
   the camera, and the scene's up with it.
-- Camera paths in the document (`gw_core::camera_path`, `Snapshot::paths`), changed with
+- Camera paths in the document (`gw_core::camera_path`, `Snapshot::paths`: a duration and
+  keys of a time and a `ViewPose` each), changed with
   `Edit::AddPath`, `ChangePath` and `RemovePath`; `ActiveObject::Path` and
   `AppliesTo::PATHS` for their sections.
 - `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object

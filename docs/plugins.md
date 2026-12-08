@@ -385,8 +385,8 @@ The kinds of edit, each documented on `Edit`:
   `SetUnits`, the kept measurements (`gw_core::measure::Measurement`, in world space):
   `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`, and the saved views
   (`gw_core::saved_view::SavedView`, a camera's `ViewPose`): `AddView`, `ChangeView`,
-  `RemoveView`, and the camera paths (`gw_core::camera_path::CameraPath`, keys of a time and a
-  `ViewPose` each): `AddPath`, `ChangePath`, `RemovePath`; splat positions: `MoveSelection`,
+  `RemoveView`, and the camera paths (`gw_core::camera_path::CameraPath`, a duration and keys of a
+  time and a `ViewPose` each): `AddPath`, `ChangePath`, `RemovePath`; splat positions: `MoveSelection`,
   or `ctx.commit_transform`, which adds soft selection as the user set it;
 - heavier work done as the edit is applied: `Paint`, `PaintFaces`, `Deform` (a
   lattice), `ApplyCrop`, `ReduceSh`;

@@ -25,26 +25,29 @@ pub struct CameraPath {
     pub name: String,
     /// Drawn in the viewport.
     pub visible: bool,
+    /// How long it takes, in seconds: from 0 to here, its last key at or
+    /// before it (the camera holds still after it).
+    pub duration: f32,
     /// In time order, one at least.
     pub keys: Vec<PathKey>,
 }
 
 impl CameraPath {
-    /// Whether an edit can keep it: a key at least, at finite times from 0
-    /// on, each later than the one before, each a valid camera
-    /// ([`ViewPose::is_valid`]).
+    /// Whether an edit can keep it: a key at least, at times from 0 to its
+    /// duration (finite and more than 0), each later than the one before,
+    /// each a valid camera ([`ViewPose::is_valid`]).
     pub fn is_valid(&self) -> bool {
         let times_rise = self.keys.windows(2).all(|w| w[0].time < w[1].time);
+        let in_time = |k: &PathKey| k.time >= 0.0 && k.time <= self.duration;
         !self.keys.is_empty()
+            && self.duration.is_finite()
+            && self.duration > 0.0
             && times_rise
-            && self
-                .keys
-                .iter()
-                .all(|k| k.time.is_finite() && k.time >= 0.0 && k.pose.is_valid())
+            && self.keys.iter().all(|k| in_time(k) && k.pose.is_valid())
     }
 
-    /// How long it takes: until its last key.
-    pub fn duration(&self) -> f32 {
+    /// When its last key is.
+    pub fn last_key_time(&self) -> f32 {
         self.keys.last().map_or(0.0, |k| k.time)
     }
 
@@ -108,6 +111,7 @@ mod tests {
         CameraPath {
             name: "p".into(),
             visible: true,
+            duration: 5.0,
             keys: times.iter().map(|&t| key(t)).collect(),
         }
     }
@@ -116,7 +120,15 @@ mod tests {
     fn a_path_needs_keys_in_time_order() {
         assert!(path(&[0.0]).is_valid());
         assert!(path(&[0.5, 2.0, 4.0]).is_valid());
-        assert_eq!(path(&[0.5, 2.0, 4.0]).duration(), 4.0);
+        assert_eq!(path(&[0.5, 2.0, 4.0]).last_key_time(), 4.0);
+        assert!(!path(&[0.0, 6.0]).is_valid(), "a key after the end");
+        assert!(
+            !CameraPath {
+                duration: 0.0,
+                ..path(&[0.0])
+            }
+            .is_valid()
+        );
         assert!(!path(&[]).is_valid());
         assert!(!path(&[2.0, 1.0]).is_valid());
         assert!(!path(&[1.0, 1.0]).is_valid(), "two keys at one time");

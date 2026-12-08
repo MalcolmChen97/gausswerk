@@ -540,6 +540,8 @@ struct PathEntry {
     name: String,
     #[serde(default = "yes", skip_serializing_if = "is_yes")]
     visible: bool,
+    /// Seconds.
+    duration: f32,
     keys: Vec<KeyEntry>,
 }
 
@@ -556,6 +558,7 @@ impl From<&CameraPath> for PathEntry {
         Self {
             name: p.name.clone(),
             visible: p.visible,
+            duration: p.duration,
             keys: p
                 .keys
                 .iter()
@@ -578,6 +581,7 @@ impl PathEntry {
         let path = CameraPath {
             name: self.name.clone(),
             visible: self.visible,
+            duration: self.duration,
             keys: keys.collect(),
         };
         path.is_valid().then_some(path)
@@ -1120,6 +1124,7 @@ mod tests {
         *doc.paths_mut() = vec![CameraPath {
             name: "Fly-through".into(),
             visible: true,
+            duration: 4.0,
             keys: vec![
                 PathKey {
                     time: 0.0,
@@ -1298,7 +1303,7 @@ mod tests {
         }
         assert_eq!(back.paths().len(), 1);
         let (a, b) = (&back.paths()[0], &doc.paths()[0]);
-        assert_eq!((&a.name, a.keys.len()), (&b.name, 2));
+        assert_eq!((&a.name, a.keys.len(), a.duration), (&b.name, 2, 4.0));
         for (a, b) in a.keys.iter().zip(&b.keys) {
             assert_eq!(a.time, b.time);
             assert_eq!(

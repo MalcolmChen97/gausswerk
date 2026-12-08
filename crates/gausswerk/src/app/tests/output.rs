@@ -179,12 +179,26 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     assert_eq!(object, ActiveObject::Layer(0));
 }
 
+/// Where `time` is on the camera path's timeline (its duration `end`): in
+/// the ruler, or in the keys' lane under it.
+fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: bool) -> Pos2 {
+    let rect = harness.get_by_label("Timeline").rect();
+    let (left, right) = (rect.left() + 8.0, rect.right() - 8.0);
+    let y = if lane {
+        rect.bottom() - 10.0
+    } else {
+        rect.top() + 8.0
+    };
+    egui::pos2(left + (right - left) * time / end, y)
+}
+
 /// View → New Camera Path starts a path at the camera, its timeline the
-/// object bar. A key added from another camera goes after the first; Play
-/// takes the camera from one to the other, and a click halfway along the
-/// timeline puts it halfway between them.
+/// object bar. The playhead goes anywhere along the path's length, keys
+/// or none under it; the key button adds the camera there, or updates the
+/// key the playhead is on; a key is dragged in its lane; Play and a click
+/// halfway between keys move the camera along.
 #[test]
-fn a_camera_path_plays_from_key_to_key() {
+fn a_camera_path_is_keyed_on_its_timeline() {
     use gw_plugin_api::icons;
     let Some(mut harness) = harness() else {
         eprintln!("no GPU adapter; skipping");
@@ -193,53 +207,91 @@ fn a_camera_path_plays_from_key_to_key() {
     run_from_palette(&mut harness, "New Camera Path");
     harness.run_steps(2);
     let first = harness.state().camera.pose();
-    assert_eq!(doc(&harness).paths().len(), 1);
-    assert_eq!(doc(&harness).paths()[0].keys[0].pose, first);
+    let path = |harness: &Harness<'_, GausswerkApp>| doc(harness).paths()[0].clone();
+    assert_eq!(
+        (path(&harness).keys.len(), path(&harness).duration),
+        (1, 10.0)
+    );
+    assert_eq!(path(&harness).keys[0].pose, first);
     assert_eq!(
         harness.state().shared.active_object,
         Some(ActiveObject::Path(0))
     );
-    harness.get_by_label_contains("1 key · 0.0 s");
+    harness.get_by_label_contains("1 key · 10.0 s");
+    // On the first key: the button updates it.
+    harness.get_by_label_contains("Update key");
 
-    // Elsewhere, Add Key: after the first key, as the playhead is on it.
+    // A click in the ruler puts the playhead past the last key; the camera
+    // goes where the path is then (still at its only key).
+    let at = on_timeline(&harness, 4.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness.get_by_label_contains("4.0 /");
     harness.state_mut().camera.orbit(0.8, 0.2);
     harness.step();
     let second = harness.state().camera.pose();
-    harness.get_by_label(icons::PLUS).click();
+    harness.get_by_label_contains("Add key").click();
     harness.run_steps(2);
-    let keys = doc(&harness).paths()[0].keys.clone();
+    let keys = path(&harness).keys;
     assert_eq!(keys.len(), 2);
-    assert_eq!((keys[1].time, keys[1].pose), (2.0, second));
+    assert!((keys[1].time - 4.0).abs() < 0.05, "{}", keys[1].time);
+    assert_eq!(keys[1].pose, second);
+    assert_eq!(path(&harness).duration, 10.0, "the length stays");
     assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
-    harness.get_by_label_contains("2 keys · 2.0 s");
     shot(&mut harness, "camera_path");
 
-    // Play goes back to the start, and on to the end.
-    harness.get_by_label(icons::PLAY).click();
+    // On that key now: Update key gives it the camera as it is.
+    harness.state_mut().camera.orbit(-0.2, 0.0);
+    harness.step();
+    let third = harness.state().camera.pose();
+    harness.get_by_label_contains("Update key").click();
     harness.run_steps(2);
-    assert!(harness.state().camera.eye().distance(second.eye) > 0.1);
-    for _ in 0..600 {
-        if harness.query_by_label(icons::PAUSE).is_none() {
-            break;
-        }
-        harness.step();
-    }
-    assert!(
-        harness.query_by_label(icons::PAUSE).is_none(),
-        "still playing"
+    assert_eq!(
+        (path(&harness).keys.len(), path(&harness).keys[1].pose),
+        (2, third)
     );
-    let end = harness.state().camera.pose();
-    assert!(end.eye.abs_diff_eq(second.eye, 1e-3), "{end:?} {second:?}");
+    assert_eq!(harness.state().history.undo_name(), Some("Update Key"));
 
-    // Halfway along the timeline, halfway between the keys: the camera
-    // eases out of one and into the other alike.
-    let track = harness.get_by_label("Timeline").rect();
-    let line = track.shrink2(egui::vec2(8.0, 0.0));
-    click_at(&mut harness, line.center());
+    // Dragging in the ruler from the key moves the playhead, not the key.
+    let (from, to) = (
+        on_timeline(&harness, keys[1].time, 10.0, false),
+        on_timeline(&harness, 7.0, 10.0, false),
+    );
+    press_and_move(&mut harness, from, to);
+    release(&mut harness, to);
+    assert!((path(&harness).keys[1].time - keys[1].time).abs() < 1e-6);
+    harness.get_by_label_contains("7.0 /");
+
+    // Dragging the key in its lane moves it.
+    let (from, to) = (
+        on_timeline(&harness, keys[1].time, 10.0, true),
+        on_timeline(&harness, 6.0, 10.0, true),
+    );
+    press_and_move(&mut harness, from, to);
+    release(&mut harness, to);
+    let moved = path(&harness).keys[1].time;
+    assert!((moved - 6.0).abs() < 0.05, "{moved}");
+    assert_eq!(harness.state().history.undo_name(), Some("Move Key"));
+
+    // Play moves the camera on from the playhead.
+    let at = on_timeline(&harness, 1.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness.get_by_label(icons::PLAY).click();
+    harness.run_steps(20);
+    let playing = harness.state().camera.pose();
+    assert!(playing.eye.distance(first.eye) > 1e-4 && playing.eye.distance(third.eye) > 1e-4);
+    harness.get_by_label(icons::PAUSE).click();
     harness.run_steps(2);
+
+    // Halfway between the keys, halfway between their cameras: the camera
+    // eases out of one and into the other alike.
+    let at = on_timeline(&harness, moved / 2.0, 10.0, false);
+    click_at(&mut harness, at);
     let half = harness.state().camera.pose();
-    let mid = (first.eye + second.eye) / 2.0;
-    assert!(half.eye.abs_diff_eq(mid, 1e-3), "{half:?} {mid}");
+    let mid = (first.eye + third.eye) / 2.0;
+    assert!(
+        half.eye.distance(mid) < 0.02 * first.distance(),
+        "{half:?} {mid}"
+    );
 }
 
 #[test]

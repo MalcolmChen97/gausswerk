@@ -7,8 +7,6 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 
-/// Seconds after the last key that a key added there goes.
-pub const SPACING: f32 = 2.0;
 /// The least time between two keys, in seconds.
 pub const MIN_GAP: f32 = 0.05;
 
@@ -97,22 +95,23 @@ pub fn key_at(path: &CameraPath, time: f32) -> Option<usize> {
         .position(|k| (k.time - time).abs() < MIN_GAP)
 }
 
-/// `path` with `pose` as a key at `time`, or, when a key is there
-/// already, [`SPACING`] after the last key; and the new key's index.
+/// `path` with `pose` as its key at `time` (in the path's time): a new
+/// key, or the one already there with `pose` instead; and its index.
 pub fn add_key(path: &CameraPath, time: f32, pose: ViewPose) -> (CameraPath, usize) {
-    let time = if key_at(path, time).is_some() {
-        path.duration() + SPACING
-    } else {
-        time.max(0.0)
-    };
     let mut path = path.clone();
+    if let Some(k) = key_at(&path, time) {
+        path.keys[k].pose = pose;
+        return (path, k);
+    }
+    let time = time.clamp(0.0, path.duration);
     let index = path.keys.partition_point(|k| k.time < time);
     path.keys.insert(index, PathKey { time, pose });
     (path, index)
 }
 
-/// `path` with key `k` moved to `time`, kept between its neighbours; as
-/// it is without a key `k` (an undo took it while it was being moved).
+/// `path` with key `k` moved to `time`, kept between its neighbours and
+/// within the path's time; as it is without a key `k` (an undo took it
+/// while it was being moved).
 pub fn retime(path: &CameraPath, k: usize, time: f32) -> CameraPath {
     let mut path = path.clone();
     if k >= path.keys.len() {
@@ -126,10 +125,8 @@ pub fn retime(path: &CameraPath, k: usize, time: f32) -> CameraPath {
     let high = path
         .keys
         .get(k + 1)
-        .map_or(f32::INFINITY, |n| n.time - MIN_GAP);
-    if let Some(key) = path.keys.get_mut(k) {
-        key.time = time.clamp(low, high.max(low));
-    }
+        .map_or(path.duration, |n| n.time - MIN_GAP);
+    path.keys[k].time = time.clamp(low, high.max(low));
     path
 }
 
@@ -143,16 +140,38 @@ pub fn remove_key(path: &CameraPath, k: usize) -> Option<CameraPath> {
     Some(path)
 }
 
-/// `path` slowed or sped up to take `duration` seconds: every key's time
-/// scaled alike. `None` when it takes no time (one key, or all at 0).
-pub fn with_duration(path: &CameraPath, duration: f32) -> Option<CameraPath> {
-    let old = path.duration();
-    if old <= 0.0 || !duration.is_finite() {
+/// `path` lasting `duration` seconds: its keys stay where they are, but
+/// for a duration that ends before the last key, which squeezes them all
+/// in alike, the last at the end. Never shorter than its keys can be kept
+/// apart in.
+pub fn with_duration(path: &CameraPath, duration: f32) -> CameraPath {
+    let least = (MIN_GAP * path.keys.len() as f32).max(MIN_GAP);
+    let duration = if duration.is_finite() {
+        duration.max(least)
+    } else {
+        path.duration
+    };
+    let last = path.last_key_time();
+    let mut path = path.clone();
+    if duration < last {
+        for key in &mut path.keys {
+            key.time *= duration / last;
+        }
+    }
+    path.duration = duration;
+    path
+}
+
+/// `path` with its keys spread over its whole duration: their times
+/// scaled alike, the last at the end. `None` when it's there already, or
+/// the path has one key.
+pub fn spread(path: &CameraPath) -> Option<CameraPath> {
+    let last = path.last_key_time();
+    if path.keys.len() < 2 || last <= 0.0 || (path.duration - last).abs() < 1e-4 {
         return None;
     }
-    let least = MIN_GAP * path.keys.len() as f32;
-    let scale = duration.max(least) / old;
     let mut path = path.clone();
+    let scale = path.duration / last;
     for key in &mut path.keys {
         key.time *= scale;
     }
@@ -192,6 +211,7 @@ mod tests {
         CameraPath {
             name: "p".into(),
             visible: true,
+            duration: 4.0,
             keys: keys.iter().map(|&(t, x)| key(t, x)).collect(),
         }
     }
@@ -221,32 +241,45 @@ mod tests {
     }
 
     #[test]
-    fn a_key_goes_at_the_playhead_or_after_the_last() {
+    fn a_key_goes_at_the_playhead_or_updates_the_one_there() {
         let p = path(&[(0.0, 0.0), (2.0, 1.0)]);
         let pose = key(0.0, 5.0).pose;
         let (between, k) = add_key(&p, 1.0, pose);
         assert_eq!((k, between.keys[1].time), (1, 1.0));
         assert!(between.is_valid());
-        // On a key: after the last one.
-        let (after, k) = add_key(&p, 2.0, pose);
-        assert_eq!((k, after.keys[2].time), (2, 2.0 + SPACING));
+        // Past the last key, as far as the end.
+        let (after, k) = add_key(&p, 3.5, pose);
+        assert_eq!((k, after.keys[2].time), (2, 3.5));
+        // On a key: that key, with the new camera.
+        let (updated, k) = add_key(&p, 2.01, pose);
+        assert_eq!((k, updated.keys.len()), (1, 2));
+        assert_eq!(updated.keys[1], PathKey { time: 2.0, pose });
     }
 
     #[test]
-    fn keys_keep_their_order_when_moved_and_stretch_with_the_path() {
+    fn keys_keep_their_order_and_stay_within_the_path() {
         let p = path(&[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)]);
         assert_eq!(retime(&p, 1, 5.0).keys[1].time, 2.0 - MIN_GAP);
+        assert_eq!(retime(&p, 2, 9.0).keys[2].time, 4.0, "the end");
         assert_eq!(retime(&p, 0, -1.0).keys[0].time, 0.0);
-        assert!(retime(&p, 2, 0.5).is_valid());
         assert_eq!(retime(&p, 5, 0.5), p);
-        let slow = with_duration(&p, 6.0).unwrap();
-        assert_eq!(
-            slow.keys.iter().map(|k| k.time).collect::<Vec<_>>(),
-            [0.0, 3.0, 6.0]
-        );
-        assert!(with_duration(&path(&[(0.0, 0.0)]), 3.0).is_none());
         assert!(remove_key(&path(&[(0.0, 0.0)]), 0).is_none());
         assert_eq!(remove_key(&p, 1).unwrap().keys.len(), 2);
         assert_eq!(eye_line(&p).len(), 73);
+    }
+
+    #[test]
+    fn a_longer_path_keeps_its_keys_and_a_shorter_one_squeezes_them() {
+        let times = |p: &CameraPath| p.keys.iter().map(|k| k.time).collect::<Vec<_>>();
+        let p = path(&[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)]);
+        let long = with_duration(&p, 10.0);
+        assert_eq!((long.duration, times(&long)), (10.0, vec![0.0, 1.0, 2.0]));
+        assert_eq!(with_duration(&p, 3.0).keys, p.keys);
+        let short = with_duration(&p, 1.0);
+        assert_eq!((short.duration, times(&short)), (1.0, vec![0.0, 0.5, 1.0]));
+        assert!(short.is_valid());
+        let spread_out = spread(&long).unwrap();
+        assert_eq!(times(&spread_out), [0.0, 5.0, 10.0]);
+        assert!(spread(&spread_out).is_none());
     }
 }

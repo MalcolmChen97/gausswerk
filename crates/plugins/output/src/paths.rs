@@ -1,12 +1,14 @@
 //! Camera paths (`gw_core::camera_path`): View → New Camera Path starts
 //! one at the viewport's camera, listed in the outliner's Paths group (the
 //! Layers plugin's). While one is active, its timeline is the object bar at
-//! the viewport's bottom: play it, scrub through it, drag its keys in time,
-//! and add the viewport's camera as a key. Its Keys section lists the keys
-//! for exact times, and every visible path is drawn in the viewport as its
-//! eye's line with a camera at each key. The motion itself is `path.rs`'s.
+//! the viewport's bottom: its length, a ruler that moves the playhead (and
+//! the camera with it), its keys below the ruler to drag in time, and a
+//! button that keys the viewport's camera at the playhead. Its Keys section
+//! lists the keys for exact times, and every visible path is drawn in the
+//! viewport as its eye's line with a camera at each key. The motion itself
+//! is `path.rs`'s.
 
-use gw_plugin_api::egui::{self, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
+use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::gw_core::{self, Edit};
@@ -18,6 +20,9 @@ use gw_plugin_kit::widgets;
 
 use crate::draw::{Canvas, Look, PATH};
 use crate::path;
+
+/// How long a new path is, in seconds.
+const NEW_DURATION: f32 = 10.0;
 
 /// The name a new path gets: "Path" and the number after the highest one
 /// so named.
@@ -53,8 +58,8 @@ impl MenuItem for NewPath {
 
     fn hint(&self) -> Option<&str> {
         Some(
-            "Start a camera path at the viewport's camera: add the cameras it goes \
-             through as keys on its timeline, then play it.",
+            "Start a camera path at the viewport's camera: move the playhead on its \
+             timeline, frame the next view, and add it as a key.",
         )
     }
 
@@ -76,6 +81,7 @@ impl MenuItem for NewPath {
         let path = CameraPath {
             name: next_name(paths),
             visible: true,
+            duration: NEW_DURATION,
             keys: vec![PathKey {
                 time: 0.0,
                 pose: ctx.camera().pose(),
@@ -110,6 +116,14 @@ fn active_path(ctx: &EditorContext<'_>) -> Option<usize> {
 /// A key's time being changed: its path, its index, and the time so far.
 type Moving = Option<(usize, usize, f32)>;
 
+/// Where a duration is being typed or dragged: each field lets go of its
+/// own only.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Field {
+    Bar,
+    Section,
+}
+
 /// The Keys section of the active path, its timeline (the object bar),
 /// and the paths' drawing.
 #[derive(Default)]
@@ -128,19 +142,24 @@ pub(crate) struct PathSection {
     dragged: Moving,
     /// A key whose time is typed in the section.
     typed: Moving,
-    /// The duration being typed: the path, and seconds.
-    duration: Option<(usize, f32)>,
+    /// A duration being changed: the path, the field, and seconds.
+    duration: Option<(usize, Field, f32)>,
     /// The active path, as the handles last saw it (they run only while
     /// one is active): drawn by them, on top, rather than by the overlay.
     active: Option<usize>,
 }
 
 impl PathSection {
-    /// Path `k` as it shows now: with a key being moved where it's going.
+    /// Path `k` as it shows now: with the duration being changed, and a key
+    /// being moved where it's going.
     fn shown(&self, k: usize, saved: &CameraPath) -> CameraPath {
-        match self.dragged.or(self.typed) {
-            Some((p, i, time)) if p == k && i < saved.keys.len() => path::retime(saved, i, time),
+        let path = match self.duration {
+            Some((p, _, seconds)) if p == k => path::with_duration(saved, seconds),
             _ => saved.clone(),
+        };
+        match self.dragged.or(self.typed) {
+            Some((p, i, time)) if p == k => path::retime(&path, i, time),
+            _ => path,
         }
     }
 
@@ -157,7 +176,7 @@ impl PathSection {
     /// Puts the playhead at `time` and the viewport's camera where the path
     /// is then.
     fn go(&mut self, ctx: &mut EditorContext<'_>, k: usize, path: &CameraPath, time: f32) {
-        let time = time.clamp(0.0, path.duration());
+        let time = time.clamp(0.0, path.duration);
         self.playhead = (k, time);
         let pose = path::pose_at(path, time);
         self.went = Some(pose);
@@ -179,45 +198,102 @@ impl PathSection {
         // A long frame (a hitch, a dialog) doesn't skip the path ahead.
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let time = self.playhead.1 + dt;
-        if time >= path.duration() {
+        if time >= path.duration {
             self.playing = false;
         }
         self.go(ctx, k, path, time);
         ui.ctx().request_repaint();
     }
 
-    /// The timeline of path `k`: its keys as diamonds along it, and the
-    /// playhead. Dragging moves the playhead (and the camera), or a key
-    /// that's under the pointer; clicking a key goes to it.
-    fn timeline(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
+    /// Path `k`'s duration in a field: changed when let go (`field`'s own
+    /// change), keeping the keys, or squeezing them in when it ends before
+    /// the last.
+    fn duration_field(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        k: usize,
+        field: Field,
+    ) {
+        let saved = ctx.document().paths()[k].clone();
+        let mut seconds = match self.duration {
+            Some((p, f, s)) if p == k && f == field => s,
+            _ => self.shown(k, &saved).duration,
+        };
+        let response = ui
+            .add(
+                egui::DragValue::new(&mut seconds)
+                    .range(0.1..=3600.0)
+                    .speed(0.05)
+                    .max_decimals(2)
+                    .suffix(" s"),
+            )
+            .on_hover_text(
+                "How long the path is. Keys stay where they are; a length that ends \
+                 before the last key squeezes them in.",
+            );
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, true, "Duration"));
+        if response.changed() {
+            self.duration = Some((k, field, seconds));
+        }
+        let active = response.dragged() || response.has_focus();
+        if !active
+            && let Some((p, f, seconds)) = self.duration
+            && f == field
+        {
+            self.duration = None;
+            let path = path::with_duration(&saved, seconds);
+            if p == k && path != saved && path.is_valid() {
+                ctx.edit("Change Path Duration", Edit::ChangePath { index: k, path });
+            }
+        }
+    }
+
+    /// The timeline of path `k`: a ruler on top, where pressing or dragging
+    /// moves the playhead (snapping to keys near it), and the keys as
+    /// diamonds below it, to drag in time or click to go to.
+    fn timeline(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize, width: f32) {
         let saved = ctx.document().paths()[k].clone();
         let shown = self.shown(k, &saved);
-        let width = (ui.available_width() - 40.0).clamp(120.0, 520.0);
-        let (rect, response) =
-            ui.allocate_exact_size(egui::vec2(width, 24.0), Sense::click_and_drag());
+        let size = egui::vec2(width, Track::RULER + Track::LANE);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Slider, true, "Timeline"));
-        let response = response.on_hover_text(
-            "Drag to move through the path; drag a key to change its time, click one to go to it.",
-        );
-        let track = Track::new(rect, &shown);
-        let pointer = response.interact_pointer_pos().or(response.hover_pos());
-        let under = pointer.and_then(|p| track.key_under(&shown, p));
+        let track = Track::new(rect, shown.duration);
+        let hovered_key = response
+            .hover_pos()
+            .and_then(|p| track.key_under(&shown, p));
+        if response.hovered() && self.dragged.is_none() {
+            ui.ctx().set_cursor_icon(if hovered_key.is_some() {
+                CursorIcon::Grab
+            } else {
+                CursorIcon::Default
+            });
+        }
+        let response = response.on_hover_text(if hovered_key.is_some() {
+            "Drag the key to change its time; click it to go there."
+        } else {
+            "Click or drag to move the playhead: the camera goes where the path is then."
+        });
         if response.drag_started() {
             self.playing = false;
-            self.dragged = under.map(|i| (k, i, shown.keys[i].time));
+            // Where the press was: the drag starts a few points on.
+            let press = ui.input(|i| i.pointer.press_origin());
+            self.dragged = press
+                .and_then(|p| track.key_under(&shown, p))
+                .map(|i| (k, i, shown.keys[i].time));
         }
         if response.dragged()
-            && let Some(pos) = pointer
+            && let Some(pos) = response.interact_pointer_pos()
         {
             match self.dragged {
                 Some((_, i, _)) => {
+                    ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
                     self.dragged = Some((k, i, track.time(pos.x)));
-                    let moved = self.shown(k, &saved);
-                    if let Some(key) = moved.keys.get(i) {
+                    if let Some(key) = self.shown(k, &saved).keys.get(i) {
                         self.playhead = (k, key.time);
                     }
                 }
-                None => self.go(ctx, k, &shown, track.time(pos.x)),
+                None => self.go(ctx, k, &shown, track.snapped(&shown, pos.x)),
             }
         }
         if response.drag_stopped()
@@ -225,7 +301,9 @@ impl PathSection {
         {
             let moved = path::retime(&saved, i, time);
             if moved != saved && ctx.can_edit() {
-                self.playhead = (k, moved.keys[i].time);
+                if let Some(key) = moved.keys.get(i) {
+                    self.playhead = (k, key.time);
+                }
                 ctx.edit(
                     "Move Key",
                     Edit::ChangePath {
@@ -236,13 +314,20 @@ impl PathSection {
             }
         }
         if response.clicked()
-            && let Some(pos) = pointer
+            && let Some(pos) = response.interact_pointer_pos()
         {
             self.playing = false;
-            let time = under.map_or(track.time(pos.x), |i| shown.keys[i].time);
+            let time = match track.key_under(&shown, pos) {
+                Some(i) => shown.keys[i].time,
+                None => track.snapped(&shown, pos.x),
+            };
             self.go(ctx, k, &shown, time);
         }
-        let hovered = if response.hovered() { under } else { None };
+        let hovered = if self.dragged.is_some() {
+            self.dragged.map(|(_, i, _)| i)
+        } else {
+            hovered_key
+        };
         track.paint(ui, &shown, self.playhead.1, hovered);
     }
 
@@ -309,7 +394,7 @@ impl PathSection {
             Some(KeyAction::Set(i)) => {
                 let mut path = saved.clone();
                 path.keys[i].pose = ctx.camera().pose();
-                ctx.edit("Set Key from Viewport", Edit::ChangePath { index: k, path });
+                ctx.edit("Update Key", Edit::ChangePath { index: k, path });
             }
             Some(KeyAction::Delete(i)) => {
                 if let Some(path) = path::remove_key(&saved, i) {
@@ -320,38 +405,67 @@ impl PathSection {
         }
     }
 
-    /// Path `k`'s duration: changing it slows or speeds up the whole path.
+    /// Path `k`'s duration, and a button that spreads the keys over it.
     fn duration_line(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
         let saved = ctx.document().paths()[k].clone();
-        let mut seconds = match self.duration {
-            Some((p, s)) if p == k => s,
-            _ => saved.duration(),
-        };
-        let mut active = false;
+        let mut spread = None;
         widgets::labeled_line(ui, "Duration", |ui| {
-            let single = (saved.keys.len() < 2).then_some("Add a key: one key takes no time.");
-            let field = widgets::add_unless(
-                ui,
-                single,
-                egui::DragValue::new(&mut seconds)
-                    .range(0.1..=3600.0)
-                    .speed(0.05)
-                    .max_decimals(2)
-                    .suffix(" s"),
-            )
-            .on_hover_text("How long the path takes: its keys' times stretch or shrink alike.");
-            if field.changed() {
-                self.duration = Some((k, seconds));
+            self.duration_field(ui, ctx, k, Field::Section);
+            spread = path::spread(&saved);
+            let why_not = spread
+                .is_none()
+                .then_some("The keys reach the end already, or there's one.");
+            let button = egui::Button::new(icons::ARROWS_OUT_LINE_HORIZONTAL);
+            if !widgets::add_unless(ui, why_not, button)
+                .on_hover_text(
+                    "Spread the keys over the whole duration: their times stretch alike, \
+                     the last to the end.",
+                )
+                .clicked()
+            {
+                spread = None;
             }
-            active = field.dragged() || field.has_focus();
         });
-        if !active
-            && let Some((p, seconds)) = self.duration.take()
-            && p == k
-            && let Some(path) = path::with_duration(&saved, seconds)
-            && path != saved
+        if let Some(path) = spread {
+            ctx.edit("Spread Keys", Edit::ChangePath { index: k, path });
+        }
+    }
+
+    /// The button that keys the viewport's camera at the playhead: a new
+    /// key, or the one the playhead is on, updated.
+    fn key_button(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
+        let path = ctx.document().paths()[k].clone();
+        let on = path::key_at(&path, self.playhead.1);
+        let (text, name, tip) = match on {
+            Some(_) => (
+                format!("{} Update key", icons::ARROWS_CLOCKWISE),
+                "Update Key",
+                "The key at the playhead becomes the viewport's camera.",
+            ),
+            None => (
+                format!("{} Add key", icons::PLUS),
+                "Add Key",
+                "The viewport's camera becomes a key at the playhead.",
+            ),
+        };
+        // As wide either way, so the bar doesn't shift when it changes.
+        let button = egui::Button::new(text).min_size(egui::vec2(104.0, 0.0));
+        let why_not = (!ctx.can_edit()).then_some("Wait for the running job.");
+        if widgets::add_unless(ui, why_not, button)
+            .on_hover_text(tip)
+            .clicked()
         {
-            ctx.edit("Change Path Duration", Edit::ChangePath { index: k, path });
+            let (keyed, i) = path::add_key(&path, self.playhead.1, ctx.camera().pose());
+            self.playing = false;
+            self.playhead = (k, keyed.keys[i].time);
+            self.went = None;
+            ctx.edit(
+                name,
+                Edit::ChangePath {
+                    index: k,
+                    path: keyed,
+                },
+            );
         }
     }
 }
@@ -372,100 +486,159 @@ fn moved_away(now: &ViewPose, went: &ViewPose) -> bool {
         || (now.fov_y - went.fov_y).abs() > 1e-3
 }
 
-/// Where a timeline's times are on screen.
+/// Where a timeline's parts and times are on screen.
 struct Track {
-    rect: egui::Rect,
-    /// The line itself, inside `rect` by a diamond's half width.
-    line: egui::Rect,
-    /// The time at the line's right end: the path's end, or a little more
-    /// for a path that takes no time yet.
+    /// The ruler: seconds, and the playhead's handle.
+    ruler: egui::Rect,
+    /// The keys' lane, under the ruler.
+    lane: egui::Rect,
+    /// Where times go from 0 to `end`: inside the rest by a diamond's half
+    /// width.
+    left: f32,
+    right: f32,
     end: f32,
 }
 
 impl Track {
-    fn new(rect: egui::Rect, path: &CameraPath) -> Self {
+    const RULER: f32 = 16.0;
+    const LANE: f32 = 20.0;
+    /// How near (in points) a key catches the pointer, and the playhead.
+    const CATCH: f32 = 7.0;
+
+    fn new(rect: egui::Rect, duration: f32) -> Self {
+        let (ruler, lane) = rect.split_top_bottom_at_y(rect.top() + Self::RULER);
         Self {
-            rect,
-            line: rect.shrink2(egui::vec2(8.0, 0.0)),
-            end: path.duration().max(path::SPACING),
+            ruler,
+            lane,
+            left: rect.left() + 8.0,
+            right: rect.right() - 8.0,
+            end: duration,
         }
     }
 
     fn x(&self, time: f32) -> f32 {
-        self.line.left() + self.line.width() * time / self.end
+        self.left + (self.right - self.left) * time / self.end
     }
 
     fn time(&self, x: f32) -> f32 {
-        ((x - self.line.left()) / self.line.width() * self.end).clamp(0.0, self.end)
+        ((x - self.left) / (self.right - self.left) * self.end).clamp(0.0, self.end)
     }
 
-    /// The key whose diamond is under `pos`, the nearest one.
+    /// The time at `x`, or a key's when one is near it.
+    fn snapped(&self, path: &CameraPath, x: f32) -> f32 {
+        path.keys
+            .iter()
+            .find(|k| (self.x(k.time) - x).abs() <= Self::CATCH)
+            .map_or_else(|| self.time(x), |k| k.time)
+    }
+
+    /// The key whose diamond is under `pos`, the nearest one: only in the
+    /// lane, so the ruler above always moves the playhead.
     fn key_under(&self, path: &CameraPath, pos: Pos2) -> Option<usize> {
+        if !self.lane.contains(pos) {
+            return None;
+        }
         let distance = |k: &PathKey| (self.x(k.time) - pos.x).abs();
         let (i, key) = path
             .keys
             .iter()
             .enumerate()
             .min_by(|a, b| distance(a.1).total_cmp(&distance(b.1)))?;
-        (distance(key) <= 7.0).then_some(i)
+        (distance(key) <= Self::CATCH).then_some(i)
     }
 
     fn paint(&self, ui: &egui::Ui, path: &CameraPath, playhead: f32, hovered: Option<usize>) {
-        let painter = ui.painter_at(self.rect.expand(2.0));
+        let painter = ui.painter_at(self.ruler.union(self.lane).expand(2.0));
         let visuals = ui.visuals();
-        let y = self.rect.center().y;
         let weak = visuals.weak_text_color();
-        painter.line_segment(
-            [
-                egui::pos2(self.line.left(), y),
-                egui::pos2(self.line.right(), y),
-            ],
-            Stroke::new(1.0, weak),
-        );
-        painter.line_segment(
-            [
-                egui::pos2(self.x(0.0), y),
-                egui::pos2(self.x(path.duration()), y),
-            ],
-            Stroke::new(2.0, PATH.gamma_multiply(0.7)),
-        );
-        // A tick a second, or every few seconds so they're 12 points apart.
-        let step = [1.0, 2.0, 5.0, 10.0, 30.0, 60.0]
-            .into_iter()
-            .find(|s| self.line.width() * s / self.end >= 12.0)
-            .unwrap_or(120.0);
-        let mut tick = 0.0;
-        while tick <= self.end {
-            let x = self.x(tick);
+        let strong = visuals.strong_text_color();
+        self.paint_ruler(&painter, weak);
+        // The lane: the camera moves from the first key to the last, and
+        // holds still before and after.
+        let y = self.lane.center().y;
+        let at = |t: f32| egui::pos2(self.x(t), y);
+        painter.line_segment([at(0.0), at(self.end)], Stroke::new(1.0, weak));
+        if let (Some(first), Some(last)) = (path.keys.first(), path.keys.last()) {
             painter.line_segment(
-                [egui::pos2(x, y + 4.0), egui::pos2(x, y + 7.0)],
-                Stroke::new(1.0, weak),
+                [at(first.time), at(last.time)],
+                Stroke::new(2.0, PATH.gamma_multiply(0.7)),
             );
-            tick += step;
         }
+        let on = path::key_at(path, playhead);
         for (i, key) in path.keys.iter().enumerate() {
             let r = if hovered == Some(i) { 6.5 } else { 5.0 };
-            let c = egui::pos2(self.x(key.time), y);
+            let c = at(key.time);
             let points = vec![
                 c + egui::vec2(0.0, -r),
                 c + egui::vec2(r, 0.0),
                 c + egui::vec2(0.0, r),
                 c + egui::vec2(-r, 0.0),
             ];
-            painter.add(egui::Shape::convex_polygon(
-                points,
-                PATH,
-                Stroke::new(1.0, visuals.extreme_bg_color),
-            ));
+            // The key at the playhead is ringed: the key button updates it.
+            let edge = if on == Some(i) {
+                Stroke::new(2.0, strong)
+            } else {
+                Stroke::new(1.0, visuals.extreme_bg_color)
+            };
+            painter.add(egui::Shape::convex_polygon(points, PATH, edge));
         }
+        // The playhead: a line through both, with a handle in the ruler.
         let x = self.x(playhead);
         painter.line_segment(
             [
-                egui::pos2(x, self.rect.top() + 1.0),
-                egui::pos2(x, self.rect.bottom() - 1.0),
+                egui::pos2(x, self.ruler.top() + 6.0),
+                egui::pos2(x, self.lane.bottom()),
             ],
-            Stroke::new(2.0, visuals.strong_text_color()),
+            Stroke::new(1.5, strong),
         );
+        let top = self.ruler.top() + 1.0;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                egui::pos2(x - 5.0, top),
+                egui::pos2(x + 5.0, top),
+                egui::pos2(x + 5.0, top + 5.0),
+                egui::pos2(x, top + 9.0),
+                egui::pos2(x - 5.0, top + 5.0),
+            ],
+            strong,
+            Stroke::NONE,
+        ));
+    }
+
+    /// Ticks along the ruler's bottom, numbered in seconds where the
+    /// numbers fit.
+    fn paint_ruler(&self, painter: &egui::Painter, color: egui::Color32) {
+        let width = self.right - self.left;
+        let per_second = width / self.end;
+        // Numbers 32 points apart at least, a tick between each two.
+        let step = [
+            0.5, 1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0,
+        ]
+        .into_iter()
+        .find(|s| s * per_second >= 32.0)
+        .unwrap_or(1200.0);
+        let bottom = self.ruler.bottom();
+        let font = egui::FontId::monospace(9.0);
+        let ticks = (self.end / step * 2.0).floor() as usize;
+        for n in 0..=ticks {
+            let time = n as f32 * step / 2.0;
+            let x = self.x(time);
+            let major = n % 2 == 0;
+            let height = if major { 5.0 } else { 3.0 };
+            painter.line_segment(
+                [egui::pos2(x, bottom - height), egui::pos2(x, bottom)],
+                Stroke::new(1.0, color),
+            );
+            if major {
+                painter.text(
+                    egui::pos2(x + 2.0, bottom - 4.0),
+                    egui::Align2::LEFT_BOTTOM,
+                    format!("{time}"),
+                    font.clone(),
+                    color,
+                );
+            }
+        }
     }
 }
 
@@ -479,7 +652,7 @@ impl Panel for PathSection {
     }
 
     fn hint(&self) -> Option<&str> {
-        Some("The active camera path's keys: the cameras it goes through, and when.")
+        Some("The active camera path's length and keys: the cameras it goes through, and when.")
     }
 
     fn keywords(&self) -> &[&str] {
@@ -503,7 +676,7 @@ impl Panel for PathSection {
 
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
         let path = ctx.document().paths().get(active_path(ctx)?)?;
-        Some(format!("{:.1} s", path.duration()))
+        Some(format!("{:.1} s", path.duration))
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -528,45 +701,24 @@ impl Panel for PathSection {
         } else {
             (icons::PLAY, "Play: the viewport's camera follows the path.")
         };
-        let single = (path.keys.len() < 2).then_some("Add a key: a path of one key doesn't move.");
-        if widgets::add_unless(ui, single, egui::Button::new(icon).frame(false))
+        if ui
+            .add(egui::Button::new(icon).frame(false))
             .on_hover_text(tip)
             .clicked()
         {
             self.playing = !self.playing;
             if self.playing {
                 // From the start again, at the end.
-                let from = if time >= path.duration() { 0.0 } else { time };
+                let from = if time >= path.duration { 0.0 } else { time };
                 self.go(ctx, k, &path, from);
             }
         }
-        ui.label(
-            egui::RichText::new(format!("{:.1} / {:.1} s", self.playhead.1, path.duration()))
-                .monospace(),
-        );
-        self.timeline(ui, ctx, k);
-        let add = widgets::add_unless(
-            ui,
-            (!ctx.can_edit()).then_some("Wait for the running job."),
-            egui::Button::new(icons::PLUS).frame(false),
-        )
-        .on_hover_text(
-            "Add Key: the viewport's camera, at the playhead (after the last key, when the \
-             playhead is on a key).",
-        );
-        if add.clicked() {
-            let (added, i) = path::add_key(&path, self.playhead.1, ctx.camera().pose());
-            self.playing = false;
-            self.playhead = (k, added.keys[i].time);
-            self.went = None;
-            ctx.edit(
-                "Add Key",
-                Edit::ChangePath {
-                    index: k,
-                    path: added,
-                },
-            );
-        }
+        ui.label(egui::RichText::new(format!("{:.1} /", self.playhead.1)).monospace());
+        self.duration_field(ui, ctx, k, Field::Bar);
+        // What's left of the room, less the key button's.
+        let width = (ui.available_width() - 120.0).clamp(160.0, 640.0);
+        self.timeline(ui, ctx, k, width);
+        self.key_button(ui, ctx, k);
     }
 
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
@@ -621,6 +773,7 @@ mod tests {
         let path = |name: &str| CameraPath {
             name: name.into(),
             visible: true,
+            duration: 1.0,
             keys: Vec::new(),
         };
         assert_eq!(next_name(&[]), "Path 1");

@@ -1447,11 +1447,12 @@ mod tests {
         }
     }
 
-    /// A path of one to three keys, at times that rise now and then not.
+    /// A path of one to three keys, at times that rise now and then not,
+    /// and a duration now and then before its last key.
     fn camera_path(rng: &mut Rng) -> CameraPath {
         let count = 1 + rng.below(3);
         let mut time = 0.0;
-        let keys = (0..count)
+        let keys: Vec<crate::camera_path::PathKey> = (0..count)
             .map(|_| {
                 time += rng.unit() * 2.0 - 0.1;
                 crate::camera_path::PathKey {
@@ -1460,9 +1461,11 @@ mod tests {
                 }
             })
             .collect();
+        let last = keys.last().map_or(0.0, |k| k.time);
         CameraPath {
             name: "p".into(),
             visible: rng.chance(2),
+            duration: last + rng.unit() * 3.0 - 0.2,
             keys,
         }
     }
