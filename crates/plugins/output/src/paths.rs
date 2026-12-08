@@ -6,9 +6,9 @@
 //! so a shot framed for a key stays while the playhead moves), its keys
 //! below the ruler to drag in time (each drawn in the shape of its
 //! motion, which right-clicking it changes), and a button that keys the
-//! viewport's camera at the playhead. Its Keys section
-//! lists the keys for exact times, and every visible path is drawn in the
-//! viewport as its eye's line with a camera at each key, but while one
+//! viewport's camera at the playhead. Its Keys section lists the keys for
+//! exact times and makes a saved view a key. Every visible path is drawn in
+//! the viewport as its eye's line with a camera at each key, but while one
 //! plays: the viewport is its camera then, a preview of the shot. The
 //! motion itself is `path.rs`'s.
 
@@ -508,6 +508,51 @@ impl PathSection {
         }
     }
 
+    /// A menu of the saved views, each of which becomes the key at the
+    /// playhead (a new one, or the one there), and the camera goes to it.
+    fn view_key_menu(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
+        let path = ctx.document().paths()[k].clone();
+        let views = ctx.document().views().to_vec();
+        let (text, name) = match path::key_at(&path, self.playhead.1) {
+            Some(_) => ("Update key from view", "Update Key"),
+            None => ("Add key from view", "Add Key"),
+        };
+        let why_not = if views.is_empty() {
+            Some("No saved views yet: View → Save View keeps the camera as one.")
+        } else if !ctx.can_edit() {
+            Some("Wait for the running job.")
+        } else {
+            None
+        };
+        let mut chosen = None;
+        ui.add_enabled_ui(why_not.is_none(), |ui| {
+            let menu = ui.menu_button(format!("{} {text}", icons::BOOKMARK_SIMPLE), |ui| {
+                for view in &views {
+                    if ui.button(&view.name).clicked() {
+                        chosen = Some(view.pose);
+                        ui.close();
+                    }
+                }
+            });
+            let tip = why_not.unwrap_or("A saved view's camera becomes the key at the playhead.");
+            menu.response.on_hover_text(tip).on_disabled_hover_text(tip);
+        });
+        if let Some(pose) = chosen {
+            let (keyed, i) = path::add_key(&path, self.playhead.1, pose);
+            self.playing.set(false);
+            self.playhead = (k, keyed.keys[i].time);
+            self.went = Some(pose);
+            ctx.move_camera(CameraMove::Go(pose));
+            ctx.edit(
+                name,
+                Edit::ChangePath {
+                    index: k,
+                    path: keyed,
+                },
+            );
+        }
+    }
+
     /// Does what a key's row or menu asked for, on path `k` as `saved`.
     fn act(
         &mut self,
@@ -888,6 +933,8 @@ impl Panel for PathSection {
         self.duration_line(ui, ctx, k);
         ui.add_space(4.0);
         self.key_rows(ui, ctx, k);
+        ui.add_space(4.0);
+        self.view_key_menu(ui, ctx, k);
     }
 
     fn object_bar(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

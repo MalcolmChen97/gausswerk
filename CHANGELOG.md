@@ -32,8 +32,8 @@ only.
   stopping, and holds still after the last; a key can instead be a stop (the camera slows
   to rest there) or linear (straight on at a steady speed), set in its row or by
   right-clicking it on the timeline, which draws each kind in its own shape. Its Keys
-  section sets each key's time, goes to it or sets it from the viewport, and spreads the
-  keys over the path's length. While a path plays, the viewport is a clean preview of its
+  section sets each key's time, goes to it or sets it from the viewport, spreads the keys
+  over the path's length, and makes a saved view the key at the playhead. While a path plays, the viewport is a clean preview of its
   shot: the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
   Their and saved views' cameras are cut at the viewport's near plane, so none shoots out
   across the viewport when it passes the eye.

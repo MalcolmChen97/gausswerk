@@ -115,6 +115,46 @@ fn render_image_of_another_shape_shows_what_its_frame_holds() {
     assert!(!is_red(corner) && corner[3] == 255, "{corner:?}");
 }
 
+/// A saved view's camera becomes a camera path's key from the Keys
+/// section's menu.
+#[test]
+fn a_saved_view_becomes_a_key() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.state_mut().camera.orbit(0.6, 0.1);
+    harness.step();
+    run_from_palette(&mut harness, "Save View");
+    harness.run_steps(2);
+    let view = doc(&harness).views()[0].pose;
+    harness.state_mut().camera.orbit(-1.2, 0.0);
+    harness.step();
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    // The playhead alone to 3 s: the camera wasn't put on the path.
+    let at = on_timeline(&harness, 3.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness.get_by_label_contains("Add key from view").click();
+    harness.run_steps(2);
+    harness.get_all_by_label("View 1").last().unwrap().click();
+    harness.run_steps(2);
+    let path = doc(&harness).paths()[0].clone();
+    assert_eq!(path.keys.len(), 2);
+    assert!(
+        (path.keys[1].time - 3.0).abs() < 0.05,
+        "{}",
+        path.keys[1].time
+    );
+    assert_eq!(path.keys[1].pose, view);
+    assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
+    // The camera went to it, and the menu now updates that key.
+    // (but for rounding: the camera keeps angles, not the eye).
+    let camera = harness.state().camera.pose();
+    assert!(camera.eye.distance(view.eye) < 1e-4, "{camera:?}");
+    harness.get_by_label_contains("Update key from view");
+}
+
 /// View → Save View keeps the camera as an object: listed, active, with
 /// its section. Its row's button goes back to it, and Set from viewport
 /// moves it, as an undo step.
@@ -221,7 +261,7 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     );
     harness.get_by_label_contains("1 key · 10.0 s");
     // On the first key: the button updates it.
-    harness.get_by_label_contains("Update key");
+    harness.get_by_label(&format!("{} Update key", icons::ARROWS_CLOCKWISE));
 
     // A click in the ruler puts the playhead past the last key; the camera,
     // which the timeline hasn't moved yet, stays.
@@ -232,7 +272,9 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     harness.state_mut().camera.orbit(0.8, 0.2);
     harness.step();
     let second = harness.state().camera.pose();
-    harness.get_by_label_contains("Add key").click();
+    harness
+        .get_by_label(&format!("{} Add key", icons::PLUS))
+        .click();
     harness.run_steps(2);
     let keys = path(&harness).keys;
     assert_eq!(keys.len(), 2);
@@ -246,7 +288,9 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     harness.state_mut().camera.orbit(-0.2, 0.0);
     harness.step();
     let third = harness.state().camera.pose();
-    harness.get_by_label_contains("Update key").click();
+    harness
+        .get_by_label(&format!("{} Update key", icons::ARROWS_CLOCKWISE))
+        .click();
     harness.run_steps(2);
     assert_eq!(
         (path(&harness).keys.len(), path(&harness).keys[1].pose),
