@@ -1,4 +1,4 @@
-//! Views of the splats from cameras of a plugin's choosing, as the renderer
+//! Views of the scene from cameras of a plugin's choosing, as the renderer
 //! hands them back (`gw_plugin_api::EditorContext::run_view_job`,
 //! `gw_render::views`): what several crates share, so it's plain data here.
 
@@ -50,6 +50,12 @@ pub enum ViewOutput {
     /// Depth along the camera's view direction, blended like a color, as
     /// [`ViewDepth`].
     Depth,
+    /// The scene as the viewport shows it, as [`ShownView`]: the meshes,
+    /// the environment, the lighting, exposure and tone mapping, without
+    /// what the viewport draws over it to work in (the grid, the selection's
+    /// tint, handles, plugins' lines and markers). `transparent` leaves out
+    /// the background, so what nothing covers comes out see-through.
+    Shown { transparent: bool },
 }
 
 /// A view drawn in color: per pixel, the splats' linear color premultiplied
@@ -69,7 +75,30 @@ impl ColorView {
     }
 }
 
-/// A view of the splats, as [`ViewOutput`] asked for.
+/// A view of the scene as the viewport shows it ([`ViewOutput::Shown`]):
+/// per pixel, 8-bit sRGB-encoded red, green and blue, and the coverage
+/// (255 where it's opaque), not premultiplied by it, rows top first: as
+/// image files store them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShownView {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<[u8; 4]>,
+}
+
+impl ShownView {
+    /// The pixel at `x`, `y` (`x` < `width`, `y` < `height`).
+    pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
+        self.pixels[(y * self.width + x) as usize]
+    }
+
+    /// The pixels as bytes, RGBA, row by row.
+    pub fn bytes(&self) -> &[u8] {
+        self.pixels.as_flattened()
+    }
+}
+
+/// A view of the scene, as [`ViewOutput`] asked for.
 ///
 /// `#[non_exhaustive]`: the renderer may come to draw views in other ways,
 /// so a `match` on it outside this crate needs a `_` arm. The methods cover
@@ -79,6 +108,7 @@ impl ColorView {
 pub enum ViewImage {
     Color(ColorView),
     Depth(ViewDepth),
+    Shown(ShownView),
 }
 
 impl ViewImage {
@@ -87,6 +117,7 @@ impl ViewImage {
         match self {
             Self::Color(c) => [c.width, c.height],
             Self::Depth(d) => [d.width, d.height],
+            Self::Shown(s) => [s.width, s.height],
         }
     }
 
@@ -94,7 +125,7 @@ impl ViewImage {
     pub fn into_color(self) -> Option<ColorView> {
         match self {
             Self::Color(c) => Some(c),
-            Self::Depth(_) => None,
+            _ => None,
         }
     }
 
@@ -102,7 +133,15 @@ impl ViewImage {
     pub fn into_depth(self) -> Option<ViewDepth> {
         match self {
             Self::Depth(d) => Some(d),
-            Self::Color(_) => None,
+            _ => None,
+        }
+    }
+
+    /// The view as the viewport shows it, if it is one.
+    pub fn into_shown(self) -> Option<ShownView> {
+        match self {
+            Self::Shown(s) => Some(s),
+            _ => None,
         }
     }
 }

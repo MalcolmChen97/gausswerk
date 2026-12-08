@@ -157,9 +157,9 @@ pub struct GausswerkApp {
     dialogs: dialogs::Dialogs,
     /// Notices at the viewport's corner.
     toasts: toasts::Toasts,
-    /// Asks the user for a folder ([`ToolAction::RunFolderJob`]), titled as
-    /// given; tests answer it themselves.
-    pick_folder: FolderPicker,
+    /// Asks the user for places in the file system; tests answer
+    /// themselves.
+    pickers: Pickers,
     /// The last thing said (a notice, a remark, what a file holds), shown
     /// on the viewport while no file is open.
     status: String,
@@ -344,7 +344,11 @@ impl GausswerkApp {
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
             toasts: toasts::Toasts::default(),
-            pick_folder: Box::new(pick_folder),
+            pickers: Pickers {
+                folder: Box::new(pick_folder),
+                #[cfg(not(target_arch = "wasm32"))]
+                save: Box::new(pick_save),
+            },
             status,
             summary: String::new(),
             sh_degree: 0,
@@ -830,7 +834,17 @@ impl GausswerkApp {
         if failed_here {
             self.dialogs.failed = Some(end.message.clone());
         }
-        if !self.toast(end.notice, end.message) {
+        let toasted = if end.edited.is_none() {
+            // A run that made no edit (a file saved, nothing found to do)
+            // has no result in the document for its panel's header to
+            // read: the panel is set up again, and the toast says it.
+            self.status.clone_from(&end.message);
+            self.toasts.push(end.notice, end.message);
+            true
+        } else {
+            self.toast(end.notice, end.message)
+        };
+        if !toasted {
             return;
         }
         if let Some(revision) = end.edited {
@@ -1364,8 +1378,22 @@ impl GausswerkApp {
     }
 }
 
-/// Asks for a folder, with a title saying what for.
-type FolderPicker = Box<dyn FnMut(&str) -> Option<std::path::PathBuf>>;
+/// The dialogs that ask the user for a place in the file system, for
+/// plugins.
+struct Pickers {
+    /// A folder ([`ToolAction::RunFolderJob`]), with a title saying what
+    /// for.
+    folder: Box<FolderPicker>,
+    /// Where to save a file ([`gw_plugin_api::Request::SaveFile`]): with
+    /// the name suggested, and the files listed (description, extension).
+    /// The web downloads files instead (`Loader::download_file`).
+    #[cfg(not(target_arch = "wasm32"))]
+    save: Box<SavePicker>,
+}
+
+type FolderPicker = dyn FnMut(&str) -> Option<std::path::PathBuf>;
+#[cfg(not(target_arch = "wasm32"))]
+type SavePicker = dyn FnMut(&str, (&str, &str)) -> Option<std::path::PathBuf>;
 
 /// Undoes the last edit in `history`, noting it in `events`.
 fn undo_in(history: &mut History, doc: &mut Document, events: &mut Vec<AppEvent>) {
@@ -1387,6 +1415,15 @@ fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
         let _ = title;
         None
     }
+}
+
+/// The native save dialog.
+#[cfg(not(target_arch = "wasm32"))]
+fn pick_save(name: &str, (description, extension): (&str, &str)) -> Option<std::path::PathBuf> {
+    rfd::FileDialog::new()
+        .set_file_name(name)
+        .add_filter(description, &[extension])
+        .save_file()
 }
 
 fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo> {

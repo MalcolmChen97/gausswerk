@@ -25,6 +25,7 @@ mod camera;
 mod layers;
 mod lighting;
 mod meshes;
+mod output;
 mod selection;
 mod shell;
 #[cfg(any(feature = "example-plugin", feature = "wasm-plugins"))]
@@ -210,15 +211,29 @@ fn settle(harness: &mut Harness<'_, GausswerkApp>) {
 }
 
 /// Steps until the background job has finished and its edit is made.
+/// Fails only once the job stops moving: its progress the same for a
+/// minute. A bound on steps or on its whole time would fail a slow
+/// machine, or a busy one (its work runs beside the steps, on the CPU the
+/// other tests share), as well as a job that hangs.
 fn finish_job(harness: &mut Harness<'_, GausswerkApp>) {
-    for _ in 0..500 {
+    const STILL: std::time::Duration = std::time::Duration::from_secs(60);
+    let mut seen = f32::NAN;
+    let mut moved = std::time::Instant::now();
+    loop {
         harness.step();
-        if !harness.state().jobs.running().is_some() {
+        let Some((_, handle)) = harness.state().jobs.running() else {
             return;
+        };
+        let now = handle.fraction();
+        // NaN at first, which equals nothing: the first look counts as a move.
+        if now != seen {
+            seen = now;
+            moved = std::time::Instant::now();
+        } else if moved.elapsed() > STILL {
+            panic!("the job stopped moving at {:.0}%", seen * 100.0);
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
-    panic!("the job never finished");
 }
 
 /// Changes the scene's lighting in place, not as an edit: for setting a

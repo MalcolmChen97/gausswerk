@@ -74,6 +74,8 @@ pub(crate) fn registry() -> Registry {
     registry.register(gw_plugin_attributes::AttributesPlugin);
     #[cfg(feature = "plugin-view-menu")]
     registry.register(gw_plugin_view_menu::ViewMenuPlugin);
+    #[cfg(feature = "plugin-output")]
+    registry.register(gw_plugin_output::OutputPlugin);
     #[cfg(feature = "example-plugin")]
     registry.register(gw_plugin_example::Example);
     registry

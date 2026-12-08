@@ -8,6 +8,13 @@ const MAP_PENDING: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_FAILED: u8 = 2;
 
+/// The bytes from one row's start to the next's in a texture copied to a
+/// buffer: `width` texels of `bytes_per_texel`, rounded up to the multiple
+/// of 256 bytes copies need.
+pub fn padded_row(width: u32, bytes_per_texel: u32) -> u32 {
+    (width * bytes_per_texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)
+}
+
 /// Where the readback is.
 enum State {
     Idle,
@@ -99,6 +106,35 @@ impl Readback {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(width * bytes_per_texel),
+                    rows_per_image: None,
+                },
+            },
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.state = State::Copied;
+    }
+
+    /// Records copying the top-left `width` × `height` texels of `texture`
+    /// (mip 0, layer 0; `bytes_per_texel` each) to the staging buffer, each
+    /// row starting [`padded_row`] bytes after the last.
+    pub fn copy_texture_rows(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+        [width, height]: [u32; 2],
+        bytes_per_texel: u32,
+    ) {
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.staging,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row(width, bytes_per_texel)),
                     rows_per_image: None,
                 },
             },

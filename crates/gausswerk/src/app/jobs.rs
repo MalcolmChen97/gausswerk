@@ -16,8 +16,8 @@ use gw_plugin_api::{
 use gw_plugin_kit::widgets::format_count;
 use gw_render::scene::MeshViews;
 use gw_render::train::{TrainJob, TrainReport, TrainSettings};
-use gw_render::views::ViewRenders;
-use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
+use gw_render::views::{ShownScene, ViewRenders};
+use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw, SceneFrame};
 
 use self::light::LightTask;
 use self::refine::RefineTask;
@@ -241,20 +241,21 @@ impl Jobs {
         }
     }
 
-    /// Starts `job`: its views drawn as `frame` draws the splats (a few
-    /// a frame), then its work in the background.
+    /// Starts `job`: its views drawn as `frame` draws the splats (with
+    /// `scene`, the scene as shown: [`ViewOutput::Shown`]), a few a frame,
+    /// then its work in the background.
     pub fn start_views(
         &mut self,
         render_state: Option<&egui_wgpu::RenderState>,
         job: ViewJob,
-        frame: FrameParams,
+        (frame, scene): (FrameParams, Option<SceneFrame>),
         base: Base,
     ) {
         if self.refuse(&job.handle) {
             return;
         }
         let (name, handle) = (job.name.clone(), job.handle.clone());
-        match ViewTask::new(render_state, job, frame) {
+        match ViewTask::new(render_state, job, frame, scene) {
             Ok(task) => {
                 self.running = Some(Running {
                     name,
@@ -715,6 +716,8 @@ enum ViewPhase {
 struct ViewRendering {
     render: ViewRenders,
     frame: FrameParams,
+    /// For the scene as shown ([`ViewOutput::Shown`]): how it's drawn.
+    scene: Option<SceneFrame>,
     sink: Box<dyn ViewSink>,
     /// The share of the job's progress drawing counts for.
     share: f32,
@@ -730,6 +733,7 @@ impl ViewTask {
         rs: Option<&egui_wgpu::RenderState>,
         job: ViewJob,
         frame: FrameParams,
+        scene: Option<SceneFrame>,
     ) -> Result<Self, String> {
         let ViewJob { request, sink, .. } = job;
         let Some(rs) = rs else {
@@ -750,6 +754,7 @@ impl ViewTask {
             phase: ViewPhase::Rendering(Box::new(ViewRendering {
                 render,
                 frame,
+                scene,
                 sink,
                 share: request.progress_share.clamp(0.0, 1.0),
             })),
@@ -770,16 +775,30 @@ impl ViewTask {
                 let done = {
                     let mut renderer = rs.renderer.write();
                     let Some(ViewportResources {
-                        renderer, splats, ..
+                        renderer,
+                        splats,
+                        scene,
+                        ..
                     }) = renderer.callback_resources.get_mut::<ViewportResources>()
                     else {
                         return Some(Err("The viewport isn't set up yet.".into()));
                     };
-                    let Some(splats) = splats else {
-                        return Some(Err("There are no splats to draw.".into()));
-                    };
-                    r.render
-                        .step(&rs.device, &rs.queue, renderer, splats, &r.frame)
+                    if let Some(scene_frame) = &r.scene {
+                        let shown = ShownScene {
+                            renderer,
+                            splats: splats.as_mut(),
+                            scene,
+                            frame: &r.frame,
+                            scene_frame,
+                        };
+                        r.render.step_shown(&rs.device, &rs.queue, shown)
+                    } else {
+                        let Some(splats) = splats else {
+                            return Some(Err("There are no splats to draw.".into()));
+                        };
+                        r.render
+                            .step(&rs.device, &rs.queue, renderer, splats, &r.frame)
+                    }
                 };
                 // Each view is handed over as it arrives, so the full images
                 // aren't all held at once.
@@ -828,8 +847,8 @@ pub(super) fn view_frame(doc: &Document, request: &ViewRequest) -> FrameParams {
         }
     }
     let max_sh_degree = match request.output {
-        ViewOutput::Color => request.max_sh_degree.min(3),
-        _ => 0,
+        ViewOutput::Color | ViewOutput::Shown { .. } => request.max_sh_degree.min(3),
+        ViewOutput::Depth => 0,
     };
     FrameParams::still(
         layers,
@@ -855,7 +874,7 @@ impl super::GausswerkApp {
     pub(super) fn run_folder_job(&mut self, ctx: &egui::Context, job: FolderJob) {
         if let Some(doc) = &self.document {
             let base = Base::of(doc);
-            let folder = (self.pick_folder)(&job.title);
+            let folder = (self.pickers.folder)(&job.title);
             self.jobs.start_folder(ctx, job, folder, base);
         } else {
             job.handle.finish(no_scene());
@@ -869,10 +888,16 @@ impl super::GausswerkApp {
             job.handle.finish(no_scene());
             return;
         };
-        let frame = view_frame(doc, &job.request);
         let base = Base::of(doc);
+        let frames = match job.request.output {
+            ViewOutput::Shown { transparent } => {
+                let (frame, scene) = self.shown_frames(&job.request, transparent);
+                (frame, Some(scene))
+            }
+            ViewOutput::Color | ViewOutput::Depth => (view_frame(doc, &job.request), None),
+        };
         self.jobs
-            .start_views(self.render_state.as_ref(), job, frame, base);
+            .start_views(self.render_state.as_ref(), job, frames, base);
     }
 
     /// Bakes a mesh layer into splats on the GPU

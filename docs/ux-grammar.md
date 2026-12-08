@@ -207,6 +207,9 @@ The shell draws all but the settings.
    edit, an undo), the panel is set up again. Running again on top of the result is opening the
    command again.
 
+A command whose result is outside the scene (a saved file) has no Applied state: when its run
+ends the panel is set up again, ready to run once more, and a Done toast says what it made.
+
 Enter is the open command's. Escape ends what the tool or the handles have in hand first (a shape
 being drawn, a point being dragged), then the open command.
 
@@ -371,13 +374,14 @@ the same grid; the tools rail never folds.
 ### Roles
 
 Buttons are grouped on both rails by one fixed set of roles, by the user's task: Select,
-Transform, Clean up, Color, Measure, Create. A role's buttons start a new row, and a thin line
+Transform, Clean up, Color, Measure, Create, Output. A role's buttons start a new row, and a thin line
 divides the roles. A plugin picks a role rather than getting a group of its own; one that picks
 none lands in More, the last group.
 
 Roles follow the task, not what a feature makes: something that adds an object to trim the scene
 with is Clean up, because that's what the user reaches for it to do. Create is for what makes a
-new layer, named by what it makes. Navigation isn't a role: it works with every tool and command.
+new layer, named by what it makes. Output is for what makes something to show elsewhere (an
+image, a video) from the scene, which it leaves as it is. Navigation isn't a role: it works with every tool and command.
 
 **Keys.** A tool's key activates it; keys show in tooltips and Controls. Escape doesn't switch
 tools.

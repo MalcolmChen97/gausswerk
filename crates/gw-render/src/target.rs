@@ -54,6 +54,8 @@ pub struct ViewportTarget {
 
 struct Target {
     size: [u32; 2],
+    /// The color, read back by [`crate::views`] for stills.
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     /// The pixels already opaque ([`ViewportTarget::mark`]): depth 0 there,
     /// else 1.
@@ -270,6 +272,14 @@ impl ViewportTarget {
         pass.draw(0..3, 0..1);
     }
 
+    /// What the last frame's passes drew into: [`ViewportTarget::FORMAT`],
+    /// colors premultiplied by coverage, as the surface gets them before
+    /// [`ViewportTarget::paint`] clamps them. `None` before the first
+    /// [`ViewportTarget::start`].
+    pub(crate) fn texture(&self) -> Option<&wgpu::Texture> {
+        self.target.as_ref().map(|t| &t.texture)
+    }
+
     /// Draws what the last frame's passes drew over the viewport (whose
     /// area the pass's viewport must cover).
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
@@ -301,7 +311,9 @@ impl ViewportTarget {
         let color = texture(
             "viewport target",
             Self::FORMAT,
-            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
         );
         let marks = texture(
             "viewport target marks",
@@ -319,6 +331,7 @@ impl ViewportTarget {
         });
         Target {
             size,
+            texture: color,
             view,
             marks: marks.create_view(&Default::default()),
             bind_group,

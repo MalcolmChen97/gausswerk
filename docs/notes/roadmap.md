@@ -234,6 +234,22 @@ are done.
 - Multithreaded.
 - A coverage preview overlay.
 
+## Output
+
+Pictures of the scene to show elsewhere (`crates/plugins/output`). Render Image saves stills;
+what's left:
+
+- Saved views: outliner objects in a Views group under the Scene (camera, field of view, "Set
+  from viewport"), saved in the project, each with an action to go there.
+- Camera paths: a Path object whose keys are views with a time each, and while it's active a
+  timeline strip in the viewport (scrub, play, add a key from the view).
+- Video along a path: AV1 in MP4 (rav1e) on the desktop, WebCodecs on the web. Drawing many
+  frames wants a target of its own: each still reallocates the viewport target and the
+  scene's multisampled targets at its size, and back.
+- Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
+  (supersampled) for smoother edges.
+- Sandboxed plugins can't render or save pictures (`docs/design/sandboxed-plugin-gaps.md`).
+
 ## File formats
 
 - glTF `KHR_gaussian_splatting` import/export.

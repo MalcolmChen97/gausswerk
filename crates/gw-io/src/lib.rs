@@ -8,6 +8,7 @@ pub mod atomic;
 pub mod capture;
 pub mod colmap;
 pub mod mesh;
+pub mod picture;
 pub mod ply;
 pub mod project;
 pub mod sog;

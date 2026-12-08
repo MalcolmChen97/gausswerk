@@ -104,6 +104,7 @@ gw-plugin-edit-menu = { path = "crates/plugins/edit-menu" }
 gw-plugin-attributes = { path = "crates/plugins/attributes" }
 gw-plugin-view-menu = { path = "crates/plugins/view-menu" }
 gw-plugin-linked = { path = "crates/plugins/linked" }
+gw-plugin-output = { path = "crates/plugins/output" }
 # The headless algorithms.
 gw-op-collision = { path = "crates/ops/collision" }
 gw-op-decimate = { path = "crates/ops/decimate" }

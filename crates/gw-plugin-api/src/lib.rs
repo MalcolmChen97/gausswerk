@@ -29,17 +29,19 @@ use gw_core::{
     ShaderFilter, ShaderValues, SplatCloud, StateCounts,
 };
 
+mod file;
 mod format;
 mod job;
 pub mod overlay;
 mod view;
+pub use file::{FileSink, FileTarget};
 pub use format::{
     FileFormats, MeshFormat, ProjectFormat, Reader, Resolver, Scene, SceneCamera, SplatFile,
     SplatFormat, WriteSeek, format_for,
 };
 pub use gw_core::lighting::LightingSettings;
 pub use gw_core::progress::{Cancelled, Progress, Span};
-pub use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
+pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
     FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink,
@@ -431,19 +433,22 @@ pub enum Role {
     Measure,
     /// Making a new layer, such as a mesh from splats or a primitive.
     Create,
+    /// Pictures of the scene to show elsewhere: images and videos.
+    Output,
     /// For what fits none of the others: shown only when something is in
     /// it.
     More,
 }
 
 impl Role {
-    pub const ALL: [Role; 7] = [
+    pub const ALL: [Role; 8] = [
         Self::Select,
         Self::Transform,
         Self::CleanUp,
         Self::Color,
         Self::Measure,
         Self::Create,
+        Self::Output,
         Self::More,
     ];
 
@@ -456,6 +461,7 @@ impl Role {
             Self::Color => "Color",
             Self::Measure => "Measure",
             Self::Create => "Create",
+            Self::Output => "Output",
             Self::More => "More",
         }
     }
@@ -1356,6 +1362,15 @@ pub enum Request {
     /// its [`JobOutput::hand_back`] has run: how it ended. Asked for after
     /// the job ended, it's answered too.
     JobEnded(JobHandle),
+    /// Where to save a file: natively the save dialog, with `name`
+    /// suggested and the files of `extension` (without its dot) listed,
+    /// `description` naming them ("PNG image"). On the web nothing is
+    /// asked: the file is downloaded under `name` once it's written.
+    SaveFile {
+        name: String,
+        description: String,
+        extension: String,
+    },
 }
 
 /// The app's answer to a [`Request`].
@@ -1377,6 +1392,9 @@ pub enum Answer {
     Values(Values),
     /// To [`Request::JobEnded`]: how the job ended.
     Job(JobOutcome),
+    /// To [`Request::SaveFile`]: the file to write, or `None` if the user
+    /// cancelled.
+    SaveFile(Option<FileTarget>),
 }
 
 impl Answer {
@@ -1408,6 +1426,14 @@ impl Answer {
     pub fn job(&self) -> Option<&JobOutcome> {
         match self {
             Self::Job(outcome) => Some(outcome),
+            _ => None,
+        }
+    }
+
+    /// The file to save to (`Some(None)`: the user cancelled).
+    pub fn into_file(self) -> Option<Option<FileTarget>> {
+        match self {
+            Self::SaveFile(file) => Some(file),
             _ => None,
         }
     }
@@ -2418,7 +2444,8 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Like [`EditorContext::run_job`], but the app first draws the splats
-    /// from the request's cameras ([`ViewRequest`]), a few views a frame.
+    /// (or the scene, [`ViewOutput::Shown`]) from the request's cameras
+    /// ([`ViewRequest`]), a few views a frame.
     /// `each` turns each view into what the job keeps, on the UI thread as
     /// the view comes back, so keep it cheap (cut a depth map down, convert
     /// a color view); it lets a job of many views hold less than every full

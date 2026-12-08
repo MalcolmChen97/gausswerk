@@ -1880,6 +1880,7 @@ dependencies = [
  "gw-plugin-measure",
  "gw-plugin-mesh-to-splats",
  "gw-plugin-outer-shell",
+ "gw-plugin-output",
  "gw-plugin-paint",
  "gw-plugin-primitives",
  "gw-plugin-select",
@@ -2426,6 +2427,15 @@ dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
  "rayon",
+]
+
+[[package]]
+name = "gw-plugin-output"
+version = "0.7.0"
+dependencies = [
+ "gw-io",
+ "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]

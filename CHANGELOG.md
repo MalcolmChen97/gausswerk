@@ -8,6 +8,26 @@ only.
 
 ## Unreleased
 
+### Added
+
+- **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
+  or JPEG file, as the viewport shows it (lit, with meshes, the background and the
+  environment) but without the grid, the selection's tint or handles. Its size is the
+  viewport's, HD, Full HD, 4K, square or any; a frame in the viewport shows what a picture
+  of another shape holds. A PNG can leave the background out, see-through. On the web the
+  file downloads.
+
+### Plugin API
+
+- `Request::SaveFile` asks where to save a file (the save dialog, a download on the web),
+  answered with a `FileTarget` a job writes once.
+- `ViewOutput::Shown { transparent }` draws the whole scene as the viewport shows it, into a
+  `ShownView` (`ViewImage::into_shown`).
+- `Role::Output`, for commands that make pictures of the scene.
+- **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.
+- **Breaking: `ViewOutput` has a new kind, `Shown`**: a `match` on it needs an arm for it.
+- **Breaking: `Request` has a new kind, `SaveFile`**: a `match` on it needs an arm for it.
+
 ## 0.7.0
 
 ### Added

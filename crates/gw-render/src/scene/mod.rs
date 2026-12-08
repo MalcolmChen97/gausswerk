@@ -64,6 +64,9 @@ pub enum Background {
     Solid,
     /// The environment map, blurred by `blur` (0–1, as a roughness).
     Environment { blur: f32 },
+    /// Nothing: where nothing is drawn stays see-through, for stills with
+    /// a transparent background.
+    None,
 }
 
 /// A directional light.
@@ -199,7 +202,7 @@ impl SceneFrame {
     pub fn is_active(&self) -> bool {
         !self.draws.is_empty()
             || !self.geometry.is_empty()
-            || self.lighting.background != Background::Solid
+            || matches!(self.lighting.background, Background::Environment { .. })
     }
 }
 
@@ -706,7 +709,8 @@ impl PostPasses {
     }
 
     /// Writes the post-processing pass's uniform: `proj`'s inverse, the
-    /// background, exposure and tone mapping of `lighting`.
+    /// background (or that there's none), exposure and tone mapping of
+    /// `lighting`.
     fn write(&self, queue: &wgpu::Queue, lighting: &Lighting, proj: Mat4) {
         let post = PostUniform {
             inv_proj: proj.inverse().to_cols_array_2d(),
@@ -726,7 +730,7 @@ impl PostPasses {
                 lighting.exposure.exp2(),
                 crate::scene::tone_mapping_mode(lighting.tone_mapping) as f32,
                 self.srgb_target as u32 as f32,
-                0.0,
+                (lighting.background == Background::None) as u32 as f32,
             ],
         };
         queue.write_buffer(&self.buffer, 0, bytemuck::bytes_of(&post));
@@ -1048,8 +1052,10 @@ impl SceneRenderer {
                 multiview_mask: None,
             });
             pass.set_bind_group(0, &self.frame.bind_group, &[]);
-            pass.set_pipeline(&self.background_pipeline);
-            pass.draw(0..3, 0..1);
+            if frame.lighting.background != Background::None {
+                pass.set_pipeline(&self.background_pipeline);
+                pass.draw(0..3, 0..1);
+            }
             self.draw_items(&mut pass, opaque, &self.pipelines.color);
             let draws = &self.draws.bind_group;
             self.highlights
@@ -1402,7 +1408,7 @@ impl SceneRenderer {
                 environment::SPECULAR_LEVELS as f32,
                 match lighting.background {
                     Background::Environment { blur } => blur.clamp(0.0, 1.0),
-                    Background::Solid => 0.0,
+                    Background::Solid | Background::None => 0.0,
                 },
                 matches!(lighting.background, Background::Environment { .. }) as u32 as f32,
             ],

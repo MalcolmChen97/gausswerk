@@ -136,7 +136,7 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 `points_to_px` turn screen positions and lengths into the viewport pixels a
 `SelectionShape` is in. Its `icon` (one of `icons`) and `role` place its button on the
 tools rail at the viewport's top left (the commands rail for a command with handles): a
-`Role` (Select, Transform, CleanUp, Color, Measure, Create, or More for what fits none
+`Role` (Select, Transform, CleanUp, Color, Measure, Create, Output, or More for what fits none
 of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
 `keys` show in the instructions at the viewport's lower right, under its name, a row a
 gesture or key: write the hint's parts as `gesture: what it does`, joined by ` · `
@@ -434,6 +434,7 @@ editor context to act on it (make an edit, ask again):
 | `JobEnded(handle)`: the end of a job (below) | `job()`: how it ended |
 | `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: their indices |
 | `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |
+| `SaveFile { name, description, extension }`: where to save a file, asked with the save dialog (on the web, a download) | `into_file()`: a `FileTarget`, or `None` if cancelled; a job writes it once with `file.write(\|out\| ..)` |
 
 `id` is a `RequestId::new()` kept until the answer comes: it tells apart what a plugin
 asked for, and an answer to an id it no longer waits for is one to drop. A tool asks from
@@ -565,7 +566,7 @@ colors the splats by height.
 ## Drawing the splats from a camera
 
 `ctx.run_view_job` has the app draw the splats from cameras you give, in color or as
-depth, then runs a job on the images (the Scene's Environment section's "Capture from splats", Splats
+depth, or the whole scene as the viewport shows it, then runs a job on the images (the Scene's Environment section's "Capture from splats", Splats
 to Mesh):
 
 ```rust
@@ -589,7 +590,11 @@ let handle = ctx.run_view_job(
 ```
 
 The splats are drawn as captured: placed and cropped as in the viewport, without the
-scene's lighting, exposure or tints. For a capture's photos, `gw_io::capture::CaptureViews`
+scene's lighting, exposure or tints. `ViewOutput::Shown { transparent }` draws the scene
+instead, as the viewport shows it (lit, with its meshes and background, or without the
+background if `transparent`) but without the grid, tints or handles, into a `ShownView`
+of 8-bit sRGB pixels (`into_shown()`): Render Image (`crates/plugins/output`) saves one
+from the viewport's camera. For a capture's photos, `gw_io::capture::CaptureViews`
 makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh`.
 
 ### Training splats to look like others

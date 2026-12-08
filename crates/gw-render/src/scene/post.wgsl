@@ -11,7 +11,8 @@ struct Post {
     // rgb: the same at the view's top.
     background_top: vec4<f32>,
     // x: exposure multiplier, y: tone mapping (0 neutral, 1 ACES, 2 none),
-    // z: 1 if the target is sRGB (expects linear output).
+    // z: 1 if the target is sRGB (expects linear output), w: 1 if there's no
+    // background (`Background::None`), so what's empty stays see-through.
     params: vec4<f32>,
 };
 
@@ -62,8 +63,17 @@ fn fs_composite(in: Fullscreen) -> @location(0) vec4<f32> {
     // Colors are premultiplied by coverage; the solid background fills the rest.
     let coverage = clamp(c.a, 0.0, 1.0);
     let hdr = c.rgb / max(c.a, 1e-4);
+    let shown = display_color(hdr, post.params.x, u32(post.params.y));
+    if post.params.w != 0.0 {
+        // No background: premultiplied by coverage, blended under the rest.
+        var bare = shown;
+        if post.params.z != 0.0 {
+            bare = srgb_to_linear(bare);
+        }
+        return vec4<f32>(bare * coverage, coverage);
+    }
     let background = mix(post.background_top.rgb, post.background.rgb, in.uv.y);
-    var out = mix(background, display_color(hdr, post.params.x, u32(post.params.y)), coverage);
+    var out = mix(background, shown, coverage);
     if post.params.z != 0.0 {
         out = srgb_to_linear(out);
     }

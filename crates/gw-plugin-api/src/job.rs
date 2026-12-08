@@ -224,6 +224,9 @@ pub type FolderWork =
 /// `cameras`, as `output` says. They're drawn as captured: placed and
 /// cropped as in the viewport, but without the scene's relighting, exposure,
 /// contact shadows, tints, previews or [`EditorContext::set_splat_colors`].
+/// [`ViewOutput::Shown`] draws the whole scene as the viewport shows it
+/// instead, lit, with its meshes: of the fields below, only `cameras`,
+/// `layers`, `mip_filter` and `max_sh_degree` apply to it.
 ///
 /// Build it from [`ViewRequest::new`] with the struct update syntax,
 /// `ViewRequest { only_selected: true, ..ViewRequest::new(cameras, output) }`,

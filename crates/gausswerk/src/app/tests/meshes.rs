@@ -166,6 +166,11 @@ fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
         eprintln!("no GPU adapter; skipping");
         return;
     };
+    // The right node's middle shows near the viewport's left edge, where
+    // the rails are: a wider window moves it, and its gizmo, clear of them
+    // however many tools and commands they hold.
+    harness.set_size(egui::vec2(1400.0, 800.0));
+    harness.run_steps(3);
     // Two squares side by side between the camera and the grid, a node each.
     let z = harness.state().camera.eye().z * 0.5;
     let mut scene = red_quad(-1.2, -0.2, -0.5, 0.5, z);

@@ -1,20 +1,30 @@
-//! Views of the splats from cameras other than the viewport's
+//! Views of the scene from cameras other than the viewport's
 //! (`gw_core::views`, asked for by plugins through
-//! `gw_plugin_api::EditorContext::run_view_job`): each camera is drawn with
-//! the normal splat pipeline's sort and projection, in color or as depth (a
-//! fragment shader that blends view depth instead of color, `fs_depth`),
+//! `gw_plugin_api::EditorContext::run_view_job`). The splats alone are drawn
+//! with the normal splat pipeline's sort and projection, in color or as
+//! depth (a fragment shader that blends view depth instead of color,
+//! `fs_depth`); the scene as the viewport shows it
+//! ([`ViewOutput::Shown`]) is drawn as the viewport draws it, into a
+//! [`ViewportTarget`] of its own ([`ViewRenders::step_shown`]). Each view is
 //! then read back without waiting and decoded. Several views are drawn per
 //! step, each submitted at once so its uniforms aren't overwritten by the
 //! next view's before they're used.
 
 use gw_core::capture::depth::ViewDepth;
-use gw_core::views::{ColorView, ViewCamera, ViewImage, ViewOutput};
+use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 
-use crate::readback::Readback;
+use crate::readback::{Readback, padded_row};
+use crate::scene::{SceneFrame, SceneRenderer};
 use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
+use crate::target::{ViewportDraw, ViewportTarget};
 
 /// Texture rows are copied in multiples of this many bytes.
 const ROW_BYTES: u32 = 256;
+
+/// How many steps [`ViewRenders::step_shown`] waits for the contact
+/// shadows and sky light to be worked out before drawing anyway: they take
+/// a few dozen at most, so more means something keeps them from settling.
+const MOST_SETTLING_STEPS: u32 = 600;
 
 /// One readback and the view it's reading.
 struct Slot {
@@ -23,15 +33,34 @@ struct Slot {
     reading: Option<(usize, u32)>,
 }
 
-/// Views of a list of cameras in progress; see [`ViewRenders::step`].
+/// What the views are drawn into, and how.
+enum Drawing {
+    /// The splats alone, into a texture as wide as a whole number of
+    /// copied rows; `pipeline` is depth's (color draws with the renderer's
+    /// own).
+    Splats {
+        target: wgpu::Texture,
+        pipeline: Option<wgpu::RenderPipeline>,
+    },
+    /// The scene as the viewport draws it.
+    Shown {
+        target: Box<ViewportTarget>,
+        /// The solid background's bottom and top colors, put under what's
+        /// drawn when the background isn't left out (the viewport has the
+        /// window's gradient there, `gw_render::Lighting::background_color`).
+        background: Option<[[f32; 3]; 2]>,
+        /// Steps spent waiting for the contact shadows and sky light.
+        settling: u32,
+    },
+}
+
+/// Views of a list of cameras in progress; see [`ViewRenders::step`] and
+/// [`ViewRenders::step_shown`].
 pub struct ViewRenders {
     cameras: Vec<ViewCamera>,
     output: ViewOutput,
     format: wgpu::TextureFormat,
-    /// The depth pipeline for [`ViewOutput::Depth`] (color draws with the
-    /// renderer's own).
-    pipeline: Option<wgpu::RenderPipeline>,
-    target: wgpu::Texture,
+    drawing: Drawing,
     slots: Vec<Slot>,
     /// The next view to draw.
     next: usize,
@@ -39,12 +68,22 @@ pub struct ViewRenders {
     finished: usize,
 }
 
+/// What [`ViewRenders::step_shown`] draws: the scene as the viewport has
+/// it, with `frame` and `scene_frame` saying how (their cameras ignored).
+pub struct ShownScene<'a> {
+    pub renderer: &'a SplatRenderer,
+    pub splats: Option<&'a mut GpuSplats>,
+    pub scene: &'a mut SceneRenderer,
+    pub frame: &'a FrameParams,
+    pub scene_frame: &'a SceneFrame,
+}
+
 impl ViewRenders {
     /// Views of `cameras` drawn as `output`, up to `in_flight` read back at
     /// once. Fails if a camera is empty or larger than the device's
     /// textures, or (for color) if the renderer's target format isn't 8-bit
     /// RGBA or BGRA, or `Rgba16Float` (the viewport's,
-    /// [`crate::ViewportTarget::FORMAT`]).
+    /// [`crate::ViewportTarget::FORMAT`]; for the scene as shown, only that).
     pub fn new(
         device: &wgpu::Device,
         renderer: &SplatRenderer,
@@ -81,6 +120,15 @@ impl ViewRenders {
                 F::Rg32Float
             }
             ViewOutput::Depth => F::Rgba16Float,
+            ViewOutput::Shown { .. } => {
+                if renderer.target_format() != ViewportTarget::FORMAT {
+                    return Err(format!(
+                        "can't draw the scene with the {:?} splat format",
+                        renderer.target_format()
+                    ));
+                }
+                ViewportTarget::FORMAT
+            }
         };
         Self::with_format(device, renderer, cameras, output, in_flight, format)
     }
@@ -110,24 +158,43 @@ impl ViewRenders {
         let row_texels = ROW_BYTES / texel;
         let width = cameras.iter().map(|c| c.width).max().unwrap_or(1);
         let height = cameras.iter().map(|c| c.height).max().unwrap_or(1);
-        // Rows are copied whole multiples of 256 bytes wide, so the target is
-        // that wide; within the limit, as the limit is a multiple of 256.
-        let width = (width.div_ceil(row_texels) * row_texels).min(largest);
-        let target = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("views"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let bytes = u64::from(width) * u64::from(height) * u64::from(texel);
+        let (drawing, bytes) = if let ViewOutput::Shown { transparent } = output {
+            // The target is made at each view's size; its rows are copied
+            // into rows padded to whole multiples of 256 bytes.
+            let target = Box::new(ViewportTarget::new(device, wgpu::TextureFormat::Rgba8Unorm));
+            let drawing = Drawing::Shown {
+                target,
+                background: (!transparent).then_some([[0.0; 3]; 2]),
+                settling: 0,
+            };
+            (
+                drawing,
+                u64::from(padded_row(width, texel)) * u64::from(height),
+            )
+        } else {
+            // Rows are copied whole multiples of 256 bytes wide, so the
+            // target is that wide; within the limit, as the limit is a
+            // multiple of 256.
+            let width = (width.div_ceil(row_texels) * row_texels).min(largest);
+            let target = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("views"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let pipeline =
+                (output == ViewOutput::Depth).then(|| renderer.depth_pipeline(device, format));
+            let bytes = u64::from(width) * u64::from(height) * u64::from(texel);
+            (Drawing::Splats { target, pipeline }, bytes)
+        };
         let slots = (0..in_flight.max(1))
             .map(|_| Slot {
                 readback: Readback::new(device, "views readback", bytes),
@@ -135,14 +202,11 @@ impl ViewRenders {
             })
             .collect();
         let images = vec![None; cameras.len()];
-        let pipeline =
-            (output == ViewOutput::Depth).then(|| renderer.depth_pipeline(device, format));
         Ok(Self {
             cameras,
             output,
             format,
-            pipeline,
-            target,
+            drawing,
             slots,
             next: 0,
             images,
@@ -162,7 +226,9 @@ impl ViewRenders {
     /// Call once a frame: collects the views read back since the last
     /// call and draws the next ones (of `splats`, placed and drawn as
     /// `frame` says, its camera ignored), as many as there are free
-    /// readbacks. Returns whether every view is in.
+    /// readbacks. Returns whether every view is in. For
+    /// [`ViewOutput::Shown`], [`ViewRenders::step_shown`] instead: this
+    /// draws nothing then.
     pub fn step(
         &mut self,
         device: &wgpu::Device,
@@ -171,6 +237,96 @@ impl ViewRenders {
         splats: &mut GpuSplats,
         frame: &FrameParams,
     ) -> bool {
+        self.collect(device);
+        if matches!(self.drawing, Drawing::Splats { .. }) {
+            // The splats as captured: without contact shadows from the meshes.
+            let strength = std::mem::replace(&mut splats.sky_strength, 0.0);
+            while let Some((view, slot)) = self.next_free() {
+                let row = self.draw(device, queue, renderer, splats, frame, view, slot);
+                self.slots[slot].reading = Some((view, row));
+            }
+            splats.sky_strength = strength;
+        }
+        self.finished == self.cameras.len()
+    }
+
+    /// [`ViewRenders::step`] for [`ViewOutput::Shown`]: draws the scene
+    /// as the viewport does, but for the grid. The contact shadows and the
+    /// sky light are worked out over several frames (as in the viewport,
+    /// whose camera they don't depend on), and the views wait for them.
+    pub fn step_shown(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut scene: ShownScene<'_>,
+    ) -> bool {
+        self.collect(device);
+        let Drawing::Shown {
+            background,
+            settling,
+            ..
+        } = &mut self.drawing
+        else {
+            return self.finished == self.cameras.len();
+        };
+        if let Some(colors) = background {
+            let lighting = &scene.scene_frame.lighting;
+            *colors = [lighting.background_color, lighting.background_top];
+        }
+        let Some(&first) = self.cameras.get(self.next) else {
+            return self.finished == self.cameras.len();
+        };
+        let (frame, scene_frame) = seen_from(&scene, first);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("views settling"),
+        });
+        // Destructured, so the scene can be changed while the splats are
+        // lent to it.
+        let ShownScene {
+            renderer,
+            splats,
+            scene: scene_renderer,
+            ..
+        } = &mut scene;
+        let on = &scene_frame;
+        scene_renderer.update_sun_shadows(
+            device,
+            queue,
+            &mut encoder,
+            on,
+            splats.as_deref_mut().map(|g| (*renderer, g)),
+            &frame,
+        );
+        let mut busy = scene_renderer.update_contact_shadows(
+            device,
+            queue,
+            &mut encoder,
+            on,
+            splats.as_deref_mut().map(|g| (*renderer, g)),
+            &frame,
+        );
+        busy |= scene_renderer.update_sky_light(
+            device,
+            queue,
+            &mut encoder,
+            on,
+            splats.as_deref_mut().map(|g| (*renderer, g)),
+            &frame,
+        );
+        queue.submit([encoder.finish()]);
+        if busy && *settling < MOST_SETTLING_STEPS {
+            *settling += 1;
+            return false;
+        }
+        while let Some((view, slot)) = self.next_free() {
+            let row = self.draw_shown(device, queue, &mut scene, view, slot);
+            self.slots[slot].reading = Some((view, row));
+        }
+        self.finished == self.cameras.len()
+    }
+
+    /// Collects the views read back since the last call.
+    fn collect(&mut self, device: &wgpu::Device) {
         for s in 0..self.slots.len() {
             let slot = &mut self.slots[s];
             if let Some((view, row)) = slot.reading
@@ -182,22 +338,17 @@ impl ViewRenders {
                 self.finished += 1;
             }
         }
-        // The splats as captured: without contact shadows from the meshes.
-        let strength = std::mem::replace(&mut splats.sky_strength, 0.0);
-        for s in 0..self.slots.len() {
-            if self.next == self.cameras.len() {
-                break;
-            }
-            if self.slots[s].readback.busy() {
-                continue;
-            }
-            let view = self.next;
-            self.next += 1;
-            let row = self.draw(device, queue, renderer, splats, frame, view, s);
-            self.slots[s].reading = Some((view, row));
+    }
+
+    /// The next view to draw and a readback slot that's free for it, if
+    /// there are both; the view counts as drawn from then on.
+    fn next_free(&mut self) -> Option<(usize, usize)> {
+        if self.next == self.cameras.len() {
+            return None;
         }
-        splats.sky_strength = strength;
-        self.finished == self.cameras.len()
+        let slot = self.slots.iter().position(|s| !s.readback.busy())?;
+        self.next += 1;
+        Some((self.next - 1, slot))
     }
 
     /// Draws view `view` and starts reading it back into slot `slot`;
@@ -216,6 +367,9 @@ impl ViewRenders {
         view: usize,
         slot: usize,
     ) -> u32 {
+        let Drawing::Splats { target, pipeline } = &self.drawing else {
+            unreachable!("only splats are drawn here");
+        };
         let camera = self.cameras[view];
         let (w, h) = (camera.width, camera.height);
         let params = FrameParams {
@@ -229,7 +383,7 @@ impl ViewRenders {
         });
         renderer.prepare(device, queue, &mut encoder, splats, &params);
         {
-            let target = self.target.create_view(&Default::default());
+            let target = target.create_view(&Default::default());
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("views"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -247,19 +401,69 @@ impl ViewRenders {
                 multiview_mask: None,
             });
             pass.set_viewport(0.0, 0.0, w as f32, h as f32, 0.0, 1.0);
-            match &self.pipeline {
+            match pipeline {
                 Some(depth) => renderer.paint_with(&mut pass, splats, depth),
                 None => renderer.paint(&mut pass, splats, None),
             }
         }
         let texel = texel_bytes(self.format);
         let row_texels = ROW_BYTES / texel;
-        let row = (w.div_ceil(row_texels) * row_texels).min(self.target.width());
+        let row = (w.div_ceil(row_texels) * row_texels).min(target.width());
         let readback = &mut self.slots[slot].readback;
-        readback.copy_texture_corner(&mut encoder, &self.target, [row, h], texel);
+        readback.copy_texture_corner(&mut encoder, target, [row, h], texel);
         queue.submit([encoder.finish()]);
         readback.start();
         row
+    }
+
+    /// [`ViewRenders::draw`] for the scene as shown.
+    fn draw_shown(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scene: &mut ShownScene<'_>,
+        view: usize,
+        slot: usize,
+    ) -> u32 {
+        let Drawing::Shown { target, .. } = &mut self.drawing else {
+            unreachable!("only the scene as shown is drawn here");
+        };
+        let camera = self.cameras[view];
+        let (frame, scene_frame) = seen_from(scene, camera);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("shown view"),
+        });
+        let ShownScene {
+            renderer,
+            splats,
+            scene,
+            ..
+        } = scene;
+        scene.prepare(
+            device,
+            queue,
+            &mut encoder,
+            &scene_frame,
+            renderer.occluder_layout(),
+        );
+        if let Some(splats) = splats.as_deref_mut() {
+            renderer.prepare(device, queue, &mut encoder, splats, &frame);
+        }
+        target.start(device, [camera.width, camera.height]);
+        let draw = ViewportDraw {
+            renderer,
+            splats: splats.as_deref(),
+            scene,
+            grid: None,
+        };
+        draw.paint(&mut encoder, target);
+        let texture = target.texture().expect("started above");
+        let texel = texel_bytes(self.format);
+        let readback = &mut self.slots[slot].readback;
+        readback.copy_texture_rows(&mut encoder, texture, [camera.width, camera.height], texel);
+        queue.submit([encoder.finish()]);
+        readback.start();
+        padded_row(camera.width, texel) / texel
     }
 
     /// A read-back view, decoded.
@@ -302,6 +506,28 @@ impl ViewRenders {
                     pixels,
                 })
             }
+            ViewOutput::Shown { .. } => {
+                let background = match &self.drawing {
+                    Drawing::Shown { background, .. } => *background,
+                    Drawing::Splats { .. } => None,
+                };
+                let mut pixels = Vec::with_capacity((w * h) as usize);
+                for y in 0..h {
+                    // The gradient's color at the row's middle.
+                    let under = background.map(|[bottom, top]| {
+                        let t = (y as f32 + 0.5) / h as f32;
+                        std::array::from_fn(|k| top[k] + (bottom[k] - top[k]) * t)
+                    });
+                    for x in 0..w {
+                        pixels.push(shown_texel(at(x, y), under));
+                    }
+                }
+                ViewImage::Shown(ShownView {
+                    width: w,
+                    height: h,
+                    pixels,
+                })
+            }
         }
     }
 
@@ -314,6 +540,24 @@ impl ViewRenders {
             .filter_map(|(i, m)| m.take().map(|m| (i, m)))
             .collect()
     }
+}
+
+/// The splats' and the scene's frames of `scene` seen from `camera`.
+fn seen_from(scene: &ShownScene<'_>, camera: ViewCamera) -> (FrameParams, SceneFrame) {
+    let viewport_px = [camera.width as f32, camera.height as f32];
+    let frame = FrameParams {
+        view: camera.view,
+        proj: camera.proj,
+        viewport_px,
+        ..scene.frame.clone()
+    };
+    let scene_frame = SceneFrame {
+        view: camera.view,
+        proj: camera.proj,
+        viewport_px,
+        ..scene.scene_frame.clone()
+    };
+    (frame, scene_frame)
 }
 
 /// Bytes per texel of the formats views are drawn into.
@@ -359,6 +603,33 @@ fn linear_color(format: wgpu::TextureFormat, b: &[u8]) -> [f32; 4] {
         [0.0; 3]
     };
     [r, g, b, alpha]
+}
+
+/// A texel of the viewport's `Rgba16Float` target (colors sRGB-encoded,
+/// premultiplied by coverage, [`ViewportTarget::texture`]) as 8-bit sRGB
+/// with straight alpha: over `under` (the background's color there,
+/// opaque) if given, else with the coverage as its alpha. As
+/// `target.wgsl` puts it on the window, colors are clamped to 0–1, and the
+/// background is blended under them encoded.
+fn shown_texel(texel: &[u8], under: Option<[f32; 3]>) -> [u8; 4] {
+    let half = |k: usize| half::f16::from_le_bytes([texel[2 * k], texel[2 * k + 1]]).to_f32();
+    let alpha = half(3).clamp(0.0, 1.0);
+    let color = |k: usize| {
+        if alpha > 0.0 {
+            (half(k) / alpha).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let byte = |v: f32| (v * 255.0).round() as u8;
+    match under {
+        Some(under) => {
+            let rgb: [u8; 3] =
+                std::array::from_fn(|k| byte(color(k) * alpha + under[k] * (1.0 - alpha)));
+            [rgb[0], rgb[1], rgb[2], 255]
+        }
+        None => [byte(color(0)), byte(color(1)), byte(color(2)), byte(alpha)],
+    }
 }
 
 fn srgb_to_linear(c: f32) -> f32 {
@@ -506,6 +777,87 @@ mod tests {
             }
         }
         cloud
+    }
+
+    /// The scene as shown: the red wall where it's seen, and where it
+    /// isn't, the background's gradient, or nothing where that's left out.
+    #[test]
+    fn shown_views_draw_the_scene_over_its_background() {
+        let Some((device, queue)) = device() else {
+            eprintln!("no GPU adapter; skipping");
+            return;
+        };
+        let wall = red_wall();
+        let renderer = SplatRenderer::new(&device, ViewportTarget::FORMAT);
+        let mut splats = renderer.upload(&device, &queue, &wall).unwrap();
+        let n = wall.len();
+        splats.write_state(
+            &queue,
+            &vec![SplatState::default(); n],
+            &vec![0; n],
+            &[0..n],
+        );
+        let mut scene = SceneRenderer::new(&device, &queue, ViewportTarget::FORMAT);
+        let scene_frame = SceneFrame {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+            viewport_px: [1.0; 2],
+            draws: Vec::new(),
+            lighting: crate::Lighting {
+                background_color: [0.2; 3],
+                background_top: [0.6; 3],
+                ..Default::default()
+            },
+            pick: None,
+            highlights: Vec::new(),
+            depth_range: None,
+            geometry: Default::default(),
+        };
+        let cameras = vec![
+            ViewCamera::look_to(Vec3::ZERO, Vec3::X, Vec3::Y, 1.5, 64, 48),
+            ViewCamera::look_to(Vec3::ZERO, Vec3::NEG_X, Vec3::Y, 1.5, 70, 30),
+        ];
+        for transparent in [false, true] {
+            let output = ViewOutput::Shown { transparent };
+            let mut job = ViewRenders::new(&device, &renderer, cameras.clone(), output, 2).unwrap();
+            let mut views = Vec::new();
+            loop {
+                let shown = ShownScene {
+                    renderer: &renderer,
+                    splats: Some(&mut splats),
+                    scene: &mut scene,
+                    frame: &frame(),
+                    scene_frame: &scene_frame,
+                };
+                let done = job.step_shown(&device, &queue, shown);
+                views.extend(job.take_finished());
+                if done {
+                    break;
+                }
+                device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            }
+            views.sort_by_key(|(i, _)| *i);
+            let views: Vec<ShownView> = views
+                .into_iter()
+                .map(|(_, v)| v.into_shown().unwrap())
+                .collect();
+            assert_eq!([views[0].width, views[0].height], [64, 48]);
+            assert_eq!([views[1].width, views[1].height], [70, 30]);
+            let [r, g, b, a] = views[0].pixel(32, 24);
+            assert!(r > 250 && g < 5 && b < 5 && a > 250, "{:?}", [r, g, b, a]);
+            let (top, bottom) = (views[1].pixel(35, 0), views[1].pixel(35, 29));
+            if transparent {
+                assert!(views[1].pixels.iter().all(|p| p[3] == 0));
+            } else {
+                // At the rows' middles: 0.6 + (0.2 − 0.6) × 0.5/30, and
+                // 0.6 + (0.2 − 0.6) × 29.5/30.
+                assert!(top[0].abs_diff(151) <= 1 && top[3] == 255, "{top:?}");
+                assert!(
+                    bottom[0].abs_diff(53) <= 1 && bottom[3] == 255,
+                    "{bottom:?}"
+                );
+            }
+        }
     }
 
     fn frame() -> FrameParams {

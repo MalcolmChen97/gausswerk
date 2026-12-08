@@ -319,6 +319,15 @@ impl GausswerkApp {
                 self.jobs.waiting.push((handle, asker, id));
                 None
             }
+            Request::SaveFile {
+                name,
+                description,
+                extension,
+            } => {
+                let file = self.file_target(&name, (&description, &extension));
+                self.answer(asker, id, Answer::SaveFile(file));
+                None
+            }
         }
     }
 
@@ -445,6 +454,90 @@ impl GausswerkApp {
             extras,
         );
         painter.set(slot, shape);
+    }
+}
+
+impl GausswerkApp {
+    /// Where a plugin's file goes ([`Request::SaveFile`]): natively where
+    /// the user picks (`None` if they cancel), on the web a download.
+    fn file_target(
+        &mut self,
+        name: &str,
+        filter: (&str, &str),
+    ) -> Option<gw_plugin_api::FileTarget> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return (self.pickers.save)(name, filter).map(crate::loader::disk_file);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = filter;
+            Some(self.loader.download_file(name))
+        }
+    }
+
+    /// How a view job of the scene as shown
+    /// ([`gw_plugin_api::ViewOutput::Shown`]) draws it: lit and exposed as
+    /// the viewport draws it now, with the meshes, but without previews,
+    /// the selection's tint, picks, plugins' geometry or the grid, and the
+    /// background left out if `transparent`; the request's layers, Mip
+    /// filter and SH degree (`super::jobs::view_frame`). The cameras are
+    /// set per view. The layers and meshes are the viewport's own (when no
+    /// preview shows), so the contact shadows and sky light worked out for
+    /// it hold for the views too.
+    pub(super) fn shown_frames(
+        &mut self,
+        request: &gw_plugin_api::ViewRequest,
+        transparent: bool,
+    ) -> (gw_render::FrameParams, gw_render::SceneFrame) {
+        let Some(doc) = &self.document else {
+            let frame = gw_render::FrameParams::still(Vec::new(), 0, false, false);
+            let scene = gw_render::SceneFrame {
+                view: Mat4::IDENTITY,
+                proj: Mat4::IDENTITY,
+                viewport_px: [1.0; 2],
+                draws: Vec::new(),
+                lighting: gw_render::Lighting::default(),
+                pick: None,
+                highlights: Vec::new(),
+                depth_range: None,
+                geometry: Default::default(),
+            };
+            return (frame, scene);
+        };
+        let mut frame = super::jobs::view_frame(doc, request);
+        let (draws, _) = self.meshes.draws(doc, &frame.layers, &[], &[]);
+        let shadow_region = self
+            .environment
+            .shadow_region
+            .get(doc, || edit::scene_sphere(doc, None));
+        let settings = self.lighting().clone();
+        let environment = self.scene_environment().cloned();
+        frame.relight = lighting::relight(
+            &settings,
+            self.camera.up,
+            self.environment.irradiance.get(environment.as_deref()),
+            shadow_region,
+        );
+        frame.exposure = settings.splat_exposure();
+        let mut lighting = gw_render::Lighting {
+            splat_shadow_region: shadow_region,
+            ..self.viewport_lighting()
+        };
+        if transparent {
+            lighting.background = gw_render::Background::None;
+        }
+        let scene = gw_render::SceneFrame {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+            viewport_px: [1.0; 2],
+            draws,
+            lighting,
+            pick: None,
+            highlights: Vec::new(),
+            depth_range: None,
+            geometry: Default::default(),
+        };
+        frame.mesh_occlusion = scene.is_active();
+        (frame, scene)
     }
 }
 

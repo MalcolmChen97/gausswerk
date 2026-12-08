@@ -96,7 +96,15 @@ pub struct Loader {
     /// Files written to memory, for `poll` to download.
     #[cfg(target_arch = "wasm32")]
     downloads: (Sender<Download>, Receiver<Download>),
+    /// Plugins' files written to memory ([`Loader::download_file`]): their
+    /// names and contents, for `poll` to download.
+    #[cfg(target_arch = "wasm32")]
+    files: (Sender<PluginFile>, Receiver<PluginFile>),
 }
+
+/// A plugin's file written to memory on the web: its name and contents.
+#[cfg(target_arch = "wasm32")]
+type PluginFile = (String, Vec<u8>);
 
 /// A file written to memory on the web, to be downloaded on the UI thread.
 #[cfg(target_arch = "wasm32")]
@@ -297,6 +305,8 @@ impl Loader {
             formats,
             #[cfg(target_arch = "wasm32")]
             downloads: channel(),
+            #[cfg(target_arch = "wasm32")]
+            files: channel(),
         }
     }
 
@@ -352,6 +362,16 @@ impl Loader {
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
             let _ = self.tx.send((Some(id), done(result)));
+        }
+        #[cfg(target_arch = "wasm32")]
+        while let Ok((name, bytes)) = self.files.1.try_recv() {
+            // Written already: only a download that fails has more to say.
+            if let Err(e) = download(&name, &bytes) {
+                self.pending += 1;
+                let _ = self
+                    .tx
+                    .send((None, JobResult::Saved(Err(format!("{name}: {e}")))));
+            }
         }
         let (save, result) = self.rx.try_recv().ok()?;
         self.pending -= 1;
@@ -728,6 +748,58 @@ impl Loader {
             encode();
         }
         true
+    }
+}
+
+/// A plugin's file ([`gw_plugin_api::Request::SaveFile`]) at `path`,
+/// written whole or not at all (`gw_io::atomic`), on the thread that
+/// writes it.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn disk_file(path: std::path::PathBuf) -> gw_plugin_api::FileTarget {
+    struct Disk(std::path::PathBuf);
+
+    impl gw_plugin_api::FileSink for Disk {
+        fn write(
+            self: Box<Self>,
+            write: &mut dyn FnMut(&mut dyn WriteSeek) -> Result<(), String>,
+        ) -> Result<(), String> {
+            gw_io::atomic::write_file(&self.0, |out| write(out))
+        }
+    }
+
+    let name = base_name(&path.display().to_string()).to_owned();
+    gw_plugin_api::FileTarget::new(name, Box::new(Disk(path)))
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Loader {
+    /// A plugin's file ([`gw_plugin_api::Request::SaveFile`]) downloaded as
+    /// `name`: written to memory (on a worker in the threaded build), then
+    /// downloaded by `poll`, as only the UI thread can.
+    pub fn download_file(&self, name: &str) -> gw_plugin_api::FileTarget {
+        struct Memory {
+            name: String,
+            tx: Sender<PluginFile>,
+        }
+
+        impl gw_plugin_api::FileSink for Memory {
+            fn write(
+                self: Box<Self>,
+                write: &mut dyn FnMut(&mut dyn WriteSeek) -> Result<(), String>,
+            ) -> Result<(), String> {
+                let mut bytes = std::io::Cursor::new(Vec::new());
+                write(&mut bytes)?;
+                self.tx
+                    .send((self.name, bytes.into_inner()))
+                    .map_err(|_| "The app has closed.".to_owned())
+            }
+        }
+
+        let sink = Memory {
+            name: name.to_owned(),
+            tx: self.files.0.clone(),
+        };
+        gw_plugin_api::FileTarget::new(name, Box::new(sink))
     }
 }
 

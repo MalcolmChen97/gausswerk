@@ -757,7 +757,7 @@ fn write_grid_capture(dir: &std::path::Path) {
 /// Capture does, answering its folder dialog with `dir`.
 fn attach_capture(harness: &mut Harness<'_, GausswerkApp>, dir: &std::path::Path) {
     let dir = dir.to_owned();
-    harness.state_mut().pick_folder = Box::new(move |_| Some(dir.clone()));
+    harness.state_mut().pickers.folder = Box::new(move |_| Some(dir.clone()));
     harness
         .state_mut()
         .run_menu_item("Attach Capture (COLMAP)…");
