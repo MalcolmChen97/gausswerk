@@ -1,3 +1,7 @@
+//! Where the shaders put each splat: its layer's transform, color and crop
+//! ([`LayerParams`], and the table of them the GPU reads), and the transform
+//! or lattice previewed on the selection ([`Placement`]).
+
 use glam::{Mat3, Mat4};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::lattice::{Interpolation, Lattice};

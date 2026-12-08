@@ -1,3 +1,7 @@
+//! [`Document`]: everything edited and undone together (the splats, their
+//! states, the layers, and the scene's views, measurements and lighting),
+//! and the [`Snapshot`]s other threads read it through.
+
 use std::ops::{Deref, Range};
 use std::sync::Arc;
 

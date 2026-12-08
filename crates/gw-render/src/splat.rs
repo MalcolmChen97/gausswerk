@@ -1,3 +1,7 @@
+//! Drawing splat clouds: [`SplatRenderer`], the pipelines every cloud
+//! shares (projection, the depth sort, the draw, selection and picking), and
+//! [`GpuSplats`], one cloud's buffers on the GPU.
+
 use std::ops::Range;
 use std::sync::Arc;
 

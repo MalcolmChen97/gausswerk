@@ -1,3 +1,7 @@
+//! [`OrbitCamera`], the viewport's camera: a target it orbits, pans and
+//! zooms about, the view and projection it draws with, and the poses saved
+//! views keep.
+
 use glam::{Mat4, Quat, Vec3};
 pub use gw_core::UpAxis;
 use gw_core::bounds::robust_bounds;

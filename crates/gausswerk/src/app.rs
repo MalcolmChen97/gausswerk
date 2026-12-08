@@ -1,3 +1,7 @@
+//! [`GausswerkApp`]: the document and its history, the plugins, the
+//! renderers, and the frame that lays the panels out around the viewport.
+//! Each module below holds one part of it.
+
 mod about;
 mod axes_editor;
 mod column;

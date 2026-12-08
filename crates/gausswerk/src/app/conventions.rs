@@ -254,6 +254,31 @@ fn crates_without_ui_lint_nesting() {
     assert!(checked >= 8, "only {checked} crate roots without UI found");
 }
 
+/// Every module opens with what it's for, in a module doc (`//!`): the first
+/// thing a reader of the file meets (AGENTS.md, "Docs"). Test modules are
+/// left out, as their parents say what they test.
+#[test]
+fn modules_say_what_they_are_for() {
+    let files: Vec<_> = rust_files(&root().join("crates"))
+        .into_iter()
+        .filter(|f| !is_test_file(f))
+        .collect();
+    assert!(files.len() > 200, "only {} modules found", files.len());
+    let missing: Vec<_> = files
+        .iter()
+        .filter(|f| {
+            let text = std::fs::read_to_string(f).unwrap();
+            !text.lines().any(|l| l.starts_with("//!"))
+        })
+        .map(|f| f.display().to_string())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "modules without a module doc (`//!`):\n{}",
+        missing.join("\n")
+    );
+}
+
 /// The app doesn't find plugins' tools, panels or menu items by name: a
 /// third party's couldn't be offered that way, and a renamed one would
 /// go missing without a word. So no string in its code (outside tests)
