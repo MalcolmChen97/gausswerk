@@ -29,19 +29,19 @@ only.
   moves the playhead anywhere along it, Follow (the camera moves with the playhead; moving
   the camera turns it off, so a shot framed for a new key stays while the playhead goes to
   its time), the keys under the ruler to drag in time (the wheel zooms in around the
-  pointer, and a strip under the keys shows and scrolls the part shown), and a button that adds the
-  viewport's camera as a key at the playhead, or updates the key the playhead is on. The
-  camera eases out of the first key and into the last, goes through the others without
-  stopping, and holds still after the last; a key can instead be a stop (the camera slows
-  to rest there) or linear (straight on at a steady speed), set in its row or by
+  pointer, and a strip under the keys shows and scrolls the part shown), and a button that
+  adds the viewport's camera as a key at the playhead, or updates the key the playhead is
+  on. The camera eases out of the first key and into the last, goes through the others
+  without stopping, and holds still after the last; a key can instead be a stop (the camera
+  slows to rest there) or linear (straight on at a steady speed), set in its row or by
   right-clicking it on the timeline, which draws each kind in its own shape. In the
   viewport, a dot at each key's camera moves it (still looking at what it did) or, clicked,
-  puts the playhead on its key, and a ring where the key at the playhead looks aims it. Its Keys
-  section sets each key's time, goes to it or sets it from the viewport, spreads the keys
-  over the path's length, and makes a saved view the key at the playhead. While a path plays, the viewport is a clean preview of its
-  shot: the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
-  Their and saved views' cameras are cut at the viewport's near plane, so none shoots out
-  across the viewport when it passes the eye.
+  puts the playhead on its key, and a ring where the key at the playhead looks aims it. Its
+  Keys section sets each key's time, goes to it or sets it from the viewport, spreads the
+  keys over the path's length, and makes a saved view the key at the playhead. While a path
+  plays, the viewport is a clean preview of its shot: the paths' and saved views' cameras
+  aren't drawn. Paths are saved with the project. Their and saved views' cameras are cut at
+  the viewport's near plane, so none shoots out across the viewport when it passes the eye.
 - **Render Video** (Output, on the commands rail and in the palette) flies a camera path
   (the active one, or one picked in the command) and saves it as an MP4 video in AV1: HD,
   Full HD, 4K, square, portrait or any size, at 24, 30 or 60 frames a second, with a
