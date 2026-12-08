@@ -721,6 +721,10 @@ struct ViewRendering {
     sink: Box<dyn ViewSink>,
     /// The share of the job's progress drawing counts for.
     share: f32,
+    /// Whether the sink was asked to start its work ([`ViewSink::start`]).
+    asked: bool,
+    /// The work it started, which takes the views as they come.
+    started: Option<Background<Result<JobOutput, JobError>>>,
 }
 
 /// A [`ViewJob`]: its views drawn, then its work run with them.
@@ -757,6 +761,8 @@ impl ViewTask {
                 scene,
                 sink,
                 share: request.progress_share.clamp(0.0, 1.0),
+                asked: false,
+                started: None,
             })),
         })
     }
@@ -769,6 +775,20 @@ impl ViewTask {
     ) -> Option<Result<JobOutput, JobError>> {
         match &mut self.phase {
             ViewPhase::Rendering(r) => {
+                if !std::mem::replace(&mut r.asked, true) {
+                    r.started = start_work(ctx, &mut *r.sink, handle, r.share);
+                }
+                // Work that ends before its views ends the job.
+                if let Some(work) = &mut r.started
+                    && let Some(result) = work.poll()
+                {
+                    return Some(result.unwrap_or_else(|e| Err(JobError::Failed(e))));
+                }
+                // The views wait for the work to take those it was handed.
+                if !r.sink.ready() {
+                    ctx.request_repaint();
+                    return None;
+                }
                 let Some(rs) = render_state else {
                     return Some(Err("Drawing the views needs the GPU renderer.".into()));
                 };
@@ -809,7 +829,7 @@ impl ViewTask {
                     .progress()
                     .span(0.0, r.share)
                     .set(r.render.progress());
-                if !done {
+                if !done || !r.sink.ready() {
                     return None;
                 }
                 let ViewPhase::Rendering(r) = std::mem::replace(&mut self.phase, ViewPhase::Done)
@@ -817,10 +837,17 @@ impl ViewTask {
                     unreachable!("matched above");
                 };
                 let progress = handle.progress().clone();
-                let ViewRendering { sink, share, .. } = *r;
-                self.phase = ViewPhase::Working(Background::spawn(ctx, move || {
-                    sink.finish(progress.span(share, 1.0))
-                }));
+                let ViewRendering {
+                    sink,
+                    share,
+                    started,
+                    ..
+                } = *r;
+                self.phase = ViewPhase::Working(match started {
+                    // Dropping the sink ends the work's views.
+                    Some(work) => work,
+                    None => Background::spawn(ctx, move || sink.finish(progress.span(share, 1.0))),
+                });
                 None
             }
             ViewPhase::Working(work) => work
@@ -829,6 +856,30 @@ impl ViewTask {
             ViewPhase::Done => Some(Err(JobError::Cancelled)),
         }
     }
+}
+
+/// Starts the work `sink` runs beside its views, if it has such work and
+/// there are threads to run it on ([`ViewSink::start`]).
+#[cfg_attr(
+    not(threads),
+    expect(unused_variables, reason = "no work starts without threads")
+)]
+fn start_work(
+    ctx: &egui::Context,
+    sink: &mut dyn ViewSink,
+    handle: &JobHandle,
+    share: f32,
+) -> Option<Background<Result<JobOutput, JobError>>> {
+    #[cfg(threads)]
+    {
+        let work = sink.start()?;
+        let progress = handle.progress().clone();
+        Some(Background::spawn(ctx, move || {
+            work(progress.span(share, 1.0))
+        }))
+    }
+    #[cfg(not(threads))]
+    None
 }
 
 /// How a job asked for without a scene open ends.

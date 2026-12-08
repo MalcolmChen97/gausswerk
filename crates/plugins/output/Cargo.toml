@@ -1,6 +1,6 @@
 [package]
 name = "gw-plugin-output"
-description = "Gausswerk plugin: Renders the scene as images"
+description = "Gausswerk plugin: Renders the scene as images and videos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

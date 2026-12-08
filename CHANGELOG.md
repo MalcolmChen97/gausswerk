@@ -31,6 +31,12 @@ only.
   section sets each key's time, goes to it or sets it from the viewport, and spreads the keys
   over the path's length. While a path plays, the viewport is a clean preview of its shot:
   the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
+- **Render Video** (Output, on the commands rail and in the palette) flies a camera path
+  (the active one, or one picked in the command) and saves it as an MP4 video in AV1: HD,
+  Full HD, 4K, square, portrait or any size, at 24, 30 or 60 frames a second, with a
+  quality from smaller files to sharper ones. Each frame is drawn as the viewport shows the
+  scene and encoded as it comes, so a long video needs no more memory than a short one.
+  On the desktop only: the web app says it can't make videos yet.
 
 ### Plugin API
 
@@ -48,6 +54,11 @@ only.
   keys of a time and a `ViewPose` each), changed with
   `Edit::AddPath`, `ChangePath` and `RemovePath`; `ActiveObject::Path` and
   `AppliesTo::PATHS` for their sections.
+- `EditorContext::run_view_stream` hands a job's work its views one at a time, in the
+  cameras' order (a `ViewStream`), for more views than fit in memory, such as a video's
+  frames: where there are threads the work starts at once, and the views are drawn as it
+  takes them. `ViewSink` has `start` and `ready` for it, with defaults.
+- `gw_io::video` encodes RGBA frames into an MP4 file of AV1 video (desktop only).
 - `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object
   is active, where the selection bar goes (a camera path's timeline).
 - **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.

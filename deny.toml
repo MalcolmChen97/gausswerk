@@ -40,6 +40,9 @@ exceptions = [
     # Its native backend, for testing the web's host code (gw-plugin-wasm's
     # `wcmp` feature): not in the app.
     { allow = ["MPL-2.0"], crate = "wcmp-wasm-core-wasmtime" },
+    # rav1e's fuzzing harness, a dependency only under `cfg(fuzzing)`: never
+    # built into the app. NCSA is BSD-like anyway.
+    { allow = ["NCSA"], crate = "libfuzzer-sys" },
 ]
 
 [bans]

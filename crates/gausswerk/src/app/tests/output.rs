@@ -1,4 +1,5 @@
-//! Output: Render Image saves the view as the viewport shows it.
+//! Output: Render Image saves the view as the viewport shows it, Render
+//! Video a camera path's flight.
 
 use super::*;
 use gw_plugin_api::ActiveObject;
@@ -309,4 +310,64 @@ fn render_image_does_nothing_when_the_dialog_is_cancelled() {
     harness.run_steps(3);
     assert!(harness.state().jobs.running().is_none());
     harness.get_by_role_and_label(egui::accesskit::Role::Button, "Render Enter");
+}
+
+/// Render Video flies the path made at the camera and saves it as an MP4
+/// file named after it, a frame per tick of its length.
+#[test]
+fn render_video_saves_a_camera_paths_flight() {
+    let Some(mut harness) = sphere_and_quad() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    // A second long, so the test encodes few frames.
+    let mut path = doc(&harness).paths()[0].clone();
+    path.duration = 1.0;
+    let edit = gw_core::Edit::ChangePath { index: 0, path };
+    let named = gw_core::Named::new("Duration", edit, doc(&harness));
+    assert!(harness.state_mut().apply_edit(named));
+    harness.step();
+
+    let file = temp_file("flight.mp4");
+    let asked = Arc::new(std::sync::Mutex::new(None));
+    let (to, seen) = (file.clone(), Arc::clone(&asked));
+    harness.state_mut().pickers.save = Box::new(move |name, (_, extension)| {
+        *seen.lock().unwrap() = Some((name.to_owned(), extension.to_owned()));
+        Some(to.clone())
+    });
+    harness
+        .state_mut()
+        .registry
+        .panels_mut()
+        .iter_mut()
+        .find(|p| p.title() == "Render Video")
+        .expect("the Render Video panel")
+        .load_settings(r#"{"size":"Custom","custom":[64,48],"fps":24}"#);
+    open_panel(&mut harness, "Render Video");
+    harness.get_by_label_contains("64 × 48, 1.0 s, 25 frames");
+    shot(&mut harness, "render_video_dialog");
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Render Enter")
+        .click();
+    harness.run_steps(3);
+    finish_job(&mut harness);
+    harness.step();
+    let asked = asked.lock().unwrap().clone();
+    assert_eq!(asked, Some(("Path 1.mp4".to_owned(), "mp4".to_owned())));
+    let status = harness.state().status.clone();
+    assert!(status.contains("(64 × 48, 1.0 s at 24 fps)"), "{status}");
+
+    let video = std::fs::read(&file).expect("the video");
+    let _ = std::fs::remove_file(&file);
+    let find = |kind: &[u8]| video.windows(4).position(|w| w == kind).expect("the box");
+    assert_eq!(&video[4..8], b"ftyp");
+    // 25 samples of 64 × 48.
+    let stsz = find(b"stsz");
+    assert_eq!(&video[stsz + 12..stsz + 16], 25u32.to_be_bytes());
+    // The sample entry, not the brand of that name in `ftyp`.
+    let stsd = find(b"stsd");
+    let av01 = stsd + video[stsd..].windows(4).position(|w| w == b"av01").unwrap();
+    assert_eq!(&video[av01 + 28..av01 + 32], [0, 64, 0, 48]);
 }

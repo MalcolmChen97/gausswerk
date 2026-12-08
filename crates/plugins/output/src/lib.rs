@@ -1,5 +1,6 @@
 //! Output: pictures of the scene to show elsewhere, and the views they're
-//! taken from (`views.rs`). Render Image draws the
+//! taken from (`views.rs`, `paths.rs`); Render Video (`video.rs`) flies a
+//! camera path into a video file. Render Image draws the
 //! view as the viewport shows it (lit, with its meshes and background, but
 //! without the grid, the selection's tint or handles) at the size asked for,
 //! and saves it as an image file.
@@ -8,6 +9,7 @@ mod draw;
 pub mod framing;
 pub mod path;
 mod paths;
+pub mod video;
 pub mod views;
 
 use gw_io::picture::{PictureFormat, write_picture};
@@ -29,6 +31,7 @@ impl gw_plugin_api::Plugin for OutputPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(RenderImagePanel::default());
+        registry.register_panel(video::RenderVideoPanel::default());
         // Playing a path hides the views' cameras as well as its own.
         let playing = draw::Playing::default();
         registry.register_panel(views::ViewSection::new(playing.clone()));
@@ -407,7 +410,7 @@ impl Panel for RenderImagePanel {
 
 /// Dims the viewport `rect` outside the picture's frame (its half extents
 /// `[x, y]` in normalized device coordinates) and outlines the frame.
-fn frame_overlay(painter: &egui::Painter, rect: egui::Rect, [x, y]: [f32; 2]) {
+pub(crate) fn frame_overlay(painter: &egui::Painter, rect: egui::Rect, [x, y]: [f32; 2]) {
     let half = rect.size() * 0.5 * egui::vec2(x, y);
     let frame = egui::Rect::from_center_size(rect.center(), half * 2.0);
     let shade = Color32::from_black_alpha(110);

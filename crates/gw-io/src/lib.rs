@@ -14,6 +14,7 @@ pub mod project;
 pub mod sog;
 pub mod splat;
 pub mod spz;
+pub mod video;
 
 use std::fmt;
 

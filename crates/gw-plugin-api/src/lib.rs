@@ -44,7 +44,8 @@ pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 pub use job::{
     FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
-    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink,
+    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
+    ViewWork,
 };
 pub use overlay::ScenePainter;
 pub use view::{CameraMove, StandardView, ViewSettings};
@@ -2514,6 +2515,31 @@ impl<'a> EditorContext<'a> {
     ) -> JobHandle {
         let handle = JobHandle::default();
         let sink = job::view_sink(request.cameras.len(), each, work);
+        self.actions.push(ToolAction::RunViewJob(ViewJob {
+            name: name.into(),
+            handle: handle.clone(),
+            request,
+            sink,
+        }));
+        handle
+    }
+
+    /// [`EditorContext::run_view_job`] for views too many to hold at once,
+    /// such as a video's frames: `work` gets them one by one, in the
+    /// cameras' order, from a [`ViewStream`]. Where work can run beside the
+    /// UI thread (the desktop, the web's threaded build), it starts at
+    /// once, and the views are drawn as it takes them, a few ahead of it;
+    /// elsewhere they're all drawn first and held, then the work runs.
+    /// Its [`Span`] covers what [`ViewRequest::progress_share`] leaves:
+    /// give drawing none of it when the work keeps pace with the views.
+    pub fn run_view_stream(
+        &mut self,
+        name: impl Into<String>,
+        request: ViewRequest,
+        work: impl FnOnce(ViewStream, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        let sink = job::stream_sink(request.cameras.len(), work);
         self.actions.push(ToolAction::RunViewJob(ViewJob {
             name: name.into(),
             handle: handle.clone(),

@@ -237,8 +237,8 @@ are done.
 ## Output
 
 Pictures of the scene to show elsewhere (`crates/plugins/output`). Render Image saves stills,
-saved views (View → Save View) keep cameras to go back to, and camera paths (View → New
-Camera Path) fly through the scene; what's left:
+saved views (View → Save View) keep cameras to go back to, camera paths (View → New
+Camera Path) fly through the scene, and Render Video saves a path's flight; what's left:
 
 - Render Image from a saved view, without going there, and a view's own picture size.
 - Saved views' handles in the viewport (dragging the camera or what it looks at), and their
@@ -248,10 +248,13 @@ Camera Path) fly through the scene; what's left:
 - Camera paths: their keys' cameras as handles in the viewport, and picking a path by clicking
   its line; easing per key (a key held, or passed through linearly), looping playback, and
   zooming the timeline of a long path; a key from a saved view.
-- Video along a path: AV1 in MP4 (rav1e) on the desktop, WebCodecs on the web. Drawing many
-  frames wants a target of its own: each still reallocates the viewport target and the
-  scene's multisampled targets at its size, and back.
-- Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
+- Render Video on the web, with the browser's encoder (WebCodecs: AV1, or H.264 where it has
+  none). Its output comes back through callbacks and its end through a promise, on the
+  thread that made it, so it doesn't fit a job's work, which runs without waiting.
+- Render Video's encoding: rav1e is built without its assembly (which needs NASM to build),
+  several times slower than with it. The frames are drawn at their own size, which
+  reallocates the scene's multisampled targets for each and back for the viewport: a
+  target of their own would save that.- Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
   (supersampled) for smoother edges.
 - Sandboxed plugins can't render or save pictures (`docs/design/sandboxed-plugin-gaps.md`).
 

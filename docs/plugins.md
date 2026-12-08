@@ -421,6 +421,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.set_splat_colors(colors)` | Draws the splats with a WGSL color per splat |
 | `ctx.run_job(name, work)` | Heavy CPU work in the background with progress and cancel |
 | `ctx.run_view_job(name, request, each, work)` | The same, on images of the splats drawn from cameras of yours |
+| `ctx.run_view_stream(name, request, work)` | The same, the images handed to the work one at a time as they're drawn |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
@@ -603,7 +604,31 @@ scene's lighting, exposure or tints. `ViewOutput::Shown { transparent }` draws t
 instead, as the viewport shows it (lit, with its meshes and background, or without the
 background if `transparent`) but without the grid, tints or handles, into a `ShownView`
 of 8-bit sRGB pixels (`into_shown()`): Render Image (`crates/plugins/output`) saves one
-from the viewport's camera. For a capture's photos, `gw_io::capture::CaptureViews`
+from the viewport's camera.
+
+For more views than fit in memory at once, such as a video's frames,
+`ctx.run_view_stream(name, request, work)` hands `work` a `ViewStream` instead: an
+iterator of `Result<(index, ViewImage), JobError>` in the cameras' order, which waits for
+each view to be drawn. Where there are threads (the desktop, the threaded web build) the
+work starts at once and the app draws only a few views ahead of it; in the single-threaded
+web build the views are all drawn and held first. Behind it is the stream's `ViewSink`:
+`ViewSink::start` hands the app the work to start, and `ViewSink::ready` says whether the
+work has taken what it was handed, so the app draws no more until it has. Render Video
+(`crates/plugins/output/src/video.rs`) encodes its frames this way with `gw_io::video`:
+
+```rust
+ctx.run_view_stream("Render Video", request, move |frames, progress| {
+    let count = frames.len() as f32;
+    for frame in frames {
+        let (i, image) = frame?;
+        // ... use the image, then let it go
+        progress.set((i + 1) as f32 / count)?;
+    }
+    Ok(JobOutput::default())
+});
+```
+
+For a capture's photos, `gw_io::capture::CaptureViews`
 makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh`.
 
 ### Training splats to look like others
