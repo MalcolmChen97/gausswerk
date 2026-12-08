@@ -46,7 +46,7 @@
   | gausswerk | `real_project_pick_latency`, `real_project_contact_shadows` | `_PROJECT` |
   | gausswerk | `real_mesh_renders` (DamagedHelmet works) | `_MESH`, `_HDRI`, `_UP`, `_YAW`, `_PITCH`, `_ZOOM` |
   | gausswerk | `real_splats_to_mesh` | `_SPLATS`, `_RES`, `_MODE`, `_FIT`, `_SIMPLIFY`, `_ZOOM`, `_PITCH` |
-  | gausswerk | `real_splats_decimate` (PSNR over the pixels showing splats) | `_SPLATS`, `_SHARE`, `_COLOR`, `_ZOOM`, `_TARGET`, `_PITCH`, `_YAWS` |
+  | gausswerk | `real_splats_decimate` (PSNR over the pixels showing splats) | `_SPLATS`, `_SHARE`, `_COLOR`, `_ZOOM`, `_TARGET`, `_PITCH`, `_YAWS`, `_REFINE` (`1`: through the panel, refining) |
   | gausswerk | `face_image_timing` | none |
   | gw-core | `selection_edit_timing` (`--test edit_timing`, CPU only) | `GW_TIMING_SPLATS` (20M, ~1.2 GB) |
   | gw-core | `face_selection_timing` | none |
@@ -94,8 +94,7 @@
     gausswerk.frames(10)`.
 - DX12 without `dxcompiler.dll` (the usual case) compiles shaders with FXC, which refuses
   some HLSL that DXC, Vulkan and WebGPU take: a dynamically indexed array inside a struct
-  can't be written (`X3500`; the lattice weights once hit it, which kept splats, picking,
-  selection and sky light from building on DX12). gw-render's `fxc_tests` (Windows only, no
+  can't be written (`X3500`), and a shader that does doesn't build on DX12. gw-render's `fxc_tests` (Windows only, no
   GPU) translates every entry point to HLSL with naga as wgpu does and
   compiles it with `d3dcompiler_47.dll`; a new shader module goes into its `modules()`.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
