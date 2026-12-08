@@ -293,6 +293,8 @@ fn every_tool_and_command_has_a_button_on_its_rail() {
         "Move (W)",
         "Crop (C)",
         "Paint (P)",
+        "Save View",
+        "New Camera Path",
     ] {
         on(tools, label);
     }
@@ -328,6 +330,15 @@ fn every_tool_and_command_has_a_button_on_its_rail() {
     harness.get_by_label("Crop (C)").click();
     harness.run_steps(2);
     assert!(doc(&harness).layers()[0].crop.is_some());
+    // Save View and New Camera Path add a view and a path.
+    harness.get_by_label("Save View").click();
+    harness.run_steps(2);
+    harness.get_by_label("New Camera Path").click();
+    harness.run_steps(2);
+    assert_eq!(
+        (doc(&harness).views().len(), doc(&harness).paths().len()),
+        (1, 1)
+    );
 }
 
 /// An open command's button is as large as the others, hovered or not:

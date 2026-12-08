@@ -21,7 +21,7 @@ use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, RequestId, Section, SectionGroup, ToolContext, icons,
+    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -62,6 +62,11 @@ impl MenuItem for NewPath {
 
     fn icon(&self) -> &str {
         icons::PATH
+    }
+
+    /// On the tools rail, with the saved views: paths are made to render.
+    fn role(&self) -> Option<Role> {
+        Some(Role::Output)
     }
 
     fn hint(&self) -> Option<&str> {

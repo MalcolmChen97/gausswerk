@@ -10,7 +10,7 @@ use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, RequestId, Section, SectionGroup, ToolContext, icons,
+    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -47,6 +47,11 @@ impl MenuItem for SaveView {
 
     fn icon(&self) -> &str {
         icons::CAMERA_PLUS
+    }
+
+    /// On the tools rail, with the paths: views are kept to render from.
+    fn role(&self) -> Option<Role> {
+        Some(Role::Output)
     }
 
     fn hint(&self) -> Option<&str> {
