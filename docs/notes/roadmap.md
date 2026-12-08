@@ -246,7 +246,7 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 - Clicking a saved view's camera in the viewport to pick it (make it the active object), as a
   row in the outliner does.
 - Camera paths: their keys' cameras as handles in the viewport, and picking a path by clicking
-  its line; zooming the timeline of a long path.
+  its line.
 - Render Video's encoding: rav1e is built without its assembly (which needs NASM to build),
   several times slower than with it. The frames are drawn at their own size, which
   reallocates the scene's multisampled targets for each and back for the viewport: a

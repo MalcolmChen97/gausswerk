@@ -26,7 +26,8 @@ only.
   active its timeline shows at the viewport's bottom: Play, Loop, its length, a ruler that
   moves the playhead anywhere along it, Follow (the camera moves with the playhead; moving
   the camera turns it off, so a shot framed for a new key stays while the playhead goes to
-  its time), the keys under the ruler to drag in time, and a button that adds the
+  its time), the keys under the ruler to drag in time (the wheel zooms in around the
+  pointer, and a strip under the keys shows and scrolls the part shown), and a button that adds the
   viewport's camera as a key at the playhead, or updates the key the playhead is on. The
   camera eases out of the first key and into the last, goes through the others without
   stopping, and holds still after the last; a key can instead be a stop (the camera slows

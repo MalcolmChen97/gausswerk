@@ -225,12 +225,64 @@ fn saved_views_keep_the_camera_to_go_back_to() {
 fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: bool) -> Pos2 {
     let rect = harness.get_by_label("Timeline").rect();
     let (left, right) = (rect.left() + 8.0, rect.right() - 8.0);
+    // The lane's middle, over the strip under it.
     let y = if lane {
-        rect.bottom() - 10.0
+        rect.bottom() - 16.0
     } else {
         rect.top() + 8.0
     };
     egui::pos2(left + (right - left) * time / end, y)
+}
+
+/// The wheel over the timeline zooms it around the pointer, not the
+/// viewport's camera; double-clicking the strip that then shows the part
+/// shown shows all of it again.
+#[test]
+fn a_camera_paths_timeline_zooms() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    let camera = harness.state().camera.pose();
+    let at = on_timeline(&harness, 4.0, 10.0, false);
+    wheel(&mut harness, at);
+    assert_eq!(harness.state().camera.pose(), camera, "the camera stays");
+    // 4 s is where it was; the right end is before the path's.
+    click_at(&mut harness, at);
+    harness.get_by_label_contains("4.0 /");
+    let end = on_timeline(&harness, 10.0, 10.0, false);
+    click_at(&mut harness, end);
+    assert!(harness.query_by_label_contains("10.0 /").is_none());
+    shot(&mut harness, "camera_path_zoomed");
+
+    // The strip under the lane: double-clicked, all of it again. (The
+    // test's frames take longer than a double click may.)
+    // The click on the ruler is let pass first, or the second click on the
+    // strip would count as a third one with it.
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    harness.run_steps(30);
+    let rect = harness.get_by_label("Timeline").rect();
+    let strip = egui::pos2(rect.center().x, rect.bottom() - 3.0);
+    harness.event(Event::PointerMoved(strip));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: strip,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+    harness.run_steps(2);
+    click_at(&mut harness, end);
+    harness.get_by_label_contains("10.0 /");
 }
 
 /// View → New Camera Path starts a path at the camera, its timeline the
