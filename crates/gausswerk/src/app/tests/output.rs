@@ -290,6 +290,61 @@ fn paths_and_views_are_picked_in_the_viewport() {
     shot(&mut harness, "picked_view");
 }
 
+/// A key's camera has handles in the viewport: a click on its eye puts the
+/// playhead on it, a drag moves it (looking at what it did), and the ring
+/// where the key at the playhead looks aims it.
+#[test]
+fn a_keys_camera_is_moved_by_its_handles() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    harness.state_mut().camera.orbit(-0.6, 0.0);
+    harness.step();
+    let at = on_timeline(&harness, 4.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness
+        .get_by_label(&format!("{} Add key", gw_plugin_api::icons::PLUS))
+        .click();
+    harness.run_steps(2);
+    // From further away and aside, so no handle is over another.
+    harness.state_mut().camera.distance *= 3.0;
+    harness.state_mut().camera.orbit(0.3, 0.3);
+    harness.run_steps(2);
+    let path = |harness: &Harness<'_, GausswerkApp>| doc(harness).paths()[0].clone();
+    let first = path(&harness).keys[0].pose;
+
+    // A click on the first key's eye: the playhead goes there.
+    let at = screen_pos(&harness, first.eye);
+    click_at(&mut harness, at);
+    harness.get_by_label_contains("0.0 /");
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Path(0))
+    );
+
+    // Dragged, the eye moves; the camera looks at what it did.
+    press_and_move(&mut harness, at, at + egui::vec2(40.0, 0.0));
+    release(&mut harness, at + egui::vec2(40.0, 0.0));
+    let moved = path(&harness).keys[0].pose;
+    assert!(moved.eye.distance(first.eye) > 1e-3, "{moved:?}");
+    assert_eq!(moved.target, first.target);
+    assert_eq!(harness.state().history.undo_name(), Some("Move Key Camera"));
+    shot(&mut harness, "camera_path_handles");
+
+    // Its ring, where it looks: dragged, it aims the camera.
+    let at = screen_pos(&harness, moved.target);
+    press_and_move(&mut harness, at, at + egui::vec2(0.0, 30.0));
+    release(&mut harness, at + egui::vec2(0.0, 30.0));
+    let aimed = path(&harness).keys[0].pose;
+    assert_eq!(aimed.eye, moved.eye);
+    assert!(aimed.target.distance(moved.target) > 1e-3, "{aimed:?}");
+    assert_eq!(harness.state().history.undo_name(), Some("Aim Key Camera"));
+    assert_eq!(doc(&harness).selected_count(), 0, "the tool had none of it");
+}
+
 /// The wheel over the timeline zooms it around the pointer, not the
 /// viewport's camera; double-clicking the strip that then shows the part
 /// shown shows all of it again.

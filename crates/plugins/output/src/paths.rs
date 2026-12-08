@@ -8,12 +8,15 @@
 //! motion, which right-clicking it changes; the wheel zooms in on part of
 //! the path, which a strip under the keys shows), and a button that keys the
 //! viewport's camera at the playhead. Its Keys section lists the keys for
-//! exact times and makes a saved view a key. Every visible path is drawn in
+//! exact times and makes a saved view a key. In the viewport, the active
+//! path's keys' cameras have handles: a dot at each eye, and a ring where
+//! the key at the playhead looks. Every visible path is drawn in
 //! the viewport as its eye's line with a camera at each key, but while one
 //! plays: the viewport is its camera then, a preview of the shot. The
 //! motion itself is `path.rs`'s.
 
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
+use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::gw_core::{self, Edit};
@@ -21,6 +24,7 @@ use gw_plugin_api::{
     ActiveObject, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext, Panel,
     PanelKind, Section, SectionGroup, ToolContext, icons,
 };
+use gw_plugin_kit::overlay::pointer_ray;
 use gw_plugin_kit::widgets;
 
 use crate::draw::{Canvas, Look, PATH, Playing};
@@ -150,6 +154,8 @@ pub(crate) struct PathSection {
     menu_key: Option<usize>,
     /// Playing starts again from the beginning at the end.
     looping: bool,
+    /// A key's camera dragged by its handle in the viewport.
+    handle: Option<HandleDrag>,
     /// The part of a path's time the timeline shows, zoomed in: the path,
     /// and the times at its left and right. `None`: all of it.
     zoom: Option<(usize, [f32; 2])>,
@@ -172,6 +178,7 @@ impl PathSection {
             menu_key: None,
             looping: false,
             zoom: None,
+            handle: None,
             duration: None,
             active: None,
         }
@@ -184,10 +191,16 @@ impl PathSection {
             Some((p, _, seconds)) if p == k => path::with_duration(saved, seconds),
             _ => saved.clone(),
         };
-        match self.dragged.or(self.typed) {
+        let mut path = match self.dragged.or(self.typed) {
             Some((p, i, time)) if p == k => path::retime(&path, i, time),
             _ => path,
+        };
+        if let Some(drag) = self.handle.filter(|d| d.path == k)
+            && let Some(key) = path.keys.get_mut(drag.key)
+        {
+            key.pose = drag.now;
         }
+        path
     }
 
     /// The playhead's time on path `k`: a path just made active starts at
@@ -614,6 +627,119 @@ impl PathSection {
         }
     }
 
+    /// The handles of path `k`'s keys' cameras (`path`, as shown): a dot at
+    /// each eye, which moves the camera (looking at what it did) or, clicked,
+    /// puts the playhead on its key; and a ring where the key at the playhead
+    /// looks, which aims it. Both move across the viewport, in the plane
+    /// through where they were facing it. Returns whether the pointer is on
+    /// one or dragging one.
+    fn key_handles(&mut self, ctx: &mut ToolContext<'_>, k: usize, path: &CameraPath) -> bool {
+        let canvas = Canvas::of_tool(ctx);
+        let current = path::key_at(path, self.playhead.1);
+        let mut handles: Vec<(usize, Part, Vec3)> = path
+            .keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (i, Part::Eye, key.pose.eye))
+            .collect();
+        if let Some(i) = current {
+            let pose = path.keys[i].pose;
+            canvas.line(
+                &[pose.eye, pose.target],
+                &Look {
+                    color: PATH,
+                    active: false,
+                    size: KEY_SIZE,
+                    name: None,
+                },
+            );
+            handles.push((i, Part::Target, pose.target));
+        }
+        let (pointer, pressed, down) = ctx.ui().input(|i| {
+            (
+                i.pointer.latest_pos(),
+                i.pointer.primary_pressed() && !i.modifiers.alt,
+                i.pointer.primary_down(),
+            )
+        });
+        // The nearest within reach; targets drawn last, so over eyes.
+        let hovered = pointer.and_then(|pos| {
+            handles
+                .iter()
+                .rev()
+                .filter_map(|&(i, part, p)| Some((i, part, canvas.point(p)?.distance(pos))))
+                .filter(|(.., d)| *d <= HANDLE_REACH)
+                .min_by(|a, b| a.2.total_cmp(&b.2))
+                .map(|(i, part, _)| (i, part))
+        });
+        for &(i, part, p) in &handles {
+            let on = self
+                .handle
+                .map_or(hovered == Some((i, part)), |d| (d.key, d.part) == (i, part));
+            canvas.handle(p, PATH, part == Part::Target, on);
+        }
+        if self.handle.is_none()
+            && pressed
+            && ctx.response().hovered()
+            && ctx.can_edit()
+            && let (Some((i, part)), Some(pos)) = (hovered, pointer)
+        {
+            let pose = path.keys[i].pose;
+            self.handle = Some(HandleDrag {
+                path: k,
+                key: i,
+                part,
+                start: pose,
+                now: pose,
+                press: pos,
+                moved: false,
+            });
+        }
+        let Some(mut drag) = self.handle else {
+            if hovered.is_some() {
+                ctx.ui().ctx().set_cursor_icon(CursorIcon::Grab);
+            }
+            return hovered.is_some() && ctx.can_edit();
+        };
+        ctx.ui().ctx().set_cursor_icon(CursorIcon::Grabbing);
+        if down {
+            if let Some(pos) = pointer {
+                drag.moved |= pos.distance(drag.press) > 3.0;
+                if drag.moved {
+                    drag.now = dragged_pose(ctx, &drag, pos).unwrap_or(drag.now);
+                }
+            }
+            self.handle = Some(drag);
+            return true;
+        }
+        self.handle = None;
+        let saved = ctx.document().paths()[k].clone();
+        if !drag.moved {
+            // A click: the playhead to the key.
+            if let Some(key) = saved.keys.get(drag.key) {
+                self.playing.set(false);
+                self.scrub(ctx, k, &saved, key.time);
+            }
+        } else if let Some(key) = saved.keys.get(drag.key)
+            && key.pose != drag.now
+        {
+            let mut moved = saved.clone();
+            moved.keys[drag.key].pose = drag.now;
+            let name = match drag.part {
+                Part::Eye => "Move Key Camera",
+                Part::Target => "Aim Key Camera",
+            };
+            ctx.edit(
+                name,
+                Edit::ChangePath {
+                    index: k,
+                    path: moved,
+                },
+            );
+        }
+        true
+    }
+
     /// Does what a key's row or menu asked for, on path `k` as `saved`.
     fn act(
         &mut self,
@@ -708,6 +834,73 @@ impl PathSection {
             );
         }
     }
+}
+
+/// How near (in points) the pointer catches a key's camera's handle.
+const HANDLE_REACH: f32 = 8.0;
+
+/// The part of a key's camera a handle moves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// Where it is, looking at what it did.
+    Eye,
+    /// What it looks at.
+    Target,
+}
+
+/// A key's camera dragged by a handle: path `path`'s key `key`, its camera
+/// when the press came (`start`) and now, and where the press was, in
+/// the viewport; `moved` once the pointer has gone a few points from it (a
+/// press let go before that is a click).
+#[derive(Clone, Copy, Debug)]
+struct HandleDrag {
+    path: usize,
+    key: usize,
+    part: Part,
+    start: ViewPose,
+    now: ViewPose,
+    press: Pos2,
+    moved: bool,
+}
+
+/// The camera `drag` makes with the pointer at `pos`: its part moved as
+/// far as the pointer has from the press, across the viewport (in the
+/// plane through where the part started, facing the viewport's camera);
+/// `None` for one that isn't a camera (an eye on its target).
+fn dragged_pose(ctx: &ToolContext<'_>, drag: &HandleDrag, pos: Pos2) -> Option<ViewPose> {
+    let camera = ctx.camera();
+    let facing = (camera.target - camera.eye).normalize_or_zero();
+    let rect = ctx.response().rect;
+    let from = match drag.part {
+        Part::Eye => drag.start.eye,
+        Part::Target => drag.start.target,
+    };
+    let hit = |p: Pos2| {
+        let (origin, direction) = pointer_ray(&ctx.view(), rect, p)?;
+        on_plane(origin, direction, from, facing)
+    };
+    let moved = from + hit(pos)? - hit(drag.press)?;
+    let pose = match drag.part {
+        Part::Eye => ViewPose {
+            eye: moved,
+            ..drag.start
+        },
+        Part::Target => ViewPose {
+            target: moved,
+            ..drag.start
+        },
+    };
+    pose.is_valid().then_some(pose)
+}
+
+/// Where the line from `origin` along `direction` meets the plane through
+/// `point` facing `normal`; `None` along it.
+fn on_plane(origin: Vec3, direction: Vec3, point: Vec3, normal: Vec3) -> Option<Vec3> {
+    let along = direction.dot(normal);
+    if along.abs() < 1e-6 {
+        return None;
+    }
+    Some(origin + direction * ((point - origin).dot(normal) / along))
 }
 
 /// What a key's row asked for.
@@ -1088,14 +1281,17 @@ impl Panel for PathSection {
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
         let Some(k) = active_path(ctx) else {
             self.active = None;
+            self.handle = None;
             return false;
         };
         self.active = Some(k);
-        if !self.playing.get() {
-            let path = self.shown(k, &ctx.document().paths()[k]);
-            draw_path(&Canvas::of_tool(ctx), &path, true);
+        if self.playing.get() {
+            self.handle = None;
+            return false;
         }
-        false
+        let path = self.shown(k, &ctx.document().paths()[k]);
+        draw_path(&Canvas::of_tool(ctx), &path, true);
+        self.key_handles(ctx, k, &path)
     }
 
     fn pick(&mut self, ctx: &OverlayContext<'_>, pos: Pos2) -> Option<(ActiveObject, f32)> {
@@ -1175,6 +1371,22 @@ mod tests {
         // Never under half a second.
         let r = zoomed([0.0, 20.0], 0.0, 1e-4, 0.0, 20.0);
         assert!((r[1] - r[0] - 0.5).abs() < 1e-5, "{r:?}");
+    }
+
+    #[test]
+    fn a_ray_meets_a_plane_facing_it() {
+        let hit = on_plane(
+            Vec3::new(1.0, 2.0, 10.0),
+            Vec3::NEG_Z,
+            Vec3::new(0.0, 0.0, 3.0),
+            Vec3::Z,
+        );
+        assert_eq!(hit, Some(Vec3::new(1.0, 2.0, 3.0)));
+        assert_eq!(
+            on_plane(Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::Z),
+            None,
+            "along it"
+        );
     }
 
     #[test]

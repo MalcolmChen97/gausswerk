@@ -113,7 +113,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// `p` on screen, if it's in front of the near plane.
-    fn point(&self, p: Vec3) -> Option<Pos2> {
+    pub fn point(&self, p: Vec3) -> Option<Pos2> {
         let clip = self.clip(p);
         (clip.w >= self.near).then(|| self.screen(clip))
     }
@@ -171,6 +171,23 @@ impl<'a> Canvas<'a> {
             .filter_map(|[a, b]| self.segment(a, b))
             .map(|[a, b]| segment_distance(pos, a, b))
             .min_by(f32::total_cmp)
+    }
+
+    /// Draws a handle at `p`: a dot, or a ring for one that aims (where a
+    /// camera looks), larger while the pointer is on it.
+    pub fn handle(&self, p: Vec3, color: Color32, ring: bool, hovered: bool) {
+        let Some(at) = self.point(p) else {
+            return;
+        };
+        let r = if hovered { 6.5 } else { 5.0 };
+        let dark = Stroke::new(1.5, Color32::from_black_alpha(160));
+        if ring {
+            self.painter
+                .circle_stroke(at, r, Stroke::new(3.5, dark.color));
+            self.painter.circle_stroke(at, r, Stroke::new(2.0, color));
+        } else {
+            self.painter.circle(at, r, color, dark);
+        }
     }
 
     /// Draws a line through `points`, cut at the near plane and broken at
