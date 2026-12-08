@@ -1,9 +1,10 @@
-//! A minimal MP4 (ISO-BMFF) writer for one AV1 video track: the samples
+//! A minimal MP4 (ISO-BMFF) writer for one video track, AV1 or H.264: the samples
 //! held in memory (a video of the scene is a few megabytes), then written
 //! as `ftyp`, `moov` and `mdat` in that order, so a player can start
 //! before it has the whole file ("fast start"). The layout is ISO/IEC
 //! 14496-12's, with AV1's sample entry from the AV1 Codec ISO Media File
-//! Format Binding (`av01`, `av1C`).
+//! Format Binding (`av01`, `av1C`) and H.264's from ISO/IEC 14496-15
+//! (`avc1`, `avcC`).
 
 use std::io::Write;
 
@@ -17,15 +18,27 @@ pub struct Colors {
     pub full_range: bool,
 }
 
-/// An AV1 track being written.
+/// What a track's samples are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    /// AV1: each sample a temporal unit's OBUs.
+    Av1,
+    /// H.264: each sample an access unit's NAL units, each after its length
+    /// (as the `avcC` record says how many bytes it takes).
+    Avc,
+}
+
+/// A track being written.
 pub struct Mp4Track {
     width: u32,
     height: u32,
     /// Samples a second; each sample lasts one tick.
     fps: u32,
-    /// The `av1C` box's content: the codec configuration record.
+    codec: Codec,
+    /// The codec configuration record: the `av1C` or `avcC` box's content.
     config: Vec<u8>,
-    colors: Colors,
+    /// The `colr` box's, if the colors are known.
+    colors: Option<Colors>,
     data: Vec<u8>,
     sizes: Vec<u32>,
     /// 1-based numbers of the samples that are key frames.
@@ -33,11 +46,17 @@ pub struct Mp4Track {
 }
 
 impl Mp4Track {
-    pub fn new(width: u32, height: u32, fps: u32, config: Vec<u8>, colors: Colors) -> Self {
+    pub fn new(
+        [width, height]: [u32; 2],
+        fps: u32,
+        (codec, config): (Codec, Vec<u8>),
+        colors: Option<Colors>,
+    ) -> Self {
         Self {
             width,
             height,
             fps: fps.max(1),
+            codec,
             config,
             colors,
             data: Vec::new(),
@@ -46,11 +65,15 @@ impl Mp4Track {
         }
     }
 
-    /// Adds the next sample: a temporal unit's OBUs, without the temporal
-    /// delimiter (the format leaves it out: a sample is a temporal unit).
-    pub fn add(&mut self, temporal_unit: &[u8], key: bool) {
+    /// Adds the next sample. An AV1 one is a temporal unit, written
+    /// without its temporal delimiter (the format leaves it out: a sample is
+    /// a temporal unit).
+    pub fn add(&mut self, sample: &[u8], key: bool) {
         let start = self.data.len();
-        strip_temporal_delimiters(temporal_unit, &mut self.data);
+        match self.codec {
+            Codec::Av1 => strip_temporal_delimiters(sample, &mut self.data),
+            Codec::Avc => self.data.extend_from_slice(sample),
+        }
         self.sizes.push((self.data.len() - start) as u32);
         if key {
             self.sync.push(self.sizes.len() as u32);
@@ -62,7 +85,11 @@ impl Mp4Track {
         let ftyp = boxed(b"ftyp", |b| {
             b.extend_from_slice(b"isom");
             put32(b, 0x200);
-            for brand in [b"isom", b"iso6", b"av01", b"mp41"] {
+            let codec = match self.codec {
+                Codec::Av1 => b"av01",
+                Codec::Avc => b"avc1",
+            };
+            for brand in [b"isom", b"iso6", codec, b"mp41"] {
                 b.extend_from_slice(brand);
             }
         });
@@ -187,10 +214,14 @@ impl Mp4Track {
         })
     }
 
-    /// The `av01` visual sample entry, with its codec configuration and
-    /// colors.
+    /// The visual sample entry (`av01` or `avc1`), with its codec
+    /// configuration and colors.
     fn sample_entry(&self) -> Vec<u8> {
-        boxed(b"av01", |b| {
+        let (kind, config, label): (&[u8; 4], &[u8; 4], &[u8]) = match self.codec {
+            Codec::Av1 => (b"av01", b"av1C", b"AOM Coding"),
+            Codec::Avc => (b"avc1", b"avcC", b"AVC Coding"),
+        };
+        boxed(kind, |b| {
             b.extend_from_slice(&[0; 6]);
             put16(b, 1);
             b.extend_from_slice(&[0; 16]);
@@ -202,24 +233,41 @@ impl Mp4Track {
             put32(b, 0);
             put16(b, 1);
             let mut name = [0u8; 32];
-            let label = b"AOM Coding";
             name[0] = label.len() as u8;
             name[1..=label.len()].copy_from_slice(label);
             b.extend_from_slice(&name);
             put16(b, 0x0018);
             put16(b, 0xFFFF);
-            b.extend(boxed(b"av1C", |b| b.extend_from_slice(&self.config)));
-            b.extend(boxed(b"colr", |b| {
-                b.extend_from_slice(b"nclx");
-                put16(b, self.colors.primaries);
-                put16(b, self.colors.transfer);
-                put16(b, self.colors.matrix);
-                b.push(u8::from(self.colors.full_range) << 7);
-            }));
+            b.extend(boxed(config, |b| b.extend_from_slice(&self.config)));
+            if let Some(colors) = self.colors {
+                b.extend(boxed(b"colr", |b| {
+                    b.extend_from_slice(b"nclx");
+                    put16(b, colors.primaries);
+                    put16(b, colors.transfer);
+                    put16(b, colors.matrix);
+                    b.push(u8::from(colors.full_range) << 7);
+                }));
+            }
         })
     }
 }
 
+/// AV1's codec configuration record (`av1C`) for Main profile, 8-bit 4:2:0
+/// video at `level` (`seq_level_idx`, Main tier), with the sequence
+/// header OBUs of `unit`, a key frame's temporal unit.
+pub fn av1_config(level: u8, unit: &[u8]) -> Vec<u8> {
+    const SEQUENCE_HEADER: u8 = 1;
+    // Marker and version 1; profile 0 and the level; Main tier, 8 bits,
+    // chroma halved both ways, its sample position unknown; no initial
+    // presentation delay.
+    let mut config = vec![0x81, level & 0x1F, 0x0C, 0x00];
+    for_each_obu(unit, |kind, obu| {
+        if kind == SEQUENCE_HEADER {
+            config.extend_from_slice(obu);
+        }
+    });
+    config
+}
 /// Where the samples are: in this file.
 fn dinf() -> Vec<u8> {
     boxed(b"dinf", |b| {
@@ -284,30 +332,32 @@ fn matrix(b: &mut Vec<u8>) {
     }
 }
 
-/// Appends `unit`'s OBUs to `out`, but its temporal delimiters. OBUs
-/// without a size field run to the end, and are kept as they are.
+/// Appends `unit`'s OBUs to `out`, but its temporal delimiters.
 fn strip_temporal_delimiters(unit: &[u8], out: &mut Vec<u8>) {
     const TEMPORAL_DELIMITER: u8 = 2;
+    for_each_obu(unit, |kind, obu| {
+        if kind != TEMPORAL_DELIMITER {
+            out.extend_from_slice(obu);
+        }
+    });
+}
+
+/// Calls `each` with the type and the bytes of each OBU of `unit`. One
+/// without a size field runs to the end; one whose size can't be read
+/// takes the rest.
+fn for_each_obu(unit: &[u8], mut each: impl FnMut(u8, &[u8])) {
     let mut at = 0;
     while at < unit.len() {
         let header = unit[at];
         let kind = (header >> 3) & 0x0F;
         let extension = header & 0x04 != 0;
         let has_size = header & 0x02 != 0;
-        let mut payload = at + 1 + usize::from(extension);
-        let end = if has_size {
-            let Some((size, read)) = leb128(&unit[payload.min(unit.len())..]) else {
-                out.extend_from_slice(&unit[at..]);
-                return;
-            };
-            payload += read;
-            (payload + size).min(unit.len())
-        } else {
-            unit.len()
+        let payload = (at + 1 + usize::from(extension)).min(unit.len());
+        let end = match leb128(&unit[payload..]) {
+            Some((size, read)) if has_size => (payload + read + size).min(unit.len()),
+            _ => unit.len(),
         };
-        if kind != TEMPORAL_DELIMITER {
-            out.extend_from_slice(&unit[at..end]);
-        }
+        each(kind, &unit[at..end]);
         at = end;
     }
 }
@@ -345,6 +395,28 @@ mod tests {
     }
 
     #[test]
+    fn an_av1_configuration_holds_the_sequence_header() {
+        // A temporal delimiter, a sequence header (type 1) of two bytes,
+        // then a frame.
+        let unit = [0x12, 0x00, 0x0A, 0x02, 0xAB, 0xCD, 0x32, 0x01, 0xEE];
+        assert_eq!(
+            av1_config(8, &unit),
+            [0x81, 8, 0x0C, 0, 0x0A, 0x02, 0xAB, 0xCD]
+        );
+    }
+
+    #[test]
+    fn an_h264_track_keeps_its_samples_whole() {
+        let mut track = Mp4Track::new([64, 48], 30, (Codec::Avc, vec![1, 0x64, 0, 0x28]), None);
+        track.add(&[0, 0, 0, 2, 0x65, 0x88], true);
+        let mut file = Vec::new();
+        track.write(&mut file).unwrap();
+        assert!(file.windows(4).any(|w| w == b"avcC"));
+        assert!(!file.windows(4).any(|w| w == b"colr"), "colors unknown");
+        assert!(file.ends_with(&[0, 0, 0, 2, 0x65, 0x88]));
+    }
+
+    #[test]
     fn temporal_delimiters_are_left_out() {
         // A temporal delimiter (type 2, size 0), then a frame OBU (type 6)
         // of three bytes.
@@ -363,7 +435,12 @@ mod tests {
             matrix: 1,
             full_range: false,
         };
-        let mut track = Mp4Track::new(64, 48, 30, vec![0x81, 0, 0, 0], colors);
+        let mut track = Mp4Track::new(
+            [64, 48],
+            30,
+            (Codec::Av1, vec![0x81, 0, 0, 0]),
+            Some(colors),
+        );
         track.add(&[0x12, 0x00, 0x32, 0x02, 0xAA, 0xBB], true);
         track.add(&[0x32, 0x01, 0xCC], false);
         let mut file = Vec::new();

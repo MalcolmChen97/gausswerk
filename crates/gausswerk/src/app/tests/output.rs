@@ -371,3 +371,77 @@ fn render_video_saves_a_camera_paths_flight() {
     let av01 = stsd + video[stsd..].windows(4).position(|w| w == b"av01").unwrap();
     assert_eq!(&video[av01 + 28..av01 + 32], [0, 64, 0, 48]);
 }
+
+/// A view job whose work is on the UI thread ([`ViewSink::on_ui`]) gets
+/// its views there, then is polled once a frame, ending the job when it
+/// says, as the browser's video encoder does after its last frames.
+#[test]
+fn work_on_the_ui_thread_is_polled_until_it_ends() {
+    use gw_plugin_api::gw_core::views::{ViewCamera, ViewImage};
+    use gw_plugin_api::{
+        JobError, JobHandle, JobOutput, ViewJob, ViewOutput, ViewRequest, ViewSink,
+    };
+
+    struct Waits {
+        views: usize,
+        /// Polls left once every view is in.
+        polls: usize,
+        thread: std::thread::ThreadId,
+    }
+
+    impl ViewSink for Waits {
+        fn view(&mut self, _: usize, image: ViewImage) {
+            assert_eq!(std::thread::current().id(), self.thread);
+            assert!(image.into_shown().is_some());
+            self.views += 1;
+        }
+
+        fn finish(self: Box<Self>, _: gw_core::progress::Span<'_>) -> Result<JobOutput, JobError> {
+            panic!("work on the UI thread isn't finished in the background");
+        }
+
+        fn on_ui(&self) -> bool {
+            true
+        }
+
+        fn poll_finish(&mut self) -> Option<Result<JobOutput, JobError>> {
+            assert_eq!(std::thread::current().id(), self.thread);
+            if self.views < 3 {
+                return None;
+            }
+            self.polls = self.polls.checked_sub(1)?;
+            (self.polls == 0).then(|| {
+                Ok(JobOutput {
+                    message: format!("{} views", self.views),
+                    ..Default::default()
+                })
+            })
+        }
+    }
+
+    let Some(mut harness) = sphere_and_quad() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let camera = ViewCamera::look_to(
+        glam::Vec3::new(0.0, 0.0, 4.0),
+        glam::Vec3::NEG_Z,
+        glam::Vec3::Y,
+        0.8,
+        32,
+        24,
+    );
+    let request = ViewRequest::new(vec![camera; 3], ViewOutput::Shown { transparent: false });
+    harness.state_mut().run_view_job(ViewJob {
+        name: "Waits".into(),
+        handle: JobHandle::default(),
+        sink: Box::new(Waits {
+            views: 0,
+            polls: 5,
+            thread: std::thread::current().id(),
+        }),
+        request,
+    });
+    finish_job(&mut harness);
+    assert_eq!(harness.state().status, "3 views");
+}

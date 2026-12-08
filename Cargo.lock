@@ -2316,6 +2316,7 @@ dependencies = [
  "gw-core",
  "image",
  "image-webp",
+ "js-sys",
  "log",
  "rav1e",
  "rayon",
@@ -2323,6 +2324,8 @@ dependencies = [
  "serde",
  "serde_json",
  "tobj",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
  "zip",
 ]
 

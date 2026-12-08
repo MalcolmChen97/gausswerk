@@ -248,9 +248,6 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 - Camera paths: their keys' cameras as handles in the viewport, and picking a path by clicking
   its line; easing per key (a key held, or passed through linearly), looping playback, and
   zooming the timeline of a long path; a key from a saved view.
-- Render Video on the web, with the browser's encoder (WebCodecs: AV1, or H.264 where it has
-  none). Its output comes back through callbacks and its end through a promise, on the
-  thread that made it, so it doesn't fit a job's work, which runs without waiting.
 - Render Video's encoding: rav1e is built without its assembly (which needs NASM to build),
   several times slower than with it. The frames are drawn at their own size, which
   reallocates the scene's multisampled targets for each and back for the viewport: a

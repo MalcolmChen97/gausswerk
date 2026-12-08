@@ -36,7 +36,8 @@ only.
   Full HD, 4K, square, portrait or any size, at 24, 30 or 60 frames a second, with a
   quality from smaller files to sharper ones. Each frame is drawn as the viewport shows the
   scene and encoded as it comes, so a long video needs no more memory than a short one.
-  On the desktop only: the web app says it can't make videos yet.
+  In the web app the browser's own encoder makes it (WebCodecs: AV1, or H.264 where the
+  browser has no AV1 encoder), and the file downloads.
 
 ### Plugin API
 
@@ -58,7 +59,13 @@ only.
   cameras' order (a `ViewStream`), for more views than fit in memory, such as a video's
   frames: where there are threads the work starts at once, and the views are drawn as it
   takes them. `ViewSink` has `start` and `ready` for it, with defaults.
-- `gw_io::video` encodes RGBA frames into an MP4 file of AV1 video (desktop only).
+- `EditorContext::run_view_job_on_ui` hands the views to work on the UI thread (a
+  `ViewsOnUi`) as they come, and polls it once a frame until it ends the job: for what only
+  that thread may touch, such as the browser's video encoder. `ViewSink` has `on_ui` and
+  `poll_finish` for it, with defaults.
+- `gw_io::video` encodes RGBA frames into an MP4 file: AV1 with rav1e on the desktop, in
+  the background; with the browser's encoder on the web, on the UI thread
+  (`video::ON_UI_THREAD`).
 - `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object
   is active, where the selection bar goes (a camera path's timeline).
 - **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.

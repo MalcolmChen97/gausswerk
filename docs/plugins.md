@@ -422,6 +422,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_job(name, work)` | Heavy CPU work in the background with progress and cancel |
 | `ctx.run_view_job(name, request, each, work)` | The same, on images of the splats drawn from cameras of yours |
 | `ctx.run_view_stream(name, request, work)` | The same, the images handed to the work one at a time as they're drawn |
+| `ctx.run_view_job_on_ui(name, request, work)` | The same, the work on the UI thread, polled until it ends (`ViewsOnUi`) |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
@@ -614,7 +615,8 @@ work starts at once and the app draws only a few views ahead of it; in the singl
 web build the views are all drawn and held first. Behind it is the stream's `ViewSink`:
 `ViewSink::start` hands the app the work to start, and `ViewSink::ready` says whether the
 work has taken what it was handed, so the app draws no more until it has. Render Video
-(`crates/plugins/output/src/video.rs`) encodes its frames this way with `gw_io::video`:
+(`crates/plugins/output/src/video.rs`) encodes its frames this way with `gw_io::video` on
+the desktop:
 
 ```rust
 ctx.run_view_stream("Render Video", request, move |frames, progress| {
@@ -627,6 +629,15 @@ ctx.run_view_stream("Render Video", request, move |frames, progress| {
     Ok(JobOutput::default())
 });
 ```
+
+Some work can only be done on the UI thread, and ends in its own time: the browser's video
+encoder answers through the page's events, which a job's work, running straight through,
+never sees. `ctx.run_view_job_on_ui(name, request, work)` takes a `ViewsOnUi`: its `view`
+gets each view in the cameras' order as it's drawn, `ready` holds drawing back while it's
+behind, and `finish` is called once a frame after the last view until it returns the
+job's output. Keep each call short: the interface waits for it. The app knows such a sink
+by `ViewSink::on_ui` and polls it with `ViewSink::poll_finish`. Render Video uses it in
+the browser, where `gw_io::video::ON_UI_THREAD` is true.
 
 For a capture's photos, `gw_io::capture::CaptureViews`
 makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh`.

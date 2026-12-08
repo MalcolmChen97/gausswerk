@@ -1,6 +1,7 @@
 //! Render Video: a camera path flown through at a chosen size and frame
 //! rate, the scene drawn as the viewport shows it at each frame, and
-//! encoded as it's drawn into an MP4 file (`gw_io::video`). Each frame
+//! encoded as it's drawn into an MP4 file (`gw_io::video`): in the
+//! background on the desktop, by the browser's encoder on the web. Each frame
 //! keeps its key's vertical field of view, so a video wider than the
 //! viewport shows more at its sides than the viewport does.
 
@@ -8,10 +9,11 @@ use gw_io::video::{VideoEncoder, VideoSettings};
 use gw_plugin_api::egui;
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::camera_path::CameraPath;
-use gw_plugin_api::gw_core::views::ViewCamera;
+use gw_plugin_api::gw_core::views::{ViewCamera, ViewImage};
 use gw_plugin_api::{
-    ActiveObject, Answer, CommandAction, EditorContext, FileTarget, JobOutput, OverlayContext,
-    Panel, PanelKind, Request, RequestId, Role, ViewOutput, ViewRequest, icons, serde, serde_json,
+    ActiveObject, Answer, CommandAction, EditorContext, FileTarget, JobError, JobOutput, Notice,
+    OverlayContext, Panel, PanelKind, Request, RequestId, Role, ViewOutput, ViewRequest, ViewsOnUi,
+    icons, serde, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, labeled_line, value_line};
 
@@ -171,42 +173,133 @@ impl RenderVideoPanel {
             .find(|&k| k < paths)
     }
 
-    /// Draws the frames and encodes them into `file` as they come.
+    /// Draws the frames and encodes them into `file` as they come: in the
+    /// background on the desktop, on the UI thread in the browser, whose
+    /// encoder works away from it.
     fn render(&mut self, ctx: &mut EditorContext<'_>, asked: Asked, file: FileTarget) {
         let view = ctx.view_settings();
         let request = ViewRequest {
             mip_filter: view.mip_filter,
             max_sh_degree: view.max_sh_degree,
-            // Encoding keeps pace with drawing: the work's progress is the
-            // job's.
-            progress_share: 0.0,
+            // Encoding keeps pace with drawing: in the background, its
+            // progress is the job's; on the UI thread, drawing's is.
+            progress_share: if gw_io::video::ON_UI_THREAD { 1.0 } else { 0.0 },
             ..ViewRequest::new(asked.cameras, ViewOutput::Shown { transparent: false })
         };
-        let (video, duration) = (asked.video, asked.duration);
-        let handle = ctx.run_view_stream("Render Video", request, move |frames, progress| {
-            let mut encoder = VideoEncoder::new(video).map_err(|e| e.to_string())?;
-            let count = frames.len().max(1) as f32;
-            // Most of the time goes to the frames, the rest to the frames
-            // the encoder holds back to look ahead.
-            for frame in frames {
-                let (i, image) = frame?;
-                let image = image.into_shown().ok_or("A frame didn't come back.")?;
-                encoder.push(image.bytes()).map_err(|e| e.to_string())?;
-                progress.set(0.9 * (i + 1) as f32 / count)?;
-            }
-            file.write(|out| encoder.finish(out).map(drop).map_err(|e| e.to_string()))?;
-            let VideoSettings {
-                width, height, fps, ..
-            } = video;
-            Ok(JobOutput {
-                message: format!(
-                    "Saved {} ({width} × {height}, {duration:.1} s at {fps} fps).",
-                    file.name()
+        let saved = Saved {
+            file,
+            video: asked.video,
+            duration: asked.duration,
+        };
+        let handle = if gw_io::video::ON_UI_THREAD {
+            match VideoEncoder::new(asked.video) {
+                Ok(encoder) => ctx.run_view_job_on_ui(
+                    "Render Video",
+                    request,
+                    OnUi {
+                        encoder: Some(encoder),
+                        saved,
+                        flushed: false,
+                    },
                 ),
-                ..Default::default()
+                Err(e) => {
+                    ctx.notify(Notice::Error, format!("The video can't be made: {e}."));
+                    return;
+                }
+            }
+        } else {
+            ctx.run_view_stream("Render Video", request, move |frames, progress| {
+                let mut encoder = VideoEncoder::new(saved.video).map_err(|e| e.to_string())?;
+                let count = frames.len().max(1) as f32;
+                // Most of the time goes to the frames, the rest to the
+                // frames the encoder holds back to look ahead.
+                for frame in frames {
+                    let (i, image) = frame?;
+                    let image = image.into_shown().ok_or("A frame didn't come back.")?;
+                    encoder.push(image.bytes()).map_err(|e| e.to_string())?;
+                    progress.set(0.9 * (i + 1) as f32 / count)?;
+                }
+                encoder.flush().map_err(|e| e.to_string())?;
+                saved.write(encoder)
             })
-        });
+        };
         self.job.start(handle);
+    }
+}
+
+/// Where a video goes, and what the message says of it.
+struct Saved {
+    file: FileTarget,
+    video: VideoSettings,
+    duration: f32,
+}
+
+impl Saved {
+    /// Writes `encoder`'s video, which is done, to the file.
+    fn write(self, encoder: VideoEncoder) -> Result<JobOutput, JobError> {
+        let Saved {
+            file,
+            video,
+            duration,
+        } = self;
+        file.write(|out| encoder.write(out).map(drop).map_err(|e| e.to_string()))?;
+        let VideoSettings {
+            width, height, fps, ..
+        } = video;
+        Ok(JobOutput {
+            message: format!(
+                "Saved {} ({width} × {height}, {duration:.1} s at {fps} fps).",
+                file.name()
+            ),
+            ..Default::default()
+        })
+    }
+}
+
+/// The frames handed to the browser's encoder as they're drawn, on the UI
+/// thread, and the file written once it has encoded the last.
+struct OnUi {
+    /// Taken to write the file.
+    encoder: Option<VideoEncoder>,
+    saved: Saved,
+    flushed: bool,
+}
+
+impl ViewsOnUi for OnUi {
+    fn view(&mut self, _index: usize, image: ViewImage) -> Result<(), JobError> {
+        let image = image.into_shown().ok_or("A frame didn't come back.")?;
+        let encoder = self
+            .encoder
+            .as_mut()
+            .ok_or("The video is written already.")?;
+        encoder
+            .push(image.bytes())
+            .map_err(|e| e.to_string().into())
+    }
+
+    fn ready(&mut self) -> bool {
+        self.encoder.as_ref().is_none_or(|e| !e.is_busy())
+    }
+
+    fn finish(&mut self) -> Option<Result<JobOutput, JobError>> {
+        let encoder = self.encoder.as_mut()?;
+        if !std::mem::replace(&mut self.flushed, true)
+            && let Err(e) = encoder.flush()
+        {
+            return Some(Err(e.to_string().into()));
+        }
+        match encoder.is_done() {
+            Ok(false) => None,
+            Ok(true) => {
+                let encoder = self.encoder.take()?;
+                let saved = Saved {
+                    file: self.saved.file.clone(),
+                    ..self.saved
+                };
+                Some(saved.write(encoder))
+            }
+            Err(e) => Some(Err(e.to_string().into())),
+        }
     }
 }
 
@@ -241,8 +334,11 @@ impl Panel for RenderVideoPanel {
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
         let path = self.path(ctx);
-        let why_not = (!gw_io::video::AVAILABLE)
-            .then(|| "Videos can't be made in the browser yet: use the desktop app.".into())
+        let why_not = (!gw_io::video::available())
+            .then(|| {
+                "This browser has no video encoder (WebCodecs): use another, or the desktop app."
+                    .into()
+            })
             .or(ctx.why_no_job())
             .or(self
                 .job

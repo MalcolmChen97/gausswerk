@@ -1,16 +1,20 @@
-//! Video files: frames of RGBA in, an AV1 video in an MP4 file out
-//! (`mp4.rs` writes the file). On the desktop rav1e encodes the frames;
-//! on the web there's none yet (the browser's encoder is to come), and
-//! [`VideoEncoder::new`] says so.
+//! Video files: frames of RGBA in, an MP4 file out (`mp4.rs` writes it).
+//! On the desktop rav1e encodes the frames as AV1; in the browser its own
+//! encoder does (WebCodecs, `web.rs`), AV1 where it has one, else H.264.
 //!
-//! The frames are 8-bit sRGB, as views of the scene are drawn: they're
+//! rav1e's frames are 8-bit sRGB, as views of the scene are drawn: they're
 //! converted to BT.709's Y′CbCr with 4:2:0 chroma, in "limited" range, which
 //! players expect, and labelled sRGB's transfer so they're shown as drawn.
+//! The browser converts them itself, and says how.
 
+pub mod codecs;
 pub mod mp4;
+#[cfg(target_arch = "wasm32")]
+mod web;
 
 use std::io::Write;
 
+#[cfg(not(target_arch = "wasm32"))]
 use mp4::Mp4Track;
 
 /// Why a video couldn't be made.
@@ -31,8 +35,19 @@ impl From<std::io::Error> for VideoError {
     }
 }
 
-/// Whether videos can be made here: not in the browser yet.
-pub const AVAILABLE: bool = cfg!(not(target_arch = "wasm32"));
+/// Whether videos can be made here: in the browser, if it has an encoder
+/// (WebCodecs, on secure pages).
+pub fn available() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web::available();
+    #[cfg(not(target_arch = "wasm32"))]
+    true
+}
+
+/// Whether [`VideoEncoder`] is made, fed and finished on the UI thread:
+/// the browser's encoder answers through the page's events. Elsewhere it
+/// works before it returns, slowly, so it runs in the background.
+pub const ON_UI_THREAD: bool = cfg!(target_arch = "wasm32");
 
 /// What a video is to be.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,17 +125,28 @@ pub fn to_yuv420(rgba: &[u8], width: u32, height: u32) -> Yuv {
     }
 }
 
-/// Encodes frames into an MP4 file, one at a time.
+/// Encodes frames into an MP4 file, one at a time: push them, then
+/// [`VideoEncoder::flush`], wait for [`VideoEncoder::is_done`], and
+/// [`VideoEncoder::write`] the file. On the desktop each call does its work
+/// before it returns (so run it in the background: it's slow); in the
+/// browser it's handed to the browser's encoder, which works away from the
+/// page and answers through the page's events, so make it, feed it and
+/// poll it on the UI thread ([`ON_UI_THREAD`]).
 pub struct VideoEncoder {
     settings: VideoSettings,
+    frames: usize,
     #[cfg(not(target_arch = "wasm32"))]
     encoder: rav1e::Context<u8>,
+    #[cfg(not(target_arch = "wasm32"))]
     track: Mp4Track,
-    frames: usize,
+    #[cfg(not(target_arch = "wasm32"))]
+    flushed: bool,
+    #[cfg(target_arch = "wasm32")]
+    browser: web::Browser,
 }
 
 impl VideoEncoder {
-    /// An encoder of videos as `settings` say; on the web, an error.
+    /// An encoder of videos as `settings` say.
     pub fn new(settings: VideoSettings) -> Result<Self, VideoError> {
         if !settings.is_valid() {
             return Err(VideoError(format!(
@@ -131,23 +157,27 @@ impl VideoEncoder {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            Err(VideoError("videos can't be made in the browser yet".into()))
+            Ok(Self {
+                settings,
+                frames: 0,
+                browser: web::Browser::new(settings)?,
+            })
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let encoder = native::context(&settings)?;
             let track = Mp4Track::new(
-                settings.width,
-                settings.height,
+                [settings.width, settings.height],
                 settings.fps,
-                encoder.container_sequence_header(),
-                COLORS,
+                (mp4::Codec::Av1, encoder.container_sequence_header()),
+                Some(COLORS),
             );
             Ok(Self {
                 settings,
+                frames: 0,
                 encoder,
                 track,
-                frames: 0,
+                flushed: false,
             })
         }
     }
@@ -165,13 +195,14 @@ impl VideoEncoder {
                 rgba.len()
             )));
         }
-        let yuv = to_yuv420(rgba, w, h);
         self.frames += 1;
         #[cfg(not(target_arch = "wasm32"))]
-        native::send(&mut self.encoder, &mut self.track, &yuv, w)?;
+        {
+            let yuv = to_yuv420(rgba, w, h);
+            native::send(&mut self.encoder, &mut self.track, &yuv, w)
+        }
         #[cfg(target_arch = "wasm32")]
-        let _ = yuv;
-        Ok(())
+        self.browser.push(rgba)
     }
 
     /// The frames pushed so far.
@@ -179,17 +210,54 @@ impl VideoEncoder {
         self.frames
     }
 
-    /// Encodes what's left and writes the file to `out`; returns its
-    /// size in bytes.
-    #[cfg_attr(
-        target_arch = "wasm32",
-        expect(unused_mut, reason = "the web has no encoder to flush")
-    )]
-    pub fn finish(mut self, out: impl Write) -> Result<u64, VideoError> {
+    /// Whether frames wait to be encoded, so more should wait: the
+    /// browser's encoder, before it has chosen its codec or while it's
+    /// behind. Never on the desktop, where each is encoded as it's pushed.
+    pub fn is_busy(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return self.browser.is_busy();
         #[cfg(not(target_arch = "wasm32"))]
-        native::flush(&mut self.encoder, &mut self.track)?;
+        false
+    }
+
+    /// Encodes what's left, after the last frame: on the desktop before it
+    /// returns, in the browser in its own time ([`VideoEncoder::is_done`]).
+    pub fn flush(&mut self) -> Result<(), VideoError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if !std::mem::replace(&mut self.flushed, true) {
+                native::flush(&mut self.encoder, &mut self.track)?;
+            }
+            Ok(())
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.browser.flush()
+    }
+
+    /// Whether every frame is encoded, after [`VideoEncoder::flush`]; an
+    /// error if the encoder failed.
+    pub fn is_done(&self) -> Result<bool, VideoError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        return Ok(self.flushed);
+        #[cfg(target_arch = "wasm32")]
+        self.browser.is_done()
+    }
+
+    /// Writes the file to `out`, once [`VideoEncoder::is_done`]; returns
+    /// its size in bytes.
+    pub fn write(self, out: impl Write) -> Result<u64, VideoError> {
+        if !self.is_done()? {
+            return Err(VideoError("the video isn't encoded yet".into()));
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let track = self.track;
+        #[cfg(target_arch = "wasm32")]
+        let track = {
+            let mut browser = self.browser;
+            browser.take_track()?
+        };
         let mut counted = Counted { out, bytes: 0 };
-        self.track.write(&mut counted)?;
+        track.write(&mut counted)?;
         Ok(counted.bytes)
     }
 }
@@ -355,8 +423,11 @@ mod tests {
                 .collect();
             encoder.push(&frame).unwrap();
         }
+        assert!(!encoder.is_busy());
+        encoder.flush().unwrap();
+        assert!(encoder.is_done().unwrap());
         let mut file = Vec::new();
-        let bytes = encoder.finish(&mut file).unwrap();
+        let bytes = encoder.write(&mut file).unwrap();
         assert_eq!(bytes as usize, file.len());
         assert_eq!(&file[4..8], b"ftyp");
         // Twelve samples, the first a key frame.

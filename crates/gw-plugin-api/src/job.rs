@@ -301,6 +301,39 @@ pub trait ViewSink: Send {
     fn ready(&mut self) -> bool {
         true
     }
+
+    /// Whether the work runs on the UI thread, polled through
+    /// [`ViewSink::poll_finish`], instead of [`ViewSink::finish`] in the
+    /// background.
+    fn on_ui(&self) -> bool {
+        false
+    }
+
+    /// For a sink [`ViewSink::on_ui`]: called on the UI thread once a
+    /// frame while its views are drawn and after; `Some` ends the job.
+    fn poll_finish(&mut self) -> Option<Result<JobOutput, JobError>> {
+        None
+    }
+}
+
+/// Work on views that must be done on the UI thread, a view at a time, and
+/// that ends in its own time: for what only that thread may touch, such as
+/// the browser's video encoder, whose output comes back through the page's
+/// events ([`EditorContext::run_view_job_on_ui`]). Keep each call short:
+/// the interface waits for it.
+pub trait ViewsOnUi: Send + 'static {
+    /// View `index` is back; they come in the cameras' order. An error ends
+    /// the job.
+    fn view(&mut self, index: usize, image: ViewImage) -> Result<(), JobError>;
+
+    /// Whether it takes more views now: the app draws none until it does.
+    fn ready(&mut self) -> bool {
+        true
+    }
+
+    /// Called once a frame after the last view was handed over, until it
+    /// returns the job's output.
+    fn finish(&mut self) -> Option<Result<JobOutput, JobError>>;
 }
 
 /// Work a [`ViewSink`] starts before its views are drawn
@@ -498,6 +531,67 @@ pub(crate) fn stream_sink(
     })
 }
 
+/// [`ViewSink`] for [`EditorContext::run_view_job_on_ui`]: views handed to
+/// the work in the cameras' order as they come.
+struct UiSink<Work> {
+    work: Work,
+    len: usize,
+    /// Views back before one ahead of them, by index.
+    back: std::collections::BTreeMap<usize, ViewImage>,
+    next: usize,
+    /// What a view failed with, to end the job with.
+    failed: Option<JobError>,
+}
+
+impl<Work: ViewsOnUi> ViewSink for UiSink<Work> {
+    fn view(&mut self, index: usize, image: ViewImage) {
+        if index >= self.next && index < self.len {
+            self.back.insert(index, image);
+        }
+        while let Some(image) = self.back.remove(&self.next) {
+            if self.failed.is_none()
+                && let Err(e) = self.work.view(self.next, image)
+            {
+                self.failed = Some(e);
+            }
+            self.next += 1;
+        }
+    }
+
+    fn finish(self: Box<Self>, _progress: Span<'_>) -> Result<JobOutput, JobError> {
+        Err("This job's work runs on the UI thread.".into())
+    }
+
+    fn ready(&mut self) -> bool {
+        self.failed.is_some() || self.work.ready()
+    }
+
+    fn on_ui(&self) -> bool {
+        true
+    }
+
+    fn poll_finish(&mut self) -> Option<Result<JobOutput, JobError>> {
+        if let Some(e) = self.failed.take() {
+            return Some(Err(e));
+        }
+        if self.next < self.len {
+            return None;
+        }
+        self.work.finish()
+    }
+}
+
+/// The sink of [`EditorContext::run_view_job_on_ui`].
+pub(crate) fn ui_sink(views: usize, work: impl ViewsOnUi) -> Box<dyn ViewSink> {
+    Box::new(UiSink {
+        work,
+        len: views,
+        back: std::collections::BTreeMap::new(),
+        next: 0,
+        failed: None,
+    })
+}
+
 /// A job whose work needs views of the splats drawn first, a GPU step the
 /// app runs ([`crate::ToolAction::RunViewJob`]).
 pub struct ViewJob {
@@ -614,6 +708,48 @@ mod tests {
             Ok(JobOutput::default())
         });
         (sink, rx)
+    }
+
+    /// Work on the UI thread that keeps the shades it was handed, and fails
+    /// on a black view.
+    struct Kept(Vec<(usize, u8)>);
+
+    impl ViewsOnUi for Kept {
+        fn view(&mut self, index: usize, image: ViewImage) -> Result<(), JobError> {
+            match shade(&image) {
+                0 => Err("black".into()),
+                s => {
+                    self.0.push((index, s));
+                    Ok(())
+                }
+            }
+        }
+
+        fn finish(&mut self) -> Option<Result<JobOutput, JobError>> {
+            let message = format!("{:?}", self.0);
+            Some(Ok(JobOutput {
+                message,
+                ..Default::default()
+            }))
+        }
+    }
+
+    #[test]
+    fn work_on_the_ui_thread_gets_the_views_in_order_and_ends_when_they_are_in() {
+        let mut sink = ui_sink(3, Kept(Vec::new()));
+        assert!(sink.on_ui());
+        sink.view(1, view(10));
+        assert!(sink.poll_finish().is_none(), "views are still to come");
+        sink.view(0, view(5));
+        sink.view(2, view(20));
+        let output = sink.poll_finish().unwrap().unwrap();
+        assert_eq!(output.message, "[(0, 5), (1, 10), (2, 20)]");
+
+        // A view the work refuses ends the job at the next poll.
+        let mut sink = ui_sink(3, Kept(Vec::new()));
+        sink.view(0, view(0));
+        assert!(sink.ready());
+        assert!(matches!(sink.poll_finish(), Some(Err(JobError::Failed(m))) if m == "black"));
     }
 
     #[test]

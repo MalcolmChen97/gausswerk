@@ -45,7 +45,7 @@ pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput
 pub use job::{
     FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
-    ViewWork,
+    ViewWork, ViewsOnUi,
 };
 pub use overlay::ScenePainter;
 pub use view::{CameraMove, StandardView, ViewSettings};
@@ -2540,6 +2540,30 @@ impl<'a> EditorContext<'a> {
     ) -> JobHandle {
         let handle = JobHandle::default();
         let sink = job::stream_sink(request.cameras.len(), work);
+        self.actions.push(ToolAction::RunViewJob(ViewJob {
+            name: name.into(),
+            handle: handle.clone(),
+            request,
+            sink,
+        }));
+        handle
+    }
+
+    /// [`EditorContext::run_view_job`] for work that must be done on the UI
+    /// thread and ends in its own time, such as feeding the browser's video
+    /// encoder and waiting for its last frames: `work` gets the views one
+    /// by one in the cameras' order, and is polled once a frame after the
+    /// last until it ends the job ([`ViewsOnUi`]). Drawing counts for
+    /// [`ViewRequest::progress_share`] of the progress, the rest jumps
+    /// when it ends: give drawing all of it when the work keeps pace.
+    pub fn run_view_job_on_ui(
+        &mut self,
+        name: impl Into<String>,
+        request: ViewRequest,
+        work: impl ViewsOnUi,
+    ) -> JobHandle {
+        let handle = JobHandle::default();
+        let sink = job::ui_sink(request.cameras.len(), work);
         self.actions.push(ToolAction::RunViewJob(ViewJob {
             name: name.into(),
             handle: handle.clone(),

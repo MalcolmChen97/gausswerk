@@ -784,6 +784,14 @@ impl ViewTask {
                 {
                     return Some(result.unwrap_or_else(|e| Err(JobError::Failed(e))));
                 }
+                if r.sink.on_ui() {
+                    if let Some(result) = r.sink.poll_finish() {
+                        return Some(result);
+                    }
+                    // What it waits for (the browser's events) doesn't
+                    // wake the interface.
+                    ctx.request_repaint();
+                }
                 // The views wait for the work to take those it was handed.
                 if !r.sink.ready() {
                     ctx.request_repaint();
@@ -829,7 +837,8 @@ impl ViewTask {
                     .progress()
                     .span(0.0, r.share)
                     .set(r.render.progress());
-                if !done || !r.sink.ready() {
+                // Work on the UI thread ends at a poll above.
+                if !done || !r.sink.ready() || r.sink.on_ui() {
                     return None;
                 }
                 let ViewPhase::Rendering(r) = std::mem::replace(&mut self.phase, ViewPhase::Done)
