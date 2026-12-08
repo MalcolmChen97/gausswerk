@@ -130,6 +130,7 @@ its copyright notice in a comment.
 ```sh
 scripts/check.sh                  # all of CI's checks (Git Bash); run before calling a change done
 scripts/check.sh quick            # formatting and clippy only; --no-gpu skips the GPU tests
+scripts/health.sh                 # the health check's measurements (docs/notes/health-check.md)
 git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
 cargo run -p gw-cli -- --help     # command line (gwcli)
@@ -209,4 +210,5 @@ that measures them is better.
 | `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |
 | `docs/notes/testing.md` | Test setup, CI, the real-scene tests and their variables, driving the web app |
+| `docs/notes/health-check.md` | What a pass over the whole codebase looks for (before a release, say), beyond what CI checks |
 | `docs/design/` | Designs for work still open: one is deleted (its leftovers moved to the roadmap) once its work is done |
