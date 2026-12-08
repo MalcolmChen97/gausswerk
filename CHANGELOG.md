@@ -22,7 +22,9 @@ only.
   field of view and projection, and Set from viewport makes it the camera as it is now.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
   Clicking a view's camera in the viewport picks it, with any tool, as do a camera path's
-  line and cameras (`docs/ux-grammar.md`, "Objects of the scene").
+  line and cameras (`docs/ux-grammar.md`, "Objects of the scene"). While a view is active,
+  a dot at its camera's eye moves it (still looking at what it did), and a ring where it
+  looks aims it at the surface under the pointer.
 - **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
   Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
   active its timeline shows at the viewport's bottom: Play, Loop, its length, a ruler that
@@ -36,9 +38,10 @@ only.
   slows to rest there) or linear (straight on at a steady speed), set in its row or by
   right-clicking it on the timeline, which draws each kind in its own shape. In the
   viewport, a dot at each key's camera moves it (still looking at what it did) or, clicked,
-  puts the playhead on its key, and a ring where the key at the playhead looks aims it. Its
-  Keys section sets each key's time, goes to it or sets it from the viewport, spreads the
-  keys over the path's length, and makes a saved view the key at the playhead. While a path
+  puts the playhead on its key, and a ring where the key at the playhead looks aims it at
+  the surface under the pointer. Its Keys section sets each key's time, goes to it or sets
+  it from the viewport, spreads the keys over the path's length, and makes a saved view the
+  key at the playhead. While a path
   plays, the viewport is a clean preview of its shot: the paths' and saved views' cameras
   aren't drawn. Paths are saved with the project. Their and saved views' cameras are cut at
   the viewport's near plane, so none shoots out across the viewport when it passes the eye.

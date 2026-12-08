@@ -1,19 +1,21 @@
 //! Saved views (`gw_core::saved_view`): View → Save View keeps the
 //! viewport's camera as an object of the scene, listed in the outliner's
 //! Views group (the Layers plugin's), to go back to and to render from. The
-//! active one's Viewpoint section holds its camera for exact input, and every
-//! visible one is drawn in the viewport as a camera looking where it looks.
+//! active one's Viewpoint section holds its camera for exact input, and its
+//! handles in the viewport move and aim it (`handles.rs`). Every visible one
+//! is drawn in the viewport as a camera looking where it looks.
 
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
-    ActiveObject, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext, Panel,
-    PanelKind, Section, SectionGroup, ToolContext, icons,
+    ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
+    Panel, PanelKind, RequestId, Section, SectionGroup, ToolContext, icons,
 };
 use gw_plugin_kit::widgets;
 
 use crate::draw::{Canvas, Look, Playing, VIEW};
+use crate::handles::{CameraHandles, Outcome, Part};
 
 /// The name a new view gets: "View" and the number after the highest one
 /// so named.
@@ -102,6 +104,8 @@ pub(crate) struct ViewSection {
     /// Whether a camera path plays: its camera is the viewport's then, a
     /// preview of the shot, which views' cameras stay out of.
     playing: Playing,
+    /// The active view's camera's handles.
+    handles: CameraHandles,
 }
 
 impl ViewSection {
@@ -112,8 +116,15 @@ impl ViewSection {
         }
     }
 
-    /// View `k` as it shows now: edited, else as saved.
+    /// View `k` as it shows now: dragged by a handle or edited, else as
+    /// saved.
     fn shown(&self, k: usize, saved: &SavedView) -> SavedView {
+        if let Some((_, pose)) = self.handles.dragged(k) {
+            return SavedView {
+                pose,
+                ..saved.clone()
+            };
+        }
         match &self.editing {
             Some((e, view)) if *e == k => view.clone(),
             _ => saved.clone(),
@@ -274,12 +285,30 @@ impl Panel for ViewSection {
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
         let Some(k) = active_view(ctx) else {
             self.active = None;
+            self.handles.reset();
             return false;
         };
         self.active = Some(k);
         let view = self.shown(k, &ctx.document().views()[k]);
         draw_view(&Canvas::of_tool(ctx), &view, true);
-        false
+        // A dot at its eye moves it, the ring where it looks aims it.
+        let (hot, outcome) = self.handles.run(ctx, k, &[view.pose], |_| true, VIEW);
+        if let Some(Outcome::Moved { pose, part, .. }) = outcome {
+            let saved = ctx.document().views()[k].clone();
+            if saved.pose != pose {
+                let name = match part {
+                    Part::Eye => "Move View",
+                    Part::Target => "Aim View",
+                };
+                let view = SavedView { pose, ..saved };
+                ctx.edit(name, Edit::ChangeView { index: k, view });
+            }
+        }
+        hot
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        self.handles.answered(id, &answer);
     }
 
     fn pick(&mut self, ctx: &OverlayContext<'_>, pos: egui::Pos2) -> Option<(ActiveObject, f32)> {

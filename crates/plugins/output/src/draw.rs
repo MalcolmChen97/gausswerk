@@ -118,11 +118,17 @@ impl<'a> Canvas<'a> {
         (clip.w >= self.near).then(|| self.screen(clip))
     }
 
+    /// Whether [`Self::camera`] draws `pose`: a camera, not seen from its
+    /// own eye (where it would only outline the viewport).
+    pub fn shows(&self, pose: &ViewPose) -> bool {
+        pose.is_valid() && pose.eye.distance(self.eye) >= pose.distance() * 1e-3
+    }
+
     /// Draws `pose` as a camera: a pyramid from its eye (a box, for an
     /// orthographic one) to a frame of the viewport's shape, with a
     /// triangle over the frame's top.
     pub fn camera(&self, pose: &ViewPose, look: &Look<'_>) {
-        if !pose.is_valid() || pose.eye.distance(self.eye) < pose.distance() * 1e-3 {
+        if !self.shows(pose) {
             return;
         }
         let glyph = camera_glyph(pose, self.up, self.rect.aspect_ratio(), look.size);
@@ -161,7 +167,7 @@ impl<'a> Canvas<'a> {
     /// `size` of the way to its target, in points; `None` when it isn't
     /// drawn.
     pub fn camera_distance(&self, pose: &ViewPose, size: f32, pos: Pos2) -> Option<f32> {
-        if !pose.is_valid() || pose.eye.distance(self.eye) < pose.distance() * 1e-3 {
+        if !self.shows(pose) {
             return None;
         }
         let glyph = camera_glyph(pose, self.up, self.rect.aspect_ratio(), size);

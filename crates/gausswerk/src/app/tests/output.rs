@@ -234,6 +234,45 @@ fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: b
     egui::pos2(left + (right - left) * time / end, y)
 }
 
+/// The active saved view's camera has the handles a path's key has: the
+/// dot at its eye moves it, the ring where it looks aims it at the surface.
+#[test]
+fn a_saved_views_camera_is_moved_by_its_handles() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.state_mut().camera.orbit(0.5, 0.2);
+    harness.step();
+    run_from_palette(&mut harness, "Save View");
+    harness.run_steps(2);
+    let saved = doc(&harness).views()[0].pose;
+    // Seen from elsewhere: from its own eye, it has no handles.
+    harness.state_mut().camera.distance *= 3.0;
+    harness.state_mut().camera.orbit(-0.9, 0.0);
+    harness.run_steps(2);
+
+    let at = screen_pos(&harness, saved.eye);
+    press_and_move(&mut harness, at, at + egui::vec2(0.0, -40.0));
+    release(&mut harness, at + egui::vec2(0.0, -40.0));
+    let moved = doc(&harness).views()[0].pose;
+    assert!(moved.eye.distance(saved.eye) > 1e-3, "{moved:?}");
+    assert_eq!(moved.target, saved.target);
+    assert_eq!(harness.state().history.undo_name(), Some("Move View"));
+
+    let at = screen_pos(&harness, moved.target);
+    press_and_move(&mut harness, at, at + egui::vec2(25.0, 20.0));
+    harness.run_steps(4);
+    release(&mut harness, at + egui::vec2(25.0, 20.0));
+    let aimed = doc(&harness).views()[0].pose;
+    assert_eq!(aimed.eye, moved.eye);
+    assert!(aimed.target.distance(moved.target) > 1e-3, "{aimed:?}");
+    assert!(aimed.target.z.abs() < 0.01, "on the grid: {aimed:?}");
+    assert_eq!(harness.state().history.undo_name(), Some("Aim View"));
+    assert_eq!(doc(&harness).selected_count(), 0, "the tool had none of it");
+    shot(&mut harness, "saved_view_handles");
+}
+
 /// A click on a camera path's line or a saved view's camera, with the
 /// select tool, makes it the active object rather than selecting splats.
 #[test]
@@ -334,13 +373,16 @@ fn a_keys_camera_is_moved_by_its_handles() {
     assert_eq!(harness.state().history.undo_name(), Some("Move Key Camera"));
     shot(&mut harness, "camera_path_handles");
 
-    // Its ring, where it looks: dragged, it aims the camera.
+    // Its ring, where it looks: dragged, it aims the camera at the surface
+    // under the pointer (the grid, at z = 0).
     let at = screen_pos(&harness, moved.target);
     press_and_move(&mut harness, at, at + egui::vec2(0.0, 30.0));
+    harness.run_steps(4);
     release(&mut harness, at + egui::vec2(0.0, 30.0));
     let aimed = path(&harness).keys[0].pose;
     assert_eq!(aimed.eye, moved.eye);
     assert!(aimed.target.distance(moved.target) > 1e-3, "{aimed:?}");
+    assert!(aimed.target.z.abs() < 0.01, "on the grid: {aimed:?}");
     assert_eq!(harness.state().history.undo_name(), Some("Aim Key Camera"));
     assert_eq!(doc(&harness).selected_count(), 0, "the tool had none of it");
 }

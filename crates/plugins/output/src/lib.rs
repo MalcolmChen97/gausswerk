@@ -7,6 +7,7 @@
 
 mod draw;
 pub mod framing;
+mod handles;
 pub mod path;
 mod paths;
 pub mod video;

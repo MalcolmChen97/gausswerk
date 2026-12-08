@@ -241,8 +241,7 @@ saved views (View → Save View) keep cameras to go back to, camera paths (View 
 Camera Path) fly through the scene, and Render Video saves a path's flight; what's left:
 
 - Render Image from a saved view, without going there, and a view's own picture size.
-- Saved views' handles in the viewport (dragging the camera or what it looks at), and their
-  frames drawn at the shape they're rendered at rather than the viewport's.
+- Saved views' frames drawn at the shape they're rendered at rather than the viewport's.
 - Render Video's encoding: rav1e is built without its assembly (which needs NASM to build),
   several times slower than with it. The frames are drawn at their own size, which
   reallocates the scene's multisampled targets for each and back for the viewport: a

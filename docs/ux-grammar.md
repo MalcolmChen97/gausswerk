@@ -83,6 +83,9 @@ object without handles is outlined, with its name, so it can be found in the vie
   to the tool. Settings that are positions or directions are changed by pointing at them, without
   a tool or a mode of their own.
 - Handles are drawn over the scene, so one behind something can still be grabbed.
+- A handle for a point on the scene (what a camera looks at) goes onto the surface under the
+  pointer, and across the view where there's none; one for a place in open space (a camera's
+  eye) moves across the view, as far away as it was.
 - A handle's values are also in its object's sections, for exact input.
 
 ### Objects of the scene
