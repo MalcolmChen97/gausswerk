@@ -29,7 +29,8 @@ only.
   updates the key the playhead is on. The camera eases out of the first key and into the
   last, goes through the others without stopping, and holds still after the last. Its Keys
   section sets each key's time, goes to it or sets it from the viewport, and spreads the keys
-  over the path's length. Paths are saved with the project.
+  over the path's length. While a path plays, the viewport is a clean preview of its shot:
+  the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
 
 ### Plugin API
 

@@ -29,9 +29,11 @@ impl gw_plugin_api::Plugin for OutputPlugin {
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(RenderImagePanel::default());
-        registry.register_panel(views::ViewSection::default());
+        // Playing a path hides the views' cameras as well as its own.
+        let playing = draw::Playing::default();
+        registry.register_panel(views::ViewSection::new(playing.clone()));
         registry.register_menu_item(views::SaveView);
-        registry.register_panel(paths::PathSection::default());
+        registry.register_panel(paths::PathSection::new(playing));
         registry.register_menu_item(paths::NewPath);
     }
 }

@@ -13,7 +13,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::widgets;
 
-use crate::draw::{Canvas, Look, VIEW};
+use crate::draw::{Canvas, Look, Playing, VIEW};
 
 /// The name a new view gets: "View" and the number after the highest one
 /// so named.
@@ -99,9 +99,19 @@ pub(crate) struct ViewSection {
     /// The active view, as the handles last saw it (they run only while
     /// one is active): drawn by them, on top, rather than by the overlay.
     active: Option<usize>,
+    /// Whether a camera path plays: its camera is the viewport's then, a
+    /// preview of the shot, which views' cameras stay out of.
+    playing: Playing,
 }
 
 impl ViewSection {
+    pub fn new(playing: Playing) -> Self {
+        Self {
+            playing,
+            ..Self::default()
+        }
+    }
+
     /// View `k` as it shows now: edited, else as saved.
     fn shown(&self, k: usize, saved: &SavedView) -> SavedView {
         match &self.editing {
@@ -276,6 +286,9 @@ impl Panel for ViewSection {
         // The handles run after this, while a view is active, and say which
         // one it is again.
         let active = self.active.take();
+        if self.playing.get() {
+            return;
+        }
         let canvas = Canvas::of_overlay(ctx);
         for (k, view) in ctx.document().views().iter().enumerate() {
             if view.visible && Some(k) != active {

@@ -277,6 +277,7 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     click_at(&mut harness, at);
     harness.get_by_label(icons::PLAY).click();
     harness.run_steps(20);
+    shot(&mut harness, "camera_path_playing");
     let playing = harness.state().camera.pose();
     assert!(playing.eye.distance(first.eye) > 1e-4 && playing.eye.distance(third.eye) > 1e-4);
     harness.get_by_label(icons::PAUSE).click();

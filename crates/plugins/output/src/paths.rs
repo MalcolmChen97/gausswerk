@@ -5,8 +5,9 @@
 //! the camera with it), its keys below the ruler to drag in time, and a
 //! button that keys the viewport's camera at the playhead. Its Keys section
 //! lists the keys for exact times, and every visible path is drawn in the
-//! viewport as its eye's line with a camera at each key. The motion itself
-//! is `path.rs`'s.
+//! viewport as its eye's line with a camera at each key, but while one
+//! plays: the viewport is its camera then, a preview of the shot. The
+//! motion itself is `path.rs`'s.
 
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
@@ -18,7 +19,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::widgets;
 
-use crate::draw::{Canvas, Look, PATH};
+use crate::draw::{Canvas, Look, PATH, Playing};
 use crate::path;
 
 /// How long a new path is, in seconds.
@@ -126,11 +127,11 @@ enum Field {
 
 /// The Keys section of the active path, its timeline (the object bar),
 /// and the paths' drawing.
-#[derive(Default)]
 pub(crate) struct PathSection {
     /// The path the playhead is on, and where it is, in seconds.
     playhead: (usize, f32),
-    playing: bool,
+    /// Shared with the views' section, which hides its cameras meanwhile.
+    playing: Playing,
     /// The bar was drawn since the overlay last ran. The overlay runs every
     /// frame and the bar only while its path is active: when it wasn't
     /// drawn, playing stops.
@@ -150,6 +151,19 @@ pub(crate) struct PathSection {
 }
 
 impl PathSection {
+    pub fn new(playing: Playing) -> Self {
+        Self {
+            playhead: (0, 0.0),
+            playing,
+            bar_shown: false,
+            went: None,
+            dragged: None,
+            typed: None,
+            duration: None,
+            active: None,
+        }
+    }
+
     /// Path `k` as it shows now: with the duration being changed, and a key
     /// being moved where it's going.
     fn shown(&self, k: usize, saved: &CameraPath) -> CameraPath {
@@ -168,7 +182,7 @@ impl PathSection {
     fn time(&mut self, k: usize) -> f32 {
         if self.playhead.0 != k {
             self.playhead = (k, 0.0);
-            self.playing = false;
+            self.playing.set(false);
         }
         self.playhead.1
     }
@@ -186,20 +200,20 @@ impl PathSection {
     /// While playing: the playhead on by a frame's time, the camera with it,
     /// until the end, or until the user moves the camera.
     fn tick(&mut self, ui: &egui::Ui, ctx: &mut EditorContext<'_>, k: usize, path: &CameraPath) {
-        if !self.playing {
+        if !self.playing.get() {
             return;
         }
         if let Some(went) = self.went
             && moved_away(&ctx.camera().pose(), &went)
         {
-            self.playing = false;
+            self.playing.set(false);
             return;
         }
         // A long frame (a hitch, a dialog) doesn't skip the path ahead.
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let time = self.playhead.1 + dt;
         if time >= path.duration {
-            self.playing = false;
+            self.playing.set(false);
         }
         self.go(ctx, k, path, time);
         ui.ctx().request_repaint();
@@ -275,7 +289,7 @@ impl PathSection {
             "Click or drag to move the playhead: the camera goes where the path is then."
         });
         if response.drag_started() {
-            self.playing = false;
+            self.playing.set(false);
             // Where the press was: the drag starts a few points on.
             let press = ui.input(|i| i.pointer.press_origin());
             self.dragged = press
@@ -316,7 +330,7 @@ impl PathSection {
         if response.clicked()
             && let Some(pos) = response.interact_pointer_pos()
         {
-            self.playing = false;
+            self.playing.set(false);
             let time = match track.key_under(&shown, pos) {
                 Some(i) => shown.keys[i].time,
                 None => track.snapped(&shown, pos.x),
@@ -456,7 +470,7 @@ impl PathSection {
             .clicked()
         {
             let (keyed, i) = path::add_key(&path, self.playhead.1, ctx.camera().pose());
-            self.playing = false;
+            self.playing.set(false);
             self.playhead = (k, keyed.keys[i].time);
             self.went = None;
             ctx.edit(
@@ -696,7 +710,7 @@ impl Panel for PathSection {
         let time = self.time(k);
         let path = ctx.document().paths()[k].clone();
         self.tick(ui, ctx, k, &path);
-        let (icon, tip) = if self.playing {
+        let (icon, tip) = if self.playing.get() {
             (icons::PAUSE, "Pause")
         } else {
             (icons::PLAY, "Play: the viewport's camera follows the path.")
@@ -706,8 +720,8 @@ impl Panel for PathSection {
             .on_hover_text(tip)
             .clicked()
         {
-            self.playing = !self.playing;
-            if self.playing {
+            self.playing.set(!self.playing.get());
+            if self.playing.get() {
                 // From the start again, at the end.
                 let from = if time >= path.duration { 0.0 } else { time };
                 self.go(ctx, k, &path, from);
@@ -727,18 +741,23 @@ impl Panel for PathSection {
             return false;
         };
         self.active = Some(k);
-        let path = self.shown(k, &ctx.document().paths()[k]);
-        draw_path(&Canvas::of_tool(ctx), &path, true);
+        if !self.playing.get() {
+            let path = self.shown(k, &ctx.document().paths()[k]);
+            draw_path(&Canvas::of_tool(ctx), &path, true);
+        }
         false
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         if !std::mem::take(&mut self.bar_shown) {
-            self.playing = false;
+            self.playing.set(false);
         }
         // The handles run after this, while a path is active, and say which
         // one it is again.
         let active = self.active.take();
+        if self.playing.get() {
+            return;
+        }
         let canvas = Canvas::of_overlay(ctx);
         for (k, path) in ctx.document().paths().iter().enumerate() {
             if path.visible && Some(k) != active {

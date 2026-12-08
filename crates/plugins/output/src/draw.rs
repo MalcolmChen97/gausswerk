@@ -1,6 +1,9 @@
 //! Drawing cameras in the viewport: saved views and camera paths' keys,
 //! each as a pyramid from its eye to a frame, and paths as lines.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
@@ -11,6 +14,24 @@ use gw_plugin_kit::overlay::{label, to_screen};
 pub const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
 /// The color camera paths are drawn in.
 pub const PATH: Color32 = Color32::from_rgb(120, 205, 255);
+
+/// Whether a camera path is playing, which the views' section and the
+/// paths' share: while one plays the viewport is the path's camera, a
+/// preview of its shot, so neither draws its cameras over it. An atomic,
+/// as the panels may live on different threads; a lock would make the web
+/// build's UI thread wait.
+#[derive(Clone, Default)]
+pub struct Playing(Arc<AtomicBool>);
+
+impl Playing {
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, playing: bool) {
+        self.0.store(playing, Ordering::Relaxed);
+    }
+}
 
 /// Where cameras are drawn: the viewport's painter and camera, and the
 /// scene's up direction.
