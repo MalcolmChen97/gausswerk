@@ -33,7 +33,8 @@ Four things a user does, each with a fixed place, plus the objects they do them 
 | See it differently | View | The View menu; the view bar for the common toggles | Any |
 
 **Objects** are what the outliner lists: the Scene, layers, and the parts of layers (a mesh
-layer's nodes, the volumes that crop a layer) and of the scene (measurements, saved views). The
+layer's nodes, the volumes that crop a layer) and of the scene (measurements, saved views, camera
+paths). The
 active object
 is what the sections adjust. A result meant to outlast a command becomes an object: it's listed,
 adjusted in its sections, saved with the project and undone like anything else.
@@ -96,7 +97,8 @@ Scene
 ├─ Meshes
 │   └─ Chair.glb        expands to its nodes
 ├─ Measurements
-└─ Views                a saved camera each, with a button that goes there
+├─ Views                a saved camera each, with a button that goes there
+└─ Paths                a camera path each: its timeline is its object bar
 ```
 
 - Rows have visibility and lock toggles; a row's own commands (rename, duplicate, merge into,
@@ -120,14 +122,14 @@ sections all about it.
   leaves other layers alone.
 - **Parts and the Scene are picked instead of splats or faces.** Picking one (in the outliner, the
   viewport or the selection bar) makes it the active object and clears the selection. Selecting
-  splats or faces, or nothing, lets go of it, and its layer is active again (for the Scene, a
-  measurement or a view, the layer that was). A part just made is selected.
+  splats or faces, or nothing, lets go of it, and its layer is active again (for the Scene or
+  an object of the scene, the layer that was). A part just made is selected.
 - **The transform tools move the selection, otherwise the active object.** Their gizmo sits on
   what moves, and the placement section says when the selection is what moves. With nothing
   they could move (the Scene active, nothing selected) they show no gizmo and the instructions say
   why, rather than falling back to something that isn't picked.
 - **Commands work on the selection, otherwise on the active layer** (a part's layer, for a part).
-  With no layer active (the Scene, a measurement or a view) and nothing selected, a command that works on
+  With no layer active (the Scene or an object of the scene) and nothing selected, a command that works on
   a layer is disabled and says to pick one, as the transform tools show no gizmo. None works on
   every layer at once.
 - **What is cut away or hidden is deselected.**
@@ -312,7 +314,8 @@ The shell places each contribution by its kind and role; no plugin picks its own
     view cube under it.
   - *Lower left,* the commands rail, and beside it the open command's panel, bottom-aligned.
   - *Lower right,* the instructions.
-  - *Bottom center:* the selection bar while there's a selection, with toasts above it. It stays
+  - *Bottom center:* the selection bar while there's a selection, with toasts above it; while
+    nothing is selected, the active object's bar if it has one (a camera path's timeline). It stays
     on the bottom edge, as near the center as fits beside the command panel; only in a window
     too narrow for that does it go above the panel, lined up with it. It doesn't dodge the
     instructions: where they meet it covers them.

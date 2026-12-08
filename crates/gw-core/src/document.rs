@@ -4,6 +4,7 @@ use std::sync::Arc;
 use glam::{DMat3, DVec3, Mat3, Mat4, Quat, Vec3};
 use rayon::prelude::*;
 
+use crate::camera_path::CameraPath;
 use crate::cloud::SplatsMut;
 use crate::environment::HdrImage;
 use crate::faces::FaceStates;
@@ -206,6 +207,7 @@ pub struct Snapshot {
     plugin_data: Arc<PluginData>,
     measurements: Arc<Vec<Measurement>>,
     views: Arc<Vec<SavedView>>,
+    paths: Arc<Vec<CameraPath>>,
     lighting: Arc<LightingSettings>,
     environment: Option<Arc<HdrImage>>,
     revision: u64,
@@ -348,6 +350,8 @@ pub struct DocumentParts {
     pub measurements: Vec<Measurement>,
     /// Those that aren't [`SavedView::is_valid`] are dropped.
     pub views: Vec<SavedView>,
+    /// Those that aren't [`CameraPath::is_valid`] are dropped.
+    pub paths: Vec<CameraPath>,
 }
 
 /// Why [`Document::from_parts`] refused its parts.
@@ -378,6 +382,7 @@ impl Document {
             plugin_data: Arc::new(PluginData::new()),
             measurements: Arc::default(),
             views: Arc::default(),
+            paths: Arc::default(),
             lighting: Arc::default(),
             environment: None,
             revision: 0,
@@ -416,6 +421,7 @@ impl Document {
             plugin_data,
             mut measurements,
             mut views,
+            mut paths,
         } = parts;
         let n = splats.len();
         if layers.is_empty() {
@@ -459,6 +465,10 @@ impl Document {
             views: Arc::new({
                 views.retain(SavedView::is_valid);
                 views
+            }),
+            paths: Arc::new({
+                paths.retain(CameraPath::is_valid);
+                paths
             }),
             lighting: Arc::default(),
             environment: None,
@@ -712,6 +722,12 @@ impl Document {
         Arc::make_mut(&mut self.contents.views)
     }
 
+    /// The camera paths, to change.
+    pub fn paths_mut(&mut self) -> &mut Vec<CameraPath> {
+        self.contents.revision += 1;
+        Arc::make_mut(&mut self.contents.paths)
+    }
+
     /// Sets the lighting: for whoever builds a document (a project's
     /// reader, the app starting a new scene); edits go through
     /// [`crate::Edit::SetLighting`].
@@ -819,6 +835,12 @@ impl Snapshot {
     /// [`crate::saved_view`].
     pub fn views(&self) -> &[SavedView] {
         &self.views
+    }
+
+    /// The camera paths, in the order the user keeps them: see
+    /// [`crate::camera_path`].
+    pub fn paths(&self) -> &[CameraPath] {
+        &self.paths
     }
 
     /// The scene's lighting and background: see [`crate::lighting`].

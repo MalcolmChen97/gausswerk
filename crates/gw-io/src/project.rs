@@ -31,6 +31,7 @@ use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
+use gw_core::camera_path::{CameraPath, PathKey};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::faces::FaceStates;
 use gw_core::measure::{MeasureKind, Measurement};
@@ -168,6 +169,7 @@ impl ProjectSave {
                 .map(MeasurementEntry::from)
                 .collect(),
             views: doc.views().iter().map(ViewEntry::from).collect(),
+            paths: doc.paths().iter().map(PathEntry::from).collect(),
         };
         zip.start_file(MANIFEST, stored).map_err(zip_error)?;
         let json = serde_json::to_vec_pretty(&manifest)
@@ -344,6 +346,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         plugin_data: manifest.plugin_data.clone(),
         measurements: manifest.measurements(),
         views: manifest.views(),
+        paths: manifest.paths(),
     })
     .map_err(|e| IoError::Invalid(e.to_string()))?;
     // Captures were read before the splats; check them against them now.
@@ -441,6 +444,9 @@ struct Manifest {
     /// The saved views (`Document::views`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     views: Vec<ViewEntry>,
+    /// The camera paths (`Document::paths`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    paths: Vec<PathEntry>,
 }
 
 impl Manifest {
@@ -456,14 +462,16 @@ impl Manifest {
     fn views(&self) -> Vec<SavedView> {
         self.views.iter().filter_map(ViewEntry::to_view).collect()
     }
+
+    /// The camera paths that make a path.
+    fn paths(&self) -> Vec<CameraPath> {
+        self.paths.iter().filter_map(PathEntry::to_path).collect()
+    }
 }
 
-/// A saved view: its camera as in `ViewPose`, its field of view in degrees.
+/// A camera as in `ViewPose`, its field of view in degrees.
 #[derive(Serialize, Deserialize)]
-struct ViewEntry {
-    name: String,
-    #[serde(default = "yes", skip_serializing_if = "is_yes")]
-    visible: bool,
+struct PoseEntry {
     eye: [f32; 3],
     target: [f32; 3],
     fov_y_degrees: f32,
@@ -471,15 +479,45 @@ struct ViewEntry {
     orthographic: bool,
 }
 
+impl From<&ViewPose> for PoseEntry {
+    fn from(pose: &ViewPose) -> Self {
+        Self {
+            eye: pose.eye.to_array(),
+            target: pose.target.to_array(),
+            fov_y_degrees: pose.fov_y.to_degrees(),
+            orthographic: pose.orthographic,
+        }
+    }
+}
+
+impl PoseEntry {
+    fn to_pose(&self) -> ViewPose {
+        ViewPose {
+            eye: Vec3::from(self.eye),
+            target: Vec3::from(self.target),
+            fov_y: self.fov_y_degrees.to_radians(),
+            orthographic: self.orthographic,
+        }
+    }
+}
+
+/// A saved view: its name and visibility, and its camera's fields beside
+/// them.
+#[derive(Serialize, Deserialize)]
+struct ViewEntry {
+    name: String,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    visible: bool,
+    #[serde(flatten)]
+    pose: PoseEntry,
+}
+
 impl From<&SavedView> for ViewEntry {
     fn from(v: &SavedView) -> Self {
         Self {
             name: v.name.clone(),
             visible: v.visible,
-            eye: v.pose.eye.to_array(),
-            target: v.pose.target.to_array(),
-            fov_y_degrees: v.pose.fov_y.to_degrees(),
-            orthographic: v.pose.orthographic,
+            pose: PoseEntry::from(&v.pose),
         }
     }
 }
@@ -490,14 +528,59 @@ impl ViewEntry {
         let view = SavedView {
             name: self.name.clone(),
             visible: self.visible,
-            pose: ViewPose {
-                eye: Vec3::from(self.eye),
-                target: Vec3::from(self.target),
-                fov_y: self.fov_y_degrees.to_radians(),
-                orthographic: self.orthographic,
-            },
+            pose: self.pose.to_pose(),
         };
         view.is_valid().then_some(view)
+    }
+}
+
+/// A camera path, with its keys' cameras' fields beside their times.
+#[derive(Serialize, Deserialize)]
+struct PathEntry {
+    name: String,
+    #[serde(default = "yes", skip_serializing_if = "is_yes")]
+    visible: bool,
+    keys: Vec<KeyEntry>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct KeyEntry {
+    /// Seconds from the path's start.
+    time: f32,
+    #[serde(flatten)]
+    pose: PoseEntry,
+}
+
+impl From<&CameraPath> for PathEntry {
+    fn from(p: &CameraPath) -> Self {
+        Self {
+            name: p.name.clone(),
+            visible: p.visible,
+            keys: p
+                .keys
+                .iter()
+                .map(|k| KeyEntry {
+                    time: k.time,
+                    pose: PoseEntry::from(&k.pose),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl PathEntry {
+    /// `None` for one that doesn't make a path.
+    fn to_path(&self) -> Option<CameraPath> {
+        let keys = self.keys.iter().map(|k| PathKey {
+            time: k.time,
+            pose: k.pose.to_pose(),
+        });
+        let path = CameraPath {
+            name: self.name.clone(),
+            visible: self.visible,
+            keys: keys.collect(),
+        };
+        path.is_valid().then_some(path)
     }
 }
 
@@ -1033,6 +1116,21 @@ mod tests {
                 },
             },
         ];
+        let porch = doc.views()[0].pose;
+        *doc.paths_mut() = vec![CameraPath {
+            name: "Fly-through".into(),
+            visible: true,
+            keys: vec![
+                PathKey {
+                    time: 0.0,
+                    pose: porch,
+                },
+                PathKey {
+                    time: 2.5,
+                    pose: doc.views()[1].pose,
+                },
+            ],
+        }];
         doc
     }
 
@@ -1185,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn saved_views_round_trip() {
+    fn saved_views_and_camera_paths_round_trip() {
         let doc = Arc::new(document());
         let back = round_trip(&doc).document;
         assert_eq!(back.views().len(), 2);
@@ -1196,6 +1294,17 @@ mod tests {
             );
             assert!(a.pose.eye == b.pose.eye && a.pose.target == b.pose.target);
             // Kept in degrees in the file.
+            assert!((a.pose.fov_y - b.pose.fov_y).abs() < 1e-6);
+        }
+        assert_eq!(back.paths().len(), 1);
+        let (a, b) = (&back.paths()[0], &doc.paths()[0]);
+        assert_eq!((&a.name, a.keys.len()), (&b.name, 2));
+        for (a, b) in a.keys.iter().zip(&b.keys) {
+            assert_eq!(a.time, b.time);
+            assert_eq!(
+                (a.pose.eye, a.pose.orthographic),
+                (b.pose.eye, b.pose.orthographic)
+            );
             assert!((a.pose.fov_y - b.pose.fov_y).abs() < 1e-6);
         }
     }

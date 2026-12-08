@@ -1,7 +1,7 @@
 //! The Layers panel: the outliner, one tree of the layers by kind and the
 //! nodes of mesh layers and the crop volumes of splat layers (`tree.rs`),
-//! then the kept measurements (`measurements.rs`) and the saved views
-//! (`views.rs`),
+//! then the kept measurements (`measurements.rs`), the saved views
+//! (`views.rs`) and the camera paths (`paths.rs`),
 //! with visibility, renaming, reordering and merging by drag and drop and a
 //! menu per layer; and under it the active object's header. Picking a
 //! layer, a node or a volume there makes it the active object, whose
@@ -10,6 +10,7 @@
 
 mod layer_properties;
 mod measurements;
+mod paths;
 mod tree;
 mod views;
 
@@ -46,6 +47,8 @@ pub struct LayersPanel {
     renaming_measurement: Option<(usize, String)>,
     /// The same for a saved view.
     renaming_view: Option<(usize, String)>,
+    /// The same for a camera path.
+    renaming_path: Option<(usize, String)>,
     /// Live splat (or triangle) count per layer.
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
@@ -113,6 +116,13 @@ enum Action {
     StartRenameView(usize),
     RenameView(usize, String),
     RemoveView(usize),
+    /// Make camera path `.0` the active object.
+    ActivatePath(usize),
+    SetPathVisible(usize, bool),
+    /// Edit the name in the path's row.
+    StartRenamePath(usize),
+    RenamePath(usize, String),
+    RemovePath(usize),
     /// Edit the name in the layer's row.
     StartRename(usize),
     Rename(usize, String),
@@ -351,6 +361,11 @@ impl LayersPanel {
             | Action::StartRenameView(_)
             | Action::RenameView(..)
             | Action::RemoveView(_) => self.run_view(ctx, action),
+            Action::ActivatePath(_)
+            | Action::SetPathVisible(..)
+            | Action::StartRenamePath(_)
+            | Action::RenamePath(..)
+            | Action::RemovePath(_) => self.run_path(ctx, action),
             Action::StartRename(index) => {
                 self.renaming = Some((index, doc.layers()[index].name.clone()));
             }
@@ -937,6 +952,7 @@ impl Panel for LayersPanel {
             }
             ActiveObject::Measurement(k) => self.measurement_header(ui, ctx, k, &mut actions),
             ActiveObject::View(k) => self.view_header(ui, ctx, k, &mut actions),
+            ActiveObject::Path(k) => self.path_header(ui, ctx, k, &mut actions),
             object => {
                 if let Some(layer) = object.layer() {
                     self.header(ui, ctx, layer, &mut actions);

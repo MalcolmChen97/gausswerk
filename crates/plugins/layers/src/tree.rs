@@ -117,6 +117,7 @@ impl LayersPanel {
         }
         self.measurement_group(ui, ctx, actions);
         self.view_group(ui, ctx, actions);
+        self.path_group(ui, ctx, actions);
         if let Some(dragged) = dragged {
             self.drop_target(ui, ctx, dragged, &rows, actions);
         }

@@ -755,6 +755,7 @@ mod tests {
             plugin_data: Default::default(),
             measurements: Vec::new(),
             views: Vec::new(),
+            paths: Vec::new(),
         })
         .unwrap();
         assert_eq!(doc.layer_order(), [1, 0, 2]);

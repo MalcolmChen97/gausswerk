@@ -275,6 +275,11 @@ and is a command's button on the commands rail.
 `OverlayContext::is_open()` for what only goes with the open panel (the Height Filter's
 plane).
 
+A section with `bar: true` in its `Section` has a bar in the viewport while its object is
+active: `Panel::object_bar` draws it, on one line, at the bottom center, where the selection
+bar is while there's a selection (picking an object clears it). A camera path's timeline is
+one. Only the first such section of the object shows its bar.
+
 ### Menu items
 
 A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a `group` and
@@ -376,11 +381,12 @@ The kinds of edit, each documented on `Edit`:
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
   (name, visibility, transform, color, crop, a node's transform, ...);
-- the scene: `MoveScene` (level, rescale; it moves the measurements and views too),
+- the scene: `MoveScene` (level, rescale; it moves the measurements, views and paths too),
   `SetUnits`, the kept measurements (`gw_core::measure::Measurement`, in world space):
   `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`, and the saved views
   (`gw_core::saved_view::SavedView`, a camera's `ViewPose`): `AddView`, `ChangeView`,
-  `RemoveView`; splat positions: `MoveSelection`,
+  `RemoveView`, and the camera paths (`gw_core::camera_path::CameraPath`, keys of a time and a
+  `ViewPose` each): `AddPath`, `ChangePath`, `RemovePath`; splat positions: `MoveSelection`,
   or `ctx.commit_transform`, which adds soft selection as the user set it;
 - heavier work done as the edit is applied: `Paint`, `PaintFaces`, `Deform` (a
   lattice), `ApplyCrop`, `ReduceSh`;

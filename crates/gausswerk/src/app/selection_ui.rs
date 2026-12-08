@@ -1,5 +1,6 @@
-//! The selection bar at the bottom of the viewport, and the viewport's
-//! right-click menu: the commands for what's selected, where the mouse is.
+//! The selection bar at the bottom of the viewport (or, while an object is
+//! picked, the object's bar there), and the viewport's right-click menu:
+//! the commands for what's selected, where the mouse is.
 //! The bar names the mesh node the selected faces lie in, when one holds
 //! all of them: a click on the name selects the node instead, so Move then
 //! moves it (`docs/ux-grammar.md`, "The active layer and the selection").
@@ -8,7 +9,7 @@ use eframe::egui;
 use gw_core::Document;
 use gw_plugin_kit::widgets::{self, format_count};
 
-use gw_plugin_api::{ActiveObject, Menu, PanelKind};
+use gw_plugin_api::{ActiveObject, Asker, Menu, PanelKind};
 
 use super::{GausswerkApp, edit, palette};
 
@@ -200,6 +201,51 @@ impl GausswerkApp {
         if let Some(title) = open {
             self.show_panel(&title);
         }
+    }
+
+    /// While no selection bar shows: the bar of the active object's first
+    /// section that has one ([`gw_plugin_api::Section::bar`]), where the
+    /// selection bar goes. Notes where it is for the toasts.
+    pub(super) fn object_bar(&mut self, ctx: &egui::Context, rect: egui::Rect) {
+        if self.viewport.selection_bar.is_some() || self.walk.navigating {
+            return;
+        }
+        let camera = self.camera_focus();
+        let busy = self.busy();
+        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+            return;
+        };
+        let object = super::shared::Shared::active_object(self.shared.active_object, doc);
+        let panels = self.registry.panels_mut();
+        let Some(k) = panels.iter().position(|p| {
+            matches!(p.kind(), PanelKind::Section(s) if s.bar && s.applies_to.object(object, doc))
+        }) else {
+            return;
+        };
+        let id = egui::Id::new("object_bar");
+        // As wide as last frame.
+        let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
+        let pos = self.viewport.stack_anchor(width);
+        let room = self.viewport.bottom_room();
+        let mut editor = self
+            .shared
+            .context(doc, busy, target, camera, &mut self.frame_actions);
+        editor.set_asker(Some(Asker::Panel(k)));
+        let panel = &mut panels[k];
+        let area = egui::Area::new(id)
+            .pivot(egui::Align2::CENTER_BOTTOM)
+            .fixed_pos(pos)
+            .constrain_to(rect);
+        let shown = super::viewport_tab::show_pivoted(ctx, area, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                // Inside the frame's margins.
+                let margin = ui.style().spacing.menu_margin.sum().x;
+                ui.set_max_width((room - margin).max(0.0));
+                ui.horizontal(|ui| panel.object_bar(ui, &mut editor));
+            });
+        });
+        ctx.move_to_top(shown.response.layer_id);
+        self.viewport.selection_bar = Some(shown.response.rect);
     }
 
     /// Undo and Redo, named after what they'd undo or redo.

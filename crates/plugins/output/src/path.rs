@@ -1,0 +1,252 @@
+//! A camera path's motion (`gw_core::camera_path`): where its camera is
+//! between keys, and the changes to its keys that the timeline and the
+//! section make. The camera eases out of the first key and into the last,
+//! and goes through the keys between without stopping.
+
+use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::gw_core::camera_path::{CameraPath, PathKey};
+use gw_plugin_api::gw_core::saved_view::ViewPose;
+
+/// Seconds after the last key that a key added there goes.
+pub const SPACING: f32 = 2.0;
+/// The least time between two keys, in seconds.
+pub const MIN_GAP: f32 = 0.05;
+
+/// The camera of `path` at `time`: the keys' cameras at their times, and
+/// between them a curve through them (a cubic Hermite spline of each of the
+/// eye, the target and the field of view). Its slope at a key between two
+/// others is the one from the key before to the key after (Catmull-Rom over
+/// uneven times), so the motion doesn't stop there; at the first and last
+/// key it's zero, so the camera eases off and comes to rest. Before the
+/// first key and after the last, theirs. An orthographic key holds until
+/// the next.
+pub fn pose_at(path: &CameraPath, time: f32) -> ViewPose {
+    let keys = &path.keys;
+    let Some(next) = keys.iter().position(|k| k.time > time) else {
+        return keys.last().map(|k| k.pose).unwrap_or_else(fallback);
+    };
+    if next == 0 {
+        return keys[0].pose;
+    }
+    let (a, b) = (&keys[next - 1], &keys[next]);
+    let span = b.time - a.time;
+    let s = (time - a.time) / span;
+    let curve = |part: fn(&ViewPose) -> Vec3| {
+        let at = |k: usize| part(&keys[k].pose);
+        let slope = |k: usize| {
+            if k == 0 || k + 1 == keys.len() {
+                Vec3::ZERO
+            } else {
+                (at(k + 1) - at(k - 1)) / (keys[k + 1].time - keys[k - 1].time)
+            }
+        };
+        hermite(
+            [at(next - 1), at(next)],
+            [slope(next - 1) * span, slope(next) * span],
+            s,
+        )
+    };
+    let pose = ViewPose {
+        eye: curve(|p| p.eye),
+        target: curve(|p| p.target),
+        fov_y: curve(|p| Vec3::splat(p.fov_y)).x,
+        orthographic: a.pose.orthographic,
+    };
+    if pose.is_valid() {
+        return pose;
+    }
+    // A curve that overshoots onto itself (an eye on its target): straight
+    // from key to key instead, or else the key before.
+    let straight = ViewPose {
+        eye: a.pose.eye.lerp(b.pose.eye, s),
+        target: a.pose.target.lerp(b.pose.target, s),
+        fov_y: a.pose.fov_y + (b.pose.fov_y - a.pose.fov_y) * s,
+        orthographic: a.pose.orthographic,
+    };
+    if straight.is_valid() {
+        straight
+    } else {
+        a.pose
+    }
+}
+
+/// A camera for a path without keys, which no edit keeps.
+fn fallback() -> ViewPose {
+    ViewPose {
+        eye: Vec3::Z,
+        target: Vec3::ZERO,
+        fov_y: 50f32.to_radians(),
+        orthographic: false,
+    }
+}
+
+/// The cubic Hermite curve from `p[0]` to `p[1]` with slopes `m` (per
+/// unit of `s`), at `s` from 0 to 1.
+fn hermite(p: [Vec3; 2], m: [Vec3; 2], s: f32) -> Vec3 {
+    let (s2, s3) = (s * s, s * s * s);
+    p[0] * (2.0 * s3 - 3.0 * s2 + 1.0)
+        + m[0] * (s3 - 2.0 * s2 + s)
+        + p[1] * (-2.0 * s3 + 3.0 * s2)
+        + m[1] * (s3 - s2)
+}
+
+/// The key of `path` at `time`, if one is within [`MIN_GAP`] of it.
+pub fn key_at(path: &CameraPath, time: f32) -> Option<usize> {
+    path.keys
+        .iter()
+        .position(|k| (k.time - time).abs() < MIN_GAP)
+}
+
+/// `path` with `pose` as a key at `time`, or, when a key is there
+/// already, [`SPACING`] after the last key; and the new key's index.
+pub fn add_key(path: &CameraPath, time: f32, pose: ViewPose) -> (CameraPath, usize) {
+    let time = if key_at(path, time).is_some() {
+        path.duration() + SPACING
+    } else {
+        time.max(0.0)
+    };
+    let mut path = path.clone();
+    let index = path.keys.partition_point(|k| k.time < time);
+    path.keys.insert(index, PathKey { time, pose });
+    (path, index)
+}
+
+/// `path` with key `k` moved to `time`, kept between its neighbours; as
+/// it is without a key `k` (an undo took it while it was being moved).
+pub fn retime(path: &CameraPath, k: usize, time: f32) -> CameraPath {
+    let mut path = path.clone();
+    if k >= path.keys.len() {
+        return path;
+    }
+    let low = if k == 0 {
+        0.0
+    } else {
+        path.keys[k - 1].time + MIN_GAP
+    };
+    let high = path
+        .keys
+        .get(k + 1)
+        .map_or(f32::INFINITY, |n| n.time - MIN_GAP);
+    if let Some(key) = path.keys.get_mut(k) {
+        key.time = time.clamp(low, high.max(low));
+    }
+    path
+}
+
+/// `path` without key `k`: `None` for its only key.
+pub fn remove_key(path: &CameraPath, k: usize) -> Option<CameraPath> {
+    if path.keys.len() < 2 || k >= path.keys.len() {
+        return None;
+    }
+    let mut path = path.clone();
+    path.keys.remove(k);
+    Some(path)
+}
+
+/// `path` slowed or sped up to take `duration` seconds: every key's time
+/// scaled alike. `None` when it takes no time (one key, or all at 0).
+pub fn with_duration(path: &CameraPath, duration: f32) -> Option<CameraPath> {
+    let old = path.duration();
+    if old <= 0.0 || !duration.is_finite() {
+        return None;
+    }
+    let least = MIN_GAP * path.keys.len() as f32;
+    let scale = duration.max(least) / old;
+    let mut path = path.clone();
+    for key in &mut path.keys {
+        key.time *= scale;
+    }
+    Some(path)
+}
+
+/// Points along the path of its eye, from its first key to its last, for
+/// drawing it.
+pub fn eye_line(path: &CameraPath) -> Vec<Vec3> {
+    let (Some(first), Some(last)) = (path.keys.first(), path.keys.last()) else {
+        return Vec::new();
+    };
+    let steps = (path.keys.len() * 24).min(600);
+    let span = last.time - first.time;
+    (0..=steps)
+        .map(|i| pose_at(path, first.time + span * i as f32 / steps as f32).eye)
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(time: f32, x: f32) -> PathKey {
+        PathKey {
+            time,
+            pose: ViewPose {
+                eye: Vec3::new(x, 1.0, 5.0),
+                target: Vec3::new(x, 0.0, 0.0),
+                fov_y: 1.0,
+                orthographic: false,
+            },
+        }
+    }
+
+    fn path(keys: &[(f32, f32)]) -> CameraPath {
+        CameraPath {
+            name: "p".into(),
+            visible: true,
+            keys: keys.iter().map(|&(t, x)| key(t, x)).collect(),
+        }
+    }
+
+    #[test]
+    fn the_camera_is_at_each_key_at_its_time_and_eases_between() {
+        let p = path(&[(1.0, 0.0), (3.0, 2.0)]);
+        assert_eq!(pose_at(&p, 1.0), p.keys[0].pose);
+        assert_eq!(pose_at(&p, 3.0), p.keys[1].pose);
+        // Before and after: held.
+        assert_eq!(pose_at(&p, 0.0), p.keys[0].pose);
+        assert_eq!(pose_at(&p, 9.0), p.keys[1].pose);
+        // Halfway in time, halfway there; slow at the ends.
+        assert!((pose_at(&p, 2.0).eye.x - 1.0).abs() < 1e-5);
+        assert!(pose_at(&p, 1.2).eye.x < 0.2);
+    }
+
+    #[test]
+    fn the_camera_goes_through_a_middle_key_without_stopping() {
+        let p = path(&[(0.0, 0.0), (1.0, 1.0), (3.0, 3.0)]);
+        let speed = |t: f32| (pose_at(&p, t + 1e-3).eye.x - pose_at(&p, t - 1e-3).eye.x) / 2e-3;
+        // As fast on both sides of the key, and as fast as from the key
+        // before to the key after.
+        let (before, after) = (speed(1.0 - 0.01), speed(1.0 + 0.01));
+        assert!((before - after).abs() < 0.05, "{before} {after}");
+        assert!((after - 1.0).abs() < 0.05, "{after}");
+    }
+
+    #[test]
+    fn a_key_goes_at_the_playhead_or_after_the_last() {
+        let p = path(&[(0.0, 0.0), (2.0, 1.0)]);
+        let pose = key(0.0, 5.0).pose;
+        let (between, k) = add_key(&p, 1.0, pose);
+        assert_eq!((k, between.keys[1].time), (1, 1.0));
+        assert!(between.is_valid());
+        // On a key: after the last one.
+        let (after, k) = add_key(&p, 2.0, pose);
+        assert_eq!((k, after.keys[2].time), (2, 2.0 + SPACING));
+    }
+
+    #[test]
+    fn keys_keep_their_order_when_moved_and_stretch_with_the_path() {
+        let p = path(&[(0.0, 0.0), (1.0, 1.0), (2.0, 2.0)]);
+        assert_eq!(retime(&p, 1, 5.0).keys[1].time, 2.0 - MIN_GAP);
+        assert_eq!(retime(&p, 0, -1.0).keys[0].time, 0.0);
+        assert!(retime(&p, 2, 0.5).is_valid());
+        assert_eq!(retime(&p, 5, 0.5), p);
+        let slow = with_duration(&p, 6.0).unwrap();
+        assert_eq!(
+            slow.keys.iter().map(|k| k.time).collect::<Vec<_>>(),
+            [0.0, 3.0, 6.0]
+        );
+        assert!(with_duration(&path(&[(0.0, 0.0)]), 3.0).is_none());
+        assert!(remove_key(&path(&[(0.0, 0.0)]), 0).is_none());
+        assert_eq!(remove_key(&p, 1).unwrap().keys.len(), 2);
+        assert_eq!(eye_line(&p).len(), 73);
+    }
+}

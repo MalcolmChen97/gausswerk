@@ -151,6 +151,7 @@ struct Snapshot {
     plugin_data: PluginData,
     measurements: Vec<crate::measure::Measurement>,
     views: Vec<crate::saved_view::SavedView>,
+    paths: Vec<crate::camera_path::CameraPath>,
     lighting: crate::lighting::LightingSettings,
     environment: Option<crate::mesh::Id>,
 }
@@ -184,6 +185,7 @@ impl Snapshot {
             plugin_data: doc.plugin_data().clone(),
             measurements: doc.measurements().to_vec(),
             views: doc.views().to_vec(),
+            paths: doc.paths().to_vec(),
             lighting: doc.lighting().clone(),
             environment: doc.environment().map(|e| e.id),
         }
@@ -234,6 +236,7 @@ impl Snapshot {
         same("plugin data", &self.plugin_data, &other.plugin_data)?;
         same("measurements", &self.measurements, &other.measurements)?;
         same("views", &self.views, &other.views)?;
+        same("paths", &self.paths, &other.paths)?;
         same("lighting", &self.lighting, &other.lighting)?;
         same("environment", &self.environment, &other.environment)?;
         if self.faces != other.faces {

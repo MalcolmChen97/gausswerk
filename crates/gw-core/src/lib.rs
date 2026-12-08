@@ -8,6 +8,7 @@ pub mod align;
 pub mod attributes;
 pub mod bake;
 pub mod bounds;
+pub mod camera_path;
 pub mod capture;
 pub mod cells;
 mod cloud;

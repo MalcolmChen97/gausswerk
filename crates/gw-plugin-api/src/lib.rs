@@ -833,6 +833,15 @@ pub trait Panel {
         false
     }
 
+    /// For a section with [`Section::bar`]: a bar of controls in the
+    /// viewport while its object is active, at the bottom center (where the
+    /// selection bar is while there's a selection, which there isn't while
+    /// an object is picked), such as a camera path's timeline. Lay it out
+    /// on one line, as wide as it needs up to `ui.available_width()`. Not
+    /// called while another of the object's sections draws its bar: one
+    /// bar at a time, the first section's.
+    fn object_bar(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
+
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
     /// saves them when it quits and hands them back to
@@ -929,6 +938,9 @@ pub struct Section {
     /// nothing to teach, so it isn't shown (unlike a command, shown
     /// disabled with why).
     pub applies_to: AppliesTo,
+    /// Whether it has a bar in the viewport while its object is active
+    /// ([`Panel::object_bar`]): `false` by default.
+    pub bar: bool,
 }
 
 impl Section {
@@ -938,6 +950,7 @@ impl Section {
             group,
             order: 0,
             applies_to: AppliesTo::LAYERS,
+            bar: false,
         }
     }
 }
@@ -989,6 +1002,8 @@ impl AppliesTo {
     pub const MEASUREMENTS: Self = Self(1 << 5);
     /// The saved views ([`ActiveObject::View`]).
     pub const VIEWS: Self = Self(1 << 6);
+    /// The camera paths ([`ActiveObject::Path`]).
+    pub const PATHS: Self = Self(1 << 7);
     /// Every layer, splats and meshes.
     pub const LAYERS: Self = Self::SPLAT_LAYERS.union(Self::MESH_LAYERS);
 
@@ -1011,6 +1026,7 @@ impl AppliesTo {
             ActiveObject::CropVolume { .. } => self.contains(Self::CROP_VOLUMES),
             ActiveObject::Measurement(_) => self.contains(Self::MEASUREMENTS),
             ActiveObject::View(_) => self.contains(Self::VIEWS),
+            ActiveObject::Path(_) => self.contains(Self::PATHS),
         }
     }
 
@@ -1065,14 +1081,17 @@ pub enum ActiveObject {
     /// A saved view: an index into the document's views
     /// ([`gw_core::Snapshot::views`]). It belongs to the scene.
     View(usize),
+    /// A camera path: an index into the document's paths
+    /// ([`gw_core::Snapshot::paths`]). It belongs to the scene.
+    Path(usize),
 }
 
 impl ActiveObject {
     /// The layer it is or belongs to; `None` for the scene and its
-    /// measurements and views.
+    /// measurements, views and paths.
     pub fn layer(self) -> Option<usize> {
         match self {
-            Self::Scene | Self::Measurement(_) | Self::View(_) => None,
+            Self::Scene | Self::Measurement(_) | Self::View(_) | Self::Path(_) => None,
             Self::Layer(layer) | Self::Node { layer, .. } | Self::CropVolume { layer, .. } => {
                 Some(layer)
             }
@@ -1081,7 +1100,7 @@ impl ActiveObject {
 
     /// What it is in `doc`: a layer, node or crop volume that's gone, or
     /// isn't of the active layer (an undo or another plugin changed it), or
-    /// a measurement or view that's gone, is the active layer instead.
+    /// a measurement, view or path that's gone, is the active layer instead.
     pub fn in_document(self, doc: &Document) -> Self {
         let active = doc.active_layer();
         let has_node = |layer: usize, node: usize| {
@@ -1106,11 +1125,13 @@ impl ActiveObject {
             }
             Self::Measurement(k) if k < doc.measurements().len() => self,
             Self::View(k) if k < doc.views().len() => self,
+            Self::Path(k) if k < doc.paths().len() => self,
             Self::Layer(_)
             | Self::Node { .. }
             | Self::CropVolume { .. }
             | Self::Measurement(_)
-            | Self::View(_) => Self::Layer(active),
+            | Self::View(_)
+            | Self::Path(_) => Self::Layer(active),
         }
     }
 }

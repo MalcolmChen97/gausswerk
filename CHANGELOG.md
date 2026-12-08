@@ -21,6 +21,13 @@ only.
   button that goes there. Its Viewpoint section holds where it is, what it looks at, its
   field of view and projection, and Set from viewport makes it the camera as it is now.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
+- **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
+  Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
+  active its timeline shows at the viewport's bottom: play it, drag through it, drag its keys
+  in time, and add the viewport's camera as a key. The camera eases out of the first key and
+  into the last, and goes through the others without stopping. Its Keys section sets each
+  key's time, goes to it or sets it from the viewport, and stretches the whole path to a
+  duration. Paths are saved with the project.
 
 ### Plugin API
 
@@ -34,19 +41,26 @@ only.
   `AppliesTo::VIEWS` for their sections. `CameraFocus::pose` is the camera as a
   `ViewPose`, and `CameraMove::Go` goes to one. `OverlayContext::camera` gives overlays
   the camera, and the scene's up with it.
+- Camera paths in the document (`gw_core::camera_path`, `Snapshot::paths`), changed with
+  `Edit::AddPath`, `ChangePath` and `RemovePath`; `ActiveObject::Path` and
+  `AppliesTo::PATHS` for their sections.
+- `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object
+  is active, where the selection bar goes (a camera path's timeline).
 - **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.
 - **Breaking: `ViewOutput` has a new kind, `Shown`**: a `match` on it needs an arm for it.
 - **Breaking: `Request` has a new kind, `SaveFile`**: a `match` on it needs an arm for it.
-- **Breaking: `Edit` has new kinds, `AddView`, `ChangeView` and `RemoveView`**: a `match`
-  on it needs arms for them.
+- **Breaking: `Edit` has new kinds, `AddView`, `ChangeView`, `RemoveView`, `AddPath`,
+  `ChangePath` and `RemovePath`**: a `match` on it needs arms for them.
+- **Breaking: `Section` has a new field, `bar`**: build one with `..Section::new(group)`
+  (or `..Section::default()`), as the docs say, and it's `false`.
 - **Breaking: `CameraFocus` has a new field, `fov_y`** (the vertical field of view, in
   radians): a test that builds one sets it.
 - **Breaking: `CameraMove` has a new kind, `Go`, and is no longer `Eq`** (it holds a
   pose's floats): a `match` on it needs an arm for it; compare with `==` as before.
 - **Breaking: `OverlayContext::new` takes the view and the camera as a pair,
   `(view, camera)`**: a test that builds one passes a `CameraFocus` too.
-- **Breaking: `DocumentParts` has a new field, `views`**: whoever builds a document from
-  parts sets it (`Vec::new()` for none).
+- **Breaking: `DocumentParts` has new fields, `views` and `paths`**: whoever builds a
+  document from parts sets them (`Vec::new()` for none).
 
 ## 0.7.0
 

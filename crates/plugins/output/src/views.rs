@@ -4,19 +4,16 @@
 //! active one's Viewpoint section holds its camera for exact input, and every
 //! visible one is drawn in the viewport as a camera looking where it looks.
 
-use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::glam::{Mat4, Vec3};
-use gw_plugin_api::gw_core::saved_view::{SavedView, ViewPose};
+use gw_plugin_api::egui;
+use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
     ActiveObject, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext, Panel,
-    PanelKind, Section, SectionGroup, ToolContext, ViewInfo, icons,
+    PanelKind, Section, SectionGroup, ToolContext, icons,
 };
-use gw_plugin_kit::overlay::{label, to_screen};
 use gw_plugin_kit::widgets;
 
-/// The color views are drawn in.
-const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
+use crate::draw::{Canvas, Look, VIEW};
 
 /// The name a new view gets: "View" and the number after the highest one
 /// so named.
@@ -270,15 +267,8 @@ impl Panel for ViewSection {
             return false;
         };
         self.active = Some(k);
-        let up = ctx.camera().up_frame * Vec3::Y;
-        let canvas = Canvas {
-            painter: ctx.painter(),
-            view: ctx.view(),
-            rect: ctx.response().rect,
-            eye: ctx.camera().eye,
-            up,
-        };
-        canvas.view(&self.shown(k, &ctx.document().views()[k]), true);
+        let view = self.shown(k, &ctx.document().views()[k]);
+        draw_view(&Canvas::of_tool(ctx), &view, true);
         false
     }
 
@@ -286,131 +276,31 @@ impl Panel for ViewSection {
         // The handles run after this, while a view is active, and say which
         // one it is again.
         let active = self.active.take();
-        let camera = ctx.camera();
-        let canvas = Canvas {
-            painter: ctx.painter(),
-            view: ctx.view(),
-            rect: ctx.rect(),
-            eye: camera.eye,
-            up: camera.up_frame * Vec3::Y,
-        };
+        let canvas = Canvas::of_overlay(ctx);
         for (k, view) in ctx.document().views().iter().enumerate() {
             if view.visible && Some(k) != active {
-                canvas.view(&self.shown(k, view), false);
+                draw_view(&canvas, &self.shown(k, view), false);
             }
         }
     }
 }
 
-/// Where views are drawn: the viewport's painter and camera, and the
-/// scene's up direction.
-struct Canvas<'a> {
-    painter: &'a egui::Painter,
-    view: ViewInfo,
-    rect: egui::Rect,
-    /// The viewport camera's eye: a view seen from there isn't drawn, as
-    /// it would only outline the viewport.
-    eye: Vec3,
-    up: Vec3,
-}
-
-impl Canvas<'_> {
-    /// Draws `view` as a camera: a pyramid from its eye (a box, for an
-    /// orthographic one) to a frame of the viewport's shape, with a
-    /// triangle over the frame's top; the active one brighter, named.
-    fn view(&self, view: &SavedView, active: bool) {
-        let pose = &view.pose;
-        if pose.eye.distance(self.eye) < pose.distance() * 1e-3 || !pose.is_valid() {
-            return;
-        }
-        let aspect = self.rect.aspect_ratio();
-        let glyph = camera_glyph(pose, self.up, aspect);
-        let color = if active {
-            VIEW
-        } else {
-            VIEW.gamma_multiply(0.6)
-        };
-        let stroke = Stroke::new(if active { 2.0 } else { 1.25 }, color);
-        let screen = |p: Vec3| to_screen(&self.view, self.rect, p);
-        for [a, b] in glyph.edges() {
-            if let (Some(a), Some(b)) = (screen(a), screen(b)) {
-                self.painter.line_segment([a, b], stroke);
-            }
-        }
-        let top: Option<Vec<Pos2>> = glyph.top.iter().map(|p| screen(*p)).collect();
-        if let Some(top) = top {
-            self.painter
-                .add(egui::Shape::convex_polygon(top, color, Stroke::NONE));
-        }
-        if active && let Some(at) = screen(pose.eye) {
-            label(self.painter, at + egui::vec2(0.0, 16.0), &view.name);
-        }
-    }
-}
-
-/// A camera's outline in world space.
-struct Glyph {
-    /// The frame's corners near the eye (all the eye, in perspective) and
-    /// away from it, each top left, top right, bottom right, bottom left.
-    near: [Vec3; 4],
-    far: [Vec3; 4],
-    /// A triangle over the far frame's top edge, showing which way is up.
-    top: [Vec3; 3],
-}
-
-impl Glyph {
-    fn edges(&self) -> Vec<[Vec3; 2]> {
-        let mut edges = Vec::with_capacity(12);
-        for k in 0..4 {
-            let next = (k + 1) % 4;
-            edges.push([self.far[k], self.far[next]]);
-            edges.push([self.near[k], self.far[k]]);
-            if self.near[k] != self.near[next] {
-                edges.push([self.near[k], self.near[next]]);
-            }
-        }
-        edges
-    }
-}
-
-/// The outline of the camera `pose` (with `up` up, a frame `aspect` times
-/// as wide as high): a fifth of the way to its target, so it's drawn at the
-/// scale of what it looks at.
-fn camera_glyph(pose: &ViewPose, up: Vec3, aspect: f32) -> Glyph {
-    let to_world: Mat4 = pose.view_matrix(up).inverse();
-    let right = to_world.x_axis.truncate();
-    let up = to_world.y_axis.truncate();
-    let forward = -to_world.z_axis.truncate();
-    let depth = pose.distance() * 0.2;
-    let half_height = depth * (pose.fov_y * 0.5).tan();
-    let half_width = half_height * aspect;
-    let frame = |center: Vec3| {
-        [
-            center - right * half_width + up * half_height,
-            center + right * half_width + up * half_height,
-            center + right * half_width - up * half_height,
-            center - right * half_width - up * half_height,
-        ]
+/// Draws `view` as a camera, the active one brighter and named.
+fn draw_view(canvas: &Canvas<'_>, view: &SavedView, active: bool) {
+    let look = Look {
+        color: VIEW,
+        active,
+        size: 0.2,
+        name: active.then_some(view.name.as_str()),
     };
-    let far = frame(pose.eye + forward * depth);
-    let near = if pose.orthographic {
-        frame(pose.eye)
-    } else {
-        [pose.eye; 4]
-    };
-    let lift = half_height * 0.25;
-    let mid = (far[0] + far[1]) * 0.5;
-    let top = [
-        mid - right * half_width * 0.3 + up * lift,
-        mid + up * (lift + half_height * 0.35),
-        mid + right * half_width * 0.3 + up * lift,
-    ];
-    Glyph { near, far, top }
+    canvas.camera(&view.pose, &look);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gw_plugin_api::glam::Vec3;
+    use gw_plugin_api::gw_core::saved_view::ViewPose;
 
     fn view(name: &str) -> SavedView {
         SavedView {
@@ -430,24 +320,5 @@ mod tests {
         assert_eq!(next_name(&[]), "View 1");
         let views = [view("View 2"), view("Porch"), view("View 7a")];
         assert_eq!(next_name(&views), "View 3");
-    }
-
-    #[test]
-    fn the_glyph_points_where_the_camera_looks_with_its_top_up() {
-        let glyph = camera_glyph(&view("v").pose, Vec3::Y, 2.0);
-        // A fifth of the way to the target, twice as wide as high.
-        for p in glyph.far {
-            assert!((p.z - 4.0).abs() < 1e-5, "{p}");
-        }
-        let width = glyph.far[0].distance(glyph.far[1]);
-        let height = glyph.far[1].distance(glyph.far[2]);
-        assert!((width - 2.0 * height).abs() < 1e-4);
-        assert!(glyph.top[1].y > glyph.far[0].y);
-        assert_eq!(glyph.edges().len(), 8, "a pyramid: no near frame");
-        let ortho = ViewPose {
-            orthographic: true,
-            ..view("v").pose
-        };
-        assert_eq!(camera_glyph(&ortho, Vec3::Y, 2.0).edges().len(), 12);
     }
 }

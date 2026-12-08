@@ -47,8 +47,8 @@ const FLASH: f32 = 0.8;
 pub(super) struct ViewportTab {
     /// Last viewport rectangle, in points.
     pub(super) rect: egui::Rect,
-    /// Where the selection bar is this frame, if it shows: toasts go above
-    /// it.
+    /// Where the selection bar (or the object bar in its place) is this
+    /// frame, if it shows: toasts go above it.
     pub(super) selection_bar: Option<egui::Rect>,
     /// The object the selection lies in, if one holds all of it, and its
     /// name: the selection bar names it.
@@ -156,6 +156,16 @@ impl ViewportTab {
             Some(p) => egui::pos2(p.left() + width / 2.0, p.top() - EDGE_MARGIN),
             None => egui::pos2(center, rect.bottom() - EDGE_MARGIN),
         }
+    }
+
+    /// How wide something at the viewport's bottom center can be: from the
+    /// rails or the command panel to the right edge, less the margins.
+    pub(super) fn bottom_room(&self) -> f32 {
+        let left = self
+            .command_panel()
+            .map_or(self.rail_right, |p| p.right())
+            .max(self.rect.left());
+        (self.rect.right() - left - 2.0 * EDGE_MARGIN).max(0.0)
     }
 
     /// Where toasts `width` wide stack up from: above the selection bar,
@@ -284,6 +294,7 @@ impl GausswerkApp {
         self.instructions(ui.ctx(), rect);
         self.viewport.command_rect = self.command_panel(ui.ctx(), rect);
         self.selection_bar(ui.ctx(), rect);
+        self.object_bar(ui.ctx(), rect);
         if !self.walk.navigating && self.walk.rescaled && self.commit_units_per_meter() {
             self.walk.rescaled = false;
         }

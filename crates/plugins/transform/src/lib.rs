@@ -286,16 +286,19 @@ impl Tool for TransformTool {
         });
 
         let target = ctx.target();
-        // Nothing selected and the Scene, a measurement or a view active:
-        // there's nothing to move, rather than the active layer, which isn't
-        // what's picked. A measurement's points are its handles; a view is
-        // set from the viewport.
+        // Nothing selected and the Scene, a measurement, a view or a path
+        // active: there's nothing to move, rather than the active layer,
+        // which isn't what's picked. A measurement's points are its handles;
+        // a view and a path's keys are set from the viewport.
         self.unmoved = match ctx.active_object() {
             _ if target.is_selection() => None,
             ActiveObject::Scene => Some("The Scene isn't moved: select, or pick a layer."),
             ActiveObject::Measurement(_) => Some("A measurement isn't moved: drag its points."),
             ActiveObject::View(_) => {
                 Some("A view isn't moved: go to it, look around, and set it from the viewport.")
+            }
+            ActiveObject::Path(_) => {
+                Some("A camera path isn't moved: set its keys from the viewport.")
             }
             _ => None,
         };

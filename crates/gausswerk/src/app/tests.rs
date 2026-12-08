@@ -423,6 +423,7 @@ fn overlays(harness: &Harness<'_, GausswerkApp>) -> Vec<egui::Rect> {
         ("commands rail", egui::Order::Middle),
         ("instructions", egui::Order::Middle),
         ("selection_bar", egui::Order::Middle),
+        ("object_bar", egui::Order::Middle),
         ("toasts", egui::Order::Foreground),
     ];
     harness.ctx.memory(|m| {

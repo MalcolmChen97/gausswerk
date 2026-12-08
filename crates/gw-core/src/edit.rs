@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
+use crate::camera_path::{CameraPath, SetPaths};
 use crate::capture::CaptureRef;
 use crate::crop::{ApplyCrop, Crop};
 use crate::environment::HdrImage;
@@ -126,7 +127,7 @@ pub enum Edit {
     /// away, as hiding does.
     ChangeLayer { layer: usize, change: LayerChange },
     /// Moves the whole scene: every layer's transform, removed ones included,
-    /// the measurements and the saved views.
+    /// the measurements, the saved views and the camera paths.
     MoveScene { scene_move: SceneMove },
     /// Sets the scene's units per meter (`None`: unknown).
     SetUnits { per_meter: Option<f32> },
@@ -147,6 +148,13 @@ pub enum Edit {
     ChangeView { index: usize, view: SavedView },
     /// Removes saved view `index`; those after it move down one.
     RemoveView { index: usize },
+    /// Keeps `path` in the document, after the others
+    /// ([`Snapshot::paths`]).
+    AddPath { path: CameraPath },
+    /// Replaces camera path `index` (a key added, moved or removed).
+    ChangePath { index: usize, path: CameraPath },
+    /// Removes camera path `index`; those after it move down one.
+    RemovePath { index: usize },
     /// Sets the scene's lighting ([`Snapshot::lighting`]).
     SetLighting { lighting: LightingSettings },
     /// Sets the environment map the scene is lit with
@@ -549,6 +557,9 @@ impl Edit {
             | Self::AddView { .. }
             | Self::ChangeView { .. }
             | Self::RemoveView { .. }
+            | Self::AddPath { .. }
+            | Self::ChangePath { .. }
+            | Self::RemovePath { .. }
             | Self::SetLighting { .. }
             | Self::SetEnvironment { .. }
             | Self::SetPluginData { layer: None, .. }
@@ -572,6 +583,29 @@ fn set_measurements(
     let old = doc.measurements().to_vec();
     Ok((old != new).then(|| {
         Box::new(SetMeasurements {
+            name: name.into(),
+            old,
+            new,
+        }) as Box<dyn Command>
+    }))
+}
+
+/// The command that makes `new` the document's camera paths: `None` if
+/// they're already those.
+fn set_paths(
+    doc: &Document,
+    name: &str,
+    new: Vec<CameraPath>,
+) -> Result<Option<Box<dyn Command>>, EditError> {
+    if !new.iter().all(CameraPath::is_valid) {
+        return Err(EditError::Invalid(
+            "a camera path needs a key at least, at times from 0 on in order, \
+             each a valid view",
+        ));
+    }
+    let old = doc.paths().to_vec();
+    Ok((old != new).then(|| {
+        Box::new(SetPaths {
             name: name.into(),
             old,
             new,
@@ -888,6 +922,12 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                     .collect(),
                 old,
             };
+            let old = doc.paths().to_vec();
+            let pathed = SetPaths {
+                name: name.into(),
+                new: old.iter().map(|p| p.moved(&scene_move)).collect(),
+                old,
+            };
             let mut commands: Vec<Box<dyn Command>> = Vec::new();
             if changes {
                 commands.push(Box::new(command));
@@ -897,6 +937,9 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             if viewed.new != viewed.old {
                 commands.push(Box::new(viewed));
+            }
+            if pathed.new != pathed.old {
+                commands.push(Box::new(pathed));
             }
             match commands.len() {
                 0 => None,
@@ -944,6 +987,25 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
             }
             new.remove(index);
             set_views(doc, name, new)?
+        }
+        Edit::AddPath { path } => {
+            let mut new = doc.paths().to_vec();
+            new.push(path);
+            set_paths(doc, name, new)?
+        }
+        Edit::ChangePath { index, path } => {
+            let mut new = doc.paths().to_vec();
+            *new.get_mut(index)
+                .ok_or(EditError::Invalid("no such camera path"))? = path;
+            set_paths(doc, name, new)?
+        }
+        Edit::RemovePath { index } => {
+            let mut new = doc.paths().to_vec();
+            if index >= new.len() {
+                return Err(EditError::Invalid("no such camera path"));
+            }
+            new.remove(index);
+            set_paths(doc, name, new)?
         }
         Edit::SetLighting { lighting } => {
             let old = doc.lighting().clone();
@@ -1308,7 +1370,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 33] = [
+    const KINDS: [&str; 36] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1332,6 +1394,9 @@ mod tests {
         "AddView",
         "ChangeView",
         "RemoveView",
+        "AddPath",
+        "ChangePath",
+        "RemovePath",
         "SetLighting",
         "SetEnvironment",
         "Paint",
@@ -1379,6 +1444,26 @@ mod tests {
                 fov_y,
                 orthographic,
             },
+        }
+    }
+
+    /// A path of one to three keys, at times that rise now and then not.
+    fn camera_path(rng: &mut Rng) -> CameraPath {
+        let count = 1 + rng.below(3);
+        let mut time = 0.0;
+        let keys = (0..count)
+            .map(|_| {
+                time += rng.unit() * 2.0 - 0.1;
+                crate::camera_path::PathKey {
+                    time,
+                    pose: saved_view(rng).pose,
+                }
+            })
+            .collect();
+        CameraPath {
+            name: "p".into(),
+            visible: rng.chance(2),
+            keys,
         }
     }
 
@@ -1581,10 +1666,12 @@ mod tests {
         }
     }
 
-    /// An edit of the scene's measurements or saved views, of `kind`.
+    /// An edit of the scene's measurements, saved views or camera paths, of
+    /// `kind`.
     fn scene_object(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
         let measurements = doc.measurements().len().max(1);
         let views = doc.views().len().max(1);
+        let paths = doc.paths().len().max(1);
         match kind {
             "AddMeasurement" => Edit::AddMeasurement {
                 measurement: measurement(rng),
@@ -1605,6 +1692,16 @@ mod tests {
             },
             "RemoveView" => Edit::RemoveView {
                 index: rng.below(views),
+            },
+            "AddPath" => Edit::AddPath {
+                path: camera_path(rng),
+            },
+            "ChangePath" => Edit::ChangePath {
+                index: rng.below(paths),
+                path: camera_path(rng),
+            },
+            "RemovePath" => Edit::RemovePath {
+                index: rng.below(paths),
             },
             _ => unreachable!("{kind} isn't a scene object's edit"),
         }
@@ -1687,7 +1784,9 @@ mod tests {
                 value: (!rng.chance(3)).then(|| format!("v{}", rng.below(4))),
             },
             "AddMeasurement" | "ChangeMeasurement" | "RemoveMeasurement" | "AddView"
-            | "ChangeView" | "RemoveView" => scene_object(rng, doc, kind),
+            | "ChangeView" | "RemoveView" | "AddPath" | "ChangePath" | "RemovePath" => {
+                scene_object(rng, doc, kind)
+            }
             "SetLighting" | "SetEnvironment" => lighting(rng, kind),
             "Paint" => {
                 let count = 1 + rng.below(10);

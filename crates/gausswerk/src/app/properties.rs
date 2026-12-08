@@ -23,6 +23,7 @@ pub(super) struct OpenSections {
     volumes: Open,
     measurements: Open,
     views: Open,
+    paths: Open,
     scene: Open,
 }
 
@@ -44,6 +45,7 @@ impl OpenSections {
             ActiveObject::CropVolume { .. } => &mut self.volumes,
             ActiveObject::Measurement(_) => &mut self.measurements,
             ActiveObject::View(_) => &mut self.views,
+            ActiveObject::Path(_) => &mut self.paths,
             ActiveObject::Layer(layer) if doc.layers()[layer].is_mesh() => &mut self.meshes,
             // Kinds of object to come share the splat layers' until they
             // get one of their own.

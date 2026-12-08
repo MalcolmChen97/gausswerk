@@ -4,7 +4,10 @@
 //! without the grid, the selection's tint or handles) at the size asked for,
 //! and saves it as an image file.
 
+mod draw;
 pub mod framing;
+pub mod path;
+mod paths;
 pub mod views;
 
 use gw_io::picture::{PictureFormat, write_picture};
@@ -28,6 +31,8 @@ impl gw_plugin_api::Plugin for OutputPlugin {
         registry.register_panel(RenderImagePanel::default());
         registry.register_panel(views::ViewSection::default());
         registry.register_menu_item(views::SaveView);
+        registry.register_panel(paths::PathSection::default());
+        registry.register_menu_item(paths::NewPath);
     }
 }
 

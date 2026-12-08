@@ -179,6 +179,69 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     assert_eq!(object, ActiveObject::Layer(0));
 }
 
+/// View → New Camera Path starts a path at the camera, its timeline the
+/// object bar. A key added from another camera goes after the first; Play
+/// takes the camera from one to the other, and a click halfway along the
+/// timeline puts it halfway between them.
+#[test]
+fn a_camera_path_plays_from_key_to_key() {
+    use gw_plugin_api::icons;
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    let first = harness.state().camera.pose();
+    assert_eq!(doc(&harness).paths().len(), 1);
+    assert_eq!(doc(&harness).paths()[0].keys[0].pose, first);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Path(0))
+    );
+    harness.get_by_label_contains("1 key · 0.0 s");
+
+    // Elsewhere, Add Key: after the first key, as the playhead is on it.
+    harness.state_mut().camera.orbit(0.8, 0.2);
+    harness.step();
+    let second = harness.state().camera.pose();
+    harness.get_by_label(icons::PLUS).click();
+    harness.run_steps(2);
+    let keys = doc(&harness).paths()[0].keys.clone();
+    assert_eq!(keys.len(), 2);
+    assert_eq!((keys[1].time, keys[1].pose), (2.0, second));
+    assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
+    harness.get_by_label_contains("2 keys · 2.0 s");
+    shot(&mut harness, "camera_path");
+
+    // Play goes back to the start, and on to the end.
+    harness.get_by_label(icons::PLAY).click();
+    harness.run_steps(2);
+    assert!(harness.state().camera.eye().distance(second.eye) > 0.1);
+    for _ in 0..600 {
+        if harness.query_by_label(icons::PAUSE).is_none() {
+            break;
+        }
+        harness.step();
+    }
+    assert!(
+        harness.query_by_label(icons::PAUSE).is_none(),
+        "still playing"
+    );
+    let end = harness.state().camera.pose();
+    assert!(end.eye.abs_diff_eq(second.eye, 1e-3), "{end:?} {second:?}");
+
+    // Halfway along the timeline, halfway between the keys: the camera
+    // eases out of one and into the other alike.
+    let track = harness.get_by_label("Timeline").rect();
+    let line = track.shrink2(egui::vec2(8.0, 0.0));
+    click_at(&mut harness, line.center());
+    harness.run_steps(2);
+    let half = harness.state().camera.pose();
+    let mid = (first.eye + second.eye) / 2.0;
+    assert!(half.eye.abs_diff_eq(mid, 1e-3), "{half:?} {mid}");
+}
+
 #[test]
 fn render_image_does_nothing_when_the_dialog_is_cancelled() {
     let Some(mut harness) = sphere_and_quad() else {
