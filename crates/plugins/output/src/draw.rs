@@ -1,14 +1,22 @@
 //! Drawing cameras in the viewport: saved views and camera paths' keys,
 //! each as a pyramid from its eye to a frame, and paths as lines.
+//!
+//! Lines are clipped at the viewport's near plane, as the GPU clips what it
+//! draws: a point just in front of the eye projects ever further out. And
+//! egui joins a polyline's or a polygon's corners with an unlimited miter,
+//! so a sharp corner on screen (a path's curve seen from its side, the
+//! camera's top triangle seen edge-on) would shoot out as a long line: a
+//! line breaks at a sharp turn, and the triangle fades out before it's a
+//! sliver.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
-use gw_plugin_api::glam::{Mat4, Vec3};
+use gw_plugin_api::glam::{Mat4, Vec3, Vec4};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::{OverlayContext, ToolContext, ViewInfo};
-use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::overlay::label;
 
 /// The color saved views are drawn in.
 pub const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
@@ -43,6 +51,9 @@ pub struct Canvas<'a> {
     /// it would only outline the viewport.
     eye: Vec3,
     up: Vec3,
+    /// The depth lines are clipped at: the viewport's near plane's, a
+    /// thousandth of the way to what it looks at.
+    near: f32,
 }
 
 /// How a camera is drawn.
@@ -65,6 +76,7 @@ impl<'a> Canvas<'a> {
             rect: ctx.rect(),
             eye: camera.eye,
             up: camera.up_frame * Vec3::Y,
+            near: camera.pose().distance() * 1e-3,
         }
     }
 
@@ -76,11 +88,34 @@ impl<'a> Canvas<'a> {
             rect: ctx.response().rect,
             eye: camera.eye,
             up: camera.up_frame * Vec3::Y,
+            near: camera.pose().distance() * 1e-3,
         }
     }
 
-    fn screen(&self, p: Vec3) -> Option<Pos2> {
-        to_screen(&self.view, self.rect, p)
+    fn clip(&self, p: Vec3) -> Vec4 {
+        self.view.proj * self.view.view * p.extend(1.0)
+    }
+
+    fn screen(&self, clip: Vec4) -> Pos2 {
+        let ndc = clip.truncate() / clip.w;
+        let rect = self.rect;
+        Pos2::new(
+            rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+            rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
+        )
+    }
+
+    /// The segment from `a` to `b` on screen, cut where it goes behind the
+    /// near plane; `None` if it's all behind.
+    fn segment(&self, a: Vec3, b: Vec3) -> Option<[Pos2; 2]> {
+        let [a, b] = clip_segment(self.clip(a), self.clip(b), self.near)?;
+        Some([self.screen(a), self.screen(b)])
+    }
+
+    /// `p` on screen, if it's in front of the near plane.
+    fn point(&self, p: Vec3) -> Option<Pos2> {
+        let clip = self.clip(p);
+        (clip.w >= self.near).then(|| self.screen(clip))
     }
 
     /// Draws `pose` as a camera: a pyramid from its eye (a box, for an
@@ -94,40 +129,99 @@ impl<'a> Canvas<'a> {
         let color = shade(look);
         let stroke = Stroke::new(if look.active { 2.0 } else { 1.25 }, color);
         for [a, b] in glyph.edges() {
-            if let (Some(a), Some(b)) = (self.screen(a), self.screen(b)) {
-                self.painter.line_segment([a, b], stroke);
+            if let Some(segment) = self.segment(a, b) {
+                self.painter.line_segment(segment, stroke);
             }
         }
-        let top: Option<Vec<Pos2>> = glyph.top.iter().map(|p| self.screen(*p)).collect();
+        let top: Option<Vec<Pos2>> = glyph.top.iter().map(|p| self.point(*p)).collect();
         if let Some(top) = top {
-            self.painter
-                .add(egui::Shape::convex_polygon(top, color, Stroke::NONE));
+            let shown = open_corners(&top);
+            if shown > 0.0 {
+                let fill = color.gamma_multiply(shown);
+                self.painter
+                    .add(egui::Shape::convex_polygon(top, fill, Stroke::NONE));
+            }
         }
-        if let (Some(name), Some(at)) = (look.name, self.screen(pose.eye)) {
+        if let (Some(name), Some(at)) = (look.name, self.point(pose.eye)) {
             label(self.painter, at + egui::vec2(0.0, 16.0), name);
         }
     }
 
-    /// Draws a line through `points`, broken where it goes behind the eye.
+    /// Draws a line through `points`, cut at the near plane and broken at
+    /// sharp turns.
     pub fn line(&self, points: &[Vec3], look: &Look<'_>) {
         let stroke = Stroke::new(if look.active { 2.0 } else { 1.25 }, shade(look));
-        let mut run: Vec<Pos2> = Vec::new();
-        for p in points {
-            match self.screen(*p) {
-                Some(s) => run.push(s),
-                None => self.end_line(&mut run, stroke),
-            }
+        let segments = points.windows(2).map(|p| self.segment(p[0], p[1]));
+        for run in runs(segments) {
+            self.painter.add(egui::Shape::line(run, stroke));
         }
-        self.end_line(&mut run, stroke);
     }
+}
 
-    fn end_line(&self, run: &mut Vec<Pos2>, stroke: Stroke) {
-        if run.len() > 1 {
-            self.painter
-                .add(egui::Shape::line(std::mem::take(run), stroke));
+/// The part of the segment from `a` to `b` (in clip space) in front of the
+/// plane `w = near`; `None` if none of it is.
+fn clip_segment(a: Vec4, b: Vec4, near: f32) -> Option<[Vec4; 2]> {
+    match (a.w >= near, b.w >= near) {
+        (true, true) => Some([a, b]),
+        (false, false) => None,
+        (a_in, _) => {
+            let cut = a.lerp(b, (near - a.w) / (b.w - a.w));
+            Some(if a_in { [a, cut] } else { [cut, b] })
         }
-        run.clear();
     }
+}
+
+/// The polylines that draw `segments` (`None` where one isn't drawn): one
+/// goes on while each segment starts where the last ended and doesn't turn
+/// back sharply from it, and segments of no length are left out.
+fn runs(segments: impl Iterator<Item = Option<[Pos2; 2]>>) -> Vec<Vec<Pos2>> {
+    /// The turn (the cosine between the directions) past which a line
+    /// breaks: over 120°.
+    const SHARPEST: f32 = -0.5;
+    let mut runs: Vec<Vec<Pos2>> = Vec::new();
+    let mut run: Vec<Pos2> = Vec::new();
+    for segment in segments {
+        let Some([a, b]) = segment else {
+            runs.push(std::mem::take(&mut run));
+            continue;
+        };
+        if a.distance(b) < 0.01 {
+            continue;
+        }
+        let goes_on = match run.as_slice() {
+            [.., before, last] => {
+                *last == a && (*last - *before).normalized().dot((b - a).normalized()) > SHARPEST
+            }
+            [last] => *last == a,
+            [] => false,
+        };
+        if !goes_on {
+            runs.push(std::mem::take(&mut run));
+            run.push(a);
+        }
+        run.push(b);
+    }
+    runs.push(run);
+    runs.retain(|r| r.len() > 1);
+    runs
+}
+
+/// How much of a filled triangle `corners` (on screen) shows: none once a
+/// corner opens past 160° (a sliver, which egui's feathering would shoot
+/// out from), all below 140°.
+fn open_corners(corners: &[Pos2]) -> f32 {
+    let n = corners.len();
+    if (0..n).any(|k| corners[k].distance(corners[(k + 1) % n]) < 0.5) {
+        return 0.0;
+    }
+    let widest = (0..n)
+        .map(|k| {
+            let (at, before, after) = (corners[k], corners[(k + n - 1) % n], corners[(k + 1) % n]);
+            let (u, v) = ((before - at).normalized(), (after - at).normalized());
+            u.dot(v).clamp(-1.0, 1.0).acos().to_degrees()
+        })
+        .fold(0.0f32, f32::max);
+    ((160.0 - widest) / 20.0).clamp(0.0, 1.0)
 }
 
 /// The color `look` draws in: dimmer unless active.
@@ -210,6 +304,46 @@ mod tests {
             fov_y: 1.0,
             orthographic: false,
         }
+    }
+
+    #[test]
+    fn segments_are_cut_at_the_near_plane() {
+        let (a, b) = (
+            Vec4::new(0.0, 0.0, 0.0, 2.0),
+            Vec4::new(4.0, 0.0, 0.0, -2.0),
+        );
+        let [from, to] = clip_segment(a, b, 1.0).unwrap();
+        assert_eq!((from, to), (a, Vec4::new(1.0, 0.0, 0.0, 1.0)));
+        assert_eq!(clip_segment(b, a, 1.0).unwrap()[1], a);
+        assert!(clip_segment(b, b, 1.0).is_none());
+    }
+
+    #[test]
+    fn lines_break_where_they_turn_back_or_are_cut() {
+        let p = |x: f32, y: f32| Pos2::new(x, y);
+        let segments = [
+            Some([p(0.0, 0.0), p(10.0, 0.0)]),
+            // A right angle goes on.
+            Some([p(10.0, 0.0), p(10.0, 10.0)]),
+            // Nearly back the way it came: a new line.
+            Some([p(10.0, 10.0), p(10.5, 0.0)]),
+            None,
+            Some([p(20.0, 0.0), p(30.0, 0.0)]),
+            // Not where the last ended (cut at the near plane).
+            Some([p(31.0, 0.0), p(40.0, 0.0)]),
+        ];
+        let runs = runs(segments.into_iter());
+        assert_eq!(runs.len(), 4, "{runs:?}");
+        assert_eq!(runs[0], [p(0.0, 0.0), p(10.0, 0.0), p(10.0, 10.0)]);
+        assert_eq!(runs[1], [p(10.0, 10.0), p(10.5, 0.0)]);
+    }
+
+    #[test]
+    fn a_triangle_seen_edge_on_isnt_filled() {
+        let p = |x: f32, y: f32| Pos2::new(x, y);
+        assert_eq!(open_corners(&[p(0.0, 0.0), p(10.0, 0.0), p(5.0, 8.0)]), 1.0);
+        assert_eq!(open_corners(&[p(0.0, 0.0), p(10.0, 0.0), p(5.0, 0.2)]), 0.0);
+        assert_eq!(open_corners(&[p(0.0, 0.0), p(0.0, 0.0), p(5.0, 1.0)]), 0.0);
     }
 
     #[test]

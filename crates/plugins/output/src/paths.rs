@@ -2,8 +2,10 @@
 //! one at the viewport's camera, listed in the outliner's Paths group (the
 //! Layers plugin's). While one is active, its timeline is the object bar at
 //! the viewport's bottom: its length, a ruler that moves the playhead (and
-//! the camera with it), its keys below the ruler to drag in time, and a
-//! button that keys the viewport's camera at the playhead. Its Keys section
+//! the camera with it while Follow is on: moving the camera turns it off,
+//! so a shot framed for a key stays while the playhead moves), its keys
+//! below the ruler to drag in time, and a button that keys the viewport's
+//! camera at the playhead. Its Keys section
 //! lists the keys for exact times, and every visible path is drawn in the
 //! viewport as its eye's line with a camera at each key, but while one
 //! plays: the viewport is its camera then, a preview of the shot. The
@@ -136,8 +138,10 @@ pub(crate) struct PathSection {
     /// frame and the bar only while its path is active: when it wasn't
     /// drawn, playing stops.
     bar_shown: bool,
-    /// Where playing last put the viewport's camera: a camera elsewhere
-    /// was moved by the user, which stops playing.
+    /// Where the timeline last put the viewport's camera. While the camera
+    /// is still there, it follows the playhead; once the user has moved it
+    /// (to frame a shot for a key), the playhead moves alone, and playing
+    /// stops.
     went: Option<ViewPose>,
     /// A key dragged on the timeline.
     dragged: Moving,
@@ -183,6 +187,8 @@ impl PathSection {
         if self.playhead.0 != k {
             self.playhead = (k, 0.0);
             self.playing.set(false);
+            // The camera isn't the path's until the timeline puts it there.
+            self.went = None;
         }
         self.playhead.1
     }
@@ -195,6 +201,54 @@ impl PathSection {
         let pose = path::pose_at(path, time);
         self.went = Some(pose);
         ctx.move_camera(CameraMove::Go(pose));
+    }
+
+    /// Whether the viewport's camera follows the playhead: it's where the
+    /// timeline last put it.
+    fn following(&self, ctx: &EditorContext<'_>) -> bool {
+        self.went
+            .is_some_and(|went| !moved_away(&ctx.camera().pose(), &went))
+    }
+
+    /// Moves the playhead to `time`, and the camera with it if it follows.
+    fn scrub(&mut self, ctx: &mut EditorContext<'_>, k: usize, path: &CameraPath, time: f32) {
+        if self.following(ctx) {
+            self.go(ctx, k, path, time);
+        } else {
+            self.playhead = (k, time.clamp(0.0, path.duration));
+        }
+    }
+
+    /// Follow: shows whether the camera follows the playhead, and switches
+    /// it. Turned on, it takes the camera to the path at the playhead.
+    fn follow_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        k: usize,
+        path: &CameraPath,
+    ) {
+        let following = self.following(ctx);
+        let tip = if following {
+            "The camera follows the playhead. Turn it off, or move the camera, \
+             and the playhead moves alone, so a shot framed for a key stays."
+        } else {
+            "The playhead moves alone: the camera stays as it is, for a key. \
+             Turn it on to put the camera on the path, following the playhead."
+        };
+        let text = format!("{} Follow", icons::VIDEO_CAMERA);
+        if ui
+            .selectable_label(following, text)
+            .on_hover_text(tip)
+            .clicked()
+        {
+            self.playing.set(false);
+            if following {
+                self.went = None;
+            } else {
+                self.go(ctx, k, path, self.playhead.1);
+            }
+        }
     }
 
     /// While playing: the playhead on by a frame's time, the camera with it,
@@ -284,9 +338,9 @@ impl PathSection {
             });
         }
         let response = response.on_hover_text(if hovered_key.is_some() {
-            "Drag the key to change its time; click it to go there."
+            "Drag the key to change its time; click it to put the playhead there."
         } else {
-            "Click or drag to move the playhead: the camera goes where the path is then."
+            "Click or drag to move the playhead (and the camera, while it follows)."
         });
         if response.drag_started() {
             self.playing.set(false);
@@ -307,7 +361,7 @@ impl PathSection {
                         self.playhead = (k, key.time);
                     }
                 }
-                None => self.go(ctx, k, &shown, track.snapped(&shown, pos.x)),
+                None => self.scrub(ctx, k, &shown, track.snapped(&shown, pos.x)),
             }
         }
         if response.drag_stopped()
@@ -335,7 +389,7 @@ impl PathSection {
                 Some(i) => shown.keys[i].time,
                 None => track.snapped(&shown, pos.x),
             };
-            self.go(ctx, k, &shown, time);
+            self.scrub(ctx, k, &shown, time);
         }
         let hovered = if self.dragged.is_some() {
             self.dragged.map(|(_, i, _)| i)
@@ -469,10 +523,12 @@ impl PathSection {
             .on_hover_text(tip)
             .clicked()
         {
-            let (keyed, i) = path::add_key(&path, self.playhead.1, ctx.camera().pose());
+            let camera = ctx.camera().pose();
+            let (keyed, i) = path::add_key(&path, self.playhead.1, camera);
             self.playing.set(false);
             self.playhead = (k, keyed.keys[i].time);
-            self.went = None;
+            // The camera is on the path again, at its new key: it follows.
+            self.went = Some(camera);
             ctx.edit(
                 name,
                 Edit::ChangePath {
@@ -729,6 +785,7 @@ impl Panel for PathSection {
         }
         ui.label(egui::RichText::new(format!("{:.1} /", self.playhead.1)).monospace());
         self.duration_field(ui, ctx, k, Field::Bar);
+        self.follow_button(ui, ctx, k, &path);
         // What's left of the room, less the key button's.
         let width = (ui.available_width() - 120.0).clamp(160.0, 640.0);
         self.timeline(ui, ctx, k, width);

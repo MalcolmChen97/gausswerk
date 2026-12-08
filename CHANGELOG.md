@@ -24,13 +24,16 @@ only.
 - **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
   Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
   active its timeline shows at the viewport's bottom: its length, a ruler that moves the
-  playhead (and the camera with it) anywhere along it, the keys under the ruler to drag in
-  time, Play, and a button that adds the viewport's camera as a key at the playhead, or
+  playhead anywhere along it, Follow (the camera moves with the playhead; moving the camera
+  turns it off, so a shot framed for a new key stays while the playhead goes to its time),
+  the keys under the ruler to drag in time, Play, and a button that adds the viewport's camera as a key at the playhead, or
   updates the key the playhead is on. The camera eases out of the first key and into the
   last, goes through the others without stopping, and holds still after the last. Its Keys
   section sets each key's time, goes to it or sets it from the viewport, and spreads the keys
   over the path's length. While a path plays, the viewport is a clean preview of its shot:
-  the paths' and saved views' cameras aren't drawn. Paths are saved with the project.
+  the paths' and saved views' cameras aren't drawn. Paths are saved with the project. Their
+  and saved views' cameras are cut at the viewport's near plane, so none shoots out across
+  the viewport when it passes the eye.
 - **Render Video** (Output, on the commands rail and in the palette) flies a camera path
   (the active one, or one picked in the command) and saves it as an MP4 video in AV1: HD,
   Full HD, 4K, square, portrait or any size, at 24, 30 or 60 frames a second, with a

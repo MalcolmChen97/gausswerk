@@ -222,11 +222,12 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     // On the first key: the button updates it.
     harness.get_by_label_contains("Update key");
 
-    // A click in the ruler puts the playhead past the last key; the camera
-    // goes where the path is then (still at its only key).
+    // A click in the ruler puts the playhead past the last key; the camera,
+    // which the timeline hasn't moved yet, stays.
     let at = on_timeline(&harness, 4.0, 10.0, false);
     click_at(&mut harness, at);
     harness.get_by_label_contains("4.0 /");
+    assert_eq!(harness.state().camera.pose(), first);
     harness.state_mut().camera.orbit(0.8, 0.2);
     harness.step();
     let second = harness.state().camera.pose();
@@ -251,6 +252,22 @@ fn a_camera_path_is_keyed_on_its_timeline() {
         (2, third)
     );
     assert_eq!(harness.state().history.undo_name(), Some("Update Key"));
+
+    // A shot framed before the playhead is moved stays: once the camera
+    // has moved, the playhead moves alone.
+    harness.state_mut().camera.orbit(0.3, 0.0);
+    harness.step();
+    let framed = harness.state().camera.pose();
+    let at = on_timeline(&harness, 2.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness.get_by_label_contains("2.0 /");
+    assert_eq!(harness.state().camera.pose(), framed);
+    // Follow puts the camera back on the path, at the playhead.
+    harness.get_by_label_contains("Follow").click();
+    harness.run_steps(2);
+    let on_path = harness.state().camera.pose();
+    assert!(on_path.eye.distance(framed.eye) > 1e-4, "{on_path:?}");
+    shot(&mut harness, "camera_path_follow");
 
     // Dragging in the ruler from the key moves the playhead, not the key.
     let (from, to) = (
