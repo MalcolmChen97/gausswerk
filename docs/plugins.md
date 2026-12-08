@@ -273,7 +273,11 @@ and is a command's button on the commands rail.
 `viewport_overlay` draws over the viewport every frame, open or not, in the viewport's
 `rect()`, seen through `view()` (and `camera()`, for the scene's up); check
 `OverlayContext::is_open()` for what only goes with the open panel (the Height Filter's
-plane).
+plane). What it draws of the panel's objects of the scene is picked by a click with
+`Panel::pick`: given the pointer's place, it returns the object under it (an `ActiveObject`)
+and how far away it is in points; the nearest within `PICK_REACH` of every panel's shows a
+pointing hand, and a click there makes it the active object instead of going to the tool
+(the Output plugin's saved views and camera paths).
 
 A section with `bar: true` in its `Section` has a bar in the viewport while its object is
 active: `Panel::object_bar` draws it, on one line, at the bottom center, where the selection

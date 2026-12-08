@@ -70,6 +70,10 @@ pub(super) struct ViewportTab {
     /// one, or dragging one): the tool sees the viewport as not hovered
     /// ([`gw_plugin_api::Panel::handles`]).
     handles_hot: bool,
+    /// The object of the scene a click picks, under the pointer last frame
+    /// ([`gw_plugin_api::Panel::pick`]): it keeps the pointer from the tool
+    /// too.
+    pick_hot: Option<gw_plugin_api::ActiveObject>,
     /// The command with handles whose preview showed last frame: until it's
     /// applied or cancelled, nothing else changes the scene
     /// ([`gw_plugin_api::Busy::preview`]).
@@ -99,6 +103,7 @@ impl Default for ViewportTab {
             press: false,
             press_cancelled: false,
             handles_hot: false,
+            pick_hot: None,
             preview: None,
             flash: false,
             flash_since: None,
@@ -309,6 +314,7 @@ impl GausswerkApp {
         }
         self.run_tool(ui, &response);
         self.run_handles(ui, &response);
+        self.run_picks(ui, &response);
     }
 
     /// The camera's matrices for the viewport `rect`.
@@ -358,6 +364,58 @@ impl GausswerkApp {
         self.viewport.handles_hot = hot;
     }
 
+    /// Picks the object of the scene under the pointer ([`Panel::pick`]):
+    /// while one is in reach, the pointer is a hand, and a click (not with
+    /// Alt, which focuses) makes it the active object. While a button is
+    /// held, the object stays as it was at the press, so a press on one is
+    /// its click's, and a drag from elsewhere passing over one is the tool's.
+    ///
+    /// [`Panel::pick`]: gw_plugin_api::Panel::pick
+    fn run_picks(&mut self, ui: &egui::Ui, response: &egui::Response) {
+        let held = ui.input(|i| i.pointer.any_down()) || response.drag_stopped();
+        if !held {
+            self.viewport.pick_hot = self.object_under(ui, response);
+        }
+        let Some(object) = self.viewport.pick_hot else {
+            return;
+        };
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        let alt = ui.input(|i| i.modifiers.alt);
+        if response.clicked() && !alt && self.shared.active_object != Some(object) {
+            self.set_active_object(object);
+        }
+    }
+
+    /// The nearest object of the scene within [`PICK_REACH`] of the pointer
+    /// that a panel says is under it, unless the handles or a command with
+    /// handles have the pointer.
+    ///
+    /// [`PICK_REACH`]: gw_plugin_api::PICK_REACH
+    fn object_under(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+    ) -> Option<gw_plugin_api::ActiveObject> {
+        if self.viewport.handles_hot || self.dialogs.tool_command().is_some() || !response.hovered()
+        {
+            return None;
+        }
+        let pos = response.hover_pos()?;
+        let doc = self.document.as_ref()?;
+        let rect = response.rect;
+        let painter = ui.painter_at(rect);
+        let view = self.view_info(rect);
+        let camera = self.camera_focus();
+        let ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, (view, camera));
+        self.registry
+            .panels_mut()
+            .iter_mut()
+            .filter_map(|panel| panel.pick(&ctx, pos))
+            .filter(|(_, distance)| *distance <= gw_plugin_api::PICK_REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(object, _)| object)
+    }
+
     /// Runs the active tool (or the axes editor in its place) in the
     /// viewport, keeping its actions for when every panel has been drawn.
     fn run_tool(&mut self, ui: &mut egui::Ui, response: &egui::Response) {
@@ -374,10 +432,11 @@ impl GausswerkApp {
         }
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
-        // While the active object's handles have the pointer, the tool
-        // sees the viewport as not hovered, pressed or dragged.
+        // While the active object's handles or an object to pick have the
+        // pointer, the tool sees the viewport as not hovered, pressed or
+        // dragged.
         let quiet;
-        let response = if self.viewport.handles_hot {
+        let response = if self.viewport.handles_hot || self.viewport.pick_hot.is_some() {
             let mut r = response.clone();
             r.flags = egui::response::Flags::ENABLED;
             r.interact_pointer_pos_or_nan = egui::Pos2::NAN;

@@ -85,6 +85,13 @@ object without handles is outlined, with its name, so it can be found in the vie
 - Handles are drawn over the scene, so one behind something can still be grabbed.
 - A handle's values are also in its object's sections, for exact input.
 
+### Objects of the scene
+
+Objects drawn in the viewport rather than seen in it (a saved view's camera, a camera path) are
+picked by clicking them, with any tool, as in the outliner: over one, the pointer is a pointing
+hand, and a click there is the object's, not the tool's. A drag that starts elsewhere and passes
+over one stays the tool's.
+
 ## The outliner
 
 One tree lists every object, grouped by type, under the Scene:
@@ -400,6 +407,7 @@ tools.
 | Quick command | menu, key, fits a selection | Menus, selection bar, palette |
 | Section | applies to, group and order, summary, edited, row toggles, Advanced | Shows, orders and draws the row and the fold |
 | Object's handles | the handles of the active object a section belongs to | Draws them over the scene, gives them the pointer |
+| Objects of the scene | what of them is under the pointer, how near | Picks the nearest on a click, shows the hand |
 
 ## Testing the grammar
 

@@ -282,6 +282,21 @@ impl Panel for ViewSection {
         false
     }
 
+    fn pick(&mut self, ctx: &OverlayContext<'_>, pos: egui::Pos2) -> Option<(ActiveObject, f32)> {
+        if self.playing.get() {
+            return None;
+        }
+        let canvas = Canvas::of_overlay(ctx);
+        let views = ctx.document().views().iter().enumerate();
+        views
+            .filter(|(_, view)| view.visible)
+            .filter_map(|(k, view)| {
+                let distance = canvas.camera_distance(&view.pose, VIEW_SIZE, pos)?;
+                Some((ActiveObject::View(k), distance))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         // The handles run after this, while a view is active, and say which
         // one it is again.
@@ -298,12 +313,16 @@ impl Panel for ViewSection {
     }
 }
 
+/// How far a saved view's camera's frame is drawn from its eye, as a share
+/// of the distance to what it looks at.
+const VIEW_SIZE: f32 = 0.2;
+
 /// Draws `view` as a camera, the active one brighter and named.
 fn draw_view(canvas: &Canvas<'_>, view: &SavedView, active: bool) {
     let look = Look {
         color: VIEW,
         active,
-        size: 0.2,
+        size: VIEW_SIZE,
         name: active.then_some(view.name.as_str()),
     };
     canvas.camera(&view.pose, &look);

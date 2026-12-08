@@ -21,6 +21,8 @@ only.
   button that goes there. Its Viewpoint section holds where it is, what it looks at, its
   field of view and projection, and Set from viewport makes it the camera as it is now.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
+  Clicking a view's camera in the viewport picks it, with any tool, as do a camera path's
+  line and cameras (`docs/ux-grammar.md`, "Objects of the scene").
 - **Camera paths**: View → New Camera Path starts a fly-through at the camera, listed under
   Paths in the outliner and drawn in the viewport as the line its camera takes. While it's
   active its timeline shows at the viewport's bottom: Play, Loop, its length, a ruler that
@@ -62,6 +64,8 @@ only.
   keys of a time, a `ViewPose` and a `KeyMotion` each, built with `PathKey::new`), changed with
   `Edit::AddPath`, `ChangePath` and `RemovePath`; `ActiveObject::Path` and
   `AppliesTo::PATHS` for their sections.
+- `Panel::pick`: what of the panel's objects of the scene drawn in the viewport is under the
+  pointer, and how near; a click within `PICK_REACH` picks the nearest, with any tool.
 - `EditorContext::run_view_stream` hands a job's work its views one at a time, in the
   cameras' order (a `ViewStream`), for more views than fit in memory, such as a video's
   frames: where there are threads the work starts at once, and the views are drawn as it

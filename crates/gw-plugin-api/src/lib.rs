@@ -834,6 +834,19 @@ pub trait Panel {
         false
     }
 
+    /// Which of the panel's objects of the scene drawn in the viewport
+    /// (by [`Self::viewport_overlay`]) is under `pos`, a point in the
+    /// viewport: the object, and how far `pos` is from what's drawn of it,
+    /// in points (0 on it). The app asks every panel while the pointer is
+    /// over the viewport and not on the active object's handles; within
+    /// [`PICK_REACH`], the nearest shows a pointing hand, and a click there,
+    /// with any tool, makes it the active object rather than going to the
+    /// tool (`docs/ux-grammar.md`, "Objects of the scene"). `None` (the
+    /// default): nothing under it.
+    fn pick(&mut self, _ctx: &OverlayContext<'_>, _pos: egui::Pos2) -> Option<(ActiveObject, f32)> {
+        None
+    }
+
     /// For a section with [`Section::bar`]: a bar of controls in the
     /// viewport while its object is active, at the bottom center (where the
     /// selection bar is while there's a selection, which there isn't while
@@ -1054,6 +1067,10 @@ impl std::ops::BitOrAssign for AppliesTo {
         *self = self.union(other);
     }
 }
+
+/// How near (in points) the pointer picks an object of the scene drawn in
+/// the viewport ([`Panel::pick`]).
+pub const PICK_REACH: f32 = 6.0;
 
 /// What the sections in the context area adjust, picked in the outliner or
 /// by clicking it in the viewport ([`EditorContext::active_object`]). It

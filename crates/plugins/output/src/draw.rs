@@ -147,6 +147,32 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// How far `pos` is from the line through `points` as drawn, in points;
+    /// `None` when none of it is in front of the viewport.
+    pub fn line_distance(&self, points: &[Vec3], pos: Pos2) -> Option<f32> {
+        points
+            .windows(2)
+            .filter_map(|p| self.segment(p[0], p[1]))
+            .map(|[a, b]| segment_distance(pos, a, b))
+            .min_by(f32::total_cmp)
+    }
+
+    /// How far `pos` is from the camera `pose` as [`Self::camera`] draws it
+    /// `size` of the way to its target, in points; `None` when it isn't
+    /// drawn.
+    pub fn camera_distance(&self, pose: &ViewPose, size: f32, pos: Pos2) -> Option<f32> {
+        if !pose.is_valid() || pose.eye.distance(self.eye) < pose.distance() * 1e-3 {
+            return None;
+        }
+        let glyph = camera_glyph(pose, self.up, self.rect.aspect_ratio(), size);
+        glyph
+            .edges()
+            .into_iter()
+            .filter_map(|[a, b]| self.segment(a, b))
+            .map(|[a, b]| segment_distance(pos, a, b))
+            .min_by(f32::total_cmp)
+    }
+
     /// Draws a line through `points`, cut at the near plane and broken at
     /// sharp turns.
     pub fn line(&self, points: &[Vec3], look: &Look<'_>) {
@@ -156,6 +182,13 @@ impl<'a> Canvas<'a> {
             self.painter.add(egui::Shape::line(run, stroke));
         }
     }
+}
+
+/// How far `p` is from the segment from `a` to `b`.
+fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
+    let along = b - a;
+    let t = ((p - a).dot(along) / along.length_sq().max(1e-6)).clamp(0.0, 1.0);
+    p.distance(a + along * t)
 }
 
 /// The part of the segment from `a` to `b` (in clip space) in front of the
@@ -316,6 +349,14 @@ mod tests {
         assert_eq!((from, to), (a, Vec4::new(1.0, 0.0, 0.0, 1.0)));
         assert_eq!(clip_segment(b, a, 1.0).unwrap()[1], a);
         assert!(clip_segment(b, b, 1.0).is_none());
+    }
+
+    #[test]
+    fn distances_are_to_the_nearest_point_of_a_segment() {
+        let (a, b) = (Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0));
+        assert_eq!(segment_distance(Pos2::new(5.0, 3.0), a, b), 3.0);
+        assert_eq!(segment_distance(Pos2::new(13.0, 4.0), a, b), 5.0);
+        assert_eq!(segment_distance(Pos2::new(3.0, 4.0), a, a), 5.0);
     }
 
     #[test]

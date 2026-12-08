@@ -234,6 +234,62 @@ fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: b
     egui::pos2(left + (right - left) * time / end, y)
 }
 
+/// A click on a camera path's line or a saved view's camera, with the
+/// select tool, makes it the active object rather than selecting splats.
+#[test]
+fn paths_and_views_are_picked_in_the_viewport() {
+    let Some(mut harness) = harness() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    harness.state_mut().camera.orbit(0.5, 0.2);
+    harness.step();
+    run_from_palette(&mut harness, "Save View");
+    harness.run_steps(2);
+    harness.state_mut().camera.orbit(-0.5, -0.2);
+    harness.step();
+    run_from_palette(&mut harness, "New Camera Path");
+    harness.run_steps(2);
+    harness.state_mut().camera.orbit(-0.6, 0.0);
+    harness.step();
+    let at = on_timeline(&harness, 4.0, 10.0, false);
+    click_at(&mut harness, at);
+    harness
+        .get_by_label(&format!("{} Add key", gw_plugin_api::icons::PLUS))
+        .click();
+    harness.run_steps(2);
+    let path = doc(&harness).paths()[0].clone();
+    let view = doc(&harness).views()[0].pose;
+    // From further away, with the layer active: both in sight.
+    harness
+        .state_mut()
+        .set_active_object(ActiveObject::Layer(0));
+    harness.state_mut().camera.distance *= 3.0;
+    harness.run_steps(2);
+
+    // Halfway between its two keys' eyes, the path's line (eased at both
+    // ends alike, it goes straight between them).
+    let mid = (path.keys[0].pose.eye + path.keys[1].pose.eye) / 2.0;
+    let at = screen_pos(&harness, mid);
+    click_at(&mut harness, at);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::Path(0))
+    );
+    assert_eq!(doc(&harness).selected_count(), 0, "nothing selected");
+    shot(&mut harness, "picked_path");
+    let at = screen_pos(&harness, view.eye);
+    click_at(&mut harness, at);
+    assert_eq!(
+        harness.state().shared.active_object,
+        Some(ActiveObject::View(0))
+    );
+    // The path is drawn by its overlay again from the frame after its
+    // handles last ran.
+    harness.run_steps(3);
+    shot(&mut harness, "picked_view");
+}
+
 /// The wheel over the timeline zooms it around the pointer, not the
 /// viewport's camera; double-clicking the strip that then shows the part
 /// shown shows all of it again.

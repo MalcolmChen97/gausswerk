@@ -1098,6 +1098,26 @@ impl Panel for PathSection {
         false
     }
 
+    fn pick(&mut self, ctx: &OverlayContext<'_>, pos: Pos2) -> Option<(ActiveObject, f32)> {
+        if self.playing.get() {
+            return None;
+        }
+        let canvas = Canvas::of_overlay(ctx);
+        let paths = ctx.document().paths().iter().enumerate();
+        paths
+            .filter(|(_, path)| path.visible)
+            .filter_map(|(k, path)| {
+                let line = canvas.line_distance(&path::eye_line(path), pos);
+                let keys = path
+                    .keys
+                    .iter()
+                    .filter_map(|key| canvas.camera_distance(&key.pose, KEY_SIZE, pos));
+                let nearest = line.into_iter().chain(keys).min_by(f32::total_cmp)?;
+                Some((ActiveObject::Path(k), nearest))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         if !std::mem::take(&mut self.bar_shown) {
             self.playing.set(false);
@@ -1117,13 +1137,17 @@ impl Panel for PathSection {
     }
 }
 
+/// How far a key's camera's frame is drawn from its eye, as a share of the
+/// distance to what it looks at.
+const KEY_SIZE: f32 = 0.12;
+
 /// Draws `path`: its eye's line, and a camera at each key; the active one
 /// brighter, named at its first key.
 fn draw_path(canvas: &Canvas<'_>, path: &CameraPath, active: bool) {
     let look = |name| Look {
         color: PATH,
         active,
-        size: 0.12,
+        size: KEY_SIZE,
         name,
     };
     canvas.line(&path::eye_line(path), &look(None));
