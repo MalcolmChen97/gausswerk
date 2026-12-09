@@ -67,7 +67,7 @@ impl SkyLightPipeline {
 
 /// The splats relighting's maps draw (the sun's and the sky directions'):
 /// the shown ones of casting or relit layers, listed by `sky_light.wgsl`'s
-/// `list`. Without it the maps drew every uploaded splat, hidden ones too.
+/// `list`, so hidden splats cast nothing and cost nothing.
 /// Made on first use (4 bytes per splat).
 pub(super) struct RelightList {
     pub listed: wgpu::Buffer,

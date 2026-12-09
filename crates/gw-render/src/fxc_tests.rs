@@ -3,8 +3,8 @@
 //! Without `dxcompiler.dll` next to the exe, wgpu's DX12 backend compiles
 //! shaders with FXC (`d3dcompiler_47.dll`, part of Windows). FXC refuses some
 //! HLSL that DXC, Vulkan and WebGPU accept: a dynamically indexed array inside
-//! a struct can't be written (error X3500), which once kept splats from
-//! showing on DX12. GPU tests usually run on Vulkan, so this translates each
+//! a struct can't be written (error X3500), and a shader that does doesn't
+//! build on DX12. GPU tests usually run on Vulkan, so this translates each
 //! entry point to HLSL with naga, as wgpu does, and compiles it with FXC.
 
 use naga::back::hlsl;

@@ -1477,8 +1477,7 @@ mod tests {
                 // ones), every ~2 cm.
                 let points = surface_points(&m.positions, &m.indices, 0.02);
                 let to_ref = index.distances(&points);
-                // Where the reference has nothing near (it covers less than
-                // the garden), the mesh isn't judged.
+                // Where the reference has nothing near, the mesh isn't judged.
                 let near: Vec<f32> = to_ref.iter().copied().filter(|&d| d < 0.5).collect();
                 let back = PointIndex::new(&points, 0.5).distances(&reference);
                 eprintln!(

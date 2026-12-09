@@ -4,7 +4,6 @@
 
 use glam::{Mat4, Quat, Vec3};
 pub use gw_core::UpAxis;
-use gw_core::bounds::robust_bounds;
 use gw_core::saved_view::ViewPose;
 
 /// A camera that orbits around a target point.
@@ -59,7 +58,7 @@ impl OrbitCamera {
     /// Straight up or down. The view matrix is built from the angles, so it
     /// stays well defined there (unlike a look-at with a fixed up vector).
     const MAX_PITCH: f32 = std::f32::consts::FRAC_PI_2;
-    pub const DEFAULT_FOV_DEGREES: f32 = 50.0;
+    const DEFAULT_FOV_DEGREES: f32 = 50.0;
 
     /// Rotation from world space into the canonical Y-up frame.
     fn world_to_canonical(&self) -> Quat {
@@ -240,17 +239,6 @@ impl OrbitCamera {
             -self.distance,
         );
         self.view_matrix().inverse().transform_point3(in_camera)
-    }
-
-    /// Aims at `points` (in local space, placed in the world by `model`) so that
-    /// the bulk of them fills the view, ignoring outliers.
-    pub fn frame_points(&mut self, points: &[[f32; 3]], model: Mat4) {
-        let Some((center, radius)) = robust_bounds(points) else {
-            return;
-        };
-        let (scale, _, _) = model.to_scale_rotation_translation();
-        let radius = radius * scale.abs().max_element();
-        self.frame_sphere(model.transform_point3(center), radius);
     }
 
     /// Orbits around `center`, far enough away that a sphere of `radius`

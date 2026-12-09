@@ -761,7 +761,12 @@ fn pack_range(
         let [x, y, z] = cloud.positions[i];
         let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
         let (scale, opacity_scale) = apply_filter_3d(cloud.scales[i], filter);
-        *center = [x, y, z, sigmoid(cloud.opacities[i]) * opacity_scale];
+        *center = [
+            x,
+            y,
+            z,
+            gw_core::primitive::sigmoid(cloud.opacities[i]) * opacity_scale,
+        ];
         *cov = covariance(scale, cloud.rotations[i]);
 
         let out = &mut sh[j * halves..][..coeffs * 3];
@@ -1992,11 +1997,6 @@ impl GpuSplats {
         self.pick.poll(device)
     }
 
-    /// Whether a pick is still being read back.
-    pub fn pick_pending(&self) -> bool {
-        self.pick.busy()
-    }
-
     /// The histograms asked for with [`SplatRenderer::histograms`], once
     /// they have been read back. Call every frame.
     pub fn poll_histograms(&mut self, device: &wgpu::Device) -> Option<Histograms> {
@@ -2039,10 +2039,6 @@ fn write_layers(queue: &wgpu::Queue, splats: &GpuSplats, frame: &FrameParams) ->
         queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
     }
     layers
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
 }
 
 /// 3D covariance `R S Sᵀ Rᵀ` (with `s` the linear scales) as its upper

@@ -318,9 +318,8 @@ pub(crate) mod tests {
     ///
     /// Every test shares one device, made by the first to ask. Tests run in
     /// parallel, and NVIDIA's Vulkan driver sometimes deadlocks when a device
-    /// is created while other threads create or use theirs (about one run in
-    /// ten when each test made its own, even with creation serialized). The
-    /// clones are handles to the same device.
+    /// is created while other threads create or use theirs, even with
+    /// creation serialized. The clones are handles to the same device.
     pub(crate) fn device() -> Option<(wgpu::Device, wgpu::Queue)> {
         // `OnceLock` runs the setup once; threads asking meanwhile wait for it.
         static DEVICE: std::sync::OnceLock<Option<(wgpu::Device, wgpu::Queue)>> =

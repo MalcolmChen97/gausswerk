@@ -595,10 +595,9 @@ fn splat_vertex(corner: vec2<f32>, ndc: vec2<f32>, major: vec2<f32>, minor: vec2
 }
 
 // The surface and sky occluder passes: shades in the vertex shader, a
-// triangle per splat (vertices 3i to 3i + 2), not instanced. Instances of a
-// few vertices each fill the vertex shader's waves poorly (on AMD GPUs a
-// wave can take a single instance), and every vertex shades its splat
-// again: a quad's four, a triangle's three.
+// triangle per splat (vertices 3i to 3i + 2), not instanced (see
+// `vs_projected`). Every vertex shades its splat again: a quad's four, a
+// triangle's three.
 @vertex
 fn vs_main(@builtin(vertex_index) vi: u32) -> VsOut {
     // The occluder passes draw the splats listed in `order` (contact
@@ -869,7 +868,8 @@ const TRIANGLE = array<vec2<f32>, 3>(
 // its end), so that the pixels the splats in front make opaque can be left
 // out of the rest (`SplatRenderer::paint_chunked`). One triangle instead of
 // a quad's two, and no instancing: instances of a few vertices fill the
-// vertex shader's waves poorly, so instanced quads are slower at any
+// vertex shader's waves poorly (on AMD GPUs a wave can take a single
+// instance), so instanced quads are slower at any
 // resolution, though triangles cover more pixels (`examples/render_bench.rs`
 // times the draw).
 //

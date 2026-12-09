@@ -80,7 +80,7 @@ struct GpuSetup {
 struct GpuOp {
     view: GpuView,
     slot: u32,
-    /// 1 to leave out splats the view's mesh hides (`project_emit`).
+    /// 1 to leave out splats behind the view's surface (`project_emit`).
     cull: u32,
     position_rate: f32,
     correct1: f32,
@@ -162,7 +162,7 @@ fn plan(views: usize, steps: usize) -> (Vec<Planned>, Vec<GpuOp>, usize, usize) 
         gpu.push(GpuOp {
             view: GpuView::zeroed(),
             slot: slot as u32,
-            // Training leaves out what the mesh hides; measuring draws all,
+            // Training leaves out what the view's surface hides; measuring draws all,
             // as the viewer does.
             cull: u32::from(kind == Kind::Train),
             position_rate: adam.position_rate,

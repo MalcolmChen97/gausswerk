@@ -1,7 +1,9 @@
-//! A short training pass after a bake: splats drawn as the renderer draws
-//! them are fitted to views of the mesh lit as it was baked
-//! ([`TrainViews`]), by gradient descent on every splat parameter at once,
-//! in compute shaders ([`TrainJob`], `train.wgsl`).
+//! Training splats against views ([`TrainViews`]): splats drawn as the
+//! renderer draws them are fitted by gradient descent on every splat
+//! parameter at once, in compute shaders ([`TrainJob`], `train.wgsl`).
+//! After a bake, the views are of the mesh lit as it was baked
+//! (`scene::MeshViews`); for Decimate's refine, of the original splats
+//! ([`SplatViews`]).
 //!
 //! The bake fits each splat's colors on its own, from the light at its
 //! center. Drawn together, overlapping splats blend: their colors mix,
@@ -80,7 +82,7 @@ pub trait TrainViews {
 /// view, usable as a render attachment and a copy's destination.
 pub struct ViewTargets<'a> {
     /// [`COLOR_FORMAT`]: per pixel, display color (sRGB-encoded, as splat
-    /// colors are) premultiplied by the mesh's coverage, and the coverage.
+    /// colors are) premultiplied by the view's coverage, and the coverage.
     pub colors: &'a wgpu::Texture,
     /// [`DEPTH_FORMAT`]: per pixel, how far along the camera's view
     /// direction the nearest surface is that the pixel's center sees, in
@@ -129,7 +131,7 @@ pub struct Trained {
 pub struct TrainReport {
     /// PSNR in dB over the views held out from training (all of them if
     /// too few to hold any out), on color premultiplied by coverage and on
-    /// coverage, over the pixels the mesh or the splats cover.
+    /// coverage, over the pixels the view or the splats cover.
     pub before: f64,
     pub after: f64,
     /// Views trained on, and held out.

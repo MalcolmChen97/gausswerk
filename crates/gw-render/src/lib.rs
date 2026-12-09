@@ -1,4 +1,5 @@
-//! wgpu renderer: splat pipeline, GPU depth sort, mesh pipeline.
+//! wgpu renderer: the splat pipeline and GPU depth sort, meshes and lighting
+//! (`scene`), relighting, views from other cameras and splat training.
 //!
 //! The renderer knows nothing about egui: from its paint callback, the app
 //! calls [`SplatRenderer::prepare`] and [`SplatRenderer::paint`] into a

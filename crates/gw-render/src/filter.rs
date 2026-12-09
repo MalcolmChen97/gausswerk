@@ -128,7 +128,7 @@ struct Shader<'a> {
     layer: Option<u16>,
 }
 
-/// Compiled filters and value shaders, shared by all clouds.
+/// Compiled plugin shaders of every kind, shared by all clouds.
 pub(crate) struct FilterPipelines {
     /// One layout for every shader: an automatic one would leave out the
     /// bindings a shader doesn't use, and so differ from shader to shader.

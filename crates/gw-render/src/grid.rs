@@ -41,7 +41,7 @@ impl GridFrame {
 
 /// The world axes along the ground for `up`, as (index into [`AXIS_COLORS`],
 /// direction): the first is X, the other whichever of Y and Z isn't up.
-pub fn ground_axes(up: UpAxis) -> [(usize, Vec3); 2] {
+fn ground_axes(up: UpAxis) -> [(usize, Vec3); 2] {
     match up {
         UpAxis::PosY | UpAxis::NegY => [(0, Vec3::X), (2, Vec3::Z)],
         UpAxis::PosZ | UpAxis::NegZ => [(0, Vec3::X), (1, Vec3::Y)],
