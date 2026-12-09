@@ -3,6 +3,7 @@
 //! use.
 
 pub mod gltf;
+mod gltf_splats;
 mod gltf_write;
 pub mod obj;
 mod write;

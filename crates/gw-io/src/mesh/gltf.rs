@@ -2,7 +2,8 @@
 //! with metallic-roughness PBR materials.
 //!
 //! Supported extensions: `KHR_texture_transform`,
-//! `KHR_materials_emissive_strength` and `KHR_materials_unlit`, plus
+//! `KHR_materials_emissive_strength`, `KHR_materials_unlit` and
+//! `KHR_gaussian_splatting` (splats, read by [`read_gltf_file`] alone), plus
 //! `KHR_materials_transmission` approximated as alpha blending (see
 //! [`transmission_alpha`]). Files that *require* others (such as Draco
 //! compression) are refused; optional ones are ignored with a warning.
@@ -12,51 +13,85 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::Mat4;
+use gltf::json::validation::Checked;
 use gltf::mesh::Mode;
 use gltf::texture::{MagFilter, MinFilter, WrappingMode};
 use gw_core::mesh::{
-    AlphaMode, Filter, Material, Mesh, MeshNode, MeshScene, Primitive, Sampler, TextureRef, Wrap,
+    AlphaMode, Filter, Material, Mesh, MeshFile, MeshNode, MeshScene, PlacedSplats, Primitive,
+    Sampler, TextureRef, Wrap,
 };
 
+use super::gltf_splats::{self as splats, SplatPrimitive};
 use super::{Resolver, decode_data_uri, decode_texture, percent_decode};
 use crate::IoError;
 
-const SUPPORTED_REQUIRED: [&str; 3] = [
+const SUPPORTED_REQUIRED: [&str; 4] = [
     "KHR_texture_transform",
     "KHR_materials_emissive_strength",
     "KHR_materials_unlit",
+    splats::EXTENSION,
 ];
+
+/// Splat primitives by mesh and primitive index.
+type SplatPrimitives = HashMap<(usize, usize), SplatPrimitive>;
 
 /// Whether `data` is a binary glTF (GLB) file.
 pub fn is_glb(data: &[u8]) -> bool {
     data.starts_with(b"glTF")
 }
 
-/// Parses and validates `data`. gltf-json 1.4.1's validation reads a
-/// primitive's POSITION accessor before checking it's there, and panics on
-/// a file naming one that isn't: the primitives' accessors are checked
-/// first.
-fn parse(data: &[u8]) -> Result<gltf::Gltf, IoError> {
+/// Parses and validates `data`, finding its splat primitives too.
+/// gltf-json 1.4.1's validation reads a primitive's POSITION accessor
+/// before checking it's there, and panics on a file naming one that isn't:
+/// the primitives' accessors are checked first.
+fn parse(data: &[u8]) -> Result<(gltf::Gltf, SplatPrimitives), IoError> {
     let invalid = |e: gltf::Error| IoError::Invalid(format!("glTF: {e}"));
     let gltf::Gltf { document, blob } =
         gltf::Gltf::from_slice_without_validation(data).map_err(invalid)?;
-    let json = document.into_json();
+    let splat_primitives = if is_glb(data) {
+        splats::find(&gltf::Glb::from_slice(data).map_err(invalid)?.json)?
+    } else {
+        splats::find(data)?
+    };
+    let mut json = document.into_json();
+    // Validation refuses attribute names it doesn't know, as the splats' are.
+    for &(m, p) in splat_primitives.keys() {
+        if let Some(primitive) = json.meshes.get_mut(m).and_then(|m| m.primitives.get_mut(p)) {
+            primitive
+                .attributes
+                .retain(|semantic, _| matches!(semantic, Checked::Valid(_)));
+        }
+    }
     let accessors = json.accessors.len();
     let missing = json.meshes.iter().flat_map(|m| &m.primitives).any(|p| {
         p.attributes.values().any(|a| a.value() >= accessors)
             || p.indices.is_some_and(|a| a.value() >= accessors)
-    });
+    }) || splat_primitives
+        .values()
+        .any(|s| s.attributes.values().any(|&a| a >= accessors));
     if missing {
         return Err(IoError::Invalid(
             "glTF: a mesh names an accessor that isn't there".into(),
         ));
     }
     let document = gltf::Document::from_json(json).map_err(invalid)?;
-    Ok(gltf::Gltf { document, blob })
+    Ok((gltf::Gltf { document, blob }, splat_primitives))
 }
 
+/// Reads a glTF's meshes, leaving out any splats it has.
 pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
-    let gltf = parse(data)?;
+    let file = read_gltf_file(data, resolve)?;
+    if file.scene.stats().meshes == 0 {
+        return Err(IoError::Invalid("glTF has no triangle meshes".into()));
+    }
+    Ok(file.scene)
+}
+
+/// Reads a glTF's meshes and its splats (`KHR_gaussian_splatting`
+/// primitives). Splats of a kernel it doesn't know are left out, with a
+/// warning.
+pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoError> {
+    let (gltf, splat_primitives) = parse(data)?;
     let unsupported: Vec<&str> = gltf
         .extensions_required()
         .filter(|e| !SUPPORTED_REQUIRED.contains(e))
@@ -89,12 +124,16 @@ pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
         .collect::<Result<Vec<_>, _>>()?;
 
     let mut reader = Reader {
+        document: &gltf.document,
         buffers: &buffers,
         resolve,
         images: HashMap::new(),
         materials: HashMap::new(),
         meshes: HashMap::new(),
         default_material: Arc::new(Material::default()),
+        splat_primitives: &splat_primitives,
+        splats_read: HashMap::new(),
+        splats: Vec::new(),
     };
 
     let mut scene = MeshScene::default();
@@ -112,12 +151,18 @@ pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
         }
     };
     for root in roots {
-        reader.add_node(&mut scene, &root, None, 0)?;
+        reader.add_node(&mut scene, &root, None, Mat4::IDENTITY, 0)?;
     }
-    if scene.nodes.iter().all(|n| n.mesh.is_none()) {
-        return Err(IoError::Invalid("glTF has no triangle meshes".into()));
+    let splats = reader.splats;
+    if splats.is_empty() && scene.nodes.iter().all(|n| n.mesh.is_none()) {
+        return Err(IoError::Invalid(
+            "glTF has no triangle meshes or splats".into(),
+        ));
     }
-    Ok(scene)
+    Ok(MeshFile {
+        splats,
+        ..MeshFile::new(scene)
+    })
 }
 
 /// A `data:` URI's payload, or a file next to the glTF.
@@ -131,6 +176,7 @@ fn load_uri(uri: &str, resolve: Resolver) -> Option<Vec<u8>> {
 
 /// Converts glTF objects once each, however often they're used.
 struct Reader<'a> {
+    document: &'a gltf::Document,
     buffers: &'a [Vec<u8>],
     resolve: Resolver<'a>,
     /// Decoded images by index; `None` if one failed (warned about once).
@@ -138,17 +184,25 @@ struct Reader<'a> {
     materials: HashMap<usize, Arc<Material>>,
     meshes: HashMap<usize, Arc<Mesh>>,
     default_material: Arc<Material>,
+    splat_primitives: &'a SplatPrimitives,
+    /// Splat primitives read: where in `splats` each went first (`None`
+    /// if it was left out), for the nodes that use it again.
+    splats_read: HashMap<(usize, usize), Option<usize>>,
+    splats: Vec<PlacedSplats>,
 }
 
 /// glTF allows deep hierarchies, but a cycle would recurse forever.
 const MAX_DEPTH: usize = 256;
 
 impl Reader<'_> {
+    /// Adds `node` and its children; `world`: its parent's transform
+    /// in the file's space.
     fn add_node(
         &mut self,
         scene: &mut MeshScene,
         node: &gltf::Node,
         parent: Option<usize>,
+        world: Mat4,
         depth: usize,
     ) -> Result<(), IoError> {
         if depth > MAX_DEPTH {
@@ -162,14 +216,63 @@ impl Reader<'_> {
         if let Some(extras) = node.extras() {
             read_node_extras(&mut out, extras.get());
         }
+        let world = world * local;
         out.mesh = match node.mesh() {
-            Some(mesh) => self.mesh(&mesh)?,
+            Some(mesh) => {
+                self.add_splats(node, &mesh, world)?;
+                self.mesh(&mesh)?
+            }
             None => None,
         };
         let index = scene.nodes.len();
         scene.nodes.push(out);
         for child in node.children() {
-            self.add_node(scene, &child, Some(index), depth + 1)?;
+            self.add_node(scene, &child, Some(index), world, depth + 1)?;
+        }
+        Ok(())
+    }
+
+    /// Places the splat primitives of `mesh`, used by `node`, at `world`.
+    fn add_splats(
+        &mut self,
+        node: &gltf::Node,
+        mesh: &gltf::Mesh,
+        world: Mat4,
+    ) -> Result<(), IoError> {
+        let keys: Vec<(usize, usize)> = (0..mesh.primitives().count())
+            .map(|p| (mesh.index(), p))
+            .filter(|key| self.splat_primitives.contains_key(key))
+            .collect();
+        let base = node.name().or_else(|| mesh.name()).unwrap_or_default();
+        for (n, key) in (1..).zip(&keys) {
+            let cloud = match self.splats_read.get(key) {
+                Some(&Some(first)) => self.splats[first].cloud.clone(),
+                Some(None) => continue,
+                None => {
+                    match splats::read(self.document, self.buffers, &self.splat_primitives[key]) {
+                        Ok(cloud) => {
+                            self.splats_read.insert(*key, Some(self.splats.len()));
+                            cloud
+                        }
+                        Err(IoError::Unsupported(what)) => {
+                            log::warn!("{what} aren't supported: left out");
+                            self.splats_read.insert(*key, None);
+                            continue;
+                        }
+                        Err(e) => return Err(e),
+                    }
+                }
+            };
+            let name = if keys.len() > 1 && !base.is_empty() {
+                format!("{base} {n}")
+            } else {
+                base.to_owned()
+            };
+            self.splats.push(PlacedSplats {
+                name,
+                transform: world,
+                cloud,
+            });
         }
         Ok(())
     }

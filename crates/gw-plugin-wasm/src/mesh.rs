@@ -15,8 +15,8 @@ use crate::engine::Resource;
 use crate::engine::format_err;
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::{
-    AlphaMode, Filter, Id, Material, Mesh, MeshNode, MeshScene, Primitive, Sampler, Texture,
-    TextureRef, Wrap,
+    AlphaMode, Filter, Id, Material, Mesh, MeshFile, MeshNode, MeshScene, Primitive, Sampler,
+    Texture, TextureRef, Wrap,
 };
 use gw_plugin_api::{MeshFormat, Resolver};
 
@@ -786,7 +786,7 @@ impl MeshFormat for WasmMeshFormat {
 
     /// Without the file's path, there are no files to fetch. Copies `data`:
     /// the app calls [`Self::read_from`].
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
         self.read_from(None, Arc::new(data.to_vec()), resolve)
     }
 
@@ -799,13 +799,16 @@ impl MeshFormat for WasmMeshFormat {
         path: Option<&Path>,
         data: Arc<Vec<u8>>,
         _resolve: Resolver<'_>,
-    ) -> Result<MeshScene, String> {
+    ) -> Result<MeshFile, String> {
         let call = crate::call::Call::ReadMesh {
             format: self.info.id.clone(),
             path: path.map(Path::to_path_buf),
             data,
         };
-        self.template.call(call, None)?.into_mesh()
+        self.template
+            .call(call, None)?
+            .into_mesh()
+            .map(MeshFile::new)
     }
 
     #[cfg(not(wcmp))]
@@ -814,7 +817,7 @@ impl MeshFormat for WasmMeshFormat {
         path: Option<&Path>,
         data: Arc<Vec<u8>>,
         _resolve: Resolver<'_>,
-    ) -> Result<MeshScene, String> {
+    ) -> Result<MeshFile, String> {
         let room = self.template.limits.host_memory;
         let files = Files::new(path, room);
         let id = self.info.id.clone();
@@ -829,7 +832,7 @@ impl MeshFormat for WasmMeshFormat {
             },
             |state| std::mem::take(&mut state.mesh),
         )?;
-        Ok(state.finish())
+        Ok(MeshFile::new(state.finish()))
     }
 
     /// The call owns the scene (`Arc`s of its meshes, copying nothing).

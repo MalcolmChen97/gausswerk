@@ -1237,3 +1237,64 @@ fn baked_meshes_are_shaded_by_the_scene_splats() {
     );
     assert!(under < aside - 0.3, "under the roof {under}, aside {aside}");
 }
+
+/// A mesh file's splats come in as splat layers beside its mesh layer,
+/// stood upright and placed as its meshes are, in one undo step; one with
+/// a shear has it baked in. Opened, they're the scene.
+#[test]
+fn a_mesh_files_splats_open_and_import_as_layers() {
+    use glam::Mat4;
+    use gw_core::mesh::{MeshFile, PlacedSplats};
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        return;
+    };
+    let app = harness.state_mut();
+    app.camera.up = UpAxis::NegY;
+    let shear = Mat4::from_scale(Vec3::new(1.0, 3.0, 1.0)) * Mat4::from_rotation_z(0.5);
+    let placed = |name: &str, transform| PlacedSplats {
+        name: name.into(),
+        transform,
+        cloud: splat_sphere(0.1, 50),
+    };
+    let file = MeshFile {
+        splats: vec![
+            placed("moved", Mat4::from_translation(Vec3::X)),
+            placed("", shear),
+        ],
+        ..MeshFile::new(red_quad(-0.1, 0.1, -0.1, 0.1, 0.0))
+    };
+    app.load_mesh_file("scene.glb".into(), file.clone(), true);
+    let d = doc(&harness);
+    let names: Vec<&str> = d.layers().iter().map(|l| l.name.as_str()).collect();
+    assert_eq!(names[1..], ["scene", "moved", "scene"]);
+    let upright = UpAxis::NegY.to_y_up().inverse();
+    let [mesh, moved, sheared] = [1, 2, 3].map(|l| d.layers()[l].transform);
+    // q and -q are the same rotation.
+    let upright_is = |q: glam::Quat| q.dot(upright).abs() > 1.0 - 1e-6;
+    assert!(upright_is(mesh.rotation) && upright_is(moved.rotation));
+    assert!(moved.translation.abs_diff_eq(upright * Vec3::X, 1e-6));
+    assert!(upright_is(sheared.rotation) && sheared.scale == Vec3::ONE);
+    let sphere = splat_sphere(0.1, 50);
+    let baked: Vec<Vec3> = (0..d.splats().len())
+        .filter(|&i| d.layer_of()[i] == 3)
+        .map(|i| Vec3::from(d.splats().positions[i]))
+        .collect();
+    let first = shear.transform_point3(sphere.positions[0].into());
+    assert!(
+        baked.iter().any(|p| p.abs_diff_eq(first, 1e-5)),
+        "the shear is in the splats"
+    );
+    harness.state_mut().undo_document();
+    assert_eq!(
+        doc(&harness).layers().iter().filter(|l| !l.removed).count(),
+        1
+    );
+
+    harness
+        .state_mut()
+        .load_mesh_file("scene.glb".into(), file, false);
+    let d = doc(&harness);
+    assert_eq!(d.layers().len(), 3);
+    assert_eq!(d.splats().len(), 100);
+    assert!(d.layers()[0].mesh_scene().is_some());
+}

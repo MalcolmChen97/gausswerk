@@ -1,13 +1,14 @@
 //! The built-in file formats, registered like any plugin's: thin adapters
 //! over `gw_io`. Splats: 3DGS PLY, SPZ, `.splat`, SOG, compressed PLY,
-//! `.ksplat` (read). Meshes: glTF (read and written as `.glb`), OBJ (read)
+//! `.ksplat` (read). Meshes: glTF, with its splats (read, and written as
+//! `.glb`), OBJ (read)
 //! and PLY (read by content, written as one mesh with vertex colors).
 //! Projects: `.gwproj`.
 
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};
-use gw_core::mesh::{FlatMesh, MeshScene};
+use gw_core::mesh::{FlatMesh, MeshFile, MeshScene};
 use gw_core::{SplatCloud, UpAxis};
 use gw_io::Format;
 use gw_io::project::{Project, ProjectSave};
@@ -101,8 +102,8 @@ impl MeshFormat for Gltf {
         true
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
-        gw_io::mesh::gltf::read_gltf(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::mesh::gltf::read_gltf_file(data, resolve).map_err(|e| e.to_string())
     }
 
     fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -126,8 +127,10 @@ impl MeshFormat for Obj {
         true
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
-        gw_io::mesh::obj::read_obj(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::mesh::obj::read_obj(data, resolve)
+            .map(MeshFile::new)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -161,8 +164,10 @@ impl MeshFormat for PlyMesh {
         false
     }
 
-    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshScene, String> {
-        gw_io::ply::read_mesh_ply(data, resolve).map_err(|e| e.to_string())
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
+        gw_io::ply::read_mesh_ply(data, resolve)
+            .map(MeshFile::new)
+            .map_err(|e| e.to_string())
     }
 
     fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -343,8 +348,8 @@ mod tests {
     fn read(registry: &Registry, name: &str, data: &[u8]) -> Option<usize> {
         match FileFormats::of(registry).reader_for(name, data) {
             Some(Reader::Mesh(format)) => {
-                let scene = format.read(data, &gw_io::mesh::no_files).unwrap();
-                Some(scene.stats().triangles)
+                let file = format.read(data, &gw_io::mesh::no_files).unwrap();
+                Some(file.scene.stats().triangles)
             }
             Some(Reader::Splats(_)) => None,
             Some(Reader::Project(_)) => panic!("{name}: read as a project"),

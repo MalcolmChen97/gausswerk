@@ -1,7 +1,7 @@
 //! File formats: what File → Open, Import and dropped files read splats,
 //! meshes and whole scenes with, and what File → "Save visible splat layers
 //! as", "Save visible mesh layers as" and "Export scene as" offer. The
-//! built-in PLY, SPZ, `.splat`, SOG, compressed PLY and `.ksplat` splats, glTF, OBJ and PLY meshes and
+//! built-in PLY, SPZ, `.splat`, SOG, compressed PLY and `.ksplat` splats, glTF (with its splats), OBJ and PLY meshes and
 //! `.gwproj` projects are registered this way too. Environment maps aren't;
 //! the app reads those itself.
 
@@ -9,7 +9,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-use gw_core::mesh::MeshScene;
+use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Document, SplatCloud, UpAxis};
 
 use crate::{Registry, ViewSettings};
@@ -103,7 +103,9 @@ pub trait SplatFormat: Send + Sync {
 pub type Resolver<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
 
 /// A mesh file format, read, written or both. Like [`SplatFormat`], used
-/// on worker threads, hence `Send + Sync`.
+/// on worker threads, hence `Send + Sync`. Its files may hold splats too,
+/// placed among the meshes ([`MeshFile::splats`], as glTF's are): the app
+/// adds a splat layer for each.
 pub trait MeshFormat: Send + Sync {
     /// Shown in menus and save dialogs, e.g. "glTF binary (.glb)".
     fn name(&self) -> &str;
@@ -137,8 +139,9 @@ pub trait MeshFormat: Send + Sync {
     }
 
     /// Reads a file; `resolve` fetches the files it refers to. Only called
-    /// if [`Self::can_read`].
-    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<MeshScene, String> {
+    /// if [`Self::can_read`]. A format whose files hold only meshes returns
+    /// [`MeshFile::new`].
+    fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         Err(format!("{} files can't be read", self.name()))
     }
 
@@ -155,7 +158,7 @@ pub trait MeshFormat: Send + Sync {
         path: Option<&Path>,
         data: Arc<Vec<u8>>,
         resolve: Resolver<'_>,
-    ) -> Result<MeshScene, String> {
+    ) -> Result<MeshFile, String> {
         let _ = path;
         self.read(&data, resolve)
     }

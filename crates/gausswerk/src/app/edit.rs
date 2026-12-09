@@ -4,8 +4,10 @@
 use eframe::{egui, egui_wgpu};
 use glam::{Mat4, Vec3};
 use gw_core::layer::{export_meshes, flatten};
-use gw_core::mesh::MeshScene;
-use gw_core::{Dirty, Document, Edit, Layer, LayerChange, LayerContent, NewLayer, SplatCloud};
+use gw_core::mesh::{MeshFile, MeshScene, PlacedSplats};
+use gw_core::{
+    Dirty, Document, Edit, History, Layer, LayerChange, Named, NewLayer, SplatCloud, Trs,
+};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::LayerParams;
 
@@ -102,6 +104,32 @@ pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerPar
 /// A file name without its extension.
 pub fn file_stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// The edit adding `layer` holding `content`, with its settings.
+fn add_layer((layer, content): (Layer, NewLayer)) -> Edit {
+    Edit::AddLayer {
+        settings: LayerChange::settings_of(&layer),
+        name: layer.name,
+        content,
+        select: false,
+    }
+}
+
+/// `m` as a layer's transform, if it is one: `None` for a shear (a
+/// scale along axes the rotation turned), which [`Trs`] can't hold.
+fn layer_transform(m: Mat4) -> Option<Trs> {
+    let trs = Trs::from_matrix(m);
+    let (a, b) = (
+        glam::Mat3::from_mat4(m),
+        glam::Mat3::from_mat4(trs.matrix()),
+    );
+    let size = a.to_cols_array().iter().fold(0.0f32, |s, v| s.max(v.abs()));
+    let same = (a - b)
+        .to_cols_array()
+        .iter()
+        .all(|d| d.abs() <= 1e-5 * size);
+    (same && trs.is_valid()).then_some(trs)
 }
 
 /// A sphere (center, radius) around the bulk of the splats and the visible
@@ -245,27 +273,85 @@ impl GausswerkApp {
         layer
     }
 
-    /// Adds a mesh layer to the scene.
-    pub(super) fn import_mesh_layer(&mut self, name: String, layer: Layer) {
-        if !self.can_edit() {
+    /// Opens a mesh file, or imports it into the scene (as one step): a
+    /// mesh layer for its meshes and a splat layer for each of its splats.
+    pub(super) fn load_mesh_file(&mut self, name: String, file: MeshFile, import: bool) {
+        let mut layers = self.mesh_file_layers(&name, file);
+        if import {
+            if !self.can_edit() {
+                return;
+            }
+            let mut edits: Vec<Edit> = layers.into_iter().map(add_layer).collect();
+            let edit = match edits.len() {
+                1 => edits.remove(0),
+                _ => Edit::Batch(edits),
+            };
+            self.edit(format!("Import {name}"), edit);
             return;
         }
-        let settings = LayerChange::settings_of(&layer);
-        let Layer {
-            name: layer_name,
-            content: LayerContent::Mesh(scene),
-            ..
-        } = layer
-        else {
-            return;
+        let (first, content) = layers.remove(0);
+        let mut doc = match content {
+            NewLayer::Splats(cloud) => {
+                let mut doc = Document::new(cloud, "");
+                *doc.layer_mut(0) = first;
+                doc
+            }
+            NewLayer::Mesh(_) => Document::with_layer(first),
         };
-        let add = Edit::AddLayer {
-            name: layer_name,
-            content: NewLayer::Mesh(scene),
-            settings,
-            select: false,
-        };
-        self.edit(format!("Import {name}"), add);
+        if !layers.is_empty() {
+            let edits = Edit::Batch(layers.into_iter().map(add_layer).collect());
+            let named = Named::new(format!("Open {name}"), edits, &doc);
+            // A new scene: its history starts after the layers are in.
+            if let Err(e) = History::default().apply(&mut doc, named) {
+                self.notify(Notice::Error, format!("{name}: {e}"));
+                return;
+            }
+        }
+        self.new_scene(name, doc);
+    }
+
+    /// The layers a mesh file's content goes in, never none: a mesh layer
+    /// for its meshes (as [`Self::mesh_layer`] makes) unless it holds
+    /// only splats, and a splat layer for each of its splats, placed and
+    /// stood upright as the meshes are.
+    fn mesh_file_layers(&self, name: &str, file: MeshFile) -> Vec<(Layer, NewLayer)> {
+        let MeshFile { scene, splats } = file;
+        let mut layers = Vec::new();
+        if scene.stats().meshes > 0 || splats.is_empty() {
+            let content = NewLayer::Mesh(scene.clone());
+            layers.push((self.mesh_layer(name, scene), content));
+        }
+        let upright = self.camera.up.to_y_up().inverse();
+        for placed in splats {
+            let PlacedSplats {
+                name: own,
+                transform,
+                mut cloud,
+            } = placed;
+            let transform = match layer_transform(Mat4::from_quat(upright) * transform) {
+                Some(trs) => trs,
+                // Shear, which a layer's transform can't hold, is baked in.
+                None => {
+                    let all: Vec<u32> = (0..cloud.len() as u32).collect();
+                    gw_core::transform::transform_splats(&mut cloud.slices_mut(), &all, transform);
+                    Trs {
+                        rotation: upright,
+                        ..Trs::IDENTITY
+                    }
+                }
+            };
+            let layer_name = if own.is_empty() {
+                file_stem(name).to_owned()
+            } else {
+                own
+            };
+            let layer = Layer {
+                transform,
+                ..Layer::new(layer_name)
+            };
+            layers.push((layer, NewLayer::Splats(cloud)));
+        }
+        layers
     }
 
     /// Saves the visible layers, flattened (layer transforms and colors baked

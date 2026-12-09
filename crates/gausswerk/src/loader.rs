@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
-use gw_core::mesh::MeshScene;
+use gw_core::mesh::{MeshFile, MeshScene};
 pub use gw_plugin_api::FileFormats as Formats;
 use gw_plugin_api::{MeshFormat, ProjectFormat, Reader, Scene, SplatFormat, WriteSeek};
 
@@ -34,7 +34,8 @@ pub enum Content {
         /// The file says it was trained with anti-aliasing (Mip-Splatting).
         antialiased: bool,
     },
-    Mesh(MeshScene),
+    /// A mesh file's meshes, and any splats it places among them.
+    Mesh(MeshFile),
     Environment(HdrImage),
     /// A whole scene, from a project format.
     Project {
@@ -161,9 +162,14 @@ fn read_with_formats(
                 antialiased: file.antialiased,
             })
         }
-        Some(Reader::Mesh(format)) => format
-            .read_from(path, Arc::clone(bytes), resolve)
-            .map(Content::Mesh),
+        Some(Reader::Mesh(format)) => {
+            let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
+            for placed in &mut file.splats {
+                let order = placed.cloud.morton_order();
+                placed.cloud.permute(&order);
+            }
+            Ok(Content::Mesh(file))
+        }
         Some(Reader::Project(format)) => format.read(bytes, resolve).map(|mut scene| {
             // A format that kept a share of the document leaves it as it
             // is (`open_project` then refuses it).
@@ -869,12 +875,10 @@ mod tests {
             path: Option<&std::path::Path>,
             _: Arc<Vec<u8>>,
             _: gw_io::Resolver,
-        ) -> Result<MeshScene, String> {
+        ) -> Result<MeshFile, String> {
             let name = path.map_or("none".into(), |p| p.display().to_string());
-            Ok(MeshScene::single(gw_core::mesh::Mesh::new(
-                name,
-                Vec::new(),
-            )))
+            let mesh = gw_core::mesh::Mesh::new(name, Vec::new());
+            Ok(MeshFile::new(MeshScene::single(mesh)))
         }
     }
 
@@ -888,7 +892,7 @@ mod tests {
             let content =
                 read_with_formats("m.where", path, &empty, &gw_io::mesh::no_files, &formats);
             match content {
-                Ok(Content::Mesh(scene)) => scene.nodes[0].name.clone(),
+                Ok(Content::Mesh(file)) => file.scene.nodes[0].name.clone(),
                 _ => panic!("not read as a mesh"),
             }
         };
@@ -915,7 +919,7 @@ mod tests {
             _: Option<&std::path::Path>,
             _: Arc<Vec<u8>>,
             _: gw_io::Resolver,
-        ) -> Result<MeshScene, String> {
+        ) -> Result<MeshFile, String> {
             panic!("a reader's bug")
         }
     }

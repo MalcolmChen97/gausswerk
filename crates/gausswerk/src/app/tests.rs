@@ -16,7 +16,10 @@ use super::picking::{Pick, PickUse};
 use super::*;
 use glam::Vec3;
 use gw_core::faces;
-use gw_core::{DepthLimit, Faces, LayerChange, NewLayer, SelectionMode, SelectionShape, Splats};
+use gw_core::{
+    DepthLimit, Faces, Layer, LayerChange, LayerContent, NewLayer, SelectionMode, SelectionShape,
+    Splats,
+};
 use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
 use gw_render::{Projection, UpAxis};
@@ -32,6 +35,31 @@ mod shell;
 mod third_party_plugins;
 mod tools;
 mod transform;
+
+impl GausswerkApp {
+    /// Adds `layer`, a mesh layer made for a test, to the scene.
+    pub(super) fn import_mesh_layer(&mut self, name: String, layer: Layer) {
+        if !self.can_edit() {
+            return;
+        }
+        let settings = LayerChange::settings_of(&layer);
+        let Layer {
+            name: layer_name,
+            content: LayerContent::Mesh(scene),
+            ..
+        } = layer
+        else {
+            return;
+        };
+        let add = Edit::AddLayer {
+            name: layer_name,
+            content: NewLayer::Mesh(scene),
+            settings,
+            select: false,
+        };
+        self.edit(format!("Import {name}"), add);
+    }
+}
 
 /// A 100 × 100 grid of small splats in the z = 0 plane, x and y in [-1, 1].
 fn grid_cloud() -> SplatCloud {

@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use gw_plugin_api::glam::{Mat3, Mat4};
-use gw_plugin_api::gw_core::mesh::{FlatMesh, Material, Mesh, MeshScene, Primitive};
+use gw_plugin_api::gw_core::mesh::{FlatMesh, Material, Mesh, MeshFile, MeshScene, Primitive};
 use gw_plugin_api::{MeshFormat, Resolver};
 
 pub struct OffFormat;
@@ -38,7 +38,7 @@ impl MeshFormat for OffFormat {
     }
 
     /// OFF files refer to no other files, so `_resolve` goes unused.
-    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<MeshScene, String> {
+    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         let text = std::str::from_utf8(data).map_err(|_| "not a text file")?;
         // Numbers, with comments and blank lines left out.
         let mut lines = text
@@ -82,7 +82,8 @@ impl MeshFormat for OffFormat {
         // `Primitive::new` works out normals and drops faces with indices out
         // of range.
         let primitive = Primitive::new(positions, None, indices, Arc::new(Material::default()));
-        Ok(MeshScene::single(Mesh::new("OFF mesh", vec![primitive])))
+        let mesh = Mesh::new("OFF mesh", vec![primitive]);
+        Ok(MeshFile::new(MeshScene::single(mesh)))
     }
 
     fn write(&self, scene: &MeshScene, out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -109,7 +110,9 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Result<MeshScene, String> {
-        OffFormat.read(text.as_bytes(), &|_| None)
+        OffFormat
+            .read(text.as_bytes(), &|_| None)
+            .map(|file| file.scene)
     }
 
     #[test]
@@ -128,7 +131,7 @@ mod tests {
         let mut written = Vec::new();
         OffFormat.write(&scene, &mut written).unwrap();
         assert!(OffFormat.sniff(&written));
-        let again = OffFormat.read(&written, &|_| None).unwrap();
+        let again = read(std::str::from_utf8(&written).unwrap()).unwrap();
         assert_eq!(again.stats().triangles, 2);
         assert_eq!(again.stats().vertices, 4);
     }

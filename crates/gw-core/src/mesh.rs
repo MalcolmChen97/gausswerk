@@ -453,6 +453,39 @@ pub struct MeshScene {
     pub nodes: Vec<MeshNode>,
 }
 
+/// What a mesh file holds: its meshes, and any splats placed among them
+/// (as a glTF's `KHR_gaussian_splatting` primitives are). Build it with
+/// [`MeshFile::new`], adding the splats with the struct update syntax,
+/// `MeshFile { splats, ..MeshFile::new(scene) }`, so that fields added
+/// later get their defaults.
+#[derive(Clone, Debug, Default)]
+pub struct MeshFile {
+    /// Has no meshes when the file holds only splats.
+    pub scene: MeshScene,
+    pub splats: Vec<PlacedSplats>,
+}
+
+impl MeshFile {
+    /// Just the meshes.
+    pub fn new(scene: MeshScene) -> Self {
+        Self {
+            scene,
+            splats: Vec::new(),
+        }
+    }
+}
+
+/// Splats in a mesh file, where the file puts them.
+#[derive(Clone, Debug)]
+pub struct PlacedSplats {
+    /// What the file calls them (their node or mesh); empty if nothing.
+    pub name: String,
+    /// From the splats' own space to the file's, which is its meshes'
+    /// (a root node's space).
+    pub transform: Mat4,
+    pub cloud: crate::SplatCloud,
+}
+
 /// Triangle and vertex counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct MeshStats {

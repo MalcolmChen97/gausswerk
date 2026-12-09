@@ -16,6 +16,9 @@ only.
   Mip-Splatting's 3D filter baked in. gwcli writes it for outputs named `.compressed.ply`.
 - **`.ksplat`** (GaussianSplats3D's format) opens, at any of its three compression levels
   and with its SH, in the app and in gwcli.
+- **glTF splats** (`KHR_gaussian_splatting`, Khronos's standard for splats in glTF) open
+  and import: each splat primitive becomes a splat layer, placed by its node as the file's
+  meshes are, which come in as a mesh layer beside them. Quantized attributes are read too.
 - **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
   or JPEG file, as the viewport shows it (lit, with meshes, the background and the
   environment) but without the grid, the selection's tint or handles. Its size is the
@@ -61,6 +64,9 @@ only.
 
 ### Plugin API
 
+- **Breaking: `MeshFormat::read` and `read_from` return a `MeshFile`** (`gw_core::mesh`),
+  the meshes and any splats placed among them (`PlacedSplats`, a splat layer each): wrap
+  what they returned in `MeshFile::new(scene)`.
 - `Request::SaveFile` asks where to save a file (the save dialog, a download on the web),
   answered with a `FileTarget` a job writes once.
 - `ViewOutput::Shown { transparent }` draws the whole scene as the viewport shows it, into a

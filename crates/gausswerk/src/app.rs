@@ -404,14 +404,7 @@ impl GausswerkApp {
                     self.set_cloud(loaded.name, cloud);
                 }
             }
-            Content::Mesh(scene) => {
-                let layer = self.mesh_layer(&loaded.name, scene);
-                if import {
-                    self.import_mesh_layer(loaded.name, layer);
-                } else {
-                    self.new_scene(loaded.name, Document::with_layer(layer));
-                }
-            }
+            Content::Mesh(file) => self.load_mesh_file(loaded.name, file, import),
             Content::Environment(image) => self.load_environment(image, loaded.path),
             // Projects always replace the scene.
             Content::Project { scene, native } => {

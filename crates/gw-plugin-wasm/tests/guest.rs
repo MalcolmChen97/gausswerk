@@ -3797,7 +3797,7 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let (text, read) = elsewhere(move || {
         let mut data = Vec::new();
         stl.write(&scene, &mut data)?;
-        let read = stl.read(&data, &|_| None)?;
+        let read = stl.read(&data, &|_| None)?.scene;
         Ok::<_, String>((String::from_utf8(data).unwrap(), read))
     })
     .expect("written and read");
@@ -3849,7 +3849,8 @@ stl ./parts/tri.stl 0 0 3
     };
     let scene = format
         .read_from(Some(&path), Arc::new(list.as_bytes().to_vec()), &|_| None)
-        .expect("read");
+        .expect("read")
+        .scene;
     assert_eq!(scene.nodes.len(), 3);
     let meshes: Vec<_> = scene
         .nodes
@@ -3879,7 +3880,8 @@ stl ./parts/tri.stl 0 0 3
     let twice = "gwlist\nstl parts/tri.stl\nstl parts/tri.stl 1 0 0\n";
     let scene = format
         .read_from(Some(&path), Arc::new(twice.as_bytes().to_vec()), &|_| None)
-        .unwrap();
+        .unwrap()
+        .scene;
     let [a, b] = [0, 1].map(|n| scene.nodes[n].mesh.clone().unwrap());
     assert!(Arc::ptr_eq(&a, &b));
 
