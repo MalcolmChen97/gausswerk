@@ -1,22 +1,17 @@
 //! The two rails at the viewport's left edge (`docs/ux-grammar.md`, "Two
-//! rails"): every tool and command has a button of its own, in sight all
-//! the time, so a first-time or occasional user finds one by looking rather
-//! than by remembering where it was put.
+//! rails"):
 //!
 //! - The tools rail, at the top, holds the tools and the one-click actions
 //!   (menu items with a role, [`gw_plugin_api::MenuItem::role`], such as
 //!   Crop). The active tool's button is filled; its options are in the
 //!   options bar beside the rail.
-//! - The commands rail, at the bottom, holds the commands: the dialogs,
-//!   then the commands with handles (tools with a main action,
+//! - The commands rail, at the bottom, holds the commands: panels, then the
+//!   commands with handles (tools with a main action,
 //!   [`gw_plugin_api::Tool::action`], such as Align). The open command's
 //!   button has an accent outline ([`command_button`]); its panel opens
 //!   beside the rail.
 //!
-//! A tool and a command are often in use at once (Box Select active while
-//! Decimate is open): on separate rails, the filled button and the
-//! outlined one don't read as the same kind of state. Both rails are two
-//! buttons wide, grouped by [`Role`] in [`Role::ALL`]'s order: a role's
+//! Both rails are two buttons wide, grouped by [`Role`] in [`Role::ALL`]'s order: a role's
 //! buttons start a row, and a line divides the roles. When the viewport is
 //! too short for both, the commands rail folds into one button whose
 //! flyout holds the same grid ([`commands_flyout`]).

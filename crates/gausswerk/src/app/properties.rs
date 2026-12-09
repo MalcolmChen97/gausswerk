@@ -13,8 +13,8 @@ use super::GausswerkApp;
 use super::shared::Shared;
 
 /// The section open for each kind of object: switching between a splat
-/// layer, a mesh layer, a node, a crop volume, a measurement, a saved view
-/// and the scene keeps each one's.
+/// layer, a mesh layer, a node, a crop volume, a measurement, a saved view,
+/// a camera path and the scene keeps each one's.
 #[derive(Default)]
 pub(super) struct OpenSections {
     splats: Open,
@@ -27,7 +27,7 @@ pub(super) struct OpenSections {
     scene: Open,
 }
 
-/// Which section is open for a kind of layer.
+/// Which section is open for a kind of object.
 #[derive(Default)]
 enum Open {
     /// None picked yet: the first one is open.

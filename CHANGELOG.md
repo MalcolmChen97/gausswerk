@@ -18,17 +18,17 @@ only.
   file downloads.
 - **Saved views**: Save View (View menu, and the tools rail's Output group) keeps the camera
   as an object of the scene, listed under Views in the outliner, with an eye that shows or
-  hides its camera in the viewport and a button that goes there. Its Viewpoint section holds where it is, what it looks at, its
-  field of view and projection, and Set from viewport makes it the camera as it is now.
+  hides its camera in the viewport and a button that goes there. Its Viewpoint section
+  holds where it is, what it looks at, its field of view and projection, and Set from viewport makes it the camera as it is now.
   Views are saved with the project, and move with the scene when it's levelled or rescaled.
   Clicking a view's camera in the viewport picks it, with any tool, as do a camera path's
-  line and cameras (`docs/ux-grammar.md`, "Objects of the scene"). While a view is active,
+  line and cameras. While a view is active,
   a dot at its camera's eye moves it (still looking at what it did), and a ring where it
   looks aims it at the surface under the pointer.
 - **Camera paths**: New Camera Path (View menu, and the tools rail's Output group) starts a
   fly-through at the camera, listed under Paths in the outliner and drawn in the viewport as
-  the line its camera takes. While it's active its timeline shows at the viewport's bottom: Play, Loop, its length, a ruler that
-  moves the playhead anywhere along it, Follow (the camera moves with the playhead; moving
+  the line its camera takes. While it's active its timeline shows at the viewport's bottom:
+  Play, Loop, its length, a ruler that moves the playhead anywhere along it, Follow (the camera moves with the playhead; moving
   the camera turns it off, so a shot framed for a new key stays while the playhead goes to
   its time), the keys under the ruler to drag in time (the wheel zooms in around the
   pointer, and a strip under the keys shows and scrolls the part shown), and a button that

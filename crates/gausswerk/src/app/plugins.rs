@@ -98,7 +98,7 @@ pub(super) struct Approval {
     pub(super) refused: Option<BTreeSet<String>>,
     /// The SHA-256 (hex) of the file the user allowed: another file, an
     /// update or one that only says it's this plugin, is asked about again.
-    /// `None` for approvals kept before files were told apart.
+    /// `None`: no file was allowed, so any file is asked about.
     #[serde(default)]
     pub(super) sha256: Option<String>,
     /// The version its manifest gave when the user allowed it, to say what

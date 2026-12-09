@@ -219,10 +219,6 @@ impl GausswerkApp {
         }
     }
 
-    /// The instructions' text: how to use what's active with the mouse and
-    /// keys, as it is now, its parts joined by " · " (`instruction_rows`
-    /// splits them). The camera's controls while navigating or with no
-    /// tool; F1 lists all of them.
     /// The instructions' heading: the active tool's name, or what the
     /// mouse does in its place.
     pub(super) fn instruction_heading(&mut self) -> String {
@@ -575,8 +571,6 @@ fn separated(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     }
 }
 
-/// Set / Add / Subtract / Intersect, and "Whole Gaussian" for tools
-/// selecting with shapes.
 /// The selection mode and "Whole Gaussian", as far as `shared` has them.
 fn selection_mode_ui(ui: &mut egui::Ui, settings: &mut SelectionSettings, shared: SharedOptions) {
     if shared.selection_mode {

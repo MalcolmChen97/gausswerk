@@ -1,5 +1,6 @@
 //! Bodies that fold open and closed over a moment, under a header that
-//! stays: the sections in Properties and the command panel's settings.
+//! stays: the sections in the context area and the command panel's
+//! settings.
 
 use eframe::egui;
 

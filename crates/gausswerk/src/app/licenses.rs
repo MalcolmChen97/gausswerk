@@ -23,7 +23,7 @@ const TEXT: &str = concat!(
 );
 
 /// `TEXT` split into lines once, so the window can lay out only the visible
-/// ones: one label holding all ~6000 lines would be tessellated every frame.
+/// ones: one label holding all of them would be tessellated every frame.
 fn lines() -> &'static [&'static str] {
     // `OnceLock` runs the closure on first use; the `&'static str`s borrow
     // from `TEXT`, which lives for the whole program.

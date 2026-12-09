@@ -1,11 +1,11 @@
 # Testing
 
-- GPU tests create their own device (dev-dependency `wgpu` with default backends) and skip
+- GPU tests run on a test-only device (dev-dependency `wgpu` with default backends) and skip
   when no adapter exists. `GW_TEST_FALLBACK_ADAPTER=1` runs them on WARP; `WGPU_BACKEND=dx12`
   etc. picks a backend. Each test binary shares one device (gw-render's test `device()`,
   `shared_gpu()` in the app tests, both a `OnceLock`): creating a Vulkan device while other test
   threads create or use theirs intermittently deadlocks on NVIDIA, even with creation behind a
-  mutex. New GPU tests must use those helpers, never create their own device.
+  mutex. New GPU tests must use those helpers and never create a device.
 - CI (`.github/workflows/ci.yml`, on pushes to main that change more than docs, and on pull
   requests): fmt, `cargo deny` (advisories only warn), clippy with `-D warnings` (the
   workspace, the app with its optional features, the web build), the app without default
@@ -21,7 +21,7 @@
   never ask for more than 256 MB at once (a capped global allocator, which names the case
   and prints a backtrace before the binary aborts). Fixed seed, ~2 s.
 - `gausswerk/src/app/tests.rs` and `tests/*.rs` (a module per area: selection, shell,
-  camera, transform, layers, meshes, lighting, tools, third-party plugins; the shared
+  camera, transform, layers, meshes, lighting, output, tools, third-party plugins; the shared
   helpers in `tests.rs`): end-to-end UI tests with `egui_kittest` (real app, wgpu,
   simulated input; selection, fly, gizmos, themes, duplicate/paste/layers/merge, import,
   hide/lock with rendered-pixel checks, GPU capacity across undo/redo; with
@@ -94,10 +94,9 @@
     gausswerk.frames(10)`.
 - DX12 without `dxcompiler.dll` (the usual case) compiles shaders with FXC, which refuses
   some HLSL that DXC, Vulkan and WebGPU take: a dynamically indexed array inside a struct
-  can't be written (`X3500`), and a shader that does doesn't build on DX12. gw-render's `fxc_tests` (Windows only, no
-  GPU) translates every entry point to HLSL with naga as wgpu does and
-  compiles it with `d3dcompiler_47.dll`; a new shader module goes into its `modules()`.
+  can't be written (`X3500`), and a shader that does doesn't build on DX12. gw-render's
+  `fxc_tests` (Windows only, no GPU) translates every entry point to HLSL with naga as wgpu
+  does and compiles it with `d3dcompiler_47.dll`; a new shader module goes into its
+  `modules()`.
 - Don't drive the native app with OS-level input (SendInput/PostMessage): it can hit other
   windows, and posted messages don't work anyway (winit sees the real cursor leave).
-- When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
-  (perl treats it as alternation and edits the wrong place); use the editor tool instead.

@@ -7,8 +7,9 @@
 //! wakes it, and is acted on in the next frame ([`GausswerkApp::receive_sandboxed`])
 //! by the same code as on the desktop.
 //!
-//! A call into a plugin can't be stopped there (until each plugin gets a
-//! worker of its own), so the host marks each while it runs, in the site's
+//! A call on the page's thread (menus, panels and tools; everything in the
+//! single-threaded build) can't be stopped, so the host marks each while
+//! it runs, in the site's
 //! localStorage ([`LocalMarks`]): one that never returns hangs the page,
 //! which the user closes, and its mark is still there at the next start,
 //! which switches that plugin off (its rights taken back, as if the user

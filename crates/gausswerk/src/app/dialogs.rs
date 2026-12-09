@@ -9,20 +9,12 @@
 //! hidden.
 //!
 //! A command whose panel has an action ([`gw_plugin_api::Panel::action`])
-//! goes the same way for every plugin, with `Close  Esc` and the action's
-//! button with `Enter` at its bottom. Set up: the result line above them,
-//! the reason the action can't run under them. Running: the action's button
-//! and the settings are disabled; the job's progress shows in the header,
-//! and `Cancel  Esc` in Close's place cancels it, changing nothing. Applied: the panel folds to its header, which reads the
-//! result in place of a toast; unfolded, `Close  Esc`, and once a setting
-//! changes (the panel's [`gw_plugin_api::Panel::save_settings`] differ from
-//! the run's, or it keeps none) Update replaces the result: it undoes it and
-//! runs again, if the action, asked on the document without the result, can. Cancelling an Update brings back the result it was replacing. Once its result is no longer the history's last step (an
-//! undo, another edit), or the layer that was active when it landed no
-//! longer is, there's nothing left to adjust: it's set up again, with its
-//! settings. It stays open until another command opens, or Cancel or Close. Running
-//! again on top of a result is opening the command again. Its header folds
-//! it to one line.
+//! goes the same way for every plugin, through the lifecycle in
+//! `docs/ux-grammar.md` ("Commands"): set up, running (progress in the
+//! header, `Cancel  Esc` in Close's place), applied (folded to its header,
+//! which reads the result; Update replaces it once a setting changes, and
+//! cancelling an Update brings it back), and set up again once its result is
+//! no longer the history's last step or its layer no longer active.
 //!
 //! The command opened last opens again with F4 ([`REPEAT`]), with the
 //! settings it kept; it doesn't run. Escape stops the command's job, or

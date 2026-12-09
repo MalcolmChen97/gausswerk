@@ -1135,8 +1135,7 @@ mod tests {
             changed
         );
         assert_eq!(approval.change("another", None).as_deref(), changed);
-        // Nothing to compare with: kept before files were told apart, or
-        // never allowed.
+        // Nothing to compare with: no file's hash, or never allowed.
         let unhashed = Approval {
             sha256: None,
             ..approval.clone()

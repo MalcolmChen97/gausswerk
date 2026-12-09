@@ -233,7 +233,8 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 ## File formats
 
 - glTF `KHR_gaussian_splatting` import/export.
-- PlayCanvas compressed PLY (`chunk` element, currently refused in `ply.rs`).
+- PlayCanvas compressed PLY (`chunk` element, refused in `ply.rs`).
+- `.ksplat` (GaussianSplats3D's format).
 - SOG: unbundled `meta.json` folders.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
   splat-transform's, by far on near-constant images.
@@ -257,7 +258,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 ### Other
 
-- DX12 with FXC: every shader builds now (`fxc_tests` keeps it so), but FXC is slow on the big
+- DX12 with FXC: every shader builds (`fxc_tests` keeps it so), but FXC is slow on the big
   ones (`cs_project` and the splat vertex shader) at start-up. wgpu's default
   `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
   (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
@@ -270,7 +271,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
 - Lower memory peaks when big edits add splats. Duplicating most of a big scene peaks at
-  about three times the memory it started with. What's left is mostly GPU buffers, which
+  several times the memory it started with. What's left is mostly GPU buffers, which
   Windows charges commit for: they're sized for 1.25× the splats, and
   `SplatRenderer::resize` keeps the old data buffers alive next to the new until its copy is
   done (it frees the working buffers first). Ideas:
@@ -298,7 +299,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
   parallel loops on a rayon pool of workers, the UI thread's loops on a pool of it and
   workers) is in place. Open:
   - Work the UI thread still waits for, though on every core now: the walk source
-    (`CollisionSource::new` reads the document; a `Snapshot` can now go to a worker), applying and undoing big commands, `sync_gpu`.
+    (`CollisionSource::new` reads the document; a `Snapshot` can go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
   - Sandboxed plugins on the web: in place, with what's left under Plugin API above.
 
@@ -339,7 +340,7 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 - More than one GPU batch in flight, if the frame-paced bake is slow.
 - Spacing from the scene's splat size.
 - Bounce light: depth-peeled sky maps for "outdoors with cover", or a BVH for interiors.
-- Sky map clusters for big scenes (a 30 m garden gets ~3 cm texels).
+- Sky map clusters for big scenes (a texel is 1/512 of the region's radius).
 - Refine (`gw-render/src/train`) faster: the backward pass's per-tile sums (36 threads
   summing 64 values while the rest wait) with subgroup operations where the device has
   them, `timing_a_step_at_a_million_splats` to measure. Less GPU memory (about 1 GB at a
@@ -367,8 +368,8 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 - Thin sheets seen from one side by noisy views (a lawn) lose their surface where they lie
   half a cell or more above a plane of samples: the sample under the surface is then the
-  only solid one, and the blur takes it under the level (8 % holes in the lawn test with
-  its lawn on a plane, none at 0.1–0.3 cells above one). A deeper TSDF behind the surface
+  only solid one, and the blur takes it under the level (the lawn test shows it with its
+  lawn on a plane, not at 0.1–0.3 cells above one). A deeper TSDF behind the surface
   (1.5 cells) didn't help and broke the railing and sharpening tests.
 - Tiles on multiples of the tile size too, so parts meshed one by one (without blockers)
   also simplify alike, not only share their samples.
@@ -435,7 +436,7 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   (`wire_impls`) and `tests/guest.rs`, gw-core's `faces.rs` (geometry edits, strokes), the
   meshing op's tiles and sharpening, gw-io's project manifest, mesh PLY and capture priors,
   the app's `jobs.rs` (bake, views), `frame.rs` (mesh draws) and `viewport.rs` (navigation),
-  the plugins' `output/paths.rs` (timeline), `attributes` (histogram) and `layers` (crop
+  the plugins' `output` crate's `paths.rs` (timeline), `attributes` (histogram) and `layers` (crop
   volumes, and one rename editor for four kinds of row), the app tests' `tools.rs` and
   `shell.rs`.
 - gw-core keeps about 25 `#[cfg(test)]` command constructors beside `Edit`: their tests

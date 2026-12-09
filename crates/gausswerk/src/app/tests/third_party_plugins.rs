@@ -152,10 +152,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     harness.step();
     let kept = selected(&harness);
     assert!((2_200..2_800).contains(&kept), "kept {kept}");
-    assert_eq!(
-        harness.state().history.undo_name(),
-        Some("Thin Out Selection")
-    );
+    assert_eq!(harness.state().history.undo_name(), Some("Halve Selection"));
 }
 
 /// The example's Height Filter panel: a WGSL rule run on the GPU, counting

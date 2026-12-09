@@ -6,9 +6,9 @@
 //!
 //! Each part reads on its own ([`Lenient`]): one that no longer reads (its
 //! type changed in an update, say a settings struct) keeps the app's
-//! default, and the others still load. Read as one, a part that failed lost
-//! them all, the sandboxed plugins' approvals among them, and the next save
-//! wrote the defaults over them.
+//! default, and the others still load. Read as one, a part that fails would
+//! lose them all, the sandboxed plugins' approvals among them, and the next
+//! save would write the defaults over them.
 //!
 //! To save something new, add a field here (it's absent in state saved
 //! before it, and reads as `None`), fill it in [`GausswerkApp::persisted`]
@@ -49,11 +49,12 @@ pub(super) struct Persisted {
     pub(super) navigation: Lenient<NavigationSettings>,
     /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
     pub(super) plugin_settings: Lenient<BTreeMap<String, String>>,
-    /// The rights the user allowed sandboxed plugins, by file name.
+    /// The rights the user allowed sandboxed plugins, by plugin id
+    /// ([`super::plugins::Approvals`]).
     pub(super) plugin_approvals: Lenient<plugins::Approvals>,
     /// The commands last run from the command palette, most recent first.
     pub(super) palette_recent: Lenient<Vec<String>>,
-    /// The titles of the dialogs opened last, most recent first.
+    /// The titles of the commands opened last, most recent first.
     pub(super) dialogs_recent: Lenient<Vec<String>>,
     /// The height the column's divider was dragged to (`None`: it fits the
     /// outliner).
@@ -66,8 +67,7 @@ pub(super) struct Persisted {
 }
 
 /// One part of the saved state, `None` if it was missing or didn't read.
-/// Written as its value alone, so the saved text is as for a plain field
-/// (and state saved before parts were lenient still reads).
+/// Written as its value alone, so the saved text is as for a plain field.
 pub(super) struct Lenient<T>(pub(super) Option<T>);
 
 impl<T> Default for Lenient<T> {
@@ -221,8 +221,8 @@ impl GausswerkApp {
 mod tests {
     use super::*;
 
-    /// State saved as it was before parts were read on their own, with a
-    /// theme that's gone and a dock layout, which the app no longer has.
+    /// Saved state with parts this build can't read: a theme it doesn't
+    /// have, and a field it doesn't know (`dock`).
     const OLD: &str = r#"(
         dock: (surfaces: [Gone(1)], translations: ()),
         theme: NoSuchTheme,

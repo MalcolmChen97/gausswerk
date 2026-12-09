@@ -165,7 +165,7 @@ pub fn render_face_ids(
         .render_face_ids(&rs.device, &rs.queue, view_proj, size, &draws)
 }
 
-/// "N splats, M triangles in K layer(s)" for the status line.
+/// "N splats, M triangles in K layer(s)", for `GausswerkApp::status`.
 pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
     let live = doc.layers().iter().filter(|l| !l.removed);
     let triangles: usize = live

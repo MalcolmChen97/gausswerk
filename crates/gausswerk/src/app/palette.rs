@@ -97,6 +97,7 @@ enum AppCommand {
     HidePanels,
     Theme(Theme),
     Controls,
+    Messages,
     Plugins,
     Licenses,
     About,
@@ -566,7 +567,8 @@ impl GausswerkApp {
         }
     }
 
-    /// The Edit, View, Window and Help menus' entries.
+    /// The Edit, View and Help menus' entries, and the themes Preferences
+    /// lists.
     fn app_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
         let can_edit = self.can_edit();
         let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
@@ -625,7 +627,7 @@ impl GausswerkApp {
             out.push(
                 Entry::app(
                     format!("Theme: {}", theme.label()),
-                    format!("Window {} Theme", icons::CARET_RIGHT),
+                    format!("Edit menu {} Preferences", icons::CARET_RIGHT),
                     icons::PALETTE,
                     AppCommand::Theme(theme),
                 )
@@ -643,6 +645,14 @@ impl GausswerkApp {
             .hint("Every mouse and keyboard control.")
             .keys("F1".into())
             .keywords(&["keys", "shortcuts", "keyboard", "mouse", "help"]),
+            Entry::app(
+                "Messages",
+                "Help menu",
+                icons::WARNING_CIRCLE,
+                AppCommand::Messages,
+            )
+            .hint("The errors so far, closed ones too.")
+            .keywords(&["errors", "log", "notices"]),
             Entry::app(
                 "Plugins",
                 "Help menu",
@@ -893,6 +903,7 @@ impl GausswerkApp {
                 theme.apply(ctx);
             }
             AppCommand::Controls => self.windows.controls = true,
+            AppCommand::Messages => self.windows.messages = true,
             AppCommand::Plugins => self.windows.plugins = true,
             AppCommand::Licenses => self.windows.licenses = true,
             AppCommand::About => self.windows.about = true,

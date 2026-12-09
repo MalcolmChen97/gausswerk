@@ -37,7 +37,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | Crate | Responsibility |
 |---|---|
 | `gw-core` | Data model: `SplatCloud` (structure-of-arrays), layers, selection, commands/undo, and what several crates share (bounds, transforms, k-d tree, parallel loops). No feature's algorithms. **No GPU/UI deps.** |
-| `gw-io` | Import/export: PLY (custom parser), `.splat`, `.spz`, SOG; glTF/OBJ meshes. Planned: glTF Gaussian splatting extension, `.ksplat`, compressed PLY. |
+| `gw-io` | Reading and writing files: PLY (custom parser), `.splat`, `.spz`, SOG; glTF/OBJ meshes; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |

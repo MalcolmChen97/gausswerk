@@ -35,7 +35,7 @@ const FLOATING_GAP: i8 = 8;
 const CARD_RADIUS: u8 = 12;
 
 impl Theme {
-    /// In menu order, the default first.
+    /// In the order Preferences lists them, the default first.
     pub const ALL: [Theme; 6] = [
         Self::Floating,
         Self::Graphite,

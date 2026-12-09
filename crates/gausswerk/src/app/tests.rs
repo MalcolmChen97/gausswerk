@@ -330,9 +330,6 @@ fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
     harness.state().shared.counts.hidden
 }
 
-/// The Edit menu's commands are menu items of the Edit Menu plugin; their
-/// shortcuts need their modifiers exactly, and letters don't fire while
-/// flying.
 /// Opens the command palette, types `query` and runs the best match.
 fn run_from_palette(harness: &mut Harness<'_, GausswerkApp>, query: &str) {
     key(harness, Key::K, Modifiers::COMMAND);
