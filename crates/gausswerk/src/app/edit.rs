@@ -13,6 +13,18 @@ use super::GausswerkApp;
 use super::toasts::Notice;
 use crate::viewport::ViewportResources;
 
+/// What [`GausswerkApp::sync_gpu`] last worked out from the document.
+#[derive(Default)]
+pub(super) struct Synced {
+    /// The document revision `shared.counts` and `meshes.drawn_faces` were
+    /// taken at.
+    pub(super) revision: Option<u64>,
+    /// The SH degree of the splats on the GPU.
+    pub(super) sh_degree: u32,
+    /// What the scene holds, as last shown in the status.
+    pub(super) summary: String,
+}
+
 /// Frees the GPU copy of the document (its splats and meshes), so the next
 /// [`sync`] uploads afresh.
 pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {

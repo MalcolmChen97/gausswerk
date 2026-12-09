@@ -135,9 +135,8 @@ pub struct GausswerkApp {
     /// The viewport's rectangle, the press held in it, and where the view
     /// is drawn this frame.
     viewport: viewport_tab::ViewportTab,
-    /// The document revision `shared.counts` and `meshes.drawn_faces` were
-    /// taken at.
-    counted_revision: Option<u64>,
+    /// What [`Self::sync_gpu`] last worked out from the document.
+    synced: edit::Synced,
     /// What happened since the plugins were last told
     /// ([`Self::deliver_events`]).
     events: Vec<AppEvent>,
@@ -167,10 +166,6 @@ pub struct GausswerkApp {
     /// The last thing said (a notice, a remark, what a file holds), shown
     /// on the viewport while no file is open.
     status: String,
-    /// What the scene holds, as last shown in `status`, and the SH degree
-    /// of the splats on the GPU.
-    summary: String,
-    sh_degree: u32,
 }
 
 /// What a soft selection field was made for: it's made again when any of
@@ -338,7 +333,7 @@ impl GausswerkApp {
             frame_actions: Vec::new(),
             target: target::Target::default(),
             viewport: viewport_tab::ViewportTab::default(),
-            counted_revision: None,
+            synced: edit::Synced::default(),
             events: Vec::new(),
             meshes: frame::MeshCaches::default(),
             soft_field: None,
@@ -354,8 +349,6 @@ impl GausswerkApp {
                 save: Box::new(pick_save),
             },
             status,
-            summary: String::new(),
-            sh_degree: 0,
         };
         if let Some(saved) = saved {
             app.restore(saved);
@@ -579,7 +572,6 @@ impl GausswerkApp {
         }
         self.project.saved = None;
         self.project.file_name.clear();
-        self.summary.clear();
         self.status = "No file open.".into();
     }
 
@@ -594,7 +586,7 @@ impl GausswerkApp {
         self.shared.histograms = None;
         self.target.clear();
         self.shared.counts = StateCounts::default();
-        self.counted_revision = None;
+        self.synced = edit::Synced::default();
         self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
         self.soft_field = None;
@@ -1207,14 +1199,14 @@ impl GausswerkApp {
         self.shared.sh_usage.mark(&dirty);
         // Every edit bumps the revision; some (like undoing a paste) change
         // the splat count, or only layers, without marking any splat.
-        let edited = self.counted_revision != Some(doc.revision());
+        let edited = self.synced.revision != Some(doc.revision());
         if !edited && dirty.state.is_empty() && dirty.splats.is_empty() {
             return;
         }
         if edited {
             self.shared.counts = doc.state_counts();
             self.shared.face_counts = doc.face_counts();
-            self.counted_revision = Some(doc.revision());
+            self.synced.revision = Some(doc.revision());
             self.meshes.drawn_faces = doc
                 .drawn_faces()
                 .into_iter()
@@ -1238,18 +1230,18 @@ impl GausswerkApp {
         }
         match edit::sync(self.render_state.as_ref(), doc, &dirty) {
             Ok(Some(sh_degree)) => {
-                self.sh_degree = sh_degree;
-                self.summary = edit::scene_summary(doc, sh_degree);
-                self.status = self.summary.clone();
+                self.synced.sh_degree = sh_degree;
+                self.synced.summary = edit::scene_summary(doc, sh_degree);
+                self.status = self.synced.summary.clone();
             }
             // The splats on the GPU didn't change, but layers may have (a
             // mesh imported, layers merged): show that, but don't overwrite
             // other messages otherwise.
             Ok(None) if edited => {
-                let summary = edit::scene_summary(doc, self.sh_degree);
-                if summary != self.summary {
+                let summary = edit::scene_summary(doc, self.synced.sh_degree);
+                if summary != self.synced.summary {
                     self.status = summary.clone();
-                    self.summary = summary;
+                    self.synced.summary = summary;
                 }
             }
             Ok(None) => {}

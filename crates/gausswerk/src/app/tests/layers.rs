@@ -686,7 +686,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     harness.step();
     // No layer uses SH any more, so none is stored (or uploaded).
     assert_eq!(doc(&harness).splats().sh_rest_count, 0);
-    assert_eq!(harness.state().sh_degree, 0);
+    assert_eq!(harness.state().synced.sh_degree, 0);
     assert_eq!(
         harness
             .state()
@@ -700,7 +700,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).splats().sh_rest_count, 45);
-    assert_eq!(harness.state().sh_degree, 3);
+    assert_eq!(harness.state().synced.sh_degree, 3);
     assert_eq!(
         harness
             .state()
