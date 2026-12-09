@@ -490,6 +490,16 @@ struct PipelineKey {
     mirrored: bool,
 }
 
+/// What [`SceneRenderer::prepare`] drew.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawn {
+    Nothing,
+    /// Something, with no see-through meshes.
+    Opaque,
+    /// See-through meshes among it, drawn in a pass of their own.
+    Glass,
+}
+
 pub struct SceneRenderer {
     /// The mesh pipelines, made as draws need them.
     pipelines: MeshPipelines,
@@ -506,10 +516,8 @@ pub struct SceneRenderer {
     /// Makes the mipmaps of mesh textures and environment maps.
     mips: MipGenerator,
     pick: Pick,
-    /// Whether the last [`SceneRenderer::prepare`] drew anything.
-    active: bool,
-    /// Whether it drew see-through meshes.
-    glass: bool,
+    /// What the last [`SceneRenderer::prepare`] drew.
+    drawn: Drawn,
     /// The mesh-to-splat bake, made on first use.
     baker: Option<bake::Baker>,
     /// Images of the face seen per pixel, made on first use.
@@ -940,8 +948,7 @@ impl SceneRenderer {
                 readback: Readback::new(device, "mesh pick readback", 256),
                 empty: false,
             },
-            active: false,
-            glass: false,
+            drawn: Drawn::Nothing,
             baker: None,
             face_ids: None,
             sky,
@@ -988,8 +995,8 @@ impl SceneRenderer {
         occluder_layout: &wgpu::BindGroupLayout,
     ) {
         self.pick.readback.start();
-        self.active = frame.is_active();
-        if !self.active {
+        if !frame.is_active() {
+            self.drawn = Drawn::Nothing;
             self.pick.answer_nothing(frame);
             return;
         }
@@ -1007,7 +1014,11 @@ impl SceneRenderer {
         let (opaque, glass) = draws
             .items
             .split_at(draws.items.partition_point(|i| !i.key.blend));
-        self.glass = !glass.is_empty();
+        self.drawn = if glass.is_empty() {
+            Drawn::Opaque
+        } else {
+            Drawn::Glass
+        };
         let lighting = &frame.lighting;
         // The sun's map of splats and meshes, if `update_sun_shadows` keeps one.
         let shadow = match self.relight.sun.shown() {
@@ -1151,7 +1162,11 @@ impl SceneRenderer {
     /// pass's viewport must cover), if [`SceneRenderer::prepare`] drew any,
     /// under what it holds: after the splats.
     pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(targets) = self.targets.as_ref().filter(|_| self.active) else {
+        let Some(targets) = self
+            .targets
+            .as_ref()
+            .filter(|_| self.drawn != Drawn::Nothing)
+        else {
             return;
         };
         // The geometry is in front of the meshes and background: under the
@@ -1167,7 +1182,7 @@ impl SceneRenderer {
     /// so it shows over all of them, hidden only by meshes and opaque
     /// geometry in front.
     pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
-        if self.active {
+        if self.drawn != Drawn::Nothing {
             self.geometry.paint_over(pass);
         }
     }
@@ -1177,8 +1192,11 @@ impl SceneRenderer {
     /// ([`SceneRenderer::behind_glass`]), it keeps only the splats in front
     /// of them.
     pub fn occluder(&self) -> Option<&wgpu::BindGroup> {
-        let targets = self.targets.as_ref().filter(|_| self.active)?;
-        Some(if self.glass {
+        let targets = self
+            .targets
+            .as_ref()
+            .filter(|_| self.drawn != Drawn::Nothing)?;
+        Some(if self.drawn == Drawn::Glass {
             &targets.before_glass
         } else {
             &targets.occluder
@@ -1194,14 +1212,14 @@ impl SceneRenderer {
     pub fn behind_glass(&self) -> Option<&wgpu::BindGroup> {
         self.targets
             .as_ref()
-            .filter(|_| self.active && self.glass)
+            .filter(|_| self.drawn == Drawn::Glass)
             .map(|t| &t.behind_glass)
     }
 
     /// Blends the see-through meshes under what the viewport holds: see
     /// [`SceneRenderer::behind_glass`].
     pub fn paint_glass(&self, pass: &mut wgpu::RenderPass<'_>) {
-        let Some(targets) = self.targets.as_ref().filter(|_| self.active && self.glass) else {
+        let Some(targets) = self.targets.as_ref().filter(|_| self.drawn == Drawn::Glass) else {
             return;
         };
         pass.set_pipeline(&self.post.glass_composite);
