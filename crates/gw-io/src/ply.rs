@@ -8,6 +8,10 @@ use std::fmt;
 
 use gw_core::{SplatCloud, convert_sh_rest};
 
+mod compressed;
+
+pub use compressed::write_compressed_ply;
+
 #[derive(Debug)]
 pub enum PlyError {
     NotPly,
@@ -333,10 +337,24 @@ pub fn read_splat_ply_extras(
     SplatPly::parse(data)?.read(extras)
 }
 
-/// A 3DGS PLY file whose header has been read, so its size and layout are
-/// known before its splats are: several files can be read into one cloud
-/// allocated for all of them ([`SplatPly::read_into`]).
+/// A 3DGS PLY file, or PlayCanvas's compressed PLY ([`compressed`]), whose
+/// header has been read, so its size and layout are known before its splats
+/// are: several files can be read into one cloud allocated for all of them
+/// ([`SplatPly::read_into`]).
 pub struct SplatPly<'a> {
+    layout: Layout<'a>,
+    /// The header says the splats were trained with anti-aliasing.
+    mip_comment: bool,
+}
+
+/// How a file stores its splats.
+enum Layout<'a> {
+    Plain(Plain<'a>),
+    Compressed(compressed::Compressed<'a>),
+}
+
+/// A 3DGS PLY's vertex element: a value per property.
+struct Plain<'a> {
     /// The vertex records and whatever follows them.
     body: &'a [u8],
     format: Format,
@@ -344,28 +362,25 @@ pub struct SplatPly<'a> {
     names: Vec<String>,
     types: Vec<ScalarType>,
     columns: Columns,
-    /// The header says the splats were trained with anti-aliasing.
-    mip_comment: bool,
 }
 
 impl<'a> SplatPly<'a> {
     /// Reads the header of `data`.
     pub fn parse(data: &'a [u8]) -> Result<Self, PlyError> {
         let header = parse_header(data)?;
+        let mip_comment = header.comments.iter().any(|c| is_mip_comment(c));
+        if header.elements.iter().any(compressed::is_packed_vertex) {
+            return Ok(Self {
+                layout: Layout::Compressed(compressed::Compressed::parse(data, &header)?),
+                mip_comment,
+            });
+        }
 
         let vertex_index = header
             .elements
             .iter()
             .position(|e| e.name == "vertex")
-            .ok_or_else(|| {
-                if header.elements.iter().any(|e| e.name == "chunk") {
-                    PlyError::UnsupportedFormat(
-                        "compressed (PlayCanvas) PLY is not supported yet".into(),
-                    )
-                } else {
-                    PlyError::BadHeader("no `vertex` element".into())
-                }
-            })?;
+            .ok_or_else(|| PlyError::BadHeader("no `vertex` element".into()))?;
         let vertex = &header.elements[vertex_index];
 
         let mut names = Vec::new();
@@ -392,13 +407,15 @@ impl<'a> SplatPly<'a> {
         }
 
         Ok(Self {
-            body,
-            format: header.format,
-            count: vertex.count,
-            names,
-            types,
-            columns,
-            mip_comment: header.comments.iter().any(|c| is_mip_comment(c)),
+            layout: Layout::Plain(Plain {
+                body,
+                format: header.format,
+                count: vertex.count,
+                names,
+                types,
+                columns,
+            }),
+            mip_comment,
         })
     }
 
@@ -416,21 +433,30 @@ impl<'a> SplatPly<'a> {
 
     /// The number of splats.
     pub fn len(&self) -> usize {
-        self.count
+        match &self.layout {
+            Layout::Plain(plain) => plain.count,
+            Layout::Compressed(compressed) => compressed.len(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {
-        self.count == 0
+        self.len() == 0
     }
 
     /// SH rest coefficients per splat (all three channels).
     pub fn sh_rest_count(&self) -> usize {
-        self.columns.sh_rest.len()
+        match &self.layout {
+            Layout::Plain(plain) => plain.columns.sh_rest.len(),
+            Layout::Compressed(compressed) => compressed.sh_rest_count(),
+        }
     }
 
     /// Whether the file has Mip-Splatting's `filter_3D`.
     pub fn has_filter_3d(&self) -> bool {
-        self.columns.filter_3d.is_some()
+        match &self.layout {
+            Layout::Plain(plain) => plain.columns.filter_3d.is_some(),
+            Layout::Compressed(_) => false,
+        }
     }
 
     /// Whether the splats were trained with anti-aliasing, so they should be
@@ -450,6 +476,19 @@ impl<'a> SplatPly<'a> {
         cloud: &mut SplatCloud,
         extras: &[&str],
     ) -> Result<ExtraValues, PlyError> {
+        match &self.layout {
+            Layout::Plain(plain) => plain.read_into(cloud, extras),
+            Layout::Compressed(compressed) => {
+                compressed.read_into(cloud);
+                Ok(vec![None; extras.len()])
+            }
+        }
+    }
+}
+
+impl Plain<'_> {
+    /// [`SplatPly::read_into`].
+    fn read_into(&self, cloud: &mut SplatCloud, extras: &[&str]) -> Result<ExtraValues, PlyError> {
         let count = self.count;
         let extra_columns: Vec<Option<usize>> = extras
             .iter()
@@ -460,7 +499,7 @@ impl<'a> SplatPly<'a> {
             .map(|c| c.map(|_| Vec::with_capacity(count)))
             .collect();
         // A missing Mip-Splatting filter is the same as a zero-sized one.
-        if self.has_filter_3d() && cloud.filter_3d.is_none() {
+        if self.columns.filter_3d.is_some() && cloud.filter_3d.is_none() {
             cloud.filter_3d = Some(vec![0.0; cloud.len()]);
         }
         let columns = &self.columns;
@@ -593,19 +632,26 @@ fn skip_element<'a>(
     body.get(offset..).ok_or(PlyError::UnexpectedEof)
 }
 
-/// Whether `data` is a 3DGS splat PLY (rather than a mesh or point cloud).
+/// Whether `data` is a 3DGS splat PLY or a compressed one (rather than a
+/// mesh or point cloud).
 pub fn is_splat_ply(data: &[u8]) -> bool {
     let Ok(header) = parse_header(data) else {
         return false;
     };
     header.elements.iter().any(|e| {
-        e.name == "vertex"
-            && ["scale_0", "opacity", "rot_0"].iter().all(|wanted| {
-                e.properties
-                    .iter()
-                    .any(|p| matches!(p, Property::Scalar { name, .. } if name == wanted))
-            })
+        compressed::is_packed_vertex(e)
+            || e.name == "vertex"
+                && ["scale_0", "opacity", "rot_0"].iter().all(|wanted| {
+                    e.properties
+                        .iter()
+                        .any(|p| matches!(p, Property::Scalar { name, .. } if name == wanted))
+                })
     })
+}
+
+/// Whether `data` is PlayCanvas's compressed PLY.
+pub fn is_compressed_ply(data: &[u8]) -> bool {
+    parse_header(data).is_ok_and(|h| h.elements.iter().any(compressed::is_packed_vertex))
 }
 
 /// Whether `data` is a PLY with faces.

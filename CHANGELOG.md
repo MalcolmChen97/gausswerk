@@ -10,6 +10,10 @@ only.
 
 ### Added
 
+- **Compressed PLY** (PlayCanvas's, as SuperSplat and splat-transform write it): opened like
+  any PLY, and offered when saving splats ("Compressed PLY (PlayCanvas)"). It quantizes
+  splats in chunks of 256, about a quarter the size of a 3DGS PLY. Saved files say when the viewport's anti-aliasing filter is on, and have
+  Mip-Splatting's 3D filter baked in. gwcli writes it for outputs named `.compressed.ply`.
 - **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
   or JPEG file, as the viewport shows it (lit, with meshes, the background and the
   environment) but without the grid, the selection's tint or handles. Its size is the

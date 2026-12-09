@@ -182,7 +182,7 @@ pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
         format!(
             "{}: unknown output format (use .{} or .{})",
             path.display(),
-            Format::ALL.map(|f| f.extension()).join(", ."),
+            Format::ALL.map(|f| f.suffix()).join(", ."),
             project::EXTENSION
         )
     })?;

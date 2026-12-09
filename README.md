@@ -32,7 +32,7 @@ https://github.com/user-attachments/assets/22b3054f-073f-4627-bd2a-ebb9e67fbb37
   environment map and sun, with shadows. Splats can be relit to match.
 - **Capture data:** attach the COLMAP dataset a scan was trained from, show its cameras
   and check the splats' depth against it.
-- **Formats:** 3DGS PLY, `.spz`, `.splat` and SOG for splats; glTF/GLB, OBJ and PLY for
+- **Formats:** 3DGS PLY, compressed PLY, `.spz`, `.splat` and SOG for splats; glTF/GLB, OBJ and PLY for
   meshes; `.gwproj` projects.
 - **Command line:** `gwcli` inspects, converts and batch-processes splat files: decimate,
   reduce SH bands, transform.
@@ -85,7 +85,7 @@ trunk serve --open
 | Crate | Purpose |
 |---|---|
 | `gw-core` | Splat data model, layers, selection, commands/undo. No GPU or UI dependencies. |
-| `gw-io` | Import/export: PLY, `.splat`, `.spz`, SOG, projects, glTF, OBJ, COLMAP. |
+| `gw-io` | Import/export: PLY (plain and compressed), `.splat`, `.spz`, SOG, projects, glTF, OBJ, COLMAP. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU sort, meshes. |
 | `gw-plugin-api` | Plugin traits and registry — the extension surface. |
 | `gw-plugin-kit` | Helpers for plugins, built on the API: widgets, pickers, gizmo and overlay helpers. |

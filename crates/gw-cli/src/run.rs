@@ -16,7 +16,7 @@ pub struct RunArgs {
     #[arg(required = true)]
     inputs: Vec<String>,
     /// The file to write; its extension picks the format (.ply, .spz,
-    /// .splat, .sog, or .gwproj to keep layers). With several inputs, put
+    /// .splat, .sog, .compressed.ply, or .gwproj to keep layers). With several inputs, put
     /// {stem} (the input's name without extension) in it: -o "out/{stem}.sog".
     #[arg(short, long, value_name = "PATH")]
     output: String,

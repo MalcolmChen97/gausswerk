@@ -82,10 +82,20 @@ pub enum Format {
     Splat,
     /// PlayCanvas SOG: WebP images in a zip, about 15–20× smaller than PLY.
     Sog,
+    /// PlayCanvas's compressed PLY: quantized in chunks of 256 splats, about
+    /// 4× smaller than PLY. Read as PLY is (the reader tells by the header);
+    /// files are often named `.compressed.ply`.
+    CompressedPly,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Self::Ply, Self::Spz, Self::Splat, Self::Sog];
+    pub const ALL: [Format; 5] = [
+        Self::Ply,
+        Self::Spz,
+        Self::Splat,
+        Self::Sog,
+        Self::CompressedPly,
+    ];
 
     pub fn extension(self) -> &'static str {
         match self {
@@ -93,6 +103,17 @@ impl Format {
             Self::Spz => "spz",
             Self::Splat => "splat",
             Self::Sog => "sog",
+            Self::CompressedPly => "ply",
+        }
+    }
+
+    /// The end of the file names [`Format::from_name`] takes for this
+    /// format: its extension, or `compressed.ply` (as splat-transform
+    /// takes it) for compressed PLY, whose extension is plain PLY's.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Self::CompressedPly => "compressed.ply",
+            format => format.extension(),
         }
     }
 
@@ -102,12 +123,18 @@ impl Format {
             Self::Spz => "SPZ (compressed)",
             Self::Splat => ".splat (no view-dependent color)",
             Self::Sog => "SOG (PlayCanvas, compressed)",
+            Self::CompressedPly => "Compressed PLY (PlayCanvas)",
         }
     }
 
-    /// The format of a file name, by its extension.
+    /// The format of a file name, by its [`Format::suffix`].
     pub fn from_name(name: &str) -> Option<Self> {
-        let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+        let name = name.to_ascii_lowercase();
+        let compressed = Self::CompressedPly;
+        if name.ends_with(&format!(".{}", compressed.suffix())) {
+            return Some(compressed);
+        }
+        let ext = name.rsplit_once('.')?.1;
         Self::ALL.into_iter().find(|f| f.extension() == ext)
     }
 
@@ -115,10 +142,11 @@ impl Format {
     /// no header to tell).
     pub fn sniff(self, data: &[u8]) -> bool {
         match self {
-            Self::Ply => data.starts_with(b"ply"),
+            Self::Ply => data.starts_with(b"ply") && !ply::is_compressed_ply(data),
             Self::Spz => spz::is_spz(data),
             Self::Splat => false,
             Self::Sog => sog::is_sog(data),
+            Self::CompressedPly => data.starts_with(b"ply") && ply::is_compressed_ply(data),
         }
     }
 }
@@ -151,7 +179,7 @@ pub fn read_any(name: &str, data: &[u8]) -> Result<Imported, IoError> {
 /// Reads a splat file in `format`.
 pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
     Ok(match format {
-        Format::Ply => {
+        Format::Ply | Format::CompressedPly => {
             let ply = ply::SplatPly::parse(data)?;
             Imported {
                 antialiased: ply.antialiased(),
@@ -238,7 +266,7 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
 }
 
 /// Writes `cloud` in `format`. `antialiased` is recorded where the format
-/// can store it (SPZ, SOG).
+/// can store it (SPZ, SOG, compressed PLY).
 pub fn write(
     format: Format,
     cloud: &SplatCloud,
@@ -250,6 +278,7 @@ pub fn write(
         Format::Spz => spz::write_spz(cloud, antialiased, out)?,
         Format::Splat => splat::write_splat(cloud, out)?,
         Format::Sog => sog::write_sog(cloud, antialiased, out)?,
+        Format::CompressedPly => ply::write_compressed_ply(cloud, antialiased, out)?,
     }
     Ok(())
 }
@@ -286,5 +315,10 @@ mod tests {
         assert_eq!(Format::from_name("a/b.SPZ"), Some(Format::Spz));
         assert_eq!(Format::from_name("scene.splat"), Some(Format::Splat));
         assert_eq!(Format::from_name("noext"), None);
+        assert_eq!(Format::from_name("a.ply"), Some(Format::Ply));
+        assert_eq!(
+            Format::from_name("a.Compressed.PLY"),
+            Some(Format::CompressedPly)
+        );
     }
 }

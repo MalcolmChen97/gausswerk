@@ -1,7 +1,7 @@
 //! File formats: what File → Open, Import and dropped files read splats,
 //! meshes and whole scenes with, and what File → "Save visible splat layers
 //! as", "Save visible mesh layers as" and "Export scene as" offer. The
-//! built-in PLY, SPZ, `.splat` and SOG splats, glTF, OBJ and PLY meshes and
+//! built-in PLY, SPZ, `.splat`, SOG and compressed PLY splats, glTF, OBJ and PLY meshes and
 //! `.gwproj` projects are registered this way too. Environment maps aren't;
 //! the app reads those itself.
 
