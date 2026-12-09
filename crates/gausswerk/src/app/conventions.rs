@@ -678,8 +678,7 @@ const CARRIED: &[(&str, &str)] = &[
     ("Paint", "a `paint` resource with a setter per field"),
     (
         "Measurement",
-        "none yet: a record of its name, visibility, kind by name and points, with \
-         `add-measurement` and its kin (`sandboxed-plugin-gaps.md`, measure)",
+        "the `measurement` record (its kind by name), with `add-measurement` and its kin",
     ),
     (
         "CameraPath",
@@ -693,8 +692,7 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "LightingSettings",
-        "none yet: a record of its fields, with `set-lighting` \
-         (`sandboxed-plugin-gaps.md`, lighting)",
+        "set by name, a field at a time (`set-setting`)",
     ),
     (
         "HdrImage",

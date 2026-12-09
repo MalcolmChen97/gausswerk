@@ -1,7 +1,7 @@
 //! Stand-ins for the WASI interfaces Rust's std imports, and those other
 //! languages' runtimes import as well (Go's, JavaScript's), linked for
 //! every plugin on both engines, so a plugin gets the same on the desktop
-//! as on the web: nothing but stderr and random numbers. Stderr goes to the
+//! as on the web: nothing but stderr, the time and random numbers. Stderr goes to the
 //! log, stdout nowhere, stdin is empty, there are no environment variables,
 //! arguments or folders (so no file can be opened), clocks tell the time,
 //! random numbers are the system's (the browser's on the web), and a plugin

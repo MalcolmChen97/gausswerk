@@ -61,10 +61,7 @@ macro_rules! bail {
 #[cfg(wcmp)]
 pub(crate) use {bail, format_err};
 
-/// A call's result. Natively the call has been made already; with wcmp it's
-/// a future, polled here once: a call that waits on nothing (none of the
-/// host's functions do) finishes then. One that doesn't is an error rather
-/// than a wait, so this is checked, not assumed.
+/// A call's result: natively the call has been made already.
 #[cfg(not(wcmp))]
 pub(crate) fn now<T>(result: Result<T>) -> Result<T> {
     result
@@ -97,8 +94,8 @@ pub(crate) fn engine() -> Result<wcmp::Engine> {
 /// With JSPI, the backend makes each call through `WebAssembly.promising`,
 /// so a guest may wait on the host. A call that returns does so at once,
 /// but one that traps only rejects its promise, which is read on a later
-/// microtask: polled once ([`now`]), a trap looked like a call that waits,
-/// and why it trapped was lost. The host's functions never wait, so
+/// microtask: polled once ([`now`]), a trap would look like a call that
+/// waits, and why it trapped would be lost. The host's functions never wait, so
 /// nothing needs JSPI; without it (as in browsers that don't have it) a
 /// call is a plain one, and a trap fails it at once. The backend has no
 /// option for that, and reads `WebAssembly.Suspending` once, when it's

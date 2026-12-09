@@ -1,6 +1,7 @@
 //! Mesh file formats from plugins, as `format.rs` has splat formats: a
 //! [`WasmMeshFormat`] reads and writes files on whichever thread asks, each
-//! time in a fresh instance of its plugin. The `mesh-io` interface is what
+//! time in a fresh instance of its plugin (on the web, in its side
+//! instance). The `mesh-io` interface is what
 //! those calls are lent: the scene being built (checked a piece at a time,
 //! then made into the app's [`MeshScene`] once the call returns), or the
 //! scene being written, numbered as the plugin would have built it.

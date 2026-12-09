@@ -1,5 +1,5 @@
-//! In the threaded web build a plugin's formats and jobs run on a worker
-//! apart, not on the page's thread, so the page carries on drawing while
+//! A plugin's lane: in the threaded web build its formats and jobs run on
+//! a worker apart, not on the page's thread, so the page carries on drawing while
 //! they run: a worker with an instance of the app's module on a memory of
 //! its own (gw-threads'
 //! `spawn_apart`), not the app's. The worker makes its side instance

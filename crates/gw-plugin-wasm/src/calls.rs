@@ -17,10 +17,7 @@
 //! are made as they're sent, on the UI thread, and their answers delivered
 //! the same way, so the rest of the host doesn't change, and the UI waits
 //! for them (formats and jobs run apart: `side.rs`). A call there can't be
-//! stopped: one that ran over its time limit switches the plugin off once
-//! it returns, and each is marked while it runs (`CallMarks`), so one
-//! that never returns (the page hangs, and is closed) leaves its mark for
-//! the app to find when it next starts.
+//! stopped (see `CallMarks`).
 
 #[cfg(wcmp)]
 use std::cell::RefCell;
@@ -39,8 +36,10 @@ use crate::host::{self, LentDocument};
 use crate::{CallError, Running};
 
 /// Where calls into plugins are marked while they run, on the web, where a
-/// call can't be stopped: one that never returns (an endless loop) hangs
-/// the page, which the user closes, and leaves its mark. The app keeps the
+/// call can't be stopped: one that ran over its time limit switches the
+/// plugin off once it returns (`Running::call`), and one that never returns
+/// (an endless loop) hangs the page, which the user closes, and leaves its
+/// mark. The app keeps the
 /// marks where they outlast the page, and switches off a plugin whose mark
 /// it finds when it starts. Calls into one plugin don't overlap; another
 /// plugin's may begin while one starts (instantiating waits for the

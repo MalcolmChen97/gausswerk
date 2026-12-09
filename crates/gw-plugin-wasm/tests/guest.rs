@@ -364,7 +364,7 @@ fn errors_go_back_as_messages() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "no time or memory limits on wcmp yet")]
+#[cfg_attr(wcmp, ignore = "calls can't be stopped on wcmp")]
 fn a_plugin_that_runs_too_long_is_stopped_and_switched_off() {
     let limits = Limits {
         time: Duration::from_millis(200),
@@ -1067,7 +1067,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
 }
 
 #[test]
-#[cfg_attr(wcmp, ignore = "no time or memory limits on wcmp yet")]
+#[cfg_attr(wcmp, ignore = "calls can't be stopped on wcmp")]
 fn a_slow_view_switches_the_plugin_off() {
     let Some(plugin) = load(Limits::default()) else {
         return;

@@ -25,16 +25,14 @@ use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
 //
-// A `Store<T>` must own its data (`T: 'static`), so it can't hold the
-// `&Document` the menu item is handed for one frame. Instead the call is
-// made inside `DOCUMENT.set(doc, ..)`, which lends the reference to this
+// A `Store<T>` must own its data (`T: 'static`), so it can't hold a
+// borrowed document. Instead the call is made inside `DOCUMENT.set(doc, ..)`, which lends the reference to this
 // thread until the closure returns; the host functions below, which run on
 // the same thread during the call, read it with `DOCUMENT.with`. Outside a
 // call there is no document, and the borrow checker still sees the
 // reference end with `set`.
 //
-// It's a `Snapshot`, which a `&Document` coerces to: a job lends the one it
-// was started with, and a call on another thread will lend its own.
+// It's a `Snapshot`: each call and job lends the one it took.
 scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
 
 // Or, for a job on a worker apart (`lane.rs`), what it reads of one, copied
@@ -443,7 +441,8 @@ pub(crate) struct State {
     /// Its stderr, logged a line at a time (`wasi.rs` writes it).
     pub stderr: crate::stderr::StderrLines,
     pub table: ResourceTable,
-    /// The memory limit. wcmp has none yet.
+    /// The memory limit; on wcmp it's written into the component instead
+    /// (`memory.rs`).
     #[cfg(not(wcmp))]
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).

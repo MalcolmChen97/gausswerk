@@ -164,11 +164,9 @@ use engine::{HasSelf, Linker, Resource, ResourceTable, Store};
 pub use files::MAX_FILES;
 use host::{LentDocument, State};
 pub use manifest::Manifest;
-pub use mesh::MAX_TEXTURE_SIDE;
-pub use panel::{MAX_SHAPES, check_shapes};
-pub use rights::{INTERFACES, Right, rights_of};
-pub use tool::{MAX_POINTS, check_response};
-pub use widget::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
+pub use rights::{INTERFACES, Right};
+use tool::check_response;
+pub use widget::{MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built
 /// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)
@@ -864,10 +862,8 @@ fn time_of(ticks: u64) -> Duration {
     TICK.saturating_mul(ticks.try_into().unwrap_or(u32::MAX))
 }
 
-/// Gives the store's next call `ticks` of the clock to run. wcmp has no
-/// clock: there a call isn't stopped, but one that ran too long switches the
-/// plugin off once it returns (`Running::call`), and one that never returns
-/// leaves its mark (`CallMarks`).
+/// Gives the store's next call `ticks` of the clock to run (wcmp has no
+/// clock: see `CallMarks`).
 fn deadline(store: &mut Store<State>, ticks: u64) {
     // One tick more: the clock's next tick may come right after the call
     // starts, so `ticks` of them could make up to a tick less than the
@@ -2067,7 +2063,7 @@ impl MenuItem for WasmMenuItem {
             menus::Menu::File => Menu::File,
             menus::Menu::Edit => Menu::Edit,
             menus::Menu::View => Menu::View,
-            // The Splats menu is gone; its items are the Edit menu's.
+            // The app has no Splats menu: its items go in the Edit menu.
             menus::Menu::Splats => Menu::Edit,
         }
     }
@@ -2169,8 +2165,6 @@ fn shader_parts(shader: Shader) -> (Arc<str>, Vec<[f32; 4]>) {
     (shader.source.into(), params)
 }
 
-/// The WIT enum and the core one are separate types (the WIT one is
-/// generated), so this maps between them.
 impl From<types::SelectionMode> for SelectionMode {
     fn from(mode: types::SelectionMode) -> Self {
         match mode {

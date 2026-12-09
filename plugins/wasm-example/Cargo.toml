@@ -14,8 +14,9 @@ license = "MIT"
 crate-type = ["cdylib"]
 
 [features]
-# Menu items that loop forever, panic and grab too much memory, for the
-# host's tests of its limits.
+# Menu items, panels, tools, formats and jobs only the host's tests use:
+# ones that loop forever, crash, grab too much memory or ask for what's
+# refused.
 misbehave = []
 
 [dependencies]

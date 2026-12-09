@@ -1317,8 +1317,6 @@ fn rotation_from(wxyz: &[f32]) -> Result<Quat, String> {
     Ok(q / length)
 }
 
-/// The WIT enum and the core one are separate types (the WIT one is
-/// generated), so this maps between them.
 impl From<StateChange> for Change {
     fn from(change: StateChange) -> Self {
         match change {

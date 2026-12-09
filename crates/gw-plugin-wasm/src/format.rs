@@ -1,7 +1,7 @@
 //! Splat file formats from plugins. A [`WasmFormat`] reads and writes files
 //! on whichever thread asks (the app's loader and saver run on worker
 //! threads), each time in a fresh instance of its plugin started from the
-//! plugin's [`Template`]. The `splat-io` interface is what those calls are
+//! plugin's [`Template`] (on the web, in its side instance, `side.rs`). The `splat-io` interface is what those calls are
 //! lent: the cloud being built or written, and the file being written.
 
 use std::sync::Arc;
