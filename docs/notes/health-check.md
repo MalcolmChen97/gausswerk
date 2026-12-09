@@ -21,7 +21,8 @@ enforce, add the check with the fix (AGENTS.md, "Architecture rules").
 
 ## Read
 
-**Comments and docs.** AGENTS.md, "Docs", has the rules; these are the ways they slip:
+**Comments and docs.** The `code-comments` skill (`.claude/skills/code-comments`) has the
+rules; these are the ways they slip:
 
 - History: "used to", "now", "no longer", "instead of the old ...", a test retelling its bug.
 - Measurements from one run or scene (timings, sizes, "on the house scan").

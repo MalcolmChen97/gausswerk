@@ -202,7 +202,8 @@ saw it otherwise: put a reason as a fact about the design or the alternative
 setting, "used to", "an earlier version", a regression test retelling its bug). History
 goes in commit messages. Leave out measurements from particular runs and scenes ("on the
 house scan", dated sizes, timings, dB) unless the code depends on them; a test or example
-that measures them is better.
+that measures them is better. The rules in full, what gets a comment and how it's worded,
+are the `code-comments` skill's (`.claude/skills/code-comments/SKILL.md`).
 
 | Doc | Covers |
 |---|---|

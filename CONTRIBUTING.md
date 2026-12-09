@@ -94,7 +94,8 @@ If you changed dependencies, also regenerate the notices the app shows:
 
 - Explain a non-obvious choice in a comment next to its code, above all what was tried and
   didn't work. Update `docs/plugins.md` when the plugin API changes, and
-  `docs/notes/roadmap.md` with what your change finishes or leaves open.
+  `docs/notes/roadmap.md` with what your change finishes or leaves open. What gets a
+  comment and how it's worded: `.claude/skills/code-comments/SKILL.md`.
 - Add a line to `CHANGELOG.md` under "Unreleased", in the section it belongs to (Added,
   Changed, Plugin API, Sandboxed plugins, Fixed). Write it for users: what they can do now,
   not how it's done. A commit that needs none (tests, a change nobody sees) says so in
