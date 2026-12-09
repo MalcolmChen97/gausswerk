@@ -31,7 +31,7 @@ impl GausswerkApp {
     /// handles, closing the open command; closes the panel once its tool
     /// isn't active (left without its buttons, keeping its work).
     pub(super) fn sync_tool_command(&mut self) {
-        let active = self.active_tool;
+        let active = self.tool.active;
         let open = self.dialogs.tool_command();
         if open.is_some() && open != active {
             self.dialogs.close_command();

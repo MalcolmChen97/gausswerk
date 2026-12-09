@@ -69,7 +69,7 @@ impl GausswerkApp {
         let with_action: Vec<bool> = (0..self.registry.tools_mut().len())
             .map(|i| self.tool_action(i).is_some())
             .collect();
-        let active = self.active_tool;
+        let active = self.tool.active;
         let open = self.dialogs.tool_command();
         let tools = self.registry.tools_mut();
         (0..tools.len())

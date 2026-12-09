@@ -104,7 +104,8 @@ impl GausswerkApp {
         let settings = self.shared.transform_settings;
         let uses = !self.target.editing_axes
             && self
-                .active_tool
+                .tool
+                .active
                 .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
         let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         let doc = self
@@ -144,7 +145,7 @@ impl GausswerkApp {
         if step.begin && self.selecting.pending.is_none() {
             let (tool, paint) = match &step.purpose {
                 StrokeUse::Select => (None, None),
-                StrokeUse::Tool { preview, .. } => (self.active_tool, *preview),
+                StrokeUse::Tool { preview, .. } => (self.tool.active, *preview),
             };
             if step.amend.is_some() {
                 self.undo_amendable(step.amend);

@@ -160,7 +160,7 @@ impl GausswerkApp {
 
     fn options_row(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = 90.0;
-        let Some(i) = self.active_tool.filter(|_| !self.target.editing_axes) else {
+        let Some(i) = self.tool.active.filter(|_| !self.target.editing_axes) else {
             return;
         };
         // Fits icon buttons, so the bar is as high for every tool.
@@ -228,7 +228,7 @@ impl GausswerkApp {
         } else if self.target.editing_axes {
             "Local axes".to_owned()
         } else {
-            self.active_tool.map_or_else(
+            self.tool.active.map_or_else(
                 || "Camera".to_owned(),
                 |i| self.registry.tools_mut()[i].name().to_owned(),
             )
@@ -243,7 +243,8 @@ impl GausswerkApp {
         } else if self.target.editing_axes {
             "Drag: turn the axes · Ctrl: snap to 15° · Esc: done".into()
         } else {
-            self.active_tool
+            self.tool
+                .active
                 .map(|i| tool_keys::usage(ctx, self.registry.tools_mut()[i].as_ref()).join(" · "))
                 .filter(|usage| !usage.is_empty())
                 .unwrap_or_else(|| CAMERA_HINT.into())
@@ -289,7 +290,7 @@ impl GausswerkApp {
                 (key, t.name().to_owned())
             })
             .collect();
-        let active = self.active_tool.map(|i| {
+        let active = self.tool.active.map(|i| {
             let tool = &self.registry.tools_mut()[i];
             (tool.name().to_owned(), tool.keys())
         });

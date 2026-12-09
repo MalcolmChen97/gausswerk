@@ -91,9 +91,6 @@ pub struct GausswerkApp {
     environment: environment::EnvironmentState,
     /// How a file opened as a new scene starts lit.
     new_scene: environment::NewScene,
-    /// What the active tool previews this frame (`shared.tool_preview`
-    /// next frame).
-    next_tool_preview: Option<Mat4>,
     theme: Theme,
     /// The column beside the viewport.
     column: column::Column,
@@ -102,10 +99,8 @@ pub struct GausswerkApp {
     recent_files: Vec<std::path::PathBuf>,
     /// The welcome screen's logo, drawn for a size in pixels.
     welcome_logo: Option<(u32, egui::TextureHandle)>,
-    /// Index into `registry.tools_mut()`; `None` = plain navigation.
-    active_tool: Option<usize>,
-    /// For each tool key, the tool picked with it (or otherwise) last.
-    last_on_key: HashMap<egui::Key, usize>,
+    /// The tool in use, and the ones picked last.
+    tool: ToolChoice,
     /// A section to unfold next frame, by title: it was asked for (from the
     /// palette or a plugin).
     reveal_section: Option<String>,
@@ -154,6 +149,19 @@ pub struct GausswerkApp {
     /// Asks the user for places in the file system; tests answer
     /// themselves.
     pickers: Pickers,
+}
+
+/// The tool in use, as the app tracks it (plugins see its name,
+/// `shared.active_tool`).
+#[derive(Default)]
+struct ToolChoice {
+    /// Index into `registry.tools_mut()`; `None` = plain navigation.
+    active: Option<usize>,
+    /// For each tool key, the tool picked with it (or otherwise) last.
+    last_on_key: HashMap<egui::Key, usize>,
+    /// What the active tool previews this frame (`shared.tool_preview`
+    /// next frame).
+    next_preview: Option<Mat4>,
 }
 
 /// Range of the field-of-view setting, in degrees (vertical).
@@ -294,13 +302,11 @@ impl GausswerkApp {
             shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
             new_scene: environment::NewScene::default(),
-            next_tool_preview: None,
             theme: Theme::default(),
             column: column::Column::default(),
             recent_files: Vec::new(),
             welcome_logo: None,
-            active_tool: None,
-            last_on_key: HashMap::new(),
+            tool: ToolChoice::default(),
             reveal_section: None,
             open_sections: Default::default(),
             selecting: selecting::Selecting::default(),
@@ -334,7 +340,7 @@ impl GausswerkApp {
         if opening.is_none() {
             app.reload_environment(&cc.egui_ctx);
         }
-        app.active_tool = app.rest_tool();
+        app.tool.active = app.rest_tool();
         // Sets the fonts too, the icon font among them.
         app.theme.apply(&cc.egui_ctx);
         app
@@ -893,7 +899,7 @@ impl GausswerkApp {
         let camera = self.camera_focus();
         let target = self.transform_target();
         let busy = self.busy();
-        let active = self.active_tool;
+        let active = self.tool.active;
         let (Some(doc), Some(target)) = (&self.document, target) else {
             return;
         };
@@ -1000,7 +1006,7 @@ impl GausswerkApp {
     }
 
     fn active_tool_mut(&mut self) -> Option<&mut dyn gw_plugin_api::Tool> {
-        let i = self.active_tool?;
+        let i = self.tool.active?;
         Some(self.registry.tools_mut()[i].as_mut())
     }
 
@@ -1024,13 +1030,13 @@ impl GausswerkApp {
     }
 
     fn set_tool(&mut self, tool: Option<usize>) {
-        if tool == self.active_tool {
+        if tool == self.tool.active {
             return;
         }
         // The tool a command with handles goes back to: the one before it,
         // unless that was one too.
-        if self.dialogs.tool_command() != self.active_tool {
-            self.dialogs.tool_before = self.active_tool;
+        if self.dialogs.tool_command() != self.tool.active {
+            self.dialogs.tool_before = self.tool.active;
         }
         // A handle on the document, so the tool can read it while borrowed.
         let doc = self.document.clone();
@@ -1047,7 +1053,7 @@ impl GausswerkApp {
                 self.apply_edit(named);
             }
         }
-        self.active_tool = tool;
+        self.tool.active = tool;
         self.shared.active_tool = tool.map(|i| self.registry.tools_mut()[i].name().to_owned());
         self.events.push(AppEvent::ToolChanged {
             tool: self.shared.active_tool.clone(),
@@ -1055,7 +1061,7 @@ impl GausswerkApp {
         if let Some(i) = tool {
             let tool = &self.registry.tools_mut()[i];
             if let Some(key) = tool.shortcut() {
-                self.last_on_key.insert(key, i);
+                self.tool.last_on_key.insert(key, i);
             }
         }
     }
@@ -1083,7 +1089,8 @@ impl GausswerkApp {
     /// last.
     fn tool_on_key(&self, key: egui::Key, sharing: &[usize], back: bool) -> usize {
         match self
-            .active_tool
+            .tool
+            .active
             .and_then(|a| sharing.iter().position(|&i| i == a))
         {
             Some(at) => {
@@ -1091,6 +1098,7 @@ impl GausswerkApp {
                 sharing[if back { (at + n - 1) % n } else { (at + 1) % n }]
             }
             None => self
+                .tool
                 .last_on_key
                 .get(&key)
                 .copied()
@@ -1112,7 +1120,7 @@ impl GausswerkApp {
     }
 
     fn active_tool_name(&mut self) -> Option<String> {
-        let i = self.active_tool?;
+        let i = self.tool.active?;
         Some(self.registry.tools_mut()[i].name().to_owned())
     }
 
@@ -1122,7 +1130,7 @@ impl GausswerkApp {
         let DepthLimit::Range { near, far } = self.shared.selection_settings.depth else {
             return None;
         };
-        let i = self.active_tool.filter(|_| !self.target.editing_axes)?;
+        let i = self.tool.active.filter(|_| !self.target.editing_axes)?;
         self.registry.tools_mut()[i]
             .shared_options()
             .depth_limit
@@ -1245,7 +1253,7 @@ impl GausswerkApp {
             // One layer per press: the drag in progress, then the tool's
             // pending edit (or the axes editor). The tool stays active, as in
             // Blender or Photoshop.
-            let has_tool = self.target.editing_axes || self.active_tool.is_some();
+            let has_tool = self.target.editing_axes || self.tool.active.is_some();
             if self.viewport.press && has_tool {
                 // The tool hears of it in `viewport_tab`, which has its context.
                 self.viewport.press_cancelled = true;
@@ -1418,7 +1426,7 @@ impl eframe::App for GausswerkApp {
             self.report_job(end);
         }
         self.target.frame = self.transform_target();
-        self.shared.tool_preview = self.next_tool_preview.take();
+        self.shared.tool_preview = self.tool.next_preview.take();
         if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
         }

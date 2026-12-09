@@ -285,7 +285,7 @@ impl GausswerkApp {
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect.with_min_y(bars.view_bar_bottom));
 
-        let tool_active = self.active_tool.is_some() || self.target.editing_axes;
+        let tool_active = self.tool.active.is_some() || self.target.editing_axes;
         viewport::navigate(
             ui,
             &response,
@@ -427,7 +427,7 @@ impl GausswerkApp {
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             return;
         };
-        if self.active_tool.is_none() && !self.target.editing_axes {
+        if self.tool.active.is_none() && !self.target.editing_axes {
             return;
         }
         let painter = ui.painter_at(rect);
@@ -450,7 +450,8 @@ impl GausswerkApp {
         let mut actions = Vec::new();
         // The axes editor asks for nothing.
         let asker = self
-            .active_tool
+            .tool
+            .active
             .filter(|_| !self.target.editing_axes)
             .map(Asker::Tool);
         let mut editor = self.shared.context(doc, busy, target, camera, &mut actions);
@@ -459,7 +460,7 @@ impl GausswerkApp {
         // `dyn Tool` lets either one be used through the same reference.
         // (Disjoint field borrows: the tool comes from `registry`, or is the
         // axes editor, while the context borrows `document` and the settings.)
-        let tool: &mut dyn gw_plugin_api::Tool = match self.active_tool {
+        let tool: &mut dyn gw_plugin_api::Tool = match self.tool.active {
             _ if self.target.editing_axes => &mut self.target.axes_editor,
             Some(i) => self.registry.tools_mut()[i].as_mut(),
             None => return,
@@ -470,7 +471,7 @@ impl GausswerkApp {
         } else {
             tool.update(&mut ctx);
         }
-        self.next_tool_preview = actions.iter().find_map(|a| match a {
+        self.tool.next_preview = actions.iter().find_map(|a| match a {
             ToolAction::PreviewTransform(delta) => Some(*delta),
             _ => None,
         });
@@ -485,7 +486,7 @@ impl GausswerkApp {
         self.frame_actions.extend(actions);
         if previews
             && let Some(i) = self.dialogs.tool_command()
-            && self.active_tool == Some(i)
+            && self.tool.active == Some(i)
             && !self.target.editing_axes
         {
             self.viewport.preview = Some(self.registry.tools_mut()[i].name().to_owned());
@@ -539,7 +540,7 @@ impl GausswerkApp {
         ctx = ctx.with_open(true);
         // While the local axes are edited, their gizmo runs instead of the
         // active tool, so that tool draws its overlay too.
-        let running = self.active_tool.filter(|_| !self.target.editing_axes);
+        let running = self.tool.active.filter(|_| !self.target.editing_axes);
         for (i, tool) in self.registry.tools_mut().iter_mut().enumerate() {
             if Some(i) != running {
                 tool.viewport_overlay(&ctx);

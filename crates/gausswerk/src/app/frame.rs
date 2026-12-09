@@ -168,7 +168,8 @@ impl GausswerkApp {
     pub(super) fn finish_frame(&mut self, ctx: &egui::Context) {
         let tint_selected = self.target.editing_axes
             || self
-                .active_tool
+                .tool
+                .active
                 .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
         let mut previews = self.apply_actions(ctx);
         self.sync_gpu();
