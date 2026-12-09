@@ -1,5 +1,6 @@
 //! Binary glTF (GLB) writer for whole mesh scenes: the node hierarchy,
-//! materials and their textures (as PNG), so a scene reads back as it was.
+//! materials and their textures (as PNG), so a scene reads back as it was,
+//! and beside them splat clouds, each a node of its own.
 //!
 //! What glTF has no place for (hidden nodes, node tints and opacity) goes
 //! into each node's `extras`, which [`super::gltf::read_gltf`] reads back
@@ -10,10 +11,15 @@ use std::io::Write;
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4};
+use gw_core::SplatCloud;
 use gw_core::mesh::{
-    AlphaMode, Filter, Id, Material, Mesh, MeshScene, Primitive, Sampler, Texture, TextureRef, Wrap,
+    AlphaMode, Filter, Id, Material, Mesh, MeshFile, MeshScene, Primitive, Sampler, Texture,
+    TextureRef, Wrap,
 };
 use serde_json::{Map, Value, json};
+
+use super::gltf_splats::{self as splats, SplatPart};
+use crate::IoError;
 
 /// The key in a node's `extras` holding Gausswerk's own node settings.
 pub(crate) const EXTRAS_KEY: &str = "gausswerk";
@@ -21,6 +27,31 @@ pub(crate) const EXTRAS_KEY: &str = "gausswerk";
 /// Writes `scene` as GLB: every node (hidden ones too, flagged in `extras`)
 /// with its transform, and every mesh, material and texture it uses.
 pub fn write_scene_glb(scene: &MeshScene, out: &mut impl Write) -> std::io::Result<()> {
+    write_glb(scene, &[], out).map_err(|e| match e {
+        IoError::Io(e) => e,
+        e => std::io::Error::other(e.to_string()),
+    })
+}
+
+/// Writes `file` as GLB: its meshes as [`write_scene_glb`] does, and after
+/// them each of its splat clouds as a root node of a splat primitive
+/// (`KHR_gaussian_splatting`; see [`super::write_splats_glb`]), named and
+/// placed as the cloud is. Clouds with no splat to write are left out.
+pub fn write_file_glb(file: &MeshFile, out: &mut impl Write) -> Result<(), IoError> {
+    let splats: Vec<_> = file
+        .splats
+        .iter()
+        .map(|s| (s.name.as_str(), s.transform, &s.cloud))
+        .collect();
+    write_glb(&file.scene, &splats, out)
+}
+
+/// [`write_file_glb`], the splats as (name, transform, cloud).
+pub(super) fn write_glb(
+    scene: &MeshScene,
+    splats: &[(&str, Mat4, &SplatCloud)],
+    out: &mut impl Write,
+) -> Result<(), IoError> {
     let mut w = Writer::default();
     let mut nodes = Vec::with_capacity(scene.nodes.len());
     for node in &scene.nodes {
@@ -53,7 +84,32 @@ pub fn write_scene_glb(scene: &MeshScene, out: &mut impl Write) -> std::io::Resu
         }
         nodes.push(Value::Object(json));
     }
-    let roots: Vec<usize> = scene.children(None).collect();
+    let mut roots: Vec<usize> = scene.children(None).collect();
+
+    // The splats' data goes after the meshes', streamed rather than copied
+    // into `bin`: clouds are gigabytes.
+    w.bin.resize(w.bin.len().next_multiple_of(4), 0);
+    let parts: Vec<_> = splats
+        .iter()
+        .filter_map(|&(name, transform, cloud)| Some((name, transform, SplatPart::new(cloud)?)))
+        .collect();
+    let mut bin_len = w.bin.len();
+    for (name, transform, part) in &parts {
+        let primitive = part.primitive(bin_len, &mut w.views, &mut w.accessors);
+        bin_len += part.len();
+        w.meshes.push(json!({ "primitives": [primitive] }));
+        let mut node = Map::new();
+        if !name.is_empty() {
+            node.insert("name".into(), (*name).into());
+        }
+        if *transform != Mat4::IDENTITY {
+            node.insert("matrix".into(), json!(transform.to_cols_array()));
+        }
+        node.insert("mesh".into(), (w.meshes.len() - 1).into());
+        roots.push(nodes.len());
+        nodes.push(Value::Object(node));
+        w.extensions.insert(splats::EXTENSION);
+    }
 
     let mut root = Map::new();
     root.insert(
@@ -89,14 +145,36 @@ pub fn write_scene_glb(scene: &MeshScene, out: &mut impl Write) -> std::io::Resu
             root.insert(key.into(), Value::Array(list));
         }
     }
-    if !bin.is_empty() {
-        root.insert("buffers".into(), json!([{ "byteLength": bin.len() }]));
+    if bin_len > 0 {
+        root.insert("buffers".into(), json!([{ "byteLength": bin_len }]));
     }
     if !extensions.is_empty() {
         root.insert("extensionsUsed".into(), json!(extensions));
     }
     let json = serde_json::to_vec(&Value::Object(root)).map_err(std::io::Error::other)?;
-    write_glb_container(&json, &bin, out)
+
+    let json_len = json.len().next_multiple_of(4);
+    let total = 12 + 8 + json_len + if bin_len > 0 { 8 + bin_len } else { 0 };
+    let total =
+        u32::try_from(total).map_err(|_| IoError::Unsupported("glTF files over 4 GiB".into()))?;
+    out.write_all(b"glTF")?;
+    out.write_all(&2u32.to_le_bytes())?;
+    out.write_all(&total.to_le_bytes())?;
+    out.write_all(&(json_len as u32).to_le_bytes())?;
+    out.write_all(b"JSON")?;
+    out.write_all(&json)?;
+    // The JSON chunk is padded with spaces; the binary one needs none, its
+    // parts all being multiples of 4.
+    out.write_all(&b"   "[..json_len - json.len()])?;
+    if bin_len > 0 {
+        out.write_all(&(bin_len as u32).to_le_bytes())?;
+        out.write_all(b"BIN\0")?;
+        out.write_all(&bin)?;
+        for (_, _, part) in &parts {
+            part.write_data(out)?;
+        }
+    }
+    Ok(())
 }
 
 /// Where [`super::gltf::read_gltf`] puts what [`write_scene_glb`] writes of

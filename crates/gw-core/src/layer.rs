@@ -6,7 +6,7 @@ use glam::{Mat3, Mat4, Vec3};
 
 use crate::capture::CaptureRef;
 use crate::crop::Crop;
-use crate::mesh::{FlatMesh, MeshNode, MeshScene};
+use crate::mesh::{FlatMesh, MeshNode, MeshScene, PlacedSplats};
 use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
 use crate::{AddedLayer, Command, Document, SplatCloud, SplatState, SplatsMut, Trs};
@@ -319,6 +319,40 @@ pub fn export_meshes(doc: &Document, root: Mat4) -> MeshScene {
             moved_to[j] = Some(out.nodes.len());
             out.nodes.push(copy);
         }
+    }
+    out
+}
+
+/// The visible splat layers, for export: a cloud per layer, its drawn splats
+/// in the layer's own space with its color adjustment baked in, placed by
+/// `root × ` its transform (as in [`export_meshes`]). Layers with no splat
+/// drawn are left out.
+pub fn export_splats(doc: &Document, root: Mat4) -> Vec<PlacedSplats> {
+    let mut out = Vec::new();
+    for (i, layer) in doc.layers().iter().enumerate() {
+        let drawn: Vec<u32> = doc
+            .layer_indices(i)
+            .into_iter()
+            .filter(|&s| doc.is_drawn(s as usize))
+            .collect();
+        if drawn.is_empty() {
+            continue;
+        }
+        let mut cloud = doc.splats().subset(&drawn);
+        if layer.adjust != ColorAdjust::IDENTITY {
+            let all: Vec<u32> = (0..cloud.len() as u32).collect();
+            bake_color(
+                &mut cloud.slices_mut(),
+                &all,
+                layer.adjust.matrix(),
+                layer.adjust.opacity,
+            );
+        }
+        out.push(PlacedSplats {
+            name: layer.name.clone(),
+            transform: root * doc.layer_matrix(i),
+            cloud,
+        });
     }
     out
 }

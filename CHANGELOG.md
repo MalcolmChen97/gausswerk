@@ -20,7 +20,9 @@ only.
   and import: each splat primitive becomes a splat layer, placed by its node as the file's
   meshes are, which come in as a mesh layer beside them. Quantized attributes are read too.
   Saving splats offers "glTF splats (.glb)", stood Y-up as glTF expects, with plain colors
-  for viewers that show it as points. gwcli reads and writes `.glb` splats.
+  for viewers that show it as points. File → Export scene as → "glTF scene (.glb)" writes
+  the visible mesh and splat layers in one file, each layer a node with its transform, and
+  it opens again as those layers. gwcli reads and writes `.glb` splats.
 - **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
   or JPEG file, as the viewport shows it (lit, with meshes, the background and the
   environment) but without the grid, the selection's tint or handles. Its size is the

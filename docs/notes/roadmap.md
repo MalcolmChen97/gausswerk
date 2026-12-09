@@ -232,10 +232,8 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 
 ## File formats
 
-- glTF splats: Export scene as glTF, the mesh and splat layers in one file, a node each
-  with its layer's transform (saving splats writes them flattened). Then the SPZ
-  compression (`KHR_gaussian_splatting_compression_spz_2`), once it's ratified: files that
-  require it are refused.
+- glTF splats: the SPZ compression (`KHR_gaussian_splatting_compression_spz_2`), once
+  it's ratified: files that require it are refused.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
   splat-transform's, by far on near-constant images.
 - Projects: keep a texture's or HDRI's original bytes, so saving again doesn't re-encode it.

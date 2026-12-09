@@ -1298,3 +1298,92 @@ fn a_mesh_files_splats_open_and_import_as_layers() {
     assert_eq!(d.splats().len(), 100);
     assert!(d.layers()[0].mesh_scene().is_some());
 }
+
+/// File → Export scene as → glTF scene: the visible mesh and splat layers,
+/// each placed by its transform, open again as the layers they were.
+#[test]
+fn a_scene_exported_as_gltf_opens_as_its_layers() {
+    use glam::{Mat4, Quat};
+    use gw_core::mesh::{MeshFile, PlacedSplats};
+    use gw_plugin_api::{Scene, SceneCamera};
+    let Some(mut harness) = harness_with(grid_cloud()) else {
+        return;
+    };
+    let app = harness.state_mut();
+    app.camera.up = UpAxis::NegY;
+    let turned = Mat4::from_scale_rotation_translation(
+        Vec3::splat(2.0),
+        Quat::from_rotation_y(0.5),
+        Vec3::X,
+    );
+    let file = MeshFile {
+        splats: vec![PlacedSplats {
+            name: "turned".into(),
+            transform: turned,
+            cloud: splat_sphere(0.1, 50),
+        }],
+        ..MeshFile::new(red_quad(-0.1, 0.1, -0.1, 0.1, 0.0))
+    };
+    app.load_mesh_file("scene.glb".into(), file, true);
+    let d = doc(&harness);
+    // Per splat layer: its name, transform and splats; and the mesh's bounds.
+    let splat_layers = |d: &Document| -> Vec<(String, gw_core::Trs, usize)> {
+        (0..d.layers().len())
+            .filter(|&i| d.layers()[i].mesh_scene().is_none())
+            .map(|i| {
+                let layer = &d.layers()[i];
+                (
+                    layer.name.clone(),
+                    layer.transform,
+                    d.layer_indices(i).len(),
+                )
+            })
+            .collect()
+    };
+    let mesh_bounds = |d: &Document| {
+        (0..d.layers().len())
+            .find_map(|i| d.layers()[i].mesh_scene()?.bounds(d.layer_matrix(i)))
+            .unwrap()
+    };
+    let (layers, bounds) = (splat_layers(d), mesh_bounds(d));
+
+    let format = super::super::plugins::registry()
+        .project_formats()
+        .iter()
+        .find(|f| f.name() == "glTF scene (.glb)")
+        .expect("the File Formats plugin registers it")
+        .clone();
+    let scene = Scene {
+        document: std::sync::Arc::clone(harness.state().document.as_ref().unwrap()),
+        camera: Some(SceneCamera {
+            target: Vec3::ZERO,
+            yaw: 0.0,
+            pitch: 0.0,
+            distance: 1.0,
+            fov_y: 1.0,
+            orthographic: false,
+            up: UpAxis::NegY,
+            fly_speed: 1.0,
+        }),
+        view: None,
+    };
+    let mut glb = std::io::Cursor::new(Vec::new());
+    format.write(&scene, &mut glb).unwrap();
+    let file = gw_io::mesh::gltf::read_gltf_file(glb.get_ref(), &gw_io::mesh::no_files).unwrap();
+    harness
+        .state_mut()
+        .load_mesh_file("export.glb".into(), file, false);
+
+    let d = doc(&harness);
+    let back = splat_layers(d);
+    assert_eq!(back.len(), layers.len());
+    for ((name, trs, count), (name_back, trs_back, count_back)) in layers.iter().zip(&back) {
+        assert_eq!((name, count), (name_back, count_back));
+        assert!(
+            trs.matrix().abs_diff_eq(trs_back.matrix(), 1e-5),
+            "{name}: {trs:?} came back as {trs_back:?}"
+        );
+    }
+    let (min, max) = mesh_bounds(d);
+    assert!(min.abs_diff_eq(bounds.0, 1e-5) && max.abs_diff_eq(bounds.1, 1e-5));
+}

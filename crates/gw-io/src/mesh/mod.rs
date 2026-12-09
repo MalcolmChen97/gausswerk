@@ -10,7 +10,7 @@ mod write;
 
 pub use gltf_splats::write_splats_glb;
 pub(crate) use gltf_write::read_back_places;
-pub use gltf_write::write_scene_glb;
+pub use gltf_write::{write_file_glb, write_scene_glb};
 pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
 
 use std::sync::Arc;

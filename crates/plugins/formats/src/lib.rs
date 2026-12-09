@@ -3,7 +3,7 @@
 //! `.ksplat` (read), glTF (written). Meshes: glTF, with its splats (read,
 //! and written as `.glb`), OBJ (read) and PLY (read by content, written as
 //! one mesh with vertex colors).
-//! Projects: `.gwproj`.
+//! Projects: `.gwproj`; glTF scenes, meshes and splats (written).
 
 use std::sync::Arc;
 
@@ -310,6 +310,39 @@ impl ProjectFormat for GwProject {
     }
 }
 
+/// glTF of the whole scene, for other tools (written only: the glTF mesh
+/// format reads such files): the visible mesh layers' node trees and each
+/// visible splat layer as a splat primitive (`KHR_gaussian_splatting`),
+/// each layer under a node with its transform, the scene stood Y-up.
+/// Colors are baked in; what glTF has no place for (crop volumes, lighting,
+/// the camera) is left out.
+struct GltfScene;
+
+impl ProjectFormat for GltfScene {
+    fn name(&self) -> &str {
+        "glTF scene (.glb)"
+    }
+
+    fn extensions(&self) -> &[&str] {
+        &["glb"]
+    }
+
+    fn can_write(&self) -> bool {
+        true
+    }
+
+    fn write(&self, scene: &Scene, mut out: &mut dyn WriteSeek) -> Result<(), String> {
+        let up = scene.camera.as_ref().map_or(UpAxis::default(), |c| c.up);
+        let root = Mat4::from_quat(up.to_y_up());
+        let doc = &scene.document;
+        let file = MeshFile {
+            scene: gw_core::layer::export_meshes(doc, root),
+            splats: gw_core::layer::export_splats(doc, root),
+        };
+        gw_io::mesh::write_file_glb(&file, &mut out).map_err(|e| e.to_string())
+    }
+}
+
 pub(crate) fn register(registry: &mut Registry) {
     for format in Format::ALL {
         registry.register_format(IoFormat {
@@ -322,6 +355,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register_mesh_format(PlyMesh);
     registry.register_mesh_format(Obj);
     registry.register_project_format(GwProject);
+    registry.register_project_format(GltfScene);
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Gaussian splats in glTF: the `KHR_gaussian_splatting` extension's
-//! primitives, read ([`find`], [`read`]) and written
-//! ([`write_splats_glb`]).
+//! primitives, read ([`find`], [`read`]) and written ([`SplatPart`],
+//! [`write_splats_glb`]).
 //!
 //! A splat primitive is a point primitive whose attributes hold each
 //! splat's center (`POSITION`), rotation, linear scale, opacity (after the
@@ -11,6 +11,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
+use glam::Mat4;
+use gw_core::mesh::MeshScene;
 use gw_core::{SplatCloud, apply_filter_3d};
 use serde::Deserialize;
 use serde_json::json;
@@ -300,157 +302,157 @@ struct Written {
     width: usize,
 }
 
-/// Writes `cloud` as a GLB of one splat primitive at the origin, every
-/// attribute a float, with SH up to degree 3, and `COLOR_0` (the colors
-/// without view dependence, linear, and opacity) for viewers without the
-/// extension, which show it as points. Mip-Splatting's 3D filter is baked
-/// into the scales and opacities; splats without a finite position are
-/// left out.
+/// Writes `cloud` as a GLB of one splat primitive at the origin: see
+/// [`super::write_file_glb`], which writes a scene of them.
 pub fn write_splats_glb(cloud: &SplatCloud, out: &mut impl Write) -> Result<(), IoError> {
-    let kept: Vec<usize> = (0..cloud.len())
-        .filter(|&i| cloud.positions[i].iter().all(|p| p.is_finite()))
-        .collect();
-    let n = kept.len();
-    // Coefficients a channel: the degrees the cloud has in full.
-    let per_channel = [15, 8, 3, 0]
-        .into_iter()
-        .find(|&k| 3 * k <= cloud.sh_rest_count)
-        .unwrap_or(0);
-    let mut attributes = vec![
-        ("POSITION".to_owned(), "VEC3", 3),
-        ("COLOR_0".to_owned(), "VEC4", 1),
-        (format!("{PREFIX}ROTATION"), "VEC4", 4),
-        (format!("{PREFIX}SCALE"), "VEC3", 3),
-        (format!("{PREFIX}OPACITY"), "SCALAR", 1),
-        (format!("{PREFIX}SH_DEGREE_0_COEF_0"), "VEC3", 3),
-    ];
-    let mut coefs = 0;
-    for (degree, count) in (1..).zip(DEGREE_COEFS) {
-        if coefs + count > per_channel {
-            break;
-        }
-        for c in 0..count {
-            attributes.push((format!("{PREFIX}SH_DEGREE_{degree}_COEF_{c}"), "VEC3", 3));
-        }
-        coefs += count;
-    }
-    let attributes: Vec<Written> = attributes
-        .into_iter()
-        .map(|(name, ty, width)| Written { name, ty, width })
-        .collect();
-
-    let json = if n == 0 {
-        json!({
-            "asset": {"version": "2.0", "generator": "Gausswerk"},
-            "scene": 0,
-            "scenes": [{"nodes": []}],
-        })
-    } else {
-        splats_json(cloud, &kept, &attributes)
-    };
-    let mut json = serde_json::to_vec(&json).map_err(|e| IoError::Invalid(e.to_string()))?;
-    while json.len() % 4 != 0 {
-        json.push(b' ');
-    }
-    let bin: usize = attributes.iter().map(|a| 4 * a.width * n).sum();
-    let bin = if n == 0 { 0 } else { bin };
-    let total = 12 + 8 + json.len() + if bin > 0 { 8 + bin } else { 0 };
-    let total =
-        u32::try_from(total).map_err(|_| IoError::Unsupported("glTF files over 4 GiB".into()))?;
-    out.write_all(b"glTF")?;
-    out.write_all(&2u32.to_le_bytes())?;
-    out.write_all(&total.to_le_bytes())?;
-    out.write_all(&(json.len() as u32).to_le_bytes())?;
-    out.write_all(b"JSON")?;
-    out.write_all(&json)?;
-    if bin == 0 {
-        return Ok(());
-    }
-    out.write_all(&(bin as u32).to_le_bytes())?;
-    out.write_all(b"BIN\0")?;
-    let own = cloud.sh_rest_count / 3;
-    let mut bytes = Vec::new();
-    for (index, attribute) in attributes.iter().enumerate() {
-        bytes.clear();
-        bytes.reserve(4 * attribute.width * n);
-        let put = |bytes: &mut Vec<u8>, values: &[f32]| {
-            values.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
-        };
-        for &i in &kept {
-            match index {
-                0 => put(&mut bytes, &cloud.positions[i]),
-                1 => {
-                    let rgb =
-                        cloud.sh_dc[i].map(|c| srgb_to_linear((c * SH_C0 + 0.5).clamp(0.0, 1.0)));
-                    let [r, g, b] = rgb.map(unorm8);
-                    let alpha = unorm8(baked(cloud, i).1);
-                    bytes.extend([r, g, b, alpha]);
-                }
-                2 => {
-                    let [w, x, y, z] = normalize(cloud.rotations[i]);
-                    put(&mut bytes, &[x, y, z, w]);
-                }
-                3 => put(&mut bytes, &baked(cloud, i).0),
-                4 => put(&mut bytes, &[baked(cloud, i).1]),
-                5 => put(&mut bytes, &cloud.sh_dc[i]),
-                _ => {
-                    let k = index - 6;
-                    let rest = &cloud.sh_rest[i * cloud.sh_rest_count..];
-                    put(&mut bytes, &[rest[k], rest[own + k], rest[2 * own + k]]);
-                }
-            }
-        }
-        out.write_all(&bytes)?;
-    }
-    Ok(())
+    super::gltf_write::write_glb(&MeshScene::default(), &[("", Mat4::IDENTITY, cloud)], out)
 }
 
-/// The JSON of [`write_splats_glb`]'s file, for the splats at `kept`.
-fn splats_json(cloud: &SplatCloud, kept: &[usize], attributes: &[Written]) -> serde_json::Value {
-    let n = kept.len();
-    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
-    for &i in kept {
-        for (axis, &p) in cloud.positions[i].iter().enumerate() {
-            min[axis] = min[axis].min(p);
-            max[axis] = max[axis].max(p);
+/// A cloud to write as a splat primitive, every attribute a float, with SH
+/// up to degree 3, and `COLOR_0` (the colors without view dependence,
+/// linear, and opacity) for viewers without the extension, which show it
+/// as points. Mip-Splatting's 3D filter is baked into the scales and
+/// opacities; splats without a finite position are left out.
+pub(super) struct SplatPart<'a> {
+    cloud: &'a SplatCloud,
+    kept: Vec<usize>,
+    attributes: Vec<Written>,
+}
+
+impl<'a> SplatPart<'a> {
+    /// `None` if `cloud` has no splat to write.
+    pub(super) fn new(cloud: &'a SplatCloud) -> Option<Self> {
+        let kept: Vec<usize> = (0..cloud.len())
+            .filter(|&i| cloud.positions[i].iter().all(|p| p.is_finite()))
+            .collect();
+        if kept.is_empty() {
+            return None;
         }
-    }
-    let (mut views, mut accessors, mut names) = (Vec::new(), Vec::new(), serde_json::Map::new());
-    let mut offset = 0;
-    for (index, attribute) in attributes.iter().enumerate() {
-        let length = 4 * attribute.width * n;
-        views.push(json!({
-            "buffer": 0, "byteOffset": offset, "byteLength": length, "target": ARRAY_BUFFER,
-        }));
-        offset += length;
-        let mut accessor = json!({
-            "bufferView": index, "count": n, "type": attribute.ty, "componentType": FLOAT,
-        });
-        if attribute.name == "POSITION" {
-            accessor["min"] = json!(min);
-            accessor["max"] = json!(max);
-        } else if attribute.name == "COLOR_0" {
-            accessor["componentType"] = json!(UNSIGNED_BYTE);
-            accessor["normalized"] = json!(true);
+        // Coefficients a channel: the degrees the cloud has in full.
+        let per_channel = [15, 8, 3, 0]
+            .into_iter()
+            .find(|&k| 3 * k <= cloud.sh_rest_count)
+            .unwrap_or(0);
+        let mut attributes = vec![
+            ("POSITION".to_owned(), "VEC3", 3),
+            ("COLOR_0".to_owned(), "VEC4", 1),
+            (format!("{PREFIX}ROTATION"), "VEC4", 4),
+            (format!("{PREFIX}SCALE"), "VEC3", 3),
+            (format!("{PREFIX}OPACITY"), "SCALAR", 1),
+            (format!("{PREFIX}SH_DEGREE_0_COEF_0"), "VEC3", 3),
+        ];
+        let mut coefs = 0;
+        for (degree, count) in (1..).zip(DEGREE_COEFS) {
+            if coefs + count > per_channel {
+                break;
+            }
+            for c in 0..count {
+                attributes.push((format!("{PREFIX}SH_DEGREE_{degree}_COEF_{c}"), "VEC3", 3));
+            }
+            coefs += count;
         }
-        accessors.push(accessor);
-        names.insert(attribute.name.clone(), json!(index));
+        let attributes = attributes
+            .into_iter()
+            .map(|(name, ty, width)| Written { name, ty, width })
+            .collect();
+        Some(Self {
+            cloud,
+            kept,
+            attributes,
+        })
     }
-    json!({
-        "asset": {"version": "2.0", "generator": "Gausswerk"},
-        "extensionsUsed": [EXTENSION],
-        "scene": 0,
-        "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0}],
-        "meshes": [{"primitives": [{
+
+    /// The bytes of its data, a multiple of 4.
+    pub(super) fn len(&self) -> usize {
+        let per_splat: usize = self.attributes.iter().map(|a| 4 * a.width).sum();
+        per_splat * self.kept.len()
+    }
+
+    /// Adds its buffer views (its data starting at `offset` in the binary
+    /// chunk) and accessors, and returns its primitive.
+    pub(super) fn primitive(
+        &self,
+        mut offset: usize,
+        views: &mut Vec<serde_json::Value>,
+        accessors: &mut Vec<serde_json::Value>,
+    ) -> serde_json::Value {
+        let n = self.kept.len();
+        let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+        for &i in &self.kept {
+            for (axis, &p) in self.cloud.positions[i].iter().enumerate() {
+                min[axis] = min[axis].min(p);
+                max[axis] = max[axis].max(p);
+            }
+        }
+        let mut names = serde_json::Map::new();
+        for attribute in &self.attributes {
+            let length = 4 * attribute.width * n;
+            views.push(json!({
+                "buffer": 0, "byteOffset": offset, "byteLength": length, "target": ARRAY_BUFFER,
+            }));
+            offset += length;
+            let mut accessor = json!({
+                "bufferView": views.len() - 1, "count": n, "type": attribute.ty, "componentType": FLOAT,
+            });
+            if attribute.name == "POSITION" {
+                accessor["min"] = json!(min);
+                accessor["max"] = json!(max);
+            } else if attribute.name == "COLOR_0" {
+                accessor["componentType"] = json!(UNSIGNED_BYTE);
+                accessor["normalized"] = json!(true);
+            }
+            accessors.push(accessor);
+            names.insert(attribute.name.clone(), json!(accessors.len() - 1));
+        }
+        json!({
             "attributes": names,
             "mode": POINTS,
             "extensions": {EXTENSION: {"kernel": "ellipse", "colorSpace": "srgb_rec709_display"}},
-        }]}],
-        "accessors": accessors,
-        "bufferViews": views,
-        "buffers": [{"byteLength": offset}],
-    })
+        })
+    }
+
+    /// Writes its data, [`Self::len`] bytes, in the order of its views: an
+    /// attribute at a time, so a big cloud isn't copied whole.
+    pub(super) fn write_data(&self, out: &mut impl Write) -> std::io::Result<()> {
+        let (cloud, n) = (self.cloud, self.kept.len());
+        let own = cloud.sh_rest_count / 3;
+        let mut bytes = Vec::new();
+        for (index, attribute) in self.attributes.iter().enumerate() {
+            bytes.clear();
+            bytes.reserve(4 * attribute.width * n);
+            // `bytes` is an argument rather than captured: a closure that
+            // borrowed it mutably would keep the match arms below from using it.
+            let put = |bytes: &mut Vec<u8>, values: &[f32]| {
+                values.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+            };
+            for &i in &self.kept {
+                match index {
+                    0 => put(&mut bytes, &cloud.positions[i]),
+                    1 => {
+                        let rgb = cloud.sh_dc[i]
+                            .map(|c| srgb_to_linear((c * SH_C0 + 0.5).clamp(0.0, 1.0)));
+                        let [r, g, b] = rgb.map(unorm8);
+                        let alpha = unorm8(baked(cloud, i).1);
+                        bytes.extend([r, g, b, alpha]);
+                    }
+                    2 => {
+                        let [w, x, y, z] = normalize(cloud.rotations[i]);
+                        put(&mut bytes, &[x, y, z, w]);
+                    }
+                    3 => put(&mut bytes, &baked(cloud, i).0),
+                    4 => put(&mut bytes, &[baked(cloud, i).1]),
+                    5 => put(&mut bytes, &cloud.sh_dc[i]),
+                    _ => {
+                        let k = index - 6;
+                        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..];
+                        put(&mut bytes, &[rest[k], rest[own + k], rest[2 * own + k]]);
+                    }
+                }
+            }
+            out.write_all(&bytes)?;
+        }
+        Ok(())
+    }
 }
 
 /// Splat `i`'s linear scales and opacity, its Mip-Splatting filter baked in.
@@ -659,6 +661,51 @@ mod tests {
                 assert!((back.opacities[i] - cloud.opacities[i]).abs() < 1e-4);
             }
         }
+    }
+
+    #[test]
+    fn a_scene_of_meshes_and_splats_reads_back_as_written() {
+        use std::sync::Arc;
+
+        use gw_core::mesh::{Material, Mesh, MeshFile, MeshScene, PlacedSplats, Primitive};
+
+        let corners = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let triangle = Primitive::new(corners, None, vec![0, 1, 2], Arc::new(Material::default()));
+        let moved = Mat4::from_scale_rotation_translation(
+            Vec3::new(1.0, 2.0, 3.0),
+            glam::Quat::from_rotation_y(0.5),
+            Vec3::X,
+        );
+        let placed = |name: &str, transform, cloud| PlacedSplats {
+            name: name.into(),
+            transform,
+            cloud,
+        };
+        let file = MeshFile {
+            scene: MeshScene::single(Mesh::new("tri", vec![triangle])),
+            splats: vec![
+                placed("statue", moved, varied(5, 9)),
+                placed("nothing", Mat4::IDENTITY, varied(0, 0)),
+                placed("", Mat4::IDENTITY, varied(3, 0)),
+            ],
+        };
+        let mut glb = Vec::new();
+        crate::mesh::write_file_glb(&file, &mut glb).unwrap();
+        let back = read_gltf_file(&glb, &no_files).unwrap();
+
+        assert_eq!(back.scene.stats().triangles, 1);
+        // The empty cloud is left out.
+        assert_eq!(back.splats.len(), 2);
+        let statue = &back.splats[0];
+        assert_eq!(statue.name, "statue");
+        assert!(statue.transform.abs_diff_eq(moved, 1e-6));
+        assert_eq!(statue.cloud.positions, file.splats[0].cloud.positions);
+        assert_eq!(statue.cloud.sh_rest, file.splats[0].cloud.sh_rest);
+        assert_eq!(back.splats[1].name, "");
+        assert_eq!(
+            back.splats[1].cloud.positions,
+            file.splats[2].cloud.positions
+        );
     }
 
     #[test]
