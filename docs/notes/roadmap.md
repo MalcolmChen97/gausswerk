@@ -62,11 +62,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 
 ## Scene setup
 
-**Done:** Level Scene, the pick API, Measure + Set length (with ΔX/ΔY/ΔZ and From plane), the
-Level tool (one click or three points; its Wall mode aligns the heading), crop volumes and the Align tool (point pairs).
-
-**Open:**
-
 - Align: refine with ICP after the point pairs, or isolate a selection subject.
 - Draw the cut part ghosted while cropping.
 - Snap Measure to mesh vertices.
@@ -93,34 +88,6 @@ Level tool (one click or three points; its Wall mode aligns the heading), crop v
 ## Plugin API
 
 Docs: `docs/plugins.md`.
-
-**In place (compile-time plugins):**
-
-- Tools and panels, both with viewport overlays.
-- Menu items, with clipboard commands, checkboxes and submenus.
-- Camera moves and view settings.
-- Splat and mesh formats; project formats (`.gwproj` is one).
-- WGSL per-splat filters.
-- Values and colors, settings between sessions, plugin data in documents.
-- Depth-tested lines, markers and meshes drawn in the scene (`ScenePainter`).
-- Events (`on_events`): scenes opened and closed, edits made, undone and redone, project
-  saves and tool changes, told to every part, shown or not.
-- Edits as data (`gw_core::Edit`, through `ctx.edit` and `JobOutput::edit`), the same
-  kinds sandboxed plugins ask for; requests answered later (`ctx.ask`, `answered`):
-  picks, a filter's hits, values per splat, a job's end; frame hooks ask and are answered
-  too.
-
-**In place (sandboxed plugins):** WebAssembly components (`gw-plugin-wasm`, in every release
-build: wasmtime on the desktop, wcmp on the web, where calls aren't stopped at their time
-limit but for formats and jobs in the threaded build, on a worker apart of each plugin's
-own) add menu items, panels (UI as data, with overlays in the scene, saved settings and
-GPU work answered later), splat and mesh
-formats, background jobs, splat edits and viewport tools (with their own keys, saved settings,
-surface picks, hit previews and gizmos). They fetch the files they name, and the user is asked
-before a plugin gets rights it wasn't given. Plugins can be written in other languages:
-`plugins/wasm-go` is one in Go.
-
-**Open:**
 
 - Sandboxed plugins, what's left:
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
@@ -225,9 +192,6 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 ## Generate and process
 
 ### Decimate
-
-Asked for after a big-to-small bake came out as polka dots. The refit and the refine
-are done.
 
 - The merge cost leaves out view-dependent color (SH rest): highlights merge as readily
   as flat color.
@@ -368,13 +332,6 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
-**Done:** mesh primitives (Primitives → Make Mesh), hide/lock for faces, transforms of
-selected faces, painting faces, hidden faces left out of the bake, face flags
-and the face selection saved in projects, cut, copy and paste of faces, previews of
-moved and painted faces that remake only the faces they change.
-
-**Open:**
-
 - More mesh tools (extrude, merge vertices).
 
 ### Mesh-to-splat
@@ -407,14 +364,6 @@ moved and painted faces that remake only the faces they change.
   ratio, as an undoable command.
 
 ## Splats to mesh
-
-**Done:** meshing with the capture (COLMAP cameras, LichtFeld MoGe-2 depth and normal
-priors): view depth renders, free-space carving, a TSDF field, depth priors, sharpening with
-normal priors. Blocking splats (the other shown splats shape the surface without being
-meshed), and samples on multiples of the cell size. Simplifying by a tolerance in scene units,
-with solved vertex placement, and along rims.
-
-**Open:**
 
 - Thin sheets seen from one side by noisy views (a lawn) lose their surface where they lie
   half a cell or more above a plane of samples: the sample under the surface is then the
@@ -460,3 +409,38 @@ with solved vertex placement, and along rims.
   `SceneRenderer`'s `PostPasses`, `Shadows` and `Relighting` and `Walk::settings` do),
   not beside it. `GausswerkApp` still has a dozen loose ones (`status`, `summary`,
   `sh_degree`, `counted_revision`, `soft_field`, ...).
+- Names: "sky occlusion" names both the contact shadows (`scene/occlusion.rs`,
+  `splat/sky.rs`, `SkyOcclusion`, `SplatSky`, `SceneRenderer::sky`) and relighting's open
+  sky (`sky_light.rs`, `Relight::sky_occlusion`): the first should be called contact
+  shadows in the code, as in the UI. The app shell keeps older words for what the UI calls
+  commands (`dialogs.rs`, `Dialogs`; mind the persisted key), the rail ("strip",
+  `STRIP_BUTTON`) and areas ("tab", `ViewportTab`, `properties_tab`); `app/edit.rs` holds
+  import, saving and GPU mirroring, and `loader::JobResult` is a file's read or write. The
+  meshing op's `decimate.rs` is the mesh's Simplify.
+- Helpers copied where one would do. Between plugins, for the kit: a handle's grab
+  distance (six names, 6 to 10 points), projecting to the screen beside
+  `overlay::to_screen` (transform, capture, lattice), moving a point across the screen's
+  plane (measure, output, lattice), deselecting splats and faces (six plugins), transform
+  fields in Euler degrees (crop, transform), refine's view counts and defaults (decimate,
+  mesh-to-splats), measure's own axis colors. For gw-core: the sRGB transfer (about nine
+  copies), sigmoid, logit and `SH_C0`, a SplitMix64 RNG (three), a box's corners through a
+  matrix (seven), the golden angle (four). In gw-render: readbacks' map state (`MAP_*` and
+  four `map_async` callbacks), dispatch splitting (`dispatch_size`, `spread`), buffer limits
+  (`max_buffer_bytes`, `largest_binding`), bind-group entries (five helpers), and shader
+  sources assembled again by hand in `fxc_tests` and `placement`'s tests.
+- Files whose parts stand alone: gw-render's `scene/mod.rs` (shadows, post passes, the
+  frame uniform; tests are over half of it) and `splat.rs` (upload, layouts, queries; half
+  tests), gw-plugin-api's `lib.rs` (tools, menus, panels, requests, bakes, contexts, the
+  registry), gw-plugin-wasm's `lib.rs` (loading, the instance handle), its `edit.rs`
+  (`wire_impls`) and `tests/guest.rs`, gw-core's `faces.rs` (geometry edits, strokes), the
+  meshing op's tiles and sharpening, gw-io's project manifest, mesh PLY and capture priors,
+  the app's `jobs.rs` (bake, views), `frame.rs` (mesh draws) and `viewport.rs` (navigation),
+  the plugins' `output/paths.rs` (timeline), `attributes` (histogram) and `layers` (crop
+  volumes, and one rename editor for four kinds of row), the app tests' `tools.rs` and
+  `shell.rs`.
+- gw-core keeps about 25 `#[cfg(test)]` command constructors beside `Edit`: their tests
+  could go through `Edit` instead.
+- The app's tests copy their helpers: skipping without a GPU (162 times), scrolling into
+  view, double clicks, finding an area, real-scene setup, temporary paths.
+- The palette lists the app's menu entries a second time, by hand (`palette.rs`), and the
+  two drift apart: one list of the app's commands would serve both.
