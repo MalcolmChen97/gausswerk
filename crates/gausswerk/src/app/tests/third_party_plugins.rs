@@ -480,7 +480,7 @@ fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
     let doc = doc(&harness);
     assert_eq!(doc.splats().len(), 4);
     assert_eq!(doc.splats().positions[3], [1.0, 1.0, 0.0]);
-    let red = 0.5 + 0.282_094_8 * doc.splats().sh_dc[0][0];
+    let red = 0.5 + gw_core::encoding::SH_C0 * doc.splats().sh_dc[0][0];
     assert!((red - 1.0).abs() < 1e-5, "{red}");
 }
 

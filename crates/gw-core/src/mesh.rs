@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Mat3, Mat4, Vec3};
 
+use crate::bounds::transformed_box;
+
 /// A unique id for geometry, materials and textures. Ids are never reused,
 /// so a cache keyed by them can't mistake new data for old.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -538,20 +540,11 @@ impl MeshScene {
             let Some((min, max)) = mesh.bounds() else {
                 continue;
             };
-            let m = model * r.matrix;
-            for corner in 0..8 {
-                let pick = |bit: usize, lo: f32, hi: f32| if corner & bit == 0 { lo } else { hi };
-                let p = Vec3::new(
-                    pick(1, min.x, max.x),
-                    pick(2, min.y, max.y),
-                    pick(4, min.z, max.z),
-                );
-                let p = m.transform_point3(p);
-                bounds = Some(match bounds {
-                    Some((lo, hi)) => (lo.min(p), hi.max(p)),
-                    None => (p, p),
-                });
-            }
+            let (a, b) = transformed_box(model * r.matrix, min, max);
+            bounds = Some(match bounds {
+                Some((lo, hi)) => (lo.min(a), hi.max(b)),
+                None => (a, b),
+            });
         }
         bounds
     }

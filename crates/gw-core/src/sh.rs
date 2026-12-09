@@ -42,13 +42,8 @@ impl ShRotation {
     pub fn new(rotation: Mat3) -> Self {
         let r_inv = rotation.as_dmat3().transpose();
         // Fibonacci sphere: many well-spread directions, so the fit is well posed.
-        let samples: Vec<DVec3> = (0..32)
-            .map(|i| {
-                let y = 1.0 - 2.0 * (i as f64 + 0.5) / 32.0;
-                let r = (1.0 - y * y).sqrt();
-                let theta = std::f64::consts::PI * (3.0 - 5f64.sqrt()) * i as f64;
-                DVec3::new(r * theta.cos(), y, r * theta.sin())
-            })
+        let samples: Vec<DVec3> = crate::sampling::sphere_directions(32)
+            .map(|d| d.as_dvec3())
             .collect();
 
         let matrices = [1, 2, 3].map(|l| {

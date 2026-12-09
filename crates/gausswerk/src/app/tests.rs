@@ -598,7 +598,7 @@ fn holed_surface() -> SplatCloud {
             cloud.opacities.push(3.0);
             cloud
                 .sh_dc
-                .push(gw_core::primitive::rgb_to_sh_dc(glam::Vec3::new(
+                .push(gw_core::encoding::rgb_to_sh_dc(glam::Vec3::new(
                     0.7, 0.5, 0.3,
                 )));
         }
@@ -697,13 +697,7 @@ fn sphere(center: glam::Vec3, r: f32, material: gw_core::mesh::Material) -> gw_c
 fn splat_sphere(r: f32, count: usize) -> SplatCloud {
     let mut cloud = SplatCloud::with_capacity(count, 0);
     let spacing = (4.0 * std::f32::consts::PI * r * r / count as f32).sqrt();
-    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    let c0 = 0.282_094_8;
-    for i in 0..count {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
-        let ring = (1.0 - y * y).sqrt();
-        let phi = golden * i as f32;
-        let n = glam::Vec3::new(ring * phi.cos(), y, ring * phi.sin());
+    for n in gw_core::sampling::sphere_directions(count) {
         let rot = glam::Quat::from_rotation_arc(glam::Vec3::Z, n);
         cloud.positions.push((n * r).into());
         cloud
@@ -711,7 +705,9 @@ fn splat_sphere(r: f32, count: usize) -> SplatCloud {
             .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
         cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
         cloud.opacities.push(3.0);
-        cloud.sh_dc.push([0.5 / c0, -0.5 / c0, -0.5 / c0]);
+        cloud
+            .sh_dc
+            .push(gw_core::encoding::rgb_to_sh_dc(glam::Vec3::X));
     }
     cloud
 }

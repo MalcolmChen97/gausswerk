@@ -14,7 +14,7 @@ use gw_plugin_api::Progress;
 use gw_plugin_api::glam::{Mat3, Vec3};
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::gw_core::bounds::robust_bounds;
-use gw_plugin_api::gw_core::primitive::sh_dc_to_rgb;
+use gw_plugin_api::gw_core::encoding::sh_dc_to_rgb;
 use gw_plugin_linked::graph::{Graph, Touching, bit};
 use gw_plugin_linked::separate::{Cues, Side, split};
 

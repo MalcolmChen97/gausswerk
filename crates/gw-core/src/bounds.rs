@@ -1,8 +1,31 @@
 //! Bounds of point sets.
 
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Mat4, Quat, Vec3};
 
 use crate::transform::decompose_covariance;
+
+/// The corners of the box `min`..`max`. Corner `k` takes `max`'s x when
+/// bit 1 of `k` is set, its y with bit 2 and its z with bit 4, so corners
+/// one bit apart share an edge.
+pub fn box_corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
+    std::array::from_fn(|k| {
+        Vec3::select(
+            glam::BVec3::new(k & 1 != 0, k & 2 != 0, k & 4 != 0),
+            max,
+            min,
+        )
+    })
+}
+
+/// The axis-aligned box around the box `min`..`max` placed by `m`.
+pub fn transformed_box(m: Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    box_corners(min, max)
+        .map(|c| m.transform_point3(c))
+        .into_iter()
+        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
+            (lo.min(p), hi.max(p))
+        })
+}
 
 /// Center and radius of the 2nd–98th percentile box of `points` on each axis.
 /// Splat scenes often have far-away floaters that would make a plain AABB useless.

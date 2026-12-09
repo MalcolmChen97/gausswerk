@@ -16,7 +16,8 @@ use std::f32::consts::PI;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
 
-use crate::primitive::{sh_dc_to_rgb, sigmoid};
+use crate::color::srgb_to_linear;
+use crate::encoding::{sh_dc_to_rgb, sigmoid};
 use crate::{Document, apply_filter_3d};
 
 /// Bins per histogram.
@@ -538,14 +539,6 @@ pub fn from_hsv([hue, saturation, value]: [f32; 3]) -> Vec3 {
     rgb + Vec3::splat(value - c)
 }
 
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 /// Oklab (L, a, b) of a display (sRGB-encoded) color.
 pub fn oklab(rgb: Vec3) -> Vec3 {
     let [r, g, b] = rgb.to_array().map(srgb_to_linear);
@@ -957,7 +950,7 @@ impl Similarity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::primitive::rgb_to_sh_dc;
+    use crate::encoding::rgb_to_sh_dc;
     use crate::{SplatCloud, Touch, Trs};
 
     /// Splats at `x = i` with the given colors and log-scales.

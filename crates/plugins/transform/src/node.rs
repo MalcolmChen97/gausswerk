@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3};
+use gw_plugin_api::gw_core::bounds::{box_corners, transformed_box};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent};
 use gw_plugin_api::{ActiveObject, ToolContext};
@@ -78,16 +79,8 @@ pub fn subtree_bounds(layer: &Layer, scene: &MeshScene, node: usize) -> Option<(
         let Some((min, max)) = mesh.bounds() else {
             continue;
         };
-        let m = model * resolved[i].matrix;
-        for corner in 0..8 {
-            let pick = |bit: usize, lo: f32, hi: f32| if corner & bit == 0 { lo } else { hi };
-            let p = m.transform_point3(Vec3::new(
-                pick(1, min.x, max.x),
-                pick(2, min.y, max.y),
-                pick(4, min.z, max.z),
-            ));
-            bounds = Some(bounds.map_or((p, p), |(lo, hi)| (lo.min(p), hi.max(p))));
-        }
+        let (a, b) = transformed_box(model * resolved[i].matrix, min, max);
+        bounds = Some(bounds.map_or((a, b), |(lo, hi)| (lo.min(a), hi.max(b))));
     }
     bounds
 }
@@ -157,14 +150,8 @@ const OUTLINE: Color32 = Color32::from_rgb(255, 160, 40);
 pub fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
     let view = ctx.view();
     let rect = ctx.response().rect;
-    let corner = |c: usize| {
-        let pick = |bit: usize, a: f32, b: f32| if c & bit == 0 { a } else { b };
-        Vec3::new(
-            pick(1, lo.x, hi.x),
-            pick(2, lo.y, hi.y),
-            pick(4, lo.z, hi.z),
-        )
-    };
+    let corners = box_corners(lo, hi);
+    let corner = |c: usize| corners[c];
     let stroke = Stroke::new(1.5, OUTLINE);
     // The 12 edges: corners that differ in one bit.
     for a in 0..8 {
@@ -181,8 +168,8 @@ pub fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
             }
         }
     }
-    let top = (0..8)
-        .filter_map(|c| overlay::to_screen(&view, rect, corner(c)))
+    let top = (corners.iter())
+        .filter_map(|&c| overlay::to_screen(&view, rect, c))
         .min_by(|a, b| a.y.total_cmp(&b.y));
     if let Some(top) = top {
         overlay::label(ctx.painter(), top - egui::vec2(0.0, 12.0), name);

@@ -273,23 +273,6 @@ impl DrawUniform {
     }
 }
 
-/// World bounds of the box `min`..`max` moved by `model`.
-fn world_bounds(min: Vec3, max: Vec3, model: Mat4) -> (Vec3, Vec3) {
-    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    for corner in 0..8 {
-        let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-        let c = Vec3::new(
-            pick(1, min.x, max.x),
-            pick(2, min.y, max.y),
-            pick(4, min.z, max.z),
-        );
-        let c = model.transform_point3(c);
-        lo = lo.min(c);
-        hi = hi.max(c);
-    }
-    (lo, hi)
-}
-
 fn mat3_padded(m: Mat3) -> [[f32; 4]; 3] {
     [m.x_axis, m.y_axis, m.z_axis].map(|c| c.extend(0.0).to_array())
 }
@@ -1283,7 +1266,7 @@ impl SceneRenderer {
                 continue;
             };
             let center = draw.model.transform_point3((p.min + p.max) * 0.5);
-            let (draw_lo, draw_hi) = world_bounds(p.min, p.max, draw.model);
+            let (draw_lo, draw_hi) = gw_core::bounds::transformed_box(draw.model, p.min, p.max);
             lo = lo.min(draw_lo);
             hi = hi.max(draw_hi);
             let model3 = Mat3::from_mat4(draw.model);
@@ -1943,6 +1926,8 @@ impl FrameBindings<'_> {
 mod tests {
     use std::sync::Arc;
 
+    use gw_core::color::srgb_to_linear;
+    use gw_core::encoding::SH_C0;
     use gw_core::mesh::{AlphaMode, Material, Mesh, Primitive};
     use gw_core::{SplatCloud, SplatState};
 
@@ -2785,7 +2770,7 @@ mod tests {
                 cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
                 cloud.opacities.push(5.0);
                 // 0.5 + C0 × dc = 0.6.
-                cloud.sh_dc.push([0.1 / 0.282_094_8; 3]);
+                cloud.sh_dc.push([0.1 / SH_C0; 3]);
             }
         }
     }
@@ -4012,7 +3997,7 @@ mod tests {
                     d(a).total_cmp(&d(b))
                 })
                 .unwrap();
-            0.5 + 0.282_094_8 * cloud.sh_dc[i][1]
+            0.5 + SH_C0 * cloud.sh_dc[i][1]
         };
         let (under, aside) = (Vec3::new(0.0, 0.0, -26.0), Vec3::new(3.0, 0.0, -26.0));
         let (shadow, lit) = (color(&shaded, under), color(&shaded, aside));
@@ -4071,7 +4056,7 @@ mod tests {
                     d(a).total_cmp(&d(b))
                 })
                 .unwrap();
-            srgb_to_linear(0.5 + 0.282_094_8 * cloud.sh_dc[i][1])
+            srgb_to_linear(0.5 + SH_C0 * cloud.sh_dc[i][1])
         };
         for x in [0.0, 1.0, 2.0, 3.0] {
             let p = Vec3::new(x, -2.0, -7.0);
@@ -4115,14 +4100,6 @@ mod tests {
         1.0 - blocked / total
     }
 
-    fn srgb_to_linear(c: f32) -> f32 {
-        if c <= 0.04045 {
-            c / 12.92
-        } else {
-            ((c + 0.055) / 1.055).powf(2.4)
-        }
-    }
-
     #[test]
     fn baked_splats_lose_the_sky_where_meshes_block_it() {
         // The floor of `contact_shadows_darken_meshes_next_to_splats`, baked
@@ -4162,7 +4139,7 @@ mod tests {
                     d(a).total_cmp(&d(b))
                 })
                 .unwrap();
-            srgb_to_linear(0.5 + 0.282_094_8 * cloud.sh_dc[i][1])
+            srgb_to_linear(0.5 + SH_C0 * cloud.sh_dc[i][1])
         };
         for z in [-7.8, -7.5, -7.0, -6.0, -4.0] {
             let p = Vec3::new(0.0, -2.0, z);

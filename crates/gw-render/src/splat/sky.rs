@@ -269,9 +269,7 @@ impl SplatRenderer {
             cull.matrices[k] = matrix.to_cols_array_2d();
             // The box each map sees, as the corners of its clip volume.
             let inverse = matrix.inverse();
-            for corner in 0..8 {
-                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-                let ndc = Vec3::new(pick(1, -1.0, 1.0), pick(2, -1.0, 1.0), pick(4, 0.0, 1.0));
+            for ndc in gw_core::bounds::box_corners(Vec3::new(-1.0, -1.0, 0.0), Vec3::ONE) {
                 let world = inverse.project_point3(ndc);
                 lo = lo.min(world);
                 hi = hi.max(world);

@@ -21,6 +21,7 @@
 
 use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
+use gw_core::bounds::box_corners;
 use gw_core::mesh::Id;
 
 use super::sun::SplatKey;
@@ -281,13 +282,7 @@ pub(super) fn sky_views(
             // Each map covers the box as seen from its direction, which is
             // tighter than the sphere around it for flat or long boxes.
             let (mut min, mut max) = (glam::Vec2::INFINITY, glam::Vec2::NEG_INFINITY);
-            for corner in 0..8 {
-                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-                let c = Vec3::new(
-                    pick(1, lo.x, hi.x),
-                    pick(2, lo.y, hi.y),
-                    pick(4, lo.z, hi.z),
-                );
+            for c in box_corners(lo, hi) {
                 let p = view.transform_point3(c).truncate();
                 min = min.min(p);
                 max = max.max(p);
@@ -553,7 +548,7 @@ impl SceneRenderer {
             if !draw.casts || material.blend || draw.opacity < 0.999 {
                 continue;
             }
-            let (lo, hi) = super::world_bounds(p.min, p.max, draw.model);
+            let (lo, hi) = gw_core::bounds::transformed_box(draw.model, p.min, p.max);
             casters.lo = casters.lo.min(lo);
             casters.hi = casters.hi.max(hi);
             let offset = casters.uniforms.len() as u32;
@@ -723,14 +718,7 @@ mod tests {
         // Every corner of the grown box is inside every map, in depth too.
         let m = Vec3::splat(0.5 * (hi - lo).length() * 0.5);
         for view in &views {
-            for corner in 0..8 {
-                let pick = |bit, a: f32, b: f32| if corner & bit == 0 { a } else { b };
-                let (lo, hi) = (lo - m, hi + m);
-                let c = Vec3::new(
-                    pick(1, lo.x, hi.x),
-                    pick(2, lo.y, hi.y),
-                    pick(4, lo.z, hi.z),
-                );
+            for c in box_corners(lo - m, hi + m) {
                 let p = view.matrix().project_point3(c);
                 assert!(p.abs().max_element() <= 1.0 + 1e-4, "{p}");
             }

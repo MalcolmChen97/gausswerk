@@ -13,8 +13,9 @@ use std::hash::{BuildHasherDefault, Hasher};
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
-use super::{Candidate, mix};
+use super::Candidate;
 use crate::cells::AROUND;
+use crate::sampling::mix;
 
 /// Yuksel's weight exponent α.
 const ALPHA: i32 = 8;

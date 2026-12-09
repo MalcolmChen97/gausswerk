@@ -11,14 +11,13 @@ use std::f32::consts::{PI, TAU};
 use glam::{Quat, Vec2, Vec3};
 
 use crate::bounds::even_range;
+use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
+use crate::sampling::{GOLDEN_ANGLE, Rng};
 use crate::{Document, SplatCloud, layer::extract_world};
 
 mod mesh;
 
 pub use mesh::MeshDetail;
-
-/// Zeroth-order spherical-harmonic basis constant.
-const SH_C0: f32 = 0.282_094_8;
 
 /// One flat splat to generate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -53,27 +52,6 @@ impl Default for SplatStyle {
             opacity: 0.95,
         }
     }
-}
-
-/// The SH DC coefficients that render as `rgb` (0..1, as stored in images).
-pub fn rgb_to_sh_dc(rgb: Vec3) -> [f32; 3] {
-    ((rgb - Vec3::splat(0.5)) / SH_C0).into()
-}
-
-/// The color that SH DC coefficients `dc` render as, view-independent part only.
-pub fn sh_dc_to_rgb(dc: [f32; 3]) -> Vec3 {
-    Vec3::splat(0.5) + Vec3::from(dc) * SH_C0
-}
-
-/// Opacity `p` (0..1) as stored: before the sigmoid, as in 3DGS files.
-pub fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-4, 1.0 - 1e-4);
-    (p / (1.0 - p)).ln()
-}
-
-/// A stored opacity `x` as the opacity it renders with (0..1).
-pub fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
 }
 
 /// Turns `surfels` into splats, the `i`th colored `colors[i]` (RGB, 0..1).
@@ -181,11 +159,7 @@ impl Shape {
                 // A Fibonacci sphere spreads points evenly with no poles.
                 let n = self.estimate_count(spacing).max(4);
                 let step = (4.0 * PI / n as f32).sqrt() * radius;
-                for i in 0..n {
-                    let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
-                    let r = (1.0 - y * y).sqrt();
-                    let theta = PI * (3.0 - 5f32.sqrt()) * i as f32;
-                    let normal = Vec3::new(r * theta.cos(), y, r * theta.sin());
+                for normal in crate::sampling::sphere_directions(n) {
                     out.push(Surfel {
                         position: normal * radius,
                         rotation: facing(normal),
@@ -286,10 +260,9 @@ fn grid(out: &mut Vec<Surfel>, extent: Vec2, spacing: f32, place: impl Fn(Vec2) 
 fn disc(out: &mut Vec<Surfel>, radius: f32, spacing: f32, center: Vec3, rotation: Quat) {
     let n = (PI * radius * radius / (spacing * spacing)).ceil().max(1.0) as usize;
     let step = (PI / n as f32).sqrt() * radius;
-    let golden = PI * (3.0 - 5f32.sqrt());
     for i in 0..n {
         let r = radius * ((i as f32 + 0.5) / n as f32).sqrt();
-        let a = i as f32 * golden;
+        let a = i as f32 * GOLDEN_ANGLE;
         out.push(Surfel {
             position: center + Vec3::new(r * a.cos(), 0.0, r * a.sin()),
             rotation,
@@ -455,39 +428,6 @@ impl SelectionSample {
         }
         out.mean_color = (sum / weight.max(1e-6)).clamp(Vec3::ZERO, Vec3::ONE);
         Some(out)
-    }
-}
-
-/// A small, fast pseudo-random generator (SplitMix64): reproducible from its
-/// seed, which is all generation needs.
-pub struct Rng(u64);
-
-impl Rng {
-    pub fn new(seed: u64) -> Self {
-        Self(seed)
-    }
-
-    fn next_u64(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in 0..1.
-    pub fn unit(&mut self) -> f32 {
-        (self.next_u64() >> 40) as f32 / (1u64 << 24) as f32
-    }
-
-    /// Uniform in -1..1.
-    pub fn signed(&mut self) -> f32 {
-        self.unit() * 2.0 - 1.0
-    }
-
-    /// Uniform in 0..n.
-    fn below(&mut self, n: usize) -> usize {
-        (self.next_u64() % n as u64) as usize
     }
 }
 

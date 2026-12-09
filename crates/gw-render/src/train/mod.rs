@@ -312,7 +312,7 @@ fn to_cloud(params: &[f32], rest: usize) -> (SplatCloud, Vec<u32>) {
     let rest = rest.min(COEFFICIENTS - 1);
     let mut cloud = SplatCloud::with_capacity(params.len() / PARAMS, rest * 3);
     let mut kept = Vec::with_capacity(params.len() / PARAMS);
-    let min_logit = gw_core::primitive::logit(1.0 / 255.0);
+    let min_logit = gw_core::encoding::logit(1.0 / 255.0);
     for (i, p) in params.as_chunks::<PARAMS>().0.iter().enumerate() {
         if p[OPACITY].is_nan() || p[OPACITY] < min_logit {
             continue;

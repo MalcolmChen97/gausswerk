@@ -26,6 +26,7 @@
 use std::io::{Cursor, Read};
 
 use gw_core::SplatCloud;
+use gw_core::encoding::logit;
 use rayon::prelude::*;
 use serde::Deserialize;
 use zip::ZipArchive;
@@ -272,11 +273,6 @@ fn unpack_quat(p: [u8; 4]) -> [f32; 4] {
     q
 }
 
-fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
-}
-
 /// Looks up a codebook entry; an index past its end reads 0.
 fn entry(codebook: &[f32], index: u8) -> f32 {
     codebook.get(index as usize).copied().unwrap_or(0.0)
@@ -440,6 +436,7 @@ fn read_v1(archive: &mut Archive<'_>, meta: MetaV1) -> Result<(SplatCloud, bool)
 mod tests {
     use std::io::Write;
 
+    use gw_core::encoding::sigmoid;
     use zip::write::SimpleFileOptions;
 
     use super::*;
@@ -579,10 +576,6 @@ mod tests {
             );
         }
         cloud
-    }
-
-    fn sigmoid(x: f32) -> f32 {
-        1.0 / (1.0 + (-x).exp())
     }
 
     #[test]

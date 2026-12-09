@@ -324,11 +324,7 @@ fn spread(points: &[Vec3], count: usize) -> Vec<usize> {
 
 /// Two numbers in 0..1 for `a` and `b`, the same every time.
 fn random(a: u32, b: u32) -> [f32; 2] {
-    // SplitMix64's finalizer: every bit of the input moves every bit out.
-    let mut z = (u64::from(a) << 32 | u64::from(b)).wrapping_add(0x9e37_79b9_7f4a_7c15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
+    let z = gw_core::sampling::mix(u64::from(a) << 32 | u64::from(b));
     let unit = |bits: u64| (bits & 0xff_ffff) as f32 / (1u32 << 24) as f32;
     [unit(z), unit(z >> 32)]
 }
@@ -349,13 +345,7 @@ mod tests {
         assert_eq!(cameras.len(), 20);
         for camera in &cameras {
             assert_eq!([camera.width, camera.height], [512, 512]);
-            for corner in 0..8 {
-                let pick = |bit: usize, l: f32, h: f32| if corner & bit == 0 { l } else { h };
-                let p = Vec3::new(
-                    pick(1, lo.x, hi.x),
-                    pick(2, lo.y, hi.y),
-                    pick(4, lo.z, hi.z),
-                );
+            for p in gw_core::bounds::box_corners(lo, hi) {
                 let clip = camera.proj * camera.view * p.extend(1.0);
                 let ndc = clip.truncate() / clip.w;
                 assert!(ndc.x.abs() <= 1.0 && ndc.y.abs() <= 1.0, "{ndc}");
@@ -369,14 +359,7 @@ mod tests {
         let mut indices = Vec::new();
         for &(lo, hi) in boxes {
             let first = positions.len() as u32;
-            for corner in 0..8 {
-                let pick = |bit: usize, l: f32, h: f32| if corner & bit == 0 { l } else { h };
-                positions.push([
-                    pick(1, lo.x, hi.x),
-                    pick(2, lo.y, hi.y),
-                    pick(4, lo.z, hi.z),
-                ]);
-            }
+            positions.extend(gw_core::bounds::box_corners(lo, hi).map(|c| c.to_array()));
             // Two triangles a face, by corner bits: x = 1, y = 2, z = 4.
             for face in [
                 [0, 2, 6, 4],

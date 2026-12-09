@@ -349,7 +349,7 @@ fn footprint(
     if !doc.is_kept(i) {
         return None;
     }
-    let alpha = gw_core::primitive::sigmoid(splats.opacities[i]) * layer_opacity;
+    let alpha = gw_core::encoding::sigmoid(splats.opacities[i]) * layer_opacity;
     if alpha < MIN_ALPHA {
         return None;
     }

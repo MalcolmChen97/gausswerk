@@ -6,6 +6,7 @@
 use std::io::{Cursor, Write};
 
 use gw_core::SplatCloud;
+use gw_core::encoding::sigmoid;
 use image_webp::{ColorType, EncoderParams, WebPEncoder};
 use rayon::prelude::*;
 use zip::write::SimpleFileOptions;
@@ -21,10 +22,6 @@ const MAX_SIDE: usize = 16383;
 /// The symmetric log transform: more precision near the origin.
 fn log_transform(v: f32) -> f32 {
     v.abs().ln_1p().copysign(v)
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
 }
 
 /// "Smallest three": the three smaller components of `[w, x, y, z]` mapped

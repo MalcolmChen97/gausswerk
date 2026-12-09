@@ -11,6 +11,7 @@
 //! next view's before they're used.
 
 use gw_core::capture::depth::ViewDepth;
+use gw_core::color::srgb_to_linear;
 use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 
 use crate::readback::{Readback, padded_row};
@@ -632,14 +633,6 @@ fn shown_texel(texel: &[u8], under: Option<[f32; 3]>) -> [u8; 4] {
     }
 }
 
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -689,7 +682,7 @@ mod tests {
                 wall.rotations.push([1.0, 0.0, 0.0, 0.0]);
                 wall.opacities.push(8.0);
                 // 0.5 + C0 × dc = (1, 0, 0).
-                let c = 0.5 / 0.282_094_8;
+                let c = 0.5 / gw_core::encoding::SH_C0;
                 wall.sh_dc.push([c, -c, -c]);
             }
         }

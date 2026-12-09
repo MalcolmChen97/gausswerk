@@ -35,6 +35,7 @@ use glam::{Mat4, Vec2, Vec3};
 use gw_core::faces::{FaceHits, PlacedPrimitive};
 use gw_core::mesh::{Mesh, MeshScene};
 use gw_core::progress::{Cancelled, Span};
+use gw_core::sampling::sphere_directions;
 use rayon::prelude::*;
 
 /// How [`face_visibility`] looks at the mesh.
@@ -245,14 +246,8 @@ impl FaceVisibility {
 pub fn view_directions(up: Vec3, count: usize) -> Vec<Vec3> {
     let up = up.normalize();
     let (a, b) = up.any_orthonormal_pair();
-    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    (0..count)
-        .map(|i| {
-            let h = 1.0 - (i as f32 + 0.5) / count as f32 * 2.0;
-            let r = (1.0 - h * h).max(0.0).sqrt();
-            let phi = i as f32 * golden;
-            up * h + (a * phi.cos() + b * phi.sin()) * r
-        })
+    sphere_directions(count)
+        .map(|d| up * d.y + a * d.x + b * d.z)
         .collect()
 }
 

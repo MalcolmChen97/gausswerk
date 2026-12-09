@@ -140,7 +140,7 @@ fn fit_splats(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, FitEr
             (p.distance_squared(at) <= r2 && doc.is_drawn(i)).then(|| {
                 (
                     p,
-                    gw_plugin_api::gw_core::primitive::sigmoid(doc.splats().opacities[i]),
+                    gw_plugin_api::gw_core::encoding::sigmoid(doc.splats().opacities[i]),
                 )
             })
         })
@@ -205,7 +205,7 @@ fn fit_mesh(doc: &Document, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, 
     let mut faces = Vec::new();
     for placed in doc.placed_primitives() {
         let p = placed.primitive;
-        let (lo, hi) = world_bounds(placed.matrix, p.min, p.max);
+        let (lo, hi) = gw_core::bounds::transformed_box(placed.matrix, p.min, p.max);
         if (at.clamp(lo, hi) - at).length() > radius {
             continue;
         }
@@ -265,23 +265,6 @@ fn fit_mesh(doc: &Document, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, 
         samples,
         mesh: true,
     }))
-}
-
-/// The world-space box around the local box `min`..`max` placed by `m`.
-fn world_bounds(m: glam::Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
-    (0..8)
-        .map(|k| {
-            let pick = |bit: usize, lo: f32, hi: f32| if k & bit == 0 { lo } else { hi };
-            m.transform_point3(Vec3::new(
-                pick(1, min.x, max.x),
-                pick(2, min.y, max.y),
-                pick(4, min.z, max.z),
-            ))
-        })
-        .fold(
-            (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)),
-            |(lo, hi), p| (lo.min(p), hi.max(p)),
-        )
 }
 
 /// The point of triangle `abc` nearest `p` (Ericson, Real-Time Collision

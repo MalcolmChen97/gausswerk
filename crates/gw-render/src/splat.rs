@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use gw_core::attributes::{HistogramRequest, Histograms};
+use gw_core::encoding::SH_C0;
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::soft::SoftField;
@@ -37,9 +38,6 @@ mod soft;
 pub(crate) mod sun;
 pub(crate) use sky::{SkyBatch, SkyView};
 pub(crate) use sun::SUN_MAP_SIZE;
-
-/// Zeroth-order spherical-harmonic basis constant.
-const SH_C0: f32 = 0.282_094_8;
 
 /// Per-frame camera data for [`SplatRenderer::prepare`].
 #[derive(Debug, Clone)]
@@ -765,7 +763,7 @@ fn pack_range(
             x,
             y,
             z,
-            gw_core::primitive::sigmoid(cloud.opacities[i]) * opacity_scale,
+            gw_core::encoding::sigmoid(cloud.opacities[i]) * opacity_scale,
         ];
         *cov = covariance(scale, cloud.rotations[i]);
 
@@ -3688,7 +3686,7 @@ mod tests {
         cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
         cloud.opacities.push((opacity / (1.0 - opacity)).ln());
         // White: 0.5 + SH_C0 * dc = 1.
-        cloud.sh_dc.push([0.5 / 0.282_094_8; 3]);
+        cloud.sh_dc.push([0.5 / SH_C0; 3]);
         let renderer = SplatRenderer::new(&device, TEST_FORMAT);
         let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
         let layer = LayerParams::default();

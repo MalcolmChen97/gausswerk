@@ -57,7 +57,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
         "{lo} {hi} vs {min} {max}"
     );
     // Its texture comes from the gray grid.
-    let color = gw_core::primitive::sh_dc_to_rgb(world.sh_dc[0]);
+    let color = gw_core::encoding::sh_dc_to_rgb(world.sh_dc[0]);
     assert!(
         (color - glam::Vec3::splat(0.5)).abs().max_element() < 0.05,
         "{color}"
@@ -150,7 +150,7 @@ fn fill_holes_patches_the_selected_surface() {
             p[0].abs() < 0.35 && p[1].abs() < 0.35 && p[2].abs() < 1e-3,
             "{p:?}"
         );
-        let c = gw_core::primitive::sh_dc_to_rgb(*dc);
+        let c = gw_core::encoding::sh_dc_to_rgb(*dc);
         assert!(
             (c - glam::Vec3::new(0.7, 0.5, 0.3)).abs().max_element() < 0.1,
             "{c}"
@@ -538,7 +538,7 @@ fn set_drag_value(harness: &mut Harness<'_, GausswerkApp>, now: f32, value: f32)
 fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3 {
     let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
     let i = index(y) * 100 + index(x);
-    gw_core::primitive::sh_dc_to_rgb(doc(harness).splats().sh_dc[i])
+    gw_core::encoding::sh_dc_to_rgb(doc(harness).splats().sh_dc[i])
 }
 
 /// The center of the grid splat nearest (x, y).

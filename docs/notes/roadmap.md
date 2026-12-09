@@ -416,12 +416,10 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   `overlay::to_screen` (transform, capture, lattice), moving a point across the screen's
   plane (measure, output, lattice), deselecting splats and faces (six plugins), transform
   fields in Euler degrees (crop, transform), refine's view counts and defaults (decimate,
-  mesh-to-splats), measure's own axis colors. For gw-core: the sRGB transfer (about nine
-  copies), sigmoid, logit and `SH_C0`, a SplitMix64 RNG (three), a box's corners through a
-  matrix (seven), the golden angle (four). In gw-render: readbacks' map state (`MAP_*` and
-  four `map_async` callbacks), dispatch splitting (`dispatch_size`, `spread`), buffer limits
-  (`max_buffer_bytes`, `largest_binding`), bind-group entries (five helpers), and shader
-  sources assembled again by hand in `fxc_tests` and `placement`'s tests.
+  mesh-to-splats), measure's own axis colors. In gw-render: readbacks' map state (`MAP_*`
+  and four `map_async` callbacks), dispatch splitting (`dispatch_size`, `spread`), buffer
+  limits (`max_buffer_bytes`, `largest_binding`), bind-group entries (five helpers), and
+  shader sources assembled again by hand in `fxc_tests` and `placement`'s tests.
 - Files whose parts stand alone: gw-render's `scene/mod.rs` (shadows, post passes, the
   frame uniform; tests are over half of it) and `splat.rs` (upload, layouts, queries; half
   tests), gw-plugin-api's `lib.rs` (tools, menus, panels, requests, bakes, contexts, the

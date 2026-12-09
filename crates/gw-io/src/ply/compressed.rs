@@ -9,14 +9,13 @@
 //! The bit layouts follow splat-transform's `decompress-ply.ts` and
 //! `compressed-chunk.ts` (MIT, Copyright (c) 2011-2026 PlayCanvas Ltd.).
 
+use gw_core::encoding::{SH_C0, logit, sigmoid};
 use gw_core::{SplatCloud, apply_filter_3d, convert_sh_rest};
 
 use super::{Element, Format, Header, PlyError, Property, ScalarType, skip_element};
 
 /// Splats per chunk.
 const CHUNK: usize = 256;
-
-const SH_C0: f32 = 0.282_094_8;
 
 /// Log-scales beyond this are clamped when written, so one huge or
 /// vanishing splat doesn't stretch its chunk's range for the rest.
@@ -295,15 +294,6 @@ impl Property {
 
 fn lerp(min: f32, max: f32, t: f32) -> f32 {
     min * (1.0 - t) + max * t
-}
-
-fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
 }
 
 /// The low `bits` of `value`, as 0–1.

@@ -202,8 +202,8 @@ fn baked_filter(mut cloud: SplatCloud) -> SplatCloud {
     for (i, filter) in filters.into_iter().enumerate() {
         let (scale, dim) = apply_filter_3d(cloud.scales[i], filter);
         cloud.scales[i] = scale.ln().into();
-        let alpha = gw_core::primitive::sigmoid(cloud.opacities[i]) * dim;
-        cloud.opacities[i] = gw_core::primitive::logit(alpha.max(1e-6));
+        let alpha = gw_core::encoding::sigmoid(cloud.opacities[i]) * dim;
+        cloud.opacities[i] = gw_core::encoding::logit(alpha.max(1e-6));
     }
     cloud
 }

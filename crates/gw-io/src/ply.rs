@@ -761,7 +761,7 @@ pub fn read_mesh_ply(
             .map(|i| {
                 let alpha = if full(a) { a[i] * sa } else { 1.0 };
                 let [r, g, b] = [r[i] * sr, g[i] * sg, b[i] * sb]
-                    .map(|c| crate::mesh::srgb_to_linear(c.clamp(0.0, 1.0)));
+                    .map(|c| gw_core::color::srgb_to_linear(c.clamp(0.0, 1.0)));
                 [r, g, b, alpha.clamp(0.0, 1.0)]
             })
             .collect()

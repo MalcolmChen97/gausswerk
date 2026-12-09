@@ -35,7 +35,7 @@ use glam::{DMat3, DVec3, Mat3, Vec3};
 use gw_core::Snapshot;
 use gw_core::apply_filter_3d;
 use gw_core::attributes::oklab;
-use gw_core::primitive::{sh_dc_to_rgb, sigmoid};
+use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_core::progress::{Cancelled, Span};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{glam, gw_core};
@@ -392,9 +392,7 @@ pub(crate) mod tests {
                 .push([0.08f32.ln(), 0.08f32.ln(), 0.004f32.ln()]);
             cloud.rotations.push([q.w, q.x, q.y, q.z]);
             cloud.opacities.push(4.0);
-            cloud
-                .sh_dc
-                .push(((color - Vec3::splat(0.5)) / 0.282_094_8).into());
+            cloud.sh_dc.push(gw_core::encoding::rgb_to_sh_dc(color));
         };
         let steps = |from: f32, to: f32| {
             let n = ((to - from) / 0.1).round() as i32;

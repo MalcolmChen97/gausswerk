@@ -10,6 +10,8 @@
 //! cameras and the ray for distorted ones). [`choose_reading`] tries every
 //! combination on the data rather than trusting a convention.
 
+use crate::sampling::Rng;
+
 /// What an affine map of prior values gives: depth, or its inverse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PriorSpace {
@@ -138,7 +140,7 @@ pub fn fit(samples: &[AnchorSample], reading: DepthReading) -> Option<DepthAncho
         *e.select_nth_unstable_by(mid, f32::total_cmp).1
     };
 
-    let mut rng = Rng(0x9e37_79b9_7f4a_7c15 ^ samples.len() as u64);
+    let mut rng = Rng::new(0x9e37_79b9_7f4a_7c15 ^ samples.len() as u64);
     let mut best: Option<(f32, DepthAnchor)> = None;
     for _ in 0..200 {
         let (v0, d0) = samples[rng.below(samples.len())];
@@ -208,24 +210,6 @@ pub fn choose_reading(images: &[Vec<AnchorSample>]) -> Option<(DepthReading, f32
             Some((reading, median))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
-}
-
-/// A small deterministic random number generator (SplitMix64), so fits are
-/// repeatable.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: usize) -> usize {
-        (self.next() % n as u64) as usize
-    }
 }
 
 #[cfg(test)]

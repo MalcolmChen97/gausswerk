@@ -12,12 +12,13 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
 use glam::Mat4;
+use gw_core::color::srgb_to_linear;
+use gw_core::encoding::{SH_C0, logit};
 use gw_core::mesh::MeshScene;
 use gw_core::{SplatCloud, apply_filter_3d};
 use serde::Deserialize;
 use serde_json::json;
 
-use super::srgb_to_linear;
 use crate::IoError;
 
 pub(super) const EXTENSION: &str = "KHR_gaussian_splatting";
@@ -192,13 +193,6 @@ fn normalize(q: [f32; 4]) -> [f32; 4] {
     }
 }
 
-/// Opacity `p` (0..1) before the sigmoid, as splats store it. Clamped, so
-/// fully opaque and transparent splats stay finite.
-fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
-}
-
 /// Accessor `index` as `count` items of `dims` floats each. Normalized
 /// integers are scaled as glTF says (unsigned to 0..1, signed to -1..1),
 /// others are taken as they are.
@@ -290,9 +284,6 @@ const FLOAT: u32 = 5126;
 const UNSIGNED_BYTE: u32 = 5121;
 /// glTF's buffer view target for vertex attributes.
 const ARRAY_BUFFER: u32 = 34962;
-
-/// The SH color constant of degree 0.
-const SH_C0: f32 = 0.282_094_8;
 
 /// An attribute as written: its name, accessor type and components (each
 /// one 4-byte float or, for `COLOR_0`, 4 bytes in all).

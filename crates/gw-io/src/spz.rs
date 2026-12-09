@@ -17,6 +17,7 @@ use std::io::{Read, Write};
 
 use glam::Quat;
 use gw_core::SplatCloud;
+use gw_core::encoding::{logit, sigmoid};
 
 use crate::IoError;
 
@@ -32,15 +33,6 @@ fn sh_dim(degree: u8) -> usize {
         2 => 8,
         _ => 15,
     }
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
 }
 
 /// The streams of an SPZ file, uncompressed.

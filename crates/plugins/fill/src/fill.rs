@@ -26,7 +26,8 @@ use std::ops::{Add, Mul};
 use glam::{Mat3, Quat, Vec2, Vec3};
 
 use gw_core::bounds::even_range;
-use gw_core::primitive::{SplatStyle, Surfel, logit, sh_dc_to_rgb, sigmoid, surfels_to_cloud};
+use gw_core::encoding::{logit, sh_dc_to_rgb, sigmoid};
+use gw_core::primitive::{SplatStyle, Surfel, surfels_to_cloud};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::{Document, SplatCloud, Trs};
 
@@ -277,7 +278,7 @@ fn fill_sources(
         .filter(|&(i, j)| coverage[j * grid.nx + i] < target - 0.02)
         .collect();
 
-    let mut rng = gw_core::primitive::Rng::new(settings.seed);
+    let mut rng = gw_core::sampling::Rng::new(settings.seed);
     let mut surfels = Vec::with_capacity(cells.len());
     let mut fill_colors = Vec::with_capacity(cells.len());
     let mut opacities = Vec::with_capacity(cells.len());
@@ -531,7 +532,7 @@ fn donor(
     covered: &[bool],
     i: usize,
     j: usize,
-    rng: &mut gw_core::primitive::Rng,
+    rng: &mut gw_core::sampling::Rng,
 ) -> Option<(usize, usize)> {
     let mut radius = 2.0f32;
     let max_radius = grid.nx.max(grid.nz) as f32;
@@ -629,7 +630,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gw_core::primitive::rgb_to_sh_dc;
+    use gw_core::encoding::rgb_to_sh_dc;
     use gw_core::{Edit, History, Named, SelectionMode, Splats};
 
     #[test]

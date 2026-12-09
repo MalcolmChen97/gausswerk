@@ -189,12 +189,7 @@ impl<'a> Placed<'a> {
         let all = ([0, 0], [lens.width, lens.height]);
         let (mut a, mut b) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
         let mut behind = 0;
-        for k in 0..8 {
-            let corner = Vec3::new(
-                if k & 1 == 0 { lo.x } else { hi.x },
-                if k & 2 == 0 { lo.y } else { hi.y },
-                if k & 4 == 0 { lo.z } else { hi.z },
-            );
+        for corner in gw_core::bounds::box_corners(lo, hi) {
             let layer = self.layer_from_world.transform_point3(corner).as_dvec3();
             let camera = self.map.pose.to_camera(layer);
             if camera.z <= 1e-6 {

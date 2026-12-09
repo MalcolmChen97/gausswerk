@@ -8,10 +8,10 @@
 use std::io::Write;
 
 use gw_core::SplatCloud;
+use gw_core::encoding::SH_C0;
 
 use crate::IoError;
 
-const SH_C0: f32 = 0.282_094_8;
 const STRIDE: usize = 32;
 
 pub fn read_splat(data: &[u8]) -> Result<SplatCloud, IoError> {

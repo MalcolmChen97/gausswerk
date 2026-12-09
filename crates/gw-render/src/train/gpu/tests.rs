@@ -437,13 +437,8 @@ fn training_leaves_out_what_the_mesh_hides() {
 fn sphere() -> (SplatCloud, Vec<MeshView>) {
     let n = 1_000_000;
     let mut cloud = SplatCloud::with_capacity(n, 45);
-    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
     let spacing = (4.0 * std::f32::consts::PI / n as f32).sqrt();
-    for i in 0..n {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
-        let r = (1.0 - y * y).sqrt();
-        let phi = i as f32 * golden;
-        let p = Vec3::new(r * phi.cos(), y, r * phi.sin());
+    for p in gw_core::sampling::sphere_directions(n) {
         cloud.positions.push(p.to_array());
         let s = (0.7 * spacing).ln();
         cloud.scales.push([s, s, s - 2.3]);

@@ -130,7 +130,7 @@ const ON: [f32; 3] = [1.2, -0.8, -0.8];
 const OFF: [f32; 3] = [-0.8, -0.2, 1.2];
 
 fn shown(dc: [f32; 3]) -> [f32; 3] {
-    dc.map(|c| 0.5 + 0.282_094_8 * c)
+    dc.map(|c| 0.5 + gw_core::encoding::SH_C0 * c)
 }
 
 /// A flat 20 × 20 grid of thin splats in the plane z = 0, colored by a
@@ -146,7 +146,7 @@ pub fn grid() -> SplatCloud {
                 .scales
                 .push([0.07f32.ln(), 0.07f32.ln(), 0.007f32.ln()]);
             cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-            cloud.opacities.push(gw_core::primitive::logit(0.95));
+            cloud.opacities.push(gw_core::encoding::logit(0.95));
             let on = (x / CHECKER + y / CHECKER).is_multiple_of(2);
             cloud.sh_dc.push(if on { ON } else { OFF });
             cloud.sh_rest.extend([0.0; 45]);
@@ -169,7 +169,7 @@ pub fn disturbed(cloud: &SplatCloud) -> SplatCloud {
         s[1] += 0.3;
     }
     start.sh_dc.fill([0.0; 3]);
-    start.opacities.fill(gw_core::primitive::logit(0.5));
+    start.opacities.fill(gw_core::encoding::logit(0.5));
     start
 }
 
@@ -272,7 +272,7 @@ fn the_sh_degree_is_kept_and_faint_splats_dropped() {
     assert!(super::rates(15)[sh..].iter().all(|&r| r > 0.0));
 
     let mut cloud = grid();
-    cloud.opacities[1] = gw_core::primitive::logit(0.001);
+    cloud.opacities[1] = gw_core::encoding::logit(0.001);
     let (back, kept) = to_cloud(&to_params(&cloud), 3);
     assert_eq!(back.sh_rest_count, 9);
     assert_eq!(back.len(), cloud.len() - 1);

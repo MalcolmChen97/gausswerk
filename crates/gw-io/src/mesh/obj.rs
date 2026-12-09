@@ -9,9 +9,10 @@ use std::io::BufReader;
 use std::sync::Arc;
 
 use glam::Mat4;
+use gw_core::color::srgb_to_linear;
 use gw_core::mesh::{AlphaMode, Material, Mesh, MeshNode, MeshScene, Primitive, TextureRef};
 
-use super::{Resolver, decode_texture, srgb_to_linear};
+use super::{Resolver, decode_texture};
 use crate::IoError;
 
 /// `mtl` with its colors written out in full. MTL lets a color give red

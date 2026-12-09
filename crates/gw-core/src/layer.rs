@@ -6,13 +6,11 @@ use glam::{Mat3, Mat4, Vec3};
 
 use crate::capture::CaptureRef;
 use crate::crop::Crop;
+use crate::encoding::{SH_C0, logit, sigmoid};
 use crate::mesh::{FlatMesh, MeshNode, MeshScene, PlacedSplats};
 use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
 use crate::{AddedLayer, Command, Document, SplatCloud, SplatState, SplatsMut, Trs};
-
-/// Zeroth-order spherical-harmonic basis constant.
-const SH_C0: f32 = 0.282_094_8;
 
 /// A per-layer color adjustment. Hue, saturation and brightness are all
 /// linear in RGB, so the whole adjustment is a 3×3 matrix ([`ColorAdjust::matrix`])
@@ -187,15 +185,6 @@ impl Layer {
     pub fn same_kind(&self, other: &Layer) -> bool {
         self.is_mesh() == other.is_mesh()
     }
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-fn logit(p: f32) -> f32 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
 }
 
 /// Bakes a color matrix and opacity factor into the splats at `indices`.

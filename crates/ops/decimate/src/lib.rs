@@ -54,8 +54,8 @@ use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
 pub use self::refine::{Layout, Originals, RefineLayer};
 use gw_core::kdtree::{KdTree, Nearest};
 
+use gw_core::encoding::{SH_C0, logit, sigmoid};
 use gw_core::parallel::for_each_chunk;
-use gw_core::primitive::{logit, sigmoid};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
 use gw_core::{Document, Edit, SplatCloud, Splats, StateChange, apply_filter_3d};
@@ -112,8 +112,6 @@ const COLOR_WEIGHT: f64 = 6.7;
 /// docs. 0.4 does better than counting splats or area, by PSNR in views
 /// from close to the scene and from far.
 const AREA_POWER: f32 = 0.4;
-/// The SH degree-0 basis constant: display color = 0.5 + C0 · DC.
-const SH_C0: f32 = 0.282_094_8;
 
 /// A symmetric 3 × 3 matrix: xx, xy, xz, yy, yz, zz. Two thirds the size of
 /// a `Mat3`, which adds up over millions of splats.

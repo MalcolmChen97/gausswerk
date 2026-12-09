@@ -13,7 +13,7 @@
 use std::fmt::Write as _;
 
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::primitive::sh_dc_to_rgb;
+use gw_plugin_api::gw_core::encoding::sh_dc_to_rgb;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent, SplatState, UpAxis};
 use gw_plugin_api::{ProjectFormat, Resolver, Scene, SceneCamera, SplatFormat, WriteSeek};
 

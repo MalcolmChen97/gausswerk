@@ -92,15 +92,9 @@ impl GpuView {
     /// `camera`'s view, with depths quantized over where `lo`..`hi` (the
     /// splats' centers) lie in front of it.
     fn new(camera: &Camera, [lo, hi]: [Vec3; 2]) -> Self {
-        let depths = (0..8).map(|corner: u32| {
-            let pick = |bit: u32, l: f32, h: f32| if corner & bit == 0 { l } else { h };
-            let p = Vec3::new(
-                pick(1, lo.x, hi.x),
-                pick(2, lo.y, hi.y),
-                pick(4, lo.z, hi.z),
-            );
-            (camera.rotation * p + camera.translation).z
-        });
+        let depths = gw_core::bounds::box_corners(lo, hi)
+            .map(|p| (camera.rotation * p + camera.translation).z)
+            .into_iter();
         let (near, far) = depths.fold((f32::MAX, f32::MIN), |(n, f), z| (n.min(z), f.max(z)));
         let near = near.max(0.0);
         let far = if far > near { far } else { near + 1.0 };

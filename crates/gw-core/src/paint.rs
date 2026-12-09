@@ -10,7 +10,7 @@
 
 use glam::{Mat3, Vec3};
 
-use crate::primitive::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
+use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
 use crate::{Command, Document, SplatState, SplatsEdit};
 
 mod faces;

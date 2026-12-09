@@ -28,8 +28,10 @@ use std::sync::Arc;
 use glam::{DVec2, Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::SplatCloud;
+use crate::encoding::logit;
 use crate::mesh::{Material, MeshScene, Primitive};
-use crate::primitive::{SplatStyle, logit};
+use crate::primitive::SplatStyle;
+use crate::sampling::mix;
 
 /// One splat on a mesh surface, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -196,14 +198,6 @@ impl Lattice {
     fn coordinates(&self, p: Vec3, inv_spacing: f64) -> DVec2 {
         DVec2::new(p.dot(self.u) as f64, p.dot(self.v) as f64) * inv_spacing - self.offset
     }
-}
-
-/// SplitMix64's finalizer: scrambles the bits of `z`.
-fn mix(mut z: u64) -> u64 {
-    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^ (z >> 31)
 }
 
 /// Whether a point exactly on the edge from `p` to `q` of a counterclockwise
@@ -939,7 +933,7 @@ mod tests {
         assert_eq!(rest[15], 204.0);
         assert_eq!(rest[30], 205.0);
         assert!((cloud.scales[0][0].exp() - 0.5 * style.size).abs() < 1e-6);
-        assert!((crate::primitive::sigmoid(cloud.opacities[0]) - style.opacity).abs() < 1e-4);
+        assert!((crate::encoding::sigmoid(cloud.opacities[0]) - style.opacity).abs() < 1e-4);
     }
 
     #[test]

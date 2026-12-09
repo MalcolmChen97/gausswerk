@@ -6,7 +6,7 @@
 use gw_plugin_api::gw_core;
 
 use gw_core::attributes::view_dependence;
-use gw_core::primitive::sigmoid;
+use gw_core::encoding::sigmoid;
 use gw_core::{Document, SplatState};
 
 /// RMS change of a display color (0–1) with the viewing angle above which a

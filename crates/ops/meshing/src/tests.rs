@@ -1,26 +1,15 @@
 use super::*;
 use gw_core::SplatCloud;
-use gw_core::primitive::logit;
+use gw_core::encoding::{logit, rgb_to_sh_dc};
 use gw_core::progress::Progress;
-
-const C0: f32 = 0.282_094_8;
-
-/// SH DC coefficients for display color `c`.
-fn dc(c: Vec3) -> [f32; 3] {
-    ((c - Vec3::splat(0.5)) / C0).into()
-}
+use gw_core::sampling::sphere_directions;
 
 /// Flat splats on a sphere of `radius` (Fibonacci spiral), facing out, in
 /// color `color`.
 fn shell(radius: f32, count: usize, color: Vec3) -> SplatCloud {
     let mut cloud = SplatCloud::with_capacity(count, 0);
     let spacing = (4.0 * std::f32::consts::PI * radius * radius / count as f32).sqrt();
-    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    for i in 0..count {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
-        let r = (1.0 - y * y).sqrt();
-        let phi = golden * i as f32;
-        let n = Vec3::new(r * phi.cos(), y, r * phi.sin());
+    for n in sphere_directions(count) {
         let rot = Quat::from_rotation_arc(Vec3::Z, n);
         cloud.positions.push((n * radius).into());
         cloud
@@ -28,7 +17,7 @@ fn shell(radius: f32, count: usize, color: Vec3) -> SplatCloud {
             .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
         cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
         cloud.opacities.push(logit(0.9));
-        cloud.sh_dc.push(dc(color));
+        cloud.sh_dc.push(rgb_to_sh_dc(color));
     }
     cloud
 }
@@ -60,7 +49,7 @@ fn cube_cloud(half: f32, per_side: usize) -> SplatCloud {
                         .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
                     cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
                     cloud.opacities.push(logit(0.95));
-                    cloud.sh_dc.push(dc(Vec3::new(0.2, 0.6, 0.3)));
+                    cloud.sh_dc.push(rgb_to_sh_dc(Vec3::new(0.2, 0.6, 0.3)));
                 }
             }
         }
@@ -362,7 +351,7 @@ fn blocking_plugs_keep_the_flood_out_but_arent_meshed() {
                 .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
             cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
             cloud.opacities.push(logit(0.95));
-            cloud.sh_dc.push(dc(Vec3::ONE));
+            cloud.sh_dc.push(rgb_to_sh_dc(Vec3::ONE));
         }
     }
     let settings = MeshSettings {
@@ -793,7 +782,7 @@ fn simplifying_keeps_color_edges() {
     // so colors don't bleed far across it.
     let mut cloud = cube_cloud(1.0, 120);
     for (p, c) in cloud.positions.iter().zip(&mut cloud.sh_dc) {
-        *c = dc(if p[0] > 0.0 { Vec3::X } else { Vec3::Z });
+        *c = rgb_to_sh_dc(if p[0] > 0.0 { Vec3::X } else { Vec3::Z });
     }
     let m = mesh_with(
         cloud,
@@ -1157,7 +1146,7 @@ fn lawn_cloud() -> SplatCloud {
                 .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
             cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
             cloud.opacities.push(logit(0.95));
-            cloud.sh_dc.push(dc(Vec3::new(0.2, 0.6, 0.3)));
+            cloud.sh_dc.push(rgb_to_sh_dc(Vec3::new(0.2, 0.6, 0.3)));
         }
     }
     cloud
@@ -1282,7 +1271,7 @@ fn railing_cloud() -> SplatCloud {
                     .push([spacing * 0.7, spacing * 0.7, spacing * 0.05].map(f32::ln));
                 cloud.rotations.push([rot.w, rot.x, rot.y, rot.z]);
                 cloud.opacities.push(logit(0.95));
-                cloud.sh_dc.push(dc(Vec3::splat(0.8)));
+                cloud.sh_dc.push(rgb_to_sh_dc(Vec3::splat(0.8)));
             }
         }
     }

@@ -839,7 +839,7 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
             (true, true) => red,
             (true, false) => orange,
         };
-        *dc = gw_core::primitive::rgb_to_sh_dc(color);
+        *dc = gw_core::encoding::rgb_to_sh_dc(color);
     }
     let Some(mut harness) = harness_with(cloud) else {
         eprintln!("no GPU adapter; skipping");
@@ -1213,7 +1213,9 @@ fn box_on_floor() -> (SplatCloud, usize) {
             .push([0.08f32.ln(), 0.08f32.ln(), 0.004f32.ln()]);
         cloud.rotations.push([q.w, q.x, q.y, q.z]);
         cloud.opacities.push(4.0);
-        cloud.sh_dc.push([(gray - 0.5) / 0.282_094_8; 3]);
+        cloud
+            .sh_dc
+            .push([(gray - 0.5) / gw_core::encoding::SH_C0; 3]);
     };
     let steps = |from: f32, to: f32| {
         let n = ((to - from) / 0.1).round() as i32;

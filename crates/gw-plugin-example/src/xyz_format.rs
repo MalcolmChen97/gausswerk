@@ -9,7 +9,7 @@
 
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::SplatCloud;
-use gw_plugin_api::gw_core::primitive::{rgb_to_sh_dc, sh_dc_to_rgb};
+use gw_plugin_api::gw_core::encoding::{rgb_to_sh_dc, sh_dc_to_rgb};
 use gw_plugin_api::{SplatFile, SplatFormat};
 
 /// Points without a color are this gray.

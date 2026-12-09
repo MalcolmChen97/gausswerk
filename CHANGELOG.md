@@ -68,6 +68,12 @@ only.
 
 ### Plugin API
 
+- **Breaking: splats' value helpers left `gw_core::primitive`**: `logit`, `sigmoid`,
+  `rgb_to_sh_dc` and `sh_dc_to_rgb` are in `gw_core::encoding` (with `SH_C0`), `Rng` in
+  `gw_core::sampling`: change the `use` paths. `logit` keeps opacities within 1e-6 of 0
+  and 1, as the file formats do. Beside them: `gw_core::color` (the sRGB transfer),
+  `sampling::{mix, sphere_directions, GOLDEN_ANGLE}` and `bounds::{box_corners,
+  transformed_box}`.
 - **Breaking: `MeshFormat::read` and `read_from` return a `MeshFile`** (`gw_core::mesh`),
   the meshes and any splats placed among them (`PlacedSplats`, a splat layer each): wrap
   what they returned in `MeshFile::new(scene)`.

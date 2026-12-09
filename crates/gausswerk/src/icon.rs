@@ -13,6 +13,9 @@
 //! [`rgba`] in every size to `assets/icon.ico` (the Windows executable and the
 //! web favicon). Change the drawing here and rerun that example.
 
+use gw_core::color::{linear_to_srgb8, srgb_to_linear};
+use gw_core::sampling::{Rng, sphere_directions};
+
 /// Pixels per side of the window icon. Windows scales it down for the title
 /// bar and the taskbar; the executable's own icon comes from `assets/icon.ico`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -185,7 +188,7 @@ fn draw_on(size: u32, detail: Detail, backdrop: Backdrop) -> Vec<u8> {
                         && c[3] > 0.0
                     {
                         for i in 0..3 {
-                            sum[i] += to_linear(c[i] / c[3]) * c[3];
+                            sum[i] += srgb_to_linear(c[i] / c[3]) * c[3];
                         }
                         covered += c[3];
                     }
@@ -194,7 +197,7 @@ fn draw_on(size: u32, detail: Detail, backdrop: Backdrop) -> Vec<u8> {
             if covered == 0.0 {
                 out.extend_from_slice(&[0, 0, 0, 0]);
             } else {
-                out.extend(sum.map(|c| to_srgb(c / covered)));
+                out.extend(sum.map(|c| linear_to_srgb8(c / covered)));
                 out.push((covered / (ss * ss) as f32 * 255.0).round() as u8);
             }
         }
@@ -248,11 +251,11 @@ fn splats(detail: Detail) -> Vec<Splat> {
     let (mut points, radius, size, min_squash, reach, falloff, opacity) = match detail {
         // Random points on the near half, keeping the 420 nearest the viewer.
         Detail::Fine => {
-            let mut rng = SplitMix64(5);
+            let mut rng = Rng::new(5);
             let mut points: Vec<[f32; 3]> = (0..1400)
                 .filter_map(|_| {
-                    let y = rng.uniform(-1.0, 1.0);
-                    let theta = rng.uniform(0.0, std::f32::consts::TAU);
+                    let y = rng.range(-1.0, 1.0);
+                    let theta = rng.range(0.0, std::f32::consts::TAU);
                     let r = (1.0 - y * y).sqrt();
                     let p = [r * theta.cos(), y, r * theta.sin()];
                     (p[2] >= 0.0).then_some(p)
@@ -265,15 +268,8 @@ fn splats(detail: Detail) -> Vec<Splat> {
         }
         // An even spiral of 48 points; the ones facing the viewer.
         Detail::Coarse => {
-            let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-            let count = 48;
-            let mut points: Vec<[f32; 3]> = (0..count)
-                .map(|i| {
-                    let y = 1.0 - 2.0 * (i as f32 + 0.5) / count as f32;
-                    let r = (1.0 - y * y).sqrt();
-                    let theta = golden * i as f32;
-                    [r * theta.cos(), y, r * theta.sin()]
-                })
+            let mut points: Vec<[f32; 3]> = sphere_directions(48)
+                .map(|p| p.to_array())
                 .filter(|p| p[2] > -0.15)
                 .collect();
             points.sort_by(|a, b| a[2].total_cmp(&b[2]));
@@ -313,47 +309,10 @@ fn splats(detail: Detail) -> Vec<Splat> {
         .collect()
 }
 
-/// A small, fixed random sequence, so the icon is the same every time.
-struct SplitMix64(u64);
-
-impl SplitMix64 {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    /// Uniform in `lo..hi`.
-    fn uniform(&mut self, lo: f32, hi: f32) -> f32 {
-        let t = (self.next() >> 40) as f32 / (1u64 << 24) as f32;
-        lo + (hi - lo) * t
-    }
-}
-
 fn in_rounded_square(p: [f32; 2]) -> bool {
     let inner = 0.5 - MARGIN - CORNER;
     let qx = (p[0] - 0.5).abs() - inner;
     let qy = (p[1] - 0.5).abs() - inner;
     let outside = qx.max(0.0).hypot(qy.max(0.0));
     outside + qx.max(qy).min(0.0) <= CORNER
-}
-
-fn to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-fn to_srgb(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let v = if c <= 0.0031308 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (v * 255.0).round() as u8
 }

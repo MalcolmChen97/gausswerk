@@ -26,9 +26,9 @@
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Quat, Vec3};
+use gw_core::encoding::sigmoid;
 use gw_core::kdtree::{KdTree, Nearest};
 use gw_core::mesh::Id;
-use gw_core::primitive::sigmoid;
 use gw_core::progress::{Cancelled, Span};
 use gw_core::{Snapshot, apply_filter_3d};
 use gw_plugin_api::{glam, gw_core};

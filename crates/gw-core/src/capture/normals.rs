@@ -10,6 +10,8 @@
 
 use glam::{Quat, Vec3};
 
+use crate::color::srgb_to_linear;
+
 /// A signed permutation of the axes: output axis `i` is input axis
 /// `axis[i]` times `sign[i]`. The 24 proper ones (rotations) cover every
 /// axis-convention difference between frames.
@@ -89,14 +91,6 @@ fn unpack(encoded: [f32; 3], srgb: bool) -> Vec3 {
         let c = if srgb { srgb_to_linear(c) } else { c };
         c * 2.0 - 1.0
     }))
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 /// One pixel of a normal prior, with what's known about it.

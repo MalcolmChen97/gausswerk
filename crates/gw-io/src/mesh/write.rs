@@ -4,6 +4,7 @@
 use std::io::Write;
 
 use glam::Vec3;
+use gw_core::color::linear_to_srgb8;
 use gw_core::mesh::FlatMesh;
 
 /// Mesh file formats that can be written.
@@ -51,16 +52,6 @@ pub fn write_mesh(
     }
 }
 
-fn to_srgb8(c: f32) -> u8 {
-    let c = c.clamp(0.0, 1.0);
-    let s = if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    };
-    (s * 255.0).round() as u8
-}
-
 /// Binary little-endian PLY: positions, normals, sRGB RGBA colors, triangles.
 pub fn write_mesh_ply(mesh: &FlatMesh, out: &mut impl Write) -> std::io::Result<()> {
     let header = format!(
@@ -79,7 +70,7 @@ pub fn write_mesh_ply(mesh: &FlatMesh, out: &mut impl Write) -> std::io::Result<
         for v in mesh.positions[i].iter().chain(&mesh.normals[i]) {
             block.extend(v.to_le_bytes());
         }
-        block.extend(mesh.colors[i].map(to_srgb8));
+        block.extend(mesh.colors[i].map(linear_to_srgb8));
         if block.len() >= 1 << 20 {
             out.write_all(&block)?;
             block.clear();

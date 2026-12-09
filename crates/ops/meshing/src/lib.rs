@@ -82,7 +82,8 @@ use self::decimate::Tolerance;
 use self::field::Grid;
 use self::views::MassGate;
 use gw_core::capture::depth::ViewMaps;
-use gw_core::primitive::{sh_dc_to_rgb, sigmoid};
+use gw_core::color::srgb_to_linear;
+use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_core::progress::{Cancelled, Span};
 use gw_core::{Document, apply_filter_3d};
 
@@ -535,7 +536,7 @@ impl MeshSource {
             colors: colors
                 .into_iter()
                 .map(|c| {
-                    let c = c.map(srgb_to_linear);
+                    let c = c.map(|c| srgb_to_linear(c.clamp(0.0, 1.0)));
                     [c.x, c.y, c.z, 1.0]
                 })
                 .collect(),
@@ -1062,15 +1063,6 @@ impl Stitched {
         self.indices
             .extend(piece.indices.iter().map(|&i| index[i as usize]));
         self.triangles_before += piece.triangles_before;
-    }
-}
-
-fn srgb_to_linear(c: f32) -> f32 {
-    let c = c.clamp(0.0, 1.0);
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
     }
 }
 

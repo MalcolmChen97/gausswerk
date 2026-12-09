@@ -15,6 +15,7 @@ pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
 
 use std::sync::Arc;
 
+use gw_core::color::srgb_to_linear;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::Texture;
 
@@ -51,15 +52,6 @@ pub fn decode_texture(name: &str, bytes: &[u8]) -> Result<Arc<Texture>, IoError>
     let rgba = image.into_rgba8();
     let (w, h) = rgba.dimensions();
     Ok(Arc::new(Texture::new(name, w, h, rgba.into_raw())))
-}
-
-/// Converts an sRGB-encoded value (0–1) to linear light.
-pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
 }
 
 /// File extensions of environment maps.

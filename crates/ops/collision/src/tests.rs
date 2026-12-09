@@ -85,7 +85,7 @@ fn faint_and_hidden_splats_are_not_solid() {
     };
     faint
         .opacities
-        .fill(gw_core::primitive::logit(style.opacity));
+        .fill(gw_core::encoding::logit(style.opacity));
     assert_eq!(grid(&document(&[faint])).solid_cells(), 0);
 
     let mut doc = document(&[floor()]);

@@ -7,7 +7,8 @@
 
 use std::io::Write as _;
 
-const SH_C0: f32 = 0.282_094_8;
+use gw_core::encoding::SH_C0;
+use gw_core::sampling::sphere_directions;
 
 struct Splat {
     pos: [f32; 3],
@@ -38,14 +39,8 @@ fn main() -> std::io::Result<()> {
         .unwrap_or_else(|| "synth.ply".into());
     let mut splats = Vec::new();
 
-    // Fibonacci sphere: evenly spread points.
-    let n = 100_000;
-    let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
-    for i in 0..n {
-        let y = 1.0 - 2.0 * (i as f32 + 0.5) / n as f32;
-        let r = (1.0 - y * y).sqrt();
-        let theta = golden * i as f32;
-        let normal = [r * theta.cos(), y, r * theta.sin()];
+    for normal in sphere_directions(100_000) {
+        let normal = normal.to_array();
         splats.push(Splat {
             pos: normal,
             scale: [0.012, 0.012, 0.001],

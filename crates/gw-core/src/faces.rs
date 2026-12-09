@@ -1003,17 +1003,7 @@ fn move_layer_faces(
 /// inside `field`'s box.
 fn overlaps(field: &SoftField, p: &Primitive, matrix: Mat4) -> bool {
     let (lo, hi) = field.bounds();
-    let (min, max) = (p.min, p.max);
-    let (mut a, mut b) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    for i in 0..8 {
-        let corner = Vec3::select(
-            glam::BVec3::new(i & 1 != 0, i & 2 != 0, i & 4 != 0),
-            max,
-            min,
-        );
-        let w = matrix.transform_point3(corner);
-        (a, b) = (a.min(w), b.max(w));
-    }
+    let (a, b) = crate::bounds::transformed_box(matrix, p.min, p.max);
     a.cmple(hi).all() && b.cmpge(lo).all()
 }
 

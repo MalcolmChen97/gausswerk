@@ -425,7 +425,9 @@ mod tests {
             cloud.scales.push([2.0f32.ln(); 3]);
             cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
             cloud.opacities.push((opacity / (1.0 - opacity)).ln());
-            cloud.sh_dc.push(color.map(|c| (c - 0.5) / 0.282_094_8));
+            cloud
+                .sh_dc
+                .push(color.map(|c| (c - 0.5) / gw_core::encoding::SH_C0));
         };
         push(-12.0, 0.9999, BASE);
         for i in 0..LAYERS {
@@ -605,7 +607,9 @@ mod tests {
             let opacity = 0.02 + 0.97 * random();
             cloud.opacities.push((opacity / (1.0 - opacity)).ln());
             let color = [random(), random(), random()];
-            cloud.sh_dc.push(color.map(|c| (c - 0.5) / 0.282_094_8));
+            cloud
+                .sh_dc
+                .push(color.map(|c| (c - 0.5) / gw_core::encoding::SH_C0));
         }
         let whole = render(&device, &queue, &cloud, Draw::Target);
         let chunked = render(&device, &queue, &cloud, Draw::Chunked);

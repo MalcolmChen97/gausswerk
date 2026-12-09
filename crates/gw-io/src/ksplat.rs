@@ -10,13 +10,13 @@
 //! (c) 2023 Mark Kellogg) and splat-transform's `read-ksplat.ts` (MIT,
 //! Copyright (c) 2011-2026 PlayCanvas Ltd.).
 
+use gw_core::encoding::SH_C0;
 use gw_core::{SplatCloud, convert_sh_rest};
 
 use crate::IoError;
 
 const HEADER: usize = 4096;
 const SECTION_HEADER: usize = 1024;
-const SH_C0: f32 = 0.282_094_8;
 
 /// SH rest coefficients by degree.
 const SH_COUNTS: [usize; 4] = [0, 9, 24, 45];
