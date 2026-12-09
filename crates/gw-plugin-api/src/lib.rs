@@ -68,13 +68,6 @@ pub fn add_icons(fonts: &mut egui::FontDefinitions) {
     egui_phosphor::add_to_fonts(fonts, egui_phosphor::Variant::Regular);
 }
 
-/// Sets egui's default fonts with the icon font ([`add_icons`]).
-pub fn install_icons(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    add_icons(&mut fonts);
-    ctx.set_fonts(fonts);
-}
-
 /// A bundle of features: the unit the app loads (each one behind a Cargo
 /// feature of the `gausswerk` crate) and lists in Help → Plugins.
 pub trait Plugin {
@@ -730,12 +723,9 @@ pub trait Panel {
     }
 
     /// For a section ([`PanelKind::Section`]): a fact at the right end of
-    /// its row, a word or a number
-    /// ("8 cameras", "None"): never a description of its settings or of
-    /// what changed, which a few words can't give for most values (and
-    /// "changed since when?" has no one answer: the history has it). `None`
-    /// (the default): no text. Asked every frame the section is drawn, so
-    /// keep it cheap.
+    /// its row, a word or a number ("8 cameras", "None"), never a summary
+    /// of its settings. `None` (the default): no text. Asked every frame
+    /// the section is drawn, so keep it cheap.
     fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
         None
     }
@@ -1077,8 +1067,7 @@ pub const PICK_REACH: f32 = 6.0;
 /// isn't the selection, which is what's picked inside layers and what
 /// commands work on.
 ///
-/// More kinds of object will come (the sun), so a `match` on it needs a
-/// `_` arm.
+/// It may gain kinds: a `match` on it needs a `_` arm.
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ActiveObject {
@@ -1229,8 +1218,8 @@ impl<'a> OverlayContext<'a> {
 
     /// For [`Panel::viewport_overlay`]: whether the panel is open (a
     /// command or a page while it's open, a section while the sections
-    /// show). A dialog's settings usually draw
-    /// only while it's open. Always `true` for tools.
+    /// show). A command's settings usually draw only while it's open.
+    /// Always `true` for tools.
     pub fn is_open(&self) -> bool {
         self.open
     }
@@ -2208,8 +2197,8 @@ impl<'a> EditorContext<'a> {
     }
 
     /// What the sections adjust: the scene, the active layer, one of its
-    /// nodes or crop volumes, or a kept measurement
-    /// ([`Self::set_active_object`]).
+    /// nodes or crop volumes, or a measurement, saved view or camera path
+    /// of the scene ([`Self::set_active_object`]).
     pub fn active_object(&self) -> ActiveObject {
         self.active_object
     }
