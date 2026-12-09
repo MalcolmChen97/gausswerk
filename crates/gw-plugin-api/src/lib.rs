@@ -46,8 +46,7 @@ pub mod overlay;
 mod view;
 pub use file::{FileSink, FileTarget};
 pub use format::{
-    FileFormats, MeshFormat, ProjectFormat, Reader, Resolver, Scene, SceneCamera, SplatFile,
-    SplatFormat, WriteSeek, format_for,
+    MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera, SplatFile, SplatFormat, WriteSeek,
 };
 pub use gw_core::lighting::LightingSettings;
 pub use gw_core::progress::{Cancelled, Progress, Span};
@@ -2774,8 +2773,8 @@ impl Registry {
         self.mesh_formats.push(Arc::new(format));
     }
 
-    /// The registered mesh formats, in registration order; see
-    /// [`FileFormats::reader_for`] for which reads a file.
+    /// The registered mesh formats, in registration order; see the kit's
+    /// `formats::FileFormats::reader_for` for which reads a file.
     pub fn mesh_formats(&self) -> &[Arc<dyn MeshFormat>] {
         &self.mesh_formats
     }

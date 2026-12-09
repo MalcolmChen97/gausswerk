@@ -363,7 +363,7 @@ mod tests {
     use std::sync::Arc;
 
     use gw_core::mesh::{Material, Mesh, Primitive};
-    use gw_plugin_api::{FileFormats, Reader};
+    use gw_plugin_kit::formats::{FileFormats, Reader};
 
     use super::*;
 

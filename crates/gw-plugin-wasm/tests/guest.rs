@@ -24,12 +24,12 @@ use gw_plugin_api::gw_core::{
     Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
 };
 use gw_plugin_api::{
-    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormats, Job, JobError,
-    JobOutcome, JobOutput, MeshFormat, Notice, OverlayContext, Reader, Registry, Request,
-    RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
-    StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo,
-    ViewSettings, format_for, icons,
+    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
+    JobOutput, MeshFormat, Notice, OverlayContext, Registry, Request, RequestId, Role,
+    ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
+    ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo, ViewSettings, icons,
 };
+use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
     TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,

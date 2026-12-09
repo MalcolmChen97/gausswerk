@@ -2451,6 +2451,7 @@ version = "0.7.0"
 dependencies = [
  "gw-io",
  "gw-plugin-api",
+ "gw-plugin-kit",
 ]
 
 [[package]]

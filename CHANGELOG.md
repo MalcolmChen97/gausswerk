@@ -68,6 +68,8 @@ only.
 
 ### Plugin API
 
+- **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and
+  `format_for` are `gw_plugin_kit::formats`'s: change the `use` paths.
 - **Breaking: splats' value helpers left `gw_core::primitive`**: `logit`, `sigmoid`,
   `rgb_to_sh_dc` and `sh_dc_to_rgb` are in `gw_core::encoding` (with `SH_C0`), `Rng` in
   `gw_core::sampling`: change the `use` paths. `logit` keeps opacities within 1e-6 of 0

@@ -346,8 +346,9 @@ call `read` and `write`: keep them, unless the format reads on a thread that may
 after its caller stops waiting, as sandboxed plugins' formats do.
 
 A file is read by a project, mesh or splat format that recognizes its content, in that
-order, then by extension. So a mesh format that shares an extension with splats (PLY)
-needs `sniff`, and a project format's `sniff` must be sure.
+order, then by extension (the kit's `formats::FileFormats::reader_for`, which a plugin
+reading files itself can use too). So a mesh format that shares an extension with splats
+(PLY) needs `sniff`, and a project format's `sniff` must be sure.
 
 ## Editing the document
 
@@ -722,6 +723,8 @@ In `gw-plugin-kit`:
 - `active_splat_layer`, `active_mesh_layer`: the layer a command works on when nothing is
   selected, the active object's (`None` with the Scene, a measurement, view or path active: say to
   pick one, rather than working on every layer).
+- `formats`: which registered format reads a file (`FileFormats::of(registry)`,
+  `reader_for`), and the extensions they read.
 - `views`: where a refine's views look from: `cameras_around` a box, and
   `cameras_closer` in, outside a `Surface` (`of_mesh`, `of_points`), `close_distance`
   from them.

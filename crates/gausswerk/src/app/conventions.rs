@@ -577,7 +577,11 @@ fn plugins_read_environment_variables_in_tests_only() {
 #[test]
 fn shared_modules_have_two_users() {
     // Modules one crate may use alone, each with why.
-    let alone: [(&str, &str); 0] = [];
+    let alone = [(
+        "formats",
+        "the app alone picks a file's format, but the formats plugin's and sandboxed \
+         plugins' tests read files through that dispatch, which they can't reach in the app",
+    )];
     let crates = crates();
     let mut found = Vec::new();
     for (owner, prefix) in [

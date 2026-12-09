@@ -13,8 +13,9 @@ use eframe::egui;
 use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{MeshFile, MeshScene};
-pub use gw_plugin_api::FileFormats as Formats;
-use gw_plugin_api::{MeshFormat, ProjectFormat, Reader, Scene, SplatFormat, WriteSeek};
+use gw_plugin_api::{MeshFormat, ProjectFormat, Scene, SplatFormat, WriteSeek};
+pub use gw_plugin_kit::formats::FileFormats as Formats;
+use gw_plugin_kit::formats::Reader;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

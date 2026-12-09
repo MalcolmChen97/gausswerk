@@ -14,5 +14,9 @@ repository.workspace = true
 gw-plugin-api.workspace = true
 gw-io.workspace = true
 
+# The tests read files through the app's format dispatch.
+[dev-dependencies]
+gw-plugin-kit.workspace = true
+
 [lints]
 workspace = true
