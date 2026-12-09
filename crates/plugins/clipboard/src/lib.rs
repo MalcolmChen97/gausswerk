@@ -92,7 +92,7 @@ impl Copied {
 /// isn't needed.)
 type Shared = Rc<RefCell<Clipboard>>;
 
-pub fn register(registry: &mut Registry) {
+pub(crate) fn register(registry: &mut Registry) {
     let clipboard = Shared::default();
     for action in [Action::Cut, Action::Copy, Action::Paste, Action::Duplicate] {
         registry.register_menu_item(ClipboardItem {

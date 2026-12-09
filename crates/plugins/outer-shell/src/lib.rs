@@ -193,7 +193,6 @@ impl Panel for ShellPanel {
             return;
         };
 
-        // The app shows its progress.
         let running = self.job.poll();
         ui.horizontal_wrapped(|ui| {
             if running {

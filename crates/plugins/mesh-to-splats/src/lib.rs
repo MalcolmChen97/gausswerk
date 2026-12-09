@@ -74,7 +74,7 @@ impl Default for BakePanel {
             // A splat's SH holds a sharp sun highlight poorly: below this
             // roughness, baked splats fall well short of the mesh render,
             // and by 0.8 they come close to a diffuse surface's match
-            // (`scene::tests::baked_*` measure it).
+            // (`gw_render`'s `scene::tests::baked_*` measure it).
             min_roughness: 0.5,
             sky_occlusion: true,
             sun_size: 0.53,
@@ -174,7 +174,7 @@ impl Panel for BakePanel {
             None => format!("“{}”, splats {:.4} apart", layer.name, plan.spacing),
         };
         // What it would make is the result line (`CommandAction::outcome`),
-        // what it made the panel's header; the app shows its progress.
+        // what it made the panel's header.
         self.job.poll();
 
         let d = Self::default();

@@ -9,8 +9,8 @@
 //! line breaks at a sharp turn, and the triangle fades out before it's a
 //! sliver.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3, Vec4};
@@ -25,19 +25,17 @@ pub const PATH: Color32 = Color32::from_rgb(120, 205, 255);
 
 /// Whether a camera path is playing, which the views' section and the
 /// paths' share: while one plays the viewport is the path's camera, a
-/// preview of its shot, so neither draws its cameras over it. An atomic,
-/// as the panels may live on different threads; a lock would make the web
-/// build's UI thread wait.
+/// preview of its shot, so neither draws its cameras over it.
 #[derive(Clone, Default)]
-pub struct Playing(Arc<AtomicBool>);
+pub struct Playing(Rc<Cell<bool>>);
 
 impl Playing {
     pub fn get(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
+        self.0.get()
     }
 
     pub fn set(&self, playing: bool) {
-        self.0.store(playing, Ordering::Relaxed);
+        self.0.set(playing);
     }
 }
 

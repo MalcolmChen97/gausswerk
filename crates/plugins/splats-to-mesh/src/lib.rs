@@ -220,7 +220,7 @@ impl MeshPanel {
                 );
                 // Without the Mip filter (`ViewRequest::new`'s default): the
                 // field widens splats without dimming them, and views drawn
-                // dimmed saw through sub-pixel bars (porch railings), so the
+                // dimmed saw through sub-pixel bars (railings, say), so the
                 // free space and the TSDF carved them away.
                 // Blockers are drawn too: the views see the plugs.
                 let request = ViewRequest {
@@ -421,7 +421,7 @@ impl Panel for MeshPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         // What it would mesh is the result line (`CommandAction::outcome`),
-        // what it made the panel's header; the app shows its progress.
+        // what it made the panel's header.
         self.job.poll();
         self.settings_ui(ui);
         // The selection lies in the active layer. With neither, as once a

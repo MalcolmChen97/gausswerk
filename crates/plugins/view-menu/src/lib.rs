@@ -23,7 +23,7 @@ impl gw_plugin_api::Plugin for ViewMenuPlugin {
     }
 }
 
-pub fn register(registry: &mut Registry) {
+pub(crate) fn register(registry: &mut Registry) {
     registry.register_menu_item(CameraItem {
         name: "Frame Selection",
         group: "frame",

@@ -786,7 +786,7 @@ mod tests {
         assert!(all.holes > 400, "{}", all.holes);
     }
 
-    /// `cargo test --release -p gw-core large_fill -- --ignored --nocapture`
+    /// `cargo test --release -p gw-plugin-fill large_fill -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn large_fill_timing() {

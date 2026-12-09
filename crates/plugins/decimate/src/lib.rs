@@ -299,7 +299,7 @@ impl Panel for DecimatePanel {
         let available = self.available(ctx.document(), selected, active_splat_layer(ctx));
         self.available = available;
         // What it would make is the result line (`CommandAction::outcome`),
-        // what it made the panel's header; the app shows its progress.
+        // what it made the panel's header.
         self.job.poll();
         self.settings_ui(ui, available);
     }

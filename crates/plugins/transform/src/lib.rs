@@ -2,11 +2,9 @@
 //! numeric input. They act on the selection if there is one, otherwise on
 //! the active object: a layer, a node of a mesh layer (`node.rs`, whose
 //! box the section draws while it's active) or a crop volume (`object.rs`).
-
 //!
-//! Both work on world-space deltas. The app previews a delta while it is being
-//! edited and applies it as one undoable edit when the edit ends, to the
-//! selection, or to the whole cloud if nothing is selected.
+//! Both work on world-space deltas, previewed while edited and made one
+//! undoable edit when the edit ends.
 
 mod node;
 mod object;
@@ -60,9 +58,8 @@ pub enum TransformKind {
     Scale,
 }
 
-/// What the gizmo tools and the Placement section share. `Rc` lets them
-/// own each part together; `Cell` lets any of them set it through a
-/// shared reference, which works for a value copied in and out whole.
+/// What the gizmo tools and the Placement section share, each part an
+/// `Rc<Cell<..>>` as [`node::Dragged`] is.
 #[derive(Clone, Default)]
 struct Shared {
     /// The active node's transform while a gizmo drags it.

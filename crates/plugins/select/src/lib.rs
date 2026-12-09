@@ -1,6 +1,6 @@
-//! Box and brush selection. Both only describe screen-space shapes; the GPU
-//! decides which splats they hit, and the app turns each finished stroke into
-//! one undoable selection edit.
+//! Box, lasso and brush selection, and clicks with Box and Lasso. Each only
+//! describes a screen-space shape; the GPU decides which splats it hits, and
+//! the app turns each finished stroke into one undoable selection edit.
 
 use std::sync::Arc;
 

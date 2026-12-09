@@ -672,10 +672,6 @@ fn axis_color(attribute: Attribute, t: f32) -> Option<Color32> {
 /// from empty space a new range, near an end that end. Dragging past an
 /// edge leaves that end open. Double-click resets the range. Returns the
 /// drag in progress and whether the range is being dragged.
-/// Draws a rule's histogram with its range, and lets the range be dragged:
-/// from empty space a new range, near an end that end. Dragging past an
-/// edge leaves that end open. Double-click resets the range. Returns the
-/// drag in progress and whether the range is being dragged.
 fn histogram_ui(
     ui: &mut egui::Ui,
     rule: &mut Rule,

@@ -11,8 +11,8 @@ use gw_core::{Document, SplatState};
 
 /// RMS change of a display color (0–1) with the viewing angle above which a
 /// splat counts as view-dependent. Trained SH vary even on matte surfaces
-/// (they are free in directions no camera saw), though on a matte SH-3 scan
-/// nearly all of the opacity stays under 0.13.
+/// (they are free in directions no camera saw), so the threshold sits
+/// above that.
 pub const VIEW_DEPENDENT: f32 = 0.15;
 
 /// Share of a layer's opacity in view-dependent splats above which the UI

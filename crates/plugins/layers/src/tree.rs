@@ -1,8 +1,9 @@
 //! The Layers panel's tree: the Scene on top, then the layers grouped by
-//! kind, splats then meshes (then the measurements, `measurements.rs`, and
-//! the saved views, `views.rs`), each group in the order the user gave it, a mesh layer of
-//! more than one node unfolding to its nodes and a cropped splat layer to its crop volumes. Layer order doesn't matter to
-//! the picture, and only layers of the same kind can be merged, so a drag
+//! kind, splats then meshes (then the measurements, saved views and camera
+//! paths: `measurements.rs`, `views.rs`, `paths.rs`), each group in the
+//! order the user gave it, a mesh layer of more than one node unfolding to
+//! its nodes and a cropped splat layer to its crop volumes. Layer order
+//! doesn't matter to the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
 
 use std::cell::Cell;

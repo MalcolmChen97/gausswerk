@@ -1,19 +1,11 @@
 //! Camera paths (`gw_core::camera_path`): View → New Camera Path starts
-//! one at the viewport's camera, listed in the outliner's Paths group (the
-//! Layers plugin's). While one is active, its timeline is the object bar at
-//! the viewport's bottom: its length, a ruler that moves the playhead (and
-//! the camera with it while Follow is on: moving the camera turns it off,
-//! so a shot framed for a key stays while the playhead moves), its keys
-//! below the ruler to drag in time (each drawn in the shape of its
-//! motion, which right-clicking it changes; the wheel zooms in on part of
-//! the path, which a strip under the keys shows), and a button that keys the
-//! viewport's camera at the playhead. Its Keys section lists the keys for
-//! exact times and makes a saved view a key. In the viewport, the active
-//! path's keys' cameras have handles: a dot at each eye, and a ring where
-//! the key at the playhead looks. Every visible path is drawn in
-//! the viewport as its eye's line with a camera at each key, but while one
-//! plays: the viewport is its camera then, a preview of the shot. The
-//! motion itself is `path.rs`'s.
+//! one at the viewport's camera. The active path's timeline is the object
+//! bar (playhead, Follow, keys dragged in time, zoom), its Keys section
+//! holds exact times, and its keys' cameras have handles in the viewport
+//! (`handles.rs`). Follow turns off when the camera moves, so a shot framed
+//! for a key stays while the playhead moves. Every visible path is drawn as
+//! its eye's line with a camera per key, except while one plays: the
+//! viewport is its camera then. The motion is `path.rs`'s.
 
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
