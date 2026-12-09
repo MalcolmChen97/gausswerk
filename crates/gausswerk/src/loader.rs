@@ -464,18 +464,20 @@ impl Loader {
         first
     }
 
+    /// Reads `path` on another thread. A reader that panics ends the load
+    /// with an error, so the app doesn't wait for it forever.
     #[cfg(not(target_arch = "wasm32"))]
-    #[expect(clippy::disallowed_methods, reason = "desktop only")]
     pub fn load_path(&mut self, ctx: &egui::Context, path: std::path::PathBuf, mode: LoadMode) {
         self.pending += 1;
         let tx = self.tx.clone();
-        let ctx = ctx.clone();
+        let crash_tx = self.tx.clone();
         let formats = self.formats.clone();
-        std::thread::spawn(move || {
-            let name = path.file_name().map_or_else(
-                || path.display().to_string(),
-                |n| n.to_string_lossy().into_owned(),
-            );
+        let name = path.file_name().map_or_else(
+            || path.display().to_string(),
+            |n| n.to_string_lossy().into_owned(),
+        );
+        let crash_message = format!("{name}: the reader crashed");
+        let read = move || {
             let dir = path
                 .parent()
                 .map(std::path::Path::to_path_buf)
@@ -489,17 +491,21 @@ impl Loader {
                     .ok()
             };
             let result = match std::fs::read(&path).map(Arc::new) {
-                Ok(bytes) => match parse(name, Some(&path), &bytes, mode, &resolve, &formats) {
-                    JobResult::Loaded(Ok(mut loaded)) => {
-                        loaded.path = Some(path.clone());
-                        JobResult::Loaded(Ok(loaded))
+                Ok(bytes) => {
+                    match parse(name.clone(), Some(&path), &bytes, mode, &resolve, &formats) {
+                        JobResult::Loaded(Ok(mut loaded)) => {
+                            loaded.path = Some(path.clone());
+                            JobResult::Loaded(Ok(loaded))
+                        }
+                        result => result,
                     }
-                    result => result,
-                },
+                }
                 Err(e) => JobResult::Loaded(Err(format!("{name}: {e}"))),
             };
             let _ = tx.send((None, result));
-            ctx.request_repaint();
+        };
+        crate::threads::spawn(ctx, read, move || {
+            let _ = crash_tx.send((None, JobResult::Loaded(Err(crash_message))));
         });
     }
 
@@ -891,6 +897,47 @@ mod tests {
         assert_eq!(read(None), "none");
     }
 
+    /// A mesh format whose reader panics.
+    struct Panics;
+
+    impl MeshFormat for Panics {
+        fn name(&self) -> &str {
+            "panics"
+        }
+        fn extensions(&self) -> &[&str] {
+            &["panics"]
+        }
+        fn can_read(&self) -> bool {
+            true
+        }
+        fn read_from(
+            &self,
+            _: Option<&std::path::Path>,
+            _: Arc<Vec<u8>>,
+            _: gw_io::Resolver,
+        ) -> Result<MeshScene, String> {
+            panic!("a reader's bug")
+        }
+    }
+
+    #[test]
+    fn a_reader_that_panics_ends_its_load_with_an_error() {
+        let dir = std::env::temp_dir().join(format!("gw_loader_panics_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("m.panics");
+        std::fs::write(&path, b"").unwrap();
+        let mut registry = gw_plugin_api::Registry::default();
+        registry.register_mesh_format(Panics);
+        let mut loader = Loader::new(Formats::of(&registry));
+        loader.load_path(&egui::Context::default(), path, LoadMode::Import);
+        match wait(&mut loader) {
+            JobResult::Loaded(Err(message)) => assert_eq!(message, "m.panics: the reader crashed"),
+            _ => panic!("not an error"),
+        }
+        assert!(!loader.is_busy());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// Polls `loader` until a result arrives.
     fn wait(loader: &mut Loader) -> JobResult {
         for _ in 0..1000 {
@@ -899,7 +946,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        panic!("the save never finished");
+        panic!("nothing came back");
     }
 
     #[test]

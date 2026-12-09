@@ -101,6 +101,10 @@ only.
 - **Breaking: `DocumentParts` has new fields, `views` and `paths`**: whoever builds a
   document from parts sets them (`Vec::new()` for none).
 
+### Fixed
+
+- A file whose reader crashes is reported as an error, instead of loading forever.
+
 ## 0.7.0
 
 ### Added
