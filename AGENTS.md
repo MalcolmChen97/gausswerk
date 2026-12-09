@@ -57,6 +57,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   (gwcli, the app, another crate's tests), it becomes a crate in `crates/ops/`, on
   `gw-core` alone, which they all depend on. `gw-core` keeps the data model and what
   several crates share: a module there that one plugin uses belongs in that plugin.
+- `GausswerkApp` and `SceneRenderer` hold the app's and the renderer's state in groups
+  (`Toasts`, `Selecting`, `PluginState`; `PostPasses`, `Shadows`): a field a feature
+  adds goes in the group it belongs to, or a new one, not loose beside them.
 - Splats are stored as a structure of arrays (SoA). Values are stored as in 3DGS PLY files
   (log-scales, pre-sigmoid opacity, SH DC + rest).
 - Use per-splat state flags (selected / hidden / locked / deleted), as SuperSplat does.
