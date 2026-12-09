@@ -44,7 +44,7 @@ fn vs_main(in: VsIn) -> VsOut {
     out.normal = draw.normal * in.normal;
     let model3 = mat3x3<f32>(draw.model[0].xyz, draw.model[1].xyz, draw.model[2].xyz);
     // A mirroring model turns the tangent frame's handedness over, and the
-    // bitangent's sign (cross(n, t) · w in fs_main) with it.
+    // bitangent's sign (cross(n, t) · w in surface_cut) with it.
     let handedness = select(1.0, -1.0, determinant(model3) < 0.0);
     out.tangent = vec4<f32>(model3 * in.tangent.xyz, in.tangent.w * handedness);
     out.uv0 = in.uv0;
@@ -74,8 +74,8 @@ fn surface(in: VsOut, front: bool) -> Surfaced {
 // `surface`, cutting out what an alpha-masked material masks if `cut`.
 // Opaque materials are drawn with `cut` false (`fs_opaque`): GPUs test the
 // depth of a shader that may discard only after it runs, so hidden fragments
-// of every mesh it draws would be shaded (with contact shadows, that's 64
-// sky lookups each).
+// of every mesh it draws would be shaded (a sky lookup per contact shadow
+// direction).
 fn surface_cut(in: VsOut, front: bool, cut: bool) -> Surfaced {
     // Sample everything up front, in uniform control flow (missing textures
     // are bound as 1×1 defaults).

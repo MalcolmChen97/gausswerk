@@ -66,6 +66,8 @@ pub fn irradiance_sh(image: &HdrImage) -> [[f32; 4]; 9] {
     out
 }
 
+/// The basis of `env_irradiance` in `frame.wgsl` (no 3DGS sign flips, unlike
+/// the bake's).
 fn sh_basis(d: Vec3) -> [f32; 9] {
     [
         0.282095,

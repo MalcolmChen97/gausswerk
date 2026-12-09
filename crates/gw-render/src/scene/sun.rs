@@ -1,6 +1,7 @@
-//! The sun's shadow map while splats are relit: splats and meshes in one
-//! depth map over the whole scene (`Relight::region`), seen along
-//! the sun. Relit splats look themselves up in it (`sun_visibility` in
+//! The sun's shadow map of splats and meshes, while splats are relit (over
+//! `Relight::region`) or casting splat layers shade meshes (over
+//! [`crate::Lighting::splat_shadow_region`]): one depth map, seen along the
+//! sun. Relit splats look themselves up in it (`sun_visibility` in
 //! `splat.wgsl`), and the mesh shader uses it in place of its own map of
 //! meshes alone, so splats shade meshes too.
 //!
@@ -67,7 +68,8 @@ struct MapKey {
     casters: Vec<(Id, Mat4)>,
 }
 
-/// The GPU side, made on first use (two 4096² depth maps, 128 MB).
+/// The GPU side, made on first use (two 32-bit depth maps of
+/// [`SUN_MAP_SIZE`]²).
 struct SunGpu {
     splat_map: wgpu::Texture,
     map: wgpu::Texture,
@@ -152,8 +154,11 @@ fn depth_map(device: &wgpu::Device, label: &str) -> wgpu::Texture {
 /// The sun's view of the sphere `center`, `radius`, looking along `dir`
 /// (a unit vector towards the sun).
 fn sun_view(center: Vec3, radius: f32, dir: Vec3) -> OccluderView {
-    region_view(center, radius, 0.0, dir, SUN_MAP_SIZE, 1000)
+    region_view(center, radius, 0.0, dir, SUN_MAP_SIZE, SUN_SEED)
 }
+
+/// The jitter seed of the sun's view, apart from the sky directions' (`0..`).
+const SUN_SEED: u32 = 1000;
 
 /// An orthographic `size`² view of the sphere `center`, `radius`, from
 /// direction `dir` (a unit vector towards the viewer), seeing what's up to

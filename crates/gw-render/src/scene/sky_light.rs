@@ -26,9 +26,9 @@ const DIRECTIONS: usize = 64;
 /// [`MAX_BATCH`]'s 16, but each costs half as much.
 const BATCH: usize = 2;
 const _: () = assert!(BATCH <= MAX_BATCH);
-/// Width and height of each direction's map. Over a house-sized scan (about
-/// 60 m across) a texel is about 6 cm: enough for eaves, trees and walls,
-/// which is what sky occlusion is about.
+/// Width and height of each direction's map: a texel is 1/512 of the
+/// region's radius, fine enough for eaves, trees and walls, which is what
+/// sky occlusion is about.
 const MAP_SIZE: u32 = 1024;
 
 /// Everything a run's result depends on: when it changes, start over.
@@ -40,7 +40,7 @@ struct SkyLightKey {
     casters: Vec<(Id, Mat4)>,
 }
 
-/// The GPU side, made on first use ([`BATCH`] 1024² depth maps, 4 MB each).
+/// The GPU side, made on first use ([`BATCH`] depth maps of [`MAP_SIZE`]²).
 struct SkyLightGpu {
     /// A view of each map, to draw into.
     layers: Vec<wgpu::TextureView>,

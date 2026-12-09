@@ -71,8 +71,8 @@ fn sun_visibility(world: vec3<f32>, n: vec3<f32>) -> f32 {
     }
     // A 3 × 3 grid of filtered comparisons a texel apart: a tent four
     // texels across, so an edge fades over a few texels instead of
-    // stepping along the map's texels. (The map is the meshes' own or,
-    // while splats are relit, theirs: its size is the texture's.)
+    // stepping along the map's texels. (The map is the meshes' own, or
+    // the one of splats and meshes, `sun.rs`: its size is the texture's.)
     let texel = 1.0 / vec2<f32>(textureDimensions(shadow_map));
     var lit = 0.0;
     for (var y = -1; y <= 1; y++) {

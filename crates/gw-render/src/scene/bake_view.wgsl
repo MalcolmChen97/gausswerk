@@ -8,9 +8,9 @@
 // backs of its splats (`bake.wgsl`): a double-sided one's back is lit as
 // the mesh pass lights it, any other its front's mirror image. (The bake
 // mirrors closed double-sided surfaces too, whose backs no view sees.)
-// `fs_depth` draws the same views' depth,
-// apart (single-sampled, and as f32 bits: an integer target can't be
-// resolved, and the trainer can't filter a float one).
+// `fs_depth` draws the same views' depth apart: single-sampled, and as f32
+// bits (an integer target can't be resolved, and the trainer can't filter
+// a float one).
 
 struct BakeView {
     // x: exposure multiplier, y: tone mapping mode, z: lowest roughness.

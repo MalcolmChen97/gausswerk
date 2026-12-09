@@ -79,7 +79,8 @@ pub struct Sun {
     /// Irradiance on a surface facing the sun (1 ≈ as bright as a white
     /// sky of intensity 1 on a surface facing up).
     pub intensity: f32,
-    /// Meshes cast (hard) shadows.
+    /// Casts shadows: meshes', and splats' where relighting's region or
+    /// [`Lighting::splat_shadow_region`] covers them.
     pub shadows: bool,
 }
 
@@ -892,10 +893,12 @@ impl Pick {
     }
 }
 
-/// Relighting splats: the sun's and the sky's maps of splats and meshes.
+/// The sun's and the sky's maps of splats and meshes, for relit splats and
+/// for splats shading meshes.
 #[derive(Default)]
 struct Relighting {
-    /// The sun's shadow map of splats and meshes while splats are relit.
+    /// The sun's shadow map of splats and meshes, while splats are relit or
+    /// shade meshes.
     sun: sun::SunShadows,
     /// The relit splats' sky occlusion.
     sky_light: sky_light::SkyLight,
@@ -1006,7 +1009,7 @@ impl SceneRenderer {
             .split_at(draws.items.partition_point(|i| !i.key.blend));
         self.glass = !glass.is_empty();
         let lighting = &frame.lighting;
-        // While splats are relit, the sun's map of splats and meshes.
+        // The sun's map of splats and meshes, if `update_sun_shadows` keeps one.
         let shadow = match self.relight.sun.shown() {
             Some((_, shown)) => shown.clone(),
             None => self.render_shadow_map(queue, encoder, &draws, lighting.sun, &self.shadow.view),
@@ -1296,10 +1299,9 @@ impl SceneRenderer {
                 if a.key.blend {
                     b.distance.total_cmp(&a.distance)
                 } else {
-                    // Masked ones last, and near to far within a pipeline:
-                    // the depth test then drops what's hidden before it's
-                    // shaded (the sky lookups of contact shadows make
-                    // shading costly).
+                    // Masked ones last, and near to far within a pipeline,
+                    // so the depth test drops hidden fragments before
+                    // they're shaded (see `surface_cut` in `mesh.wgsl`).
                     let order = |k: &PipelineKey| (k.masked, k.double_sided, k.mirrored);
                     order(&a.key)
                         .cmp(&order(&b.key))
@@ -1441,7 +1443,7 @@ struct Draws {
 /// Drawing meshes' depth as a light sees them (`shadow.wgsl`,
 /// `shadow_masked.wgsl`), and the sun's shadow map of meshes made so. The
 /// maps of splats and meshes the sun and the sky light relit splats by
-/// (`sun.rs`, `sky_light.rs`), and the sky occlusion (`occlusion.rs`),
+/// (`sun.rs`, `sky_light.rs`), and the contact shadows (`occlusion.rs`),
 /// draw with the same pipelines and are read with the same sampler.
 struct Shadows {
     /// Drawing into maps in [`DEPTH_FORMAT`].

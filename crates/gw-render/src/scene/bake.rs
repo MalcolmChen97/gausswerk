@@ -41,11 +41,11 @@ const MAX_JOBS: usize = 64;
 /// shadows take [`super::occlusion::DIRECTIONS`]): fewer leave steps in soft
 /// shadows, as each direction's shadow has a hard edge.
 const SKY_DIRECTIONS: usize = super::occlusion::MAX_DIRECTIONS;
-/// Width and height of each sky direction's map (2 MB each).
+/// Width and height of each sky direction's map.
 const SKY_MAP_SIZE: u32 = 1024;
 /// Points of the sun's disc with a shadow map each (`BakeSun` in `bake.wgsl`).
 const SUN_SAMPLES: usize = 16;
-/// Width and height of each of the sun's maps (8 MB each).
+/// Width and height of each of the sun's maps.
 const SUN_MAP_SIZE: u32 = super::SHADOW_SIZE;
 /// The bake's maps: their range is the scene's size, which 16 bits resolve
 /// finely enough (1/16000 of it), at half the memory of 32. The sun's maps
@@ -721,7 +721,7 @@ fn batches(placement: &Placement, materials: impl Fn(Id) -> bool) -> Vec<Batch> 
     }
     let mut batches = Vec::new();
     let mut dispatches = dispatches.into_iter().peekable();
-    // `while let` with `peek` takes as many consecutive dispatches as fit.
+    // `next_if` takes as many consecutive dispatches as fit.
     while let Some(first) = dispatches.next() {
         let start = first.start;
         let mut batch = vec![first];
@@ -1161,8 +1161,7 @@ impl SceneRenderer {
 }
 
 impl BakeJob {
-    /// The fraction of the bake done: its samples, then its views (a
-    /// tenth of the work, if any).
+    /// The fraction of the bake's samples read back.
     pub fn fraction(&self) -> f32 {
         self.done as f32 / self.total.max(1) as f32
     }

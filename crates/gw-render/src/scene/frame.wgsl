@@ -1,5 +1,6 @@
-// Per-frame scene data shared by the mesh and background shaders: camera,
-// environment lighting, the sun and its shadow map. Prepended to both.
+// Per-frame scene data: camera, environment lighting, the sun and its
+// shadow map, the sky maps. Prepended to the shaders that draw the
+// background or shade mesh surfaces.
 
 struct Frame {
     // World to clip space, with reversed depth (near = 1, far = 0).

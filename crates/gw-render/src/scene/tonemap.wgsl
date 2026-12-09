@@ -1,5 +1,5 @@
-// Tone mapping and sRGB transfer functions, shared by the composite pass
-// (post.wgsl) and the mesh-to-splat bake. Prepended to both.
+// Tone mapping and sRGB transfer: how the viewport shows HDR light.
+// Prepended to the shaders that map light for display.
 
 // Khronos PBR Neutral: keeps base colors faithful, compresses highlights.
 fn tone_neutral(c_in: vec3<f32>) -> vec3<f32> {

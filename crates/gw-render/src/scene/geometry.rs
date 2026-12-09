@@ -1,8 +1,8 @@
 //! Plugins' lines, markers and meshes ([`SceneGeometry`]), drawn after the
-//! meshes into a color target of their own that shares the mesh pass's
-//! depth (`geometry.wgsl`). Meshes in front hide them, they go into the
-//! depth the splats test against, and their colors are composited over the
-//! meshes without tone mapping.
+//! meshes into two color targets that share the mesh pass's depth
+//! (`geometry.wgsl`). Meshes in front hide them. Opaque geometry writes that
+//! depth, which the splats test against, and is composited under the
+//! splats; see-through geometry over them. Neither is tone-mapped.
 
 use std::collections::HashMap;
 

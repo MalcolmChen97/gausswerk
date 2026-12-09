@@ -1,8 +1,8 @@
 // Plugins' lines, markers and meshes (`SceneGeometry`), drawn after the
-// meshes into a color target of their own that shares the meshes' depth
-// (4× MSAA, reversed depth), so meshes hide them and they go into the depth
-// the splats test against. Colors aren't tone-mapped: they're composited
-// over the meshes as given. Lines and markers are expanded on screen in the
+// meshes into two color targets that share the meshes' depth (4× MSAA,
+// reversed depth), so meshes hide them: opaque geometry writes the depth
+// the splats test against and goes under them, see-through geometry over
+// them. Colors aren't tone-mapped: they're composited as given. Lines and markers are expanded on screen in the
 // vertex shader.
 
 struct Geometry {

@@ -1,8 +1,6 @@
 //! Views of a bake's mesh layer, lit as it's baked (`bake_view.wgsl`), for
-//! training the baked splats against: [`MeshViews`] keeps what draws them
-//! (the bake's lighting, the layer's primitives, a camera uniform each) and
-//! draws each into a `TrainJob`'s targets as a step needs it, so the images
-//! aren't kept (see `train`'s docs).
+//! training the baked splats against: see [`MeshViews`]. The images aren't
+//! kept (see `train`'s docs).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};

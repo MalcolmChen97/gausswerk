@@ -1,5 +1,6 @@
-// A glTF metallic-roughness material and its textures, shared by the mesh
-// shader and the mesh-to-splat bake. Prepended to both, after `frame.wgsl`.
+// A glTF metallic-roughness material and its textures. Prepended to the
+// shaders that shade mesh surfaces (after `frame.wgsl`), and to
+// `shadow_masked.wgsl`, which cuts out what a material masks.
 
 struct Material {
     base_color: vec4<f32>,
