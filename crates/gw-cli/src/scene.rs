@@ -45,7 +45,10 @@ pub fn read(path: &Path) -> Result<Scene, String> {
         });
     }
     let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    if ext.is_some_and(|e| gw_io::MESH_EXTENSIONS.contains(&e.as_str()))
+    // A GLB's splats are read, as glTF splats.
+    let mesh_ext =
+        |e: &str| gw_io::MESH_EXTENSIONS.contains(&e) && e != Format::GltfSplats.extension();
+    if ext.is_some_and(|e| mesh_ext(&e))
         || gw_io::ply::is_mesh_ply(&data) && !gw_io::ply::is_splat_ply(&data)
     {
         return Err(format!(

@@ -11,13 +11,14 @@ const STEM: &str = "{stem}";
 
 #[derive(clap::Args)]
 pub struct RunArgs {
-    /// Splat files (.ply, .spz, .splat, .sog, .ksplat) or projects (.gwproj).
-    /// Wildcards are expanded: "scans/*.ply".
+    /// Splat files (.ply, .spz, .splat, .sog, .ksplat, .glb) or projects
+    /// (.gwproj). Wildcards are expanded: "scans/*.ply".
     #[arg(required = true)]
     inputs: Vec<String>,
     /// The file to write; its extension picks the format (.ply, .spz,
-    /// .splat, .sog, .compressed.ply, or .gwproj to keep layers). With several inputs, put
-    /// {stem} (the input's name without extension) in it: -o "out/{stem}.sog".
+    /// .splat, .sog, .compressed.ply, .glb, or .gwproj to keep layers). With several inputs, put
+    /// {stem} (the input's name without extension) in it: -o "out/{stem}.sog". A .glb
+    /// keeps the scene's axes, though glTF is Y-up: turn a scan that's -Y up with --up=-y:+y.
     #[arg(short, long, value_name = "PATH")]
     output: String,
     /// Combine all inputs into one scene first, a layer each (the first

@@ -60,6 +60,14 @@ pub trait SplatFormat: Send + Sync {
         false
     }
 
+    /// Whether written files are Y-up, as glTF's are: the app then turns
+    /// the scene's up axis to +Y before [`Self::write`], as it does for
+    /// [`MeshFormat::writes_y_up`]. Other splat formats keep the scene's
+    /// axes, as the tools that read them expect.
+    fn writes_y_up(&self) -> bool {
+        false
+    }
+
     /// Reads a file. Only called if [`Self::can_read`].
     fn read(&self, _data: &[u8]) -> Result<SplatFile, String> {
         Err(format!("{} files can't be read", self.name()))

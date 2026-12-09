@@ -1,5 +1,6 @@
-//! Gaussian splats in glTF: reading the `KHR_gaussian_splatting`
-//! extension's primitives.
+//! Gaussian splats in glTF: the `KHR_gaussian_splatting` extension's
+//! primitives, read ([`find`], [`read`]) and written
+//! ([`write_splats_glb`]).
 //!
 //! A splat primitive is a point primitive whose attributes hold each
 //! splat's center (`POSITION`), rotation, linear scale, opacity (after the
@@ -8,10 +9,13 @@
 //! would a mesh.
 
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 
-use gw_core::SplatCloud;
+use gw_core::{SplatCloud, apply_filter_3d};
 use serde::Deserialize;
+use serde_json::json;
 
+use super::srgb_to_linear;
 use crate::IoError;
 
 pub(super) const EXTENSION: &str = "KHR_gaussian_splatting";
@@ -279,6 +283,189 @@ fn unit(v: f32, max: f32, normalized: bool) -> f32 {
     if normalized { v / max } else { v }
 }
 
+/// glTF's component types.
+const FLOAT: u32 = 5126;
+const UNSIGNED_BYTE: u32 = 5121;
+/// glTF's buffer view target for vertex attributes.
+const ARRAY_BUFFER: u32 = 34962;
+
+/// The SH color constant of degree 0.
+const SH_C0: f32 = 0.282_094_8;
+
+/// An attribute as written: its name, accessor type and components (each
+/// one 4-byte float or, for `COLOR_0`, 4 bytes in all).
+struct Written {
+    name: String,
+    ty: &'static str,
+    width: usize,
+}
+
+/// Writes `cloud` as a GLB of one splat primitive at the origin, every
+/// attribute a float, with SH up to degree 3, and `COLOR_0` (the colors
+/// without view dependence, linear, and opacity) for viewers without the
+/// extension, which show it as points. Mip-Splatting's 3D filter is baked
+/// into the scales and opacities; splats without a finite position are
+/// left out.
+pub fn write_splats_glb(cloud: &SplatCloud, out: &mut impl Write) -> Result<(), IoError> {
+    let kept: Vec<usize> = (0..cloud.len())
+        .filter(|&i| cloud.positions[i].iter().all(|p| p.is_finite()))
+        .collect();
+    let n = kept.len();
+    // Coefficients a channel: the degrees the cloud has in full.
+    let per_channel = [15, 8, 3, 0]
+        .into_iter()
+        .find(|&k| 3 * k <= cloud.sh_rest_count)
+        .unwrap_or(0);
+    let mut attributes = vec![
+        ("POSITION".to_owned(), "VEC3", 3),
+        ("COLOR_0".to_owned(), "VEC4", 1),
+        (format!("{PREFIX}ROTATION"), "VEC4", 4),
+        (format!("{PREFIX}SCALE"), "VEC3", 3),
+        (format!("{PREFIX}OPACITY"), "SCALAR", 1),
+        (format!("{PREFIX}SH_DEGREE_0_COEF_0"), "VEC3", 3),
+    ];
+    let mut coefs = 0;
+    for (degree, count) in (1..).zip(DEGREE_COEFS) {
+        if coefs + count > per_channel {
+            break;
+        }
+        for c in 0..count {
+            attributes.push((format!("{PREFIX}SH_DEGREE_{degree}_COEF_{c}"), "VEC3", 3));
+        }
+        coefs += count;
+    }
+    let attributes: Vec<Written> = attributes
+        .into_iter()
+        .map(|(name, ty, width)| Written { name, ty, width })
+        .collect();
+
+    let json = if n == 0 {
+        json!({
+            "asset": {"version": "2.0", "generator": "Gausswerk"},
+            "scene": 0,
+            "scenes": [{"nodes": []}],
+        })
+    } else {
+        splats_json(cloud, &kept, &attributes)
+    };
+    let mut json = serde_json::to_vec(&json).map_err(|e| IoError::Invalid(e.to_string()))?;
+    while json.len() % 4 != 0 {
+        json.push(b' ');
+    }
+    let bin: usize = attributes.iter().map(|a| 4 * a.width * n).sum();
+    let bin = if n == 0 { 0 } else { bin };
+    let total = 12 + 8 + json.len() + if bin > 0 { 8 + bin } else { 0 };
+    let total =
+        u32::try_from(total).map_err(|_| IoError::Unsupported("glTF files over 4 GiB".into()))?;
+    out.write_all(b"glTF")?;
+    out.write_all(&2u32.to_le_bytes())?;
+    out.write_all(&total.to_le_bytes())?;
+    out.write_all(&(json.len() as u32).to_le_bytes())?;
+    out.write_all(b"JSON")?;
+    out.write_all(&json)?;
+    if bin == 0 {
+        return Ok(());
+    }
+    out.write_all(&(bin as u32).to_le_bytes())?;
+    out.write_all(b"BIN\0")?;
+    let own = cloud.sh_rest_count / 3;
+    let mut bytes = Vec::new();
+    for (index, attribute) in attributes.iter().enumerate() {
+        bytes.clear();
+        bytes.reserve(4 * attribute.width * n);
+        let put = |bytes: &mut Vec<u8>, values: &[f32]| {
+            values.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
+        };
+        for &i in &kept {
+            match index {
+                0 => put(&mut bytes, &cloud.positions[i]),
+                1 => {
+                    let rgb =
+                        cloud.sh_dc[i].map(|c| srgb_to_linear((c * SH_C0 + 0.5).clamp(0.0, 1.0)));
+                    let [r, g, b] = rgb.map(unorm8);
+                    let alpha = unorm8(baked(cloud, i).1);
+                    bytes.extend([r, g, b, alpha]);
+                }
+                2 => {
+                    let [w, x, y, z] = normalize(cloud.rotations[i]);
+                    put(&mut bytes, &[x, y, z, w]);
+                }
+                3 => put(&mut bytes, &baked(cloud, i).0),
+                4 => put(&mut bytes, &[baked(cloud, i).1]),
+                5 => put(&mut bytes, &cloud.sh_dc[i]),
+                _ => {
+                    let k = index - 6;
+                    let rest = &cloud.sh_rest[i * cloud.sh_rest_count..];
+                    put(&mut bytes, &[rest[k], rest[own + k], rest[2 * own + k]]);
+                }
+            }
+        }
+        out.write_all(&bytes)?;
+    }
+    Ok(())
+}
+
+/// The JSON of [`write_splats_glb`]'s file, for the splats at `kept`.
+fn splats_json(cloud: &SplatCloud, kept: &[usize], attributes: &[Written]) -> serde_json::Value {
+    let n = kept.len();
+    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for &i in kept {
+        for (axis, &p) in cloud.positions[i].iter().enumerate() {
+            min[axis] = min[axis].min(p);
+            max[axis] = max[axis].max(p);
+        }
+    }
+    let (mut views, mut accessors, mut names) = (Vec::new(), Vec::new(), serde_json::Map::new());
+    let mut offset = 0;
+    for (index, attribute) in attributes.iter().enumerate() {
+        let length = 4 * attribute.width * n;
+        views.push(json!({
+            "buffer": 0, "byteOffset": offset, "byteLength": length, "target": ARRAY_BUFFER,
+        }));
+        offset += length;
+        let mut accessor = json!({
+            "bufferView": index, "count": n, "type": attribute.ty, "componentType": FLOAT,
+        });
+        if attribute.name == "POSITION" {
+            accessor["min"] = json!(min);
+            accessor["max"] = json!(max);
+        } else if attribute.name == "COLOR_0" {
+            accessor["componentType"] = json!(UNSIGNED_BYTE);
+            accessor["normalized"] = json!(true);
+        }
+        accessors.push(accessor);
+        names.insert(attribute.name.clone(), json!(index));
+    }
+    json!({
+        "asset": {"version": "2.0", "generator": "Gausswerk"},
+        "extensionsUsed": [EXTENSION],
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{
+            "attributes": names,
+            "mode": POINTS,
+            "extensions": {EXTENSION: {"kernel": "ellipse", "colorSpace": "srgb_rec709_display"}},
+        }]}],
+        "accessors": accessors,
+        "bufferViews": views,
+        "buffers": [{"byteLength": offset}],
+    })
+}
+
+/// Splat `i`'s linear scales and opacity, its Mip-Splatting filter baked in.
+fn baked(cloud: &SplatCloud, i: usize) -> ([f32; 3], f32) {
+    let alpha = 1.0 / (1.0 + (-cloud.opacities[i]).exp());
+    let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+    let (scale, dim) = apply_filter_3d(cloud.scales[i], filter);
+    (scale.to_array(), alpha * dim)
+}
+
+/// `v` (0..1) as a normalized byte.
+fn unorm8(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
+}
+
 #[cfg(test)]
 mod tests {
     use glam::{Mat4, Vec3};
@@ -430,6 +617,75 @@ mod tests {
         ]
     }
 
+    /// A cloud of `n` splats with `rest` SH floats each, every value
+    /// different.
+    fn varied(n: usize, rest: usize) -> gw_core::SplatCloud {
+        let mut cloud = gw_core::SplatCloud::with_capacity(n, rest);
+        for i in 0..n {
+            let f = i as f32;
+            cloud.positions.push([f, -f * 0.5, 2.0]);
+            cloud.scales.push([-1.0 - f * 0.1, -2.0, -0.5]);
+            let q = glam::Quat::from_rotation_y(f * 0.3) * glam::Quat::from_rotation_x(0.2);
+            cloud.rotations.push([q.w, q.x, q.y, q.z]);
+            cloud.opacities.push(f - 1.0);
+            cloud.sh_dc.push([0.1 * f, -0.2, 0.3]);
+            cloud
+                .sh_rest
+                .extend((0..rest).map(|k| (k as f32 - f) * 0.01));
+        }
+        cloud
+    }
+
+    #[test]
+    fn written_splats_read_back_for_every_sh_degree() {
+        for rest in [0, 9, 24, 45] {
+            let cloud = varied(5, rest);
+            let mut glb = Vec::new();
+            super::write_splats_glb(&cloud, &mut glb).unwrap();
+            let file = read_gltf_file(&glb, &no_files).unwrap();
+            let back = &file.splats[0].cloud;
+            assert_eq!(file.splats[0].transform, Mat4::IDENTITY);
+            assert_eq!(back.positions, cloud.positions);
+            assert_eq!(back.sh_dc, cloud.sh_dc);
+            assert_eq!(back.sh_rest_count, rest);
+            assert_eq!(back.sh_rest, cloud.sh_rest, "SH, {rest} a splat");
+            for i in 0..5 {
+                for k in 0..3 {
+                    assert!((back.scales[i][k] - cloud.scales[i][k]).abs() < 1e-5);
+                }
+                for k in 0..4 {
+                    assert!((back.rotations[i][k] - cloud.rotations[i][k]).abs() < 1e-6);
+                }
+                assert!((back.opacities[i] - cloud.opacities[i]).abs() < 1e-4);
+            }
+        }
+    }
+
+    #[test]
+    fn the_filter_is_baked_in_and_lost_splats_left_out() {
+        let mut cloud = varied(3, 0);
+        cloud.filter_3d = Some(vec![0.0, 0.5, 0.0]);
+        cloud.positions[2] = [f32::NAN, 0.0, 0.0];
+        let mut glb = Vec::new();
+        super::write_splats_glb(&cloud, &mut glb).unwrap();
+        let back = &read_gltf_file(&glb, &no_files).unwrap().splats[0].cloud;
+        assert_eq!(back.len(), 2);
+        assert!(back.filter_3d.is_none());
+        let (scale, dim) = gw_core::apply_filter_3d(cloud.scales[1], 0.5);
+        assert!((back.scales[1][0] - scale.x.ln()).abs() < 1e-5);
+        let alpha = |x: f32| 1.0 / (1.0 + (-x).exp());
+        assert!((alpha(back.opacities[1]) - alpha(cloud.opacities[1]) * dim).abs() < 1e-5);
+
+        // No splats: a glTF of nothing.
+        let mut empty = Vec::new();
+        super::write_splats_glb(&varied(0, 0), &mut empty).unwrap();
+        let error = read_gltf_file(&empty, &no_files).unwrap_err();
+        assert!(
+            error.to_string().contains("no triangle meshes or splats"),
+            "{error}"
+        );
+    }
+
     #[test]
     fn splats_are_read_as_ply_stores_them_where_their_node_is() {
         let nodes = r#"[{"name": "parent", "translation": [0, 5, 0], "children": [1]},
@@ -558,8 +814,7 @@ mod tests {
             r#""extensionsUsed""#,
             r#""extensionsRequired": ["KHR_gaussian_splatting_compression_spz_2"], "extensionsUsed""#,
         );
-        // Not a valid GLB any more (the lengths are off), but its JSON is
-        // all that's looked at as `.gltf` text: refused for the extension.
+        // Its JSON alone, read as `.gltf` text: refused for the extension.
         let start = json.find('{').unwrap();
         let end = json.rfind('}').unwrap();
         let error = read_gltf_file(&json.as_bytes()[start..=end], &no_files).unwrap_err();

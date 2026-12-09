@@ -1,8 +1,8 @@
 //! The built-in file formats, registered like any plugin's: thin adapters
 //! over `gw_io`. Splats: 3DGS PLY, SPZ, `.splat`, SOG, compressed PLY,
-//! `.ksplat` (read). Meshes: glTF, with its splats (read, and written as
-//! `.glb`), OBJ (read)
-//! and PLY (read by content, written as one mesh with vertex colors).
+//! `.ksplat` (read), glTF (written). Meshes: glTF, with its splats (read,
+//! and written as `.glb`), OBJ (read) and PLY (read by content, written as
+//! one mesh with vertex colors).
 //! Projects: `.gwproj`.
 
 use std::sync::Arc;
@@ -50,12 +50,18 @@ impl SplatFormat for IoFormat {
         self.format.sniff(data)
     }
 
+    /// glTF's splats are read by [`Gltf`], the mesh format, which keeps
+    /// them apart and places them by their nodes, beside the file's meshes.
     fn can_read(&self) -> bool {
-        true
+        self.format != Format::GltfSplats
     }
 
     fn can_write(&self) -> bool {
         self.format.can_write()
+    }
+
+    fn writes_y_up(&self) -> bool {
+        self.format == Format::GltfSplats
     }
 
     fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
@@ -442,5 +448,31 @@ mod tests {
         assert_eq!((got.max_sh_degree, got.grid), (1, false));
         assert_eq!(*read.document.lighting(), lighting);
         assert!(read.document.environment().is_none());
+    }
+    #[test]
+    fn glb_splats_save_y_up_and_read_back_through_the_gltf_mesh_format() {
+        let registry = registry();
+        let formats = FileFormats::of(&registry);
+        let splats = formats
+            .splats
+            .iter()
+            .find(|f| f.writes_y_up())
+            .expect("glTF splats");
+        assert_eq!(splats.extensions(), ["glb"]);
+        assert!(splats.can_write() && !splats.can_read());
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([1.0, 2.0, 3.0]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(0.0);
+        cloud.sh_dc.push([0.0; 3]);
+        let mut bytes = Vec::new();
+        splats.write(&cloud, false, &mut bytes).unwrap();
+        let Some(Reader::Mesh(format)) = formats.reader_for("s.glb", &bytes) else {
+            panic!("not read as a glTF");
+        };
+        let file = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
+        assert_eq!(file.scene.stats().meshes, 0);
+        assert_eq!(file.splats[0].cloud.positions, cloud.positions);
     }
 }

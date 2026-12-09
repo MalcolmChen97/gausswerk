@@ -9,8 +9,8 @@ use crate::scene::{self, Scene, count};
 
 #[derive(clap::Args)]
 pub struct InfoArgs {
-    /// Splat files (.ply, .spz, .splat, .sog, .ksplat) or projects (.gwproj).
-    /// Wildcards are expanded: "scans/*.ply".
+    /// Splat files (.ply, .spz, .splat, .sog, .ksplat, .glb) or projects
+    /// (.gwproj). Wildcards are expanded: "scans/*.ply".
     #[arg(required = true)]
     inputs: Vec<String>,
     /// Print JSON (an array with one object per file), for scripts.

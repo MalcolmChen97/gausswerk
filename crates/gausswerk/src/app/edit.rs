@@ -364,7 +364,12 @@ impl GausswerkApp {
         let Some(doc) = &self.document else {
             return;
         };
-        let cloud = flatten(doc);
+        let mut cloud = flatten(doc);
+        if format.writes_y_up() {
+            let all: Vec<u32> = (0..cloud.len() as u32).collect();
+            let upright = Mat4::from_quat(self.camera.up.to_y_up());
+            gw_core::transform::transform_splats(&mut cloud.slices_mut(), &all, upright);
+        }
         let stem = self
             .project
             .file_name

@@ -336,7 +336,8 @@ files can be recognized by their content. A `MeshFormat` is the same for meshes 
 gets a `resolve` to fetch the files it refers to, and returns a `MeshFile`: the meshes,
 and any splats the file places among them, which the app adds as splat layers). The app turns the scene Y-up before a
 mesh format's `write`, as glTF and OBJ expect, unless its `writes_y_up` says no (the PLY
-mesh export, to line up with splat files in other tools). A `ProjectFormat` reads and writes
+mesh export, to line up with splat files in other tools); a splat format's `writes_y_up`
+asks for the same, off by default (glTF splats turn it on). A `ProjectFormat` reads and writes
 whole scenes; one that writes is listed under File → Export scene as. Formats run on
 worker threads, so they must be `Send + Sync` (a plain struct is).
 

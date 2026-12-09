@@ -293,6 +293,11 @@ fn compressed_ply() {
     splat_format(Format::CompressedPly, "compressed PLY", 5);
 }
 
+#[test]
+fn gltf_splats() {
+    splat_format(Format::GltfSplats, "glTF splats", 12);
+}
+
 /// A `.ksplat` of [`cloud`] at compression level 1 with SH degree 1, in
 /// buckets of 24 splats (two full, one partly), as GaussianSplats3D lays
 /// it out (gw-io doesn't write the format).

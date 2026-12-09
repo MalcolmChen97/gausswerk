@@ -8,6 +8,7 @@ mod gltf_write;
 pub mod obj;
 mod write;
 
+pub use gltf_splats::write_splats_glb;
 pub(crate) use gltf_write::read_back_places;
 pub use gltf_write::write_scene_glb;
 pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};

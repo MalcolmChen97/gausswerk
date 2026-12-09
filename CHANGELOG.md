@@ -19,6 +19,8 @@ only.
 - **glTF splats** (`KHR_gaussian_splatting`, Khronos's standard for splats in glTF) open
   and import: each splat primitive becomes a splat layer, placed by its node as the file's
   meshes are, which come in as a mesh layer beside them. Quantized attributes are read too.
+  Saving splats offers "glTF splats (.glb)", stood Y-up as glTF expects, with plain colors
+  for viewers that show it as points. gwcli reads and writes `.glb` splats.
 - **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
   or JPEG file, as the viewport shows it (lit, with meshes, the background and the
   environment) but without the grid, the selection's tint or handles. Its size is the
@@ -67,6 +69,8 @@ only.
 - **Breaking: `MeshFormat::read` and `read_from` return a `MeshFile`** (`gw_core::mesh`),
   the meshes and any splats placed among them (`PlacedSplats`, a splat layer each): wrap
   what they returned in `MeshFile::new(scene)`.
+- `SplatFormat::writes_y_up`: the app turns the scene Y-up before the format writes, as it
+  does for mesh formats.
 - `Request::SaveFile` asks where to save a file (the save dialog, a download on the web),
   answered with a `FileTarget` a job writes once.
 - `ViewOutput::Shown { transparent }` draws the whole scene as the viewport shows it, into a

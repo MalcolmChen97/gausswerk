@@ -90,16 +90,21 @@ pub enum Format {
     /// GaussianSplats3D's `.ksplat`, read only: quantized in spatial
     /// buckets, at one of three compression levels.
     Ksplat,
+    /// Binary glTF with `KHR_gaussian_splatting` primitives: read as all of
+    /// a file's splats, each placed by its node, in the file's Y-up space
+    /// (its meshes left out); written as one splat primitive.
+    GltfSplats,
 }
 
 impl Format {
-    pub const ALL: [Format; 6] = [
+    pub const ALL: [Format; 7] = [
         Self::Ply,
         Self::Spz,
         Self::Splat,
         Self::Sog,
         Self::CompressedPly,
         Self::Ksplat,
+        Self::GltfSplats,
     ];
 
     pub fn extension(self) -> &'static str {
@@ -110,6 +115,7 @@ impl Format {
             Self::Sog => "sog",
             Self::CompressedPly => "ply",
             Self::Ksplat => "ksplat",
+            Self::GltfSplats => "glb",
         }
     }
 
@@ -136,6 +142,7 @@ impl Format {
             Self::Sog => "SOG (PlayCanvas, compressed)",
             Self::CompressedPly => "Compressed PLY (PlayCanvas)",
             Self::Ksplat => ".ksplat (GaussianSplats3D)",
+            Self::GltfSplats => "glTF splats (.glb)",
         }
     }
 
@@ -160,6 +167,7 @@ impl Format {
             Self::Sog => sog::is_sog(data),
             Self::CompressedPly => data.starts_with(b"ply") && ply::is_compressed_ply(data),
             Self::Ksplat => ksplat::is_ksplat(data),
+            Self::GltfSplats => mesh::gltf::is_glb(data),
         }
     }
 }
@@ -215,7 +223,31 @@ pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
             cloud: ksplat::read_ksplat(data)?,
             antialiased: false,
         },
+        Format::GltfSplats => Imported {
+            cloud: gltf_splats(data)?,
+            antialiased: false,
+        },
     })
+}
+
+/// A glTF's splats as one cloud, each part placed by its node.
+fn gltf_splats(data: &[u8]) -> Result<SplatCloud, IoError> {
+    let file = mesh::gltf::read_gltf_file(data, &mesh::no_files)?;
+    let mut parts = file.splats.into_iter().map(|mut placed| {
+        if placed.transform != glam::Mat4::IDENTITY {
+            let all: Vec<u32> = (0..placed.cloud.len() as u32).collect();
+            let mut splats = placed.cloud.slices_mut();
+            gw_core::transform::transform_splats(&mut splats, &all, placed.transform);
+        }
+        placed.cloud
+    });
+    let mut cloud = parts
+        .next()
+        .ok_or_else(|| IoError::Invalid("glTF has no splats".into()))?;
+    for part in parts {
+        cloud.append(&part);
+    }
+    Ok(cloud)
 }
 
 /// What a file holds.
@@ -302,6 +334,7 @@ pub fn write(
                 ".ksplat files can't be written".into(),
             ));
         }
+        Format::GltfSplats => mesh::write_splats_glb(cloud, out)?,
     }
     Ok(())
 }
