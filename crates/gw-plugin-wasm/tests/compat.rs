@@ -18,8 +18,11 @@
 //! At a release, if the file changed: bump its version (patch for an
 //! additive change, minor for a breaking one), copy it to
 //! `wit-released/<version>.wit`, and keep the example and the minimal
-//! guest built for it as `tests/fixtures/*-<version>.wasm` (see
-//! `docs/design/sandboxed-plugins.md`, "Versions").
+//! guest built for it as `tests/fixtures/*-<version>.wasm`. The Go guest
+//! (`plugins/wasm-go/build.sh`) is kept as `go-<version>.wasm` only when it
+//! starts using a newer contract: its build is big, and CI has no Go.
+//! `plugins/sdk`'s version follows the file's. A minor bump refuses every
+//! older guest, so it's rare, gathering what it fixes first.
 
 use std::path::{Path, PathBuf};
 

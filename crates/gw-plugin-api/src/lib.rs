@@ -11,6 +11,16 @@
 //! This crate is the contract: only what a plugin can't do without the app.
 //! Helpers written on top of it (widgets, surface pickers, gizmo and overlay
 //! helpers) are in `gw-plugin-kit`, and new shared code goes there too.
+//!
+//! GPU work goes through requests, not the device: a plugin says what it
+//! wants (WGSL against the renderer's helpers, a request of plain data),
+//! and the renderer runs it, checks it and hands back plain data. A
+//! callback with wgpu's device and the splat buffers wouldn't move
+//! features out of the renderer (they need its passes: the sort and
+//! projection, the scene's lights and shadow maps), would tie every plugin
+//! to wgpu's version, whose API breaks often, and couldn't be offered to
+//! sandboxed plugins; a plugin's mistake there (a shader not checked, a
+//! buffer too big) would lose the device for the whole app.
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -1684,7 +1694,10 @@ pub enum ToolAction {
     /// Bake mesh layer `layer` into splats (a GPU job the app runs), hand
     /// them to the [`BakeFinish`] if there is one, and add them as a new
     /// layer, hiding the mesh layer; one undoable edit. The handle reports
-    /// its progress like a [`Job`]'s.
+    /// its progress like a [`Job`]'s. The bake is the renderer's, as picking
+    /// is: shading points with the scene's lights and fitting their SH run
+    /// side by side, as a value per point per direction is too much to hand
+    /// back. Its sample placement (`gw_core::bake`) is shared.
     BakeMesh(BakeRequest, Option<BakeFinish>, JobHandle),
     /// Bake the relit look of splat layers into their colors (a GPU job the
     /// app runs once relighting's sky occlusion is worked out), so they look

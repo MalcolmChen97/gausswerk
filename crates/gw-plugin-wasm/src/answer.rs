@@ -2,8 +2,7 @@
 //!
 //! No call into a plugin is waited for: each is made on the plugin's
 //! thread (see `calls.rs`), which sends its answer to a channel and wakes
-//! the UI, and what asked checks the channel each frame. See
-//! `docs/design/sandboxed-plugins.md`, "Calls off the UI thread".
+//! the UI, and what asked checks the channel each frame.
 //!
 //! - A menu item's or a panel's event's answer (what it returned, and the
 //!   edits and job it asked for while it ran) goes to the plugin's frame
@@ -18,8 +17,7 @@
 //!
 //! The user may edit while a plugin works, so an answer may come for an
 //! older revision of the document. Its edits are made against the document
-//! as it is then, as those of answers made in one frame always were, with
-//! the revision the call saw as their base: one an undo since made stale is
+//! as it is then, with the revision the call saw as their base: one an undo since made stale is
 //! refused (`History::apply`). One made on another document (a file opened
 //! since) is dropped.
 

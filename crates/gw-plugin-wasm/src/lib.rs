@@ -11,8 +11,9 @@
 //! the same kind of commands a compiled-in plugin would make (see `edit.rs`).
 //! Each call has a time limit and each plugin a memory limit; a plugin that
 //! traps (crashes, overruns either) is switched off, and the app carries on.
-//! Its calls run on a thread of its own, and the app never waits for them:
-//! their answers are used when they come (see `calls.rs` and `answer.rs`).
+//! Natively its calls run on a thread of its own and the app never waits
+//! for them; on the web they run on the page. Their answers are used when
+//! they come (see `calls.rs` and `answer.rs`).
 //!
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
@@ -32,6 +33,56 @@
 //! before it starts ([`PluginHost::prepare`]), so the app can ask the user
 //! first (see `rights.rs`), with what it says about itself in its
 //! [`Manifest`], if it has one (see `manifest.rs`).
+//!
+//! Why components: a native library (`libloading`) would run with all of
+//! the app's rights and needs a stable ABI, which Rust doesn't have; a
+//! scripting language (Rhai, Lua) would tie authors to one language, while
+//! a component can be written in any language with WIT tooling. And unlike
+//! `gw-plugin-api`'s Rust traits, the WIT file is a contract both sides
+//! generate bindings from, versioned on its own (`tests/compat.rs`).
+//!
+//! What the contract keeps to:
+//! - Data crosses by copy, so calls are coarse: splats are read a chunk at
+//!   a time, and what's too big to copy stays in the host behind a
+//!   `resource`.
+//! - What the host must know within a frame (the keys a tool takes) the
+//!   plugin declares up front; only what can wait is asked for, and
+//!   answered later.
+//! - Asking for work (`start-job`, `editing`, `requests`, a tool's picks
+//!   and gizmo) is a call into the host, recorded during the call and acted
+//!   on once it returns, as a variant can't gain a case within a minor
+//!   version.
+//! - Nothing that comes back is trusted: views, indices, labels and shaders
+//!   are checked as a compiled-in plugin's are, and a bad view shows why in
+//!   place of the panel.
+//! - Edits find what they touch when they're applied, in order, so a
+//!   `select` after a delete leaves the deleted splats out, and an answer
+//!   worked out on an older revision still applies.
+//! - A tool hears events, not frames: it's called on pointer and key
+//!   events, and asked for its marks after the document or the plugin
+//!   changes, so an idle tool costs nothing.
+//!
+//! What it costs:
+//! - wasmtime with Cranelift makes the build bigger and slower (hence the
+//!   feature); compiled components are cached on disk, several times their
+//!   size.
+//! - Natively a slow call holds up only its plugin; on the web menus,
+//!   panels and tools run on the page, which waits for them (formats and
+//!   jobs too, in the single-threaded build).
+//! - An edit made while a call or job holds its snapshot copies what it
+//!   changes: the whole cloud for one changed splat.
+//! - Edits are held twice while they're checked, and `set-splats` keeps
+//!   every touched splat's old data for undo; a mesh being read and a
+//!   fetched file are held twice at their peak.
+//! - A dragged slider calls `update` and `view` every frame, and a view's
+//!   images cross with every view. An active tool is called on every
+//!   pointer move, keeping only the latest while an answer is to come, so a
+//!   slow hover lags rather than queues.
+//! - A plugin that isn't allowed is still compiled at start-up, to read
+//!   its imports.
+//! - In the threaded web build a call to a worker apart copies its data
+//!   twice each way, and each plugin with formats or jobs has a worker
+//!   holding the app's whole module.
 
 mod answer;
 mod app_control;

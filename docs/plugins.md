@@ -746,7 +746,7 @@ message) goes to the app's log as warnings, a line each, tagged with its file na
 released builds, desktop and web, load them
 (feature `wasm-plugins`). On the web a call can't be stopped yet: one that hangs the page
 switches its plugin off at the next start, and `?safe` in the address starts without
-plugins. The design is in `docs/design/sandboxed-plugins.md`.
+plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
@@ -1003,7 +1003,7 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
 ## Not a seam yet
 
 - Render passes of a plugin's own: plugins can't run shaders on meshes or the image, nor
-  compute passes with buffers of their own (`docs/design/plugin-gpu.md` has the plan).
+  compute passes with buffers of their own (the roadmap's "Plugin API" has what they'd take).
 - Sandboxed plugins have no project formats, splat formats can't fetch other files,
   and tools can't use Escape.
 

@@ -99,8 +99,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   Keep the WIT file additive within its minor version (never change a type or exported
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
-  the change: `tests/compat.rs` checks it against `wit-released/`. See
-  `docs/design/sandboxed-plugins.md`, "Versions".
+  the change: `tests/compat.rs` checks it against `wit-released/`; its
+  module doc has the steps at a release.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 

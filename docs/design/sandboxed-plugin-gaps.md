@@ -1,7 +1,7 @@
 # Design note: what sandboxed plugins can't do yet
 
 What stops each built-in plugin from being written as a sandboxed one against contract
-0.2.3. How sandboxed plugins work is in `sandboxed-plugins.md`.
+0.2.3. How sandboxed plugins work is in `gw-plugin-wasm`'s crate docs.
 
 ## The finding
 
@@ -18,7 +18,7 @@ record or variant can grow within 0.2 (`layer-info`, `tool-info`, `menu-item`,
 
 ## Plugin by plugin
 
-Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions"),
+Rated by the hardest gap: **additive** (within 0.2, as the WIT file's header says),
 **design** (a new concept in the contract) or **hard** (at odds with the sandbox).
 
 | Plugin | What stops it | Rating |
@@ -35,7 +35,7 @@ Rated by the hardest gap: **additive** (within `sandboxed-plugins.md`, "Versions
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
 | level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
-| measure | Moving the scene and setting the units as one undo step; undo and Escape inside the tool | design |
+| measure | Undo and Escape inside the tool | design |
 | lattice | The preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
@@ -127,7 +127,7 @@ choose between:
 6. **Formats found by content:** a `sniff` export (PLY splats or meshes, SOG's zip).
    Additive.
 7. **GPU views** of the splats from given cameras, color or depth, as a job
-   (`plugin-gpu.md`, seam 1). Design. Users: lighting, capture, splats-to-mesh.
+   (`run_view_job`). Design. Users: lighting, capture, splats-to-mesh.
 8. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog; a splat format's neighbouring files (`read-with`, e.g. SOG's `meta.json`).
    Design. Users: capture, lighting, splats-to-mesh, formats.
@@ -163,7 +163,7 @@ choose between:
 
 ### Wait for a second user
 
-- **A lattice preview** (`plugin-gpu.md`, seam 2).
+- **A lattice preview** (the roadmap's "Plugin API").
 - **The bake and the refine** as host services with jobs chained after them.
 - **Captures in the document**, shaped after COLMAP, used by one feature's plugins.
 - **Project formats:** the app's own file; it may be best kept native. `ViewSettings` and

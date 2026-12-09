@@ -122,17 +122,20 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
 
 **Open:**
 
-- Sandboxed plugins, what's left (`docs/design/sandboxed-plugins.md`, "Finding and
-  keeping plugins" and "Open on the web"):
+- Sandboxed plugins, what's left:
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
-    app, repositories (a catalog, after Blender's extensions). Installing from a file
-    works everywhere.
+    app, repositories (a catalog, after Blender's extensions: an index URL listing id,
+    version, contract version, download URL, SHA-256, size and rights; a default one and
+    others users add). Open: whether an id belongs to (repository, id), and who keeps the
+    default repository. Installing from a file works everywhere.
   - Web: menus, panels and tools run on the page, where a call can't be stopped (only
     marked, so a plugin that hung the page is switched off at the next start); the
     single-threaded build runs formats and jobs there too. The threaded build's worker
     apart has its own open points: its calls aren't marked, data is copied
     twice each way, and each plugin worker costs memory of its own.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
+  - The engine adds to every visitor's bundle: a second bundle fetched with the first
+    plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
   - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
     `--disable all`, using the host's `log`, as `console` makes jco import an
@@ -151,7 +154,7 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
   `tool-info2` (`docs/design/sandboxed-plugin-gaps.md`, "What to add").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Sandboxed plugins have no views job (`run_view_job`; `plugin-gpu.md`, seam 1). A job
+- Sandboxed plugins have no views job (`run_view_job`). A job
   asks the GPU through the plugin's own instance: its end, heard in `answered`, which
   can ask for hits and values.
 - A step kept open across calls (`sandboxed-plugin-gaps.md`, `open-preview`): edits
@@ -163,6 +166,19 @@ before a plugin gets rights it wasn't given. Plugins can be written in other lan
   named by index either way, which `History::apply`'s check of an edit's base keeps sound
   across undos that shorten the document.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
+- An edit made while a sandboxed call or job holds its snapshot copies the whole cloud for
+  one changed splat: an `Arc` per block of splats would copy only the blocks it changes.
+- The lattice preview (`ctx.preview_lattice`, its WGSL in `project.wgsl`) moves into the
+  lattice plugin once a second feature previews a deformation (a bend, twist or warp
+  tool), which shows which seam fits: a WGSL snippet `fn deform(i: u32, p: vec3<f32>) ->
+  vec3<f32>`, with the Jacobian by finite differences (`place_splat` runs in three
+  pipeline families, so each source is three variants, checked with naga and FXC, and
+  cached), or a displacement field the plugin works out on the CPU (no variants, any
+  deformation, but only as fine as its grid, and one more binding in those passes).
+- Compute passes of a plugin's own (its buffers and dispatch size), for what per-splat
+  snippets can't do (neighbour searches, iterative solvers, image processing), once a
+  feature needs one: buffers the app allocates within the device's limits, WGSL against
+  helpers, checked with naga, results read back as plain data.
 
 ## Selection
 

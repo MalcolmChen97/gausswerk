@@ -7,8 +7,7 @@
 //! it as a [`Snapshot`], which copies nothing, and hands its answer to a
 //! closure that sends it back through a channel (see `answer.rs`); then the
 //! thread wakes the UI, so the frame that uses the answer comes without
-//! waiting for input. See `docs/design/sandboxed-plugins.md`, "Calls off
-//! the UI thread".
+//! waiting for input.
 //!
 //! A `Store` may be moved to another thread (it's `Send`) but not shared,
 //! which is why it moves to this thread for good and only closures cross.
@@ -16,9 +15,8 @@
 //! On wcmp (the web) there is no such thread: a store there holds the
 //! browser's objects, which stay on the thread that made them. The calls
 //! are made as they're sent, on the UI thread, and their answers delivered
-//! the same way, so the rest of the host doesn't change; until each plugin
-//! gets a worker of its own (`docs/design/sandboxed-plugins.md`, "Open on
-//! the web"), the UI waits for them. A call there can't be
+//! the same way, so the rest of the host doesn't change, and the UI waits
+//! for them (formats and jobs run apart: `side.rs`). A call there can't be
 //! stopped: one that ran over its time limit switches the plugin off once
 //! it returns, and each is marked while it runs (`CallMarks`), so one
 //! that never returns (the page hangs, and is closed) leaves its mark for

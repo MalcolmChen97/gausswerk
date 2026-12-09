@@ -1,6 +1,8 @@
 //! The engine plugins run on, named in one place: wasmtime natively, and on
-//! the web wcmp, whose API mirrors wasmtime's (see
-//! `docs/design/sandboxed-plugins.md`, "The web's engine: wcmp"). The rest
+//! the web wcmp, whose API mirrors wasmtime's and which runs guests at the
+//! browser's own speed. (wasmtime's Pulley interpreter is far slower at
+//! per-splat loops and makes the bundle bigger; jco's JavaScript glue runs
+//! with the page's rights and would be a second host.) The rest
 //! of the host names the engine's types and macros through this module, so
 //! most of it is the same code on both. `cfg(wcmp)` is set by `build.rs`:
 //! on the web, and natively with the `wcmp` feature, which runs the tests on

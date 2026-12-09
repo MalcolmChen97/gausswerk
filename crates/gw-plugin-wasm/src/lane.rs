@@ -1,7 +1,7 @@
 //! In the threaded web build a plugin's formats and jobs run on a worker
-//! apart (see docs/design/sandboxed-plugins.md, "The web's engine"), not on the page's
-//! thread, so the page carries on drawing while they run: a worker with an
-//! instance of the app's module on a memory of its own (gw-threads'
+//! apart, not on the page's thread, so the page carries on drawing while
+//! they run: a worker with an instance of the app's module on a memory of
+//! its own (gw-threads'
 //! `spawn_apart`), not the app's. The worker makes its side instance
 //! (`side.rs`) from the plugin's bytes, then serves calls one at a time.
 //! The loader and jobs call from workers of the app, which may wait: each
