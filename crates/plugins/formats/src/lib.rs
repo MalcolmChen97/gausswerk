@@ -1,7 +1,8 @@
 //! The built-in file formats, registered like any plugin's: thin adapters
-//! over `gw_io`. Splats: 3DGS PLY, SPZ, `.splat`, SOG, compressed PLY. Meshes: glTF (read
-//! and written as `.glb`), OBJ (read) and PLY (read by content, written as
-//! one mesh with vertex colors). Projects: `.gwproj`.
+//! over `gw_io`. Splats: 3DGS PLY, SPZ, `.splat`, SOG, compressed PLY,
+//! `.ksplat` (read). Meshes: glTF (read and written as `.glb`), OBJ (read)
+//! and PLY (read by content, written as one mesh with vertex colors).
+//! Projects: `.gwproj`.
 
 use std::sync::Arc;
 
@@ -53,7 +54,7 @@ impl SplatFormat for IoFormat {
     }
 
     fn can_write(&self) -> bool {
-        true
+        self.format.can_write()
     }
 
     fn read(&self, data: &[u8]) -> Result<SplatFile, String> {

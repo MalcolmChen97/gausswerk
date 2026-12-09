@@ -8,6 +8,7 @@
 pub mod atomic;
 pub mod capture;
 pub mod colmap;
+pub mod ksplat;
 pub mod mesh;
 pub mod picture;
 pub mod ply;
@@ -86,15 +87,19 @@ pub enum Format {
     /// 4× smaller than PLY. Read as PLY is (the reader tells by the header);
     /// files are often named `.compressed.ply`.
     CompressedPly,
+    /// GaussianSplats3D's `.ksplat`, read only: quantized in spatial
+    /// buckets, at one of three compression levels.
+    Ksplat,
 }
 
 impl Format {
-    pub const ALL: [Format; 5] = [
+    pub const ALL: [Format; 6] = [
         Self::Ply,
         Self::Spz,
         Self::Splat,
         Self::Sog,
         Self::CompressedPly,
+        Self::Ksplat,
     ];
 
     pub fn extension(self) -> &'static str {
@@ -104,7 +109,13 @@ impl Format {
             Self::Splat => "splat",
             Self::Sog => "sog",
             Self::CompressedPly => "ply",
+            Self::Ksplat => "ksplat",
         }
+    }
+
+    /// Whether [`write()`] writes it (all but `.ksplat` do).
+    pub fn can_write(self) -> bool {
+        self != Self::Ksplat
     }
 
     /// The end of the file names [`Format::from_name`] takes for this
@@ -124,6 +135,7 @@ impl Format {
             Self::Splat => ".splat (no view-dependent color)",
             Self::Sog => "SOG (PlayCanvas, compressed)",
             Self::CompressedPly => "Compressed PLY (PlayCanvas)",
+            Self::Ksplat => ".ksplat (GaussianSplats3D)",
         }
     }
 
@@ -147,6 +159,7 @@ impl Format {
             Self::Splat => false,
             Self::Sog => sog::is_sog(data),
             Self::CompressedPly => data.starts_with(b"ply") && ply::is_compressed_ply(data),
+            Self::Ksplat => ksplat::is_ksplat(data),
         }
     }
 }
@@ -198,6 +211,10 @@ pub fn read_format(format: Format, data: &[u8]) -> Result<Imported, IoError> {
             let (cloud, antialiased) = sog::read_sog(data)?;
             Imported { cloud, antialiased }
         }
+        Format::Ksplat => Imported {
+            cloud: ksplat::read_ksplat(data)?,
+            antialiased: false,
+        },
     })
 }
 
@@ -213,12 +230,13 @@ pub enum Content {
 pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
 
 /// Every extension [`read_file`] reads.
-pub const ALL_EXTENSIONS: [&str; 8] = [
+pub const ALL_EXTENSIONS: [&str; 9] = [
     project::EXTENSION,
     "ply",
     "spz",
     "splat",
     "sog",
+    "ksplat",
     "obj",
     "gltf",
     "glb",
@@ -265,7 +283,7 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
     None
 }
 
-/// Writes `cloud` in `format`. `antialiased` is recorded where the format
+/// Writes `cloud` in `format`, if it [`Format::can_write`]. `antialiased` is recorded where the format
 /// can store it (SPZ, SOG, compressed PLY).
 pub fn write(
     format: Format,
@@ -279,6 +297,11 @@ pub fn write(
         Format::Splat => splat::write_splat(cloud, out)?,
         Format::Sog => sog::write_sog(cloud, antialiased, out)?,
         Format::CompressedPly => ply::write_compressed_ply(cloud, antialiased, out)?,
+        Format::Ksplat => {
+            return Err(IoError::Unsupported(
+                ".ksplat files can't be written".into(),
+            ));
+        }
     }
     Ok(())
 }

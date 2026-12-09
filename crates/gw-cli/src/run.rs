@@ -11,7 +11,7 @@ const STEM: &str = "{stem}";
 
 #[derive(clap::Args)]
 pub struct RunArgs {
-    /// Splat files (.ply, .spz, .splat, .sog) or projects (.gwproj).
+    /// Splat files (.ply, .spz, .splat, .sog, .ksplat) or projects (.gwproj).
     /// Wildcards are expanded: "scans/*.ply".
     #[arg(required = true)]
     inputs: Vec<String>,

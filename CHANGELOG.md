@@ -14,6 +14,8 @@ only.
   any PLY, and offered when saving splats ("Compressed PLY (PlayCanvas)"). It quantizes
   splats in chunks of 256, about a quarter the size of a 3DGS PLY. Saved files say when the viewport's anti-aliasing filter is on, and have
   Mip-Splatting's 3D filter baked in. gwcli writes it for outputs named `.compressed.ply`.
+- **`.ksplat`** (GaussianSplats3D's format) opens, at any of its three compression levels
+  and with its SH, in the app and in gwcli.
 - **Render Image** (Output, on the commands rail and in the palette) saves the view as a PNG
   or JPEG file, as the viewport shows it (lit, with meshes, the background and the
   environment) but without the grid, the selection's tint or handles. Its size is the

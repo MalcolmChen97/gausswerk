@@ -233,7 +233,6 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
 ## File formats
 
 - glTF `KHR_gaussian_splatting` import/export.
-- `.ksplat` (GaussianSplats3D's format).
 - SOG: unbundled `meta.json` folders.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
   splat-transform's, by far on near-constant images.

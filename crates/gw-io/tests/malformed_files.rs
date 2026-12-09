@@ -288,6 +288,80 @@ fn sog() {
     splat_format(Format::Sog, "SOG", 4);
 }
 
+#[test]
+fn compressed_ply() {
+    splat_format(Format::CompressedPly, "compressed PLY", 5);
+}
+
+/// A `.ksplat` of [`cloud`] at compression level 1 with SH degree 1, in
+/// buckets of 24 splats (two full, one partly), as GaussianSplats3D lays
+/// it out (gw-io doesn't write the format).
+fn ksplat_file() -> Vec<u8> {
+    let cloud = cloud();
+    let n = cloud.len();
+    let bucket = 24;
+    let buckets: Vec<&[[f32; 3]]> = cloud.positions.chunks(bucket).collect();
+    let mut out = vec![0u8; 4096 + 1024];
+    let put =
+        |out: &mut Vec<u8>, at: usize, v: u32| out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    out[1] = 1;
+    put(&mut out, 4, 1);
+    put(&mut out, 8, 1);
+    put(&mut out, 12, n as u32);
+    put(&mut out, 16, n as u32);
+    out[20] = 1;
+    let h = 4096;
+    for (k, v) in [n, n, bucket, buckets.len()].into_iter().enumerate() {
+        put(&mut out, h + 4 * k, v as u32);
+    }
+    out[h + 16..h + 20].copy_from_slice(&4.0f32.to_le_bytes());
+    out[h + 20] = 12;
+    put(&mut out, h + 24, 32767);
+    put(&mut out, h + 32, 2);
+    put(&mut out, h + 36, 1);
+    out[h + 40] = 1;
+    out.extend(((n % bucket) as u32).to_le_bytes());
+    for b in &buckets {
+        for v in b[0] {
+            out.extend(v.to_le_bytes());
+        }
+    }
+    // Half floats of small whole powers of two and zeros are enough here.
+    let half = |v: f32| -> [u8; 2] {
+        let exponent = (v.abs().log2().round() as i32 + 15).clamp(1, 30) as u16;
+        let sign = if v < 0.0 { 0x8000 } else { 0 };
+        (if v == 0.0 { 0 } else { sign | exponent << 10 }).to_le_bytes()
+    };
+    for i in 0..n {
+        let center = buckets[i / bucket][0];
+        for a in 0..3 {
+            let q = ((cloud.positions[i][a] - center[a]) / (2.0 / 32767.0)).round() + 32767.0;
+            out.extend((q as u16).to_le_bytes());
+        }
+        for s in cloud.scales[i] {
+            out.extend(half(s.exp()));
+        }
+        for q in cloud.rotations[i] {
+            out.extend(half(q));
+        }
+        out.extend([200, 100, 50, 128]);
+        for k in 0..9 {
+            out.extend(half(cloud.sh_rest[i * 9 + k]));
+        }
+    }
+    out
+}
+
+#[test]
+fn ksplat() {
+    let data = ksplat_file();
+    assert!(gw_io::ksplat::is_ksplat(&data));
+    gw_io::read_format(Format::Ksplat, &data).expect("the unbroken file reads");
+    check(".ksplat", mutations(&data, 6), |d| {
+        let _ = gw_io::read_format(Format::Ksplat, d);
+    });
+}
+
 /// A zip's entries, each broken in turn (cut short, a few bytes changed,
 /// its numbers made huge for text), zipped again so the reader gets past
 /// the zip's own checks.
