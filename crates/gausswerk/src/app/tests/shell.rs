@@ -220,7 +220,7 @@ fn the_welcome_screen_opens_files() {
     shot(&mut harness, "welcome");
     harness.get_by_label_contains("scan.ply").click();
     harness.run_steps(2);
-    assert!(harness.state().recent_files.is_empty());
+    assert!(harness.state().welcome.recent_files.is_empty());
     assert_eq!(
         harness.state().toasts.texts(),
         [format!("{} is no longer there", gone.display())]

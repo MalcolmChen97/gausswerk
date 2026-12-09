@@ -147,7 +147,7 @@ impl GausswerkApp {
             self.column.dragged = divider;
         }
         if let Some(files) = recent_files.0 {
-            self.recent_files = files;
+            self.welcome.recent_files = files;
         }
         if let Some(file) = environment_file.0 {
             self.environment.reloading = file;
@@ -211,7 +211,7 @@ impl GausswerkApp {
             palette_recent: self.palette.recent.clone().into(),
             dialogs_recent: self.dialogs.recent.clone().into(),
             column_divider: self.column.dragged.into(),
-            recent_files: self.recent_files.clone().into(),
+            recent_files: self.welcome.recent_files.clone().into(),
             environment_file: self.environment_file().into(),
         }
     }

@@ -26,22 +26,32 @@ fn logo_size(height: f32) -> Option<f32> {
     }
 }
 
+/// What the welcome screen keeps.
+#[derive(Default)]
+pub(super) struct Welcome {
+    /// Files opened and projects saved, most recent first, for the welcome
+    /// screen and File → Open Recent (natively).
+    pub(super) recent_files: Vec<std::path::PathBuf>,
+    /// The logo, drawn for a size in pixels.
+    logo: Option<(u32, egui::TextureHandle)>,
+}
+
 impl GausswerkApp {
     /// Puts `path` first in the recent files.
     pub(super) fn remember_file(&mut self, path: std::path::PathBuf) {
-        self.recent_files.retain(|p| *p != path);
-        self.recent_files.insert(0, path);
-        self.recent_files.truncate(RECENT_FILES);
+        self.welcome.recent_files.retain(|p| *p != path);
+        self.welcome.recent_files.insert(0, path);
+        self.welcome.recent_files.truncate(RECENT_FILES);
     }
 
     /// File → Open Recent.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn open_recent_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let any = !self.recent_files.is_empty();
+        let any = !self.welcome.recent_files.is_empty();
         ui.add_enabled_ui(any, |ui| {
             ui.menu_button("Open Recent", |ui| {
                 // Cloned: opening one changes the list.
-                for path in self.recent_files.clone() {
+                for path in self.welcome.recent_files.clone() {
                     if ui
                         .button(file_name(&path))
                         .on_hover_text(path.display().to_string())
@@ -54,7 +64,7 @@ impl GausswerkApp {
                 ui.separator();
                 if ui.button("Clear List").clicked() {
                     ui.close();
-                    self.recent_files.clear();
+                    self.welcome.recent_files.clear();
                 }
             });
         })
@@ -76,7 +86,7 @@ impl GausswerkApp {
                 super::Notice::Error,
                 format!("{} is no longer there", path.display()),
             );
-            self.recent_files.retain(|p| *p != path);
+            self.welcome.recent_files.retain(|p| *p != path);
         }
     }
 
@@ -169,7 +179,7 @@ impl GausswerkApp {
     /// its square, which would look like an app icon set on the page.
     fn logo(&mut self, ui: &mut egui::Ui, size: f32) {
         let pixels = (size * ui.ctx().pixels_per_point()).round() as u32;
-        let texture = match &self.welcome_logo {
+        let texture = match &self.welcome.logo {
             Some((drawn, texture)) if *drawn == pixels => texture,
             _ => {
                 let ([w, h], rgba) = crate::icon::ball_rgba(pixels);
@@ -177,7 +187,7 @@ impl GausswerkApp {
                 let texture =
                     ui.ctx()
                         .load_texture("welcome logo", image, egui::TextureOptions::LINEAR);
-                &self.welcome_logo.insert((pixels, texture)).1
+                &self.welcome.logo.insert((pixels, texture)).1
             }
         };
         let [w, h] = texture.size().map(|s| s as f32);
@@ -251,14 +261,14 @@ impl GausswerkApp {
     /// The recent files, to open with a click.
     #[cfg(not(target_arch = "wasm32"))]
     fn recent_list(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, width: f32) {
-        if self.recent_files.is_empty() {
+        if self.welcome.recent_files.is_empty() {
             return;
         }
         ui.add_space(18.0);
         ui.label(egui::RichText::new("Recent").strong());
         ui.add_space(2.0);
         let mut open = None;
-        for path in &self.recent_files {
+        for path in &self.welcome.recent_files {
             let folder = path
                 .parent()
                 .and_then(|p| p.file_name())

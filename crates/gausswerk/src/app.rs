@@ -94,11 +94,8 @@ pub struct GausswerkApp {
     theme: Theme,
     /// The column beside the viewport.
     column: column::Column,
-    /// Files opened and projects saved, most recent first, for the welcome
-    /// screen and File → Open Recent (natively).
-    recent_files: Vec<std::path::PathBuf>,
-    /// The welcome screen's logo, drawn for a size in pixels.
-    welcome_logo: Option<(u32, egui::TextureHandle)>,
+    /// The files opened lately and the logo, for the welcome screen.
+    welcome: welcome::Welcome,
     /// The tool in use, and the ones picked last.
     tool: ToolChoice,
     /// The section open in the context area, per kind of object, and one
@@ -302,8 +299,7 @@ impl GausswerkApp {
             new_scene: environment::NewScene::default(),
             theme: Theme::default(),
             column: column::Column::default(),
-            recent_files: Vec::new(),
-            welcome_logo: None,
+            welcome: welcome::Welcome::default(),
             tool: ToolChoice::default(),
             open_sections: Default::default(),
             selecting: selecting::Selecting::default(),
