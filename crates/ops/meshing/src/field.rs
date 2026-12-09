@@ -485,8 +485,7 @@ pub(super) fn empty_space(
 /// [`enclosure`] with gaps up to about `2 × r` samples closed, on `grid`
 /// grown by `r` empty samples each way: the flood must start further than
 /// `r` from the splats, or growing back from it crosses walls (the lattice's
-/// own padding is a sample from its edge, and closing 0.2 of a ball's
-/// width carved its inside from there). `None` if a seed `grid` has
+/// own padding is only a sample from its edge). `None` if a seed `grid` has
 /// (`point_outside` false) isn't in open space at that gap closing: a
 /// camera nearer a wall than that would flood from the padding, and its own
 /// room would count as enclosed.

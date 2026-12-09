@@ -1,4 +1,5 @@
-//! Importers and exporters for splat formats (PLY, .splat, .spz, ...) and meshes (glTF, OBJ).
+//! Reading and writing files: splat formats, meshes, projects, COLMAP
+//! captures with their priors, pictures and videos. Saves are atomic.
 
 // Deep nesting, which the workspace leaves off for egui's closures: on in
 // the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
@@ -183,10 +184,6 @@ pub enum Content {
 /// Mesh file extensions (PLY files can hold splats or a mesh).
 pub const MESH_EXTENSIONS: [&str; 3] = ["obj", "gltf", "glb"];
 
-/// The extensions of the files [`read_scene_file`] reads: projects and
-/// meshes (and PLY meshes, by content).
-pub const SCENE_EXTENSIONS: [&str; 4] = [project::EXTENSION, "obj", "gltf", "glb"];
-
 /// Every extension [`read_file`] reads.
 pub const ALL_EXTENSIONS: [&str; 8] = [
     project::EXTENSION,
@@ -222,14 +219,8 @@ pub fn read_file(name: &str, data: &[u8], resolve: Resolver) -> Result<Content, 
         })
 }
 
-/// Reads a project or a mesh file, if that's what `name` and `data` are;
-/// `None` for anything else (splat files, which the app reads with the
-/// plugins' formats).
-pub fn read_scene_file(
-    name: &str,
-    data: &[u8],
-    resolve: Resolver,
-) -> Option<Result<Content, IoError>> {
+/// Reads a project or a mesh file; `None` for anything else.
+fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<Content, IoError>> {
     let ext = extension(name);
     if ext == project::EXTENSION || project::is_project(data) {
         return Some(project::read_project(data).map(|p| Content::Project(Box::new(p))));

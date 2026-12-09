@@ -15,7 +15,8 @@ fn main() {
         imported.cloud.len(),
         t.elapsed()
     );
-    let format = gw_io::Format::from_name(output).expect("output extension: .ply, .spz or .splat");
+    let format =
+        gw_io::Format::from_name(output).expect("output extension: .ply, .spz, .splat or .sog");
     let t = std::time::Instant::now();
     let file = std::fs::File::create(output).expect("create output");
     let mut out = std::io::BufWriter::new(file);

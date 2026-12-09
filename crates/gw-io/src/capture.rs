@@ -12,13 +12,12 @@
 //!
 //! LichtFeld Studio writes priors this way (16-bit PNGs of MoGe-2 estimates,
 //! depth min–max normalized per image) and `depth/depth_anchors.json` with a
-//! per-image fit of the depth to the sparse points. We fit our own anchors on
-//! a sample of images, use the file's for all if they agree, and otherwise
-//! fit every image ourselves.
+//! per-image fit of the depth to the sparse points. Anchors are fitted on a
+//! sample of images; the file's are used for all if they agree with those,
+//! and otherwise every image is fitted.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{DVec2, Vec3};
@@ -496,7 +495,7 @@ fn anchor_depths(
     // Samples of the sampled views, read in parallel.
     let mut jobs: Vec<(usize, Vec<AnchorSample>)> =
         sampled.iter().map(|&i| (i, Vec::new())).collect();
-    let done = Mutex::new(0usize);
+    let done = AtomicUsize::new(0);
     let total = jobs.len();
     let capture_ref = &*capture;
     let first = progress.span(0.0, 0.4);
@@ -507,9 +506,8 @@ fn anchor_depths(
         if let Ok(depth) = read_prior(&path, 1) {
             *samples = anchor_samples(capture_ref, view, &depth);
         }
-        let mut done = done.lock().unwrap();
-        *done += 1;
-        first.set(*done as f32 / total as f32)
+        let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+        first.set(done as f32 / total as f32)
     })?;
     let images: Vec<Vec<AnchorSample>> = jobs.iter().map(|(_, s)| s.clone()).collect();
     let Some((reading, error)) = anchor::choose_reading(&images) else {
@@ -517,7 +515,7 @@ fn anchor_depths(
     };
     capture.priors.depth = Some((reading, error));
 
-    // The dataset's own anchors, if they hold up on our samples.
+    // The dataset's own anchors, if they hold up on the samples.
     if let Some(file) = read_anchors_file(&depth_dir.join(ANCHORS_FILE))
         && anchors_agree(capture, &file, &jobs, reading, error)
     {
@@ -529,13 +527,13 @@ fn anchor_depths(
         capture.priors.anchors_from_file = true;
     }
 
-    // We fit the views the file has no anchor for (all of them without one).
+    // Fits for the views the file has no anchor for (all of them without one).
     let mut all: Vec<(usize, Option<DepthAnchor>)> = (0..capture.views.len())
         .filter(|&i| capture.views[i].depth.is_some() && capture.views[i].anchor.is_none())
         .map(|i| (i, None))
         .collect();
     let total = all.len();
-    let done = Mutex::new(0usize);
+    let done = AtomicUsize::new(0);
     let rest = progress.span(0.4, 1.0);
     let capture_ref = &*capture;
     all.par_iter_mut().try_for_each(|(i, anchor)| {
@@ -544,9 +542,8 @@ fn anchor_depths(
         if let Ok(depth) = read_prior(&path, 1) {
             *anchor = anchor::fit(&anchor_samples(capture_ref, view, &depth), reading);
         }
-        let mut done = done.lock().unwrap();
-        *done += 1;
-        rest.set(*done as f32 / total as f32)
+        let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+        rest.set(done as f32 / total as f32)
     })?;
     for (i, anchor) in all {
         capture.views[i].anchor = anchor;
@@ -586,8 +583,8 @@ fn read_anchors_file(path: &Path) -> Option<HashMap<String, DepthAnchor>> {
     (!anchors.is_empty()).then_some(anchors)
 }
 
-/// Whether the file's anchors fit our samples about as well as our own fits
-/// (median over the sampled views within 1.5 × ours + 1 %).
+/// Whether the file's anchors fit the samples about as well as the fits
+/// made here (median over the sampled views within 1.5 × those + 1 %).
 fn anchors_agree(
     capture: &Capture,
     file: &HashMap<String, DepthAnchor>,

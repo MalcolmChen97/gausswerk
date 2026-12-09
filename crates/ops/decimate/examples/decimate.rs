@@ -20,7 +20,7 @@ fn main() {
     let color_detail = std::env::var("COLOR")
         .ok()
         .and_then(|c| c.parse().ok())
-        .unwrap_or(2.0);
+        .unwrap_or(gw_op_decimate::DecimateSettings::default().color_detail);
 
     let t = std::time::Instant::now();
     let data = std::fs::read(input).expect("read input");
@@ -56,7 +56,8 @@ fn main() {
         .expect("the decimation fits the document");
     println!("applied in {:.2?}", t.elapsed());
 
-    let format = gw_io::Format::from_name(output).expect("output extension: .ply, .spz or .splat");
+    let format =
+        gw_io::Format::from_name(output).expect("output extension: .ply, .spz, .splat or .sog");
     let cloud = gw_core::layer::flatten(&doc);
     let file = std::fs::File::create(output).expect("create output");
     let mut out = std::io::BufWriter::new(file);

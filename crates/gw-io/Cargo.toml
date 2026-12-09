@@ -1,6 +1,6 @@
 [package]
 name = "gw-io"
-description = "Gausswerk importers/exporters for splat and mesh formats"
+description = "Gausswerk file reading and writing: splats, meshes, projects, captures, pictures, videos"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

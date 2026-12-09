@@ -377,8 +377,6 @@ impl Reader<'_> {
     }
 }
 
-/// Applies the node settings that [`super::gltf_write`] keeps in a node's
-/// `extras` (visibility, tint, opacity). Anything else there is ignored.
 /// The opacity that stands in for `KHR_materials_transmission`, which would
 /// need the scene behind the surface (blurred by its roughness) to render.
 /// Fully transmissive clear glass becomes 15 % opaque, fully rough (frosted)
@@ -387,6 +385,8 @@ fn transmission_alpha(transmission: f32, roughness: f32) -> f32 {
     1.0 - transmission * (0.85 - 0.45 * roughness.clamp(0.0, 1.0))
 }
 
+/// Applies the node settings that [`super::gltf_write`] keeps in a node's
+/// `extras` (visibility, tint, opacity). Anything else there is ignored.
 fn read_node_extras(node: &mut MeshNode, extras: &str) {
     let Ok(serde_json::Value::Object(extras)) = serde_json::from_str(extras) else {
         return;

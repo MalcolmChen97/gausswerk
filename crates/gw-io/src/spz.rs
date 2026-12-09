@@ -10,8 +10,7 @@
 //! then higher-order SH.
 //!
 //! Axes: the SPZ spec describes right-up-back axes, but exporters in practice
-//! (e.g. the one that wrote our test scene next to its PLY) store PLY axes
-//! unchanged, so values are read and written as they are. A file that comes
+//! store PLY axes unchanged, so values are read and written as they are. A file that comes
 //! out upside down can be fixed with the up-axis setting or a rotation.
 
 use std::io::{Read, Write};

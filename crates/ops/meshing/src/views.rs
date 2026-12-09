@@ -28,13 +28,13 @@
 //! are thin or missing, a view says nothing, so holes in the splats don't
 //! let rays carve through walls.
 //!
-//! There, a view's depth prior can speak instead (stage 4; `ViewMap::prior`,
-//! refit to the splats' depth): its surface makes coarse samples solid so
-//! empty space doesn't leak through, and it adds to the TSDF at a lower weight where the splats' views saw
-//! little. Only near splat mass ([`MassGate`]): priors still show what the
+//! There, a view's depth prior can speak instead (`ViewMap::prior`, refit to
+//! the splats' depth): its surface makes coarse samples solid so empty space
+//! doesn't leak through, and it adds to the TSDF at a lower weight where the
+//! splats' views saw little. Only near splat mass ([`MassGate`]): priors still show what the
 //! user deleted, and they should fill holes, not make new geometry.
 //!
-//! A view's normal prior (stage 5; `ViewMap::normals`) weighs its rays down
+//! A view's normal prior (`ViewMap::normals`) weighs its rays down
 //! where it sees them grazing, and sharpens the finished surface
 //! ([`sharpen`]): vertices go where the planes the views see meet, which
 //! brings back the edges the blur and the smoothing round off.
@@ -57,9 +57,7 @@ const FLOATER_RATIO: u32 = 4;
 /// How deep (cells, square to the surface) a TSDF ray reaches behind its
 /// surface. Enough that a sheet seen from one side (a lawn) is solid under
 /// its surface, not just at it; little enough not to reach past the back
-/// of thin bars, which the views from behind then couldn't carve clean
-/// (with the truncation behind as well, a railing's bars grew from 0.10
-/// to 0.12 radius and moved by up to a cell).
+/// of thin bars, which the views from behind then couldn't carve clean.
 const BEHIND: f32 = 1.0;
 /// Pixels to either side a surface normal is taken across, at most and
 /// at least: as many as make a lattice cell, within these.
@@ -663,8 +661,7 @@ fn scatter(grid: &Grid, rays: &[Ray], truncation: f32, progress: Span) -> Result
                 band_span.check()?;
             }
             let r = rays[r as usize];
-            // A ray counts for a ninth in each sample of its tube, as it did
-            // averaged over 3 × 3 × 3 samples.
+            // A ray counts for a ninth in each sample of its 3 × 3 tube.
             let w = r.weight / 9.0;
             // A tube 3 samples wide around the ray, from `truncation` in
             // front of its surface to `behind` it, one lattice plane at a
@@ -752,10 +749,9 @@ impl Tsdf {
     /// Blends the TSDF into the opacity `field` where views saw it: the
     /// signed distance as an opacity whose `level` crossing is the zero
     /// crossing, from 0 a `cell` in front to 1 a `cell` behind, weighted by
-    /// how many views saw the sample. Steeper than the truncation: as a
-    /// ramp over all of it, a thin sheet seen from one side (a lawn) came
-    /// out less solid than its splats under the surface, and the blur took
-    /// it away.
+    /// how many views saw the sample. Steeper than the truncation: a ramp
+    /// over all of it leaves a thin sheet seen from one side (a lawn) less
+    /// solid than its splats under the surface, and the blur removes it.
     pub fn blend_into(&self, field: &mut [f32], level: f32, cell: f32) {
         for (i, v) in field.iter_mut().enumerate() {
             let w = self.weight[i];

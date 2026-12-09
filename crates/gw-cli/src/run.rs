@@ -29,7 +29,7 @@ pub struct RunArgs {
     force: bool,
     /// How much color differences hold back --decimate merges: 0 merges by
     /// shape alone, higher keeps color edges sharper.
-    #[arg(long, value_name = "WEIGHT", default_value_t = 2.0)]
+    #[arg(long, value_name = "WEIGHT", default_value_t = gw_op_decimate::DecimateSettings::default().color_detail)]
     color_detail: f32,
     /// Print errors only.
     #[arg(short, long)]

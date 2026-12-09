@@ -9,7 +9,7 @@ use gw_core::primitive::{Shape, SplatStyle, surfels_to_cloud};
 use gw_core::{Layer, SplatCloud, SplatState};
 
 const CELL: f32 = 0.1;
-/// Surfaces read up to one cell high (the top of the cell they fall in).
+/// Surfaces read within about a cell of where the splats lie.
 const TOLERANCE: f32 = CELL * 1.01;
 const BODY: Body = Body {
     radius: 0.25,

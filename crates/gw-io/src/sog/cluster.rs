@@ -22,11 +22,9 @@ const CHUNK: usize = 1 << 14;
 /// on the bins' means, exactly ([`optimal_runs`]): as good for a 256-entry
 /// codebook, and fast for tens of millions of values. Bins weigh √count
 /// rather than count, so sparse tails (big or tiny scales, saturated colors)
-/// get more entries than plain k-means gives them: on a 20M-splat scene,
-/// scale errors (log units) are 0.03 at the median and 0.06 / 0.12 at the
-/// 99th / 99.9th percentiles; splat-transform's file has 0.014, 0.21 and
-/// 1.8. (Lloyd iterations instead of the exact solution could leave a value
-/// shared by 1% of the splats far from every entry.)
+/// get more entries than plain k-means gives them. (Lloyd iterations
+/// instead of the exact solution can leave a value shared by 1% of the
+/// splats far from every entry.)
 pub fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
     let (lo, hi) = values
         .iter()

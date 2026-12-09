@@ -1139,7 +1139,7 @@ const LAWN: f32 = 4.0;
 /// this flat, seen from one side by noisy views, depends on where it lies
 /// between the planes: half a cell or more above one, its sample under the
 /// surface is the only solid one, and the blur takes it under the level
-/// (8 % holes on a plane; see the roadmap).
+/// (see the roadmap).
 const LAWN_Z: f32 = 0.035;
 
 /// A lawn: flat splats on z = [`LAWN_Z`] over ±[`LAWN`]², 4 per cell at
@@ -1252,8 +1252,7 @@ fn views_seeing_a_lawn_edge_on_dont_carve_holes_in_it() {
     let seen = mesh_seen(lawn_cloud(), Some(lawn_views(0.0)), settings);
     assert_eq!(lawn_holes(&seen), 0.0, "exact");
     // Grassy depth, a third of a cell up and down: a pinhole or so close to
-    // a camera, where a third of a cell is many pixels. (Before the views
-    // measured distances square to the surface: 11 % exact, 24 % grassy.)
+    // a camera, where a third of a cell is many pixels.
     let seen = mesh_seen(lawn_cloud(), Some(lawn_views(0.04)), settings);
     let holes = lawn_holes(&seen);
     assert!(holes < 0.01, "grassy: {holes}");
@@ -1588,8 +1587,8 @@ fn sharpening_keeps_curved_surfaces_round() {
 /// Tiles fill what the flood from empty space doesn't reach, seeded from
 /// the coarse lattice for carving. As coarse as at 4096 cells (11 cells to
 /// a coarse one), deep empty space starts further from a surface than a
-/// small tile reaches past its core: tiles with a lawn near their top (and
-/// under a ball over it) had no seed, filled solid and lost the lawn.
+/// small tile reaches past its core, so tiles near a surface seed from the
+/// coarse pass's border samples too, and keep it.
 #[test]
 fn tiles_far_from_deep_empty_space_keep_their_surface() {
     let mut cloud = lawn_cloud();

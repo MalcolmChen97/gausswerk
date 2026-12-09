@@ -170,20 +170,7 @@ pub fn write_glb(mesh: &FlatMesh, out: &mut impl Write) -> std::io::Result<()> {
         views = views.join(","),
         len = bin.len(),
     );
-    let mut json = json.into_bytes();
-    // The JSON chunk is padded with spaces.
-    json.resize(json.len().next_multiple_of(4), b' ');
-
-    let total = 12 + 8 + json.len() + 8 + bin.len();
-    out.write_all(b"glTF")?;
-    out.write_all(&2u32.to_le_bytes())?;
-    out.write_all(&(total as u32).to_le_bytes())?;
-    out.write_all(&(json.len() as u32).to_le_bytes())?;
-    out.write_all(b"JSON")?;
-    out.write_all(&json)?;
-    out.write_all(&(bin.len() as u32).to_le_bytes())?;
-    out.write_all(b"BIN\0")?;
-    out.write_all(&bin)
+    super::gltf_write::write_glb_container(json.as_bytes(), &bin, out)
 }
 
 #[cfg(test)]

@@ -307,7 +307,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A count of items at least `item_bytes` each, checked against what's
-    /// left so a corrupt count can't make us allocate terabytes.
+    /// left so a corrupt count can't allocate terabytes.
     fn count(&mut self, item_bytes: usize) -> Result<usize, IoError> {
         let n = self.u64()?;
         if n > (self.bytes.len() / item_bytes.max(1)) as u64 {

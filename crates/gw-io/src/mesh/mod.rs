@@ -1,5 +1,6 @@
-//! Mesh importers (OBJ, glTF/GLB; PLY meshes live in [`crate::ply`]) and
-//! decoding of the images they and environment maps use.
+//! Mesh import (OBJ, glTF/GLB; PLY in [`crate::ply`]) and export (PLY, GLB,
+//! whole scenes as GLB), and decoding the images they and environment maps
+//! use.
 
 pub mod gltf;
 mod gltf_write;

@@ -516,8 +516,7 @@ impl Params {
     /// much larger than the grid.
     ///
     /// The fit only sees the grid, so a splat reaching past it could cover
-    /// anything there unchecked (it spilled over the edges of surfaces):
-    /// [`REACH`] standard deviations from its center stay on the grid.
+    /// anything there unchecked: [`REACH`] standard deviations from its center stay on the grid.
     fn clamped(mut self, frame: &Frame) -> Self {
         let p = &mut self.0;
         let limit = frame.half * 0.5;

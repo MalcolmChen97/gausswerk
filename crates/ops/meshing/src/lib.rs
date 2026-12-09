@@ -620,10 +620,7 @@ impl MeshSource {
                 let opening = settings.close_openings.size(lattice.cell) / coarse.cell;
                 // `as` saturates: NaN and negative widths become 0.
                 let openings = (opening.ceil() as usize).min(MAX_OPENING_SAMPLES).max(gaps);
-                // The views don't seed it: through a house's windows,
-                // gaps the gap closing shut, they saw the rooms, and
-                // the flood got in. What's inside is the same with
-                // views or without.
+                // The views don't seed it (see `views`).
                 let (empty, outside) =
                     field::empty_space(&field, &coarse, settings.level(), gaps, openings, seed);
                 point_outside = outside;
@@ -877,8 +874,7 @@ impl TileJob<'_> {
             // Seeds deep in empty space, and on the tile's border wherever
             // the coarse flood reached. Deep space starts a few coarse cells
             // from a surface, which can be further than a tile reaches past
-            // its core: with only those seeds, a tile with a lawn near its
-            // top had none, filled solid and lost its surface. What the
+            // its core, so a tile can have none of those. What the
             // coarse flood found enclosed stays closed, though the tile's
             // finer gap closing would let its flood in (`field::enclosure`).
             field::fill_inside(
