@@ -143,9 +143,9 @@ mod web {
         static GLUE: String;
     }
 
-    /// Runs `work` on a worker, then `done` on this thread. `job`: a worker
-    /// for [`super::spawn`], which may be one an earlier job left idle (one
-    /// that isn't is the pool's, always new).
+    /// Runs `work` on a worker, then `done` on this thread. `job` is true
+    /// for [`super::spawn`]'s work, which may reuse a worker a finished job
+    /// left idle; false for a pool thread, which always gets a new worker.
     pub fn spawn(work: Work, done: Done, job: bool) {
         let work = Box::into_raw(Box::new(work)) as usize;
         start_worker(work.into(), done, if job { "job" } else { "pool" });

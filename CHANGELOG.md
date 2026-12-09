@@ -85,6 +85,9 @@ only.
 - `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object
   is active, where the selection bar goes (a camera path's timeline).
 - **Breaking: `install_icons` is gone**: call `add_icons` on the fonts you set.
+- **Breaking: `gw_core`'s `lattice::deform_splats`, `transform::deform_splats_by`,
+  `bake::Sample::surfel` and `sh_bands::ShUsage::is_counting` are gone**: deform with
+  `Edit::Deform`, and build a `Surfel` from the sample's fields.
 - **Breaking: `Role` has a new kind, `Output`**: a `match` on it needs an arm for it.
 - **Breaking: `ViewOutput` has a new kind, `Shown`**: a `match` on it needs an arm for it.
 - **Breaking: `Request` has a new kind, `SaveFile`**: a `match` on it needs an arm for it.

@@ -29,9 +29,10 @@ fn basis(l: usize, d: DVec3) -> Vec<f64> {
 ///
 /// A rotated splat's color seen from world direction `d` must equal the old
 /// color seen from `Rᵀ d`. Each degree's coefficients mix only among
-/// themselves, so per degree we need the (2l+1)² matrix `D` with
-/// `Σ (D a)_k Y_k(d) = Σ a_k Y_k(Rᵀ d)` for all `d`. We find it numerically by
-/// least squares over sample directions, which avoids long Wigner-D formulas.
+/// themselves, so each degree takes the (2l+1)² matrix `D` with
+/// `Σ (D a)_k Y_k(d) = Σ a_k Y_k(Rᵀ d)` for all `d`. It's found numerically,
+/// by least squares over sample directions, which avoids long Wigner-D
+/// formulas.
 pub struct ShRotation {
     /// `matrices[l - 1]` is row-major, (2l+1) × (2l+1).
     matrices: [Vec<f32>; 3],

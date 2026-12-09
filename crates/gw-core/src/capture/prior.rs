@@ -1,7 +1,6 @@
-//! Depth priors for meshing: a
-//! view's prior where its splats show no surface, so meshing can fill spots
-//! the splats left thin. And normal priors, which weigh the views'
-//! rays and sharpen the mesh ([`ViewMap::add_normals`]).
+//! Depth and normal priors for meshing: a view's depth prior fills spots
+//! where its splats show no surface, and its normal prior weighs the
+//! views' rays and sharpens the mesh ([`ViewMap::add_normals`]).
 //!
 //! A prior anchored to the sparse points is a few percent off, and not
 //! evenly: MoGe bends depth (nearer than the splats close up, further in the
@@ -33,8 +32,9 @@ const MAX_CORRECTION: f32 = 0.15;
 impl ViewMap {
     /// Adds the view's depth prior (`prior`: anchored camera z per map
     /// pixel, NaN for none) where the splats are faint (the map's NaN
-    /// pixels), refit to the map's depth. Prior pixels at the prior's own edges (MoGe smooths a step into
-    /// "flying pixels" between its sides) and grazing ones are left out.
+    /// pixels), refit to the map's depth. Prior pixels at the prior's own
+    /// edges (MoGe smooths a step into "flying pixels" between its sides) and
+    /// grazing ones are left out.
     /// Returns `false`, adding nothing, if the prior can't be refit or still
     /// disagrees with the splats.
     pub fn add_prior(&mut self, prior: &[f32]) -> bool {
@@ -249,8 +249,7 @@ impl ViewMap {
 }
 
 /// A view's normal prior is dropped if the median cosine of its normals to
-/// those of the splats' depth is lower than this. (MoGe's normals agree
-/// with those of its own depth at a mean cosine of about 0.9.)
+/// those of the splats' depth is lower than this.
 pub const MIN_NORMAL_AGREEMENT: f32 = 0.7;
 
 /// A smooth factor over an image: per region the median ratio of the

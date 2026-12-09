@@ -13,10 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::environment::{HdrImage, ToneMapping};
 use crate::{Command, Document};
 
-/// What the Scene's lighting sections set: the document's
-/// ([`crate::Snapshot::lighting`]), saved in projects; the app also starts
-/// a file opened as a new scene with the last scene's. The environment map
-/// itself is the document's apart ([`crate::Snapshot::environment`]).
+/// The scene's lighting and background ([`crate::Snapshot::lighting`]),
+/// saved in projects. The environment map is kept apart
+/// ([`crate::Snapshot::environment`]).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LightingSettings {

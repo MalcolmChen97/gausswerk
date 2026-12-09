@@ -3,7 +3,7 @@
 //! edit (counts, the transform target's stats, layer counts).
 //!
 //! `cargo test --release -p gw-core --test edit_timing -- --ignored --nocapture`
-//! (`GW_TIMING_SPLATS`, default 20M: ~60 bytes a splat with no SH rest, so
+//! (`GAUSSWERK_TEST_TIMING_SPLATS`, default 20M: ~60 bytes a splat with no SH rest, so
 //! ~1.2 GB).
 
 use std::time::Instant;
@@ -39,7 +39,7 @@ fn scene(n: usize) -> Document {
 #[test]
 #[ignore]
 fn selection_edit_timing() {
-    let n = std::env::var("GW_TIMING_SPLATS")
+    let n = std::env::var("GAUSSWERK_TEST_TIMING_SPLATS")
         .ok()
         .and_then(|s| s.parse().ok())
         .unwrap_or(20_000_000);

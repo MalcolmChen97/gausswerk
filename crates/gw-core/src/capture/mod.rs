@@ -178,7 +178,7 @@ pub struct Priors {
     /// images' anchors with it.
     pub depth: Option<(DepthReading, f32)>,
     /// Where the anchors came from: the dataset's own file (LichtFeld's
-    /// `depth_anchors.json`), checked against ours, or our fit.
+    /// `depth_anchors.json`), checked against a fit, or the fit itself.
     pub anchors_from_file: bool,
     pub normals: Option<DetectedConvention>,
 }

@@ -1,5 +1,5 @@
 //! Generating splats: flat Gaussians laid on surfaces, for primitives such as
-//! planes and boxes (and later for patching holes in scanned surfaces).
+//! planes and boxes, and for patches over holes (Fill).
 //!
 //! Generation happens in two steps. A [`Shape`] is sampled into [`Surfel`]s
 //! (surface elements: a point, an orientation and a footprint), which
@@ -345,11 +345,8 @@ impl SelectionSample {
     /// The box (min, max) holding the bulk of the sampled splats, in a frame
     /// turned by `rotation` (so in the coordinates `rotation⁻¹ · world`).
     ///
-    /// Outliers don't count: floaters, splats far behind a box selection, or
-    /// big splats that only touch the selection with their edge would make a
-    /// plain bounding box much too large. So this takes the 2nd–98th
-    /// percentile on each axis, widened to where an evenly filled box with
-    /// those percentiles would end.
+    /// Outliers (floaters, splats far behind a box selection, big splats
+    /// touching it with an edge) don't count: see [`crate::bounds::even_range`].
     pub fn bounds_in(&self, rotation: Quat) -> (Vec3, Vec3) {
         let inverse = rotation.inverse();
         let local: Vec<Vec3> = self.positions.iter().map(|&p| inverse * p).collect();

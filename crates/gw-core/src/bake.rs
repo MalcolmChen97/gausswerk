@@ -14,9 +14,7 @@
 //! than a lattice cell contains a point with the probability its area
 //! implies, so on curved or finely tessellated meshes the count comes out
 //! right but the samples are scattered at random: they clump, and the gaps
-//! between the clumps show through (holes up to 1.6 spacings across, where a
-//! lattice's are 0.71; at the default splat size, about an eighth of such a
-//! surface let 10 % or more through). So planes smaller than [`LATTICE_AREA`]
+//! between the clumps show through. So planes smaller than [`LATTICE_AREA`]
 //! are sampled [`OVERSAMPLE`] times as densely, and the samples are thinned
 //! to the spacing by sample elimination ([`eliminate`]), which spreads them
 //! about as evenly as a lattice.
@@ -31,7 +29,7 @@ use glam::{DVec2, Mat2, Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
 
 use crate::SplatCloud;
 use crate::mesh::{Material, MeshScene, Primitive};
-use crate::primitive::{SplatStyle, Surfel, logit};
+use crate::primitive::{SplatStyle, logit};
 
 /// One splat on a mesh surface, in world space.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,17 +54,6 @@ pub struct Sample {
     /// double-sided surface (on an open piece of surface: `sides`), rather
     /// than mirroring the front.
     pub two_sided: bool,
-}
-
-impl Sample {
-    /// The sample as a [`Surfel`] of the given spacing.
-    pub fn surfel(&self, spacing: f32) -> Surfel {
-        Surfel {
-            position: self.position,
-            rotation: self.rotation,
-            spacing: Vec2::splat(spacing),
-        }
-    }
 }
 
 /// A primitive of a node, with samples placed on it. A primitive can have

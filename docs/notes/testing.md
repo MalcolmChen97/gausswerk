@@ -48,7 +48,7 @@
   | gausswerk | `real_splats_to_mesh` | `_SPLATS`, `_RES`, `_MODE`, `_FIT`, `_SIMPLIFY`, `_ZOOM`, `_PITCH` |
   | gausswerk | `real_splats_decimate` (PSNR over the pixels showing splats) | `_SPLATS`, `_SHARE`, `_COLOR`, `_ZOOM`, `_TARGET`, `_PITCH`, `_YAWS`, `_REFINE` (`1`: through the panel, refining) |
   | gausswerk | `face_image_timing` | none |
-  | gw-core | `selection_edit_timing` (`--test edit_timing`, CPU only) | `GW_TIMING_SPLATS` (20M, ~1.2 GB) |
+  | gw-core | `selection_edit_timing` (`--test edit_timing`, CPU only) | `_TIMING_SPLATS` (20M, ~1.2 GB) |
   | gw-core | `face_selection_timing` | none |
   | gw-io | `real_capture`, `real_export` | `_CAPTURE`, `_EXPORT` (an empty folder) |
   | gw-io | `real_project_round_trip` | `_SPLATS`, `_SH3_LAYER` |

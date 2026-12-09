@@ -304,7 +304,7 @@ fn axis_weights(u: f32, n: usize, interpolation: Interpolation) -> AxisWeights {
 }
 
 /// Bends the splats at `indices` with `lattice`, which is in world space.
-pub fn deform_splats(doc: &mut Document, indices: &[u32], lattice: &Lattice) {
+pub(crate) fn deform_splats(doc: &mut Document, indices: &[u32], lattice: &Lattice) {
     deform_splats_by(doc, indices, |p| lattice.deform(p));
 }
 

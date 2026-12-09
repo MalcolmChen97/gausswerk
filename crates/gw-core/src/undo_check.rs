@@ -32,22 +32,7 @@ use crate::faces::{FaceFlag, PlacedPrimitive};
 use crate::plugin_data::PluginData;
 use crate::{Command, Dirty, Document, Edit, EditError, Layer, SplatCloud, SplatState};
 
-/// Applies `command` to `doc`, then undoes and redoes it twice, and panics
-/// with what differs if:
-///
-/// - an undo doesn't bring back the document as it was before the apply,
-/// - a redo doesn't give the same document as the first apply,
-/// - any of those steps changes a splat without marking it in
-///   [`Document::dirty`] (data in `dirty.splats`; state flags and layer ids in
-///   `dirty.state`), so the renderer would keep showing the old one.
-///
-/// Splat data compares with a small tolerance (a transform is undone by
-/// applying its inverse, which rounds; a rotation `q` and `-q` count as the
-/// same); everything else compares exactly. `dirty`, `revision` and `id` are
-/// left out. `doc` is left as after the last redo, as the undo history would
-/// leave it.
-///
-/// Meant for tests: it copies the whole document a few times.
+/// [`assert_edit_undoes`] for one command, applied as it is.
 #[track_caller] // a panic reports the caller's line, not this function's
 #[cfg(test)]
 pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
@@ -73,9 +58,9 @@ pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
 /// left out. `doc` is left as after the last redo, as the undo history would
 /// leave it.
 ///
-/// Meant for tests: it copies the whole document a few times. Returns `Ok(true)` if they change
-/// something, `Ok(false)` if there are none, and the error if `edit` can't
-/// be applied; in those last two cases it checks that `doc` is as it was.
+/// Meant for tests: it copies the whole document a few times. Returns
+/// whether the edit changed anything, or its error; when it changes nothing
+/// or fails, it checks that `doc` is as it was.
 #[track_caller]
 pub fn assert_edit_undoes(doc: &mut Document, edit: Edit) -> Result<bool, EditError> {
     let before = Snapshot::of(doc);

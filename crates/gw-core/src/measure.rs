@@ -28,8 +28,8 @@ pub enum MeasureKind {
     /// The lengths along a chain of two or more points.
     Distance { points: Vec<Vec3> },
     /// How far each of `targets` (one or more) is from the plane through
-    /// `point` square to `normal` (of unit length), square to it: e.g. a
-    /// height above a floor. Positive on the side `normal` points to.
+    /// `point` with unit `normal`, e.g. a height above a floor. Positive on
+    /// the side `normal` points to.
     FromPlane {
         point: Vec3,
         normal: Vec3,

@@ -16,8 +16,8 @@ pub const MAX_BAND: u8 = 3;
 
 const CHUNK: usize = DirtyChunks::CHUNK;
 
-/// Chunks whose SH coefficients one [`ShUsage::update`] reads at most:
-/// ~92 MB of SH-3 data, a few milliseconds spread over threads.
+/// Chunks whose SH coefficients one [`ShUsage::update`] reads at most;
+/// fewer on the web, where one thread reads them.
 const BAND_CHUNKS_PER_UPDATE: usize = if cfg!(target_arch = "wasm32") {
     64
 } else {
@@ -304,11 +304,6 @@ impl ShUsage {
     /// completely (`None` before that, or for a layer added since).
     pub fn layer(&self, layer: usize) -> Option<BandCounts> {
         self.totals.as_ref()?.get(layer).copied()
-    }
-
-    /// Whether the counts are behind the document (still being updated).
-    pub fn is_counting(&self) -> bool {
-        self.changed || self.counts_stale.iter().any(|&s| s)
     }
 }
 

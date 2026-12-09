@@ -216,7 +216,11 @@ pub fn transform_splats(cloud: &mut SplatsMut<'_>, indices: &[u32], m: Mat4) {
 /// there. Each splat's center moves through `f` and its shape by the
 /// Jacobian (`J Σ Jᵀ`, exact where `f` is affine), SH colors turned by its
 /// rotation part.
-pub fn deform_splats_by(doc: &mut Document, indices: &[u32], f: impl Fn(Vec3) -> (Vec3, Mat3)) {
+pub(crate) fn deform_splats_by(
+    doc: &mut Document,
+    indices: &[u32],
+    f: impl Fn(Vec3) -> (Vec3, Mat3),
+) {
     let matrices: Vec<(Mat4, Mat4)> = (0..doc.layers().len())
         .map(|l| {
             let m = doc.layer_matrix(l);
