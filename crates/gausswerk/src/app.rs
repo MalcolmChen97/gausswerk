@@ -106,9 +106,6 @@ pub struct GausswerkApp {
     /// Histograms and per-splat values plugins asked for, going out to the
     /// GPU or read back.
     readbacks: readbacks::Readbacks,
-    /// What plugins draw in the 3D scene this frame, gathered while the
-    /// viewport runs them and drawn with the frame.
-    scene_painter: gw_plugin_api::ScenePainter,
     /// Finding the surface point at a pixel, for focus or a tool, and the
     /// camera turning to a focused point.
     picking: picking::Picking,
@@ -117,7 +114,7 @@ pub struct GausswerkApp {
     /// What transform tools act on this frame, and the selection's axes.
     target: target::Target,
     /// The viewport's rectangle, the press held in it, and where the view
-    /// is drawn this frame.
+    /// and what plugins draw in the scene go this frame.
     viewport: viewport_tab::ViewportTab,
     /// What [`Self::sync_gpu`] last worked out from the document.
     synced: edit::Synced,
@@ -304,7 +301,6 @@ impl GausswerkApp {
             open_sections: Default::default(),
             selecting: selecting::Selecting::default(),
             readbacks: readbacks::Readbacks::default(),
-            scene_painter: gw_plugin_api::ScenePainter::new(1.0),
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
             target: target::Target::default(),

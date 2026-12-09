@@ -444,7 +444,7 @@ impl GausswerkApp {
             }),
             values: self.readbacks.next_values(),
             splat_colors: self.shared.splat_colors.clone(),
-            geometry: self.scene_painter.take(),
+            geometry: self.viewport.scene_painter.take(),
         };
         let shape = viewport::viewport_shape(
             ctx,

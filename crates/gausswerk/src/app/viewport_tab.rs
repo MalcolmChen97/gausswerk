@@ -43,7 +43,7 @@ const INSTRUCTIONS_WIDTH: f32 = 300.0;
 const FLASH: f32 = 0.8;
 
 /// What the viewport keeps between frames, and the places it reserves
-/// for the view each frame.
+/// for the view and what plugins draw in the scene each frame.
 pub(super) struct ViewportTab {
     /// Last viewport rectangle, in points.
     pub(super) rect: egui::Rect,
@@ -87,6 +87,9 @@ pub(super) struct ViewportTab {
     pub(super) flash_since: Option<f64>,
     /// Where the splats get drawn this frame.
     pub(super) slot: Option<ViewportSlot>,
+    /// What plugins draw in the 3D scene this frame, gathered while the
+    /// viewport runs them and drawn with the frame.
+    pub(super) scene_painter: ScenePainter,
     /// In the Floating theme, where the viewport is drawn under the whole
     /// window this frame (see [`Theme::floating`]).
     backdrop: Option<Backdrop>,
@@ -108,6 +111,7 @@ impl Default for ViewportTab {
             flash: false,
             flash_since: None,
             slot: None,
+            scene_painter: ScenePainter::new(1.0),
             backdrop: None,
         }
     }
@@ -280,7 +284,7 @@ impl GausswerkApp {
             return;
         }
         self.viewport.reserve_slot(ui);
-        self.scene_painter = ScenePainter::new(ui.ctx().pixels_per_point());
+        self.viewport.scene_painter = ScenePainter::new(ui.ctx().pixels_per_point());
         self.plugin_overlays(ui, rect);
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect.with_min_y(bars.view_bar_bottom));
@@ -357,8 +361,14 @@ impl GausswerkApp {
                 self.shared
                     .context(doc, busy.clone(), target, camera, &mut self.frame_actions);
             editor.set_asker(Some(Asker::Panel(i)));
-            let mut ctx =
-                ToolContext::new(ui, response, &painter, &self.scene_painter, view, editor);
+            let mut ctx = ToolContext::new(
+                ui,
+                response,
+                &painter,
+                &self.viewport.scene_painter,
+                view,
+                editor,
+            );
             hot |= panel.handles(&mut ctx);
         }
         self.viewport.handles_hot = hot;
@@ -406,7 +416,13 @@ impl GausswerkApp {
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
         let camera = self.camera_focus();
-        let ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, (view, camera));
+        let ctx = OverlayContext::new(
+            doc,
+            &painter,
+            &self.viewport.scene_painter,
+            rect,
+            (view, camera),
+        );
         self.registry
             .panels_mut()
             .iter_mut()
@@ -465,7 +481,14 @@ impl GausswerkApp {
             Some(i) => self.registry.tools_mut()[i].as_mut(),
             None => return,
         };
-        let mut ctx = ToolContext::new(ui, response, &painter, &self.scene_painter, view, editor);
+        let mut ctx = ToolContext::new(
+            ui,
+            response,
+            &painter,
+            &self.viewport.scene_painter,
+            view,
+            editor,
+        );
         if self.viewport.press_cancelled {
             tool.cancel_drag(&mut ctx);
         } else {
@@ -528,7 +551,13 @@ impl GausswerkApp {
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
         let camera = self.camera_focus();
-        let mut ctx = OverlayContext::new(doc, &painter, &self.scene_painter, rect, (view, camera));
+        let mut ctx = OverlayContext::new(
+            doc,
+            &painter,
+            &self.viewport.scene_painter,
+            rect,
+            (view, camera),
+        );
         let sections_shown = self.sections_shown();
         for panel in self.registry.panels_mut() {
             let open = panel_open(panel.as_ref(), sections_shown, &self.dialogs);
