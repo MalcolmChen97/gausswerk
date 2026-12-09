@@ -158,14 +158,11 @@ pub struct GausswerkApp {
     palette: palette::Palette,
     /// The command or page open in the column's context area.
     dialogs: dialogs::Dialogs,
-    /// Notices at the viewport's corner.
+    /// Notices at the viewport's corner, and the last thing said.
     toasts: toasts::Toasts,
     /// Asks the user for places in the file system; tests answer
     /// themselves.
     pickers: Pickers,
-    /// The last thing said (a notice, a remark, what a file holds), shown
-    /// on the viewport while no file is open.
-    status: String,
 }
 
 /// What a soft selection field was made for: it's made again when any of
@@ -342,13 +339,12 @@ impl GausswerkApp {
             panels_hidden: false,
             palette: palette::Palette::default(),
             dialogs: dialogs::Dialogs::default(),
-            toasts: toasts::Toasts::default(),
+            toasts: toasts::Toasts::new(status),
             pickers: Pickers {
                 folder: Box::new(pick_folder),
                 #[cfg(not(target_arch = "wasm32"))]
                 save: Box::new(pick_save),
             },
-            status,
         };
         if let Some(saved) = saved {
             app.restore(saved);
@@ -508,12 +504,12 @@ impl GausswerkApp {
             self.environment.file = Some((image.id, path));
         }
         if reloaded || self.document.is_none() {
-            self.status = format!("Environment: {}", image.name);
+            self.toasts.status = format!("Environment: {}", image.name);
             self.new_scene_environment = Some(image);
         } else if let Some(why) = self.busy().why_no_edit() {
             self.notify(Notice::Info, format!("{} not loaded: {why}", image.name));
         } else {
-            self.status = format!("Environment: {}", image.name);
+            self.toasts.status = format!("Environment: {}", image.name);
             let environment = Some(image);
             self.edit("Load Environment", Edit::SetEnvironment { environment });
         }
@@ -572,7 +568,7 @@ impl GausswerkApp {
         }
         self.project.saved = None;
         self.project.file_name.clear();
-        self.status = "No file open.".into();
+        self.toasts.status = "No file open.".into();
     }
 
     /// Lets go of what the app keeps about the scene: its jobs, undo
@@ -834,7 +830,7 @@ impl GausswerkApp {
             // A run that made no edit (a file saved, nothing found to do)
             // has no result in the document for its panel's header to
             // read: the panel is set up again, and the toast says it.
-            self.status.clone_from(&end.message);
+            self.toasts.status.clone_from(&end.message);
             self.toasts.push(end.notice, end.message);
             true
         } else {
@@ -916,11 +912,11 @@ impl GausswerkApp {
     /// [`Self::notify`], true if a toast says it (not the header of a
     /// command's panel, [`dialogs::Dialogs::claim_result`]).
     fn toast(&mut self, notice: Notice, message: impl Into<String>) -> bool {
-        self.status = message.into();
-        if notice == Notice::Done && self.dialogs.claim_result(&self.status) {
+        self.toasts.status = message.into();
+        if notice == Notice::Done && self.dialogs.claim_result(&self.toasts.status) {
             return false;
         }
-        self.toasts.push(notice, self.status.clone());
+        self.toasts.push(notice, self.toasts.status.clone());
         true
     }
 
@@ -928,9 +924,9 @@ impl GausswerkApp {
     /// in the one toast for remarks, and keeps it as the last thing said;
     /// what a command's run made goes in its panel's header instead.
     pub(super) fn say(&mut self, message: impl Into<String>) {
-        self.status = message.into();
-        if !self.dialogs.claim_result(&self.status) {
-            self.toasts.remark(self.status.clone());
+        self.toasts.status = message.into();
+        if !self.dialogs.claim_result(&self.toasts.status) {
+            self.toasts.remark(self.toasts.status.clone());
         }
     }
 
@@ -1232,7 +1228,7 @@ impl GausswerkApp {
             Ok(Some(sh_degree)) => {
                 self.synced.sh_degree = sh_degree;
                 self.synced.summary = edit::scene_summary(doc, sh_degree);
-                self.status = self.synced.summary.clone();
+                self.toasts.status = self.synced.summary.clone();
             }
             // The splats on the GPU didn't change, but layers may have (a
             // mesh imported, layers merged): show that, but don't overwrite
@@ -1240,7 +1236,7 @@ impl GausswerkApp {
             Ok(None) if edited => {
                 let summary = edit::scene_summary(doc, self.synced.sh_degree);
                 if summary != self.synced.summary {
-                    self.status = summary.clone();
+                    self.toasts.status = summary.clone();
                     self.synced.summary = summary;
                 }
             }

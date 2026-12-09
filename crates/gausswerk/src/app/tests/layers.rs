@@ -52,7 +52,7 @@ fn duplicate_paste_and_layer_operations() {
     // Copy + paste (egui turns Ctrl+C / Ctrl+V into these events).
     harness.event(Event::Copy);
     harness.step();
-    let marker = harness.state().status.clone();
+    let marker = harness.state().toasts.status.clone();
     assert!(marker.starts_with("Copied"), "{marker}");
     harness.event(Event::Paste("Gausswerk selection (copied)".into()));
     harness.step();
@@ -302,7 +302,11 @@ fn opening_a_mesh_file_replaces_the_scene() {
     let app = harness.state();
     let d = app.document.as_ref().unwrap();
     assert_eq!((d.splats().len(), d.layers().len()), (0, 1));
-    assert!(app.status.contains("1 triangles"), "{}", app.status);
+    assert!(
+        app.toasts.status.contains("1 triangles"),
+        "{}",
+        app.toasts.status
+    );
     // The Layers panel counts the new document's layer, not the old one's.
     assert!(harness.query_by_label("tri 1 triangle").is_some());
     let app = harness.state();
@@ -369,7 +373,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert!(app.can_edit());
     assert!(app.save_project(&ctx, false));
     finish_files(&mut harness);
-    let status = &harness.state().status;
+    let status = &harness.state().toasts.status;
     assert!(status.starts_with("Saved"), "{status}");
     assert!(!harness.state().has_unsaved_changes() && !harness.state().is_saving());
 
@@ -536,7 +540,11 @@ fn opening_over_unsaved_changes_asks_first() {
     finish_files(&mut harness);
     harness.step();
     let app = harness.state();
-    assert!(app.project.unsaved_prompt.is_none(), "{}", app.status);
+    assert!(
+        app.project.unsaved_prompt.is_none(),
+        "{}",
+        app.toasts.status
+    );
     assert!(app.project.file_name.ends_with("other.ply"));
     assert!(project.exists());
     std::fs::remove_file(&project).ok();

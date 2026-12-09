@@ -389,7 +389,7 @@ fn a_middle_click_focuses_on_the_point_under_the_cursor() {
     let corner = view.left_top() + egui::vec2(3.0, 3.0);
     click_with(&mut harness, PointerButton::Middle, corner, Modifiers::NONE);
     assert!((harness.state().camera.target - spot).length() < 0.03);
-    assert!(harness.state().status.contains("Nothing solid"));
+    assert!(harness.state().toasts.status.contains("Nothing solid"));
 }
 
 #[test]

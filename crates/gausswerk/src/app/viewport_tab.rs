@@ -273,7 +273,7 @@ impl GausswerkApp {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
-                &self.status,
+                &self.toasts.status,
                 egui::FontId::proportional(14.0),
                 ui.visuals().weak_text_color(),
             );

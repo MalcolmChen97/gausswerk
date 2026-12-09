@@ -295,7 +295,7 @@ impl GausswerkApp {
             self.shared.view_settings.mip_filter,
             format,
         ) {
-            self.status = format!("Saving {} splats…", format_count(count));
+            self.toasts.status = format!("Saving {} splats…", format_count(count));
         }
     }
 
@@ -332,7 +332,7 @@ impl GausswerkApp {
         let extension = format.extensions().first().copied().unwrap_or("mesh");
         let name = format!("{stem}_mesh.{extension}");
         if self.loader.save_mesh_dialog(ctx, &name, format, scene) {
-            self.status = format!("Saving {} triangles…", format_count(triangles));
+            self.toasts.status = format!("Saving {} triangles…", format_count(triangles));
         }
     }
 }

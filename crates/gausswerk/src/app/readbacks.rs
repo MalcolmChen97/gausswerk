@@ -77,7 +77,7 @@ impl GausswerkApp {
         let message = format!("A plugin's shader doesn't compile: {first} (details in the log)");
         // Not `notify`, which would borrow all of `self` while the renderer
         // (holding `error`) still is.
-        self.status = message.clone();
+        self.toasts.status = message.clone();
         self.toasts.push(Notice::Error, message);
     }
 

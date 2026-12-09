@@ -65,7 +65,7 @@ fn render_image_saves_what_the_viewport_shows() {
     // Named after the active layer (the quad, just imported).
     let asked = asked.lock().unwrap().clone();
     assert_eq!(asked, Some(("quad.png".to_owned(), "png".to_owned())));
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert!(status.starts_with("Saved gw_output_"), "{status}");
 
     let picture = image::open(&path).expect("the picture").to_rgba8();
@@ -647,7 +647,7 @@ fn render_video_saves_a_camera_paths_flight() {
     harness.step();
     let asked = asked.lock().unwrap().clone();
     assert_eq!(asked, Some(("Path 1.mp4".to_owned(), "mp4".to_owned())));
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert!(status.contains("(64 × 48, 1.0 s at 24 fps)"), "{status}");
 
     let video = std::fs::read(&file).expect("the video");
@@ -734,5 +734,5 @@ fn work_on_the_ui_thread_is_polled_until_it_ends() {
         request,
     });
     finish_job(&mut harness);
-    assert_eq!(harness.state().status, "3 views");
+    assert_eq!(harness.state().toasts.status, "3 views");
 }

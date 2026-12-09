@@ -96,7 +96,7 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
     assert_eq!((d.layers().len(), d.active_layer()), (2, 1));
     assert!(d.layers()[1].is_mesh());
     assert!(harness.query_by_label("quad 2 triangles").is_some());
-    let status = &harness.state().status;
+    let status = &harness.state().toasts.status;
     assert!(status.contains("2 triangles in 2 layers"), "{status}");
 
     // Behind the square, the grid is hidden; beside it, it shows.
@@ -345,7 +345,7 @@ fn mesh_layers_bake_into_splats() {
     let n = d.splats().len();
     assert!((n as f32 / 14_400.0 - 1.0).abs() < 0.02, "{n}");
     assert_eq!(d.splats().sh_rest_count, 45);
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert!(
         status.starts_with("Baked")
             && status.contains(&format!(
@@ -387,7 +387,7 @@ fn mesh_layers_bake_into_splats() {
     assert_eq!(d.layers().len(), 2);
     assert_eq!(d.splats().len(), 3_000);
     assert_eq!(d.splats().sh_rest_count, 45);
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     let merged = format!(
         "{} splats, from",
         gw_plugin_kit::widgets::format_count(3_000)
@@ -471,7 +471,7 @@ fn faces_copy_paste_duplicate_and_cut() {
 
     harness.event(Event::Copy);
     harness.step();
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert_eq!(status, "Copied 1 face");
     harness.event(Event::Paste("Gausswerk selection (1 face)".into()));
     harness.step();
@@ -516,7 +516,7 @@ fn splats_convert_to_a_mesh_layer() {
     harness.step();
     finish_job(&mut harness);
     harness.step();
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert!(status.starts_with("Made"), "{status}");
 
     let d = doc(&harness);
@@ -583,7 +583,7 @@ fn a_mesh_of_the_selection_updates() {
     finish_job(&mut harness);
     harness.run_steps(3);
     assert_ne!(made(&harness), before, "updated");
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     assert!(status.starts_with("Made"), "{status}");
 }
 

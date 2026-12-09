@@ -2,7 +2,9 @@
 //! happened out of sight (a save finished, a job ended, a file didn't
 //! open), and remarks in passing (what a plugin says, "Copied 3 splats").
 //! They fade out by themselves, but errors, which say what to do, stay
-//! until closed; the errors stay in Help → Messages after that too.
+//! until closed; the errors stay in Help → Messages after that too. The
+//! last thing said, toast or not, stays as the status, which the viewport
+//! shows while no file is open.
 
 use eframe::egui;
 use gw_plugin_api::icons;
@@ -88,6 +90,9 @@ pub(super) const WIDTH: f32 = 320.0;
 
 #[derive(Default)]
 pub struct Toasts {
+    /// The last thing said (a notice, a remark, what a file holds), shown
+    /// on the viewport while no file is open.
+    pub(super) status: String,
     /// Oldest first.
     list: Vec<Toast>,
     /// The errors said, oldest first, for Help → Messages.
@@ -97,6 +102,14 @@ pub struct Toasts {
 }
 
 impl Toasts {
+    /// No toasts yet, with `status` as the last thing said.
+    pub fn new(status: String) -> Self {
+        Self {
+            status,
+            ..Self::default()
+        }
+    }
+
     pub fn push(&mut self, notice: Notice, text: impl Into<String>) {
         let text = text.into();
         if notice == Notice::Error {

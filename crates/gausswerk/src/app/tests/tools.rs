@@ -223,7 +223,7 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
     finish_job(&mut harness);
     assert_eq!(handle.outcome(), Some(JobOutcome::Done("Done!".into())));
     assert_eq!(selected(&harness), doc(&harness).splats().len());
-    assert_eq!(harness.state().status, "Done!");
+    assert_eq!(harness.state().toasts.status, "Done!");
     // And as a toast.
     harness.step();
     harness.get_by_label("Done!");
@@ -348,7 +348,7 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
     shot(&mut harness, "decimate_running_folded");
     finish_job(&mut harness);
     harness.step();
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     eprintln!("{status}");
     assert!(status.starts_with("Merged"), "{status}");
     // Refined by default, closer to the splats before merging after than
@@ -452,7 +452,7 @@ fn real_splats_decimate() {
             harness.step();
         }
         harness.step();
-        eprintln!("{:.2?}: {}", t.elapsed(), harness.state().status);
+        eprintln!("{:.2?}: {}", t.elapsed(), harness.state().toasts.status);
         close_dialog(&mut harness, "Decimate");
         // The job's notice lies over the viewport the views are measured in.
         let notices: Vec<String> = harness
@@ -793,9 +793,13 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
         capture.alignment
     );
     assert!(
-        harness.state().status.starts_with("8 cameras (PINHOLE)"),
+        harness
+            .state()
+            .toasts
+            .status
+            .starts_with("8 cameras (PINHOLE)"),
         "{}",
-        harness.state().status
+        harness.state().toasts.status
     );
     harness.step();
     shot(&mut harness, "capture_cameras");
@@ -809,7 +813,7 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     harness.get_by_label("Compare depth").click();
     harness.run_steps(2);
     finish_job(&mut harness);
-    let report = harness.state().status.clone();
+    let report = harness.state().toasts.status.clone();
     assert!(report.starts_with("Depth from 8 views"), "{report}");
     assert!(!report.contains("priors"), "{report}");
     harness.step();
@@ -906,7 +910,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     };
     harness.state_mut().run_view_job(job);
     finish_job(&mut harness);
-    assert_eq!(harness.state().status, "rendered");
+    assert_eq!(harness.state().toasts.status, "rendered");
     let solid = seen.lock().unwrap().take().expect("the work ran");
     assert_eq!(solid.len(), 8);
     // Every camera looks at the grid from 0.8 away; it fills much of the view.
@@ -1565,9 +1569,9 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     let cut = screen_pos(&harness, glam::Vec3::new(0.5, 0.2, 0.0));
     click_with(&mut harness, PointerButton::Primary, cut, Modifiers::ALT);
     assert!(
-        harness.state().status.contains("Nothing solid"),
+        harness.state().toasts.status.contains("Nothing solid"),
         "{}",
-        harness.state().status
+        harness.state().toasts.status
     );
 
     // Its eye turns it off without losing it.

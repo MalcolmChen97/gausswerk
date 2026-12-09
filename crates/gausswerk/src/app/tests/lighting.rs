@@ -371,7 +371,7 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
     assert!(!layer.relit && layer.light_baked, "{layer:?}");
     // The locked splats are baked too.
     assert!(d.splats().sh_dc[0][0] > -0.4, "{:?}", d.splats().sh_dc[0]);
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     let count = gw_plugin_kit::widgets::format_count(n * n);
     assert!(
         status.starts_with(&format!("Baked the light of {count} splats")),

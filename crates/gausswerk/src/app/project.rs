@@ -168,7 +168,7 @@ impl GausswerkApp {
             .save_scene(ctx, &name, path, format, scene, done);
         if started {
             self.project.saving = Some(state);
-            self.status = "Saving the project…".into();
+            self.toasts.status = "Saving the project…".into();
         }
         started
     }
@@ -185,7 +185,7 @@ impl GausswerkApp {
             .loader
             .save_scene(ctx, &name, None, format, scene, JobResult::Saved)
         {
-            self.status = "Exporting the scene…".into();
+            self.toasts.status = "Exporting the scene…".into();
         }
     }
 

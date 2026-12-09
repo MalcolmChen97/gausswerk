@@ -259,7 +259,7 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
     settle(&mut harness);
     harness.step();
     assert_eq!(selected(&harness), 0);
-    let status = &harness.state().status;
+    let status = &harness.state().toasts.status;
     assert!(
         status.contains("doesn't compile") && status.contains("nope"),
         "{status}"
@@ -393,7 +393,7 @@ fn large_scene_selection_timing() {
     let Some(mut harness) = harness_with(cloud) else {
         return;
     };
-    eprintln!("status: {}", harness.state().status);
+    eprintln!("status: {}", harness.state().toasts.status);
     let view = harness.state().viewport.rect;
 
     rail_pick(&mut harness, "Box Select (Q)");

@@ -121,7 +121,12 @@ fn the_example_plugins_panels_and_menu_item_work() {
     finish_files(&mut harness);
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
-    assert_eq!(d.splats().len(), 10_003, "{}", harness.state().status);
+    assert_eq!(
+        d.splats().len(),
+        10_003,
+        "{}",
+        harness.state().toasts.status
+    );
     assert_eq!(
         d.layers().last().map(|l| l.name.as_str()),
         Some(path.file_stem().unwrap().to_str().unwrap())
@@ -140,7 +145,12 @@ fn the_example_plugins_panels_and_menu_item_work() {
     finish_files(&mut harness);
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
-    assert_eq!(d.layers().len(), layers + 1, "{}", harness.state().status);
+    assert_eq!(
+        d.layers().len(),
+        layers + 1,
+        "{}",
+        harness.state().toasts.status
+    );
     let gw_core::LayerContent::Mesh(scene) = &d.layers()[layers].content else {
         panic!("not a mesh layer");
     };
@@ -292,7 +302,7 @@ layer Blue
     let _ = std::fs::remove_file(&path);
     let d = doc(&harness);
     let names: Vec<_> = d.layers().iter().map(|l| l.name.as_str()).collect();
-    assert_eq!(names, ["Red", "Blue"], "{}", harness.state().status);
+    assert_eq!(names, ["Red", "Blue"], "{}", harness.state().toasts.status);
     assert_eq!(d.splats().len(), 3);
     let app = harness.state();
     assert_eq!(app.camera.up, gw_render::UpAxis::PosZ);
@@ -417,7 +427,7 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     assert!(dir.join("gw_wasm_example.wasm").is_file(), "copied");
     // Not taken for a file to open as well.
     assert_eq!(
-        harness.state().status,
+        harness.state().toasts.status,
         format!("Installed the plugin {name}: it loads once you allow it.")
     );
     harness.get_by_label("Plugins asking for rights");
@@ -523,7 +533,7 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
         .load_path(&ctx, escape, LoadMode::Open);
     finish_files(&mut harness);
     std::fs::remove_dir_all(&root).ok();
-    let status = &harness.state().status;
+    let status = &harness.state().toasts.status;
     assert!(
         status.contains("`..` leads out of the file's folder"),
         "{status}"
@@ -628,7 +638,7 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
     finish_job(&mut harness);
     harness.step();
 
-    assert_eq!(harness.state().status, "10,000 splats softened");
+    assert_eq!(harness.state().toasts.status, "10,000 splats softened");
     let halved: Vec<f32> = before.iter().map(|v| v * 0.5).collect();
     assert_eq!(doc(&harness).splats().sh_rest, halved);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -713,7 +723,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     let erased = doc(&harness).state_counts().deleted;
     assert!(erased > 100 && erased < total / 2, "{erased} of {total}");
     // With a thousands separator from the plugin.
-    let status = harness.state().status.replace(',', "");
+    let status = harness.state().toasts.status.replace(',', "");
     assert_eq!(status, format!("{erased} splats erased"));
     assert_eq!(harness.state().history.undo_name(), Some("Erase"));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -854,12 +864,12 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     click_and_pick(&mut harness, a, Modifiers::NONE);
     click_and_pick(&mut harness, b, Modifiers::NONE);
     for _ in 0..200 {
-        if harness.state().status.starts_with("Distance") {
+        if harness.state().toasts.status.starts_with("Distance") {
             break;
         }
         harness.step();
     }
-    let status = harness.state().status.clone();
+    let status = harness.state().toasts.status.clone();
     let distance: f32 = status
         .strip_prefix("Distance: ")
         .and_then(|d| d.parse().ok())

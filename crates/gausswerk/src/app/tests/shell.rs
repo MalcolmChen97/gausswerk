@@ -1094,7 +1094,7 @@ fn the_options_bar_can_notify_and_pick_another_tool() {
         .iter()
         .position(|t| t.name() == "Box Select");
     assert_eq!(app.active_tool, box_select);
-    assert_eq!(app.status, "Handed off");
+    assert_eq!(app.toasts.status, "Handed off");
     assert!(app.toasts.texts().contains(&"Handed off"));
 }
 

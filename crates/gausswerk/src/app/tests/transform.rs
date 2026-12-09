@@ -259,7 +259,10 @@ fn the_active_layer_stays_while_a_preview_holds_the_selection() {
     harness.step();
     assert_eq!(doc(&harness).active_layer(), 0);
     assert_eq!(selected(&harness), grid);
-    assert_eq!(harness.state().status, "Apply or cancel Lattice first.");
+    assert_eq!(
+        harness.state().toasts.status,
+        "Apply or cancel Lattice first."
+    );
 
     harness
         .state_mut()
