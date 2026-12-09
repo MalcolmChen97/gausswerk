@@ -14,7 +14,8 @@ use super::shared::Shared;
 
 /// The section open for each kind of object: switching between a splat
 /// layer, a mesh layer, a node, a crop volume, a measurement, a saved view,
-/// a camera path and the scene keeps each one's.
+/// a camera path and the scene keeps each one's. Also a section asked for,
+/// to unfold next frame.
 #[derive(Default)]
 pub(super) struct OpenSections {
     splats: Open,
@@ -25,6 +26,9 @@ pub(super) struct OpenSections {
     views: Open,
     paths: Open,
     scene: Open,
+    /// A section to unfold next frame, by title: it was asked for (from the
+    /// palette or a plugin).
+    pub(super) reveal: Option<String>,
 }
 
 /// Which section is open for a kind of object.
@@ -67,7 +71,7 @@ impl GausswerkApp {
             ..busy.clone()
         }
         .why_no_edit();
-        let reveal = self.reveal_section.take();
+        let reveal = self.open_sections.reveal.take();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;

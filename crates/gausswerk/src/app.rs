@@ -101,10 +101,8 @@ pub struct GausswerkApp {
     welcome_logo: Option<(u32, egui::TextureHandle)>,
     /// The tool in use, and the ones picked last.
     tool: ToolChoice,
-    /// A section to unfold next frame, by title: it was asked for (from the
-    /// palette or a plugin).
-    reveal_section: Option<String>,
-    /// The section open in the context area, per kind of object.
+    /// The section open in the context area, per kind of object, and one
+    /// asked for.
     open_sections: properties::OpenSections,
     /// The selection stroke being made, and what's kept between strokes.
     selecting: selecting::Selecting,
@@ -307,7 +305,6 @@ impl GausswerkApp {
             recent_files: Vec::new(),
             welcome_logo: None,
             tool: ToolChoice::default(),
-            reveal_section: None,
             open_sections: Default::default(),
             selecting: selecting::Selecting::default(),
             readbacks: readbacks::Readbacks::default(),

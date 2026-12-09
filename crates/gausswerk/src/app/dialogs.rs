@@ -226,7 +226,7 @@ impl GausswerkApp {
     pub(super) fn show_panel(&mut self, title: &str) {
         let panels = panel_infos(&mut self.registry);
         if column::is_section(&panels, title) {
-            self.reveal_section = Some(title.to_owned());
+            self.open_sections.reveal = Some(title.to_owned());
             self.dialogs.close_page();
             self.activate_object_with(title);
         } else if column::is_command(&panels, title) {
