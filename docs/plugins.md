@@ -136,8 +136,8 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 `points_to_px` turn screen positions and lengths into the viewport pixels a
 `SelectionShape` is in. Its `icon` (one of `icons`) and `role` place its button on the
 tools rail at the viewport's top left (the commands rail for a command with handles): a
-`Role` (Select, Transform, CleanUp, Color, Measure, Create, Output, or More for what fits none
-of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
+`Role` (`Select`, `Transform`, `CleanUp`, `Color`, `Measure`, `Create`, `Output`, or
+`More` for what fits none of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
 `keys` show in the instructions at the viewport's lower right, under its name, a row a
 gesture or key: write the hint's parts as `gesture: what it does`, joined by ` · `
 (`"Drag: select in a box · Click: select the splat seen there"`), the gesture short
@@ -381,6 +381,7 @@ The kinds of edit, each documented on `Edit`:
 - splats' values: `SetSplats`, with a list per kind of value set (`SplatValues`,
   built with `..Default::default()`), for the selectable ones; `RewriteSplats` sets
   hidden, locked and cropped ones too, for edits that make whole layers over;
+  `MergeSplats` merges groups of splats into one each (as Decimate does);
 - layers: `AddLayer` (splats or a mesh, with `LayerChange`s for its settings;
   `LayerChange::settings_of` copies another layer's), `DuplicateLayer`,
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
@@ -467,7 +468,7 @@ It also carries the editor's state, read through methods:
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
 | `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
 | `ctx.environment()` | The environment map (`None`: the default sky): the document's, changed with `Edit::SetEnvironment` |
-| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one |
+| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one; `move_camera` also frames the scene or the selection (`FrameScene`, `FrameSelection`), looks from a side (`Look`) and switches the projection (`ToggleProjection`) |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
 | `ctx.histograms()`, `ctx.sh_usage()` | The last histograms counted (check their `tag`), the SH bands each layer uses |
 | `ctx.tool_preview()` | The transform a tool previewed last frame, to show live |

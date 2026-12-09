@@ -912,8 +912,9 @@ fn every_edit_has_its_wit_function() {
 }
 
 /// `docs/plugins.md` mentions (in code) every method of the traits plugins
-/// implement and of the contexts they're handed, so a new one gets said
-/// what it's for where plugin authors look. Rustdoc says the rest.
+/// implement and of the contexts they're handed, and every kind of the enums
+/// they build or are handed (`ENUMS`), so a new one gets said what it's for
+/// where plugin authors look. Rustdoc says the rest.
 #[test]
 fn the_plugin_guide_covers_the_api() {
     let root = root();
@@ -1018,6 +1019,42 @@ fn the_plugin_guide_covers_the_api() {
                 if contexts.contains(&ty.as_str()) {
                     inside = Some((ty, false));
                 }
+            }
+        }
+    }
+    // The enums whose kinds plugins choose among, each in its file. Left out:
+    // `ToolAction`, which the contexts' methods make (checked above), and
+    // enums of plain values (`StandardView`).
+    const ENUMS: [(&str, &str); 9] = [
+        ("crates/gw-core/src/edit.rs", "Edit"),
+        ("crates/gw-plugin-api/src/lib.rs", "Role"),
+        ("crates/gw-plugin-api/src/lib.rs", "Menu"),
+        ("crates/gw-plugin-api/src/lib.rs", "AppEvent"),
+        ("crates/gw-plugin-api/src/lib.rs", "PanelKind"),
+        ("crates/gw-plugin-api/src/lib.rs", "Request"),
+        ("crates/gw-plugin-api/src/lib.rs", "Answer"),
+        ("crates/gw-plugin-api/src/lib.rs", "Notice"),
+        ("crates/gw-plugin-api/src/view.rs", "CameraMove"),
+    ];
+    for (file, name) in ENUMS {
+        let text = code(&root.join(file));
+        let head = format!("\npub enum {name} {{\n");
+        let at = text
+            .find(&head)
+            .unwrap_or_else(|| panic!("no `pub enum {name}` in {file}"));
+        let body = &text[at + head.len()..];
+        let body = &body[..body.find("\n}").unwrap()];
+        // Kinds start a line at the enum's indent; their fields are deeper.
+        let kinds: Vec<_> = body
+            .lines()
+            .filter_map(|line| line.strip_prefix("    "))
+            .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+            .map(ident)
+            .collect();
+        assert!(kinds.len() > 1, "no kinds of {name} found in {file}");
+        for kind in kinds {
+            if !has_word(&code_text, &kind) {
+                missing.push(format!("{name}::{kind}"));
             }
         }
     }
