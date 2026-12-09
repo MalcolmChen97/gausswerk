@@ -943,7 +943,10 @@ impl GausswerkApp {
     /// [`SandboxedPlugins::install`]), registering it now if it was allowed
     /// before, or saying why not.
     pub(super) fn install_plugin(&mut self, path: &Path) {
-        let installed = self.sandboxed.install(path, &mut self.plugin_approvals);
+        let installed = self
+            .plugins
+            .sandboxed
+            .install(path, &mut self.plugins.approvals);
         self.report_installed(installed);
     }
 
@@ -960,14 +963,22 @@ impl GausswerkApp {
     /// is registered now.
     pub(super) fn decide_plugin(&mut self, decision: Decision) {
         if let Decision::Remove(i) = decision {
-            match self.sandboxed.remove(i, &mut self.plugin_approvals) {
+            match self
+                .plugins
+                .sandboxed
+                .remove(i, &mut self.plugins.approvals)
+            {
                 Some(Ok((name, running))) => self.report_removed(&name, running),
                 Some(Err(why)) => self.notify(Notice::Error, why),
                 None => {}
             }
             return;
         }
-        if let Some(started) = self.sandboxed.decide(decision, &mut self.plugin_approvals) {
+        if let Some(started) = self
+            .plugins
+            .sandboxed
+            .decide(decision, &mut self.plugins.approvals)
+        {
             self.report_started(started);
         }
     }
@@ -976,7 +987,7 @@ impl GausswerkApp {
 impl GausswerkApp {
     /// The dialog asking about new plugins' rights, and what follows.
     pub(super) fn plugin_rights_ui(&mut self, ctx: &egui::Context) {
-        if let Some(decision) = self.sandboxed.prompt_ui(ctx) {
+        if let Some(decision) = self.plugins.sandboxed.prompt_ui(ctx) {
             self.decide_plugin(decision);
         }
     }
@@ -1045,7 +1056,7 @@ impl GausswerkApp {
         let before = panel_infos(&mut self.registry).len();
         self.registry.register(plugin);
         self.registry
-            .load_last_plugin_settings(&self.plugin_settings);
+            .load_last_plugin_settings(&self.plugins.settings);
         self.loader
             .set_formats(crate::loader::Formats::of(&self.registry));
         let panels = panel_infos(&mut self.registry);

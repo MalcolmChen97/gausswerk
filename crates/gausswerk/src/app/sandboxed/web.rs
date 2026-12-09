@@ -274,7 +274,7 @@ impl GausswerkApp {
             let file = dialog.pick_file().await.ok_or_else(String::new)?;
             Ok::<_, String>((file.file_name(), file.read().await))
         };
-        if let Err(why) = self.sandboxed.spawn_prepare(read) {
+        if let Err(why) = self.plugins.sandboxed.spawn_prepare(read) {
             self.notify(Notice::Error, why);
         }
     }
@@ -290,7 +290,7 @@ impl GausswerkApp {
                     (file.bytes_async().await).map_err(|e| format!("Couldn't read {name}: {e}"))?;
                 Ok::<_, String>((name, bytes))
             };
-            if let Err(why) = self.sandboxed.spawn_prepare(read) {
+            if let Err(why) = self.plugins.sandboxed.spawn_prepare(read) {
                 self.notify(Notice::Error, why);
                 return;
             }
@@ -304,8 +304,14 @@ impl GausswerkApp {
             self.remove_plugin(i);
             return;
         }
-        if let Some((i, prepared)) = self.sandboxed.decided(decision, &mut self.plugin_approvals) {
-            self.sandboxed.spawn_start(i, prepared, Cause::Allowed);
+        if let Some((i, prepared)) = self
+            .plugins
+            .sandboxed
+            .decided(decision, &mut self.plugins.approvals)
+        {
+            self.plugins
+                .sandboxed
+                .spawn_start(i, prepared, Cause::Allowed);
         }
     }
 
@@ -314,13 +320,17 @@ impl GausswerkApp {
     /// [`SandboxedPlugins::removed`]). If deleting fails, the user hears,
     /// and it's back at the next start.
     fn remove_plugin(&mut self, i: usize) {
-        let Some(file) = self.sandboxed.removable(i).map(str::to_owned) else {
+        let Some(file) = self.plugins.sandboxed.removable(i).map(str::to_owned) else {
             return;
         };
-        let Some((name, running)) = self.sandboxed.removed(i, &mut self.plugin_approvals) else {
+        let Some((name, running)) = self
+            .plugins
+            .sandboxed
+            .removed(i, &mut self.plugins.approvals)
+        else {
             return;
         };
-        let reply = self.sandboxed.reply();
+        let reply = self.plugins.sandboxed.reply();
         spawn_local(async move {
             match storage::remove(&file).await {
                 Ok(()) => log::info!("removed {file} from this browser's storage"),
@@ -335,7 +345,7 @@ impl GausswerkApp {
 
     /// Acts on what the futures came to since the last frame.
     pub(in crate::app) fn receive_sandboxed(&mut self) {
-        let events: Vec<Event> = self.sandboxed.web.rx.try_iter().collect();
+        let events: Vec<Event> = self.plugins.sandboxed.web.rx.try_iter().collect();
         for event in events {
             self.on_sandboxed(event);
         }
@@ -344,7 +354,7 @@ impl GausswerkApp {
     fn on_sandboxed(&mut self, event: Event) {
         match event {
             Event::Found(host, found) => {
-                let plugins = &mut self.sandboxed;
+                let plugins = &mut self.plugins.sandboxed;
                 if let Some(host) = host {
                     plugins.host.get_or_insert(host);
                 }
@@ -353,13 +363,13 @@ impl GausswerkApp {
                 let interrupted = std::mem::take(&mut plugins.web.interrupted);
                 for prepared in found.iter().filter_map(|(_, p)| p.as_ref().ok()) {
                     if interrupted.iter().any(|id| id == prepared.id()) {
-                        let approval = self.plugin_approvals.entry(prepared.id().into());
+                        let approval = self.plugins.approvals.entry(prepared.id().into());
                         let approval = approval.or_default();
                         approval.allowed.clear();
                         approval.refused = Some(keys(prepared.rights()));
                     }
                 }
-                for (i, prepared) in plugins.add_found(found, &self.plugin_approvals) {
+                for (i, prepared) in plugins.add_found(found, &self.plugins.approvals) {
                     plugins.spawn_start(i, prepared, Cause::AtStartUp);
                 }
                 let names: Vec<String> = (plugins.plugins.iter())
@@ -377,22 +387,23 @@ impl GausswerkApp {
                         ),
                     );
                 }
-                let plugins = &mut self.sandboxed;
+                let plugins = &mut self.plugins.sandboxed;
                 plugins.web.reading = false;
                 for event in std::mem::take(&mut plugins.web.later) {
                     self.on_sandboxed(event);
                 }
             }
-            Event::Picked { .. } if self.sandboxed.web.reading => {
-                self.sandboxed.web.later.push(event);
+            Event::Picked { .. } if self.plugins.sandboxed.web.reading => {
+                self.plugins.sandboxed.web.later.push(event);
             }
             Event::Picked {
                 name,
                 bytes,
                 prepared,
             } => {
-                let approvals = &self.plugin_approvals;
+                let approvals = &self.plugins.approvals;
                 match self
+                    .plugins
                     .sandboxed
                     .install_picked(&name, bytes, prepared, approvals)
                 {
@@ -407,27 +418,28 @@ impl GausswerkApp {
                 started,
                 cause,
             } => {
-                let starting = (self.sandboxed.plugins.get(index))
+                let starting = (self.plugins.sandboxed.plugins.get(index))
                     .is_some_and(|p| matches!(p.state, State::Starting));
                 if !starting {
                     // Removed while it started: dropped, never registered.
-                    let removed = (self.sandboxed.plugins.get(index))
+                    let removed = (self.plugins.sandboxed.plugins.get(index))
                         .is_some_and(|p| matches!(p.state, State::Removed { .. }));
                     if !removed {
                         log::warn!("a plugin started that wasn't being started");
                     }
                     return;
                 }
-                let started = self
-                    .sandboxed
-                    .started(index, started, &mut self.plugin_approvals);
+                let started =
+                    self.plugins
+                        .sandboxed
+                        .started(index, started, &mut self.plugins.approvals);
                 match (cause, started) {
                     // Why not is in the Plugins window, as on the desktop.
                     (Cause::AtStartUp, Ok(plugin)) => self.register_late(plugin),
                     (Cause::AtStartUp, Err(_)) => {}
                     (Cause::Allowed, started) => self.report_started(started),
                     (Cause::Installed, started) => {
-                        let name = &self.sandboxed.plugins[index].name;
+                        let name = &self.plugins.sandboxed.plugins[index].name;
                         let installed = started
                             .map(|plugin| Installed::Started(Box::new(plugin)))
                             .map_err(|why| couldnt_start(name, &why));

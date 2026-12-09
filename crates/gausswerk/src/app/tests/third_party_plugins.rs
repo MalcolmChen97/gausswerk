@@ -411,11 +411,11 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     let _ = std::fs::remove_dir_all(&dir);
     let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
     let app = harness.state_mut();
-    app.sandboxed = super::sandboxed::SandboxedPlugins::load(
+    app.plugins.sandboxed = super::sandboxed::SandboxedPlugins::load(
         host,
         dir.clone(),
         &mut app.registry,
-        &mut app.plugin_approvals,
+        &mut app.plugins.approvals,
     );
     let name = "WebAssembly Example";
     let registered = |app: &GausswerkApp| app.registry.plugins().any(|p| p.name == name);

@@ -181,7 +181,7 @@ impl GausswerkApp {
         }
         if let Some(settings) = plugin_settings.0 {
             self.registry.load_settings(&settings);
-            self.plugin_settings = settings;
+            self.plugins.settings = settings;
         }
         if let Some(recent) = dialogs_recent.0 {
             self.dialogs.recent = recent;
@@ -193,7 +193,7 @@ impl GausswerkApp {
 
     /// The state to save.
     pub(super) fn persisted(&mut self) -> Persisted {
-        let mut plugin_settings = self.plugin_settings.clone();
+        let mut plugin_settings = self.plugins.settings.clone();
         plugin_settings.extend(self.registry.save_settings());
         let up_axis = UpAxis::ALL.iter().position(|a| *a == self.camera.up);
         Persisted {
@@ -207,7 +207,7 @@ impl GausswerkApp {
             walk: self.walk.settings.clone().into(),
             navigation: self.navigation.settings.clone().into(),
             plugin_settings: plugin_settings.into(),
-            plugin_approvals: self.plugin_approvals.clone().into(),
+            plugin_approvals: self.plugins.approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
             dialogs_recent: self.dialogs.recent.clone().into(),
             column_divider: self.column.dragged.into(),

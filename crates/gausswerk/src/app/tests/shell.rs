@@ -66,7 +66,8 @@ fn tools_settings_are_saved_with_the_ui_state() {
     let Some(mut harness) = harness() else { return };
     let app = harness.state_mut();
     // Settings of a plugin this build doesn't have stay for when it's back.
-    app.plugin_settings
+    app.plugins
+        .settings
         .insert("panel/Elsewhere".into(), "kept".into());
     let brush = app
         .registry

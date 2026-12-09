@@ -111,6 +111,18 @@ pub(super) struct Approval {
 /// file name if it has none.
 pub(super) type Approvals = BTreeMap<String, Approval>;
 
+/// What the app keeps about plugins beyond the registry.
+pub(super) struct PluginState {
+    /// The plugins' settings as loaded, kept for plugins this build lacks.
+    pub(super) settings: BTreeMap<String, String>,
+    /// What the user said about sandboxed plugins' rights (kept in builds
+    /// without them too).
+    pub(super) approvals: Approvals,
+    /// The sandboxed plugins found at start-up, loaded or waiting.
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) sandboxed: super::sandboxed::SandboxedPlugins,
+}
+
 impl GausswerkApp {
     pub(super) fn plugins_window(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "wasm-plugins")]
@@ -122,7 +134,7 @@ impl GausswerkApp {
             .show(ctx, |ui| {
                 #[cfg(feature = "wasm-plugins")]
                 {
-                    install = self.sandboxed.install_ui(ui);
+                    install = self.plugins.sandboxed.install_ui(ui);
                 }
                 // Every built-in feature is a plugin, so there are many.
                 egui::ScrollArea::vertical()
@@ -145,7 +157,7 @@ impl GausswerkApp {
                         }
                         #[cfg(feature = "wasm-plugins")]
                         {
-                            decision = self.sandboxed.list_ui(ui);
+                            decision = self.plugins.sandboxed.list_ui(ui);
                         }
                     });
             });

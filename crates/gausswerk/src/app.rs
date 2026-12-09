@@ -62,14 +62,8 @@ use toasts::Notice;
 
 pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,
-    /// The plugins' settings as loaded, kept for plugins this build lacks.
-    plugin_settings: BTreeMap<String, String>,
-    /// What the user said about sandboxed plugins' rights (kept in builds
-    /// without them too).
-    plugin_approvals: plugins::Approvals,
-    /// The sandboxed plugins found at start-up, loaded or waiting.
-    #[cfg(feature = "wasm-plugins")]
-    sandboxed: sandboxed::SandboxedPlugins,
+    /// What the app keeps about plugins beyond the registry.
+    plugins: plugins::PluginState,
     /// `None` if wgpu is unavailable or can't run the splat pipeline (e.g. WebGL).
     render_state: Option<egui_wgpu::RenderState>,
     loader: Loader,
@@ -279,10 +273,12 @@ impl GausswerkApp {
 
         let mut app = Self {
             registry,
-            plugin_settings: BTreeMap::new(),
-            plugin_approvals,
-            #[cfg(feature = "wasm-plugins")]
-            sandboxed,
+            plugins: plugins::PluginState {
+                settings: BTreeMap::new(),
+                approvals: plugin_approvals,
+                #[cfg(feature = "wasm-plugins")]
+                sandboxed,
+            },
             render_state,
             loader,
             jobs: jobs::Jobs::default(),
