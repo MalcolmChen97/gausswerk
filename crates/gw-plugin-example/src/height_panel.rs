@@ -22,7 +22,7 @@
 //! (here a blue to red ramp over the heights measured).
 //!
 //! "Show the plane" draws the height in the 3D scene, in
-//! [`Panel::viewport_overlay`] while the dialog is open
+//! [`Panel::viewport_overlay`] while the command is open
 //! ([`OverlayContext::is_open`]): a see-through square with
 //! `ctx.scene().mesh` and an outline with `ctx.scene().line_strip`. Unlike the
 //! 2D painter's shapes, these are depth tested: the opaque outline hides
@@ -305,10 +305,7 @@ impl Panel for HeightPanel {
                 // Counting changes nothing: the result line shows what
                 // Select above would select.
                 if ui
-                    .add_enabled(
-                        ctx.can_edit() && self.counting.is_none(),
-                        egui::Button::new("Count above"),
-                    )
+                    .add_enabled(self.counting.is_none(), egui::Button::new("Count above"))
                     .clicked()
                 {
                     let id = RequestId::new();
@@ -366,7 +363,7 @@ impl Panel for HeightPanel {
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
-        // Only while the dialog is open: closed, its settings aren't in view.
+        // Only while the command is open: closed, its settings aren't in view.
         let Some(plane) = self.plane.filter(|_| self.show_plane && ctx.is_open()) else {
             return;
         };

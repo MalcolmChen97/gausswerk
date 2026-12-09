@@ -52,7 +52,7 @@ impl MenuItem for HalveSelection {
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         self.runs += 1;
         if let Some(edit) = thin_out(ctx.document(), 0.5, self.runs) {
-            ctx.edit("Thin Out Selection", edit);
+            ctx.edit("Halve Selection", edit);
         }
     }
 }

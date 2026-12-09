@@ -85,6 +85,9 @@ only.
 - `Section::bar` and `Panel::object_bar`: a section's bar in the viewport while its object
   is active, where the selection bar goes (a camera path's timeline).
 - **Breaking: `install_icons` is gone**: call `add_icons` on the fonts you set.
+- **Breaking: the kit's `widgets::icon_toggle`, `widgets::soft_selection_row` and
+  `widgets::TOOLTIP_WIDTH` are gone**: call `icon_toggle_help` with an empty `help`; the
+  soft selection row is the app's.
 - **Breaking: `gw_core`'s `lattice::deform_splats`, `transform::deform_splats_by`,
   `bake::Sample::surfel` and `sh_bands::ShUsage::is_counting` are gone**: deform with
   `Edit::Deform`, and build a `Surfel` from the sample's fields.

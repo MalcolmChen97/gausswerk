@@ -18,8 +18,8 @@ you, and it goes into the API for everyone.
 
 This guide gives the overview. Each trait method and request is described in its doc
 comment (`cargo doc -p gw-plugin-api --open`). Start from `crates/gw-plugin-example`, a
-small plugin with one of each thing you can register, plus GPU filters, settings and
-plugin data; for what it doesn't show, this guide names a built-in plugin to read.
+small plugin with a tool, panels, a menu item and formats of each kind, plus GPU filters,
+settings and plugin data; for what it doesn't show, this guide names a built-in plugin to read.
 
 ## The shape of a plugin
 
@@ -153,7 +153,7 @@ in place of the options bar) and `Cancel  Esc` beside the action's button with `
 The button or Enter calls `run_action()`, which makes the edit (and says what it did
 with a `Notice::Done`: the panel closes); Cancel or Escape calls `cancel`. Either way the
 tool used before comes back. Leaving it another way keeps the work (`take_pending`).
-`plugins/align`, `plugins/level` and `plugins/lattice` are such tools.
+`crates/plugins/align`, `crates/plugins/level` and `crates/plugins/lattice` are such tools.
 `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
@@ -186,7 +186,7 @@ Read these for more:
 
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
   its hits for `receive_hits` instead of selecting them, previewed meanwhile
-  (`plugins/paint`, `plugins/similar`); it returns the edit to make, if any
+  (`crates/plugins/paint`, `crates/plugins/similar`); it returns the edit to make, if any
   (`Named::new(name, edit, doc)`). A panel asks for a filter's hits instead
   (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
@@ -194,8 +194,8 @@ Read these for more:
   attribute panel, Select Similar).
 - **Pending edits with steps of their own**: a tool can undo its own steps before
   applying (`undo`/`redo`) and hand an unfinished edit over when the user switches tools
-  (`take_pending`, an edit made against the document it's given): `plugins/lattice`,
-  `plugins/align`.
+  (`take_pending`, an edit made against the document it's given): `crates/plugins/lattice`,
+  `crates/plugins/align`.
 - **Drawing while another tool is active**: `viewport_overlay` (the example Probe's pins).
 
 ### Panels
@@ -212,8 +212,8 @@ and is a command's button on the commands rail.
   (Placement, Look, Light, the example's Notes), shown in the context area while no page
   is open. The active object (`ctx.active_object()`, an `ActiveObject`) is what's picked
   in the outliner or the viewport: a layer, which is also the active layer, a node of a
-  mesh layer, a crop volume of a splat layer, a kept measurement (of the scene, not of a
-  layer), or the scene as a whole (the tree's first row, whose sections are the lighting);
+  mesh layer, a crop volume of a splat layer, a kept measurement, saved view or camera path
+  (of the scene, not of a layer), or the scene as a whole (the tree's first row, whose sections are the lighting);
   `ctx.set_active_object` picks one, and `ctx.show_panel` on a section picks one it
   applies to if the active one isn't. A section is a row that opens below it, one at a
   time, so a closed row should say what a glance needs: `Panel::summary` puts a fact at
@@ -222,7 +222,7 @@ and is a command's button on the commands rail.
   resets the section when clicked if `Panel::can_reset` (`Panel::reset` makes the edit, one undo
   step named "Reset" and the title);
   `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle_default`,
-  which marks one that isn't at its default as the dot marks the section; `widgets::icon_toggle`;
+  which marks one that isn't at its default as the dot marks the section;
   `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
   shows a further `on_hover_text` as a second card), changed without opening it (a choice
   between modes goes inside, in words). The `Section` gives its group (Placement,
@@ -291,19 +291,19 @@ optionally a `shortcut` and `hint`. `enabled` greys it out, and `disabled_hint` 
 say what it waits for ("Select some splats first."). `run` runs it. Besides plain items:
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
-  `clipboard()` (`plugins/clipboard`).
-- **On/off settings**: `checked` draws a checkbox (`view_menu.rs`).
+  `clipboard()` (`crates/plugins/clipboard`).
+- **On/off settings**: `checked` draws a checkbox (`crates/plugins/view-menu`).
 - **Submenus**: `submenu()`, such as View → Standard Views.
 - **More keys**: `alt_shortcuts`, for other platforms' habits (Backspace for Delete).
 - **Selection bar**: `selection_bar()` gives it a button (an icon, maybe a label) in the bar
   at the bottom of the viewport while anything is selected, and the viewport's right-click
-  menu lists it (Hide, Delete and Frame Selection are, from `plugins/edit-menu` and
+  menu lists it (Hide, Delete and Frame Selection are, from `crates/plugins/edit-menu` and
   `view-menu`).
 - **On the tools rail**: `role()` puts it in that role's group, after the tools, with its `icon()`,
   for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
   makes it the active object, whose section and handles do the rest).
 
-The built-in Edit and View menus are menu items too (`plugins/edit-menu`, `view-menu`).
+The built-in Edit and View menus are menu items too (`crates/plugins/edit-menu`, `view-menu`).
 
 ### Frame hooks
 
@@ -358,7 +358,7 @@ over with `ctx.edit(name, edit)`. The app applies it to the document as it is th
 records it as one undo step called `name`:
 
 ```rust
-use gw_core::{Edit, SelectionMode, Splats, StateChange};
+use gw_plugin_api::gw_core::{Edit, SelectionMode, Splats, StateChange};
 
 ctx.set_active_layer(1); // the selection lies in the active layer
 ctx.edit("Select Layer", Edit::Select { splats: Splats::Layer(1), mode: SelectionMode::Set });
@@ -387,7 +387,7 @@ The kinds of edit, each documented on `Edit`:
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
   (name, visibility, transform, color, crop, a node's transform, ...);
 - the scene: `MoveScene` (level, rescale; it moves the measurements, views and paths too),
-  `SetUnits`, the kept measurements (`gw_core::measure::Measurement`, in world space):
+  `SetUnits`, `SetLighting`, `SetEnvironment`, the kept measurements (`gw_core::measure::Measurement`, in world space):
   `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`, and the saved views
   (`gw_core::saved_view::SavedView`, a camera's `ViewPose`): `AddView`, `ChangeView`,
   `RemoveView`, and the camera paths (`gw_core::camera_path::CameraPath`, a duration and keys of a
@@ -448,7 +448,7 @@ editor context to act on it (make an edit, ask again):
 |---|---|
 | `Pick { at }`: the surface point at a viewport pixel | `pick()`: the point, or `None` where there's no surface |
 | `JobEnded(handle)`: the end of a job (below) | `job()`: how it ended |
-| `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: their indices |
+| `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: a bit per splat (bit `i % 32` of word `i / 32`) |
 | `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |
 | `SaveFile { name, description, extension }`: where to save a file, asked with the save dialog (on the web, a download) | `into_file()`: a `FileTarget`, or `None` if cancelled; a job writes it once with `file.write(\|out\| ..)` |
 
@@ -718,8 +718,8 @@ In `gw-plugin-kit`:
   most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
   `mesh_layer` (a mesh layer's scene, or a hint to make one active).
 - `active_splat_layer`, `active_mesh_layer`: the layer a command works on when nothing is
-  selected, the active object's (`None` with the Scene or a measurement active: say to pick
-  one, rather than working on every layer).
+  selected, the active object's (`None` with the Scene, a measurement, view or path active: say to
+  pick one, rather than working on every layer).
 - `views`: where a refine's views look from: `cameras_around` a box, and
   `cameras_closer` in, outside a `Surface` (`of_mesh`, `of_points`), `close_distance`
   from them.
@@ -877,7 +877,7 @@ cd plugins/wasm-example && cargo build --release --target wasm32-wasip2
 GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run --features wasm-plugins
 ```
 
-Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable (on
+Without `GAUSSWERK_PLUGIN_DIR` the app looks in `crates/plugins/` next to its executable (on
 macOS in `~/Library/Application Support/Gausswerk/plugins`, outside the signed app bundle;
 on the web, in the browser's storage for the site). A component that doesn't load is
 skipped, with the reason in the log. Users install a plugin with Help → Plugins →

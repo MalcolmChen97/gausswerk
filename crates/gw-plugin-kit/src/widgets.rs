@@ -92,7 +92,7 @@ pub fn mesh_layer<'d>(
 }
 
 /// The width of a tooltip that explains a control, in points.
-pub const TOOLTIP_WIDTH: f32 = 280.0;
+const TOOLTIP_WIDTH: f32 = 280.0;
 
 /// A tooltip naming a control (`title`, with its key if it has one) above
 /// what it does (`help`, left out if empty), in one card: for
@@ -110,15 +110,9 @@ pub fn help_tooltip<'a>(title: &'a str, help: &'a str) -> impl FnOnce(&mut Ui) +
 }
 
 /// A toggle button showing `icon`. `label` is its tooltip and its accessible
-/// name (what screen readers and UI tests find it by). For a tooltip that
-/// says more, use [`icon_toggle_help`]: a further `on_hover_text` would
-/// show as a second card.
-pub fn icon_toggle(ui: &mut Ui, selected: bool, icon: &str, label: &str) -> Response {
-    icon_toggle_help(ui, selected, icon, label, "")
-}
-
-/// Like [`icon_toggle`], with `help` (what it does) under `label` in its
-/// tooltip.
+/// name (what screen readers and UI tests find it by); `help` (what it does,
+/// or empty) goes under `label` in its tooltip, in one card: a further
+/// `on_hover_text` would show as a second.
 pub fn icon_toggle_help(
     ui: &mut Ui,
     selected: bool,
@@ -171,7 +165,7 @@ pub fn icon_toggle_default(
     })
 }
 
-/// Like [`icon_toggle`], with `value` set to `option` when clicked.
+/// Like [`icon_toggle_help`], with `value` set to `option` when clicked.
 pub fn icon_value<T: PartialEq>(
     ui: &mut Ui,
     value: &mut T,
@@ -403,30 +397,6 @@ pub fn splat_style_ui(
                 .on_hover_text("Moves splats randomly so their regular pattern doesn't show.")
         },
     );
-}
-
-/// The soft selection toggle and radius ([`TransformSettings::soft`]). The
-/// app shows it for tools whose [`gw_plugin_api::Tool::shared_options`] have
-/// `soft_selection`.
-/// `scale` is a length typical of the scene in view (such as the camera's
-/// distance), for how fast dragging the radius changes it.
-pub fn soft_selection_row(ui: &mut Ui, settings: &mut TransformSettings, scale: f32) {
-    ui.horizontal(|ui| {
-        ui.toggle_value(&mut settings.soft, "Soft").on_hover_text(
-            "Soft selection: moving, turning or scaling the selection also moves the \
-                 splats and mesh vertices near it, less the farther they are, so it stays \
-                 joined to what's around it.",
-        );
-        ui.add_enabled(
-            settings.soft,
-            egui::DragValue::new(&mut settings.soft_radius)
-                .speed(scale.max(1e-3) * 0.005)
-                .range(1e-4..=f32::MAX)
-                .max_decimals(3)
-                .prefix("Radius "),
-        )
-        .on_hover_text("How far it reaches from the selection, in scene units. [ and ] change it.");
-    });
 }
 
 /// The Global / Local switch of [`TransformSettings::orientation`], plus

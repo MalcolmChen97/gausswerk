@@ -1,7 +1,7 @@
 //! Background jobs: long edits (filling holes, baking meshes) that run while
-//! the UI stays responsive. Natively a job runs on a worker thread; on the
-//! web, where threads are optional, it runs on the UI thread one frame after
-//! it was asked for, so at least its progress is shown first.
+//! the UI stays responsive. Natively and in the threaded web build a job
+//! runs on a worker; in the single-threaded web build it runs on the UI
+//! thread a frame after it was asked for, so its progress shows first.
 //!
 //! One job runs at a time, and the document can't be edited meanwhile, so
 //! the job's result still fits the document it was computed from.

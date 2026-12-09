@@ -45,9 +45,9 @@ impl Panel for ThinOutPanel {
         icons::MAGIC_WAND
     }
 
-    /// Set up and run now and then: a command (Clean up ▸ Thin Out…) opened
-    /// in place of the sections, rather than a page of its own.
-    /// On the rail with the operations that clean splats up (Decimate).
+    /// Set up and run now and then: a command, whose button is on the
+    /// commands rail in Clean up, beside Decimate, and which opens in the
+    /// command panel over the viewport.
     fn kind(&self) -> PanelKind {
         PanelKind::Command(Role::CleanUp)
     }

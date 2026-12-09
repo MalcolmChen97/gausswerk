@@ -73,7 +73,7 @@ impl Tool for ProbeTool {
         self.draw_pins(ctx.painter(), &ctx.view(), ctx.rect());
     }
 
-    /// Esc first clears the pins; with none left, the app leaves the tool.
+    /// Esc clears the pins; the tool stays active.
     fn cancel(&mut self) -> bool {
         !std::mem::take(&mut self.pins).is_empty()
     }

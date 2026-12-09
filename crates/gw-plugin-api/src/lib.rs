@@ -764,30 +764,24 @@ pub trait Panel {
     /// For a section: small controls on its row, at its right end before
     /// the summary, shown whether it's open or not: on/off settings as icon
     /// toggles (`gw_plugin_kit::widgets::icon_toggle_default`, marked while
-    /// one isn't at its default) named by their tooltips, changed without opening the section. Never a choice
-    /// between modes, which goes inside the section, in words. The `ui`
+    /// one isn't at its default) named by their tooltips, changed without
+    /// opening the section. Never a choice between modes, which goes inside
+    /// the section, in words. The `ui`
     /// lays out right to left. Nothing by default.
     fn row_ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
 
     /// For a command ([`PanelKind::Command`]): its main action
-    /// ("Decimate", "Fill holes"), which the app draws as a button at the
-    /// command panel's bottom beside `Close  Esc`, disabled with
-    /// [`CommandAction::why_not`] under it and as its tooltip, with
-    /// [`CommandAction::outcome`] above, and calls [`Self::run_action`]
-    /// when it's clicked (or Enter is pressed), so every command runs the
-    /// same way. While the job it started runs, the panel's header shows
-    /// its progress and Close reads Cancel, which cancels it. After a run,
-    /// the header reads the outcome; once a setting changes
-    /// ([`Self::save_settings`] differs from what it was at the run, or
-    /// always for a command that keeps none), Update undoes the run's
-    /// result (the first undo step made after it) and, unless this (asked
-    /// again then, on the document without the result) gives a reason it
-    /// can't, calls [`Self::run_action`] again; until then the reason it
-    /// gives is left out, as it judges the document with the result in it. That lasts while the result is the last
-    /// undo step and the same layer is active; then the command is set up
-    /// again. `None` (the default): a live command, whose result follows
-    /// its settings as they change (Select by Attributes), drawing what
-    /// else it needs itself. Asked every frame the command is shown.
+    /// ("Decimate"), drawn as the button beside `Close  Esc`, disabled with
+    /// [`CommandAction::why_not`], with [`CommandAction::outcome`] above.
+    /// The button or Enter calls [`Self::run_action`]. After a run, while
+    /// its result is the last undo step and the same layer is active, a
+    /// changed setting ([`Self::save_settings`], or any time for a command
+    /// that keeps none) offers Update, which undoes the result and runs
+    /// again, unless this, asked again without the result, gives a reason
+    /// it can't (`why_not` is ignored before that, as it judges the
+    /// document with the result in it). `None` (the default): a live
+    /// command, whose result follows its settings (Select by Attributes).
+    /// Asked every frame the command is shown.
     fn action(&self, _ctx: &EditorContext<'_>) -> Option<CommandAction> {
         None
     }

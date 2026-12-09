@@ -3,16 +3,11 @@
 //! ([`cameras_closer`], keeping out of a [`Surface`] that stands in for
 //! what's trained: a mesh, or splats' centers).
 //!
-//! Views from one distance teach the splats to look right from there
-//! alone. Their soft edges, stacked along grazing lines of sight, make the
-//! silhouette a couple of the views' pixels too wide, and the training's
-//! way of narrowing it is to sink the splats into the surface: from closer,
-//! where a pixel is smaller, they then look shrunk. Views from closer show
-//! the surface's own silhouette at a finer scale and hold the splats out,
-//! so that they look right from both. (Keeping the splats from moving off
-//! the surface, wholly or in part, stops the sinking too, but then nothing
-//! narrows the silhouette from any distance, and the training gains next
-//! to nothing.)
+//! Views from one distance let training sink the splats into the surface
+//! to narrow their silhouette (soft edges stacked along grazing lines of
+//! sight widen it), which then looks shrunk from closer; views from closer
+//! too hold them out. (Pinning splats to the surface stops the sinking, but
+//! then nothing narrows the silhouette, and training gains next to nothing.)
 
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::kdtree::{KdTree, Nearest};

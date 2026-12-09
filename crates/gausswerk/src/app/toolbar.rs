@@ -195,7 +195,7 @@ impl GausswerkApp {
         }
         if shared.soft_selection {
             group(ui);
-            widgets::soft_selection_row(ui, &mut self.shared.transform_settings, distance);
+            soft_selection_row(ui, &mut self.shared.transform_settings, distance);
         }
         // What it asks for is done with the panels' and menu items', at the
         // end of the frame. A command with handles draws its own in the
@@ -668,4 +668,31 @@ fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
             }
         }
     }
+}
+
+/// The soft selection toggle and radius (`TransformSettings::soft`), for
+/// tools whose `Tool::shared_options` have `soft_selection`. `scale` is a
+/// length typical of the scene in view (such as the camera's distance), for
+/// how fast dragging the radius changes it.
+fn soft_selection_row(
+    ui: &mut egui::Ui,
+    settings: &mut gw_plugin_api::TransformSettings,
+    scale: f32,
+) {
+    ui.horizontal(|ui| {
+        ui.toggle_value(&mut settings.soft, "Soft").on_hover_text(
+            "Soft selection: moving, turning or scaling the selection also moves the \
+                 splats and mesh vertices near it, less the farther they are, so it stays \
+                 joined to what's around it.",
+        );
+        ui.add_enabled(
+            settings.soft,
+            egui::DragValue::new(&mut settings.soft_radius)
+                .speed(scale.max(1e-3) * 0.005)
+                .range(1e-4..=f32::MAX)
+                .max_decimals(3)
+                .prefix("Radius "),
+        )
+        .on_hover_text("How far it reaches from the selection, in scene units. [ and ] change it.");
+    });
 }

@@ -13,10 +13,8 @@ use gw_plugin_api::egui::{Mesh, Pos2, Rgba, epaint::Vertex};
 /// result is `Some` while a handle is dragged, with the new `targets`.
 ///
 /// `GizmoExt::interact` puts a 1 × 1 point widget under the cursor every
-/// frame. That widget lies on top of the viewport, so when a button went down
-/// without the mouse having moved, egui gave the drag to it rather than to
-/// the viewport: middle-drag orbiting, Alt + left orbiting and right-drag flying
-/// were swallowed. Here the viewport's own response says whether the gizmo is
+/// frame, on top of the viewport, so a press without movement goes to it
+/// and the camera's middle, Alt + left and right drags are lost. Here the viewport's own response says whether the gizmo is
 /// hovered, and Alt + left is left to the camera rather than grabbing a handle.
 pub fn interact(
     gizmo: &mut Gizmo,

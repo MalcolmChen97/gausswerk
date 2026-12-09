@@ -137,8 +137,12 @@ fn fit_splats(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, FitEr
         .filter_map(|i| {
             let m = &matrices[doc.layer_of()[i] as usize];
             let p = m.transform_point3(doc.splats().positions[i].into());
-            (p.distance_squared(at) <= r2 && doc.is_drawn(i))
-                .then(|| (p, sigmoid(doc.splats().opacities[i])))
+            (p.distance_squared(at) <= r2 && doc.is_drawn(i)).then(|| {
+                (
+                    p,
+                    gw_plugin_api::gw_core::primitive::sigmoid(doc.splats().opacities[i]),
+                )
+            })
         })
         .collect();
     let (mut centroid, mut normal) = weighted_fit(&near)?;
@@ -316,10 +320,6 @@ fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
         return a;
     }
     a + ab * (vb / denom) + ac * (vc / denom)
-}
-
-fn sigmoid(x: f32) -> f32 {
-    1.0 / (1.0 + (-x).exp())
 }
 
 #[cfg(test)]

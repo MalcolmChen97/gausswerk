@@ -1,8 +1,8 @@
 //! The layer a command works on when nothing is selected: the active
 //! object's (`docs/ux-grammar.md`, "Commands work on the selection,
-//! otherwise on the active layer"). The Scene and measurements have no
-//! layer, so with one of them active such a command is disabled and says to
-//! pick a layer, rather than falling back to one that isn't picked.
+//! otherwise on the active layer"). The Scene and what belongs to it
+//! (measurements, views, paths) have no layer, so with one of them active
+//! such a command is disabled and says to pick a layer, rather than falling back to one that isn't picked.
 
 use gw_plugin_api::EditorContext;
 
