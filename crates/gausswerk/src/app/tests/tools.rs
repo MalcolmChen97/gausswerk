@@ -447,7 +447,7 @@ fn real_splats_decimate() {
             .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate Enter")
             .click();
         harness.run_steps(2);
-        // A real scene's refine takes longer than `finish_job` waits.
+        // Without a bound: a real scene's refine is long.
         while harness.state().jobs.running().is_some() {
             harness.step();
         }
@@ -541,9 +541,7 @@ fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3
     gw_core::primitive::sh_dc_to_rgb(doc(harness).splats().sh_dc[i])
 }
 
-/// The center of the grid splat nearest (x, y). A one-point stroke on the
-/// Surface depth limit takes the surface at its center pixel only, and the
-/// gaps between the grid's splats have none (see the roadmap, Selection).
+/// The center of the grid splat nearest (x, y).
 fn grid_point(x: f32, y: f32) -> glam::Vec3 {
     let snap = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() / 99.0 * 2.0 - 1.0;
     glam::Vec3::new(snap(x), snap(y), 0.0)

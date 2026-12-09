@@ -148,7 +148,7 @@ fn tab_while_right_dragging_walks_on_the_floor() {
 
 /// Walks through a real scene, printing where the walker goes and saving
 /// frames: `GAUSSWERK_TEST_PLY=scene.ply [GAUSSWERK_TEST_UP=+z]
-/// GAUSSWERK_TEST_SHOTS=dir cargo test --release -p gausswerk -- --ignored
+/// [GAUSSWERK_TEST_UNITS=<units per meter>] GAUSSWERK_TEST_SHOTS=dir cargo test --release -p gausswerk -- --ignored
 /// --nocapture real_scene_walk`
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]

@@ -101,7 +101,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert_eq!(note(&harness), None);
     key(&mut harness, Key::Y, Modifiers::COMMAND);
 
-    the_height_filter_counts_selects_measures_colors_and_draws(&mut harness);
+    check_height_filter(&mut harness);
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
     let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
@@ -157,11 +157,9 @@ fn the_example_plugins_panels_and_menu_item_work() {
 
 /// The example's Height Filter panel: a WGSL rule run on the GPU, counting
 /// without selecting, then selecting; values worked out per splat; colors
-/// drawn by them; and a plane drawn in the scene while the dialog is open.
+/// drawn by them; and a plane drawn in the scene while the command is open.
 #[cfg(feature = "example-plugin")]
-fn the_height_filter_counts_selects_measures_colors_and_draws(
-    harness: &mut Harness<'_, GausswerkApp>,
-) {
+fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     // The grid is the plane z = 0,
     // y from -1 to 1; the default up axis is -Y.
     open_panel(harness, "Height Filter");

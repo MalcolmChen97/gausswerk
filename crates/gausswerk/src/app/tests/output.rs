@@ -1,5 +1,6 @@
-//! Output: Render Image saves the view as the viewport shows it, Render
-//! Video a camera path's flight.
+//! Output: saved views, camera paths (keys, timeline, handles), Render
+//! Image (the view as the viewport shows it) and Render Video (a camera
+//! path's flight).
 
 use super::*;
 use gw_plugin_api::ActiveObject;
@@ -148,8 +149,8 @@ fn a_saved_view_becomes_a_key() {
     );
     assert_eq!(path.keys[1].pose, view);
     assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
-    // The camera went to it, and the menu now updates that key.
-    // (but for rounding: the camera keeps angles, not the eye).
+    // The camera went to it (but for rounding: the camera keeps angles, not
+    // the eye), and the menu updates that key.
     let camera = harness.state().camera.pose();
     assert!(camera.eye.distance(view.eye) < 1e-4, "{camera:?}");
     harness.get_by_label_contains("Update key from view");

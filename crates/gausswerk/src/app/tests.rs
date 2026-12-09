@@ -161,9 +161,10 @@ fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
 }
 
 /// The app as it starts, with nothing open, in the default (Floating) theme.
-/// The window is big enough for that theme's cards to show every tool in the
-/// strip and the options of every tool in the bar: a button scrolled out of
-/// sight still has its rect, and a click there lands on what covers it.
+/// The window is tall enough for the tools rail to show every built-in tool;
+/// an options bar wider than the viewport scrolls (`scroll_into_view`): a
+/// button scrolled out of sight still has its rect, and a click there lands
+/// on what covers it.
 fn empty_harness() -> Option<Harness<'static, GausswerkApp>> {
     let mut harness = Harness::builder()
         .with_size([1200.0, 800.0])
@@ -687,8 +688,6 @@ fn splat_sphere(r: f32, count: usize) -> SplatCloud {
     cloud
 }
 
-/// Shows the panel `title`: a section unfolds, a page or a command opens
-/// in the column (whose first frame is a sizing pass, so two steps).
 /// Picks `label` (a tool's name and key, or a command's name and "…") on
 /// its rail.
 fn rail_pick(harness: &mut Harness<'_, GausswerkApp>, label: &str) {
@@ -696,6 +695,8 @@ fn rail_pick(harness: &mut Harness<'_, GausswerkApp>, label: &str) {
     harness.run_steps(2);
 }
 
+/// Shows the panel `title`: a section unfolds, a page or a command opens
+/// (whose first frame is a sizing pass, so two steps).
 fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
     harness.state_mut().show_panel(title);
     harness.run_steps(2);

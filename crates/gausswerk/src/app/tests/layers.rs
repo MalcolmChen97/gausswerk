@@ -66,7 +66,6 @@ fn duplicate_paste_and_layer_operations() {
 
     // Delete the pasted layer from the Layers panel's menu, then merge the
     // duplicate into the base layer.
-    // A menu's first frame only measures it (its buttons are disabled).
     open_layer_menu(&mut harness);
     harness.get_by_label("Delete").click();
     harness.step();

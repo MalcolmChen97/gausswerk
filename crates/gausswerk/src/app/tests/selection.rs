@@ -378,7 +378,7 @@ fn selection_bar_and_right_click_menu() {
 }
 
 /// Selection timing on a real scene:
-/// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture`
+/// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture large_scene_selection_timing`
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]
 fn large_scene_selection_timing() {
@@ -800,8 +800,8 @@ fn outer_shell_selects_the_inside() {
     assert_eq!(d.layers()[0].mesh_scene().unwrap().stats().triangles, 11);
 }
 
-/// Steps until a selection of `count` splats has been made (some take a
-/// pick, then a selection), or panics after a while.
+/// Steps until no selection is pending and the selected count passes
+/// `what` (some take a pick, then a selection), or panics after a while.
 fn wait_for_selection(harness: &mut Harness<'_, GausswerkApp>, what: impl Fn(usize) -> bool) {
     for _ in 0..60 {
         harness.step();

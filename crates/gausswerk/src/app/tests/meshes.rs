@@ -1072,11 +1072,11 @@ fn previewed_transforms_keep_faces_highlighted() {
     assert!(is_red(p), "{p:?}");
 }
 
-/// Meshes a real splat scene and saves views of the splats and the mesh:
 /// Meshes a real splat scene and saves matching views of the splats and the
 /// (lit) mesh:
 /// `GAUSSWERK_TEST_SPLATS=scene.spz GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored real_splats_to_mesh --nocapture`.
 /// Optional: `GAUSSWERK_TEST_RES` (cells, 256), `GAUSSWERK_TEST_MODE` (object / open),
+/// `GAUSSWERK_TEST_FIT` (1 fits), `GAUSSWERK_TEST_SIMPLIFY` (cells, 0.3),
 /// `GAUSSWERK_TEST_ZOOM` (camera distance factor, 1), `GAUSSWERK_TEST_PITCH` (radians).
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_SPLATS"]
