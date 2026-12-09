@@ -7,7 +7,7 @@ use gw_plugin_api::ActiveObject;
 
 /// A file of its own in the temp folder, gone if it was there.
 fn temp_file(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("gw_output_{}_{name}", std::process::id()));
+    let path = temp_path(name);
     let _ = std::fs::remove_file(&path);
     path
 }
@@ -41,10 +41,7 @@ fn sphere_and_quad() -> Option<Harness<'static, GausswerkApp>> {
 
 #[test]
 fn render_image_saves_what_the_viewport_shows() {
-    let Some(mut harness) = sphere_and_quad() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(sphere_and_quad());
     let path = temp_file("render.png");
     let asked = Arc::new(std::sync::Mutex::new(None));
     let (to, seen) = (path.clone(), Arc::clone(&asked));
@@ -66,7 +63,7 @@ fn render_image_saves_what_the_viewport_shows() {
     let asked = asked.lock().unwrap().clone();
     assert_eq!(asked, Some(("quad.png".to_owned(), "png".to_owned())));
     let status = harness.state().toasts.status.clone();
-    assert!(status.starts_with("Saved gw_output_"), "{status}");
+    assert!(status.starts_with("Saved gausswerk_test_"), "{status}");
 
     let picture = image::open(&path).expect("the picture").to_rgba8();
     let _ = std::fs::remove_file(&path);
@@ -91,10 +88,7 @@ fn render_image_saves_what_the_viewport_shows() {
 
 #[test]
 fn render_image_of_another_shape_shows_what_its_frame_holds() {
-    let Some(mut harness) = sphere_and_quad() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(sphere_and_quad());
     let path = temp_file("square.png");
     let to = path.clone();
     harness.state_mut().pickers.save = Box::new(move |_, _| Some(to.clone()));
@@ -120,10 +114,7 @@ fn render_image_of_another_shape_shows_what_its_frame_holds() {
 /// section's menu.
 #[test]
 fn a_saved_view_becomes_a_key() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.state_mut().camera.orbit(0.6, 0.1);
     harness.step();
     run_from_palette(&mut harness, "Save View");
@@ -161,10 +152,7 @@ fn a_saved_view_becomes_a_key() {
 /// moves it, as an undo step.
 #[test]
 fn saved_views_keep_the_camera_to_go_back_to() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     run_from_palette(&mut harness, "Save View");
     harness.run_steps(2);
     let saved = harness.state().camera.pose();
@@ -239,10 +227,7 @@ fn on_timeline(harness: &Harness<'_, GausswerkApp>, time: f32, end: f32, lane: b
 /// dot at its eye moves it, the ring where it looks aims it at the surface.
 #[test]
 fn a_saved_views_camera_is_moved_by_its_handles() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.state_mut().camera.orbit(0.5, 0.2);
     harness.step();
     run_from_palette(&mut harness, "Save View");
@@ -278,10 +263,7 @@ fn a_saved_views_camera_is_moved_by_its_handles() {
 /// select tool, makes it the active object rather than selecting splats.
 #[test]
 fn paths_and_views_are_picked_in_the_viewport() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.state_mut().camera.orbit(0.5, 0.2);
     harness.step();
     run_from_palette(&mut harness, "Save View");
@@ -335,10 +317,7 @@ fn paths_and_views_are_picked_in_the_viewport() {
 /// where the key at the playhead looks aims it.
 #[test]
 fn a_keys_camera_is_moved_by_its_handles() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     run_from_palette(&mut harness, "New Camera Path");
     harness.run_steps(2);
     harness.state_mut().camera.orbit(-0.6, 0.0);
@@ -393,10 +372,7 @@ fn a_keys_camera_is_moved_by_its_handles() {
 /// shown shows all of it again.
 #[test]
 fn a_camera_paths_timeline_zooms() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     run_from_palette(&mut harness, "New Camera Path");
     harness.run_steps(2);
     let camera = harness.state().camera.pose();
@@ -411,29 +387,18 @@ fn a_camera_paths_timeline_zooms() {
     assert!(harness.query_by_label_contains("10.0 /").is_none());
     shot(&mut harness, "camera_path_zoomed");
 
-    // The strip under the lane: double-clicked, all of it again. (The
-    // test's frames take longer than a double click may.)
-    // The click on the ruler is let pass first, or the second click on the
-    // strip would count as a third one with it.
+    // The strip under the lane: double-clicked, all of it again. The click
+    // on the ruler is let pass first (double clicks may be slow here), or
+    // the second click on the strip would count as a third one with it.
     harness
         .ctx
         .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
     harness.run_steps(30);
     let rect = harness.get_by_label("Timeline").rect();
-    let strip = egui::pos2(rect.center().x, rect.bottom() - 3.0);
-    harness.event(Event::PointerMoved(strip));
-    harness.step();
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton {
-                pos: strip,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-        }
-        harness.step();
-    }
+    double_click(
+        &mut harness,
+        egui::pos2(rect.center().x, rect.bottom() - 3.0),
+    );
     harness.run_steps(2);
     click_at(&mut harness, end);
     harness.get_by_label_contains("10.0 /");
@@ -448,10 +413,7 @@ fn a_camera_paths_timeline_zooms() {
 fn a_camera_path_is_keyed_on_its_timeline() {
     use gw_plugin_api::gw_core::camera_path::KeyMotion;
     use gw_plugin_api::icons;
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     run_from_palette(&mut harness, "New Camera Path");
     harness.run_steps(2);
     let first = harness.state().camera.pose();
@@ -589,10 +551,7 @@ fn a_camera_path_is_keyed_on_its_timeline() {
 
 #[test]
 fn render_image_does_nothing_when_the_dialog_is_cancelled() {
-    let Some(mut harness) = sphere_and_quad() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(sphere_and_quad());
     harness.state_mut().pickers.save = Box::new(|_, _| None);
     open_panel(&mut harness, "Render Image");
     harness
@@ -607,10 +566,7 @@ fn render_image_does_nothing_when_the_dialog_is_cancelled() {
 /// file named after it, a frame per tick of its length.
 #[test]
 fn render_video_saves_a_camera_paths_flight() {
-    let Some(mut harness) = sphere_and_quad() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(sphere_and_quad());
     run_from_palette(&mut harness, "New Camera Path");
     harness.run_steps(2);
     // A second long, so the test encodes few frames.
@@ -710,10 +666,7 @@ fn work_on_the_ui_thread_is_polled_until_it_ends() {
         }
     }
 
-    let Some(mut harness) = sphere_and_quad() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(sphere_and_quad());
     let camera = ViewCamera::look_to(
         glam::Vec3::new(0.0, 0.0, 4.0),
         glam::Vec3::NEG_Z,

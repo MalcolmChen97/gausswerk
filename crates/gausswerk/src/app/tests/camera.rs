@@ -5,10 +5,7 @@ use super::*;
 
 #[test]
 fn right_drag_flies_with_wasd() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let center = harness.state().viewport.rect.center();
     let start_eye = harness.state().camera.eye();
     let forward = (harness.state().camera.target - start_eye).normalize();
@@ -58,10 +55,7 @@ fn tab_while_right_dragging_walks_on_the_floor() {
     let colors = vec![glam::Vec3::splat(0.6); surfels.len()];
     let style = gw_core::primitive::SplatStyle::default();
     let cloud = gw_core::primitive::surfels_to_cloud(&surfels, &colors, &style);
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     // Eye 3 m above the floor, looking along the horizon.
     let camera = &mut harness.state_mut().camera;
     camera.pitch = 0.0;
@@ -153,22 +147,10 @@ fn tab_while_right_dragging_walks_on_the_floor() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]
 fn real_scene_walk() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
-        eprintln!("GAUSSWERK_TEST_PLY not set");
-        return;
-    };
-    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
-    let Some(mut harness) = harness_with(cloud) else {
-        return;
-    };
-    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
-        let labels = ["+y", "-y", "+z", "-z"];
-        let i = labels
-            .iter()
-            .position(|l| *l == up)
-            .expect("+y, -y, +z or -z");
-        harness.state_mut().camera.up = UpAxis::ALL[i];
-    }
+    let path = scene_var!("GAUSSWERK_TEST_PLY");
+    let cloud = scene_ply(&path);
+    let mut harness = or_skip!(harness_with(cloud));
+    scene_up(&mut harness);
     // Start a little above the middle of the scene, looking along the horizon.
     let positions = &doc(&harness).splats().positions;
     let sample: Vec<[f32; 3]> = positions.iter().step_by(100).copied().collect();
@@ -248,10 +230,7 @@ fn real_scene_walk() {
 /// Shift+F always the scene.
 #[test]
 fn f_frames_the_selection_and_home_the_scene() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let framed = |harness: &mut Harness<'_, GausswerkApp>, key_: Key, modifiers| {
         // Look from elsewhere first, so framing has something to do.
         harness.state_mut().camera.distance *= 3.0;
@@ -339,10 +318,7 @@ fn pick_point_matches_the_pixel_and_depth() {
 
 #[test]
 fn a_middle_click_focuses_on_the_point_under_the_cursor() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let eye = harness.state().camera.eye();
     // A point on the grid (the z = 0 plane), off the view's center.
     let spot = glam::Vec3::new(0.5, 0.3, 0.0);
@@ -394,10 +370,7 @@ fn a_middle_click_focuses_on_the_point_under_the_cursor() {
 
 #[test]
 fn the_wheel_zooms_towards_the_cursor_when_asked() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let spot = glam::Vec3::new(0.5, 0.3, 0.0);
     let at = screen_pos(&harness, spot);
     // By default towards the orbit target, which stays put.
@@ -425,10 +398,7 @@ fn the_wheel_zooms_towards_the_cursor_when_asked() {
 
 #[test]
 fn orthographic_views_and_standard_views() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // The grid faces the camera in the target's plane, so switching keeps it
     // the same size on screen.
     let perspective = lit_pixels(&mut harness);
@@ -477,10 +447,7 @@ fn orthographic_views_and_standard_views() {
 /// flying.
 #[test]
 fn view_menu_items_and_their_keys() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // F frames the scene (the grid, around the origin).
     harness.state_mut().camera.target += glam::Vec3::new(5.0, 0.0, 0.0);
     harness.step();
@@ -539,10 +506,7 @@ fn view_menu_items_and_their_keys() {
 
 #[test]
 fn look_speed_scales_mouse_look_and_smoothing_finishes_the_turn() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let center = harness.state().viewport.rect.center();
     let (a, b) = (center, center + egui::vec2(40.0, 0.0));
     let turn = |harness: &mut Harness<'_, GausswerkApp>, speed: f32| {
@@ -565,10 +529,7 @@ fn look_speed_scales_mouse_look_and_smoothing_finishes_the_turn() {
 
 #[test]
 fn camera_buttons_work_while_a_gizmo_tool_is_active() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     for tool in [Key::W, Key::T] {
         key(&mut harness, tool, Modifiers::NONE);
         harness.step();
@@ -635,19 +596,8 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PROJECT"]
 fn real_project_pick_latency() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_PROJECT") else {
-        eprintln!("GAUSSWERK_TEST_PROJECT not set");
-        return;
-    };
-    let data = std::fs::read(&path).unwrap();
-    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
-    let Some(mut harness) = harness() else {
-        return;
-    };
-    harness.set_size(egui::vec2(1600.0, 1000.0));
-    harness
-        .state_mut()
-        .open_project("scene".into(), Some(path.into()), project);
+    let path = scene_var!("GAUSSWERK_TEST_PROJECT");
+    let mut harness = or_skip!(project_harness(&path));
     for _ in 0..20 {
         harness.step();
     }
@@ -695,10 +645,7 @@ fn real_project_pick_latency() {
 
 #[test]
 fn grid_and_origin_axes_toggle() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     use gw_render::grid::AXIS_COLORS;
     let [red, _, blue] = AXIS_COLORS;
     // Looking down at the ground from the front, the grid fills the lower half.
@@ -751,19 +698,13 @@ fn each_standard_view_looks_from_its_own_side() {
 
 /// Where the view cube is: in the viewport's corner, under the view bar.
 fn cube_area(harness: &Harness<'_, GausswerkApp>) -> egui::Rect {
-    let bar = harness
-        .ctx
-        .memory(|m| m.area_rect(egui::Id::new("view bar")))
-        .expect("the view bar");
+    let bar = area(harness, "view bar");
     orientation::view_cube_area(harness.state().viewport.rect.with_min_y(bar.bottom()))
 }
 
 #[test]
 fn view_cube_click_picks_a_side_and_drag_orbits() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.state_mut().shared.view_settings.view_cube = true;
     let camera = &mut harness.state_mut().camera;
     camera.yaw = 0.3;
@@ -799,10 +740,7 @@ fn view_cube_click_picks_a_side_and_drag_orbits() {
 
 #[test]
 fn view_cube_faces_seen_edge_on_stay_inside_it() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Square to the front but looking down, or level and turned: a side or
     // the top face is a slanted sliver, with corners of nearly 180° that
     // egui's outline (a miter join with no limit) would stretch into lines.

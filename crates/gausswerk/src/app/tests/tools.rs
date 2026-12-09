@@ -6,10 +6,7 @@ use gw_plugin_api::ActiveObject;
 
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Select the left half of the grid: a flat patch in the z = 0 plane.
     rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
@@ -119,10 +116,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
 
 #[test]
 fn fill_holes_patches_the_selected_surface() {
-    let Some(mut harness) = harness_with(holed_surface()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(holed_surface()));
     let before = doc(&harness).splats().len();
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
@@ -172,10 +166,7 @@ fn fill_holes_patches_the_selected_surface() {
 
 #[test]
 fn background_jobs_block_edits_and_can_be_cancelled() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
     let run = |harness: &mut Harness<'_, GausswerkApp>,
                gate: std::sync::Arc<std::sync::Barrier>| {
@@ -257,10 +248,7 @@ fn background_jobs_block_edits_and_can_be_cancelled() {
 /// result line names; with the Scene active it waits for a layer.
 #[test]
 fn decimate_works_on_the_active_layer() {
-    let Some(mut harness) = harness_with(splat_sphere(0.8, 2_000)) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(splat_sphere(0.8, 2_000)));
     let mut far = SplatCloud::with_capacity(4, 0);
     for k in 0..4 {
         far.positions.push([5.0 + k as f32 * 0.1, 5.0, 5.0]);
@@ -295,10 +283,7 @@ fn decimate_works_on_the_active_layer() {
 
 #[test]
 fn decimate_panel_merges_splats_and_undo_restores_them() {
-    let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(splat_sphere(0.8, 20_000)));
     open_panel(&mut harness, "Decimate");
     shot(&mut harness, "decimate_dialog");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
@@ -388,12 +373,7 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_SPLATS"]
 fn real_splats_decimate() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_SPLATS") else {
-        eprintln!("GAUSSWERK_TEST_SPLATS not set");
-        return;
-    };
-    let env =
-        |name: &str, default: f32| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+    let path = scene_var!("GAUSSWERK_TEST_SPLATS");
     let list = |name: &str| -> Option<Vec<f32>> {
         let v = std::env::var(name).ok()?;
         Some(
@@ -405,17 +385,13 @@ fn real_splats_decimate() {
     let imported = gw_io::read_any(&path, &std::fs::read(&path).unwrap()).unwrap();
     // The background (a gradient), from a view of nothing.
     let background = {
-        let Some(mut empty) = harness_with(SplatCloud::default()) else {
-            return;
-        };
+        let mut empty = or_skip!(harness_with(SplatCloud::default()));
         empty.render().expect("render")
     };
-    let Some(mut harness) = harness_with(imported.cloud) else {
-        return;
-    };
+    let mut harness = or_skip!(harness_with(imported.cloud));
     let camera = &mut harness.state_mut().camera;
-    camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
-    camera.pitch = env("GAUSSWERK_TEST_PITCH", 0.0);
+    camera.distance *= scene_number("GAUSSWERK_TEST_ZOOM", 1.0);
+    camera.pitch = scene_number("GAUSSWERK_TEST_PITCH", 0.0);
     if let Some(t) = list("GAUSSWERK_TEST_TARGET") {
         camera.target = glam::Vec3::new(t[0], t[1], t[2]);
     }
@@ -433,10 +409,10 @@ fn real_splats_decimate() {
     };
     let before = shoot(&mut harness, "before");
 
-    let share = env("GAUSSWERK_TEST_SHARE", 0.1);
+    let share = scene_number("GAUSSWERK_TEST_SHARE", 0.1);
     let settings = gw_op_decimate::DecimateSettings {
         budget: gw_op_decimate::Budget::Share(share),
-        color_detail: env("GAUSSWERK_TEST_COLOR", 2.0),
+        color_detail: scene_number("GAUSSWERK_TEST_COLOR", 2.0),
     };
     let t = std::time::Instant::now();
     if std::env::var("GAUSSWERK_TEST_REFINE").is_ok_and(|v| v == "1") {
@@ -559,10 +535,7 @@ fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 
 #[test]
 fn paint_brush_recolors_previews_and_picks_up_colors() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let gray = glam::Vec3::splat(0.5);
     let paint = gw_core::paint::Paint::default();
     harness.get_by_label("Paint (P)").click();
@@ -656,10 +629,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     // Opacity is in the options bar's popup; the button opens and closes it.
     // The test window is narrow: the bar has to be scrolled to the button.
     // Scrolling is animated.
-    harness.get_by_label("More options").scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("More options"));
     harness.get_by_label("More options").click();
     // A popup's first frame only sizes it.
     harness.step();
@@ -774,11 +744,8 @@ fn amber_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 
 #[test]
 fn a_capture_attaches_shows_its_cameras_and_undoes() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let dir = std::env::temp_dir().join(format!("gw_app_capture_{}", std::process::id()));
+    let mut harness = or_skip!(harness());
+    let dir = temp_path("capture");
     let _ = std::fs::remove_dir_all(&dir);
     write_grid_capture(&dir);
     let before = amber_pixels(&mut harness);
@@ -874,11 +841,8 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     for s in &mut cloud.scales {
         *s = [0.02f32.ln(); 3];
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let dir = std::env::temp_dir().join(format!("gw_app_view_job_{}", std::process::id()));
+    let mut harness = or_skip!(harness_with(cloud));
+    let dir = temp_path("view_job");
     let _ = std::fs::remove_dir_all(&dir);
     write_grid_capture(&dir);
     attach_capture(&mut harness, &dir);
@@ -928,10 +892,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     for p in &mut cloud.positions {
         *p = (tilt * glam::Vec3::from(*p)).to_array();
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     // World heights of the splats along the up axis, and how much they vary.
     let spread = |harness: &Harness<'_, GausswerkApp>| {
         let d = doc(harness);
@@ -954,8 +915,7 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     open_panel(&mut harness, "Placement");
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    harness.get_by_label("Level Scene").scroll_to_me();
-    harness.step();
+    scroll_into_view(&mut harness, |h| h.get_by_label("Level Scene"));
     harness.get_by_label("Floor at height 0").click();
     harness.step();
     harness.get_by_label("Level Scene").click();
@@ -976,19 +936,13 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
 /// Clicks the Measure tool's Set length, scrolled into view first: the
 /// options bar scrolls when it's too narrow for them all.
 fn click_set_length(harness: &mut Harness<'_, GausswerkApp>) {
-    harness.get_by_label("Set length").scroll_to_me();
-    for _ in 0..4 {
-        harness.step();
-    }
+    scroll_into_view(harness, |h| h.get_by_label("Set length"));
     harness.get_by_label("Set length").click();
 }
 
 #[test]
 fn measure_and_set_length_scale_the_scene() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::U, Modifiers::NONE);
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
@@ -1034,17 +988,13 @@ fn measure_and_set_length_scale_the_scene() {
 /// menu.
 #[test]
 fn a_kept_measurement_is_an_object_with_handles() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::U, Modifiers::NONE);
     let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
     let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
     click_and_pick(&mut harness, a, Modifiers::NONE);
     click_and_pick(&mut harness, b, Modifiers::NONE);
-    harness.get_by_label("Keep").scroll_to_me();
-    harness.run_steps(4);
+    scroll_into_view(&mut harness, |h| h.get_by_label("Keep"));
     harness.get_by_label("Keep").click();
     harness.run_steps(2);
     let kept = doc(&harness).measurements().to_vec();
@@ -1174,10 +1124,7 @@ fn measure_from_plane_is_square_to_the_surface() {
             p[2] = 0.3;
         }
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     key(&mut harness, Key::U, Modifiers::NONE);
     let mode = egui_kittest::kittest::By::new()
         .role(egui::accesskit::Role::ComboBox)
@@ -1222,10 +1169,7 @@ fn measure_from_plane_is_square_to_the_surface() {
 /// The Scene's Units section says what a unit is, and clears it.
 #[test]
 fn the_units_section_shows_and_clears_the_scale() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Units");
     harness.get_by_label("Not set");
     let set = Edit::SetUnits {
@@ -1242,10 +1186,7 @@ fn the_units_section_shows_and_clears_the_scale() {
 
 #[test]
 fn walk_scale_is_recorded_in_the_document() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // As if the wheel had scaled the player during a walk that has ended.
     harness.state_mut().walk.settings.units_per_meter = 0.5;
     harness.state_mut().walk.rescaled = true;
@@ -1260,10 +1201,7 @@ fn walk_scale_is_recorded_in_the_document() {
 
 #[test]
 fn measure_hover_keeps_up_with_a_moving_cursor() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::U, Modifiers::NONE);
     // One move per frame: the tool asks again only once the last pick has
     // answered, so picks keep finishing during the sweep and none waits
@@ -1297,10 +1235,7 @@ fn level_tool_levels_the_plane_through_clicked_points() {
     for p in &mut cloud.positions {
         *p = (tilt * glam::Vec3::from(*p)).to_array();
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     rail_pick(&mut harness, "Level");
     harness.step();
     assert_eq!(
@@ -1347,10 +1282,7 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
         *p = (turn * glam::Vec3::from(*p)).to_array();
     }
     let heights_before: Vec<f32> = cloud.positions.iter().map(|p| p[1]).collect();
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     rail_pick(&mut harness, "Level");
     harness.step();
     // The options bar shows the new tool's options from the next frame.
@@ -1394,10 +1326,7 @@ fn level_tool_wall_mode_squares_a_wall_to_an_axis() {
 
 #[test]
 fn align_tool_fits_a_layer_to_point_pairs() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A copy of the grid, turned, shrunk and moved towards the camera, so
     // it covers the middle of the original (the reference).
     let misplaced = gw_core::Trs {
@@ -1503,10 +1432,7 @@ fn align_tool_fits_a_layer_to_point_pairs() {
 
 #[test]
 fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let all_lit = lit_pixels(&mut harness);
     // Crop (C) adds a box around the layer and makes it the active object,
     // listed under its layer, with its Volume section; the tool stays.
@@ -1613,10 +1539,7 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
 /// new volume, not the splats; the volume has no gizmo of its own.
 #[test]
 fn crop_uses_up_the_selection_and_move_moves_the_volume() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     assert_eq!(selected(&harness), 10_000);
@@ -1721,10 +1644,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
 /// layer be.
 #[test]
 fn a_cut_volume_fits_from_its_menu_and_hides_no_selection() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let select_box = |harness: &mut Harness<'_, GausswerkApp>, lo: f32, hi: f32| {
         let a = screen_pos(harness, glam::Vec3::new(lo, lo, 0.0));
         let b = screen_pos(harness, glam::Vec3::new(hi, hi, 0.0));

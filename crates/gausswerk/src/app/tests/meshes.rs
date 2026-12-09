@@ -10,10 +10,7 @@ use gw_plugin_api::ActiveObject;
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_MESH"]
 fn real_mesh_renders() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_MESH") else {
-        eprintln!("GAUSSWERK_TEST_MESH not set");
-        return;
-    };
+    let path = scene_var!("GAUSSWERK_TEST_MESH");
     let path = std::path::PathBuf::from(path);
     let dir = path.parent().map(|p| p.to_path_buf()).unwrap_or_default();
     let resolve = |rel: &str| std::fs::read(dir.join(rel)).ok();
@@ -24,9 +21,7 @@ fn real_mesh_renders() {
         panic!("not a mesh");
     };
     eprintln!("loaded in {:?}: {:?}", t.elapsed(), scene.stats());
-    let Some(mut harness) = harness() else {
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let app = harness.state_mut();
     app.camera.up = UpAxis::PosY;
     let layer = app.mesh_layer(&name, scene);
@@ -78,10 +73,7 @@ fn real_mesh_renders() {
 
 #[test]
 fn mesh_layers_hide_splats_merge_and_take_focus() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A red square between the camera and the left half of the grid.
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
@@ -162,10 +154,7 @@ fn mesh_layers_hide_splats_merge_and_take_focus() {
 /// that node alone, as one undo step.
 #[test]
 fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // The right node's middle shows near the viewport's left edge, where
     // the rails are: a wider window moves it, and its gizmo, clear of them
     // however many tools and commands they hold.
@@ -273,10 +262,7 @@ fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
 /// its, replacing the selection.
 #[test]
 fn a_nodes_menu_selects_its_faces() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let z = harness.state().camera.eye().z * 0.5;
     let mut scene = red_quad(-1.2, -0.2, -0.5, 0.5, z);
     scene.append(
@@ -310,10 +296,7 @@ fn a_nodes_menu_selects_its_faces() {
 
 #[test]
 fn mesh_layers_bake_into_splats() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let layer = harness
         .state()
         .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
@@ -402,10 +385,7 @@ fn mesh_layers_bake_into_splats() {
 /// Hidden faces are left out of a bake: no splats are placed on them.
 #[test]
 fn baking_leaves_hidden_faces_out() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let layer = harness
         .state()
         .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
@@ -447,10 +427,7 @@ fn baking_leaves_hidden_faces_out() {
 /// Copy, paste, duplicate and cut work on selected faces as on splats.
 #[test]
 fn faces_copy_paste_duplicate_and_cut() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let mut layer = harness
         .state()
         .mesh_layer("quad.glb", red_quad(-1.2, 1.2, -1.2, 1.2, 0.0));
@@ -504,10 +481,7 @@ fn faces_copy_paste_duplicate_and_cut() {
 
 #[test]
 fn splats_convert_to_a_mesh_layer() {
-    let Some(mut harness) = harness_with(splat_sphere(0.8, 20_000)) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(splat_sphere(0.8, 20_000)));
     open_panel(&mut harness, "Splats to Mesh");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     shot(&mut harness, "60_splat_sphere");
@@ -542,10 +516,7 @@ fn splats_convert_to_a_mesh_layer() {
 /// they're hidden, but Update still runs, on them: it undoes the mesh first.
 #[test]
 fn a_mesh_of_the_selection_updates() {
-    let Some(mut harness) = harness_with(splat_sphere(0.8, 2_000)) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(splat_sphere(0.8, 2_000)));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.run_steps(2);
     open_panel(&mut harness, "Splats to Mesh");
@@ -589,10 +560,7 @@ fn a_mesh_of_the_selection_updates() {
 
 #[test]
 fn mesh_faces_hide_and_lock() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A red square between the camera and the left half of the grid.
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
@@ -690,10 +658,7 @@ fn add_shape(
 
 #[test]
 fn faces_seen_drawn_on_the_gpu_match_the_cpu() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A box partly hiding a sphere, both in view.
     let detail = gw_core::primitive::MeshDetail {
         subdivisions: 24,
@@ -729,10 +694,7 @@ fn faces_seen_drawn_on_the_gpu_match_the_cpu() {
 #[test]
 #[ignore = "timing: cargo test --release -p gausswerk face_image_timing -- --ignored --nocapture"]
 fn face_image_timing() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // About 2M triangles.
     let detail = gw_core::primitive::MeshDetail {
         subdivisions: 400,
@@ -757,10 +719,7 @@ fn face_image_timing() {
 
 #[test]
 fn primitives_fit_selected_faces() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Only a mesh: a quad in the z = 0.5 plane.
     let mut layer = harness
         .state()
@@ -800,10 +759,7 @@ fn primitives_fit_selected_faces() {
 
 #[test]
 fn paint_brush_paints_mesh_faces() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()
@@ -856,10 +812,7 @@ fn paint_brush_paints_mesh_faces() {
     assert!(is_red(pixel_at(&mut harness, beside)));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     // The options bar is wider than the test window: scroll to the button.
-    harness.get_by_label("Paint Selection").scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("Paint Selection"));
     harness.get_by_label("Paint Selection").click();
     for _ in 0..3 {
         harness.step();
@@ -874,10 +827,7 @@ fn paint_brush_paints_mesh_faces() {
 /// becomes active; beside it, the splats behind do.
 #[test]
 fn a_click_selects_the_mesh_in_front_of_the_splats() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()
@@ -904,10 +854,7 @@ fn a_click_selects_the_mesh_in_front_of_the_splats() {
 
 #[test]
 fn gizmo_moves_selected_faces() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()
@@ -1030,10 +977,7 @@ fn gizmo_moves_selected_faces() {
 /// previews its values until Apply) shows them moved and still selected.
 #[test]
 fn previewed_transforms_keep_faces_highlighted() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()
@@ -1081,20 +1025,13 @@ fn previewed_transforms_keep_faces_highlighted() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_SPLATS"]
 fn real_splats_to_mesh() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_SPLATS") else {
-        eprintln!("GAUSSWERK_TEST_SPLATS not set");
-        return;
-    };
-    let env =
-        |name: &str, default: f32| std::env::var(name).map_or(default, |v| v.parse().expect(name));
+    let path = scene_var!("GAUSSWERK_TEST_SPLATS");
     let imported = gw_io::read_any(&path, &std::fs::read(&path).unwrap()).unwrap();
-    let Some(mut harness) = harness_with(imported.cloud) else {
-        return;
-    };
+    let mut harness = or_skip!(harness_with(imported.cloud));
     {
         let camera = &mut harness.state_mut().camera;
-        camera.distance *= env("GAUSSWERK_TEST_ZOOM", 1.0);
-        camera.pitch = env("GAUSSWERK_TEST_PITCH", 0.0);
+        camera.distance *= scene_number("GAUSSWERK_TEST_ZOOM", 1.0);
+        camera.pitch = scene_number("GAUSSWERK_TEST_PITCH", 0.0);
     }
     let views = [0.0f32, 1.6, std::f32::consts::PI];
     let shoot = |harness: &mut Harness<'_, GausswerkApp>, what: &str| {
@@ -1107,9 +1044,9 @@ fn real_splats_to_mesh() {
     shoot(&mut harness, "splats");
 
     let settings = gw_op_meshing::MeshSettings {
-        cells: gw_op_meshing::Cells::Count(env("GAUSSWERK_TEST_RES", 256.0) as usize),
-        fit: env("GAUSSWERK_TEST_FIT", 0.0) != 0.0,
-        simplify: gw_op_meshing::Width::Cells(env("GAUSSWERK_TEST_SIMPLIFY", 0.3)),
+        cells: gw_op_meshing::Cells::Count(scene_number("GAUSSWERK_TEST_RES", 256.0) as usize),
+        fit: scene_number("GAUSSWERK_TEST_FIT", 0.0) != 0.0,
+        simplify: gw_op_meshing::Width::Cells(scene_number("GAUSSWERK_TEST_SIMPLIFY", 0.3)),
         ..Default::default()
     };
     let empty = match std::env::var("GAUSSWERK_TEST_MODE").as_deref() {
@@ -1165,10 +1102,7 @@ fn baked_meshes_are_shaded_by_the_scene_splats() {
     // A gray floor under a roof of splats: baked, the floor is darker under
     // the roof, which takes much of the sky from it, than off to the side.
     let mut roof = SplatCloud::with_capacity(0, 0);
-    let Some(mut harness) = harness_with(roof.clone()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(roof.clone()));
     // The scene's up, which the layer below is turned to.
     let up_frame = harness.state().camera.up.to_y_up().inverse();
     for i in 0..=40 {
@@ -1245,9 +1179,7 @@ fn baked_meshes_are_shaded_by_the_scene_splats() {
 fn a_mesh_files_splats_open_and_import_as_layers() {
     use glam::Mat4;
     use gw_core::mesh::{MeshFile, PlacedSplats};
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     let app = harness.state_mut();
     app.camera.up = UpAxis::NegY;
     let shear = Mat4::from_scale(Vec3::new(1.0, 3.0, 1.0)) * Mat4::from_rotation_z(0.5);
@@ -1306,9 +1238,7 @@ fn a_scene_exported_as_gltf_opens_as_its_layers() {
     use glam::{Mat4, Quat};
     use gw_core::mesh::{MeshFile, PlacedSplats};
     use gw_plugin_api::{Scene, SceneCamera};
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     let app = harness.state_mut();
     app.camera.up = UpAxis::NegY;
     let turned = Mat4::from_scale_rotation_translation(

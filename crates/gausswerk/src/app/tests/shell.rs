@@ -91,10 +91,7 @@ fn tools_settings_are_saved_with_the_ui_state() {
 /// header is under the layer list.
 #[test]
 fn properties_are_rows_of_the_active_layers_sections() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
     assert!(harness.state().dialogs.page().is_none());
     // The header: the layer's name and counts.
@@ -169,40 +166,26 @@ fn properties_are_rows_of_the_active_layers_sections() {
 /// as far from the top bar and the window's edge as the column does.
 #[test]
 fn the_bars_keep_the_columns_gap() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
     assert!(harness.state().theme.floating());
     let screen = harness.ctx.content_rect();
     let view = harness.state().viewport.rect;
-    let area = |name: &str| {
-        harness
-            .ctx
-            .memory(|m| m.area_rect(egui::Id::new(name)))
-            .unwrap_or_else(|| panic!("the {name}"))
-    };
     let gap = f32::from(Theme::floating_gap());
     assert_eq!(EDGE_MARGIN, gap);
     assert!((view.left() - screen.left()).abs() < 0.5, "{view:?}");
     assert!((view.bottom() - screen.bottom()).abs() < 0.5, "{view:?}");
-    assert!((area("rail").left() - view.left() - gap).abs() < 0.5);
-    assert!((area("tool options").top() - view.top() - gap).abs() < 0.5);
-    assert!((view.right() - area("view bar").right() - gap).abs() < 0.5);
+    assert!((area(&harness, "rail").left() - view.left() - gap).abs() < 0.5);
+    assert!((area(&harness, "tool options").top() - view.top() - gap).abs() < 0.5);
+    assert!((view.right() - area(&harness, "view bar").right() - gap).abs() < 0.5);
 }
 
 /// Before a file is open, the viewport says how to open one and lists the
 /// recent files; one that's gone is said so and dropped.
 #[test]
 fn the_welcome_screen_opens_files() {
-    let Some(mut harness) = empty_harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let gone = std::env::temp_dir()
-        .join("gausswerk-test-gone")
-        .join("scan.ply");
+    let mut harness = or_skip!(empty_harness());
+    let gone = temp_path("gone").join("scan.ply");
     harness.state_mut().remember_file(gone.clone());
     harness.run_steps(2);
     harness.get_by_label_contains("Open a File");
@@ -237,10 +220,7 @@ fn the_welcome_screen_opens_files() {
 /// rarely changed settings wait in a closed Advanced section.
 #[test]
 fn the_ui_explains_itself() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness
         .ctx
         .all_styles_mut(|style| style.interaction.tooltip_delay = 0.0);
@@ -268,18 +248,9 @@ fn the_ui_explains_itself() {
 /// the open command's panel beside them.
 #[test]
 fn every_tool_and_command_has_a_button_on_its_rail() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1200.0, 900.0));
     harness.run_steps(3);
-    let area = |harness: &Harness<'_, GausswerkApp>, name: &str| {
-        harness
-            .ctx
-            .memory(|m| m.area_rect(egui::Id::new(name)))
-            .unwrap_or_else(|| panic!("the {name}"))
-    };
     let (tools, commands) = (area(&harness, "rail"), area(&harness, "commands rail"));
     let on = |rail: egui::Rect, label: &str| {
         let button = harness.get_by_label(label).rect();
@@ -347,17 +318,10 @@ fn every_tool_and_command_has_a_button_on_its_rail() {
 /// would move every button above it.
 #[test]
 fn the_commands_rail_keeps_its_size_with_a_command_open() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1600.0, 1000.0));
     harness.run_steps(3);
-    let rail = |h: &Harness<'_, GausswerkApp>| {
-        h.ctx
-            .memory(|m| m.area_rect(egui::Id::new("commands rail")))
-            .expect("commands rail")
-    };
+    let rail = |h: &Harness<'_, GausswerkApp>| area(h, "commands rail");
     let closed = rail(&harness);
     harness.get_by_label("Decimate…").click();
     harness.run_steps(3);
@@ -376,18 +340,12 @@ fn the_commands_rail_keeps_its_size_with_a_command_open() {
 /// is wide.
 #[test]
 fn a_long_reason_wraps_in_the_command_panel() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1600.0, 1000.0));
     harness.run_steps(3);
     rail_pick(&mut harness, "Align");
     harness.run_steps(2);
-    let panel = harness
-        .ctx
-        .memory(|m| m.area_rect(egui::Id::new("command panel")))
-        .expect("command panel");
+    let panel = area(&harness, "command panel");
     let why = harness.get_by_label_contains("Place 3 more pairs").rect();
     assert!(panel.contains_rect(why), "{why:?} in {panel:?}");
     assert!(panel.left() > harness.state().viewport.rail_right);
@@ -398,18 +356,12 @@ fn a_long_reason_wraps_in_the_command_panel() {
 /// for that, it's above the panel, lined up with it.
 #[test]
 fn the_selection_bar_moves_aside_for_the_command_panel() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1400.0, 900.0));
     harness.run_steps(2);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.get_by_label("Decimate…").click();
     harness.run_steps(3);
-    let area = |h: &Harness<'_, GausswerkApp>, id: &str| {
-        h.ctx.memory(|m| m.area_rect(egui::Id::new(id))).expect(id)
-    };
     let (bar, panel) = (
         area(&harness, "selection_bar"),
         area(&harness, "command panel"),
@@ -438,21 +390,15 @@ fn the_selection_bar_moves_aside_for_the_command_panel() {
 /// instructions rather than moving away from them: they're only hints.
 #[test]
 fn the_selection_bar_covers_the_instructions_where_they_meet() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1180.0, 680.0));
     harness.run_steps(2);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.run_steps(3);
-    let area = |id: &str| {
-        harness
-            .ctx
-            .memory(|m| m.area_rect(egui::Id::new(id)))
-            .expect(id)
-    };
-    let (bar, instructions) = (area("selection_bar"), area("instructions"));
+    let (bar, instructions) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "instructions"),
+    );
     let view = harness.state().viewport.rect;
     assert!(
         bar.intersects(instructions)
@@ -471,10 +417,7 @@ fn the_selection_bar_covers_the_instructions_where_they_meet() {
 /// each tooltip a widget adds as a card of its own.
 #[test]
 fn a_toggles_tooltip_is_one_card() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.run_steps(2);
     harness.get_by_label("Grid").hover();
     // Past the tooltip delay.
@@ -502,10 +445,7 @@ fn a_toggles_tooltip_is_one_card() {
 /// before the open command.
 #[test]
 fn the_commands_rail_folds_in_a_short_window() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.set_size(egui::vec2(1200.0, 460.0));
     harness.run_steps(4);
     harness.get_by_label("Box Select (Q)");
@@ -532,10 +472,7 @@ fn the_commands_rail_folds_in_a_short_window() {
 /// panels are hidden, what's open floats as a window.
 #[test]
 fn pages_open_in_place_of_the_sections() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
     harness.get_by_label("Uniform scale");
     harness.get_by_label("Edit").click();
@@ -580,10 +517,7 @@ fn pages_open_in_place_of_the_sections() {
 /// the selection, and selecting lets go of it, making the layer active again.
 #[test]
 fn picking_the_scene_clears_the_selection() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
     harness
@@ -608,10 +542,7 @@ fn picking_the_scene_clears_the_selection() {
 /// Scene, and a layer's Light leads to it.
 #[test]
 fn the_scene_holds_the_lighting() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     let scene = |h: &Harness<'_, GausswerkApp>| {
         h.state().shared.active_object == Some(gw_plugin_api::ActiveObject::Scene)
     };
@@ -658,10 +589,7 @@ fn the_scene_holds_the_lighting() {
 /// tree again.
 #[test]
 fn the_divider_resizes_the_outliner() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(4);
     let divider = harness.state().column.divider.expect("drawn");
     assert!(harness.state().column.dragged.is_none());
@@ -677,25 +605,8 @@ fn the_divider_resizes_the_outliner() {
         "{moved:?} {divider:?}"
     );
     assert!(harness.state().column.dragged.is_some());
-    // Double-click: it fits again. (The test's frames take longer than a
-    // double click may.)
-    harness
-        .ctx
-        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
-    let at = moved.center();
-    harness.event(Event::PointerMoved(at));
-    harness.step();
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton {
-                pos: at,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-        }
-        harness.step();
-    }
+    // Double-click: it fits again.
+    double_click(&mut harness, moved.center());
     harness.run_steps(4);
     assert!(harness.state().column.dragged.is_none());
     let fitted = harness.state().column.divider.expect("drawn");
@@ -728,10 +639,7 @@ fn pages_leave_out_sections_commands_and_the_outliner() {
 
 #[test]
 fn the_command_palette_finds_tools_panels_and_menu_items() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     // A tool by its initials.
     run_from_palette(&mut harness, "bs");
     assert_eq!(
@@ -770,10 +678,7 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
 
 #[test]
 fn edit_menu_items_and_their_shortcuts() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     assert_eq!(selected(&harness), 10_000);
@@ -817,10 +722,7 @@ fn edit_menu_items_and_their_shortcuts() {
 
 #[test]
 fn every_theme_renders() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     for theme in crate::theme::Theme::ALL {
         theme.apply(&harness.ctx);
         harness.state_mut().theme = theme;
@@ -833,10 +735,7 @@ fn every_theme_renders() {
 /// moves with the other buttons.
 #[test]
 fn the_app_starts_on_box_select() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
         Some("Box Select")
@@ -857,10 +756,7 @@ fn the_app_starts_on_box_select() {
 
 #[test]
 fn hide_panels_leaves_the_viewport() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     for theme in [crate::theme::Theme::Graphite, crate::theme::Theme::Floating] {
         theme.apply(&harness.ctx);
         harness.state_mut().theme = theme;
@@ -893,10 +789,7 @@ fn hide_panels_leaves_the_viewport() {
 
 #[test]
 fn a_finished_job_s_toast_undoes_its_edit() {
-    let Some(mut harness) = harness_with(holed_surface()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(holed_surface()));
     // In the Floating theme, which shows the job in the tray.
     let theme = crate::theme::Theme::Floating;
     theme.apply(&harness.ctx);
@@ -925,28 +818,19 @@ fn a_finished_job_s_toast_undoes_its_edit() {
 /// them too); the rails only the tools' and commands' buttons.
 #[test]
 fn the_options_bar_holds_the_tools_options_and_the_view_bar_the_views() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.run_steps(2);
     for gone in ["Camera options", "Frame scene (Home)"] {
         assert!(harness.query_by_label(gone).is_none(), "{gone}");
     }
-    let area = |name: &str| {
-        harness
-            .ctx
-            .memory(|m| m.area_rect(egui::Id::new(name)))
-            .expect(name)
-    };
     let (options, view_bar, view) = (
-        area("tool options"),
-        area("view bar"),
+        area(&harness, "tool options"),
+        area(&harness, "view bar"),
         harness.state().viewport.rect,
     );
     // At the viewport's top, right of the tools rail, and in its top right
     // corner, apart.
-    let rail = area("rail");
+    let rail = area(&harness, "rail");
     assert!(
         (options.left() - rail.right() - EDGE_MARGIN).abs() < 1.0
             && (options.top() - view.top() - EDGE_MARGIN).abs() < 1.0
@@ -1017,10 +901,7 @@ impl gw_plugin_api::Tool for DeleteTaker {
 /// delete the selection then, but does again once another tool is picked.
 #[test]
 fn a_tools_claimed_keys_win_over_the_apps_shortcuts() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let presses = std::rc::Rc::new(std::cell::Cell::new(0));
     let app = harness.state_mut();
     app.registry.register_tool(DeleteTaker {
@@ -1073,10 +954,7 @@ impl gw_plugin_api::Tool for HandOff {
 /// shows a notice and picks another tool by name, at the end of the frame.
 #[test]
 fn the_options_bar_can_notify_and_pick_another_tool() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let tool = HandOff::default();
     let seen = std::rc::Rc::clone(&tool.seen);
     let app = harness.state_mut();
@@ -1122,10 +1000,7 @@ impl gw_plugin_api::Panel for Listener {
 #[test]
 fn plugins_hear_what_happens_shown_or_not() {
     use gw_plugin_api::AppEvent;
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let listener = Listener::default();
     let heard = std::rc::Rc::clone(&listener.heard);
     harness.state_mut().registry.register_panel(listener);
@@ -1176,10 +1051,7 @@ fn plugins_hear_what_happens_shown_or_not() {
 /// app's: Delete still deletes the selection.
 #[test]
 fn a_key_taken_without_being_listed_stays_the_apps() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let presses = std::rc::Rc::new(std::cell::Cell::new(0));
     let app = harness.state_mut();
     app.registry.register_tool(DeleteTaker {
@@ -1204,10 +1076,7 @@ fn a_key_taken_without_being_listed_stays_the_apps() {
 /// center.
 #[test]
 fn the_instructions_and_controls_list_the_tools_keys() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let app = harness.state_mut();
     let lattice = app
         .registry
@@ -1249,9 +1118,7 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         "{heading:?} {drag:?} {bend:?} {undo:?} {step_back:?} {f1:?}"
     );
     // In the lower right corner.
-    let instructions = ctx
-        .memory(|m| m.area_rect(egui::Id::new("instructions")))
-        .unwrap();
+    let instructions = area(&harness, "instructions");
     let view = harness.state().viewport.rect;
     assert!(
         (view.right() - EDGE_MARGIN - instructions.right()).abs() < 1.0
@@ -1275,12 +1142,8 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         .unwrap();
     let toast = harness.get_by_label("Another remark").rect();
     let view = harness.state().viewport.rect;
-    let toasts = ctx
-        .memory(|m| m.area_rect(egui::Id::new("toasts")))
-        .unwrap();
-    let bar_area = ctx
-        .memory(|m| m.area_rect(egui::Id::new("selection_bar")))
-        .unwrap();
+    let toasts = area(&harness, "toasts");
+    let bar_area = area(&harness, "selection_bar");
     // On the bottom edge, centered, the toast lined up above it.
     assert!(
         (view.bottom() - EDGE_MARGIN - bar_area.bottom()).abs() < 1.0
@@ -1331,10 +1194,7 @@ fn the_instructions_and_controls_list_the_tools_keys() {
 /// at a time.
 #[test]
 fn the_command_panel_shows_the_result_and_update_replaces_it() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let steps = |harness: &Harness<'_, GausswerkApp>| harness.state().history.done_names().count();
     let applied = format!("{} Primitives", gw_plugin_api::icons::CHECK);
     open_panel(&mut harness, "Primitives");
@@ -1462,10 +1322,7 @@ impl gw_plugin_api::Panel for Failing {
 /// once its panel is closed, its toast offers Adjust, which opens it.
 #[test]
 fn a_failed_run_says_so_in_its_panel_and_a_toast() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
     let failing = Failing {
         gate: std::sync::Arc::clone(&gate),
@@ -1511,10 +1368,7 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
 /// nothing.
 #[test]
 fn the_instructions_flash_at_an_edit_while_a_job_runs() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
     let waits = std::sync::Arc::clone(&gate);
     harness
@@ -1552,10 +1406,7 @@ fn the_instructions_flash_at_an_edit_while_a_job_runs() {
 /// opens with Ctrl+,. In a narrow window the menus fold into ☰.
 #[test]
 fn the_top_bar_has_undo_the_history_and_the_file() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
     let name = harness.state().project.file_name.clone();
     assert!(harness.query_by_label(&format!("{name} •")).is_none());
@@ -1606,10 +1457,7 @@ fn the_top_bar_has_undo_the_history_and_the_file() {
 /// at its default when it's as close to it as it can be.
 #[test]
 fn a_command_setting_resets_to_its_default() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Decimate");
     assert!(harness.query_by_label("Reset Keep").is_none());
     harness.get_by_label("Count").click();
@@ -1625,10 +1473,7 @@ fn a_command_setting_resets_to_its_default() {
 /// changed on one panel can be told apart.
 #[test]
 fn a_command_checkbox_resets_by_its_own_name() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Splats to Mesh");
     harness.get_by_label("Unlit").click();
     harness.get_by_label("Hide the splats").click();
@@ -1644,10 +1489,7 @@ fn a_command_checkbox_resets_by_its_own_name() {
 /// to splats the choice is still Texture.
 #[test]
 fn a_mesh_primitive_color_is_at_its_default() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Primitives");
     harness.get_by_label("Mesh").click();
     harness.run_steps(2);

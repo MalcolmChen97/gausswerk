@@ -24,6 +24,36 @@ use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::wgpu;
 use gw_render::{Projection, UpAxis};
 
+// The macros come before the modules: `macro_rules!` macros are seen only
+// by the code after them (in this file and the modules declared below it),
+// unlike functions.
+
+/// What the `Option` `$option` holds, or the end of the test, saying why,
+/// when it holds nothing: by default for want of a GPU (the harnesses are
+/// `None` without one).
+macro_rules! or_skip {
+    ($option:expr) => {
+        or_skip!($option, "no GPU adapter")
+    };
+    ($option:expr, $why:expr) => {
+        match $option {
+            Some(value) => value,
+            None => {
+                eprintln!("{}; skipping", $why);
+                return;
+            }
+        }
+    };
+}
+
+/// The real-scene variable `$name` (`docs/notes/testing.md`), or the end of
+/// the test when it isn't set.
+macro_rules! scene_var {
+    ($name:literal) => {
+        or_skip!(std::env::var($name).ok(), concat!($name, " not set"))
+    };
+}
+
 mod camera;
 mod layers;
 mod lighting;
@@ -744,6 +774,75 @@ fn scroll_into_view(
 ) {
     find(harness).scroll_to_me();
     harness.run_steps(30);
+}
+
+/// Where the egui area `id` (a bar, a rail or a panel over the viewport)
+/// was drawn last.
+fn area(harness: &Harness<'_, GausswerkApp>, id: &str) -> egui::Rect {
+    (harness.ctx)
+        .memory(|m| m.area_rect(egui::Id::new(id)))
+        .unwrap_or_else(|| panic!("no area {id}"))
+}
+
+/// Double-clicks at `at`. The test's frames take longer than a double click
+/// may, so the delay allowed between its clicks goes up first.
+fn double_click(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
+    harness
+        .ctx
+        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
+    harness.event(Event::PointerMoved(at));
+    harness.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            harness.event(Event::PointerButton {
+                pos: at,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        harness.step();
+    }
+}
+
+/// A path of the test's own in the temp folder, `name` apart from other
+/// runs' by the process id. Tests running at once use different names.
+fn temp_path(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("gausswerk_test_{}_{name}", std::process::id()))
+}
+
+/// The real-scene number `name`, or `default` when it isn't set.
+fn scene_number(name: &str, default: f32) -> f32 {
+    std::env::var(name).map_or(default, |v| v.parse().expect(name))
+}
+
+/// Turns the camera's up to `GAUSSWERK_TEST_UP` (`+y`, `-y`, `+z` or `-z`)
+/// when it's set.
+fn scene_up(harness: &mut Harness<'_, GausswerkApp>) {
+    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
+        let labels = ["+y", "-y", "+z", "-z"];
+        let i = (labels.iter())
+            .position(|l| *l == up)
+            .expect("+y, -y, +z or -z");
+        harness.state_mut().camera.up = UpAxis::ALL[i];
+    }
+}
+
+/// The 3DGS PLY at `path`, a real scene's.
+fn scene_ply(path: &str) -> SplatCloud {
+    gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// The app with the project at `path` open, in a window large enough for a
+/// real scene's panels; `None` without a GPU.
+fn project_harness(path: &str) -> Option<Harness<'static, GausswerkApp>> {
+    let data = std::fs::read(path).unwrap();
+    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
+    drop(data);
+    let mut harness = harness()?;
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    (harness.state_mut()).open_project("scene".into(), Some(path.into()), project);
+    Some(harness)
 }
 
 /// Closes the command `title` if it's open, bringing the sections back.

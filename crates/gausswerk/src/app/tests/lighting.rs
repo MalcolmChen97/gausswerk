@@ -10,22 +10,10 @@ use super::*;
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]
 fn real_scene_relit() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
-        eprintln!("GAUSSWERK_TEST_PLY not set");
-        return;
-    };
-    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
-    let Some(mut harness) = harness_with(cloud) else {
-        return;
-    };
-    if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
-        let labels = ["+y", "-y", "+z", "-z"];
-        let i = labels
-            .iter()
-            .position(|l| *l == up)
-            .expect("+y, -y, +z or -z");
-        harness.state_mut().camera.up = UpAxis::ALL[i];
-    }
+    let path = scene_var!("GAUSSWERK_TEST_PLY");
+    let cloud = scene_ply(&path);
+    let mut harness = or_skip!(harness_with(cloud));
+    scene_up(&mut harness);
     // From above at an angle, the whole scene in view.
     let (middle, radius) = edit::scene_sphere(doc(&harness), None).unwrap();
     let camera = &mut harness.state_mut().camera;
@@ -112,10 +100,7 @@ fn mean_luma(harness: &mut Harness<'_, GausswerkApp>) -> f32 {
 
 #[test]
 fn environment_captured_from_the_splats_lights_meshes() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A mesh square halfway between the camera and the gray grid: the
     // capture is taken from its middle, looking at the grid one way.
     let z = harness.state().camera.eye().z * 0.5;
@@ -189,10 +174,7 @@ fn contact_shadows_darken_splats_around_meshes() {
             wall.sh_dc.push([0.0; 3]);
         }
     }
-    let Some(mut harness) = harness_with(wall) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(wall));
     let z = harness.state().camera.eye().z.signum() * 0.08;
     let mut layer = harness
         .state()
@@ -251,10 +233,7 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
             wall.sh_dc.push([-0.5; 3]);
         }
     }
-    let Some(mut harness) = harness_with(wall) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(wall));
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     let captured = luma_around(&mut harness, center);
 
@@ -320,10 +299,7 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
             wall.sh_rest.extend([0.0; 45]);
         }
     }
-    let Some(mut harness) = harness_with(wall) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(wall));
     let locked = Splats::Indices(vec![0, 1, 2]);
     let change = gw_core::StateChange::Lock;
     make_edit(
@@ -397,10 +373,7 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
 
 #[test]
 fn environment_background_fills_the_view() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let before = lit_pixels(&mut harness);
     // The view's pixels, off what floats over it.
     let in_view = view_pixel(&harness);
@@ -423,10 +396,7 @@ fn environment_background_fills_the_view() {
 #[test]
 fn spheres_are_lit_by_sun_and_sky() {
     use gw_core::mesh::{Material, MeshNode, MeshScene};
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Five spheres from rough plastic to polished metal, and a floor.
     let mut scene = MeshScene::default();
     for k in 0..5 {
@@ -490,10 +460,7 @@ fn spheres_are_lit_by_sun_and_sky() {
 
 #[test]
 fn the_environment_section_captures_from_the_splats() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Environment");
     shot(&mut harness, "environment_section");
     harness.get_by_label("Capture from splats").click();
@@ -530,7 +497,7 @@ fn the_environment_section_captures_from_the_splats() {
 
 /// A 2 × 1 Radiance file named `name`, in a folder of the test's own.
 fn sky_file(name: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join("gausswerk-test-environment");
+    let dir = temp_path("environment");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join(name);
     // Flat RGBE pixels (narrower than 8 isn't run-length encoded).
@@ -544,10 +511,7 @@ fn sky_file(name: &str) -> std::path::PathBuf {
 /// the renderer follows; read while a job runs, it's left out.
 #[test]
 fn a_loaded_environment_map_is_an_undo_step() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let path = sky_file("undo.hdr");
     let ctx = harness.ctx.clone();
     harness
@@ -608,20 +572,8 @@ fn a_loaded_environment_map_is_an_undo_step() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PROJECT"]
 fn real_project_contact_shadows() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_PROJECT") else {
-        eprintln!("GAUSSWERK_TEST_PROJECT not set");
-        return;
-    };
-    let data = std::fs::read(&path).unwrap();
-    let project = gwproj().read(&data, &gw_io::mesh::no_files).unwrap();
-    drop(data);
-    let Some(mut harness) = harness() else {
-        return;
-    };
-    harness.set_size(egui::vec2(1600.0, 1000.0));
-    harness
-        .state_mut()
-        .open_project("scene".into(), Some(path.into()), project);
+    let path = scene_var!("GAUSSWERK_TEST_PROJECT");
+    let mut harness = or_skip!(project_harness(&path));
     let lighting = harness.state().lighting();
     eprintln!(
         "contact shadows {}, strength {}, reach {}",
@@ -663,10 +615,7 @@ fn real_project_contact_shadows() {
 /// whose file is gone by then is forgotten, as is one set without a file.
 #[test]
 fn the_environment_map_is_read_again_next_session() {
-    let Some(mut harness) = empty_harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(empty_harness());
     let path = sky_file("sky.hdr");
     let ctx = harness.ctx.clone();
     let app = harness.state_mut();
@@ -712,10 +661,7 @@ fn the_environment_map_is_read_again_next_session() {
 /// one undo step when let go.
 #[test]
 fn a_dragged_lighting_slider_is_one_undo_step() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     harness.state_mut().shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
     open_panel(&mut harness, "Exposure");
     let slider = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Slider);
@@ -757,10 +703,7 @@ fn sun_on_screen(harness: &Harness<'_, GausswerkApp>) -> (glam::Vec3, egui::Vec2
 
 #[test]
 fn the_sun_is_dragged_on_its_dome() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let focus = harness.state().camera_focus();
     let toward_camera = (focus.eye - focus.target).normalize();
     {
@@ -841,10 +784,7 @@ fn the_sun_is_dragged_on_its_dome() {
 /// end, which sets the default back as one undo step.
 #[test]
 fn a_changed_value_resets_to_its_default() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     light(harness.state_mut(), |l| {
         l.sun = true;
         l.sun_elevation = 20.0;
@@ -865,10 +805,7 @@ fn a_changed_value_resets_to_its_default() {
 /// the other sections' settings alone.
 #[test]
 fn a_section_resets_from_its_dot() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     light(harness.state_mut(), |l| {
         l.sun = true;
         l.sun_elevation = 20.0;

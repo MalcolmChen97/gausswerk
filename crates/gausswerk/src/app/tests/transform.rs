@@ -4,10 +4,7 @@ use super::*;
 
 #[test]
 fn gizmo_moves_whole_cloud_or_selection() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Move tool; nothing selected, so the whole cloud moves.
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
@@ -85,10 +82,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
 
 #[test]
 fn gizmo_scales_whole_cloud() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::R, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
@@ -116,10 +110,7 @@ fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
 
 #[test]
 fn transform_panel_follows_the_gizmo() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
@@ -148,10 +139,7 @@ fn transform_panel_follows_the_gizmo() {
 
 #[test]
 fn scale_dot_is_uniform_and_axes_are_not() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     key(&mut harness, Key::R, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot(&harness));
@@ -226,10 +214,7 @@ fn bend_top_row(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 /// refused. The active layer and object stay, and a remark says why.
 #[test]
 fn the_active_layer_stays_while_a_preview_holds_the_selection() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let mut far = SplatCloud::with_capacity(1, 0);
     far.positions.push([5.0, 5.0, 5.0]);
     far.scales.push([0.05f32.ln(); 3]);
@@ -290,10 +275,7 @@ fn the_active_layer_stays_while_a_preview_holds_the_selection() {
 }
 #[test]
 fn lattice_bends_the_selection() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let original = grid_cloud().positions;
     // Back off, so the whole lattice and the bend stay in view.
     harness.state_mut().camera.distance *= 1.8;
@@ -400,10 +382,7 @@ fn tilted_patch() -> (SplatCloud, glam::Quat) {
 #[test]
 fn local_axes_follow_the_selection() {
     let (cloud, tilt) = tilted_patch();
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     // X along the long side, Y the patch's normal (both up to sign).
@@ -459,10 +438,7 @@ fn local_axes_follow_the_selection() {
 #[test]
 fn local_axes_can_be_turned_by_hand() {
     let (cloud, _) = tilted_patch();
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let auto = axes(&harness);
@@ -548,10 +524,7 @@ fn local_axes_can_be_turned_by_hand() {
 
 #[test]
 fn scale_fields_cannot_flatten_a_layer() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // The Placement section's Scale X field: right of the "Scale" label,
     // under the "X" column heading.
     let row = harness.get_by_label("Scale").rect().center().y;
@@ -593,10 +566,7 @@ fn scale_fields_cannot_flatten_a_layer() {
 
 #[test]
 fn soft_move_carries_the_splats_near_the_selection() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Select the grid's left quarter (x < -0.5), soft selection on.
     let grid = grid_cloud();
     let x = |i: usize| grid.positions[i][0];
@@ -642,10 +612,7 @@ fn soft_move_carries_the_splats_near_the_selection() {
 /// section's dot, the whole transform. Each is one undo step.
 #[test]
 fn placement_resets_a_row_or_the_whole_transform() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Turned about every axis: a reset through a matrix product would
     // land a few ulps off its default.
     let moved = gw_core::Trs {

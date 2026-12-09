@@ -5,10 +5,7 @@ use super::*;
 
 #[test]
 fn duplicate_paste_and_layer_operations() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Select the left half and duplicate it into a new layer.
     rail_pick(&mut harness, "Box Select (Q)");
     harness.step();
@@ -98,10 +95,7 @@ fn duplicate_paste_and_layer_operations() {
 
 #[test]
 fn import_adds_a_layer() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let mut extra = grid_cloud();
     extra.truncate(100);
     harness.state_mut().import_layer("extra.spz".into(), extra);
@@ -116,10 +110,7 @@ fn import_adds_a_layer() {
 
 #[test]
 fn hide_lock_and_incremental_gpu_updates() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // Once the instructions have their size.
     harness.run_steps(2);
     let shown = lit_pixels(&mut harness);
@@ -183,10 +174,7 @@ fn hide_lock_and_incremental_gpu_updates() {
 
 #[test]
 fn layers_reorder_merge_and_rename_in_the_list() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     for name in ["alpha.glb", "beta.glb"] {
         let layer = harness
             .state()
@@ -239,22 +227,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
 
     // Double-clicking a name edits it in place; Enter keeps the new name.
     let test = row(&harness, "test");
-    harness
-        .ctx
-        .options_mut(|o| o.input_options.max_double_click_delay = 3.0);
-    harness.event(Event::PointerMoved(test.center()));
-    harness.step();
-    for _ in 0..2 {
-        for pressed in [true, false] {
-            harness.event(Event::PointerButton {
-                pos: test.center(),
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            });
-        }
-        harness.step();
-    }
+    double_click(&mut harness, test.center());
     harness.step();
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.event(Event::Text("ground".into()));
@@ -284,10 +257,7 @@ fn layers_reorder_merge_and_rename_in_the_list() {
 
 #[test]
 fn opening_a_mesh_file_replaces_the_scene() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     let gw_io::Content::Mesh(scene) =
         gw_io::read_file("tri.obj", obj.as_bytes(), &gw_io::mesh::no_files).unwrap()
@@ -333,15 +303,8 @@ fn opening_a_mesh_file_replaces_the_scene() {
 
 #[test]
 fn project_saves_and_reopens_with_layers_states_and_camera() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let path = std::env::temp_dir().join(format!(
-        "gausswerk_test_{}.{}",
-        std::process::id(),
-        gw_io::project::EXTENSION
-    ));
+    let mut harness = or_skip!(harness());
+    let path = temp_path(&format!("project.{}", gw_io::project::EXTENSION));
     let ctx = harness.ctx.clone();
     let obj = "o Tri\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
     let gw_io::Content::Mesh(scene) =
@@ -405,10 +368,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
 
 #[test]
 fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let closed = |h: &Harness<'_, GausswerkApp>| {
         let app = h.state();
         app.document.is_none() && app.project.unsaved_prompt.is_none()
@@ -460,7 +420,7 @@ fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
 
 /// Writes the grid as a PLY in the temp folder, for opening.
 fn grid_file(name: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!("{}_{name}", std::process::id()));
+    let path = temp_path(name);
     let mut bytes = Vec::new();
     gw_io::write(gw_io::Format::Ply, &grid_cloud(), false, &mut bytes).unwrap();
     std::fs::write(&path, bytes).unwrap();
@@ -469,10 +429,7 @@ fn grid_file(name: &str) -> std::path::PathBuf {
 
 #[test]
 fn opening_over_unsaved_changes_asks_first() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let ctx = harness.ctx.clone();
     let other = grid_file("other.ply");
     // Unchanged: opening just replaces.
@@ -522,11 +479,7 @@ fn opening_over_unsaved_changes_asks_first() {
     assert!(!harness.state().has_unsaved_changes());
 
     // Save: the project is written first, then the file opens.
-    let project = std::env::temp_dir().join(format!(
-        "{}_prompt.{}",
-        std::process::id(),
-        gw_io::project::EXTENSION
-    ));
+    let project = temp_path(&format!("prompt.{}", gw_io::project::EXTENSION));
     let app = harness.state_mut();
     app.run_menu_item("Select All");
     app.project.path = Some(project.clone());
@@ -553,10 +506,7 @@ fn opening_over_unsaved_changes_asks_first() {
 
 #[test]
 fn quitting_with_unsaved_changes_asks_first() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let close = |harness: &mut Harness<'_, GausswerkApp>| {
         harness
             .input_mut()
@@ -587,10 +537,7 @@ fn quitting_with_unsaved_changes_asks_first() {
 
 #[test]
 fn quitting_while_a_file_is_saved_waits_for_it() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let close = |harness: &mut Harness<'_, GausswerkApp>| {
         harness
             .input_mut()
@@ -601,7 +548,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
             .push(egui::ViewportEvent::Close);
         harness.step();
     };
-    let target = std::env::temp_dir().join(format!("{}_quit_save.ply", std::process::id()));
+    let target = temp_path("quit_save.ply");
     std::fs::write(&target, b"good").unwrap();
     let ctx = harness.ctx.clone();
     // A save that waits to be let go.
@@ -652,10 +599,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
 
 #[test]
 fn layers_show_their_sh_bands_and_reduce_them() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // An SH-3 layer pads the SH-0 grid to SH 3; half its splats use band 3.
     let mut sh3 = SplatCloud::with_capacity(100, 45);
     for i in 0..100 {

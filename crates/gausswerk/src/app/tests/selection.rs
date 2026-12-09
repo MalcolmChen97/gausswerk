@@ -27,10 +27,7 @@ fn drag_path(harness: &mut Harness<'_, GausswerkApp>, path: &[Pos2]) {
 
 #[test]
 fn box_and_brush_selection_with_modes_and_undo() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let view = harness.state().viewport.rect;
     assert!(view.width() > 100.0, "viewport not laid out: {view:?}");
     shot(&mut harness, "0_loaded");
@@ -121,10 +118,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
 /// Backspace deletes (a Mac's delete key) and Alt+A selects nothing.
 #[test]
 fn escape_cancels_the_drag_first_and_alternative_keys() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // On Box Select, where the app starts (Q would move on to Brush).
     let view = harness.state().viewport.rect;
     let (a, b) = (view.left_top() + egui::vec2(5.0, 5.0), view.center());
@@ -178,10 +172,7 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
 /// faces alike, in the layer it makes active.
 #[test]
 fn select_contents_of_mesh_and_splat_layers() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let triangle = gw_core::mesh::Primitive::new(
         vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
         None,
@@ -234,10 +225,7 @@ fn select_contents_of_mesh_and_splat_layers() {
 /// says why (rather than wgpu taking the app down).
 #[test]
 fn a_shader_filter_that_does_not_compile_selects_nothing() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     let filter = gw_core::ShaderFilter {
         source: "fn keep(i: u32) -> bool { return nope; }".into(),
         params: Vec::new(),
@@ -271,10 +259,7 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
 /// panel.
 #[test]
 fn the_selection_bar_suggests_the_commands_that_fit() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     // Icons, named in their tooltips.
     let decimate = icons::ARROWS_IN;
     assert!(harness.query_by_label(decimate).is_none());
@@ -303,10 +288,7 @@ fn the_selection_bar_suggests_the_commands_that_fit() {
 /// the Edit menu in the viewport.
 #[test]
 fn selection_bar_and_right_click_menu() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     // By its Hide button: the Placement section says "… splats selected" too.
     let hide_label = format!("{} Hide", icons::EYE_SLASH);
     let bar_shown =
@@ -382,17 +364,12 @@ fn selection_bar_and_right_click_menu() {
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]
 fn large_scene_selection_timing() {
-    let Ok(path) = std::env::var("GAUSSWERK_TEST_PLY") else {
-        eprintln!("GAUSSWERK_TEST_PLY not set");
-        return;
-    };
+    let path = scene_var!("GAUSSWERK_TEST_PLY");
     let t = std::time::Instant::now();
-    let cloud = gw_io::read_splat_ply(&std::fs::read(path).unwrap()).unwrap();
+    let cloud = scene_ply(&path);
     let n = cloud.len();
     eprintln!("loaded {n} splats in {:?}", t.elapsed());
-    let Some(mut harness) = harness_with(cloud) else {
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     eprintln!("status: {}", harness.state().toasts.status);
     let view = harness.state().viewport.rect;
 
@@ -484,10 +461,7 @@ fn large_scene_selection_timing() {
 /// used last, then on to the next one; Shift+Q back.
 #[test]
 fn q_cycles_the_selection_tools_and_brings_back_the_last_one() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let mut press = |key_: Key, modifiers| {
         key(&mut harness, key_, modifiers);
         harness.state_mut().active_tool_name().unwrap()
@@ -507,10 +481,7 @@ fn q_cycles_the_selection_tools_and_brings_back_the_last_one() {
 
 #[test]
 fn lasso_selects_what_it_encloses() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     rail_pick(&mut harness, "Lasso Select (Q)");
     harness.step();
     // Around the grid's left half (x < 0), in a few strokes.
@@ -563,10 +534,7 @@ fn two_grids() -> SplatCloud {
 
 #[test]
 fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
-    let Some(mut harness) = harness_with(two_grids()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(two_grids()));
     rail_pick(&mut harness, "Brush Select (Q)");
     harness.step();
     let stroke = |harness: &mut Harness<'_, GausswerkApp>| {
@@ -592,10 +560,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
 
     // On the surface, only the grid in front, under the stroke. (The test
     // window is narrow: scroll the options bar to the button first.)
-    harness.get_by_label("Surface").scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("Surface"));
     harness.get_by_label("Surface").click();
     harness.step();
     assert!(matches!(
@@ -614,10 +579,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
 
 #[test]
 fn range_depth_limit_grays_out_what_it_cannot_reach() {
-    let Some(mut harness) = harness_with(two_grids()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(two_grids()));
     rail_pick(&mut harness, "Brush Select (Q)");
     harness.step();
     let view = harness.state().camera.view_matrix();
@@ -694,10 +656,7 @@ fn is_amber(p: [u8; 4]) -> bool {
 fn outer_shell_selects_the_inside() {
     use glam::Vec3;
     use gw_core::mesh::{Mesh, MeshScene};
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     // A house with a box inside, both open underneath (10 triangles each).
     let house = open_box(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0));
     let inside = open_box(Vec3::new(-0.3, 0.7, -0.3), Vec3::new(0.3, 1.3, 0.3));
@@ -733,10 +692,7 @@ fn outer_shell_selects_the_inside() {
     shot(&mut harness, "outer_shell_preview");
     assert!(is_red(pixel_at(&mut harness, center)), "the preview shows");
     // The panel is small in the test window: scroll to the checkbox (animated).
-    harness.get_by_label("Preview").scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("Preview"));
     harness.get_by_label("Preview").click();
     harness.step();
     assert!(
@@ -746,12 +702,9 @@ fn outer_shell_selects_the_inside() {
     harness.get_by_label("Preview").click();
     harness.step();
 
-    harness
-        .get_by_label("Select hidden faces Enter")
-        .scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| {
+        h.get_by_label("Select hidden faces Enter")
+    });
     harness.get_by_label("Select hidden faces Enter").click();
     harness.step();
     harness.step();
@@ -770,12 +723,7 @@ fn outer_shell_selects_the_inside() {
     set_modifiers(&mut harness, Modifiers::NONE);
     assert_eq!(doc(&harness).selected_face_count(), 9);
 
-    harness
-        .get_by_label("Split off selected faces")
-        .scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("Split off selected faces"));
     harness.get_by_label("Split off selected faces").click();
     harness.step();
     harness.step();
@@ -841,10 +789,7 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
         };
         *dc = gw_core::encoding::rgb_to_sh_dc(color);
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     let is_left = |i: usize| i % 100 < 50;
     let is_bottom = |i: usize| i / 100 < 50;
 
@@ -879,10 +824,7 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
             .label("Color")
     };
     // The test window is narrow: scroll the bar to the field (animated).
-    harness.get(field()).scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get(field()));
     let at = harness.get(field()).rect().center();
     // 0.5 per 300 points: 36 points take 0.08 to 0.02.
     drag(&mut harness, at, at + egui::vec2(-36.0, 0.0));
@@ -928,10 +870,7 @@ fn select_by_attributes_combines_rules_live() {
         let column = (i % 100) as f32 / 99.0;
         *s = [(0.002 + 0.01 * column).ln(); 3];
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     let panels = panel_infos(&mut harness.state_mut().registry);
     assert!(column::is_command(&panels, "Select by Attributes"));
     open_panel(&mut harness, "Select by Attributes");
@@ -962,22 +901,18 @@ fn select_by_attributes_combines_rules_live() {
     // And in the upper half: a Height rule, dragged on its histogram from
     // the middle past the right edge (no upper limit). The panel is small in
     // the test window: widgets are scrolled into view first (it animates).
-    let add = format!("{} Add rule", icons::PLUS);
-    harness.get_by_label(&add).scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
-    harness.get_by_label(&add).click();
+    // Leaked: the node `scroll_into_view`'s finder returns borrows the label
+    // for as long as it borrows the harness, which a local string doesn't live.
+    let add: &'static str = format!("{} Add rule", icons::PLUS).leak();
+    scroll_into_view(&mut harness, |h| h.get_by_label(add));
+    harness.get_by_label(add).click();
     harness.step();
     harness.step();
     harness.get_by_label("Height").click();
     for _ in 0..5 {
         harness.step();
     }
-    harness.get_by_label("Height histogram").scroll_to_me();
-    for _ in 0..30 {
-        harness.step();
-    }
+    scroll_into_view(&mut harness, |h| h.get_by_label("Height histogram"));
     let histogram = harness.get_by_label("Height histogram").rect();
     drag(
         &mut harness,
@@ -1014,10 +949,7 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
         cloud.opacities.push(6.0);
         cloud.sh_dc.push([0.0; 3]);
     }
-    let Some(mut harness) = harness_with(cloud.clone()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud.clone()));
     // Nearest first.
     let eye_z = harness.state().camera.eye().z;
     let order: Vec<usize> = if eye_z > 0.0 {
@@ -1080,10 +1012,7 @@ fn a_click_selects_in_the_layer_it_hits_and_a_box_in_the_active_one() {
     };
     let mut both = splat(-0.5);
     both.append(&splat(0.5));
-    let Some(mut harness) = harness_with(both) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(both));
     let hide = Edit::SetStates {
         splats: Splats::Indices(vec![1]),
         change: gw_core::StateChange::Delete,
@@ -1143,10 +1072,7 @@ fn linked_selection_follows_touching_splats() {
         cloud.opacities.push(4.0);
         cloud.sh_dc.push([0.0; 3]);
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     let select = Edit::Select {
         splats: Splats::Indices(vec![0]),
         mode: SelectionMode::Set,
@@ -1246,10 +1172,7 @@ fn box_on_floor() -> (SplatCloud, usize) {
 #[test]
 fn separate_selects_a_box_apart_from_its_floor() {
     let (cloud, floor) = box_on_floor();
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     {
         // Looking down at the box's top.
         let camera = &mut harness.state_mut().camera;

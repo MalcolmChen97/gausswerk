@@ -8,10 +8,7 @@ use super::*;
 #[cfg(feature = "example-plugin")]
 #[test]
 fn an_inactive_tool_draws_its_overlay() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.5, 0.0));
     // The pin's color (`probe_tool::PIN`) just around `at`: while the tool
     // is active, the hover ring darkens its very center.
@@ -59,10 +56,7 @@ fn an_inactive_tool_draws_its_overlay() {
 #[cfg(feature = "example-plugin")]
 #[test]
 fn the_example_plugins_panels_and_menu_item_work() {
-    let Some(mut harness) = harness_with(grid_cloud()) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let panels = panel_infos(&mut harness.state_mut().registry);
@@ -104,7 +98,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     check_height_filter(&mut harness);
 
     // Its file format: an XYZ point cloud imported as a layer of splats.
-    let path = std::env::temp_dir().join(format!("gw_points_{}.xyz", std::process::id()));
+    let path = temp_path("points.xyz");
     std::fs::write(
         &path,
         "0 0 0 255 0 0
@@ -135,7 +129,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert_eq!(doc(&harness).splats().len(), 10_000);
 
     // Its mesh format: an OFF square imported as a mesh layer.
-    let path = std::env::temp_dir().join(format!("gw_square_{}.off", std::process::id()));
+    let path = temp_path("square.off");
     std::fs::write(&path, "OFF\n4 1 0\n0 0 0\n1 0 0\n1 1 0\n0 1 0\n4 0 1 2 3\n").unwrap();
     let layers = doc(&harness).layers().len();
     harness
@@ -279,11 +273,8 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
 #[cfg(feature = "example-plugin")]
 #[test]
 fn the_example_project_format_opens_a_scene() {
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
-    let path = std::env::temp_dir().join(format!("gw_scene_{}.xyzs", std::process::id()));
+    let mut harness = or_skip!(harness());
+    let path = temp_path("scene.xyzs");
     let scene = "XYZ scene
 camera 0 -2 5 0 0 0 +Z
 layer Red
@@ -348,10 +339,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
             *o = -4.0;
         }
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
     let app = harness.state_mut();
     app.registry
@@ -402,10 +390,7 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/sandboxed-tests/dropped-in-app");
     let _ = std::fs::remove_dir_all(&dir);
@@ -461,12 +446,9 @@ fn a_sandboxed_plugins_format_opens_a_file_in_the_app() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     register_wasm_example(harness.state_mut(), component);
-    let path = std::env::temp_dir().join(format!("gausswerk_test_{}.xyz", std::process::id()));
+    let path = temp_path("square.xyz");
     let square = "# a red square\n0 0 0 255 0 0\n1 0 0 255 0 0\n0 1 0 255 0 0\n1 1 0 255 0 0\n";
     std::fs::write(&path, square).unwrap();
     let ctx = harness.ctx.clone();
@@ -493,12 +475,9 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     register_wasm_example(harness.state_mut(), component);
-    let root = std::env::temp_dir().join(format!("gausswerk_test_mesh_{}", std::process::id()));
+    let root = temp_path("mesh");
     let dir = root.join("model");
     std::fs::create_dir_all(dir.join("parts")).unwrap();
     let triangle = "solid tri\nfacet normal 0 0 1\nouter loop\n\
@@ -558,10 +537,7 @@ fn a_sandboxed_plugins_job_and_gpu_work_chain_in_the_app() {
     // the one moved away.
     let mut cloud = grid_cloud();
     cloud.positions[0] = [0.0, 0.0, 5.0];
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     let app = harness.state_mut();
     register_wasm_example(app, component);
     app.show_panel("Isolated Splats");
@@ -622,10 +598,7 @@ fn a_sandboxed_plugins_job_softens_view_dependent_color_in_the_app() {
         *v = (k % 9) as f32 * 0.1;
     }
     let before = cloud.sh_rest.clone();
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     register_wasm_example(harness.state_mut(), component);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
@@ -660,10 +633,7 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
         *dc = [if i % 10 == 1 { 1.8 } else { 0.0 }; 3];
     }
-    let Some(mut harness) = harness_with(cloud) else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness_with(cloud));
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     harness.state_mut().run_menu_item("Select Brightest 10%");
@@ -697,10 +667,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     let total = doc(&harness).splats().len();
@@ -757,10 +724,7 @@ fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     let app = harness.state_mut();
     register_wasm_example(app, component);
     let brush = app
@@ -790,10 +754,7 @@ fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     key(&mut harness, Key::X, Modifiers::NONE);
@@ -841,10 +802,7 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     let Some(component) = wasm_example() else {
         return;
     };
-    let Some(mut harness) = harness() else {
-        eprintln!("no GPU adapter; skipping");
-        return;
-    };
+    let mut harness = or_skip!(harness());
     register_wasm_example(harness.state_mut(), component);
     harness.step();
     let app = harness.state_mut();
