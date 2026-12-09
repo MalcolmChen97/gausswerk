@@ -17,6 +17,8 @@ enforce, add the check with the fix (AGENTS.md, "Architecture rules").
   `CLIPPY_CONF_DIR`): lower a threshold once few are over it.
 - The longest files outside tests: a contributor reads a whole file to change one thing in it.
 - `GAUSSWERK_TEST_*` variables that `docs/notes/testing.md` doesn't list.
+- Comment lines added since the last release whose words may tell history
+  (`scripts/history-words.sh`, which the pre-commit hook runs on each commit too).
 - Paths in backticks, in the docs and in comments, that name no file.
 
 ## Read

@@ -29,6 +29,10 @@ for var in $(git grep -h -o 'GAUSSWERK_TEST_[A-Z0-9_]*[A-Z0-9]' -- crates | sort
   grep -q -e "$var" -e "\`_${var#GAUSSWERK_TEST_}\`" docs/notes/testing.md || echo "$var"
 done
 
+tag=$(git describe --tags --abbrev=0)
+section "Comment lines since $tag that may tell history"
+scripts/history-words.sh "$tag"
+
 section "Paths in backticks that name no file"
 files=$(git ls-files)
 git grep -o -E '`[A-Za-z0-9_./-]+/[A-Za-z0-9_.-]+\.(rs|md|wgsl|wit|toml|sh|yml)`' \
