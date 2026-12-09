@@ -69,8 +69,9 @@ issue numbers, conversations, files outside the repo, line numbers.
 ## Syntax
 
 - Rust: `//!` at the top of a module, `///` above items, `//` inside bodies. Link items in
-  brackets (`[`Document::snapshot`]`) rather than plain backticks, so rustdoc can tell when
-  one is renamed. A doc comment belongs to the item right below it: when adding an item
+  brackets (`[`Document::snapshot`]`) rather than plain backticks, so the docs' build
+  (`scripts/check.sh`, CI) fails when one is renamed. An item that only some builds have
+  (`#[cfg(test)]`, the web's) goes in plain backticks. A doc comment belongs to the item right below it: when adding an item
   between a doc and its item, move the doc.
 - WGSL: `//`. A shader file opens with what it holds and which files it's prepended to.
 - WIT: the `///` docs are the contract guests read; changes to them follow the WIT file's

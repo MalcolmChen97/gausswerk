@@ -75,7 +75,7 @@ pub enum Edit {
     /// their layers' meshes.
     SetFaceStates { faces: Faces, change: StateChange },
     /// Moves the selectable faces among `faces` to a new mesh layer per
-    /// layer that has some, named "<name> part", with the same transform and
+    /// layer that has some, named `"<name> part"`, with the same transform and
     /// settings, shown above the active layer.
     SplitOffFaces { faces: Faces },
     /// Sets values of the selectable splats among `splats`: each list in

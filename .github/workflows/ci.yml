@@ -68,6 +68,10 @@ jobs:
         run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
       - name: The app without its default features
         run: cargo check -p gausswerk --no-default-features
+      - name: Docs' links
+        run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin
+        env:
+          RUSTDOCFLAGS: -D warnings
       # One build for both: the workspace's tests, and the app's with sandboxed and
       # example plugins (the app's tests are GPU tests, so most of them skip here).
       - name: Tests

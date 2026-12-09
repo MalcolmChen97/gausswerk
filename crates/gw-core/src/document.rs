@@ -496,7 +496,7 @@ impl Document {
     // `Arc::make_mut`, which copies it first if a snapshot shares it.
 
     /// Opens the splats for changing in place, marking those `touch` names
-    /// as changed. Write only those: [`crate::assert_undoes`] checks it in
+    /// as changed. Write only those: [`crate::assert_edit_undoes`] checks it in
     /// tests.
     pub fn edit_splats<'t>(&mut self, touch: impl Into<Touch<'t>>) -> SplatsEdit<'_> {
         touch.into().mark(&mut self.dirty.splats);
@@ -760,7 +760,7 @@ impl Document {
     }
 
     /// What is marked changed, without taking it (for tests that check
-    /// marking, like [`crate::assert_undoes`]).
+    /// marking, like [`crate::assert_edit_undoes`]).
     pub fn dirty(&self) -> &Dirty {
         &self.dirty
     }

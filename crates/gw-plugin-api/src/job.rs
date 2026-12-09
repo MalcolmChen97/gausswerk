@@ -220,10 +220,10 @@ pub struct FolderJob {
 pub type FolderWork =
     Box<dyn FnOnce(std::path::PathBuf, &Progress) -> Result<JobOutput, JobError> + Send + 'static>;
 
-/// What [`EditorContext::run_view_job`] draws: the splats seen from
+/// What [`crate::EditorContext::run_view_job`] draws: the splats seen from
 /// `cameras`, as `output` says. They're drawn as captured: placed and
 /// cropped as in the viewport, but without the scene's relighting, exposure,
-/// contact shadows, tints, previews or [`EditorContext::set_splat_colors`].
+/// contact shadows, tints, previews or [`crate::EditorContext::set_splat_colors`].
 /// [`ViewOutput::Shown`] draws the whole scene as the viewport shows it
 /// instead, lit, with its meshes: of the fields below, only `cameras`,
 /// `layers`, `mip_filter` and `max_sh_degree` apply to it.
@@ -270,7 +270,7 @@ impl ViewRequest {
 }
 
 /// What a [`ViewJob`] does with its views: the two closures of
-/// [`EditorContext::run_view_job`] behind one trait object, so that
+/// [`crate::EditorContext::run_view_job`] behind one trait object, so that
 /// [`crate::ToolAction`] needn't name their types (each closure has a type
 /// of its own). Called by the app.
 pub trait ViewSink: Send {
@@ -319,7 +319,7 @@ pub trait ViewSink: Send {
 /// Work on views that must be done on the UI thread, a view at a time, and
 /// that ends in its own time: for what only that thread may touch, such as
 /// the browser's video encoder, whose output comes back through the page's
-/// events ([`EditorContext::run_view_job_on_ui`]). Keep each call short:
+/// events ([`crate::EditorContext::run_view_job_on_ui`]). Keep each call short:
 /// the interface waits for it.
 pub trait ViewsOnUi: Send + 'static {
     /// View `index` is back; they come in the cameras' order. An error ends
@@ -367,7 +367,7 @@ where
     }
 }
 
-/// The sink of [`EditorContext::run_view_job`].
+/// The sink of [`crate::EditorContext::run_view_job`].
 pub(crate) fn view_sink<T: Send + 'static>(
     views: usize,
     each: impl FnMut(usize, ViewImage) -> T + Send + 'static,
@@ -383,7 +383,7 @@ pub(crate) fn view_sink<T: Send + 'static>(
 /// How many views a stream's sink hands on ahead of its work.
 const STREAM_AHEAD: usize = 4;
 
-/// The views of [`EditorContext::run_view_stream`] as they come, in the
+/// The views of [`crate::EditorContext::run_view_stream`] as they come, in the
 /// cameras' order: an iterator of each view's index and image that waits
 /// for the next one to be drawn. It ends after the last; if the views stop
 /// before it (the job was cancelled, or a view couldn't be drawn), it
@@ -434,7 +434,7 @@ impl Iterator for ViewStream {
     }
 }
 
-/// [`ViewSink`] for [`EditorContext::run_view_stream`]: views are handed
+/// [`ViewSink`] for [`crate::EditorContext::run_view_stream`]: views are handed
 /// on in the cameras' order (they may come back out of it), through a
 /// channel to work started beforehand, or held for work run after.
 struct StreamSink<Work> {
@@ -516,7 +516,7 @@ where
     }
 }
 
-/// The sink of [`EditorContext::run_view_stream`].
+/// The sink of [`crate::EditorContext::run_view_stream`].
 pub(crate) fn stream_sink(
     views: usize,
     work: impl FnOnce(ViewStream, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
@@ -531,7 +531,7 @@ pub(crate) fn stream_sink(
     })
 }
 
-/// [`ViewSink`] for [`EditorContext::run_view_job_on_ui`]: views handed to
+/// [`ViewSink`] for [`crate::EditorContext::run_view_job_on_ui`]: views handed to
 /// the work in the cameras' order as they come.
 struct UiSink<Work> {
     work: Work,
@@ -581,7 +581,7 @@ impl<Work: ViewsOnUi> ViewSink for UiSink<Work> {
     }
 }
 
-/// The sink of [`EditorContext::run_view_job_on_ui`].
+/// The sink of [`crate::EditorContext::run_view_job_on_ui`].
 pub(crate) fn ui_sink(views: usize, work: impl ViewsOnUi) -> Box<dyn ViewSink> {
     Box::new(UiSink {
         work,

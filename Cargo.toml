@@ -70,6 +70,11 @@ excessive_nesting = "allow"
 # Tried and left out: `struct_excessive_bools`, whose hits are settings
 # structs of checkboxes, fine as they are.
 
+[workspace.lints.rustdoc]
+# The docs are built with the private items (`scripts/check.sh`, CI), where a
+# public item's doc can point at the private one that explains it.
+private_intra_doc_links = "allow"
+
 [workspace.dependencies]
 gw-core = { path = "crates/gw-core" }
 gw-io = { path = "crates/gw-io" }

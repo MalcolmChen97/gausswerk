@@ -1,7 +1,7 @@
 //! The open command and the open page.
 //!
-//! A command, a dialog panel ([`gw_plugin_api::Panel::is_dialog`]) set up
-//! and run now and then, such as Decimate, shows in a panel at the
+//! A command ([`gw_plugin_api::PanelKind::Command`]), set up and run now
+//! and then, such as Decimate, shows in a panel at the
 //! viewport's lower left, right of the rail, brought up from the rail, the
 //! palette or the selection bar. One is open at a time: opening another
 //! closes it. A page (`column.rs`) opens in the context area in the

@@ -327,7 +327,7 @@ impl PanelJob {
 }
 
 /// A length in the scene's units as meters or centimeters, if the scene's
-/// scale is known (`units_per_meter`, [`gw_core::Document::units_per_meter`]),
+/// scale is known (`units_per_meter`, [`gw_core::Snapshot::units_per_meter`]),
 /// else in units: "25.0 cm", "2.500 m", "0.1234 units".
 pub fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
     match units_per_meter {

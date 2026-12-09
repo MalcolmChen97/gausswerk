@@ -816,7 +816,7 @@ fn time_of(ticks: u64) -> Duration {
 /// Gives the store's next call `ticks` of the clock to run. wcmp has no
 /// clock: there a call isn't stopped, but one that ran too long switches the
 /// plugin off once it returns (`Running::call`), and one that never returns
-/// leaves its mark ([`CallMarks`]).
+/// leaves its mark (`CallMarks`).
 fn deadline(store: &mut Store<State>, ticks: u64) {
     // One tick more: the clock's next tick may come right after the call
     // starts, so `ticks` of them could make up to a tick less than the

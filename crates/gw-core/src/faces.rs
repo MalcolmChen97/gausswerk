@@ -826,7 +826,7 @@ pub(crate) fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
 
 /// Moves the selectable faces among those `target` gives for each placed
 /// primitive (bits as in [`FaceBits::words`]) to a new layer per mesh layer
-/// that has some ("<name> part", with the same transform and settings);
+/// that has some (`"<name> part"`, with the same transform and settings);
 /// `None` if there are none.
 pub(crate) fn split_off_faces_where(
     name: &str,
@@ -874,8 +874,8 @@ pub(crate) fn split_off_faces_where(
 
 /// The selected faces of each mesh layer that has some, as a layer of their
 /// own: the layer (its name, transform and settings) holding only those
-/// faces, as [`split_off_selected_faces`] makes it, leaving the document as
-/// it is. For copying; [`select_added_faces`] selects them once pasted.
+/// faces, leaving the document as it is. For copying: an
+/// [`Edit::AddLayer`](crate::Edit::AddLayer) with `select` selects them once pasted.
 pub fn copy_selected_faces(doc: &Document) -> Vec<Layer> {
     (0..doc.layers().len())
         .filter_map(|index| {

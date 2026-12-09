@@ -99,7 +99,7 @@ pub struct FrameParams {
     /// [`crate::relight`]); `None` shows them as captured.
     pub relight: Option<Relight>,
     /// A world plane (normal xyz, offset w: `dot(n, p) + w = 0`) to split
-    /// the draw at, for [`SplatRenderer::paint_part`]: the ground grid's, so
+    /// the draw at, for [`SplatRenderer::paint_chunked`]: the ground grid's, so
     /// it can be drawn between the splats beyond it and those in front.
     pub split_plane: Option<Vec4>,
     /// A plugin's colors for the drawn splats, mixed into theirs after

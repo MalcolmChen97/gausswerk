@@ -75,7 +75,7 @@ struct PartDraw {
 /// flagged with the part's own vertices: a highlight lands on the faces
 /// drawn only if it draws the very vertices they were drawn with.
 enum PartFaces {
-    /// Some of the primitive's own, a bit each ([`Triangles::faces`]).
+    /// Some of the primitive's own, a bit each ([`gw_core::faces::Triangles::faces`]).
     Subset(Arc<[u32]>),
     /// A patch's: for each of its triangles, the primitive's it is.
     Patch(Vec<u32>),

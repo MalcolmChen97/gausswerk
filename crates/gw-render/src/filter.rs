@@ -389,7 +389,7 @@ pub fn check(source: &str) -> Result<(), String> {
     check_kind(Kind::Keep, source)
 }
 
-/// Checks a values shader with naga, like [`check`], for
+/// Checks a values shader with naga, as `check` does a filter's, for
 /// `fn value(i: u32) -> f32`.
 pub fn check_values(source: &str) -> Result<(), String> {
     check_kind(Kind::Value, source)

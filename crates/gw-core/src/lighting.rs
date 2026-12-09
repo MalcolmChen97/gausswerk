@@ -114,7 +114,7 @@ impl LightingSettings {
     }
 
     /// The direction towards the sun in world space, for a scene whose up
-    /// direction is `up_frame`'s +Y ([`crate::CameraFocus::up_frame`]).
+    /// direction is `up_frame`'s +Y (`gw_plugin_api::CameraFocus::up_frame`).
     pub fn sun_direction(&self, up_frame: Quat) -> Vec3 {
         let (azimuth, elevation) = (
             self.sun_azimuth.to_radians(),

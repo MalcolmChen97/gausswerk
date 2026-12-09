@@ -47,8 +47,8 @@ impl GausswerkApp {
     }
 
     /// Leaves the open command with handles for the tool used before it:
-    /// `cancel`, dropping what it placed ([`Tool::cancel`]); otherwise
-    /// keeping it, a pending edit applied ([`Tool::take_pending`]).
+    /// `cancel`, dropping what it placed ([`gw_plugin_api::Tool::cancel`]); otherwise
+    /// keeping it, a pending edit applied ([`gw_plugin_api::Tool::take_pending`]).
     pub(super) fn leave_tool_command(&mut self, cancel: bool) {
         let Some(i) = self.dialogs.tool_command() else {
             return;
@@ -64,7 +64,7 @@ impl GausswerkApp {
     }
 
     /// The command panel of the command with handles `i`: its name, its
-    /// settings ([`Tool::options_ui`]) and its footer. Returns where it is.
+    /// settings ([`gw_plugin_api::Tool::options_ui`]) and its footer. Returns where it is.
     pub(super) fn tool_command_panel(
         &mut self,
         ctx: &egui::Context,

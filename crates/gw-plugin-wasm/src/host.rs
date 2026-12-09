@@ -43,7 +43,7 @@ scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
 scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
 
 /// What a plugin reads of the document lent to it: a [`Snapshot`] of the
-/// app's, or a [`Copied`] one.
+/// app's, or a `Copied` one.
 pub(crate) trait Doc {
     fn splats(&self) -> &SplatCloud;
     /// Each splat's layer.

@@ -4,7 +4,7 @@
 //!
 //! A panel draws itself with egui every frame it's shown and gets an
 //! [`EditorContext`]: the document (read-only) and ways to ask the app for
-//! things. Edits are [`gw_core::Edit`]s handed over with `ctx.edit`, so
+//! things. Edits are [`gw_plugin_api::gw_core::Edit`]s handed over with `ctx.edit`, so
 //! they land in the undo history like every built-in edit.
 //!
 //! Its settings are value lines ([`value_line`]), as the built-in

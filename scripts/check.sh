@@ -38,6 +38,8 @@ step "Clippy, the app with its optional features" \
 step "Clippy, the web build" \
   cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features
+# Links in doc comments to items that were renamed or moved.
+step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin
 if command -v cargo-deny >/dev/null; then
   step "Dependency licenses, bans and sources" cargo deny check licenses bans sources
   # A warning on CI too, so a new advisory doesn't block every change.
