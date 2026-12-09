@@ -1,7 +1,7 @@
 //! The selection pipeline: a stroke's steps sent to the GPU, its hits read
 //! back and turned into one undoable edit (or handed to the tool or plugin
 //! that asked), the mesh faces it touches, and the faces highlighted
-//! meanwhile.
+//! meanwhile; and soft selection's field around the selection.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,6 +11,7 @@ use glam::Vec3;
 use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
+use gw_core::soft::SoftField;
 use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{HighlightFaces, SelectionRequest};
@@ -31,6 +32,19 @@ pub(super) struct Selecting {
     pub(super) amendable: Option<(SelectionKey, Id, u64)>,
     /// The faces of the last selection stroke, for the next one to reuse.
     pub(super) last_face_stroke: Option<FaceStroke>,
+    /// Soft selection's field around the selection, and what it was made
+    /// for.
+    soft_field: Option<(SoftFieldKey, Arc<SoftField>)>,
+}
+
+/// What a soft selection field was made for: it's made again when any of
+/// it changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SoftFieldKey {
+    document: Id,
+    revision: u64,
+    /// The radius's bits, so that equal means the same radius exactly.
+    radius_bits: u32,
 }
 
 impl Selecting {
@@ -83,6 +97,39 @@ pub(super) struct PendingSelection {
 pub(super) type FacePreview = Vec<(PlacedPrimitive, Id, HighlightFaces)>;
 
 impl GausswerkApp {
+    /// Soft selection's field around the selection if it applies now: on,
+    /// with a tool that uses it, and something selected. Made again when
+    /// the document or the radius changes.
+    pub(super) fn soft_field(&mut self) -> Option<Arc<SoftField>> {
+        let settings = self.shared.transform_settings;
+        let uses = !self.target.editing_axes
+            && self
+                .active_tool
+                .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
+        let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
+        let doc = self
+            .document
+            .as_ref()
+            .filter(|_| settings.soft && uses && selected);
+        let Some(doc) = doc else {
+            self.selecting.soft_field = None;
+            return None;
+        };
+        let key = SoftFieldKey {
+            document: doc.id(),
+            revision: doc.revision(),
+            radius_bits: settings.soft_radius.to_bits(),
+        };
+        if let Some((k, field)) = &self.selecting.soft_field
+            && *k == key
+        {
+            return Some(Arc::clone(field));
+        }
+        let field = Arc::new(SoftField::around_selection(doc, settings.soft_radius)?);
+        self.selecting.soft_field = Some((key, Arc::clone(&field)));
+        Some(field)
+    }
+
     /// Takes one step of a selection stroke (a tool's, a panel's or a
     /// filter's, [`gw_plugin_api::ToolAction::Select`]): starts the stroke
     /// on its first, works out the faces it touches, and returns the step

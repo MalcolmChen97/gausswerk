@@ -47,8 +47,6 @@ use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::lighting::LightingSettings;
-use gw_core::mesh::Id;
-use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
 use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, RequestId, ToolAction};
 use gw_render::{
@@ -143,9 +141,6 @@ pub struct GausswerkApp {
     /// What the GPU's mesh cache and the face highlights were last made
     /// from.
     meshes: frame::MeshCaches,
-    /// Soft selection's field around the selection, and what it was made
-    /// for.
-    soft_field: Option<(SoftFieldKey, Arc<SoftField>)>,
     /// The scene's file and whether it's saved, and quitting with unsaved
     /// work.
     project: project::ProjectState,
@@ -163,16 +158,6 @@ pub struct GausswerkApp {
     /// Asks the user for places in the file system; tests answer
     /// themselves.
     pickers: Pickers,
-}
-
-/// What a soft selection field was made for: it's made again when any of
-/// it changes.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SoftFieldKey {
-    document: Id,
-    revision: u64,
-    /// The radius's bits, so that equal means the same radius exactly.
-    radius_bits: u32,
 }
 
 /// Range of the field-of-view setting, in degrees (vertical).
@@ -333,7 +318,6 @@ impl GausswerkApp {
             synced: edit::Synced::default(),
             events: Vec::new(),
             meshes: frame::MeshCaches::default(),
-            soft_field: None,
             project: project::ProjectState::default(),
             windows: about::HelpWindows::default(),
             panels_hidden: false,
@@ -585,7 +569,6 @@ impl GausswerkApp {
         self.synced = edit::Synced::default();
         self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
-        self.soft_field = None;
         self.project.path = None;
     }
 
@@ -655,39 +638,6 @@ impl GausswerkApp {
             self.edit("Set Units", Edit::SetUnits { per_meter: new });
         }
         true
-    }
-
-    /// Soft selection's field around the selection if it applies now: on,
-    /// with a tool that uses it, and something selected. Made again when
-    /// the document or the radius changes.
-    fn soft_field(&mut self) -> Option<Arc<SoftField>> {
-        let settings = self.shared.transform_settings;
-        let uses = !self.target.editing_axes
-            && self
-                .active_tool
-                .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
-        let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
-        let doc = self
-            .document
-            .as_ref()
-            .filter(|_| settings.soft && uses && selected);
-        let Some(doc) = doc else {
-            self.soft_field = None;
-            return None;
-        };
-        let key = SoftFieldKey {
-            document: doc.id(),
-            revision: doc.revision(),
-            radius_bits: settings.soft_radius.to_bits(),
-        };
-        if let Some((k, field)) = &self.soft_field
-            && *k == key
-        {
-            return Some(Arc::clone(field));
-        }
-        let field = Arc::new(SoftField::around_selection(doc, settings.soft_radius)?);
-        self.soft_field = Some((key, Arc::clone(&field)));
-        Some(field)
     }
 
     /// Edits wait for an in-flight selection, which was computed against the
