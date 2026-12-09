@@ -89,12 +89,8 @@ pub struct GausswerkApp {
     /// The environment loaded, one being captured from the splats, and what
     /// relighting with it needs.
     environment: environment::EnvironmentState,
-    /// The lighting a file opened as a new scene starts with: the last
-    /// scene's, kept between sessions (a project has its own).
-    new_scene_lighting: LightingSettings,
-    /// The environment map a file opened as a new scene starts with: the
-    /// last scene's, or one read without a scene (`None`: the default sky).
-    new_scene_environment: Option<Arc<HdrImage>>,
+    /// How a file opened as a new scene starts lit.
+    new_scene: environment::NewScene,
     /// What the active tool previews this frame (`shared.tool_preview`
     /// next frame).
     next_tool_preview: Option<Mat4>,
@@ -297,8 +293,7 @@ impl GausswerkApp {
             navigation: Navigation::default(),
             shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
-            new_scene_lighting: LightingSettings::default(),
-            new_scene_environment: None,
+            new_scene: environment::NewScene::default(),
             next_tool_preview: None,
             theme: Theme::default(),
             column: column::Column::default(),
@@ -454,7 +449,7 @@ impl GausswerkApp {
     pub(super) fn scene_lighting(&self) -> &LightingSettings {
         self.document
             .as_ref()
-            .map_or(&self.new_scene_lighting, |doc| doc.lighting())
+            .map_or(&self.new_scene.lighting, |doc| doc.lighting())
     }
 
     /// The lighting to draw with: the scene's, or as a section previews it
@@ -471,7 +466,7 @@ impl GausswerkApp {
     pub(super) fn scene_environment(&self) -> Option<&Arc<HdrImage>> {
         self.document
             .as_ref()
-            .map_or(self.new_scene_environment.as_ref(), |doc| doc.environment())
+            .map_or(self.new_scene.environment.as_ref(), |doc| doc.environment())
     }
 
     /// Lights the scene with `image`, read from `path` (natively): an undo
@@ -489,7 +484,7 @@ impl GausswerkApp {
         }
         if reloaded || self.document.is_none() {
             self.toasts.status = format!("Environment: {}", image.name);
-            self.new_scene_environment = Some(image);
+            self.new_scene.environment = Some(image);
         } else if let Some(why) = self.busy().why_no_edit() {
             self.notify(Notice::Info, format!("{} not loaded: {why}", image.name));
         } else {
@@ -525,8 +520,7 @@ impl GausswerkApp {
             self.camera.frame_sphere(center, radius);
         }
         if let Some(old) = &self.document {
-            self.new_scene_lighting = old.lighting().clone();
-            self.new_scene_environment = old.environment().cloned();
+            self.new_scene.keep_from(old);
         }
         // Before the new scene is uploaded, so the GPU doesn't hold both.
         self.forget_scene();
@@ -547,8 +541,7 @@ impl GausswerkApp {
         }
         self.forget_scene();
         if let Some(doc) = self.document.take() {
-            self.new_scene_lighting = doc.lighting().clone();
-            self.new_scene_environment = doc.environment().cloned();
+            self.new_scene.keep_from(&doc);
         }
         self.project.saved = None;
         self.project.file_name.clear();

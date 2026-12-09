@@ -171,7 +171,7 @@ impl GausswerkApp {
             self.camera.fov_y = fov.clamp(MIN_FOV_DEGREES, MAX_FOV_DEGREES).to_radians();
         }
         if let Some(lighting) = lighting.0 {
-            self.new_scene_lighting = lighting;
+            self.new_scene.lighting = lighting;
         }
         if let Some(walk) = walk.0 {
             self.walk.settings = walk;

@@ -1,9 +1,14 @@
 //! What the app keeps about the environment the scene is lit with, beyond
 //! the map itself (the document's, `Snapshot::environment`; the Lighting
-//! plugin captures one from the splats through `EditorContext::run_view_job`).
+//! plugin captures one from the splats through `EditorContext::run_view_job`),
+//! and how a new scene starts lit.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use gw_core::Document;
+use gw_core::environment::HdrImage;
+use gw_core::lighting::LightingSettings;
 use gw_core::mesh::Id;
 
 use super::GausswerkApp;
@@ -25,6 +30,23 @@ pub(super) struct EnvironmentState {
     /// The map the renderer has (`Some(None)`: the default sky; `None`:
     /// none handed over yet).
     pub(super) uploaded: Option<Option<Id>>,
+}
+
+/// How a file opened as a new scene starts lit: as the last scene was, kept
+/// between sessions (a project has its own), or as read without a scene.
+#[derive(Default)]
+pub(super) struct NewScene {
+    pub(super) lighting: LightingSettings,
+    /// `None`: the default sky.
+    pub(super) environment: Option<Arc<HdrImage>>,
+}
+
+impl NewScene {
+    /// Starts new scenes lit as `doc` is.
+    pub(super) fn keep_from(&mut self, doc: &Document) {
+        self.lighting = doc.lighting().clone();
+        self.environment = doc.environment().cloned();
+    }
 }
 
 impl GausswerkApp {
