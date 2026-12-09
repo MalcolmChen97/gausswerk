@@ -576,9 +576,14 @@ impl EditState {
         if self.open {
             return Ok(());
         }
-        Err(
-            "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`".into(),
+        Err(concat!(
+            "edits can only be made during ",
+            crate::asking_calls!(),
+            ", ",
+            crate::tool_calls!(),
+            ", `hits` and `run-job`"
         )
+        .into())
     }
 
     /// Opens a step named `label`: the edits from here on are one.
@@ -1463,8 +1468,8 @@ fn into_cloud(values: SplatValues, n: usize) -> SplatCloud {
     }
 }
 
-/// Calls `f` (`run-menu-item`, `update`, `run-job`, or a tool's `input` or
-/// `hits`) with edits allowed.
+/// Calls `f` (one of [`crate::asking_calls`] or [`crate::tool_calls`], a
+/// tool's `hits` or `run-job`) with edits allowed.
 /// They're kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,

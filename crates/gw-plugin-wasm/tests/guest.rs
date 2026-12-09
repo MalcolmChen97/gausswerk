@@ -2088,12 +2088,13 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     let label = |id: &str| &widgets.iter().find(|w| w.id == id).unwrap().label;
     assert_eq!(
         label("job"),
-        "jobs can only be started from `run-menu-item`, `update` and a tool's `input`, `key`, \
-         `picked` or `gizmo-moved`"
+        "jobs can only be started from `run-menu-item`, `update`, `answered` and a tool's \
+         `input`, `key`, `picked` or `gizmo-moved`"
     );
     assert_eq!(
         label("edit"),
-        "edits can only be made during `run-menu-item`, `update`, `run-job`, `input` and `hits`"
+        "edits can only be made during `run-menu-item`, `update`, `answered`, a tool's `input`, \
+         `key`, `picked` or `gizmo-moved`, `hits` and `run-job`"
     );
     assert_eq!(
         label("ended"),
@@ -3073,8 +3074,8 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     // It asked for a pick too, which `hits` can't.
     assert_eq!(
         status,
-        "2 hits (picks, previews and gizmos can only be asked for during `input`, `key`, \
-         `picked` and `gizmo-moved`)"
+        "2 hits (picks, previews and gizmos can only be asked for during a tool's `input`, \
+         `key`, `picked` or `gizmo-moved`)"
     );
 }
 

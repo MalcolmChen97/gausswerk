@@ -2049,6 +2049,23 @@ impl MenuItem for WasmMenuItem {
     }
 }
 
+/// The calls [`allowing`] wraps, as the errors of what they allow name
+/// them.
+macro_rules! asking_calls {
+    () => {
+        "`run-menu-item`, `update`, `answered`"
+    };
+}
+pub(crate) use asking_calls;
+
+/// The calls [`allowing_tool`] wraps, as the errors name them.
+macro_rules! tool_calls {
+    () => {
+        "a tool's `input`, `key`, `picked` or `gizmo-moved`"
+    };
+}
+pub(crate) use tool_calls;
+
 /// Calls `f` (`run-menu-item`, a panel's `update` or `answered`) with
 /// `start-job`, edits and requests of the GPU allowed.
 fn allowing<R>(

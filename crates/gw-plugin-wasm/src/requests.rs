@@ -25,8 +25,12 @@ use crate::host::{State, span};
 /// The most requests one call may make.
 const MAX_ASKS: usize = 16;
 
-const NOT_NOW: &str = "GPU work can only be asked for during `run-menu-item`, `update`, `answered` \
-                       and a tool's `input`, `key`, `picked` or `gizmo-moved`";
+const NOT_NOW: &str = concat!(
+    "GPU work can only be asked for during ",
+    crate::asking_calls!(),
+    " and ",
+    crate::tool_calls!()
+);
 
 /// An answer, as the plugin reads it.
 #[derive(Debug)]

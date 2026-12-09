@@ -808,8 +808,9 @@ interface job-control {
     // Asks the app to run job `job` (the plugin's name for it) on `input`
     // once the current call returns, shown as `name` while it runs, with a
     // copy of the document as `options` say. Only during `run-menu-item`,
-    // `update` and a tool's `input`, `key`, `picked` or `gizmo-moved`, once
-    // per call, and dropped if the call fails; the error says why not.
+    // `update`, `answered` and a tool's `input`, `key`, `picked` or
+    // `gizmo-moved`, once per call, and dropped if the call fails; the error
+    // says why not.
     start-job: func(name: string, job: string, input: list<u8>, options: job-options) -> result<_, string>;
 
     // During `run-job`: the job's result, handed to the plugin's own
@@ -839,8 +840,8 @@ interface jobs {
 }
 
 // Edits to the splats themselves, asked for while `run-menu-item`,
-// `update`, `run-job` or a tool's `input`, `key`, `picked`, `gizmo-moved`
-// or `hits` runs.
+// `update`, `answered`, `run-job` or a tool's `input`, `key`, `picked`,
+// `gizmo-moved` or `hits` runs.
 //
 // Each edit is one undoable step named `label`, made once the call returns:
 // in the order asked, before the actions the call returns (so a `select`
@@ -1044,7 +1045,7 @@ interface editing {
 
 // What a plugin asks of the app that isn't an edit: a notice, another
 // tool, the active layer, a camera move. Asked for during a menu item, a
-// panel's `update` or a tool's call (`input`, `key`, `picked`,
+// panel's `update`, `answered` or a tool's call (`input`, `key`, `picked`,
 // `gizmo-moved` and `hits`), done once the call returns, after its
 // edits and actions, in the order asked; asked for at any other time (in
 // a job, say), they fail. Since 0.2.1.

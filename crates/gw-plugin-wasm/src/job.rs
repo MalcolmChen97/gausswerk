@@ -153,11 +153,13 @@ impl Host for State {
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
         } else if !state.open {
-            Err(
-                "jobs can only be started from `run-menu-item`, `update` and a tool's `input`, \
-                 `key`, `picked` or `gizmo-moved`"
-                    .into(),
+            Err(concat!(
+                "jobs can only be started from ",
+                crate::asking_calls!(),
+                " and ",
+                crate::tool_calls!()
             )
+            .into())
         } else if state.request.is_some() {
             Err("a job was started already in this call".into())
         } else {
@@ -199,8 +201,8 @@ impl HostProgress for State {
     }
 }
 
-/// Calls `f` (`run-menu-item`, `update` or `input`) with `start-job` allowed. A job
-/// it asks for is kept in the store for [`take`], unless the call fails.
+/// Calls `f` (one of [`crate::asking_calls`] or [`crate::tool_calls`]) with
+/// `start-job` allowed. A job it asks for is kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,

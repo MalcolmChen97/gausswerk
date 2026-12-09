@@ -18,9 +18,13 @@ const MAX_REQUESTS: usize = 64;
 /// The longest notice, in characters.
 const MAX_NOTICE: usize = 1000;
 
-const NOT_NOW: &str = "notices, tools, layers, camera moves and transforms can only be asked \
-                       for during `run-menu-item`, `update`, `input`, `key`, `picked`, \
-                       `gizmo-moved` and `hits` (not in a job)";
+const NOT_NOW: &str = concat!(
+    "notices, tools, layers, camera moves and transforms can only be asked for during ",
+    crate::asking_calls!(),
+    ", ",
+    crate::tool_calls!(),
+    " and `hits` (not in a job)"
+);
 
 /// Something asked of the app, checked.
 #[derive(Debug, PartialEq)]

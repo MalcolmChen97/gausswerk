@@ -104,6 +104,9 @@ only.
 ### Fixed
 
 - A file whose reader crashes is reported as an error, instead of loading forever.
+- Sandboxed plugins: the errors saying when edits, jobs and the app's actions can be asked
+  for name every call that allows them (`answered`, and a tool's `key`, `picked` and
+  `gizmo-moved`).
 
 ## 0.7.0
 

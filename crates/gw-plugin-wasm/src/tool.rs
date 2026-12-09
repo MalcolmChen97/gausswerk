@@ -215,8 +215,10 @@ impl tool_control::Host for State {
     }
 }
 
-const NOT_NOW: &str = "picks, previews and gizmos can only be asked for during `input`, `key`, \
-                       `picked` and `gizmo-moved`";
+const NOT_NOW: &str = concat!(
+    "picks, previews and gizmos can only be asked for during ",
+    crate::tool_calls!()
+);
 
 /// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
 /// picks, previews and gizmos allowed. They're kept in the store for

@@ -39,7 +39,7 @@
 //! The functions a plugin calls into the app (reading the document it's
 //! lent, [`editing`] the splats, starting a job with [`job_control`],
 //! [`tool_control`] for tools, [`app_control`] for notices, tools, layers and
-//! the camera, [`requests`] for a panel's GPU work and a job's end) are the generated ones, documented in the
+//! the camera, [`requests`] for GPU work and a job's end) are the generated ones, documented in the
 //! WIT file. The helpers here ([`chunks`], the constructors on [`Widget`],
 //! [`MenuItem`] and the rest) are plain Rust on top of them.
 
@@ -322,8 +322,7 @@ pub trait Plugin {
 
     // `answering`.
 
-    /// The app answered request `id`: GPU work one of the plugin's panels
-    /// asked for with [`requests::ask_hits`] or [`requests::ask_values`],
+    /// The app answered request `id`: GPU work the plugin asked for with [`requests::ask_hits`] or [`requests::ask_values`],
     /// read with [`read_hits`] or [`read_values`], or the end of a job
     /// asked for with [`requests::ask_job_ended`], read with
     /// [`requests::job_ended`] and [`read_job_result`] (only here).
