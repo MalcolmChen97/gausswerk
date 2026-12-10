@@ -64,10 +64,13 @@ fn the_example_plugins_panels_and_menu_item_work() {
     assert!(column::is_command(&panels, "Height Filter"));
     assert!(column::is_section(&panels, "Notes"));
     open_panel(&mut harness, "Thin Out");
+    // A background job, whose message is the result line once it ends.
     harness.get_by_label("Thin out selection Enter").click();
-    harness.run_steps(2);
+    finish_job(&mut harness);
+    harness.step();
     let kept = selected(&harness);
     assert!((4_500..5_500).contains(&kept), "kept {kept}");
+    harness.get_by_label_contains("Kept about 50 % of 10\u{a0}000 splats.");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
     close_dialog(&mut harness, "Thin Out");

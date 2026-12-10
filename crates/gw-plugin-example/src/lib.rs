@@ -1,9 +1,9 @@
 //! An example Gausswerk plugin, written only against `gw-plugin-api` (and its
 //! helpers in `gw-plugin-kit`), to
 //! copy when starting a new plugin: a small tool, three panels (one keeping
-//! settings between sessions, one keeping data in the document, one running
-//! rules and colors on the GPU), a menu item and three file formats (splats,
-//! a mesh and whole scenes).
+//! settings between sessions and running a background job, one keeping data
+//! in the document, one running rules and colors on the GPU), a menu item and
+//! three file formats (splats, a mesh and whole scenes).
 //! See `docs/plugins.md`.
 //!
 //! The app loads it with its `example-plugin` Cargo feature:

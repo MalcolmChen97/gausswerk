@@ -8,7 +8,7 @@
 //! [`EditorContext`] and edit through `ctx.edit`.
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{EditorContext, Menu, MenuItem};
+use gw_plugin_api::{EditorContext, Menu, MenuItem, Progress};
 
 use crate::thin_out;
 
@@ -51,7 +51,9 @@ impl MenuItem for HalveSelection {
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
         self.runs += 1;
-        if let Some(edit) = thin_out(ctx.document(), 0.5, self.runs) {
+        // Run here and now rather than as a job: a progress nobody watches
+        // or cancels.
+        if let Ok(Some(edit)) = thin_out(ctx.document(), 0.5, self.runs, &Progress::default()) {
             ctx.edit("Halve Selection", edit);
         }
     }

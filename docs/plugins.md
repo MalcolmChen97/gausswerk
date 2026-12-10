@@ -19,7 +19,7 @@ you, and it goes into the API for everyone.
 This guide gives the overview. Each trait method and request is described in its doc
 comment (`cargo doc -p gw-plugin-api --open`). Start from `crates/gw-plugin-example`, a
 small plugin with a tool, panels, a menu item and formats of each kind, plus GPU filters,
-settings and plugin data; for what it doesn't show, this guide names a built-in plugin to read.
+a background job, settings and plugin data; for what it doesn't show, this guide names a built-in plugin to read.
 
 ## The shape of a plugin
 
@@ -484,9 +484,10 @@ need first. Results that come later (picks, hits, values, a job's end) come to y
 `answered` ([Answers that come later](#answers-that-come-later)); a job's progress is in the handle
 `run_job` returns, and the app shows it: a command's in its panel's header, any other in the top
 bar, with Cancel. `widgets::PanelJob`
-follows the handle (`poll()` every frame) and keeps how it ended. What you work out from
-the document to show every frame (a count, an area) can wait in a kit `PerEdit`, which
-works it out again only once the document changes.
+follows the handle (`poll()` every frame) and keeps how it ended (the example's Thin Out).
+What you work out from the document to show every frame (a count, an area) can wait in a
+kit `PerEdit`, which works it out again only once the document changes (the example
+Height Filter's plane).
 
 ### Jobs
 

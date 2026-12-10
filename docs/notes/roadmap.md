@@ -416,5 +416,3 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   meshing op's `decimate.rs` is the mesh's Simplify.
 - gw-core keeps about 25 `#[cfg(test)]` command constructors beside `Edit`: their tests
   could go through `Edit` instead.
-- The example plugin shows neither a background job (`run_job`, `widgets::PanelJob`), which
-  eight built-in commands run, nor `PerEdit`, which it hand-rolls (`height_panel.rs`).

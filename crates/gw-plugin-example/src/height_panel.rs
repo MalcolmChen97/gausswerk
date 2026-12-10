@@ -26,7 +26,9 @@
 //! ([`OverlayContext::is_open`]): a see-through square with
 //! `ctx.scene().mesh` and an outline with `ctx.scene().line_strip`. Unlike the
 //! 2D painter's shapes, these are depth tested: the opaque outline hides
-//! the splats behind it, and meshes in front hide both.
+//! the splats behind it, and meshes in front hide both. The plane spans the
+//! splats: their bounds take a pass over every splat, so they wait in a
+//! [`PerEdit`], which works them out again only once the document changes.
 //!
 //! Its settings are value lines, as the built-in commands' are:
 //! [`widgets::value_line`] and [`widgets::checkbox_line`] show ↺ while a
@@ -44,7 +46,7 @@ use gw_plugin_api::{
     Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelKind, Request, RequestId,
     Role, icons,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::{PerEdit, widgets};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "
@@ -98,17 +100,17 @@ pub struct HeightPanel {
     /// The square drawn for the plane: 2 across, on Y = 0. Kept, so it's
     /// uploaded to the GPU once.
     square: Arc<GeometryMesh>,
-    /// Where the plane goes: the scene's up axis, and the splats' center
-    /// and radius, for the document revision they were found for.
-    plane: Option<PlaneFrame>,
+    /// The splats' center and radius, which the plane spans (`None` if
+    /// there are no splats).
+    bounds: PerEdit<Option<(Vec3, f32)>>,
 }
 
-#[derive(Clone, Copy)]
+/// Where the plane goes: the scene's up axis, and the splats' center and
+/// radius.
 struct PlaneFrame {
     up: Vec3,
     center: Vec3,
     radius: f32,
-    revision: u64,
 }
 
 /// The plane's color.
@@ -137,7 +139,7 @@ impl Default for HeightPanel {
                 ],
                 vec![0, 1, 2, 0, 2, 3],
             ),
-            plane: None,
+            bounds: PerEdit::default(),
         }
     }
 }
@@ -340,32 +342,24 @@ impl Panel for HeightPanel {
         widgets::checkbox_line(ui, "Color by height", (&mut self.colored, d.colored));
         self.update_colors(ctx);
         widgets::checkbox_line(ui, "Show the plane", (&mut self.show_plane, d.show_plane));
-        // The overlay can't see the camera's up axis, and finding the
-        // bounds takes a while on big scenes, so it's worked out here, once
-        // per edit.
-        let revision = ctx.document().revision();
-        let up = ctx.camera().up_frame * Vec3::Y;
-        if self.show_plane
-            && self
-                .plane
-                .is_none_or(|p| p.revision != revision || p.up != up)
-        {
-            self.plane =
-                robust_bounds(&ctx.document().splats().positions).map(|(center, radius)| {
-                    PlaneFrame {
-                        up,
-                        center,
-                        radius,
-                        revision,
-                    }
-                });
-        }
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
         // Only while the command is open: closed, its settings aren't in view.
-        let Some(plane) = self.plane.filter(|_| self.show_plane && ctx.is_open()) else {
+        if !self.show_plane || !ctx.is_open() {
             return;
+        }
+        let doc = ctx.document();
+        let bounds = self
+            .bounds
+            .get(doc, (), || robust_bounds(&doc.splats().positions));
+        let Some(&(center, radius)) = bounds.as_ref() else {
+            return;
+        };
+        let plane = PlaneFrame {
+            up: ctx.camera().up_frame * Vec3::Y,
+            center,
+            radius,
         };
         let model = plane.model(self.height);
         let see_through = Color32::from_rgba_unmultiplied(255, 190, 40, 60);
@@ -403,7 +397,6 @@ mod tests {
             up: Vec3::NEG_Z,
             center: Vec3::new(1.0, 2.0, 3.0),
             radius: 2.0,
-            revision: 0,
         };
         let model = plane.model(0.5);
         let corner = model.transform_point3(Vec3::new(1.0, 0.0, 1.0));
