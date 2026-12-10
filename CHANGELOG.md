@@ -66,6 +66,15 @@ only.
   In the web app the browser's own encoder makes it (WebCodecs: AV1, or H.264 where the
   browser has no AV1 encoder), and the file downloads.
 
+### Changed
+
+- A splat or mesh file opened as a new scene starts looking as captured: it takes the last
+  scene's environment map and how it's shown (intensity, rotation, background, blur, tone
+  mapping), but not its relighting, sun, exposure or contact shadows. A project keeps its
+  own lighting.
+- Opening a splat file sets the Mip-Splatting filter as the file says it was trained (off
+  when it doesn't say); importing one that needs it turns it on.
+
 ### Plugin API
 
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and

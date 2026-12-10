@@ -366,6 +366,32 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert!(lit_pixels(&mut harness) > 1000);
 }
 
+/// An opened splat file sets the mip filter as it says it was trained; an
+/// imported one turns it on if it needs it, and leaves it on otherwise.
+#[test]
+fn the_mip_filter_follows_the_opened_file() {
+    let mut harness = or_skip!(harness());
+    let app = harness.state_mut();
+    let loaded = |antialiased: bool, mode: LoadMode| Loaded {
+        name: "splats.ply".into(),
+        path: None,
+        content: Content::Splats {
+            cloud: grid_cloud(),
+            antialiased,
+        },
+        mode,
+    };
+    app.shared.view_settings.mip_filter = true;
+    app.apply_loaded(loaded(false, LoadMode::Open));
+    assert!(!app.shared.view_settings.mip_filter);
+    app.apply_loaded(loaded(true, LoadMode::Import));
+    assert!(app.shared.view_settings.mip_filter);
+    app.apply_loaded(loaded(false, LoadMode::Import));
+    assert!(app.shared.view_settings.mip_filter);
+    app.apply_loaded(loaded(true, LoadMode::Open));
+    assert!(app.shared.view_settings.mip_filter);
+}
+
 #[test]
 fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
     let mut harness = or_skip!(harness());

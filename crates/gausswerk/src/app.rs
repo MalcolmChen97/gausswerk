@@ -393,19 +393,27 @@ impl GausswerkApp {
             self.remember_file(path.clone());
         }
         match loaded.content {
+            // The mip filter is the view's, not the file's: an opened file
+            // sets it, so it doesn't carry over from the last one. Most files
+            // don't say how they were trained, and those are mostly standard
+            // 3DGS, which the filter makes look thin.
             Content::Splats { cloud, antialiased } => {
-                // The file says it was trained with anti-aliasing; without
-                // that, there's no way to tell, so keep the user's choice.
-                if antialiased {
-                    self.shared.view_settings.mip_filter = true;
-                }
                 if import {
+                    // The other layers keep it as they had it, unless the
+                    // file needs it.
+                    self.shared.view_settings.mip_filter |= antialiased;
                     self.import_layer(loaded.name, cloud);
                 } else {
+                    self.shared.view_settings.mip_filter = antialiased;
                     self.set_cloud(loaded.name, cloud);
                 }
             }
-            Content::Mesh(file) => self.load_mesh_file(loaded.name, file, import),
+            Content::Mesh(file) => {
+                if !import {
+                    self.shared.view_settings.mip_filter = false;
+                }
+                self.load_mesh_file(loaded.name, file, import);
+            }
             Content::Environment(image) => self.load_environment(image, loaded.path),
             // Projects always replace the scene.
             Content::Project { scene, native } => {
@@ -421,10 +429,11 @@ impl GausswerkApp {
         self.new_scene(name, Document::new(cloud, layer_name));
     }
 
-    /// Replaces the scene with `doc`, a file that isn't a project, lit as
-    /// the scene it replaces was.
+    /// Replaces the scene with `doc`, a file that isn't a project, with the
+    /// environment of the scene it replaces
+    /// ([`environment::new_file_lighting`]).
     fn new_scene(&mut self, name: String, mut doc: Document) {
-        doc.set_lighting(self.scene_lighting().clone());
+        doc.set_lighting(environment::new_file_lighting(self.scene_lighting()));
         doc.set_environment(self.scene_environment().cloned());
         self.set_document(name, doc);
     }

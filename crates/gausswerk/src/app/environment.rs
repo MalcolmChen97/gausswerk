@@ -32,10 +32,12 @@ pub(super) struct EnvironmentState {
     pub(super) uploaded: Option<Option<Id>>,
 }
 
-/// How a file opened as a new scene starts lit: as the last scene was, kept
-/// between sessions (a project has its own), or as read without a scene.
+/// How a file opened as a new scene starts lit: with the last scene's
+/// environment, kept between sessions (a project has its own), or as read
+/// without a scene; [`new_file_lighting`] says what of its lighting.
 #[derive(Default)]
 pub(super) struct NewScene {
+    /// The last scene's lighting, all of it.
     pub(super) lighting: LightingSettings,
     /// `None`: the default sky.
     pub(super) environment: Option<Arc<HdrImage>>,
@@ -46,6 +48,44 @@ impl NewScene {
     pub(super) fn keep_from(&mut self, doc: &Document) {
         self.lighting = doc.lighting().clone();
         self.environment = doc.environment().cloned();
+    }
+}
+
+/// The lighting a file opened as a new scene starts with, after `last`:
+/// the environment and how it's shown, which are the user's way of looking
+/// at captures, carry over; what changes how the splats themselves look
+/// (relighting, the sun, exposure, contact shadows) starts as the defaults,
+/// so a capture opens looking as captured.
+pub(super) fn new_file_lighting(last: &LightingSettings) -> LightingSettings {
+    // Taken apart in full, so a new setting can't be left out of the choice.
+    let LightingSettings {
+        environment_intensity,
+        environment_rotation,
+        show_environment,
+        background_blur,
+        tone_mapping,
+        sun: _,
+        sun_azimuth: _,
+        sun_elevation: _,
+        sun_intensity: _,
+        sun_color: _,
+        shadows: _,
+        exposure: _,
+        exposure_splats: _,
+        contact_shadows: _,
+        contact_strength: _,
+        contact_reach: _,
+        relight: _,
+        captured_light: _,
+        sky_occlusion: _,
+    } = *last;
+    LightingSettings {
+        environment_intensity,
+        environment_rotation,
+        show_environment,
+        background_blur,
+        tone_mapping,
+        ..LightingSettings::default()
     }
 }
 

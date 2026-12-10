@@ -657,6 +657,30 @@ fn the_environment_map_is_read_again_next_session() {
     assert!(app.environment.reloading.is_none() && !app.loader.is_busy());
 }
 
+/// A file opened as a new scene keeps the last scene's environment and how
+/// it's shown, but starts with the splats as captured: not relit, lit by
+/// no sun, at the default exposure.
+#[test]
+fn a_new_file_starts_as_captured() {
+    let mut harness = or_skip!(harness());
+    let app = harness.state_mut();
+    light(app, |l| {
+        l.relight = true;
+        l.sun = true;
+        l.exposure = 1.5;
+        l.environment_rotation = 30.0;
+        l.show_environment = true;
+        l.tone_mapping = 1;
+    });
+    app.set_cloud("next.ply".into(), grid_cloud());
+    let lighting = app.scene_lighting();
+    assert!(!lighting.relight && !lighting.sun);
+    assert_eq!(lighting.exposure, 0.0);
+    assert_eq!(lighting.environment_rotation, 30.0);
+    assert!(lighting.show_environment);
+    assert_eq!(lighting.tone_mapping, 1);
+}
+
 /// A section's slider previews the lighting while it's dragged, and makes
 /// one undo step when let go.
 #[test]

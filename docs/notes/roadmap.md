@@ -55,6 +55,9 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   undo step: mesh layers baked first stop shading the captured splats around them
   (their splat layers count as captured).
 - Cache the light bake's pipeline (`LightBakeJob` builds it for every bake).
+- Captured light per layer: `LightingSettings::captured_light` is the scene's, but it
+  says how bright one capture's light was, so a scan imported beside another taken in
+  different light is relit too bright or too dark.
 
 ## Layers
 
