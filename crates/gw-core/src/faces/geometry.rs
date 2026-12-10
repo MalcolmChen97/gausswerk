@@ -153,42 +153,6 @@ fn split_layer_by(
     Some((rest, part, replaced))
 }
 
-/// Hidden and locked faces can't be selected, so the faces a split keeps
-/// have all of them.
-#[cfg(test)]
-const KEPT_FLAGS: [FaceFlag; 2] = [FaceFlag::Hidden, FaceFlag::Locked];
-
-/// Removes the selected faces from their layers' meshes; `None` if no face
-/// is selected.
-#[cfg(test)]
-pub(crate) fn delete_selected_faces(doc: &Document) -> Option<Batch> {
-    let mut commands: Vec<Box<dyn Command>> = Vec::new();
-    for (index, layer) in doc.layers().iter().enumerate() {
-        let Some((rest, _, replaced)) = split_layer(doc, index, true) else {
-            continue;
-        };
-        let mut new = layer.clone();
-        new.content = LayerContent::Mesh(rest);
-        commands.push(Box::new(SetLayer {
-            name: "Delete Faces".into(),
-            index,
-            old: layer.clone(),
-            new,
-        }));
-        commands.extend(carry_flags(
-            "Delete Faces",
-            doc,
-            index,
-            &replaced,
-            &KEPT_FLAGS,
-        ));
-    }
-    (!commands.is_empty()).then(|| Batch {
-        name: "Delete Faces".into(),
-        commands,
-    })
-}
-
 /// Removes the selectable faces among those `target` gives for each
 /// placed primitive (bits as in [`FaceBits::words`]) from their layers'
 /// meshes; `None` if there are none.
@@ -229,18 +193,6 @@ pub(crate) fn delete_faces_where(
     (!commands.is_empty()).then(|| Batch {
         name: name.into(),
         commands,
-    })
-}
-
-/// Moves the selected faces of each mesh layer to a new layer of their own
-/// ("<name> part", with the same transform and settings); `None` if no
-/// face is selected.
-#[cfg(test)]
-pub(crate) fn split_off_selected_faces(doc: &Document) -> Option<Batch> {
-    split_off_faces_where("Split Off Selected Faces", doc, |p| {
-        doc.faces()
-            .selected
-            .words(&p.key, p.primitive.triangle_count())
     })
 }
 
@@ -306,39 +258,6 @@ pub fn copy_selected_faces(doc: &Document) -> Vec<Layer> {
             })
         })
         .collect()
-}
-
-/// Selects every face of the visible nodes of `scene`: the scene of the
-/// layer at index `layer` that the same edit adds, so that no layer places
-/// it yet (pasted faces, say). `None` if it has no faces.
-#[cfg(test)]
-pub(crate) fn select_added_faces(
-    name: impl Into<String>,
-    layer: usize,
-    scene: &MeshScene,
-) -> Option<FaceChange> {
-    let mut entries = Vec::new();
-    for (node, (n, r)) in scene.nodes.iter().zip(scene.resolve()).enumerate() {
-        let Some(mesh) = n.mesh.as_ref().filter(|_| r.visible) else {
-            continue;
-        };
-        for p in &mesh.primitives {
-            let triangles = p.triangle_count();
-            let mut words = vec![!0u32; triangles.div_ceil(32)];
-            if triangles % 32 != 0
-                && let Some(last) = words.last_mut()
-            {
-                *last = (1 << (triangles % 32)) - 1;
-            }
-            let key = PlacedPrimitive {
-                layer,
-                node,
-                primitive: p.id,
-            };
-            entries.push((key, words));
-        }
-    }
-    FaceChange::new_primitives(name, FaceFlag::Selected, entries)
 }
 
 /// Mesh layer `layer`'s scene with its selected faces moved by

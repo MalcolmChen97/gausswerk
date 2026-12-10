@@ -270,9 +270,9 @@ mod tests {
     use glam::{Mat3, Vec3};
 
     use super::*;
-    use crate::faces::tests::{apply, doc, grid};
-    use crate::faces::{FaceChange, FaceHits, transform_selected_faces};
-    use crate::{History, SelectionMode};
+    use crate::faces::tests::{doc, edit, grid, select_only, set};
+    use crate::faces::transform_selected_faces;
+    use crate::{Faces, History, StateChange};
 
     /// A triangle as seen in the world: its corners' positions and
     /// normals, wound as it faces, from its smallest corner.
@@ -384,25 +384,22 @@ mod tests {
         let key = doc.placed_primitives()[0].key;
         let h = &mut History::default();
         // A word per row of quads (two triangles each).
-        let mark = |doc: &Document, rows: &[(usize, u32)]| {
+        let mark = |rows: &[(usize, u32)]| {
             let mut words = vec![0; 16];
             rows.iter().for_each(|&(row, bits)| words[row] = bits);
-            FaceChange::from_hits(
-                "t",
-                doc,
-                &FaceHits::from([(key, words)]),
-                SelectionMode::Set,
-            )
+            select_only(key, words)
         };
-        apply(h, &mut doc, |d| mark(d, &[(15, u32::MAX)]));
-        apply(h, &mut doc, super::super::lock_selected_faces);
+        edit(h, &mut doc, mark(&[(15, u32::MAX)]));
+        edit(h, &mut doc, set(Faces::Selected, StateChange::Lock));
         // The first triangle of the quad at column 5, row 6.
-        apply(h, &mut doc, |d| mark(d, &[(6, 1 << 10)]));
-        apply(h, &mut doc, super::super::hide_selected_faces);
+        edit(h, &mut doc, mark(&[(6, 1 << 10)]));
+        edit(h, &mut doc, set(Faces::Selected, StateChange::Hide));
         let block = 0xff << 12;
-        apply(h, &mut doc, |d| {
-            mark(d, &[(6, block), (7, block), (8, block), (9, block)])
-        });
+        edit(
+            h,
+            &mut doc,
+            mark(&[(6, block), (7, block), (8, block), (9, block)]),
+        );
         assert_eq!(doc.selected_face_count(), 32);
         doc
     }

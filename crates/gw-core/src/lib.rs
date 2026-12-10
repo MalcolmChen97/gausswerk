@@ -69,8 +69,6 @@ pub use selection::{
 pub use set_splats::SplatValues;
 pub use state::{SplatState, StateFlags};
 pub use transform::Trs;
-#[cfg(test)]
-pub(crate) use transform::transform_command;
 pub use undo_check::assert_edit_undoes;
 #[cfg(test)]
 pub(crate) use undo_check::assert_undoes;

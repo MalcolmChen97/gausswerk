@@ -2,7 +2,10 @@
 
 use super::*;
 use crate::mesh::{Material, MeshNode};
-use crate::{AddLayer, DepthLimit, History, Layer, LayerContent, SelectionMode, SelectionShape};
+use crate::{
+    DepthLimit, Edit, Faces, History, Layer, LayerContent, SelectionMode, SelectionShape,
+    StateChange,
+};
 use glam::camera::rh::{proj, view};
 use glam::{Vec2, Vec3};
 
@@ -61,16 +64,25 @@ fn count(hits: &FaceHits) -> usize {
         .sum()
 }
 
-fn run(history: &mut History, doc: &mut Document, command: Option<impl Command + 'static>) {
-    history.execute(doc, Box::new(command.expect("something changes")));
+/// Makes `edit`, which must change something.
+pub(super) fn edit(history: &mut History, doc: &mut Document, edit: Edit) {
+    assert_eq!(history.edit(doc, edit), Ok(true), "something changes");
 }
 
-/// Runs the command `build` makes of the document.
-pub(super) fn apply<C: Command + 'static>(
-    history: &mut History,
-    doc: &mut Document,
-    build: impl FnOnce(&Document) -> Option<C>,
-) {
-    let command = build(doc);
-    run(history, doc, command);
+/// Selects the faces `hits` marks, combined with the selection by `mode`.
+pub(super) fn select(hits: FaceHits, mode: SelectionMode) -> Edit {
+    Edit::SelectFaces {
+        faces: Faces::Hits(hits),
+        mode,
+    }
+}
+
+/// Selects the faces `words` marks of the primitive `key`, and no others.
+pub(super) fn select_only(key: PlacedPrimitive, words: Vec<u32>) -> Edit {
+    select(FaceHits::from([(key, words)]), SelectionMode::Set)
+}
+
+/// `change` on the faces `faces` names.
+pub(super) fn set(faces: Faces, change: StateChange) -> Edit {
+    Edit::SetFaceStates { faces, change }
 }

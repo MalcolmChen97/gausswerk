@@ -329,10 +329,11 @@ mod tests {
     use glam::{Mat4, Quat, Vec3};
 
     use super::*;
+    use crate::SelectionChange;
     use crate::plugin_data::{DataOwner, SetPluginData};
     use crate::scene_setup::SetUnits;
+    use crate::transform::transform_command_soft;
     use crate::{AddLayer, MergeLayer, RemoveLayer, Touch};
-    use crate::{SelectionChange, transform_command};
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);
@@ -374,7 +375,9 @@ mod tests {
     #[test]
     fn built_in_commands_undo_cleanly() {
         let none = |_: &mut Document| {};
-        check(none, |d| SelectionChange::invert(d).unwrap());
+        check(none, |d| {
+            SelectionChange::from_fn("t", d, |_, s| !s).unwrap()
+        });
 
         let move_rotate_scale = Mat4::from_scale_rotation_translation(
             Vec3::new(2.0, 2.0, 2.0),
@@ -382,12 +385,15 @@ mod tests {
             Vec3::new(1.0, -3.0, 0.5),
         );
         // The selection's splats, then (nothing selected) the active layer.
-        check(none, |d| {
-            transform_command(d, move_rotate_scale, "Move").unwrap()
-        });
+        let move_ = |d: &Document| transform_command_soft(d, move_rotate_scale, "Move", None);
+        check(none, |d| move_(d).unwrap());
         check(
-            |d| SelectionChange::select_none(d).unwrap().apply(d),
-            |d| transform_command(d, move_rotate_scale, "Move").unwrap(),
+            |d| {
+                SelectionChange::from_fn("t", d, |_, _| false)
+                    .unwrap()
+                    .apply(d)
+            },
+            |d| move_(d).unwrap(),
         );
 
         let more = |n| AddLayer::new("more", cloud(n), Layer::new("more"), false);

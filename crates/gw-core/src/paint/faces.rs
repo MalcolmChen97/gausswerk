@@ -405,9 +405,8 @@ fn linear_to_srgb(c: Vec3) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::faces::FaceChange;
     use crate::mesh::MeshScene;
-    use crate::{History, Layer, SelectionMode};
+    use crate::{Edit, Faces, History, Layer, SelectionMode};
 
     /// Two triangles sharing an edge (vertices 0 and 2), in a dark red
     /// material.
@@ -551,8 +550,11 @@ mod tests {
         let mut d = doc();
         let key = d.placed_primitives()[0].key;
         let hits = |words| crate::faces::FaceHits::from([(key, words)]);
-        let select = FaceChange::from_hits("t", &d, &hits(vec![0b01]), SelectionMode::Set).unwrap();
-        History::default().execute(&mut d, Box::new(select));
+        let select = Edit::SelectFaces {
+            faces: Faces::Hits(hits(vec![0b01])),
+            mode: SelectionMode::Set,
+        };
+        History::default().edit(&mut d, select).unwrap();
         let paints = stroke_face_paints(&d, &hits(vec![0b11]), true);
         assert_eq!(paints[0].weights, [1.0, 1.0, 1.0, 0.0]);
         preview_matches_the_paint(&mut d, paints.into_iter().next().unwrap());
@@ -564,8 +566,11 @@ mod tests {
         let key = doc.placed_primitives()[0].key;
         let h = &mut History::default();
         let hits = crate::faces::FaceHits::from([(key, vec![0b01])]);
-        let select = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set).unwrap();
-        h.execute(&mut doc, Box::new(select));
+        let select = Edit::SelectFaces {
+            faces: Faces::Hits(hits),
+            mode: SelectionMode::Set,
+        };
+        h.edit(&mut doc, select).unwrap();
         let f = FacePaint {
             key,
             weights: vec![1.0; 4],

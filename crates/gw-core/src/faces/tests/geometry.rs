@@ -7,13 +7,13 @@ fn delete_and_split_off_keep_the_rest() {
     let mut doc = doc(vec![grid(4, 0.0), grid(2, 1.0)]);
     let h = &mut History::default();
     let key = doc.placed_primitives()[0].key;
-    let hits = FaceHits::from([(key, vec![0xff])]);
-    let change = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set);
-    run(h, &mut doc, change);
+    edit(h, &mut doc, select_only(key, vec![0xff]));
     let untouched = doc.layers()[0].mesh_scene().unwrap().nodes[1].mesh.clone();
 
-    let split = split_off_selected_faces(&doc);
-    run(h, &mut doc, split);
+    let split = Edit::SplitOffFaces {
+        faces: Faces::Selected,
+    };
+    edit(h, &mut doc, split);
     let triangles =
         |doc: &Document, l: usize| doc.layers()[l].mesh_scene().unwrap().stats().triangles;
     assert_eq!(doc.layers().len(), 2);
@@ -31,8 +31,7 @@ fn delete_and_split_off_keep_the_rest() {
     // Undo brings the selection back with the faces.
     h.undo(&mut doc);
     assert_eq!(doc.selected_face_count(), 8);
-    let delete = delete_selected_faces(&doc);
-    run(h, &mut doc, delete);
+    edit(h, &mut doc, set(Faces::Selected, StateChange::Delete));
     assert_eq!(doc.layers().len(), 1);
     assert_eq!(triangles(&doc, 0), 24 + 8);
 }
@@ -45,8 +44,7 @@ fn copied_faces_paste_as_a_selected_layer() {
     let keys: Vec<_> = doc.placed_primitives().iter().map(|p| p.key).collect();
     // 3 of the first grid's faces and 2 of the second's.
     let hits = FaceHits::from([(keys[0], vec![0b1011]), (keys[1], vec![0b110])]);
-    let change = FaceChange::from_hits("t", &doc, &hits, SelectionMode::Set);
-    run(h, &mut doc, change);
+    edit(h, &mut doc, select(hits, SelectionMode::Set));
     let before = doc.layers()[0].clone();
 
     let copied = copy_selected_faces(&doc);
@@ -63,17 +61,18 @@ fn copied_faces_paste_as_a_selected_layer() {
         before.mesh_scene().unwrap().nodes[0].mesh.as_ref().unwrap()
     ));
 
-    // Pasted: deselect, add the layer, select what it holds.
+    // Pasted: deselect, add the layer with what it holds selected.
     let index = doc.layers().len();
-    let paste = Batch {
-        name: "Paste".into(),
-        commands: vec![
-            Box::new(FaceChange::select_none(&doc).unwrap()),
-            Box::new(AddLayer::mesh("Paste", copied[0].clone())),
-            Box::new(select_added_faces("Paste", index, scene).unwrap()),
-        ],
-    };
-    crate::assert_undoes(&mut doc, paste);
+    let paste = Edit::Batch(vec![
+        Edit::deselect_all(),
+        Edit::AddLayer {
+            name: copied[0].name.clone(),
+            content: crate::NewLayer::Mesh(scene.clone()),
+            settings: crate::LayerChange::settings_of(&copied[0]),
+            select: true,
+        },
+    ]);
+    assert_eq!(crate::assert_edit_undoes(&mut doc, paste), Ok(true));
     assert_eq!(doc.layers().len(), 2);
     assert_eq!(doc.selected_face_count(), 5);
     assert!(
@@ -86,7 +85,7 @@ fn copied_faces_paste_as_a_selected_layer() {
 #[test]
 fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
     use crate::primitive::{MeshDetail, Shape};
-    use crate::transform::{Trs, transform_command};
+    use crate::transform::Trs;
     let cube = Shape::Box { size: Vec3::ONE }
         .triangles(MeshDetail::default(), Arc::new(Material::default()));
     let mut doc = doc(vec![cube]);
@@ -100,9 +99,7 @@ fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
     let h = &mut History::default();
     // The top face (+Y) is the third: triangles 4 and 5.
     let top = FaceHits::from([(key, vec![0b11_0000])]);
-    apply(h, &mut doc, |d| {
-        FaceChange::from_hits("t", d, &top, SelectionMode::Set)
-    });
+    edit(h, &mut doc, select(top, SelectionMode::Set));
     let (stats, _) = doc.target_stats().unwrap();
     assert_eq!(stats.count, 4);
     assert!(
@@ -112,8 +109,14 @@ fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
     );
 
     let up = Mat4::from_translation(Vec3::Z);
-    let command = transform_command(&doc, up, "Move").expect("faces move");
-    h.execute(&mut doc, command);
+    edit(
+        h,
+        &mut doc,
+        Edit::MoveSelection {
+            delta: up,
+            soft: None,
+        },
+    );
     let p = &doc.layers()[0].mesh_scene().unwrap().nodes[0]
         .mesh
         .as_ref()
@@ -160,24 +163,10 @@ fn soft_moves_bend_the_faces_around_the_selection() {
     // Lock the ground's last row of quads (triangles 112..128), then
     // select its quad at column 3, row 3 (over -0.25..0): triangles 54, 55.
     let last_row = vec![0, 0, 0, 0xffff_0000];
-    apply(h, &mut doc, |d| {
-        FaceChange::from_hits(
-            "t",
-            d,
-            &FaceHits::from([(ground, last_row.clone())]),
-            SelectionMode::Set,
-        )
-    });
-    apply(h, &mut doc, lock_selected_faces);
+    edit(h, &mut doc, select_only(ground, last_row));
+    edit(h, &mut doc, set(Faces::Selected, StateChange::Lock));
     let quad = vec![0, 0b11 << 22, 0, 0];
-    apply(h, &mut doc, |d| {
-        FaceChange::from_hits(
-            "t",
-            d,
-            &FaceHits::from([(ground, quad.clone())]),
-            SelectionMode::Set,
-        )
-    });
+    edit(h, &mut doc, select_only(ground, quad));
 
     let field = Arc::new(SoftField::around_selection(&doc, 1.2).unwrap());
     let up = Mat4::from_translation(Vec3::Z);

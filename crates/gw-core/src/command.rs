@@ -3,6 +3,8 @@
 //! Plugins ask for edits as data ([`Edit`](crate::Edit)), which
 //! [`History::apply`] makes into commands.
 
+#[cfg(test)]
+use crate::Edit;
 use crate::{Batch, Document, EditError, Named};
 
 /// A reversible edit of a [`Document`].
@@ -72,6 +74,14 @@ impl History {
         command.apply(doc);
         self.note_shrink(before, doc);
         self.push_new(command);
+    }
+
+    /// [`Self::apply`] for `edit`, made against `doc` as it is now: for
+    /// tests, which edit as plugins and the app do.
+    #[cfg(test)]
+    pub(crate) fn edit(&mut self, doc: &mut Document, edit: Edit) -> Result<bool, EditError> {
+        let named = Named::new("Edit", edit, doc);
+        self.apply(doc, named)
     }
 
     /// Applies `named`'s edit, made against the document as it is now,

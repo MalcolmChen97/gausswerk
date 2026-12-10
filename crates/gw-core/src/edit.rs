@@ -1284,10 +1284,6 @@ mod tests {
 
     use super::*;
     use crate::crop::CropShape;
-    use crate::faces::{
-        FaceChange, delete_selected_faces, hide_selected_faces, hide_unselected_faces,
-        lock_selected_faces, split_off_selected_faces, unhide_all_faces, unlock_all_faces,
-    };
     use crate::lattice::Interpolation;
     use crate::mesh::{Material, Mesh, Primitive};
     use crate::{History, assert_edit_undoes};
@@ -2111,13 +2107,9 @@ mod tests {
 
     /// The edits that replace the editing menu's commands do what they do.
     /// Checks that `edit` does to a document with some splats and faces
-    /// selected, hidden and locked what the command `command` makes does.
-    fn same(edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
-        same_in(2, edit, command);
-    }
-
-    /// [`same`] with layer `active` active.
-    fn same_in(active: usize, edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
+    /// selected, hidden and locked, and layer `active` active, what the
+    /// command `command` makes does.
+    fn same(active: usize, edit: Edit, command: &dyn Fn(&Document) -> Option<Box<dyn Command>>) {
         let (mut a, mut b) = (doc(), doc());
         // Some faces selected, some hidden: faces 0 to 5, then 2 and 3.
         for d in [&mut a, &mut b] {
@@ -2206,64 +2198,25 @@ mod tests {
         // In the active layer, 0: the other one's selection is cleared by
         // `Set` and kept otherwise.
         let select = |splats, mode| Edit::Select { splats, mode };
-        same_in(0, select(Splats::All, SelectionMode::Set), &|d| {
+        same(0, select(Splats::All, SelectionMode::Set), &|d| {
             boxed(SelectionChange::from_fn("t", d, |i, _| {
                 d.layer_of()[i] == 0
             }))
         });
-        same_in(0, select(Splats::All, SelectionMode::Subtract), &|d| {
+        same(0, select(Splats::All, SelectionMode::Subtract), &|d| {
             boxed(SelectionChange::from_fn("t", d, |i, s| {
                 s && d.layer_of()[i] != 0
             }))
         });
-        same_in(0, select(Splats::Unselected, SelectionMode::Set), &|d| {
+        same(0, select(Splats::Unselected, SelectionMode::Set), &|d| {
             boxed(SelectionChange::from_fn("t", d, |i, s| {
                 d.layer_of()[i] == 0 && !s
             }))
         });
-        same_in(1, select(Splats::Layer(1), SelectionMode::Add), &|d| {
+        same(1, select(Splats::Layer(1), SelectionMode::Add), &|d| {
             boxed(SelectionChange::from_fn("t", d, |i, s| {
                 s || d.layer_of()[i] == 1
             }))
-        });
-    }
-
-    #[test]
-    fn face_edits_do_what_the_commands_they_replace_do() {
-        let faces = |faces, change| Edit::SetFaceStates { faces, change };
-        same(faces(Faces::Selected, StateChange::Hide), &|d| {
-            boxed(hide_selected_faces(d))
-        });
-        same(faces(Faces::All, StateChange::Unhide), &|d| {
-            boxed(unhide_all_faces(d))
-        });
-        same(faces(Faces::Selected, StateChange::Delete), &|d| {
-            boxed(delete_selected_faces(d))
-        });
-        same(faces(Faces::Unselected, StateChange::Hide), &|d| {
-            boxed(hide_unselected_faces(d))
-        });
-        same(faces(Faces::Selected, StateChange::Lock), &|d| {
-            boxed(lock_selected_faces(d))
-        });
-        same(faces(Faces::All, StateChange::Unlock), &|d| {
-            boxed(unlock_all_faces(d))
-        });
-        same(
-            Edit::SplitOffFaces {
-                faces: Faces::Selected,
-            },
-            &|d| boxed(split_off_selected_faces(d)),
-        );
-        let select_faces = |faces, mode| Edit::SelectFaces { faces, mode };
-        same(select_faces(Faces::Unselected, SelectionMode::Set), &|d| {
-            boxed(FaceChange::invert(d))
-        });
-        same(select_faces(Faces::All, SelectionMode::Set), &|d| {
-            boxed(FaceChange::select_all(d))
-        });
-        same(select_faces(Faces::All, SelectionMode::Subtract), &|d| {
-            boxed(FaceChange::select_none(d))
         });
     }
 

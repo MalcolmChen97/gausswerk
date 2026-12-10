@@ -810,7 +810,7 @@ mod tests {
         history.execute(&mut doc, Box::new(select));
 
         let copied = extract_world(&doc, &doc.selected_indices());
-        let none = SelectionChange::select_none(&doc).unwrap();
+        let none = SelectionChange::from_fn("t", &doc, |_, _| false).unwrap();
         let paste = AddLayer::new("Paste", copied, Layer::new("Pasted"), true);
         history.execute(
             &mut doc,
@@ -886,7 +886,8 @@ mod tests {
         };
         history.execute(&mut doc, Box::new(hide));
         assert_eq!(flatten(&doc).len(), 2);
-        let all = SelectionChange::select_all(&doc).unwrap();
+        // In every layer: an edit selects in the active one only.
+        let all = SelectionChange::from_fn("t", &doc, |_, _| true).unwrap();
         history.execute(&mut doc, Box::new(all));
         assert_eq!(doc.selected_indices(), [0, 1]);
 

@@ -19,8 +19,6 @@ use std::sync::Arc;
 
 use glam::Mat4;
 
-#[cfg(test)]
-use crate::SelectionMode;
 use crate::mesh::{Id, Mesh, MeshScene, Primitive};
 use crate::{Batch, Command, Document, Snapshot};
 
@@ -30,8 +28,6 @@ pub use geometry::{Replaced, copy_selected_faces};
 pub(crate) use geometry::{
     carry_flags, delete_faces_where, split_off_faces_where, transform_selected_faces,
 };
-#[cfg(test)]
-pub(crate) use geometry::{delete_selected_faces, select_added_faces, split_off_selected_faces};
 pub use stroke::{FaceStroke, NO_FACE, render_faces, triangle_distance};
 mod parts;
 pub(crate) use parts::triangles_where;
@@ -413,46 +409,6 @@ impl FaceChange {
         })
     }
 
-    /// Combines `hits` with the current selection using `mode`.
-    #[cfg(test)]
-    pub fn from_hits(
-        name: impl Into<String>,
-        doc: &Document,
-        hits: &FaceHits,
-        mode: SelectionMode,
-    ) -> Option<Self> {
-        Self::select(name, doc, |placed, old| {
-            let hit = hits.get(&placed.key);
-            old.iter()
-                .enumerate()
-                .map(|(i, &s)| mode.combine_bits(s, hit.and_then(|h| h.get(i)).map_or(0, |&h| h)))
-                .collect()
-        })
-    }
-
-    #[cfg(test)]
-    pub fn select_all(doc: &Document) -> Option<Self> {
-        Self::select("Select All", doc, |_, old| vec![!0; old.len()])
-    }
-
-    #[cfg(test)]
-    pub fn select_none(doc: &Document) -> Option<Self> {
-        Self::select("Select None", doc, |_, old| vec![0; old.len()])
-    }
-
-    #[cfg(test)]
-    pub fn invert(doc: &Document) -> Option<Self> {
-        Self::select("Invert Selection", doc, |_, old| {
-            old.iter().map(|w| !w).collect()
-        })
-    }
-
-    /// Clears `flag` (hidden or locked) on every face that has it.
-    #[cfg(test)]
-    fn clear_all(name: &str, doc: &Document, flag: FaceFlag) -> Option<Self> {
-        Self::from_fn(name, doc, flag, |_, old| vec![0; old.len()])
-    }
-
     fn swap(&mut self, doc: &mut Document) {
         let set = doc.faces_mut().get_mut(self.flag);
         for (key, bits) in &mut self.changes {
@@ -473,24 +429,6 @@ impl Command for FaceChange {
     fn revert(&mut self, doc: &mut Document) {
         self.swap(doc);
     }
-}
-
-/// Flags `flag` (hidden or locked) on the selected faces, or with
-/// `unselected` on the selectable ones that aren't selected, and deselects
-/// them; `None` if there are none.
-#[cfg(test)]
-fn flag_faces(name: &str, doc: &Document, flag: FaceFlag, unselected: bool) -> Option<Batch> {
-    flag_faces_where(name, doc, flag, |p| {
-        let selected = doc
-            .faces()
-            .selected
-            .words(&p.key, p.primitive.triangle_count());
-        if unselected {
-            selected.iter().map(|w| !w).collect()
-        } else {
-            selected
-        }
-    })
 }
 
 /// Flags `flag` (hidden or locked) on the selectable faces among those
@@ -569,34 +507,6 @@ pub(crate) fn clear_faces_where(
             .map(|(i, &o)| o & !t.get(i).copied().unwrap_or(0))
             .collect()
     })
-}
-
-/// Hides the selected faces.
-#[cfg(test)]
-pub(crate) fn hide_selected_faces(doc: &Document) -> Option<Batch> {
-    flag_faces("Hide", doc, FaceFlag::Hidden, false)
-}
-
-/// Hides every selectable face that isn't selected.
-#[cfg(test)]
-pub(crate) fn hide_unselected_faces(doc: &Document) -> Option<Batch> {
-    flag_faces("Hide Unselected", doc, FaceFlag::Hidden, true)
-}
-
-/// Locks the selected faces: drawn, but no longer selectable.
-#[cfg(test)]
-pub(crate) fn lock_selected_faces(doc: &Document) -> Option<Batch> {
-    flag_faces("Lock", doc, FaceFlag::Locked, false)
-}
-
-#[cfg(test)]
-pub(crate) fn unhide_all_faces(doc: &Document) -> Option<FaceChange> {
-    FaceChange::clear_all("Unhide All", doc, FaceFlag::Hidden)
-}
-
-#[cfg(test)]
-pub(crate) fn unlock_all_faces(doc: &Document) -> Option<FaceChange> {
-    FaceChange::clear_all("Unlock All", doc, FaceFlag::Locked)
 }
 
 /// The vertex indices of the triangles of `primitive` that `words` marks

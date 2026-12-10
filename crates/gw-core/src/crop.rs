@@ -191,12 +191,6 @@ impl ApplyCrop {
             crop,
         })
     }
-
-    /// How many splats it deletes.
-    #[cfg(test)]
-    pub fn count(&self) -> usize {
-        self.cut.len()
-    }
 }
 
 impl Command for ApplyCrop {
@@ -318,9 +312,9 @@ mod tests {
             Vec3::splat(-1.0),
             Vec3::splat(2.0),
         ));
-        let mut apply = ApplyCrop::new(&doc, 0).unwrap();
         // Splat 2 is cut; 3 was deleted already.
-        assert_eq!(apply.count(), 1);
+        assert_eq!(cut(&doc, 0), Some(vec![2]));
+        let mut apply = ApplyCrop::new(&doc, 0).unwrap();
         apply.apply(&mut doc);
         assert!(doc.states()[2].is_deleted() && doc.layers()[0].crop.is_none());
         apply.revert(&mut doc);
@@ -331,8 +325,8 @@ mod tests {
         let mut off = CropVolume::around(CropShape::Box, Vec3::splat(-1.0), Vec3::splat(0.5));
         off.enabled = false;
         doc.layer_mut(0).crop.as_mut().unwrap().volumes.push(off);
+        assert_eq!(cut(&doc, 0), Some(vec![2]));
         let mut apply = ApplyCrop::new(&doc, 0).unwrap();
-        assert_eq!(apply.count(), 1);
         apply.apply(&mut doc);
         assert_eq!(doc.layers()[0].crop, Some(Crop::new(off)));
         assert!(ApplyCrop::new(&doc, 0).is_none());

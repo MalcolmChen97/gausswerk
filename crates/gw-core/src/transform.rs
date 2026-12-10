@@ -105,18 +105,6 @@ impl Command for TransformSplats {
 
 /// The command that applies `world_delta` (a world-space transform) to the
 /// selection (splats and mesh faces), or to the active layer if nothing is
-/// selected.
-#[cfg(test)]
-pub(crate) fn transform_command(
-    doc: &Document,
-    world_delta: Mat4,
-    name: impl Into<String>,
-) -> Option<Box<dyn Command>> {
-    transform_command_soft(doc, world_delta, name, None)
-}
-
-/// The command that applies `world_delta` (a world-space transform) to the
-/// selection (splats and mesh faces), or to the active layer if nothing is
 /// selected, with soft selection if `soft` is given: the splats and mesh
 /// vertices near the selection move too, less the farther they are
 /// ([`crate::soft`]). `soft` must be the field around `doc`'s selection.
@@ -461,7 +449,7 @@ mod tests {
         let delta = Mat4::from_translation(Vec3::X);
 
         // Nothing selected: only the active layer's transform changes.
-        let cmd = transform_command(&doc, delta, "Move").unwrap();
+        let cmd = transform_command_soft(&doc, delta, "Move", None).unwrap();
         history.execute(&mut doc, cmd);
         assert_eq!(doc.layers()[0].transform.translation, Vec3::X);
         assert_eq!(doc.splats().positions[0], [0.0, 1.0, 2.0]);
@@ -470,7 +458,8 @@ mod tests {
         let select = SelectionChange::from_fn("t", &doc, |i, _| i == 1).unwrap();
         history.execute(&mut doc, Box::new(select));
         assert_eq!(doc.selection_center(), Some(Vec3::new(2.0, 1.0, 2.0)));
-        let cmd = transform_command(&doc, Mat4::from_translation(Vec3::Y), "Move").unwrap();
+        let cmd =
+            transform_command_soft(&doc, Mat4::from_translation(Vec3::Y), "Move", None).unwrap();
         history.execute(&mut doc, cmd);
         assert_eq!(doc.splats().positions[1], [1.0, 2.0, 2.0]);
         assert_eq!(doc.splats().positions[0], [0.0, 1.0, 2.0]);
@@ -490,7 +479,10 @@ mod tests {
         for m in [flat, nan, sheared, Mat4::from_scale(Vec3::splat(1e-7))] {
             assert!(!is_invertible(m), "{m}");
             // On the layer, and on a selection.
-            assert!(transform_command(&doc, m, "Scale").is_none(), "{m}");
+            assert!(
+                transform_command_soft(&doc, m, "Scale", None).is_none(),
+                "{m}"
+            );
         }
         assert!(is_invertible(Mat4::from_scale(Vec3::new(-1.0, 1e-3, 5.0))));
 
@@ -498,7 +490,7 @@ mod tests {
         // too small to undo, rather than going to zero.
         let mut history = History::default();
         let shrink = Mat4::from_scale(Vec3::splat(0.01));
-        while let Some(cmd) = transform_command(&doc, shrink, "Scale") {
+        while let Some(cmd) = transform_command_soft(&doc, shrink, "Scale", None) {
             history.execute(&mut doc, cmd);
         }
         let scale = doc.layers()[0].transform.scale;
@@ -510,6 +502,6 @@ mod tests {
 
         let select = SelectionChange::from_fn("t", &doc, |i, _| i == 1).unwrap();
         history.execute(&mut doc, Box::new(select));
-        assert!(transform_command(&doc, flat, "Scale").is_none());
+        assert!(transform_command_soft(&doc, flat, "Scale", None).is_none());
     }
 }

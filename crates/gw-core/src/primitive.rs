@@ -597,7 +597,6 @@ mod tests {
 
     #[test]
     fn selection_sample_covers_selected_faces() {
-        use crate::faces::FaceChange;
         use crate::mesh::{Material, Mesh, MeshScene};
         use crate::{Layer, Trs};
         use std::sync::Arc;
@@ -620,8 +619,11 @@ mod tests {
         };
         let mut doc = Document::with_layer(layer);
         assert!(SelectionSample::new(&doc, 1000, 0).is_none());
-        let mut all = FaceChange::select_all(&doc).unwrap();
-        crate::Command::apply(&mut all, &mut doc);
+        let all = crate::Edit::SelectFaces {
+            faces: crate::Faces::All,
+            mode: crate::SelectionMode::Set,
+        };
+        crate::History::default().edit(&mut doc, all).unwrap();
         let sample = SelectionSample::new(&doc, 1000, 0).unwrap();
         assert_eq!(sample.positions.len(), 1000);
         // In the layer's frame: the plane's extent, flat in Y.
@@ -647,7 +649,7 @@ mod tests {
 
     #[test]
     fn selection_sample_reads_world_colors_and_sizes() {
-        use crate::{Layer, SelectionChange};
+        use crate::{Edit, History, Layer, SelectionMode, Splats};
         let mut cloud = SplatCloud::with_capacity(4, 0);
         for i in 0..4 {
             cloud.positions.push([i as f32, 0.0, 0.0]);
@@ -665,8 +667,11 @@ mod tests {
             },
             ..doc.layers()[0].clone()
         };
-        let mut select = SelectionChange::select_all(&doc).unwrap();
-        crate::Command::apply(&mut select, &mut doc);
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        History::default().edit(&mut doc, all).unwrap();
         let sample = SelectionSample::new(&doc, 100, 0).unwrap();
         assert!(!sample.colors.is_empty());
         assert!(

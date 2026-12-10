@@ -151,17 +151,14 @@ fn strokes_are_reused_while_nothing_they_depend_on_changes() {
     assert!(s.reusable(&doc, view, proj, size, false));
     // Selecting changes nothing it depends on.
     let key = doc.placed_primitives()[0].key;
-    let hits = FaceHits::from([(key, vec![0b1])]);
     let h = &mut History::default();
-    apply(h, &mut doc, |d| {
-        FaceChange::from_hits("t", d, &hits, SelectionMode::Set)
-    });
+    edit(h, &mut doc, select_only(key, vec![0b1]));
     assert!(s.reusable(&doc, view, proj, size, false));
     // Another camera, whole faces, or hidden faces do.
     let moved = Mat4::from_translation(Vec3::X) * view;
     assert!(!s.reusable(&doc, moved, proj, size, false));
     assert!(!s.reusable(&doc, view, proj, size, true));
-    apply(h, &mut doc, hide_selected_faces);
+    edit(h, &mut doc, set(Faces::Selected, StateChange::Hide));
     assert!(!s.reusable(&doc, view, proj, size, false));
     // Reset, it starts with no hits.
     s.step(
@@ -235,11 +232,14 @@ fn face_selection_timing() {
     time("marked indices", &mut || {
         indices = marked_indices(doc.placed_primitives()[0].primitive, &preview[0].1)
     });
-    let mut change = None;
-    time("change from hits", &mut || {
-        change = FaceChange::from_hits("t", &doc, &s.hits(), SelectionMode::Set)
+    let hits = s.hits();
+    time("select the hits", &mut || {
+        edit(
+            &mut History::default(),
+            &mut doc,
+            select(hits.clone(), SelectionMode::Set),
+        );
     });
-    History::default().execute(&mut doc, Box::new(change.unwrap()));
     time("counts", &mut || {
         std::hint::black_box(doc.face_counts());
     });
