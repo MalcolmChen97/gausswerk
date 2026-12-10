@@ -675,7 +675,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     harness.step();
     let total = doc(&harness).splats().len();
 
-    // By its shortcut: the strip scrolls, and its button is past the end.
+    // By its shortcut: the rail scrolls, and its button is past the end.
     key(&mut harness, Key::X, Modifiers::NONE);
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),

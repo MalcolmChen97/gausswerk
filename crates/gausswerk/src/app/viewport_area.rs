@@ -44,7 +44,7 @@ const FLASH: f32 = 0.8;
 
 /// What the viewport keeps between frames, and the places it reserves
 /// for the view and what plugins draw in the scene each frame.
-pub(super) struct ViewportTab {
+pub(super) struct ViewportArea {
     /// Last viewport rectangle, in points.
     pub(super) rect: egui::Rect,
     /// Where the selection bar (or the object bar in its place) is this
@@ -95,7 +95,7 @@ pub(super) struct ViewportTab {
     backdrop: Option<Backdrop>,
 }
 
-impl Default for ViewportTab {
+impl Default for ViewportArea {
     fn default() -> Self {
         Self {
             rect: egui::Rect::NOTHING,
@@ -138,7 +138,7 @@ struct Backdrop {
     rect: egui::Rect,
 }
 
-impl ViewportTab {
+impl ViewportArea {
     /// Where the command panel is this frame, if it shows.
     pub(super) fn command_panel(&self) -> Option<egui::Rect> {
         Some(self.command_rect).filter(egui::Rect::is_positive)
@@ -259,7 +259,7 @@ impl ViewportTab {
 }
 
 impl GausswerkApp {
-    pub(super) fn viewport_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn viewport_ui(&mut self, ui: &mut egui::Ui) {
         let response = viewport::allocate(ui);
         let rect = response.rect;
         self.viewport.rect = rect;
@@ -622,7 +622,7 @@ impl GausswerkApp {
     }
 
     /// How strongly the instructions flash now, 1 when it starts down to 0
-    /// (none): it starts when [`ViewportTab::flash`] was set.
+    /// (none): it starts when [`ViewportArea::flash`] was set.
     fn flash_strength(&mut self, ctx: &egui::Context) -> f32 {
         let now = ctx.input(|i| i.time);
         if std::mem::take(&mut self.viewport.flash) {

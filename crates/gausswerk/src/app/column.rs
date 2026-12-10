@@ -201,7 +201,7 @@ impl GausswerkApp {
                         egui::ScrollArea::vertical()
                             .id_salt("sections")
                             .auto_shrink(false)
-                            .show(ui, |ui| self.properties_tab(ui));
+                            .show(ui, |ui| self.sections_ui(ui));
                     }
                 }
             });
@@ -234,7 +234,7 @@ impl GausswerkApp {
         let used = ui
             .scope_builder(egui::UiBuilder::new().max_rect(laid), |ui| {
                 ui.set_clip_rect(ui.clip_rect().intersect(body));
-                self.plugin_panel_tab(ui, outliner);
+                self.plugin_panel_ui(ui, outliner);
                 ui.min_rect().height()
             })
             .inner;
@@ -301,7 +301,7 @@ impl GausswerkApp {
             Page::History => {
                 self.history_list(ui);
             }
-            Page::Panel(title) => self.plugin_panel_tab(ui, title),
+            Page::Panel(title) => self.plugin_panel_ui(ui, title),
         }
     }
 
@@ -355,7 +355,7 @@ impl GausswerkApp {
     }
 
     /// Draws the plugin panel `title`, in the column or a window.
-    pub(super) fn plugin_panel_tab(&mut self, ui: &mut egui::Ui, title: &str) {
+    pub(super) fn plugin_panel_ui(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
         let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {

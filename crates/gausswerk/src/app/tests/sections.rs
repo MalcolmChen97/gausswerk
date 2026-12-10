@@ -2,7 +2,7 @@
 //! the Scene object, the outliner's divider, the options and view bars.
 
 use super::*;
-use crate::app::viewport_tab::EDGE_MARGIN;
+use crate::app::viewport_area::EDGE_MARGIN;
 
 /// The context area holds the active layer's sections as rows that can be
 /// read closed, one open at a time (the first, until one is picked), each

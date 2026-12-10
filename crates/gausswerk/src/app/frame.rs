@@ -16,7 +16,7 @@ use gw_plugin_api::{
 use gw_render::SelectionRequest;
 
 use super::selecting::masks_faces;
-use super::viewport_tab::ViewportSlot;
+use super::viewport_area::ViewportSlot;
 use super::{GausswerkApp, framing, gpu_sync};
 use crate::lighting;
 use crate::loader::LoadMode;

@@ -112,7 +112,7 @@ impl GausswerkApp {
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(pos)
             .constrain_to(rect);
-        let shown = super::viewport_tab::show_pivoted(ctx, area, |ui| {
+        let shown = super::viewport_area::show_pivoted(ctx, area, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(selected_text(splats, faces));
@@ -236,7 +236,7 @@ impl GausswerkApp {
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(pos)
             .constrain_to(rect);
-        let shown = super::viewport_tab::show_pivoted(ctx, area, |ui| {
+        let shown = super::viewport_area::show_pivoted(ctx, area, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 // Inside the frame's margins.
                 let margin = ui.style().spacing.menu_margin.sum().x;

@@ -20,14 +20,18 @@ use eframe::egui::{self, RichText};
 use gw_plugin_api::{Role, Tool, icons};
 use gw_plugin_kit::widgets;
 
-use super::toolbar::{STRIP_BUTTON, STRIP_ICON, strip_button_with, strip_separator, tool_tooltip};
+use super::toolbar::tool_tooltip;
 use super::{GausswerkApp, panel_infos};
+
+/// A rail button's size and its icon's, in points.
+const RAIL_BUTTON: f32 = 28.0;
+const RAIL_ICON: f32 = 18.0;
 
 /// The gap between a rail's buttons, in points.
 const GAP: f32 = 2.0;
 
 /// A rail's width inside its frame: two buttons and the gap between them.
-pub(super) const RAIL_WIDTH: f32 = 2.0 * STRIP_BUTTON + GAP;
+pub(super) const RAIL_WIDTH: f32 = 2.0 * RAIL_BUTTON + GAP;
 
 /// The tools rail's caption.
 const TOOLS: &str = "Tools";
@@ -217,7 +221,7 @@ fn grid(ui: &mut egui::Ui, groups: &[Vec<Button>], tools: &[Box<dyn Tool>]) -> O
     let mut picked = None;
     for (k, group) in groups.iter().enumerate() {
         if k > 0 {
-            ui.add(strip_separator());
+            ui.add(group_separator());
         }
         for pair in group.chunks(2) {
             ui.horizontal(|ui| {
@@ -248,7 +252,7 @@ fn rail_button(ui: &mut egui::Ui, button: &Button, tools: &[Box<dyn Tool>]) -> e
     if button.command {
         command_button(ui, button.active, &button.icon, &button.label, tooltip)
     } else {
-        strip_button_with(ui, button.active, &button.icon, &button.label, tooltip)
+        selectable_button(ui, button.active, &button.icon, &button.label, tooltip)
     }
 }
 
@@ -323,7 +327,7 @@ fn commands_flyout(
     picked
 }
 
-/// A rail button for a command, like [`strip_button_with`] but showing
+/// A rail button for a command, like [`selectable_button`] but showing
 /// that its command is open (`open`) by a faint accent fill inside an
 /// accent outline, not the active tool's solid fill: a tool stays active
 /// while a command is open, and the two must not look alike.
@@ -340,13 +344,13 @@ fn command_button(
     tooltip: impl FnOnce(&mut egui::Ui),
 ) -> egui::Response {
     if !open {
-        return strip_button_with(ui, false, icon, label, tooltip);
+        return selectable_button(ui, false, icon, label, tooltip);
     }
     // Every theme sets its accent as the link colour.
     let accent = ui.visuals().hyperlink_color;
-    let button = egui::Button::new(RichText::new(icon).size(STRIP_ICON).color(accent))
+    let button = egui::Button::new(RichText::new(icon).size(RAIL_ICON).color(accent))
         .fill(accent.gamma_multiply(0.18))
-        .min_size(egui::vec2(STRIP_BUTTON, STRIP_BUTTON));
+        .min_size(egui::vec2(RAIL_BUTTON, RAIL_BUTTON));
     let response = ui.add(button);
     ui.painter().rect_stroke(
         response.rect,
@@ -356,6 +360,34 @@ fn command_button(
     );
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Button, response.enabled(), true, label)
+    });
+    response.on_hover_ui(tooltip)
+}
+
+/// A line between the rail's groups, tighter than egui's.
+fn group_separator() -> egui::Separator {
+    egui::Separator::default().spacing(4.0)
+}
+
+/// A rail button, filled while `selected`, with the tooltip `tooltip`
+/// draws; `label` is its accessible name.
+fn selectable_button(
+    ui: &mut egui::Ui,
+    selected: bool,
+    icon: &str,
+    label: &str,
+    tooltip: impl FnOnce(&mut egui::Ui),
+) -> egui::Response {
+    let button = egui::Button::selectable(selected, RichText::new(icon).size(RAIL_ICON))
+        .min_size(egui::vec2(RAIL_BUTTON, RAIL_BUTTON));
+    let response = ui.add(button);
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::WidgetType::Button,
+            response.enabled(),
+            selected,
+            label,
+        )
     });
     response.on_hover_ui(tooltip)
 }

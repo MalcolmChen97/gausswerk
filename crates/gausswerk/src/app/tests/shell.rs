@@ -285,7 +285,7 @@ fn hide_panels_leaves_the_viewport() {
         let alone = harness.state().viewport.rect;
         assert!(alone.contains_rect(docked), "{alone:?} {docked:?}");
         assert!(alone.area() > docked.area() * 1.2, "{alone:?} {docked:?}");
-        // The tool strip stays.
+        // The tools rail stays.
         assert!(harness.query_by_label("Box Select (Q)").is_some());
         shot(&mut harness, &format!("panels_hidden_{}", theme.label()));
         key(&mut harness, Key::Space, Modifiers::COMMAND);

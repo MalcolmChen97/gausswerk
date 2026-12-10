@@ -3,7 +3,7 @@
 //! hear.
 
 use super::*;
-use crate::app::viewport_tab::EDGE_MARGIN;
+use crate::app::viewport_area::EDGE_MARGIN;
 
 /// A tool that takes Delete for itself before the app's shortcuts
 /// (`Tool::claim_keys`), and counts the presses; with `listed` false, it

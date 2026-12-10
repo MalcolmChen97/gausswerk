@@ -466,7 +466,7 @@ fn q_cycles_the_selection_tools_and_brings_back_the_last_one() {
         key(&mut harness, key_, modifiers);
         harness.state_mut().active_tool_name().unwrap()
     };
-    // In the strip's order, from Box Select (where the app starts).
+    // In the rail's order, from Box Select (where the app starts).
     assert_eq!(press(Key::Q, Modifiers::NONE), "Brush Select");
     assert_eq!(press(Key::Q, Modifiers::NONE), "Lasso Select");
     assert_eq!(press(Key::Q, Modifiers::NONE), "Box Select");

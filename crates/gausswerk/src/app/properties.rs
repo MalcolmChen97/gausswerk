@@ -59,7 +59,7 @@ impl OpenSections {
 }
 
 impl GausswerkApp {
-    pub(super) fn properties_tab(&mut self, ui: &mut egui::Ui) {
+    pub(super) fn sections_ui(&mut self, ui: &mut egui::Ui) {
         let camera = self.camera_focus();
         let busy = self.busy();
         // Sections change the scene directly: disabled, saying why, while a

@@ -9,13 +9,10 @@ use gw_plugin_kit::widgets;
 use gw_render::{OrbitCamera, Projection};
 
 use super::rail::{Member, RAIL_WIDTH};
-use super::viewport_tab::{EDGE_MARGIN, show_pivoted};
+use super::viewport_area::{EDGE_MARGIN, show_pivoted};
 use super::{GausswerkApp, menus, tool_keys};
 use crate::viewport::ViewSettings;
 
-/// Rail buttons, in points.
-pub(super) const STRIP_BUTTON: f32 = 28.0;
-pub(super) const STRIP_ICON: f32 = 18.0;
 /// Height of the options bar's row, in points.
 const BAR_HEIGHT: f32 = 24.0;
 
@@ -514,34 +511,6 @@ const CONTROLS_MARGIN: f32 = 48.0;
 
 /// The width of a column of the Controls window: its longest line's.
 const CONTROLS_COLUMN: f32 = 640.0;
-
-/// A line between the rail's groups, tighter than egui's.
-pub(super) fn strip_separator() -> egui::Separator {
-    egui::Separator::default().spacing(4.0)
-}
-
-/// A tool strip button with the tooltip `tooltip` draws; `label` is its
-/// accessible name.
-pub(super) fn strip_button_with(
-    ui: &mut egui::Ui,
-    selected: bool,
-    icon: &str,
-    label: &str,
-    tooltip: impl FnOnce(&mut egui::Ui),
-) -> egui::Response {
-    let button = egui::Button::selectable(selected, RichText::new(icon).size(STRIP_ICON))
-        .min_size(egui::vec2(STRIP_BUTTON, STRIP_BUTTON));
-    let response = ui.add(button);
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(
-            egui::WidgetType::Button,
-            response.enabled(),
-            selected,
-            label,
-        )
-    });
-    response.on_hover_ui(tooltip)
-}
 
 /// A tool's tooltip: its name and key (`label`), what it does and how to
 /// use it.

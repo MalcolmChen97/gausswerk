@@ -3,7 +3,7 @@
 //! settings' defaults.
 
 use super::*;
-use crate::app::viewport_tab::EDGE_MARGIN;
+use crate::app::viewport_area::EDGE_MARGIN;
 
 /// Every tool and command has a button of its own, on two rails at the
 /// viewport's left edge: the tools at the top with the options bar beside

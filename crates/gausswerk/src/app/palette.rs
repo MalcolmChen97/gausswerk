@@ -1,6 +1,6 @@
 //! The command palette (Ctrl+K or Ctrl+Shift+P, or the menu bar's Search button): one search
 //! box over everything the app can do, so nobody has to know which menu,
-//! panel or tool strip group a feature lives in. It lists the app's own
+//! panel or rail group a feature lives in. It lists the app's own
 //! commands, every plugin's menu items, tools and panels, matched by name,
 //! where they live, their keywords ([`gw_plugin_api::Tool::keywords`] etc.)
 //! and their hints.

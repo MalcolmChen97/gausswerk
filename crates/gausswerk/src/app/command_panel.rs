@@ -25,7 +25,7 @@ use gw_core::StepId;
 use gw_plugin_api::{ActiveObject, Asker, CommandAction, EditorContext, Panel, PanelKind, icons};
 
 use super::column::{self, Page};
-use super::viewport_tab::{EDGE_MARGIN, show_pivoted};
+use super::viewport_area::{EDGE_MARGIN, show_pivoted};
 use super::{GausswerkApp, panel_infos, shared};
 
 /// Opens the command opened last again: F4, Office's Repeat. Free in every
@@ -412,7 +412,7 @@ impl GausswerkApp {
                             .id_salt(("command", &title))
                             .max_height(rect.height() * MAX_SHARE)
                             .show(ui, |ui| {
-                                ui.add_enabled_ui(!running, |ui| app.plugin_panel_tab(ui, &title))
+                                ui.add_enabled_ui(!running, |ui| app.plugin_panel_ui(ui, &title))
                             });
                         close = app.command_footer(ui, &title);
                     });

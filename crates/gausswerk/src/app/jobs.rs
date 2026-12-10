@@ -494,7 +494,7 @@ impl super::GausswerkApp {
             return;
         };
         let rect = self.viewport.rect;
-        let margin = super::viewport_tab::EDGE_MARGIN;
+        let margin = super::viewport_area::EDGE_MARGIN;
         let left = rect.left().max(self.viewport.rail_right) + margin;
         let bottom = match self.viewport.command_panel() {
             Some(panel) => panel.top(),

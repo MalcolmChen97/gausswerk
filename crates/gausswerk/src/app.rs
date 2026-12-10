@@ -39,7 +39,7 @@ mod toasts;
 mod tool_commands;
 mod tool_keys;
 mod toolbar;
-mod viewport_tab;
+mod viewport_area;
 mod welcome;
 
 use std::collections::{BTreeMap, HashMap};
@@ -112,7 +112,7 @@ pub struct GausswerkApp {
     target: target::Target,
     /// The viewport's rectangle, the press held in it, and where the view
     /// and what plugins draw in the scene go this frame.
-    viewport: viewport_tab::ViewportTab,
+    viewport: viewport_area::ViewportArea,
     /// What [`Self::sync_gpu`] last worked out from the document.
     synced: gpu_sync::Synced,
     /// What happened since the plugins were last told
@@ -303,7 +303,7 @@ impl GausswerkApp {
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
             target: target::Target::default(),
-            viewport: viewport_tab::ViewportTab::default(),
+            viewport: viewport_area::ViewportArea::default(),
             synced: gpu_sync::Synced::default(),
             events: Vec::new(),
             meshes: frame::MeshCaches::default(),
@@ -801,7 +801,7 @@ impl GausswerkApp {
         // `EDGE_MARGIN` from its edges, the same gap as the column's.
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
-            .show(ui, |ui| self.viewport_tab(ui));
+            .show(ui, |ui| self.viewport_ui(ui));
     }
 
     /// The column, at the right. In the Floating theme it's a card a gap
@@ -1074,7 +1074,7 @@ impl GausswerkApp {
     }
 
     /// The tool a press of `key` (`back`: with Shift) picks among
-    /// `sharing`, the tools on that key in strip order: the next one if one
+    /// `sharing`, the tools on that key in rail order: the next one if one
     /// of them is active (the previous one with Shift), else the one used
     /// last.
     fn tool_on_key(&self, key: egui::Key, sharing: &[usize], back: bool) -> usize {
@@ -1097,10 +1097,10 @@ impl GausswerkApp {
         }
     }
 
-    /// The tool the app starts on: the strip's first selection tool (found
-    /// by its group, as the app doesn't name plugins), or any tool in a build
-    /// without one. `None` only when no tool is registered at all; the left
-    /// button then moves the camera as the middle one does.
+    /// The tool the app starts on: the tools rail's first selection tool
+    /// (found by its group, as the app doesn't name plugins), or any tool in
+    /// a build without one. `None` only when no tool is registered at all;
+    /// the left button then moves the camera as the middle one does.
     fn rest_tool(&mut self) -> Option<usize> {
         let tools = self.registry.tools_mut();
         let select = tools
@@ -1245,7 +1245,7 @@ impl GausswerkApp {
             // Blender or Photoshop.
             let has_tool = self.target.editing_axes || self.tool.active.is_some();
             if self.viewport.press && has_tool {
-                // The tool hears of it in `viewport_tab`, which has its context.
+                // The tool hears of it in `viewport_ui`, which has its context.
                 self.viewport.press_cancelled = true;
                 // A stroke the tool won't finish would keep the selection busy.
                 self.selecting.drop_unfinished();
@@ -1282,12 +1282,12 @@ impl GausswerkApp {
         // Each key with the tools on it, in rail order (by role, then as
         // registered).
         let tools = self.registry.tools_mut();
-        let strip_order = |i: usize| {
+        let rail_order = |i: usize| {
             let role = tools[i].role();
             gw_plugin_api::Role::ALL.iter().position(|&r| r == role)
         };
         let mut order: Vec<usize> = (0..tools.len()).collect();
-        order.sort_by_key(|&i| (strip_order(i), i));
+        order.sort_by_key(|&i| (rail_order(i), i));
         let mut keys: Vec<(egui::Key, Vec<usize>)> = Vec::new();
         for i in order {
             let Some(key) = tools[i].shortcut() else {
@@ -1441,7 +1441,7 @@ impl eframe::App for GausswerkApp {
             // keeps its own gap.
             egui::CentralPanel::default()
                 .frame(egui::Frame::NONE)
-                .show(ui, |ui| self.viewport_tab(ui));
+                .show(ui, |ui| self.viewport_ui(ui));
         } else {
             self.panels_ui(ui, &ctx, side(gap, 0));
         }
