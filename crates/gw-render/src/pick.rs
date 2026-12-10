@@ -6,6 +6,9 @@ use crate::placement::{LatticePoints, Placement};
 use crate::readback::Readback;
 use crate::selection::SelectFrame;
 
+/// The WGSL of the pick pass.
+pub(crate) const SOURCE: &str = concat!(include_str!("project.wgsl"), include_str!("pick.wgsl"));
+
 /// Most splats recorded at the pixel. Dense scenes rarely stack more there
 /// with visible opacity; beyond this, the farthest ones may be missed.
 const MAX_PICKS: u32 = 16384;
@@ -32,10 +35,9 @@ pub(crate) struct PickPipeline {
 
 impl PickPipeline {
     pub fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(include_str!("project.wgsl"), include_str!("pick.wgsl"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pick.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("splat pick"),
@@ -86,10 +88,7 @@ impl PickBuffers {
         let entries = [&params, centers, covs, state, &picks, layers]
             .into_iter()
             .enumerate()
-            .map(|(binding, buffer)| wgpu::BindGroupEntry {
-                binding: binding as u32,
-                resource: buffer.as_entire_binding(),
-            })
+            .map(|(binding, buffer)| crate::compute::buffer_entry(binding as u32, buffer))
             .collect::<Vec<_>>();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat pick"),

@@ -18,6 +18,7 @@ use gw_core::{
 use rayon::prelude::*;
 
 use crate::attributes::{AttributeBuffers, AttributeInputs, AttributePipelines, SplatLayout};
+use crate::compute::{buffer_entries, buffer_entry, dispatch_size, max_binding_bytes};
 use crate::filter::{self, ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
 use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement, layer_table};
@@ -30,14 +31,22 @@ use crate::selection::{
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
-mod bake_light;
+pub(crate) mod bake_light;
 pub use bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 pub(crate) mod sky;
 pub(crate) mod sky_light;
 mod soft;
 pub(crate) mod sun;
+
 pub(crate) use sky::{SkyBatch, SkyView};
 pub(crate) use sun::SUN_MAP_SIZE;
+
+/// The WGSL of the splat passes.
+pub(crate) const SOURCE: &str = concat!(
+    include_str!("project.wgsl"),
+    include_str!("scene/tonemap.wgsl"),
+    include_str!("splat.wgsl")
+);
 
 /// Per-frame camera data for [`SplatRenderer::prepare`].
 #[derive(Debug, Clone)]
@@ -447,24 +456,16 @@ fn sh_degree_of(sh_rest_count: usize) -> u32 {
     }
 }
 
-/// Largest storage buffer `device` can bind, in bytes.
-fn max_buffer_bytes(device: &wgpu::Device) -> u64 {
-    let limits = device.limits();
-    limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-}
-
 /// Most splats `device` can hold (the covariance and projected buffers are
 /// the limit).
 fn max_splats(device: &wgpu::Device) -> usize {
-    (max_buffer_bytes(device) / COV_BYTES.max(PROJECTED_BYTES)) as usize
+    (max_binding_bytes(device) / COV_BYTES.max(PROJECTED_BYTES)) as usize
 }
 
 /// The SH degree to upload for `capacity` splats: the cloud's, lowered until
 /// the SH buffer fits on `device`.
 fn sh_degree_for(device: &wgpu::Device, sh_rest_count: usize, capacity: usize) -> u32 {
-    let max_bytes = max_buffer_bytes(device);
+    let max_bytes = max_binding_bytes(device);
     let mut degree = sh_degree_of(sh_rest_count);
     while degree > 0 && u64::from(sh_words(degree)) * 4 * capacity as u64 > max_bytes {
         degree -= 1;
@@ -686,12 +687,6 @@ fn draw_args_buffer(device: &wgpu::Device) -> wgpu::Buffer {
     })
 }
 
-/// Splits a 1D workgroup count into 2D to respect the 65535-per-dimension limit.
-fn dispatch_size(groups: u32) -> (u32, u32) {
-    let x = groups.clamp(1, 65535);
-    (x, groups.div_ceil(x))
-}
-
 /// Splats [`pack_into`] packs at a time (~9 MB at SH degree 3).
 const PACK_WINDOW: usize = 1 << 16;
 
@@ -793,18 +788,6 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
     })
 }
 
-/// Bind group entries binding whole buffers. (A function rather than a
-/// closure: the entries borrow the buffers, which a closure's signature can't
-/// say.)
-fn entries<'a>(list: &[(u32, &'a wgpu::Buffer)]) -> Vec<wgpu::BindGroupEntry<'a>> {
-    list.iter()
-        .map(|&(binding, buffer)| wgpu::BindGroupEntry {
-            binding,
-            resource: buffer.as_entire_binding(),
-        })
-        .collect()
-}
-
 fn make_bind_group(
     device: &wgpu::Device,
     label: &str,
@@ -814,10 +797,7 @@ fn make_bind_group(
     let entries: Vec<_> = buffers
         .iter()
         .enumerate()
-        .map(|(binding, buffer)| wgpu::BindGroupEntry {
-            binding: binding as u32,
-            resource: buffer.as_entire_binding(),
-        })
+        .map(|(binding, buffer)| buffer_entry(binding as u32, buffer))
         .collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some(label),
@@ -834,14 +814,9 @@ impl SplatRenderer {
     }
 
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let source = concat!(
-            include_str!("project.wgsl"),
-            include_str!("scene/tonemap.wgsl"),
-            include_str!("splat.wgsl")
-        );
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("splat.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
 
         let bind_group_layout = splat_layout(device);
@@ -1236,7 +1211,7 @@ impl SplatRenderer {
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &pipeline.get_bind_group_layout(0),
-                entries: &entries(list),
+                entries: &buffer_entries(list),
             })
         };
         let project_bind_group = bind(
@@ -1279,7 +1254,7 @@ impl SplatRenderer {
         let draw_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat draw"),
             layout: &self.draw_layout,
-            entries: &entries(&[
+            entries: &buffer_entries(&[
                 (0, &self.uniforms),
                 (3, &b.sort.values),
                 (11, b.projected),

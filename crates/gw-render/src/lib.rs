@@ -11,6 +11,7 @@
 
 mod attributes;
 pub mod camera;
+mod compute;
 mod filter;
 #[cfg(all(test, windows))]
 mod fxc_tests;

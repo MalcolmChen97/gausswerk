@@ -11,6 +11,16 @@ use gw_core::mesh::Id;
 use super::cache::{MeshCache, Vertex};
 use super::{COLOR_FORMAT, DEPTH_FORMAT, Item, SAMPLES, SceneFrame, mesh_shader_source};
 
+/// The WGSL of the pass masking highlighted faces: the mesh pass's, on
+/// `PRIMITIVE_INDEX`.
+pub(crate) fn mask_source() -> String {
+    format!(
+        "enable primitive_index;\n{}{}",
+        mesh_shader_source(),
+        include_str!("highlight_mask.wgsl")
+    )
+}
+
 /// Some triangles of a draw, highlighted as selected (or locked).
 #[derive(Clone, Debug)]
 pub struct FaceHighlight {
@@ -117,11 +127,7 @@ impl Highlights {
             .features()
             .contains(wgpu::Features::PRIMITIVE_INDEX)
             .then(|| {
-                let source = format!(
-                    "enable primitive_index;\n{}{}",
-                    mesh_shader_source(),
-                    include_str!("highlight_mask.wgsl")
-                );
+                let source = mask_source();
                 let mask_layout =
                     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                         label: Some("face mask"),

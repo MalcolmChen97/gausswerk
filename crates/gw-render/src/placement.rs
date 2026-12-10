@@ -273,27 +273,22 @@ mod tests {
     /// reads the layer table on any machine.
     #[test]
     fn shaders_reading_the_layer_table_validate() {
-        let project = include_str!("project.wgsl");
         let sources = [
-            (
-                "splat",
-                include_str!("scene/tonemap.wgsl").to_owned() + include_str!("splat.wgsl"),
-            ),
-            ("attributes", include_str!("attributes.wgsl").into()),
-            ("pick", include_str!("pick.wgsl").into()),
-            ("select", include_str!("select.wgsl").into()),
-            ("sky", include_str!("sky.wgsl").into()),
-            ("sky_light", include_str!("sky_light.wgsl").into()),
+            ("splat", crate::splat::SOURCE),
+            ("attributes", crate::attributes::SOURCE),
+            ("pick", crate::pick::SOURCE),
+            ("select", crate::selection::SOURCE),
+            ("sky", crate::splat::sky::SOURCE),
+            ("sky_light", crate::splat::sky_light::SOURCE),
         ];
         let capabilities = naga::valid::Capabilities::default()
             | naga::valid::Capabilities::SHADER_FLOAT16_IN_FLOAT32;
         for (name, source) in sources {
-            let full = format!("{project}\n{source}");
-            let module = naga::front::wgsl::parse_str(&full)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+            let module = naga::front::wgsl::parse_str(source)
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
             naga::valid::Validator::new(naga::valid::ValidationFlags::all(), capabilities)
                 .validate(&module)
-                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&full)));
+                .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(source)));
         }
         // Filters go through the check plugins' shaders get.
         crate::filter::check("fn keep(i: u32) -> bool { return splat_selected(i); }").unwrap();

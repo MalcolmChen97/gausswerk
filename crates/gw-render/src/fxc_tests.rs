@@ -14,14 +14,6 @@ use windows::core::PCSTR;
 
 /// The modules the renderer builds, as `(name, source)`.
 fn modules() -> Vec<(&'static str, String)> {
-    let project = include_str!("project.wgsl");
-    let lighting = [
-        include_str!("scene/frame.wgsl"),
-        include_str!("scene/material.wgsl"),
-        include_str!("scene/pbr.wgsl"),
-    ]
-    .concat();
-    let tonemap = include_str!("scene/tonemap.wgsl");
     let filter = |kind| {
         let source = "fn keep(i: u32) -> bool { return splat_selected(i); }
             fn value(i: u32) -> f32 { return splat_opacity(i); }
@@ -29,45 +21,20 @@ fn modules() -> Vec<(&'static str, String)> {
         crate::filter::assemble(kind, source)
     };
     vec![
-        (
-            "splat",
-            [project, tonemap, include_str!("splat.wgsl")].concat(),
-        ),
-        (
-            "bake_light",
-            [
-                project,
-                tonemap,
-                include_str!("splat.wgsl"),
-                include_str!("bake_light.wgsl"),
-            ]
-            .concat(),
-        ),
-        (
-            "attributes",
-            [project, include_str!("attributes.wgsl")].concat(),
-        ),
-        ("pick", [project, include_str!("pick.wgsl")].concat()),
-        ("select", [project, include_str!("select.wgsl")].concat()),
-        ("sky", [project, include_str!("sky.wgsl")].concat()),
-        (
-            "sky_light",
-            [project, include_str!("sky_light.wgsl")].concat(),
-        ),
+        ("splat", crate::splat::SOURCE.into()),
+        ("bake_light", crate::splat::bake_light::SOURCE.into()),
+        ("attributes", crate::attributes::SOURCE.into()),
+        ("pick", crate::pick::SOURCE.into()),
+        ("select", crate::selection::SOURCE.into()),
+        ("sky", crate::splat::sky::SOURCE.into()),
+        ("sky_light", crate::splat::sky_light::SOURCE.into()),
         ("filter keep", filter(crate::filter::Kind::Keep)),
         ("filter value", filter(crate::filter::Kind::Value)),
         ("filter color", filter(crate::filter::Kind::Color)),
         ("radix_sort", include_str!("radix_sort.wgsl").into()),
         ("grid", include_str!("grid.wgsl").into()),
-        ("mesh", lighting.clone() + include_str!("scene/mesh.wgsl")),
-        (
-            "highlight mask",
-            format!(
-                "enable primitive_index;\n{lighting}{}{}",
-                include_str!("scene/mesh.wgsl"),
-                include_str!("scene/highlight_mask.wgsl")
-            ),
-        ),
+        ("mesh", crate::scene::mesh_shader_source()),
+        ("highlight mask", crate::scene::highlight::mask_source()),
         ("bake", crate::scene::bake_shader_source()),
         ("bake view", crate::scene::view_shader_source()),
         ("train", include_str!("train/train.wgsl").into()),
@@ -75,24 +42,10 @@ fn modules() -> Vec<(&'static str, String)> {
             "splat train views",
             include_str!("train/splat_views.wgsl").into(),
         ),
-        (
-            "background",
-            [
-                include_str!("scene/frame.wgsl"),
-                include_str!("scene/background.wgsl"),
-            ]
-            .concat(),
-        ),
-        ("post", [tonemap, include_str!("scene/post.wgsl")].concat()),
+        ("background", crate::scene::BACKGROUND_SOURCE.into()),
+        ("post", crate::scene::POST_SOURCE.into()),
         ("shadow", include_str!("scene/shadow.wgsl").into()),
-        (
-            "shadow masked",
-            [
-                include_str!("scene/material.wgsl"),
-                include_str!("scene/shadow_masked.wgsl"),
-            ]
-            .concat(),
-        ),
+        ("shadow masked", crate::scene::SHADOW_MASKED_SOURCE.into()),
         ("prefilter", include_str!("scene/prefilter.wgsl").into()),
         ("face_ids", include_str!("scene/face_ids.wgsl").into()),
         ("geometry", include_str!("scene/geometry.wgsl").into()),

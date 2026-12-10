@@ -4,9 +4,14 @@
 
 use glam::{Mat4, Vec3};
 
-use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, dispatch_size, make_bind_group};
+use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, make_bind_group};
+use crate::compute::{buffer_entry, dispatch_size};
 use crate::placement::{LatticePoints, Placement};
 use crate::relight::RelightGpu;
+
+/// The WGSL of the sky passes.
+pub(crate) const SOURCE: &str =
+    concat!(include_str!("../project.wgsl"), include_str!("../sky.wgsl"));
 
 /// Format of the splats' depth maps.
 pub(crate) const OCCLUDER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
@@ -97,10 +102,9 @@ const POOL_SLOTS: u64 = 1 << 21;
 
 impl SkyPipelines {
     pub(super) fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(include_str!("../project.wgsl"), include_str!("../sky.wgsl"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         // Each gets a layout of just the bindings its entry point uses.
         let pipeline = |entry| {
@@ -290,20 +294,23 @@ impl SplatRenderer {
             label: Some("splat sky cull"),
             layout: &self.sky.cull.get_bind_group_layout(0),
             entries: &[
-                buffer(0, &sky.params),
-                buffer(1, &splats.centers),
-                buffer(2, &splats.covs),
-                buffer(3, &splats.state),
-                buffer(4, &splats.layers),
-                buffer(10, &sky.candidates),
-                buffer(11, &sky.candidate_count),
-                buffer(12, &sky.cull_params),
+                buffer_entry(0, &sky.params),
+                buffer_entry(1, &splats.centers),
+                buffer_entry(2, &splats.covs),
+                buffer_entry(3, &splats.state),
+                buffer_entry(4, &splats.layers),
+                buffer_entry(10, &sky.candidates),
+                buffer_entry(11, &sky.candidate_count),
+                buffer_entry(12, &sky.cull_params),
             ],
         });
         let args_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat sky args"),
             layout: &self.sky.args.get_bind_group_layout(0),
-            entries: &[buffer(11, &sky.candidate_count), buffer(13, &sky.indirect)],
+            entries: &[
+                buffer_entry(11, &sky.candidate_count),
+                buffer_entry(13, &sky.indirect),
+            ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("splat sky cull"),
@@ -452,12 +459,12 @@ impl SplatRenderer {
             label: Some("splat contact shadows"),
             layout: &self.sky.main.get_bind_group_layout(0),
             entries: &[
-                buffer(0, &sky.params),
-                buffer(1, &splats.centers),
-                buffer(2, &splats.covs),
-                buffer(3, &splats.state),
-                buffer(4, &splats.layers),
-                buffer(5, &sky.sums),
+                buffer_entry(0, &sky.params),
+                buffer_entry(1, &splats.centers),
+                buffer_entry(2, &splats.covs),
+                buffer_entry(3, &splats.state),
+                buffer_entry(4, &splats.layers),
+                buffer_entry(5, &sky.sums),
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(batch.mesh_maps),
@@ -470,9 +477,9 @@ impl SplatRenderer {
                     binding: 9,
                     resource: wgpu::BindingResource::Sampler(batch.sampler),
                 },
-                buffer(10, &sky.candidates),
-                buffer(11, &sky.candidate_count),
-                buffer(14, &sky.cells),
+                buffer_entry(10, &sky.candidates),
+                buffer_entry(11, &sky.candidate_count),
+                buffer_entry(14, &sky.cells),
             ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -487,28 +494,21 @@ impl SplatRenderer {
                 label: Some("splat contact shadow pool"),
                 layout: &self.sky.pool.get_bind_group_layout(0),
                 entries: &[
-                    buffer(0, &sky.params),
-                    buffer(1, &splats.centers),
-                    buffer(3, &splats.state),
-                    buffer(4, &splats.layers),
-                    buffer(5, &sky.sums),
-                    buffer(6, &splats.sky_shade),
-                    buffer(10, &sky.candidates),
-                    buffer(11, &sky.candidate_count),
-                    buffer(14, &sky.cells),
+                    buffer_entry(0, &sky.params),
+                    buffer_entry(1, &splats.centers),
+                    buffer_entry(3, &splats.state),
+                    buffer_entry(4, &splats.layers),
+                    buffer_entry(5, &sky.sums),
+                    buffer_entry(6, &splats.sky_shade),
+                    buffer_entry(10, &sky.candidates),
+                    buffer_entry(11, &sky.candidate_count),
+                    buffer_entry(14, &sky.cells),
                 ],
             });
             pass.set_pipeline(&self.sky.pool);
             pass.set_bind_group(0, &pool_group, &[]);
             pass.dispatch_workgroups_indirect(&sky.indirect, 16);
         }
-    }
-}
-
-fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
     }
 }
 

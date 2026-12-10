@@ -4,8 +4,6 @@
 //! harmonics.
 
 use std::ops::Range;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
 
 use bytemuck::Zeroable;
 use glam::Vec3;
@@ -22,6 +20,7 @@ use super::{
     mat3_padded,
 };
 use crate::LayerParams;
+use crate::readback::Mapping;
 use crate::splat::sky::OCCLUDER_FORMAT;
 use crate::splat::sun::OccluderView;
 use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
@@ -738,10 +737,6 @@ fn batches(placement: &Placement, materials: impl Fn(Id) -> bool) -> Vec<Batch> 
     batches
 }
 
-pub(crate) const MAP_PENDING: u8 = 0;
-pub(crate) const MAP_OK: u8 = 1;
-pub(crate) const MAP_FAILED: u8 = 2;
-
 /// A bake in progress, from [`SceneRenderer::start_bake`]. Each
 /// [`BakeJob::step`] reads back a finished batch and sends the next one, so
 /// the UI keeps running while the GPU works; it also works on the web, where
@@ -757,7 +752,7 @@ pub struct BakeJob {
     /// The next batch to send.
     next: usize,
     /// The batch on the GPU and the status of mapping its output.
-    in_flight: Option<(usize, Arc<AtomicU8>)>,
+    in_flight: Option<(usize, Mapping)>,
     /// Samples read back so far, for progress.
     done: usize,
     total: usize,
@@ -1176,14 +1171,11 @@ impl BakeJob {
         queue: &wgpu::Queue,
         renderer: &SceneRenderer,
     ) -> Result<Option<Baked>, String> {
-        if let Some((index, status)) = &self.in_flight {
-            // Natively, mapping callbacks only run when the device is
-            // polled; on the web the browser runs them between frames.
-            let _ = device.poll(wgpu::PollType::Poll);
-            match status.load(Ordering::Acquire) {
-                MAP_PENDING => return Ok(None),
-                MAP_FAILED => return Err("Reading the bake back from the GPU failed.".into()),
-                _ => {}
+        if let Some((index, mapping)) = &self.in_flight {
+            match mapping.poll(device) {
+                None => return Ok(None),
+                Some(false) => return Err("Reading the bake back from the GPU failed.".into()),
+                Some(true) => {}
             }
             let range = self.batches[*index].samples.clone();
             let bytes = (range.len() * BAKED_FLOATS * 4) as u64;
@@ -1272,17 +1264,7 @@ impl BakeJob {
         let bytes = (batch.samples.len() * BAKED_FLOATS * 4) as u64;
         encoder.copy_buffer_to_buffer(&self.gpu.output, 0, &self.gpu.staging, 0, bytes);
         queue.submit([encoder.finish()]);
-        let status = Arc::new(AtomicU8::new(MAP_PENDING));
-        // The callback may run on another thread (natively), so it gets its
-        // own reference-counted handle to the status.
-        let callback_status = Arc::clone(&status);
-        self.gpu
-            .staging
-            .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
-                let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
-                callback_status.store(value, Ordering::Release);
-            });
-        self.in_flight = Some((index, status));
+        self.in_flight = Some((index, Mapping::read(&self.gpu.staging, ..bytes)));
         Ok(())
     }
 }

@@ -10,6 +10,12 @@ use gw_core::attributes::{
 
 use crate::readback::Readback;
 
+/// The WGSL of the attribute passes.
+pub(crate) const SOURCE: &str = concat!(
+    include_str!("project.wgsl"),
+    include_str!("attributes.wgsl")
+);
+
 /// Per attribute: below the domain, the bins, above it.
 const SLOTS: usize = BINS + 2;
 const ATTRIBUTES: usize = Attribute::COUNT;
@@ -70,13 +76,9 @@ pub(crate) struct AttributePipelines {
 
 impl AttributePipelines {
     pub fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(
-            include_str!("project.wgsl"),
-            include_str!("attributes.wgsl")
-        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("attributes.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         // `layout: None`: each gets the layout of just the bindings it uses.
         let compute = |label, entry| {
@@ -152,13 +154,7 @@ impl AttributeBuffers {
             mapped_at_creation: false,
         });
         let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
-            let entries: Vec<_> = list
-                .iter()
-                .map(|&(binding, buffer)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: buffer.as_entire_binding(),
-                })
-                .collect();
+            let entries = crate::compute::buffer_entries(list);
             device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some(label),
                 layout: &pipeline.get_bind_group_layout(0),

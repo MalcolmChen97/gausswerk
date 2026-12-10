@@ -25,6 +25,7 @@ use super::{
     TrainSettings, TrainViews, Trained, ViewTargets, psnr, rates, rest_of, sizes, split_views,
     to_cloud, to_params, usable,
 };
+use crate::compute::{dispatch_size, max_binding_bytes};
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::readback::Readback;
 
@@ -438,7 +439,7 @@ impl TrainJob {
             .ok()
             .filter(|&n| n > 0)
             .ok_or("There are no splats to refine, or too many.")?;
-        let largest = largest_binding(device);
+        let largest = max_binding_bytes(device);
         let per_splat = (PARAMS * 4) as u64;
         if u64::from(splats) * per_splat > largest {
             return Err(format!(
@@ -600,7 +601,7 @@ impl TrainJob {
     ) -> Result<(), String> {
         let wanted = (peak as f32 * HEADROOM) as u64 + 1024;
         let capacity = wanted
-            .min(largest_binding(device) / 4)
+            .min(max_binding_bytes(device) / 4)
             .min(u64::from(u32::MAX)) as u32;
         if capacity <= self.setup.capacity {
             return Err("The splats cover the views too many times over for this GPU.".into());
@@ -682,7 +683,7 @@ impl TrainJob {
                 &mut pass,
                 &k.project_emit,
                 &g.project_emit,
-                spread(splats, 256),
+                dispatch_size(splats.div_ceil(256)).into(),
             );
             run(&mut pass, &k.finish_emit, &g.finish_emit, [1, 1]);
         }
@@ -702,7 +703,12 @@ impl TrainJob {
         run(&mut pass, &k.forward, &g.forward, tiles);
         run(&mut pass, &k.backward, &g.backward, tiles);
         if update {
-            run(&mut pass, &k.update, &g.update, spread(splats, 64));
+            run(
+                &mut pass,
+                &k.update,
+                &g.update,
+                dispatch_size(splats.div_ceil(64)).into(),
+            );
         }
     }
 
@@ -802,22 +808,6 @@ fn by_splat(params: &[f32]) -> Vec<f32> {
             }
         });
     out
-}
-
-/// The largest buffer a kernel can bind, in bytes.
-fn largest_binding(device: &wgpu::Device) -> u64 {
-    let limits = device.limits();
-    limits
-        .max_storage_buffer_binding_size
-        .min(limits.max_buffer_size)
-}
-
-/// Workgroups for `threads` threads, `size` a workgroup: across x and, past
-/// its limit, y.
-fn spread(threads: u32, size: u32) -> [u32; 2] {
-    let groups = threads.div_ceil(size).max(1);
-    let x = groups.min(65_535);
-    [x, groups.div_ceil(x)]
 }
 
 impl Buffers {

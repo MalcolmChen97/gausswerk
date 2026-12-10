@@ -330,14 +330,7 @@ impl FilterPipelines {
             Kind::Color => &self.color_params,
         };
         queue.write_buffer(params_buffer, 0, bytemuck::bytes_of(&params));
-        // A `fn` rather than a closure: its signature ties the entry's
-        // lifetime to the buffer's, which a closure's can't spell out.
-        fn entry(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-            wgpu::BindGroupEntry {
-                binding,
-                resource: buffer.as_entire_binding(),
-            }
-        }
+        use crate::compute::buffer_entry as entry;
         // Made per run: these run once per selection or request.
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat filter"),

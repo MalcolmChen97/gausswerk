@@ -1,12 +1,52 @@
 //! Reading a GPU buffer back without stalling: a copy is recorded in one
 //! frame, mapped once that frame has been submitted, and polled until ready.
 
+use std::ops::RangeBounds;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const MAP_PENDING: u8 = 0;
 const MAP_OK: u8 = 1;
 const MAP_FAILED: u8 = 2;
+
+/// A buffer's mapping for reading, requested and not yet known to be done.
+pub(crate) struct Mapping(Arc<AtomicU8>);
+
+impl Mapping {
+    /// Requests mapping `range` of `buffer` for reading. Its copies must
+    /// have been submitted.
+    pub fn read(buffer: &wgpu::Buffer, range: impl RangeBounds<wgpu::BufferAddress>) -> Self {
+        let status = Arc::new(AtomicU8::new(MAP_PENDING));
+        // The callback may run on another thread (natively), so it gets its
+        // own reference-counted handle to the status.
+        let callback_status = Arc::clone(&status);
+        buffer.map_async(wgpu::MapMode::Read, range, move |result| {
+            let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
+            callback_status.store(value, Ordering::Release);
+        });
+        Self(status)
+    }
+
+    /// Whether the mapping succeeded, `None` while it's under way.
+    pub fn poll(&self, device: &wgpu::Device) -> Option<bool> {
+        // Natively, mapping callbacks only run when the device is polled. On
+        // the web this does nothing and the browser runs them between frames.
+        let _ = device.poll(wgpu::PollType::Poll);
+        match self.0.load(Ordering::Acquire) {
+            MAP_PENDING => None,
+            status => Some(status == MAP_OK),
+        }
+    }
+
+    /// Whether the mapping succeeded, waiting for the GPU. Not on the web's
+    /// UI thread, which can't wait.
+    pub fn wait(&self, device: &wgpu::Device) -> Result<bool, String> {
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| e.to_string())?;
+        Ok(self.0.load(Ordering::Acquire) == MAP_OK)
+    }
+}
 
 /// The bytes from one row's start to the next's in a texture copied to a
 /// buffer: `width` texels of `bytes_per_texel`, rounded up to the multiple
@@ -20,8 +60,8 @@ enum State {
     Idle,
     /// The copy into `staging` was recorded; map it once that frame is submitted.
     Copied,
-    /// Mapping requested; the shared byte becomes `MAP_OK` or `MAP_FAILED`.
-    Mapping(Arc<AtomicU8>),
+    /// Mapping requested.
+    Mapping(Mapping),
 }
 
 /// A staging buffer and where its readback is.
@@ -153,42 +193,25 @@ impl Readback {
         if !matches!(self.state, State::Copied) {
             return;
         }
-        let status = Arc::new(AtomicU8::new(MAP_PENDING));
-        // The callback may run on another thread (natively), so it gets its
-        // own reference-counted handle to the status.
-        let callback_status = Arc::clone(&status);
-        self.staging
-            .map_async(wgpu::MapMode::Read, .., move |result| {
-                let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
-                callback_status.store(value, Ordering::Release);
-            });
-        self.state = State::Mapping(status);
+        self.state = State::Mapping(Mapping::read(&self.staging, ..));
     }
 
     /// The buffer's contents, once they have been read back.
     pub fn poll(&mut self, device: &wgpu::Device) -> Option<Vec<u8>> {
-        let State::Mapping(status) = &self.state else {
+        let State::Mapping(mapping) = &self.state else {
             return None;
         };
-        // Natively, mapping callbacks only run when the device is polled. On the
-        // web this does nothing and the browser runs them.
-        let _ = device.poll(wgpu::PollType::Poll);
-        match status.load(Ordering::Acquire) {
-            MAP_PENDING => None,
-            MAP_OK => {
-                let bytes = {
-                    let view = self.staging.get_mapped_range(..).ok()?;
-                    view.to_vec()
-                };
-                self.staging.unmap();
-                self.state = State::Idle;
-                Some(bytes)
-            }
-            _ => {
-                log::error!("{} failed", self.label);
-                self.state = State::Idle;
-                None
-            }
+        if !mapping.poll(device)? {
+            log::error!("{} failed", self.label);
+            self.state = State::Idle;
+            return None;
         }
+        let bytes = {
+            let view = self.staging.get_mapped_range(..).ok()?;
+            view.to_vec()
+        };
+        self.staging.unmap();
+        self.state = State::Idle;
+        Some(bytes)
     }
 }

@@ -7,8 +7,15 @@
 
 use glam::Vec3;
 
-use super::{FrameParams, GpuSplats, SkyView, SplatRenderer, dispatch_size};
+use super::{FrameParams, GpuSplats, SkyView, SplatRenderer};
+use crate::compute::{buffer_entry, dispatch_size};
 use crate::placement::{LatticePoints, Placement};
+
+/// The WGSL of the sky-light passes.
+pub(crate) const SOURCE: &str = concat!(
+    include_str!("../project.wgsl"),
+    include_str!("../sky_light.wgsl")
+);
 
 /// Most directions [`SplatRenderer::accumulate_sky_light`] takes at once.
 pub(crate) const MAX_BATCH: usize = 4;
@@ -38,13 +45,9 @@ pub(super) struct SkyLightPipeline {
 
 impl SkyLightPipeline {
     pub(super) fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(
-            include_str!("../project.wgsl"),
-            include_str!("../sky_light.wgsl")
-        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("sky_light.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         // Each gets a layout of just the bindings its entry point uses.
         let pipeline = |entry| {
@@ -123,18 +126,21 @@ impl SplatRenderer {
             label: Some("splat relight list"),
             layout: &self.sky_light.list.get_bind_group_layout(0),
             entries: &[
-                buffer(1, &splats.centers),
-                buffer(3, &splats.state),
-                buffer(4, &splats.layers),
-                buffer(9, &list.listed),
-                buffer(10, &list.count),
-                buffer(11, &list.params),
+                buffer_entry(1, &splats.centers),
+                buffer_entry(3, &splats.state),
+                buffer_entry(4, &splats.layers),
+                buffer_entry(9, &list.listed),
+                buffer_entry(10, &list.count),
+                buffer_entry(11, &list.params),
             ],
         });
         let args_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat relight args"),
             layout: &self.sky_light.args.get_bind_group_layout(0),
-            entries: &[buffer(10, &list.count), buffer(12, &list.indirect)],
+            entries: &[
+                buffer_entry(10, &list.count),
+                buffer_entry(12, &list.indirect),
+            ],
         });
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("splat relight list"),
@@ -283,13 +289,13 @@ impl SplatRenderer {
             label: Some("splat sky light"),
             layout: &self.sky_light.pipeline.get_bind_group_layout(0),
             entries: &[
-                buffer(0, &gpu.params),
-                buffer(1, &splats.centers),
-                buffer(2, &splats.covs),
-                buffer(3, &splats.state),
-                buffer(4, &splats.layers),
-                buffer(5, &gpu.sums),
-                buffer(6, &gpu.result),
+                buffer_entry(0, &gpu.params),
+                buffer_entry(1, &splats.centers),
+                buffer_entry(2, &splats.covs),
+                buffer_entry(3, &splats.state),
+                buffer_entry(4, &splats.layers),
+                buffer_entry(5, &gpu.sums),
+                buffer_entry(6, &gpu.result),
                 wgpu::BindGroupEntry {
                     binding: 7,
                     resource: wgpu::BindingResource::TextureView(batch.maps),
@@ -298,8 +304,8 @@ impl SplatRenderer {
                     binding: 8,
                     resource: wgpu::BindingResource::Sampler(batch.sampler),
                 },
-                buffer(9, &list.listed),
-                buffer(10, &list.count),
+                buffer_entry(9, &list.listed),
+                buffer_entry(10, &list.count),
             ],
         });
         {
@@ -336,12 +342,5 @@ impl SplatRenderer {
         if splats.sky_light.take().is_some() {
             self.rebind_relight(device, splats);
         }
-    }
-}
-
-fn buffer(binding: u32, buffer: &wgpu::Buffer) -> wgpu::BindGroupEntry<'_> {
-    wgpu::BindGroupEntry {
-        binding,
-        resource: buffer.as_entire_binding(),
     }
 }

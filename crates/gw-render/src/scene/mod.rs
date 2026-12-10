@@ -18,7 +18,7 @@ mod cache;
 pub(crate) mod environment;
 mod face_ids;
 mod geometry;
-mod highlight;
+pub(crate) mod highlight;
 mod mipmap;
 mod occlusion;
 mod sky_light;
@@ -219,9 +219,24 @@ pub(crate) fn lighting_source() -> String {
     .concat()
 }
 
-fn mesh_shader_source() -> String {
+/// The WGSL of the mesh pass.
+pub(crate) fn mesh_shader_source() -> String {
     lighting_source() + include_str!("mesh.wgsl")
 }
+
+/// The WGSL of the post passes.
+pub(crate) const POST_SOURCE: &str =
+    concat!(include_str!("tonemap.wgsl"), include_str!("post.wgsl"));
+
+/// The WGSL of the background pass.
+pub(crate) const BACKGROUND_SOURCE: &str =
+    concat!(include_str!("frame.wgsl"), include_str!("background.wgsl"));
+
+/// The WGSL of the shadow pass for alpha-masked materials.
+pub(crate) const SHADOW_MASKED_SOURCE: &str = concat!(
+    include_str!("material.wgsl"),
+    include_str!("shadow_masked.wgsl")
+);
 
 /// Mirrors `Frame` in `frame.wgsl`.
 #[repr(C)]
@@ -638,11 +653,7 @@ impl PostPasses {
     fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(
-                [include_str!("tonemap.wgsl"), include_str!("post.wgsl")]
-                    .concat()
-                    .into(),
-            ),
+            source: wgpu::ShaderSource::Wgsl(POST_SOURCE.into()),
         });
         let pipeline = |label, entry, format, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -1536,11 +1547,7 @@ fn background_pipeline(
 ) -> wgpu::RenderPipeline {
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("background.wgsl"),
-        source: wgpu::ShaderSource::Wgsl(
-            [include_str!("frame.wgsl"), include_str!("background.wgsl")]
-                .concat()
-                .into(),
-        ),
+        source: wgpu::ShaderSource::Wgsl(BACKGROUND_SOURCE.into()),
     });
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("background"),
@@ -1589,14 +1596,7 @@ impl Shadows {
     ) -> Self {
         let modules = [
             ("shadow.wgsl", include_str!("shadow.wgsl").to_owned()),
-            (
-                "shadow_masked.wgsl",
-                [
-                    include_str!("material.wgsl"),
-                    include_str!("shadow_masked.wgsl"),
-                ]
-                .concat(),
-            ),
+            ("shadow_masked.wgsl", SHADOW_MASKED_SOURCE.to_owned()),
         ]
         .map(|(label, source)| {
             device.create_shader_module(wgpu::ShaderModuleDescriptor {

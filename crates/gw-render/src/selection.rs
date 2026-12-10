@@ -17,6 +17,9 @@ use gw_core::{DepthLimit, SelectionShape};
 use crate::placement::{LatticePoints, LayerGpu, Placement};
 use crate::readback::Readback;
 
+/// The WGSL of the selection passes.
+pub(crate) const SOURCE: &str = concat!(include_str!("project.wgsl"), include_str!("select.wgsl"));
+
 /// One frame's selection work, part of [`crate::FrameParams`].
 #[derive(Debug, Clone)]
 pub struct SelectionRequest {
@@ -84,10 +87,9 @@ pub(crate) struct SelectPipeline {
 
 impl SelectPipeline {
     pub fn new(device: &wgpu::Device) -> Self {
-        let source = concat!(include_str!("project.wgsl"), include_str!("select.wgsl"));
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("select.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         let entry = |label, entry_point| {
             device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -297,10 +299,7 @@ impl SelectionBuffers {
         ]
         .into_iter()
         .enumerate()
-        .map(|(binding, buffer)| wgpu::BindGroupEntry {
-            binding: binding as u32,
-            resource: buffer.as_entire_binding(),
-        })
+        .map(|(binding, buffer)| crate::compute::buffer_entry(binding as u32, buffer))
         .collect::<Vec<_>>();
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat selection"),

@@ -2,19 +2,17 @@
 //! training the baked splats against: see [`MeshViews`]. The images aren't
 //! kept (see `train`'s docs).
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use gw_core::mesh::Id;
 use gw_core::views::ViewCamera;
 use wgpu::util::DeviceExt as _;
 
-use super::bake::{MAP_FAILED, MAP_OK, MAP_PENDING, SunUniform, bake_sun_source};
+use super::bake::{SunUniform, bake_sun_source};
 use super::cache::Vertex;
 use super::{
     DEPTH_FORMAT, DrawUniform, FrameBindings, FrameCamera, Lighting, MeshDraw, SAMPLES,
     SceneRenderer, ShadowMap, draw_buffer, lighting_source, reverse_depth,
 };
+use crate::readback::Mapping;
 use crate::train::{self, MeshView, TrainViews, ViewTargets};
 
 /// The views' pixels: display colors, as `bake_view.wgsl` writes them.
@@ -532,16 +530,7 @@ impl MeshViews {
             );
         }
         queue.submit([encoder.finish()]);
-        let status = Arc::new(AtomicU8::new(MAP_PENDING));
-        let callback_status = Arc::clone(&status);
-        staging.map_async(wgpu::MapMode::Read, .., move |result| {
-            let value = if result.is_ok() { MAP_OK } else { MAP_FAILED };
-            callback_status.store(value, Ordering::Release);
-        });
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| e.to_string())?;
-        if status.load(Ordering::Acquire) != MAP_OK {
+        if !Mapping::read(&staging, ..).wait(device)? {
             return Err("Reading a view of the mesh back failed.".into());
         }
         let width = (camera.width * 4) as usize;

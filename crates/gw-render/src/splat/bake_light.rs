@@ -5,14 +5,21 @@
 //! mapping), so that it looks the same unrelit, in the app or in any splat
 //! viewer.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
-
 use wgpu::util::DeviceExt;
 
-use super::{FrameParams, GpuSplats, MAX_LAYERS, SplatRenderer, dispatch_size, entries, soft, sun};
+use super::{FrameParams, GpuSplats, MAX_LAYERS, SplatRenderer, soft, sun};
+use crate::compute::{buffer_entries, dispatch_size};
 use crate::placement::{LayerGpu, Placement, layer_table};
-use crate::scene::bake::{MAP_FAILED, MAP_PENDING, directions, fit_table_sided};
+use crate::readback::Mapping;
+use crate::scene::bake::{directions, fit_table_sided};
+
+/// The WGSL of the splat light bake.
+pub(crate) const SOURCE: &str = concat!(
+    include_str!("../project.wgsl"),
+    include_str!("../scene/tonemap.wgsl"),
+    include_str!("../splat.wgsl"),
+    include_str!("../bake_light.wgsl")
+);
 
 /// Floats per splat in a [`LightBakeJob`]'s result: 16 RGB SH
 /// coefficients (coefficient-major; the first is the DC term, those past
@@ -51,7 +58,7 @@ pub struct LightBakeJob {
     /// The first splat of the next batch to send.
     next: u32,
     /// The batch on the GPU (its first splat and count) and its mapping.
-    in_flight: Option<(u32, u32, Arc<AtomicU8>)>,
+    in_flight: Option<(u32, u32, Mapping)>,
     baked: Vec<f32>,
 }
 
@@ -68,15 +75,9 @@ impl SplatRenderer {
         frame: &FrameParams,
         layers: &[usize],
     ) -> LightBakeJob {
-        let source = concat!(
-            include_str!("../project.wgsl"),
-            include_str!("../scene/tonemap.wgsl"),
-            include_str!("../splat.wgsl"),
-            include_str!("../bake_light.wgsl")
-        );
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("bake_light.wgsl"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
         });
         let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("splat light bake"),
@@ -146,7 +147,7 @@ impl SplatRenderer {
         let group0 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat light bake"),
             layout: &pipeline.get_bind_group_layout(0),
-            entries: &entries(&[
+            entries: &buffer_entries(&[
                 (0, &uniforms),
                 (1, &splats.centers),
                 (2, &splats.covs),
@@ -159,7 +160,7 @@ impl SplatRenderer {
         let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("splat light bake io"),
             layout: &pipeline.get_bind_group_layout(1),
-            entries: &entries(&[(2, &params), (3, &fit), (4, &output)]),
+            entries: &buffer_entries(&[(2, &params), (3, &fit), (4, &output)]),
         });
         let sky = splats.sky_light.as_ref().and_then(|s| s.shown());
         let group2 = sun::relight_group(
@@ -206,14 +207,11 @@ impl LightBakeJob {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<Option<Vec<f32>>, String> {
-        if let Some((first, count, status)) = &self.in_flight {
-            // Natively, mapping callbacks only run when the device is
-            // polled; on the web the browser runs them between frames.
-            let _ = device.poll(wgpu::PollType::Poll);
-            match status.load(Ordering::Acquire) {
-                MAP_PENDING => return Ok(None),
-                MAP_FAILED => return Err("Reading the bake back from the GPU failed.".into()),
-                _ => {}
+        if let Some((first, count, mapping)) = &self.in_flight {
+            match mapping.poll(device) {
+                None => return Ok(None),
+                Some(false) => return Err("Reading the bake back from the GPU failed.".into()),
+                Some(true) => {}
             }
             let start = *first as usize * LIGHT_BAKED_FLOATS;
             let len = *count as usize * LIGHT_BAKED_FLOATS;
@@ -256,20 +254,7 @@ impl LightBakeJob {
         let bytes = (count as usize * LIGHT_BAKED_FLOATS * 4) as u64;
         encoder.copy_buffer_to_buffer(&self.output, 0, &self.staging, 0, bytes);
         queue.submit([encoder.finish()]);
-        let status = Arc::new(AtomicU8::new(MAP_PENDING));
-        // The callback may run on another thread (natively), so it gets its
-        // own reference-counted handle to the status.
-        let callback_status = Arc::clone(&status);
-        self.staging
-            .map_async(wgpu::MapMode::Read, ..bytes, move |result| {
-                let value = if result.is_ok() {
-                    crate::scene::bake::MAP_OK
-                } else {
-                    MAP_FAILED
-                };
-                callback_status.store(value, Ordering::Release);
-            });
-        self.in_flight = Some((first, count, status));
+        self.in_flight = Some((first, count, Mapping::read(&self.staging, ..bytes)));
     }
 
     /// Runs the job to its end, waiting for the GPU: for tests.
