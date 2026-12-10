@@ -9,7 +9,8 @@ use eframe::egui;
 use gw_plugin_api::icons;
 
 use super::column::{self, Page};
-use super::{GausswerkApp, LoadMode, Theme, panel_infos};
+use super::commands::{AppCommand, NO_DOC};
+use super::{GausswerkApp, panel_infos};
 
 /// Open and close the palette. Ctrl+K, unless the browser takes it (Chrome
 /// and Edge focus their address bar), so Ctrl+Shift+P too.
@@ -76,33 +77,6 @@ enum Action {
     Page(Page),
 }
 
-/// The app's own commands (its menus' entries that aren't plugin items).
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum AppCommand {
-    Open,
-    Close,
-    Import,
-    EnvironmentMap,
-    SaveProject,
-    SaveProjectAs,
-    /// Indices into the registry's splat, mesh and project formats.
-    SaveSplats(usize),
-    SaveMeshes(usize),
-    ExportScene(usize),
-    Undo,
-    Redo,
-    Grid,
-    OriginAxes,
-    ViewCube,
-    HidePanels,
-    Theme(Theme),
-    Controls,
-    Messages,
-    Plugins,
-    Licenses,
-    About,
-}
-
 /// One row of the palette.
 struct Entry {
     /// Stable across sessions, for the recent list: kind and name.
@@ -144,22 +118,6 @@ impl Entry {
         }
     }
 
-    fn app(
-        name: impl Into<String>,
-        place: impl Into<String>,
-        icon: &str,
-        command: AppCommand,
-    ) -> Self {
-        let name = name.into();
-        Self::new(
-            format!("app/{name}"),
-            name,
-            place,
-            icon,
-            Action::App(command),
-        )
-    }
-
     fn hint(mut self, hint: &str) -> Self {
         self.hint = Some(hint.to_owned());
         self
@@ -180,11 +138,6 @@ impl Entry {
         if !enabled {
             self.disabled_hint = Some(why_not.to_owned());
         }
-        self
-    }
-
-    fn checked(mut self, on: bool) -> Self {
-        self.checked = Some(on);
         self
     }
 
@@ -309,8 +262,13 @@ fn listed<'a>(
 /// The id of the entry that reopens the command opened last.
 const REPEAT_ID: &str = "app/Repeat";
 
-/// Why an entry that needs a scene is greyed out.
-const NO_DOC: &str = "Open a scene first";
+/// Where a menu's entry is, for its row: the menu, or its submenu.
+fn place(menu: &str, within: Option<&str>) -> String {
+    match within {
+        Some(within) => format!("{menu} {} {within}", icons::CARET_RIGHT),
+        None => format!("{menu} menu"),
+    }
+}
 
 impl GausswerkApp {
     /// Everything the palette lists, in the order shown when nothing is typed.
@@ -321,8 +279,7 @@ impl GausswerkApp {
         self.panel_entries(&mut out);
         self.menu_item_entries(ctx, &mut out);
         // Then the app's own menus' entries.
-        self.file_entries(ctx, &mut out);
-        self.app_entries(ctx, &mut out);
+        self.app_command_entries(ctx, &mut out);
         out
     }
 
@@ -436,14 +393,7 @@ impl GausswerkApp {
             _ => None,
         };
         for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
-            let place = match item.submenu() {
-                Some(submenu) => format!(
-                    "{} {} {submenu}",
-                    super::menus::label(item.menu()),
-                    icons::CARET_RIGHT
-                ),
-                None => format!("{} menu", super::menus::label(item.menu())),
-            };
+            let place = place(super::menus::label(item.menu()), item.submenu());
             let name = item.name().trim_end_matches('…');
             let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
             let mut entry = Entry {
@@ -471,210 +421,27 @@ impl GausswerkApp {
         }
     }
 
-    /// The File menu's entries: opening, saving and exporting.
-    fn file_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
-        let has_doc = self.document.is_some();
-        let mut close = Entry::app("Close", "File menu", icons::FILE_X, AppCommand::Close)
-            .hint("Close the scene, back to the welcome screen.")
-            .keywords(&["new", "clear", "empty", "unload", "scene"])
-            .enabled(has_doc, NO_DOC);
-        if let Some(shortcut) = super::close_shortcut() {
-            close = close.keys(ctx.format_shortcut(&shortcut));
-        }
-        out.extend([
-            Entry::app("Open", "File menu", icons::FOLDER_OPEN, AppCommand::Open)
-                .hint("Replace the scene with a splat, mesh or project file.")
-                .keys(ctx.format_shortcut(&super::OPEN))
-                .keywords(&["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"]),
-            close,
-            Entry::app("Import", "File menu", icons::FILE_PLUS, AppCommand::Import)
-                .hint("Add a file to the scene as a new layer.")
-                .keywords(&["add", "layer", "load", "merge"])
-                .enabled(has_doc, NO_DOC),
-            Entry::app(
-                "Environment Map",
-                "File menu",
-                icons::GLOBE_HEMISPHERE_WEST,
-                AppCommand::EnvironmentMap,
-            )
-            .hint("Light meshes with an HDRI (.hdr, .exr)")
-            .keywords(&["hdri", "sky", "lighting", "ibl"]),
-            Entry::app(
-                "Save Project",
-                "File menu",
-                icons::FLOPPY_DISK,
-                AppCommand::SaveProject,
-            )
-            .hint("Save all layers, splat states, camera and lighting as a .gwproj file.")
-            .keys(ctx.format_shortcut(&super::SAVE_PROJECT))
-            .keywords(&["gwproj", "write", "store"])
-            .enabled(has_doc, NO_DOC),
-            Entry::app(
-                "Save Project As",
-                "File menu",
-                icons::FLOPPY_DISK_BACK,
-                AppCommand::SaveProjectAs,
-            )
-            .keys(ctx.format_shortcut(&super::SAVE_PROJECT_AS))
-            .keywords(&["gwproj", "write", "copy"])
-            .enabled(has_doc, NO_DOC),
-        ]);
-        let save_keywords = ["export", "save", "write", "convert"];
-        for (i, format) in self.registry.formats().iter().enumerate() {
-            if format.can_write() {
-                out.push(
-                    Entry::app(
-                        format!("Save Splats as {}", format.name()),
-                        "File menu",
-                        icons::EXPORT,
-                        AppCommand::SaveSplats(i),
-                    )
-                    .hint("Save the visible splat layers in this format.")
-                    .keywords(&save_keywords)
-                    .enabled(has_doc, NO_DOC),
-                );
-            }
-        }
-        for (i, format) in self.registry.mesh_formats().iter().enumerate() {
-            if format.can_write() {
-                out.push(
-                    Entry::app(
-                        format!("Save Meshes as {}", format.name()),
-                        "File menu",
-                        icons::EXPORT,
-                        AppCommand::SaveMeshes(i),
-                    )
-                    .hint("Save the visible mesh layers in this format.")
-                    .keywords(&save_keywords)
-                    .enabled(has_doc, NO_DOC),
-                );
-            }
-        }
-        for (i, format) in self.registry.project_formats().iter().enumerate() {
-            if format.can_write() && !crate::loader::is_native(&**format) {
-                out.push(
-                    Entry::app(
-                        format!("Export Scene as {}", format.name()),
-                        "File menu",
-                        icons::EXPORT,
-                        AppCommand::ExportScene(i),
-                    )
-                    .hint("The whole scene, in another program's format.")
-                    .keywords(&save_keywords)
-                    .enabled(has_doc, NO_DOC),
-                );
-            }
-        }
-    }
-
-    /// The Edit, View and Help menus' entries, and the themes Preferences
-    /// lists.
-    fn app_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
-        let can_edit = self.can_edit();
-        let undo = self.history.undo_name().map(|n| format!("Undo {n}"));
-        let redo = self.history.redo_name().map(|n| format!("Redo {n}"));
-        let view = &self.shared.view_settings;
-        out.extend([
-            Entry::app(
-                undo.as_deref().unwrap_or("Undo"),
-                "Edit menu",
-                icons::ARROW_COUNTER_CLOCKWISE,
-                AppCommand::Undo,
-            )
-            .keys("Ctrl+Z".into())
-            .keywords(&["back", "revert"])
-            .enabled(can_edit && undo.is_some(), "Nothing to undo"),
-            Entry::app(
-                redo.as_deref().unwrap_or("Redo"),
-                "Edit menu",
-                icons::ARROW_CLOCKWISE,
-                AppCommand::Redo,
-            )
-            .keys("Ctrl+Y".into())
-            .keywords(&["again"])
-            .enabled(can_edit && redo.is_some(), "Nothing to redo"),
-            Entry::app("Grid", "View menu", icons::GRID_FOUR, AppCommand::Grid)
-                .keywords(&["floor", "show", "hide"])
-                .checked(view.grid),
-            Entry::app(
-                "Origin Axes",
-                "View menu",
-                icons::VECTOR_THREE,
-                AppCommand::OriginAxes,
-            )
-            .keywords(&["xyz", "show", "hide"])
-            .checked(view.origin_axes),
-            Entry::app(
-                "View Cube",
-                "View menu",
-                icons::CUBE_FOCUS,
-                AppCommand::ViewCube,
-            )
-            .keywords(&["navigation", "show", "hide"])
-            .checked(view.view_cube),
-            Entry::app(
-                "Hide Panels",
-                "View menu",
-                icons::CORNERS_OUT,
-                AppCommand::HidePanels,
-            )
-            .hint("Leave only the viewport, or bring the panels back.")
-            .keys(ctx.format_shortcut(&super::HIDE_PANELS))
-            .keywords(&["fullscreen", "focus", "maximize", "column", "show"])
-            .checked(self.panels_hidden),
-        ]);
-        for theme in Theme::ALL {
-            out.push(
-                Entry::app(
-                    format!("Theme: {}", theme.label()),
-                    format!("Edit menu {} Preferences", icons::CARET_RIGHT),
-                    icons::PALETTE,
-                    AppCommand::Theme(theme),
+    /// The app's own commands, as their menus list them.
+    fn app_command_entries(&self, ctx: &egui::Context, out: &mut Vec<Entry>) {
+        for command in self.app_commands() {
+            let listing = self.listing(command);
+            let name = listing.name.trim_end_matches('…').to_owned();
+            out.push(Entry {
+                keys: listing.keys.map(|k| ctx.format_shortcut(&k)),
+                hint: listing.hint.map(str::to_owned),
+                keywords: listing.keywords.iter().map(|k| (*k).to_owned()).collect(),
+                enabled: listing.why_not.is_none(),
+                disabled_hint: listing.why_not,
+                checked: listing.checked,
+                ..Entry::new(
+                    format!("app/{name}"),
+                    name,
+                    place(listing.menu, listing.within),
+                    listing.icon,
+                    Action::App(command),
                 )
-                .keywords(&["colors", "appearance", "dark", "light"])
-                .checked(self.theme == theme),
-            );
+            });
         }
-        out.extend([
-            Entry::app(
-                "Controls",
-                "Help menu",
-                icons::QUESTION,
-                AppCommand::Controls,
-            )
-            .hint("Every mouse and keyboard control.")
-            .keys("F1".into())
-            .keywords(&["keys", "shortcuts", "keyboard", "mouse", "help"]),
-            Entry::app(
-                "Messages",
-                "Help menu",
-                icons::WARNING_CIRCLE,
-                AppCommand::Messages,
-            )
-            .hint("The errors so far, closed ones too.")
-            .keywords(&["errors", "log", "notices"]),
-            Entry::app(
-                "Plugins",
-                "Help menu",
-                icons::PUZZLE_PIECE,
-                AppCommand::Plugins,
-            )
-            .hint("The plugins in this build and what they add.")
-            .keywords(&["extensions", "addons"]),
-            Entry::app("Licenses", "Help menu", icons::SCALES, AppCommand::Licenses).keywords(&[
-                "legal",
-                "third party",
-                "notices",
-            ]),
-            Entry::app(
-                "About Gausswerk",
-                "Help menu",
-                icons::INFO,
-                AppCommand::About,
-            )
-            .hint("The version, and where to find more.")
-            .keywords(&["version", "release", "build"]),
-        ]);
     }
 
     /// Opens the palette on its shortcut, and draws it while it's open.
@@ -865,48 +632,6 @@ impl GausswerkApp {
                 }
             }
             Action::App(command) => self.run_app_command(ctx, command),
-        }
-    }
-
-    fn run_app_command(&mut self, ctx: &egui::Context, command: AppCommand) {
-        match command {
-            AppCommand::Open => self.loader.open_dialog(ctx, LoadMode::Open),
-            AppCommand::Close => self.close_scene(),
-            AppCommand::Import => self.loader.open_dialog(ctx, LoadMode::Import),
-            AppCommand::EnvironmentMap => self.loader.open_dialog(ctx, LoadMode::Environment),
-            AppCommand::SaveProject => {
-                self.save_project(ctx, false);
-            }
-            AppCommand::SaveProjectAs => {
-                self.save_project(ctx, true);
-            }
-            AppCommand::SaveSplats(i) => {
-                let format = self.registry.formats()[i].clone();
-                self.save_as(ctx, format);
-            }
-            AppCommand::SaveMeshes(i) => {
-                let format = self.registry.mesh_formats()[i].clone();
-                self.save_mesh_as(ctx, format);
-            }
-            AppCommand::ExportScene(i) => {
-                let format = self.registry.project_formats()[i].clone();
-                self.export_scene(ctx, format);
-            }
-            AppCommand::Undo => self.undo(),
-            AppCommand::Redo => self.redo(),
-            AppCommand::Grid => self.shared.view_settings.grid ^= true,
-            AppCommand::OriginAxes => self.shared.view_settings.origin_axes ^= true,
-            AppCommand::ViewCube => self.shared.view_settings.view_cube ^= true,
-            AppCommand::HidePanels => self.toggle_panels(ctx),
-            AppCommand::Theme(theme) => {
-                self.theme = theme;
-                theme.apply(ctx);
-            }
-            AppCommand::Controls => self.windows.controls = true,
-            AppCommand::Messages => self.windows.messages = true,
-            AppCommand::Plugins => self.windows.plugins = true,
-            AppCommand::Licenses => self.windows.licenses = true,
-            AppCommand::About => self.windows.about = true,
         }
     }
 }

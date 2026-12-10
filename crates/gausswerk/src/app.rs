@@ -5,6 +5,7 @@
 mod about;
 mod axes_editor;
 mod column;
+mod commands;
 #[cfg(test)]
 mod conventions;
 mod dialogs;

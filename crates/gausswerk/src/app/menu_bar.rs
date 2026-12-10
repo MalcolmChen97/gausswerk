@@ -9,11 +9,8 @@ use gw_plugin_kit::widgets;
 use gw_render::{Projection, UpAxis};
 
 use super::column::{self, Page};
-use super::{
-    GausswerkApp, HIDE_PANELS, MAX_FOV_DEGREES, MIN_FOV_DEGREES, OPEN, PREFERENCES, SAVE_PROJECT,
-    SAVE_PROJECT_AS, close_shortcut, palette, panel_infos,
-};
-use crate::loader::LoadMode;
+use super::commands::AppCommand;
+use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, palette, panel_infos};
 
 /// Below this width the menus fold into ☰, which leaves the rest of the bar
 /// its room.
@@ -68,8 +65,8 @@ impl GausswerkApp {
     /// File, Edit, View and Help: in the bar, or as submenus of ☰.
     fn menus(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.menu_button("File", |ui| self.file_menu(ui, ctx));
-        ui.menu_button("Edit", |ui| self.edit_menu(ui, ctx));
-        ui.menu_button("View", |ui| self.view_menu(ui, ctx));
+        ui.menu_button("Edit", |ui| self.edit_menu(ui));
+        ui.menu_button("View", |ui| self.view_menu(ui));
         ui.menu_button("Help", |ui| self.help_menu(ui, ctx));
     }
 
@@ -197,7 +194,7 @@ impl GausswerkApp {
 
     /// The Edit menu: undo and redo, the history, the plugins' items, and
     /// Preferences.
-    fn edit_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn edit_menu(&mut self, ui: &mut egui::Ui) {
         self.undo_redo_items(ui);
         let open = self.dialogs.page() == Some(&Page::History);
         if ui.selectable_label(open, "History").clicked() {
@@ -211,26 +208,20 @@ impl GausswerkApp {
         // Cut, copy and paste come first (the Clipboard plugin).
         self.menu_items_ui(ui, Menu::Edit);
         ui.separator();
-        let preferences =
-            egui::Button::new("Preferences").shortcut_text(ctx.format_shortcut(&PREFERENCES));
-        if ui
-            .add(preferences)
-            .on_hover_text("The theme, and how the camera moves.")
-            .clicked()
-        {
-            self.windows.preferences = true;
-            ui.close();
-        }
+        self.command_entry(ui, AppCommand::Preferences);
     }
 
     /// The View menu: overlays, the plugins' items (framing, the projection,
     /// standard views), render and camera options, the plugins' pages and
     /// Hide Panels.
-    fn view_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let view = &mut self.shared.view_settings;
-        ui.checkbox(&mut view.grid, "Grid");
-        ui.checkbox(&mut view.origin_axes, "Origin axes");
-        ui.checkbox(&mut view.view_cube, "View cube");
+    fn view_menu(&mut self, ui: &mut egui::Ui) {
+        for command in [
+            AppCommand::Grid,
+            AppCommand::OriginAxes,
+            AppCommand::ViewCube,
+        ] {
+            self.command_entry(ui, command);
+        }
         // Framing, the projection, Mip filter, rings and standard views (the
         // View Menu plugin).
         self.menu_items_ui(ui, Menu::View);
@@ -254,142 +245,52 @@ impl GausswerkApp {
                 ui.close();
             }
         }
-        let hide = egui::Button::new(if self.panels_hidden {
-            "Show Panels"
-        } else {
-            "Hide Panels"
-        })
-        .shortcut_text(ctx.format_shortcut(&HIDE_PANELS));
-        if ui
-            .add(hide)
-            .on_hover_text("Leave only the viewport, or bring the panels back.")
-            .clicked()
-        {
-            self.toggle_panels(ctx);
-            ui.close();
-        }
+        self.command_entry(ui, AppCommand::HidePanels);
     }
 
     /// The File menu: opening, importing, saving and exporting.
     fn file_menu(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        let open = egui::Button::new("Open…").shortcut_text(ctx.format_shortcut(&OPEN));
-        if ui.add(open).on_hover_text("Replace the scene.").clicked() {
-            ui.close();
-            self.loader.open_dialog(ctx, LoadMode::Open);
-        }
+        self.command_entry(ui, AppCommand::Open);
         self.open_recent_menu(ui, ctx);
-        let has_doc = self.document.is_some();
-        let no_doc = (!has_doc).then_some("Open a file first.");
-        let mut close = egui::Button::new("Close");
-        if let Some(shortcut) = close_shortcut() {
-            close = close.shortcut_text(ctx.format_shortcut(&shortcut));
-        }
-        if widgets::add_unless(ui, no_doc, close)
-            .on_hover_text("Close the scene; files dropped on the empty window then open.")
-            .clicked()
-        {
-            ui.close();
-            self.close_scene();
-        }
-        if widgets::add_unless(ui, no_doc, egui::Button::new("Import…"))
-            .on_hover_text("Add a file to the scene as a new layer.")
-            .clicked()
-        {
-            ui.close();
-            self.loader.open_dialog(ctx, LoadMode::Import);
-        }
-        if ui
-            .button("Environment map…")
-            .on_hover_text("Light meshes with an HDRI (.hdr, .exr)")
-            .clicked()
-        {
-            ui.close();
-            self.loader.open_dialog(ctx, LoadMode::Environment);
+        for command in [
+            AppCommand::Close,
+            AppCommand::Import,
+            AppCommand::EnvironmentMap,
+        ] {
+            self.command_entry(ui, command);
         }
         self.menu_items_ui(ui, Menu::File);
         ui.separator();
-        ui.add_enabled_ui(has_doc, |ui| {
-            let save =
-                egui::Button::new("Save Project").shortcut_text(ctx.format_shortcut(&SAVE_PROJECT));
-            if ui
-                .add(save)
-                .on_hover_text(
-                    "Save all layers, splat states, camera and lighting as a \
-                     .gwproj file, to carry on later",
-                )
-                .clicked()
-            {
-                ui.close();
-                self.save_project(ctx, false);
-            }
-            let save_as = egui::Button::new("Save Project As…")
-                .shortcut_text(ctx.format_shortcut(&SAVE_PROJECT_AS));
-            if ui.add(save_as).clicked() {
-                ui.close();
-                self.save_project(ctx, true);
-            }
+        self.command_entry(ui, AppCommand::SaveProject);
+        self.command_entry(ui, AppCommand::SaveProjectAs);
+        ui.separator();
+        ui.label(egui::RichText::new("Save visible splat layers as").weak());
+        let splats: Vec<_> = self.splat_writers().collect();
+        for i in splats {
+            self.command_entry(ui, AppCommand::SaveSplats(i));
+        }
+        ui.separator();
+        ui.label(egui::RichText::new("Save visible mesh layers as").weak())
+            .on_hover_text(
+                "glTF keeps the node tree, materials and textures; \
+                 PLY is one mesh with vertex colors.",
+            );
+        let meshes: Vec<_> = self.mesh_writers().collect();
+        for i in meshes {
+            self.command_entry(ui, AppCommand::SaveMeshes(i));
+        }
+        let scenes: Vec<_> = self.scene_writers().collect();
+        if !scenes.is_empty() {
             ui.separator();
-            ui.label(egui::RichText::new("Save visible splat layers as").weak());
-            let writers: Vec<_> = self
-                .registry
-                .formats()
-                .iter()
-                .filter(|f| f.can_write())
-                .cloned()
-                .collect();
-            for format in writers {
-                let label = format!("{}…", format.name());
-                if ui.button(label).clicked() {
-                    ui.close();
-                    self.save_as(ctx, format);
-                }
-            }
-            ui.separator();
-            ui.label(egui::RichText::new("Save visible mesh layers as").weak())
+            ui.label(egui::RichText::new("Export scene as").weak())
                 .on_hover_text(
-                    "glTF keeps the node tree, materials and textures; \
-                     PLY is one mesh with vertex colors.",
+                    "The whole scene, in another program's format: what it \
+                     keeps depends on the format. Save Project keeps everything.",
                 );
-            let mesh_writers: Vec<_> = self
-                .registry
-                .mesh_formats()
-                .iter()
-                .filter(|f| f.can_write())
-                .cloned()
-                .collect();
-            for format in mesh_writers {
-                let label = format!("{}…", format.name());
-                if ui.button(label).clicked() {
-                    ui.close();
-                    self.save_mesh_as(ctx, format);
-                }
-            }
-            // Plugins' project formats; Save Project writes Gausswerk's.
-            let scene_writers: Vec<_> = self
-                .registry
-                .project_formats()
-                .iter()
-                .filter(|f| f.can_write() && !crate::loader::is_native(&***f))
-                .cloned()
-                .collect();
-            if !scene_writers.is_empty() {
-                ui.separator();
-                ui.label(egui::RichText::new("Export scene as").weak())
-                    .on_hover_text(
-                        "The whole scene, in another program's format: what it \
-                         keeps depends on the format. Save Project keeps everything.",
-                    );
-            }
-            for format in scene_writers {
-                let label = format!("{}…", format.name());
-                if ui.button(label).clicked() {
-                    ui.close();
-                    self.export_scene(ctx, format);
-                }
-            }
-        })
-        .response
-        .on_disabled_hover_text("Open a file first.");
+        }
+        for i in scenes {
+            self.command_entry(ui, AppCommand::ExportScene(i));
+        }
     }
 
     /// The Help menu: the command palette and the Help windows.
@@ -400,38 +301,16 @@ impl GausswerkApp {
             self.palette.open();
             ui.close();
         }
-        if ui
-            .add(egui::Button::new("Controls").shortcut_text("F1"))
-            .clicked()
-        {
-            self.windows.controls = true;
-            ui.close();
-        }
-        if ui
-            .button("Messages")
-            .on_hover_text("The errors so far, closed ones too.")
-            .clicked()
-        {
-            self.windows.messages = true;
-            ui.close();
-        }
-        if ui
-            .button("Plugins")
-            .on_hover_text("The plugins in this build and what they add.")
-            .clicked()
-        {
-            self.windows.plugins = true;
-            ui.close();
-        }
-        if ui.button("Licenses").clicked() {
-            self.windows.licenses = true;
-            ui.close();
+        for command in [
+            AppCommand::Controls,
+            AppCommand::Messages,
+            AppCommand::Plugins,
+            AppCommand::Licenses,
+        ] {
+            self.command_entry(ui, command);
         }
         ui.separator();
-        if ui.button("About Gausswerk").clicked() {
-            self.windows.about = true;
-            ui.close();
-        }
+        self.command_entry(ui, AppCommand::About);
     }
 
     /// The View menu's render and camera options (it has items of its own

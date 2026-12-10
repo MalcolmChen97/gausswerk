@@ -135,6 +135,9 @@ only.
 
 ### Fixed
 
+- The command palette lists the app's commands as their menus do, with the same names,
+  keys and hints, Preferences among them; the File and View menus name them in Title Case
+  ("Environment Map…", "Origin Axes", "View Cube").
 - A file whose reader crashes is reported as an error, instead of loading forever.
 - Sandboxed plugins: the errors saying when edits, jobs and the app's actions can be asked
   for name every call that allows them (`answered`, and a tool's `key`, `picked` and
