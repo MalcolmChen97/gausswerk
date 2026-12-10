@@ -143,6 +143,9 @@ only.
 - The command palette lists the app's commands as their menus do, with the same names,
   keys and hints, Preferences among them; the File and View menus name them in Title Case
   ("Environment Map…", "Origin Axes", "View Cube").
+- The command palette says where each tool and command is on the rails, by rail and group
+  ("Tools · Clean up"), and shows a rail button's own icon: Crop there didn't look like the
+  rail's. A rail button's tooltip names its group above its name.
 - A file whose reader crashes is reported as an error, instead of loading forever.
 - Sandboxed plugins: the errors saying when edits, jobs and the app's actions can be asked
   for name every call that allows them (`answered`, and a tool's `key`, `picked` and

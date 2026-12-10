@@ -10,6 +10,7 @@ use gw_plugin_api::icons;
 
 use super::column::{self, Page};
 use super::commands::{AppCommand, NO_DOC};
+use super::rail;
 use super::{GausswerkApp, panel_infos};
 
 /// Open and close the palette. Ctrl+K, unless the browser takes it (Chrome
@@ -82,7 +83,7 @@ struct Entry {
     /// Stable across sessions, for the recent list: kind and name.
     id: String,
     name: String,
-    /// Where else it is: "Tool", "Edit menu", "Command · Clean up"…
+    /// Where else it is: "Tools · Select", "Commands · Clean up", "Edit menu"…
     place: String,
     icon: String,
     keys: Option<String>,
@@ -283,8 +284,13 @@ impl GausswerkApp {
         out
     }
 
+    /// The tools, and the commands with handles (tools with a main
+    /// action), where their rail has them.
     fn tool_entries(&mut self, out: &mut Vec<Entry>) {
         let has_doc = self.document.is_some();
+        let commands: Vec<bool> = (0..self.registry.tools_mut().len())
+            .map(|i| self.tool_action(i).is_some())
+            .collect();
         for (i, tool) in self.registry.tools_mut().iter().enumerate() {
             let name = tool.name();
             out.push(
@@ -297,7 +303,7 @@ impl GausswerkApp {
                     ..Entry::new(
                         format!("tool/{name}"),
                         name,
-                        "Tool",
+                        rail::place(tool.role(), commands[i]),
                         tool.icon(),
                         Action::Tool(i),
                     )
@@ -369,7 +375,7 @@ impl GausswerkApp {
                 ..Entry::new(
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
-                    format!("Command · {}", role.label()),
+                    rail::place(role, true),
                     &panel.icon,
                     Action::Page(Page::Panel(panel.title.clone())),
                 )
@@ -393,7 +399,15 @@ impl GausswerkApp {
             _ => None,
         };
         for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
-            let place = place(super::menus::label(item.menu()), item.submenu());
+            // An item on the rail (a one-click action) is found there, with
+            // its own icon; the others only in their menus.
+            let (place, icon) = match item.role() {
+                Some(role) => (rail::place(role, false), item.icon()),
+                None => (
+                    place(super::menus::label(item.menu()), item.submenu()),
+                    icons::LIGHTNING,
+                ),
+            };
             let name = item.name().trim_end_matches('…');
             let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
             let mut entry = Entry {
@@ -404,7 +418,7 @@ impl GausswerkApp {
                     format!("menu/{name}"),
                     name,
                     place,
-                    icons::LIGHTNING,
+                    icon,
                     Action::MenuItem(i),
                 )
             }

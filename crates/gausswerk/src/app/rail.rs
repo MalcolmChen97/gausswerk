@@ -29,8 +29,19 @@ const GAP: f32 = 2.0;
 /// A rail's width inside its frame: two buttons and the gap between them.
 pub(super) const RAIL_WIDTH: f32 = 2.0 * STRIP_BUTTON + GAP;
 
-/// The accessible name of the button the commands rail folds into.
+/// The tools rail's caption.
+const TOOLS: &str = "Tools";
+
+/// The commands rail's caption, and the accessible name of the button it
+/// folds into.
 pub(super) const COMMANDS: &str = "Commands";
+
+/// Where a button is, for the command palette's rows: its rail (the
+/// commands rail for a `command`) and its role's group there.
+pub(super) fn place(role: Role, command: bool) -> String {
+    let rail = if command { COMMANDS } else { TOOLS };
+    format!("{rail} · {}", role.label())
+}
 
 /// A tool, by index, command, by title, or one-click action (a menu item
 /// with a role, [`gw_plugin_api::MenuItem::role`]), by name.
@@ -60,6 +71,9 @@ struct Button {
     command: bool,
     /// What a command or action does, for its tooltip.
     hint: Option<String>,
+    /// The group it's in, named over its tooltip: so users learn which
+    /// group to look in for what.
+    role: Role,
 }
 
 impl GausswerkApp {
@@ -90,6 +104,7 @@ impl GausswerkApp {
                     },
                     command: commands,
                     hint: None,
+                    role,
                 }
             })
             .collect()
@@ -120,6 +135,7 @@ impl GausswerkApp {
                 active: false,
                 command: false,
                 hint: item.hint().map(str::to_owned),
+                role,
             });
         }
         groups.retain(|g| !g.is_empty());
@@ -157,6 +173,7 @@ impl GausswerkApp {
                             active: open == Some(p.title.as_str()),
                             command: true,
                             hint: hint.clone(),
+                            role,
                         }),
                 );
                 group
@@ -169,7 +186,7 @@ impl GausswerkApp {
     /// The tools rail's caption and buttons. Returns the member picked.
     pub(super) fn tools_rail(&mut self, ui: &mut egui::Ui) -> Option<Member> {
         let groups = self.tool_buttons();
-        caption(ui, "Tools");
+        caption(ui, TOOLS);
         grid(ui, &groups, self.registry.tools_mut())
     }
 
@@ -216,13 +233,16 @@ fn grid(ui: &mut egui::Ui, groups: &[Vec<Button>], tools: &[Box<dyn Tool>]) -> O
 }
 
 /// `button` as its rail shows it: a tool's filled while active, a
-/// command's outlined while open.
+/// command's outlined while open. Its tooltip names its group first.
 fn rail_button(ui: &mut egui::Ui, button: &Button, tools: &[Box<dyn Tool>]) -> egui::Response {
-    let tooltip = |ui: &mut egui::Ui| match &button.member {
-        Member::Tool(i) => tool_tooltip(ui, tools[*i].as_ref(), &button.label),
-        Member::Command(_) | Member::Action(_) => {
-            let hint = button.hint.as_deref().unwrap_or_default();
-            widgets::help_tooltip(&button.label, hint)(ui);
+    let tooltip = |ui: &mut egui::Ui| {
+        ui.label(RichText::new(button.role.label()).small().weak());
+        match &button.member {
+            Member::Tool(i) => tool_tooltip(ui, tools[*i].as_ref(), &button.label),
+            Member::Command(_) | Member::Action(_) => {
+                let hint = button.hint.as_deref().unwrap_or_default();
+                widgets::help_tooltip(&button.label, hint)(ui);
+            }
         }
     };
     if button.command {

@@ -380,7 +380,7 @@ buttons wide:
 Each rail's place says where its result shows: options at the top, a panel at the bottom. A tool
 and a command are often in use at once, so keeping them on separate rails keeps the filled button
 and the outlined one from reading as the same kind of state. Each rail has a small caption, and a
-button's tooltip gives its name, key and what it does. A button never changes size with its state
+button's tooltip gives its role, its name, key and what it does. A button never changes size with its state
 or the pointer.
 
 When the window is too short for both, the commands rail folds into one button whose flyout holds

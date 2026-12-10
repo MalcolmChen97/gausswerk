@@ -440,6 +440,23 @@ fn a_toggles_tooltip_is_one_card() {
     assert_eq!(cards, 1);
 }
 
+/// A rail button's tooltip names its group, for users to learn where to
+/// look for what.
+#[test]
+fn a_rail_buttons_tooltip_names_its_role() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Clean up").is_none());
+    harness.get_by_label("Crop (C)").hover();
+    // Past the tooltip delay.
+    for _ in 0..10 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(harness.query_by_label("Clean up").is_some());
+    shot(&mut harness, "rail_tooltip");
+}
+
 /// In a viewport too short for both rails, the commands rail folds into
 /// one button whose flyout holds its buttons; Escape closes the flyout
 /// before the open command.
