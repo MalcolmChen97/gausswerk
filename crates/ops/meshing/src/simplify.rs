@@ -222,7 +222,7 @@ const MAX_AREA: f64 = ERROR_PATCH * ERROR_PATCH;
 /// (tile seams, rims kept as they are); rims not locked simplify along
 /// themselves. Returns each old vertex's new index (`u32::MAX` if it's
 /// gone), as `surface::compact` does.
-pub(super) fn decimate(
+pub(super) fn simplify(
     positions: &mut Vec<Vec3>,
     colors: &mut Vec<Vec3>,
     indices: &mut Vec<u32>,
@@ -267,7 +267,7 @@ pub(super) fn decimate(
     Ok(mesh.finish(positions, indices))
 }
 
-/// Where [`decimate`] works: in units of the tolerance around the mesh's
+/// Where [`simplify`] works: in units of the tolerance around the mesh's
 /// middle, where f64 has plenty of precision, with colors scaled to count
 /// as distances.
 struct Units {
@@ -307,7 +307,7 @@ fn xyz_f32(p: &Point) -> Vec3 {
     Vec3::new(p[0] as f32, p[1] as f32, p[2] as f32)
 }
 
-/// The mesh while [`decimate`] collapses its edges: per vertex and per
+/// The mesh while [`simplify`] collapses its edges: per vertex and per
 /// triangle, what deciding on a collapse reads and what making it changes.
 ///
 /// It borrows the caller's colors and locks for as long as it lives (the

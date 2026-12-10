@@ -34,7 +34,7 @@
 //! 6. **Color.** Each vertex gets the color the splats show there, seen from
 //!    outside ([`color`]).
 //! 7. **Simplifying.** Edges are collapsed where that changes the shape and
-//!    colors least ([`decimate`]), so flat areas get large triangles. The
+//!    colors least ([`simplify`]), so flat areas get large triangles. The
 //!    tolerance can be in scene units ([`MeshSettings::simplify`]), so fine
 //!    cells, needed for thin parts, don't keep flat areas finely cut too.
 //! 8. Pieces much smaller than the largest are floaters and go.
@@ -67,8 +67,8 @@
 #![warn(clippy::excessive_nesting)]
 
 mod color;
-mod decimate;
 mod field;
+mod simplify;
 
 mod surface;
 mod tiles;
@@ -76,8 +76,8 @@ mod views;
 
 use glam::{Mat3, Quat, Vec3};
 
-use self::decimate::Tolerance;
 use self::field::Grid;
+use self::simplify::Tolerance;
 use self::tiles::{Carving, Stitched, TileJob, TilePlan, TileSurface};
 use self::views::MassGate;
 use gw_core::capture::depth::ViewMaps;
@@ -517,7 +517,7 @@ impl MeshSource {
                 surface::relax_rims(&mut positions, &indices, settings.relax.max(1));
                 vec![false; positions.len()]
             };
-            decimate::decimate(
+            simplify::simplify(
                 &mut positions,
                 &mut colors,
                 &mut indices,

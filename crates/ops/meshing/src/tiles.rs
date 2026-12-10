@@ -374,7 +374,7 @@ impl TileJob<'_> {
         } else {
             seam.clone()
         };
-        let new_index = crate::decimate::decimate(
+        let new_index = crate::simplify::simplify(
             &mut positions,
             &mut colors,
             &mut indices,
