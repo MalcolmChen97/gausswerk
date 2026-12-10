@@ -74,6 +74,9 @@ only.
   own lighting.
 - Opening a splat file sets the Mip-Splatting filter as the file says it was trained (off
   when it doesn't say); importing one that needs it turns it on.
+- **Separate** takes strokes while it splits: those made meanwhile are taken in together
+  by the next split. Strokes after the first split are added to it rather than splitting
+  the whole scene again, so a correction lands in a fraction of the time on a large scene.
 
 ### Plugin API
 

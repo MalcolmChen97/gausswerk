@@ -6,6 +6,10 @@
 //! strokes it was the first to take in, and redo brings them back, as long
 //! as nothing else was edited in between (then the strokes stay and undo is
 //! the document's).
+//!
+//! Strokes go on while a split runs: the next split takes in all those
+//! made meanwhile, adding them to the last one's ([`Split`]) rather than
+//! splitting the scene over.
 
 use std::sync::Arc;
 
@@ -25,7 +29,7 @@ use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, format_count};
 
 use crate::graph::{Graph, Touching};
-use crate::separate::{Cues, Side, split};
+use crate::separate::{self, Cues, Side, Split};
 
 const OBJECT: Color32 = Color32::from_rgb(60, 200, 90);
 const SURROUNDINGS: Color32 = Color32::from_rgb(230, 70, 60);
@@ -68,6 +72,8 @@ pub(crate) struct SeparateTool {
     pub radius: f32,
     pub cues: Cues,
     graph: Slot<Arc<Graph>>,
+    /// The last split, to add strokes to. A job splitting has it.
+    kept: Slot<Split>,
     strokes: Vec<Painted>,
     applied: Vec<Applied>,
     undone: Vec<Undone>,
@@ -100,6 +106,7 @@ impl SeparateTool {
             radius: 20.0,
             cues: Cues::default(),
             graph,
+            kept: Slot::default(),
             strokes: Vec::new(),
             applied: Vec::new(),
             undone: Vec::new(),
@@ -134,17 +141,28 @@ impl SeparateTool {
     /// Splits in a background job, whose edit selects the object's side.
     fn start_split(&mut self, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document().snapshot();
-        let seeds: Vec<(u32, Side)> = self
+        let strokes: Vec<separate::Stroke> = self
             .strokes
             .iter()
-            .flat_map(|s| s.splats.iter().map(move |&i| (i, s.side)))
+            .map(|s| separate::Stroke {
+                side: s.side,
+                splats: Arc::clone(&s.splats),
+            })
             .collect();
         let cues = self.cues;
         let cached = self.graph.with(|g| g.cloned());
-        let slot = self.graph.clone();
+        // Taken here and put back by the hand-back, both on this thread:
+        // the job never locks the slots.
+        let kept = self.kept.take();
+        let slots = (self.graph.clone(), self.kept.clone());
         let handle = ctx.run_job("Separate", move |progress| {
-            let graph = Graph::for_doc(&doc, Touching::default(), cached, progress.span(0.0, 0.5))?;
-            let object = split(&doc, &graph, &seeds, &cues, progress.span(0.5, 1.0))?;
+            let graph = Graph::for_doc(&doc, Touching::default(), cached, progress.span(0.0, 0.4))?;
+            let mut split = match kept.filter(|s| s.is_on(&graph)) {
+                Some(split) => split,
+                None => Split::new(&doc, Arc::clone(&graph), progress.span(0.4, 0.6))?,
+            };
+            split.take_in(&strokes, &cues, progress.span(0.6, 1.0))?;
+            let object = split.object();
             let count: usize = object.iter().map(|w| w.count_ones() as usize).sum();
             let splats = Splats::mask_within(object, doc.len());
             let edit = Edit::Select {
@@ -155,7 +173,10 @@ impl SeparateTool {
                 message: format!("{} splats on the object's side.", format_count(count)),
                 ..JobOutput::edit("Separate", edit)
             }
-            .hand_back(move || slot.put(graph)))
+            .hand_back(move || {
+                slots.0.put(graph);
+                slots.1.put(split);
+            }))
         });
         self.splitting = Some(Splitting {
             handle,
@@ -433,12 +454,14 @@ impl Tool for SeparateTool {
             },
             ..SelectionStep::new(shape)
         };
+        // Painting only reads which splats are under the stroke, so it
+        // goes on while this tool's split runs.
         if self.painting.is_none()
             && self.reading.is_none()
             && pressed
             && !modifiers.alt
             && ctx.response().hovered()
-            && ctx.can_edit()
+            && (ctx.can_edit() || self.splitting.is_some())
             && let Some(pos) = pointer
         {
             let p = ctx.to_viewport_px(pos);
@@ -467,9 +490,12 @@ impl Tool for SeparateTool {
             }
         }
 
-        // Split again once both sides have strokes and nothing else runs.
+        // Split again once both sides have strokes and nothing else runs,
+        // nor a stroke is being painted (it's taken in with the others).
         if self.stale
             && !self.dragging
+            && self.painting.is_none()
+            && self.reading.is_none()
             && self.splitting.is_none()
             && self.has(Side::Object)
             && self.has(Side::Surroundings)
@@ -524,18 +550,23 @@ impl Tool for SeparateTool {
     }
 
     fn undo(&mut self) -> bool {
-        if self.splitting.is_some() {
-            // Wait for the split to land.
-            return true;
-        }
-        // Strokes no split has taken in yet go one at a time.
-        if self.strokes.len() > self.split_strokes() {
+        // Strokes no split has taken in yet go one at a time, also those
+        // made while one runs.
+        let taken = self
+            .splitting
+            .as_ref()
+            .map_or_else(|| self.split_strokes(), |s| s.strokes);
+        if self.strokes.len() > taken {
             let stroke = self.strokes.pop().expect("checked above");
             self.undone.push(Undone {
                 strokes: vec![stroke],
                 split: None,
             });
-            self.stale = self.strokes.len() > self.split_strokes();
+            self.stale = self.strokes.len() > taken;
+            return true;
+        }
+        if self.splitting.is_some() {
+            // Wait for the split to land.
             return true;
         }
         // The last split, if it's the last edit: the document undoes it,
@@ -584,6 +615,9 @@ impl Tool for SeparateTool {
     }
 
     fn deactivate(&mut self) {
+        // Its features are as large as the graph; a split running puts it
+        // back when it lands.
+        self.kept.take();
         self.painting = None;
         self.reading = None;
         self.dragging = false;

@@ -30,6 +30,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
+use std::sync::Arc;
 
 use glam::{DMat3, DVec3, Mat3, Vec3};
 use gw_core::attributes::oklab;
@@ -246,101 +247,198 @@ impl Cues {
     }
 }
 
-/// Splits the drawn splats: a bitset over all splats (bit `i % 32` of word
-/// `i / 32`) of those on the object's side. `seeds` are the strokes'
-/// splats, each with its side (a splat listed twice takes its last side).
-/// Splats no stroke reaches are left out.
-pub fn split(
-    doc: &Snapshot,
-    graph: &Graph,
-    seeds: &[(u32, Side)],
-    cues: &Cues,
-    progress: Span,
-) -> Result<Vec<u32>, Cancelled> {
-    let n = doc.len().min(graph.len());
-    let layers = doc.layers().len();
-    let matrices: Vec<_> = (0..layers).map(|l| doc.layer_matrix(l)).collect();
-    let linear: Vec<Mat3> = matrices.iter().copied().map(Mat3::from_mat4).collect();
-    let translation: Vec<Vec3> = matrices.iter().map(|m| m.w_axis.truncate()).collect();
-    let own: Vec<Own> = (0..n)
-        .into_par_iter()
-        .map(|i| {
-            if graph.neighbours(i).is_empty() {
-                Own::default()
-            } else {
-                Own::of(doc, &linear, &translation, i)
-            }
-        })
-        .collect();
-    let features: Vec<Features> = (0..n)
-        .into_par_iter()
-        .map(|i| Features::of(graph, &own, i))
-        .collect();
-    drop(own);
-    progress.set(0.2)?;
-    let scales = median_differences(graph, &features);
-    let weights = cues.weights();
-    let cost = |i: usize, j: usize| {
-        let (diffs, length) = differences(&features[i], &features[j]);
-        let penalty: f32 = (0..6)
-            .map(|k| {
-                let d = diffs[k] / scales[k];
-                weights[k] * d * d
-            })
-            .sum();
-        length * (1.0 + penalty)
-    };
+/// A stroke: the splats it painted, for one side.
+#[derive(Clone)]
+pub struct Stroke {
+    pub side: Side,
+    pub splats: Arc<[u32]>,
+}
 
-    // One pass from every seed at once; each splat keeps the side that got
-    // there first. Costs are non-negative, so their bits sort as they do.
-    let mut side = vec![0u8; n];
-    let mut best = vec![f32::INFINITY; n];
-    let mut heap = BinaryHeap::new();
-    for &(i, s) in seeds {
-        let i = i as usize;
-        if i < n {
-            side[i] = s as u8 + 1;
-            best[i] = 0.0;
-        }
+/// The split between the strokes taken in so far, kept to take more in.
+///
+/// Each splat goes to the side whose strokes reach it most cheaply. A new
+/// stroke only adds places to start from, so it can only lower what
+/// reaching a splat costs: the pass goes on from the new stroke alone, over
+/// the splats it now reaches first, rather than over the whole scene again.
+/// The splats' features are kept too, as they change only with the scene.
+pub struct Split {
+    /// The graph the features were measured on.
+    graph: Arc<Graph>,
+    features: Vec<Features>,
+    scales: [f32; 6],
+    /// The cues and strokes the sides were found with.
+    cues: Cues,
+    strokes: Vec<Stroke>,
+    /// Each splat's cheapest cost from a stroke, and the side that stroke
+    /// paints (0 for none, else `Side as u8 + 1`).
+    best: Vec<f32>,
+    side: Vec<u8>,
+}
+
+impl Split {
+    /// Measures the features of `doc`'s splats, with no stroke taken in.
+    pub fn new(doc: &Snapshot, graph: Arc<Graph>, progress: Span) -> Result<Self, Cancelled> {
+        let n = doc.len().min(graph.len());
+        let layers = doc.layers().len();
+        let matrices: Vec<_> = (0..layers).map(|l| doc.layer_matrix(l)).collect();
+        let linear: Vec<Mat3> = matrices.iter().copied().map(Mat3::from_mat4).collect();
+        let translation: Vec<Vec3> = matrices.iter().map(|m| m.w_axis.truncate()).collect();
+        let own: Vec<Own> = (0..n)
+            .into_par_iter()
+            .map(|i| {
+                if graph.neighbours(i).is_empty() {
+                    Own::default()
+                } else {
+                    Own::of(doc, &linear, &translation, i)
+                }
+            })
+            .collect();
+        progress.set(0.3)?;
+        let features: Vec<Features> = (0..n)
+            .into_par_iter()
+            .map(|i| Features::of(&graph, &own, i))
+            .collect();
+        drop(own);
+        progress.set(0.9)?;
+        let scales = median_differences(&graph, &features);
+        Ok(Self {
+            graph,
+            features,
+            scales,
+            cues: Cues::default(),
+            strokes: Vec::new(),
+            best: vec![f32::INFINITY; n],
+            side: vec![0; n],
+        })
     }
-    for &(i, _) in seeds {
-        if (i as usize) < n {
-            heap.push(Reverse((0u32, i)));
-        }
+
+    /// Whether the features are `graph`'s, that is the scene's as it is
+    /// (a graph is made for the splats as they were).
+    pub fn is_on(&self, graph: &Arc<Graph>) -> bool {
+        Arc::ptr_eq(&self.graph, graph)
     }
-    let mut done = vec![false; n];
-    let mut settled = 0usize;
-    while let Some(Reverse((bits, i))) = heap.pop() {
-        let i = i as usize;
-        if done[i] || f32::from_bits(bits) > best[i] {
-            continue;
+
+    /// Splits by `strokes` (where they overlap, the later one's side
+    /// counts) and `cues`. Strokes that follow those taken in last time,
+    /// with the same cues, are added to that split; anything else starts
+    /// over.
+    pub fn take_in(
+        &mut self,
+        strokes: &[Stroke],
+        cues: &Cues,
+        progress: Span,
+    ) -> Result<(), Cancelled> {
+        let kept = self.strokes.len();
+        let follows = self.cues == *cues
+            && strokes.len() >= kept
+            && self
+                .strokes
+                .iter()
+                .zip(strokes)
+                .all(|(a, b)| a.side == b.side && Arc::ptr_eq(&a.splats, &b.splats));
+        let new = strokes.get(kept..).unwrap_or(&[]);
+        // A new stroke on a splat an earlier one painted for the other side
+        // hands it over, with every splat that reached first through it:
+        // costs don't drop there, so going on from the new stroke alone
+        // wouldn't find them.
+        let hands_over = || {
+            new.iter().any(|s| {
+                s.splats.iter().any(|&i| {
+                    let i = i as usize;
+                    i < self.best.len() && self.best[i] == 0.0 && self.side[i] != s.side as u8 + 1
+                })
+            })
+        };
+        let from = if follows && !hands_over() {
+            new
+        } else {
+            self.best.fill(f32::INFINITY);
+            self.side.fill(0);
+            strokes
+        };
+        self.cues = *cues;
+        self.strokes = strokes.to_vec();
+        let n = self.best.len();
+        let mut heap = BinaryHeap::new();
+        for stroke in from {
+            for &i in stroke.splats.iter().filter(|&&i| (i as usize) < n) {
+                self.best[i as usize] = 0.0;
+                self.side[i as usize] = stroke.side as u8 + 1;
+                heap.push(Reverse((0u32, i)));
+            }
         }
-        done[i] = true;
-        settled += 1;
-        if settled.is_multiple_of(65_536) {
-            progress.set(0.2 + 0.8 * settled as f32 / n as f32)?;
-        }
-        for &j in graph.neighbours(i) {
-            let j = j as usize;
-            if done[j] {
+        self.spread(heap, progress)
+    }
+
+    /// Goes on from the splats in `heap` (each with its cost's bits): one
+    /// pass from them all at once, each splat it reaches more cheaply than
+    /// before taking the side that got there. Costs are non-negative, so
+    /// their bits sort as they do.
+    fn spread(
+        &mut self,
+        mut heap: BinaryHeap<Reverse<(u32, u32)>>,
+        progress: Span,
+    ) -> Result<(), Cancelled> {
+        // Borrowing the fields apart lets `cost` read the features while
+        // the loop writes `best` and `side`, which borrowing `self` whole
+        // wouldn't.
+        let Self {
+            graph,
+            features,
+            scales,
+            cues,
+            best,
+            side,
+            ..
+        } = self;
+        let n = best.len();
+        let weights = cues.weights();
+        let cost = |i: usize, j: usize| {
+            let (diffs, length) = differences(&features[i], &features[j]);
+            let penalty: f32 = (0..6)
+                .map(|k| {
+                    let d = diffs[k] / scales[k];
+                    weights[k] * d * d
+                })
+                .sum();
+            length * (1.0 + penalty)
+        };
+        let mut settled = 0usize;
+        while let Some(Reverse((bits, i))) = heap.pop() {
+            let i = i as usize;
+            // A splat reached more cheaply since this entry was pushed.
+            if f32::from_bits(bits) > best[i] {
                 continue;
             }
-            let reach = best[i] + cost(i, j);
-            if reach < best[j] {
-                best[j] = reach;
-                side[j] = side[i];
-                heap.push(Reverse((reach.to_bits(), j as u32)));
+            settled += 1;
+            if settled.is_multiple_of(65_536) {
+                progress.set(settled as f32 / n as f32)?;
+            }
+            for &j in graph.neighbours(i) {
+                let j = j as usize;
+                let reach = best[i] + cost(i, j);
+                if reach < best[j] {
+                    best[j] = reach;
+                    side[j] = side[i];
+                    heap.push(Reverse((reach.to_bits(), j as u32)));
+                }
             }
         }
+        Ok(())
     }
-    let object = Side::Object as u8 + 1;
-    let mut words = vec![0u32; n.div_ceil(32)];
-    for (i, &s) in side.iter().enumerate() {
-        if s == object {
-            words[i / 32] |= 1 << (i % 32);
+
+    /// The splats on the object's side: a bitset over all splats (bit
+    /// `i % 32` of word `i / 32`). Splats no stroke reaches are left out.
+    pub fn object(&self) -> Vec<u32> {
+        let object = Side::Object as u8 + 1;
+        let mut words = vec![0u32; self.side.len().div_ceil(32)];
+        for (i, &s) in self.side.iter().enumerate() {
+            if s == object {
+                words[i / 32] |= 1 << (i % 32);
+            }
         }
+        words
     }
-    Ok(words)
 }
 
 /// Each difference's median over a sample of the links, the unit it's
@@ -431,22 +529,17 @@ pub(crate) mod tests {
         let progress = Progress::default();
         let graph = Graph::for_doc(&doc, Touching::default(), None, progress.span(0.0, 1.0))
             .expect("not cancelled");
-        let positions = &doc.splats().positions;
-        let seeds: Vec<(u32, Side)> = (0..doc.len())
-            .filter_map(|i| {
-                let p = Vec3::from(positions[i]);
-                let across = p.x.abs().max(p.y.abs());
-                if i >= floor && on_object(p) {
-                    Some((i as u32, Side::Object))
-                } else if i < floor && (0.6..0.9).contains(&across) {
-                    Some((i as u32, Side::Surroundings))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        let object =
-            split(&doc, &graph, &seeds, cues, progress.span(0.0, 1.0)).expect("not cancelled");
+        let strokes = [
+            stroke(&doc, Side::Object, |i, p| i >= floor && on_object(p)),
+            stroke(&doc, Side::Surroundings, |i, p| {
+                i < floor && (0.6..0.9).contains(&p.x.abs().max(p.y.abs()))
+            }),
+        ];
+        let mut split = Split::new(&doc, graph, progress.span(0.0, 1.0)).expect("not cancelled");
+        split
+            .take_in(&strokes, cues, progress.span(0.0, 1.0))
+            .expect("not cancelled");
+        let object = split.object();
         let on = |range: std::ops::Range<usize>| {
             let len = range.len() as f32;
             range.filter(|&i| bit(&object, i)).count() as f32 / len
@@ -480,6 +573,67 @@ pub(crate) mod tests {
         let (object, ground) = shares(cloud, floor, every_face, &Cues::default());
         assert!(object > 0.95, "{object} of the box");
         assert!(ground < 0.05, "{ground} of the floor");
+    }
+
+    /// The object's side split from `strokes` all at once, and taking in
+    /// all but the first `first` after those.
+    fn at_once_and_added(doc: &Document, strokes: &[Stroke], first: usize) -> (Vec<u32>, Vec<u32>) {
+        let progress = Progress::default();
+        let graph = Graph::for_doc(doc, Touching::default(), None, progress.span(0.0, 1.0))
+            .expect("not cancelled");
+        let cues = Cues::default();
+        let span = || progress.span(0.0, 1.0);
+        let mut once = Split::new(doc, Arc::clone(&graph), span()).expect("not cancelled");
+        once.take_in(strokes, &cues, span()).expect("not cancelled");
+        let mut added = Split::new(doc, graph, span()).expect("not cancelled");
+        added
+            .take_in(&strokes[..first], &cues, span())
+            .expect("not cancelled");
+        added
+            .take_in(strokes, &cues, span())
+            .expect("not cancelled");
+        (once.object(), added.object())
+    }
+
+    /// A stroke for `side` on the splats `on` keeps (by index and center).
+    fn stroke(doc: &Document, side: Side, on: impl Fn(usize, Vec3) -> bool) -> Stroke {
+        let positions = &doc.splats().positions;
+        Stroke {
+            side,
+            splats: (0..doc.len())
+                .filter(|&i| on(i, Vec3::from(positions[i])))
+                .map(|i| i as u32)
+                .collect(),
+        }
+    }
+
+    /// A stroke added to a split, even one on a splat an earlier stroke
+    /// painted for the other side, splits as all the strokes at once do.
+    #[test]
+    fn a_stroke_added_splits_as_all_at_once() {
+        let (cloud, floor) = box_on_floor(Vec3::new(0.7, 0.6, 0.45), Vec3::splat(0.2));
+        let doc = Document::new(cloud, "t");
+        let ring = |i: usize, p: Vec3| i < floor && (0.6..0.9).contains(&p.x.abs().max(p.y.abs()));
+        let base = [
+            stroke(&doc, Side::Object, |i, p| i >= floor && p.z > 0.55),
+            stroke(&doc, Side::Surroundings, ring),
+        ];
+        // On a corner of the floor, past the ring: it takes the corner.
+        let corner = stroke(&doc, Side::Object, |i, p| {
+            i < floor && p.x > 0.8 && p.y > 0.8
+        });
+        // Over part of the floor's ring: it hands those over.
+        let over = stroke(&doc, Side::Object, |i, p| ring(i, p) && p.x > 0.6);
+        let before = at_once_and_added(&doc, &base, base.len()).0;
+        for added in [corner, over] {
+            let strokes = [base[0].clone(), base[1].clone(), added];
+            let (once, added) = at_once_and_added(&doc, &strokes, 2);
+            let differ = (0..doc.len())
+                .filter(|&i| bit(&once, i) != bit(&added, i))
+                .count();
+            assert_eq!(differ, 0, "{differ} splats on another side");
+            assert!(once != before, "the stroke changes the split");
+        }
     }
 
     #[test]

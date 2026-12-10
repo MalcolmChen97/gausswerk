@@ -16,7 +16,7 @@ use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::encoding::sh_dc_to_rgb;
 use gw_plugin_linked::graph::{Graph, Touching, bit};
-use gw_plugin_linked::separate::{Cues, Side, split};
+use gw_plugin_linked::separate::{Cues, Side, Split, Stroke};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -40,10 +40,44 @@ fn main() {
         count(Side::Object),
         count(Side::Surroundings)
     );
+    // The strokes as a user would make them: the object's, then the
+    // surroundings' ring in three, the last a stroke added to the split.
+    let ring: Vec<u32> = seeds
+        .iter()
+        .filter(|s| s.1 == Side::Surroundings)
+        .map(|s| s.0)
+        .collect();
+    let third = ring.len().div_ceil(3).max(1);
+    let strokes: Vec<Stroke> = std::iter::once(Stroke {
+        side: Side::Object,
+        splats: seeds
+            .iter()
+            .filter(|s| s.1 == Side::Object)
+            .map(|s| s.0)
+            .collect(),
+    })
+    .chain(ring.chunks(third).map(|chunk| Stroke {
+        side: Side::Surroundings,
+        splats: chunk.into(),
+    }))
+    .collect();
     let t = std::time::Instant::now();
-    let object = split(&doc, &graph, &seeds, &cues, progress.span(0.0, 1.0)).unwrap();
+    let mut split = Split::new(&doc, graph.clone(), progress.span(0.0, 1.0)).unwrap();
+    println!("features in {:.2?}", t.elapsed());
+    let last = strokes.len() - 1;
+    let t = std::time::Instant::now();
+    split
+        .take_in(&strokes[..last], &cues, progress.span(0.0, 1.0))
+        .unwrap();
+    println!("split in {:.2?}", t.elapsed());
+    let t = std::time::Instant::now();
+    split
+        .take_in(&strokes, &cues, progress.span(0.0, 1.0))
+        .unwrap();
+    println!("a stroke added in {:.2?}", t.elapsed());
+    let object = split.object();
     let on = (0..doc.len()).filter(|&i| bit(&object, i)).count();
-    println!("{on} splats on the object's side, in {:.2?}", t.elapsed());
+    println!("{on} splats on the object's side");
     scene.draw(&doc, &graph, &object, &seeds, output);
 }
 
