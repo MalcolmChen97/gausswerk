@@ -56,14 +56,14 @@ impl Seed {
     /// Compiles the component and links it, on this thread.
     async fn source(&self) -> engine::Result<Source> {
         let engine = engine::engine()?;
-        let linker = crate::linker(&engine)?;
+        let linker = crate::loading::linker(&engine)?;
         let component = wcmp::Component::new(&engine, &self.bytes).await?;
         let (name, limits, jobs) = (self.name.clone(), self.limits, self.jobs);
         Ok(Source {
             engine,
             linker: Rc::new(linker),
             component,
-            state: Box::new(move || crate::new_state(&name, limits, jobs)),
+            state: Box::new(move || crate::instance::new_state(&name, limits, jobs)),
             marking: Marking::new(&self.id, None),
         })
     }

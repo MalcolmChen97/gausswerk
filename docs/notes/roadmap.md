@@ -411,9 +411,8 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   `STRIP_BUTTON`) and areas ("tab", `ViewportTab`, `properties_tab`); `app/edit.rs` holds
   import, saving and GPU mirroring, and `loader::JobResult` is a file's read or write. The
   meshing op's `decimate.rs` is the mesh's Simplify.
-- Files whose parts stand alone: gw-plugin-wasm's `lib.rs` (loading, the instance handle),
-  its `edit.rs` (`wire_impls`) and `tests/guest.rs`, gw-core's `faces.rs` (geometry edits, strokes), the
-  meshing op's tiles and sharpening, gw-io's project manifest, mesh PLY and capture priors,
+- Files whose parts stand alone: gw-plugin-wasm's `edit.rs` (`wire_impls`) and
+  `tests/guest.rs`, gw-core's `faces.rs` (geometry edits, strokes), the meshing op's tiles and sharpening, gw-io's project manifest, mesh PLY and capture priors,
   the app's `jobs.rs` (bake, views), `frame.rs` (mesh draws) and `viewport.rs` (navigation),
   the plugins' `output` crate's `paths.rs` (timeline), `attributes` (histogram) and `layers` (crop
   volumes, and one rename editor for four kinds of row), the app tests' `tools.rs` and
