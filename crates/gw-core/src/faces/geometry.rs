@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};
+use rayon::prelude::*;
 
 use super::{FaceBits, FaceChange, FaceFlag, Placed, PlacedPrimitive, bit, selectable_targets};
 use crate::mesh::{Id, Mesh, MeshScene, Primitive};
 use crate::soft::SoftField;
 use crate::{AddLayer, Batch, Command, Document, Layer, LayerContent, SetLayer};
-use rayon::prelude::*;
 
 /// A primitive an edit replaced by another in the same node: which of its
 /// triangles the new one keeps, in order (`None`: all of them).

@@ -1,14 +1,15 @@
 //! Sharpening the finished surface with the views' normal priors: each
 //! vertex goes where the planes the views see around it meet ([`sharpen`]).
 
-use glam::Vec3;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use super::{MassGate, Placed, placed};
-use crate::field::Grid;
+use glam::Vec3;
 use gw_core::capture::depth::{MIN_FACING, ViewMaps};
 use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::{MassGate, Placed, placed};
+use crate::field::Grid;
 
 /// Samples within this many cells of a vertex place it when sharpening.
 const SHARPEN_RADIUS: f32 = 1.5;

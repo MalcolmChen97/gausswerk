@@ -3,12 +3,12 @@
 //! ([`render_faces`]) that says which ones are seen.
 
 use glam::{Mat4, Vec2, Vec3};
+use rayon::prelude::*;
 
 use super::{FaceHits, FaceSet, PlacedPrimitive, bit};
 use crate::mesh::Id;
 use crate::selection::rasterize_polygon;
 use crate::{DepthLimit, Document, SelectionMode, SelectionShape};
-use rayon::prelude::*;
 
 /// No face seen at a pixel of a [`render_faces`] image.
 pub const NO_FACE: u32 = u32::MAX;

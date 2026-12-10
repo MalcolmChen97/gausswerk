@@ -6,12 +6,12 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use glam::Vec3;
+use gw_core::capture::depth::ViewMaps;
+use gw_core::progress::{Cancelled, Span};
 
 use crate::field::Grid;
 use crate::views::MassGate;
 use crate::{Blob, MeshSettings, tolerance};
-use gw_core::capture::depth::ViewMaps;
-use gw_core::progress::{Cancelled, Span};
 
 /// The coarse pass's result: where empty space surely is.
 pub(super) struct Carving {

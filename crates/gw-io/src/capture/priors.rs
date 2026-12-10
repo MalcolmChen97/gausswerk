@@ -2,8 +2,10 @@
 //! depths read (the anchors), the normals' convention, and adding them to
 //! the views' maps.
 
-use super::{ANCHOR_POINTS, ANCHORS_FILE, CaptureError, NORMAL_VIEWS, SAMPLE_VIEWS};
-use crate::IoError;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use glam::{DVec2, Vec3};
 use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, Distance, PriorSpace};
 use gw_core::capture::depth::{self, ViewMap};
@@ -11,9 +13,9 @@ use gw_core::capture::normals::{self, NormalSample};
 use gw_core::capture::{Capture, DepthReading, Lens, View};
 use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+
+use super::{ANCHOR_POINTS, ANCHORS_FILE, CaptureError, NORMAL_VIEWS, SAMPLE_VIEWS};
+use crate::IoError;
 
 /// The prior file for an image (`a/IMG_1.jpeg` → `<dir>/a/IMG_1.png`, or
 /// `<dir>/a/IMG_1.jpeg.png`), relative to `root` with `/` separators.
