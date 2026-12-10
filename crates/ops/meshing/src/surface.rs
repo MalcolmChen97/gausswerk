@@ -5,11 +5,11 @@
 use std::ops::Range;
 
 use glam::Vec3;
+use gw_core::parallel::for_each_chunk;
+use gw_core::progress::{Cancelled, Span};
 
 use super::Blob;
 use super::field::Grid;
-use gw_core::parallel::for_each_chunk;
-use gw_core::progress::{Cancelled, Span};
 
 /// The surface found on a tile.
 pub(super) struct Net {

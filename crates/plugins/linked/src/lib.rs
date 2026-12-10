@@ -258,11 +258,12 @@ impl MenuItem for WalkCommand {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::graph::tests::{cloud, row};
     use gw_plugin_api::Progress;
     use gw_plugin_api::glam::Vec3;
     use gw_plugin_api::gw_core::{Document, SplatState};
+
+    use super::*;
+    use crate::graph::tests::{cloud, row};
 
     /// What `walk` changes in a row of five splats each touching the
     /// next, with `selected` selected.

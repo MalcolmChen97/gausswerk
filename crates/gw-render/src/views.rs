@@ -635,15 +635,15 @@ fn shown_texel(texel: &[u8], under: Option<[f32; 3]>) -> [u8; 4] {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::LayerParams;
-    use crate::radix_sort::tests::device;
     use glam::{DQuat, DVec2, DVec3, Mat4, Quat, Vec3};
-    use gw_core::capture::depth::RenderCamera;
-    use gw_core::capture::depth::{self, ViewRender};
+    use gw_core::capture::depth::{self, RenderCamera, ViewRender};
     use gw_core::capture::{Capture, Distortion, Lens, LensModel, Pose, View};
     use gw_core::transform::Trs;
     use gw_core::{SplatCloud, SplatState};
+
+    use super::*;
+    use crate::LayerParams;
+    use crate::radix_sort::tests::device;
 
     /// Steps `job` until every view is in; the views in the cameras' order.
     fn run(

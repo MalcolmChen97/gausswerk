@@ -7,9 +7,8 @@
 
 use eframe::egui;
 use gw_core::Document;
-use gw_plugin_kit::widgets::{self, format_count};
-
 use gw_plugin_api::{ActiveObject, Asker, Menu, PanelKind};
+use gw_plugin_kit::widgets::{self, format_count};
 
 use super::{GausswerkApp, framing, palette};
 

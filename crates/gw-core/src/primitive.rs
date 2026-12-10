@@ -12,12 +12,13 @@ use glam::{Quat, Vec2, Vec3};
 
 use crate::bounds::even_range;
 use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
+use crate::layer::extract_world;
 use crate::sampling::{GOLDEN_ANGLE, Rng};
-use crate::{Document, SplatCloud, layer::extract_world};
+use crate::{Document, SplatCloud};
 
 mod mesh;
 
-pub use mesh::MeshDetail;
+pub use self::mesh::MeshDetail;
 
 /// One flat splat to generate.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -597,9 +598,10 @@ mod tests {
 
     #[test]
     fn selection_sample_covers_selected_faces() {
+        use std::sync::Arc;
+
         use crate::mesh::{Material, Mesh, MeshScene};
         use crate::{Layer, Trs};
-        use std::sync::Arc;
         // A 4 × 2 plane in a dark orange, in a layer turned to stand upright.
         let material = Material {
             base_color: [0.5, 0.2, 0.0, 1.0],

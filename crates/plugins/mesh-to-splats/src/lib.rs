@@ -11,10 +11,8 @@ use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
     BakeFinish, BakeRequest, CommandAction, EditorContext, JobError, Panel, PanelKind, Progress,
-    RefineRequest, Role,
+    RefineRequest, Role, egui, gw_core,
 };
-use gw_plugin_api::{egui, gw_core};
-
 use gw_plugin_kit::views::{self, RefineSettings, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_mesh_layer};

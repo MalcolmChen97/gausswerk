@@ -25,17 +25,15 @@
 //! centroid, so fine detail isn't taken for hidden. Other meshes can take
 //! part as blockers: drawn in every view, but not measured.
 
-use gw_plugin_api::{glam, gw_core};
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{Mat4, Vec2, Vec3};
-
 use gw_core::faces::{FaceHits, PlacedPrimitive};
 use gw_core::mesh::{Mesh, MeshScene};
 use gw_core::progress::{Cancelled, Span};
 use gw_core::sampling::sphere_directions;
+use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
 
 /// How [`face_visibility`] looks at the mesh.
@@ -738,9 +736,10 @@ fn edge(a: Vec2, b: Vec2, p: Vec2) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::mesh::{Material, MeshNode, Primitive};
     use gw_core::progress::Progress;
+
+    use super::*;
 
     /// Two triangles spanning corner `p` and edges `u` and `v`.
     fn quad(positions: &mut Vec<[f32; 3]>, indices: &mut Vec<u32>, p: Vec3, u: Vec3, v: Vec3) {

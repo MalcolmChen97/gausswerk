@@ -98,10 +98,9 @@ fn background_pool() -> &'static rayon::ThreadPool {
 }
 
 #[cfg(all(threads, target_arch = "wasm32"))]
-use web::background_pool;
-
+use self::web::background_pool;
 #[cfg(all(threads, target_arch = "wasm32"))]
-pub use web::{Apart, alone, spawn_apart};
+pub use self::web::{Apart, alone, spawn_apart};
 
 #[cfg(all(threads, target_arch = "wasm32"))]
 mod web {

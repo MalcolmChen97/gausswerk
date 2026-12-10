@@ -5,12 +5,11 @@
 //! handles in the viewport move and aim it (`handles.rs`). Every visible one
 //! is drawn in the viewport as a camera looking where it looks.
 
-use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
+    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, egui, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -353,9 +352,10 @@ fn draw_view(canvas: &Canvas<'_>, view: &SavedView, active: bool) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::glam::Vec3;
     use gw_plugin_api::gw_core::saved_view::ViewPose;
+
+    use super::*;
 
     fn view(name: &str) -> SavedView {
         SavedView {

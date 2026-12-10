@@ -25,11 +25,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use crate::engine::Store;
 use gw_plugin_api::gw_core::{Base, Document, Named};
 use gw_plugin_api::{EditorContext, FrameHook, Request, RequestId, egui};
 
 use crate::bindings::gausswerk::plugin::types::Action;
+use crate::engine::Store;
 use crate::host::State;
 use crate::job::JobRequest;
 use crate::requests::Answered;

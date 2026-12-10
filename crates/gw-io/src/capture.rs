@@ -21,16 +21,15 @@ use std::path::{Path, PathBuf};
 use gw_core::capture::{Capture, Priors};
 use gw_core::progress::{Cancelled, Span};
 
-use crate::IoError;
-use crate::colmap;
+use crate::{IoError, colmap};
 
 mod priors;
 mod views;
-pub use priors::{
+pub use self::priors::{
     PriorImage, PriorKinds, PriorsDropped, add_priors, prior_depth, prior_normals, read_prior,
 };
-use priors::{anchor_depths, detect_normals, prior_file};
-pub use views::{CaptureViews, MapSize, ViewPick};
+use self::priors::{anchor_depths, detect_normals, prior_file};
+pub use self::views::{CaptureViews, MapSize, ViewPick};
 
 const DEPTH_DIRS: [&str; 4] = ["depth", "depths", "depth_maps", "depth_priors"];
 const NORMAL_DIRS: [&str; 4] = ["normals", "normal", "normal_maps", "normal_priors"];
@@ -243,14 +242,14 @@ fn list_files(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-    use glam::{DQuat, DVec3};
-    use glam::{DVec2, Vec3};
-    use gw_core::capture::anchor::Distance;
-    use gw_core::capture::anchor::PriorSpace;
+    use glam::{DQuat, DVec2, DVec3, Vec3};
+    use gw_core::capture::anchor::{Distance, PriorSpace};
     use gw_core::capture::depth::ViewMap;
-    use gw_core::capture::{DepthReading, Lens, View};
-    use gw_core::capture::{Distortion, LensModel, NormalConvention, Pose, SparsePoints};
+    use gw_core::capture::{
+        DepthReading, Distortion, Lens, LensModel, NormalConvention, Pose, SparsePoints, View,
+    };
+
+    use super::*;
 
     /// A dataset as LichtFeld writes one for a distorted lens: a slanted
     /// wall (`n · p = 8`) seen by OPENCV cameras, depth priors holding the

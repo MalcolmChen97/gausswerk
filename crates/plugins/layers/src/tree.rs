@@ -8,11 +8,10 @@
 
 use std::cell::Cell;
 
-use gw_plugin_api::egui;
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::mesh::MeshScene;
-use gw_plugin_api::{ActiveObject, EditorContext, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;

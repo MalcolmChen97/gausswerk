@@ -11,7 +11,8 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 
 use eframe::egui::{self, Event, Modifiers, PointerButton, Pos2, accesskit};
-use eframe::wasm_bindgen::{JsValue, closure::Closure};
+use eframe::wasm_bindgen::JsValue;
+use eframe::wasm_bindgen::closure::Closure;
 use kittest::{AccessKitNode, NodeT, Queryable};
 use serde::Deserialize;
 use serde_json::json;

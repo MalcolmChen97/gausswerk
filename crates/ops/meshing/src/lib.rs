@@ -75,16 +75,16 @@ mod tiles;
 mod views;
 
 use glam::{Mat3, Quat, Vec3};
-
-use self::field::Grid;
-use self::simplify::Tolerance;
-use self::tiles::{Carving, Stitched, TileJob, TilePlan, TileSurface};
-use self::views::MassGate;
 use gw_core::capture::depth::ViewMaps;
 use gw_core::color::srgb_to_linear;
 use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_core::progress::{Cancelled, Span};
 use gw_core::{Document, apply_filter_3d};
+
+use self::field::Grid;
+use self::simplify::Tolerance;
+use self::tiles::{Carving, Stitched, TileJob, TilePlan, TileSurface};
+use self::views::MassGate;
 
 /// The coarse lattice for carving has at most this many samples.
 const COARSE_SAMPLES: usize = 16 << 20;

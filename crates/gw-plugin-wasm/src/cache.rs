@@ -21,13 +21,14 @@ use std::io::Write;
 #[cfg(not(wcmp))]
 use std::path::{Path, PathBuf};
 
-#[cfg(not(wcmp))]
-use crate::engine;
 use sha2::{Digest, Sha256};
 #[cfg(not(wcmp))]
 use wasmtime::Engine;
 #[cfg(not(wcmp))]
 use wasmtime::component::Component;
+
+#[cfg(not(wcmp))]
+use crate::engine;
 
 /// What the cached files end with.
 #[cfg(not(wcmp))]

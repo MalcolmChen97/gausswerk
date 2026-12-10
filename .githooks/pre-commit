@@ -5,8 +5,8 @@
 # Clippy and the tests are left to scripts/check.sh: too slow for every commit.
 set -euo pipefail
 
-if ! cargo fmt --all --check >/dev/null 2>&1; then
-  echo "pre-commit: the code isn't formatted. Run \`cargo fmt --all\`, add it, commit again." >&2
+if ! "$(git rev-parse --show-toplevel)/scripts/fmt.sh" --check >/dev/null 2>&1; then
+  echo "pre-commit: the code isn't formatted. Run \`scripts/fmt.sh\`, add it, commit again." >&2
   exit 1
 fi
 

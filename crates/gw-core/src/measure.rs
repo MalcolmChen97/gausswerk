@@ -9,9 +9,8 @@
 
 use glam::Vec3;
 
-use crate::Command;
-use crate::Document;
 use crate::scene_setup::SceneMove;
+use crate::{Command, Document};
 
 /// A kept measurement.
 #[derive(Clone, Debug, PartialEq)]
@@ -154,8 +153,9 @@ impl Command for SetMeasurements {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::Quat;
+
+    use super::*;
 
     fn chain() -> Measurement {
         Measurement {

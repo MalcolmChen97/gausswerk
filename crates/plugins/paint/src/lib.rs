@@ -23,7 +23,7 @@ use rayon::prelude::*;
 
 mod brush;
 
-use brush::SegmentGrid;
+use self::brush::SegmentGrid;
 
 /// The Paint plugin.
 pub struct PaintPlugin;

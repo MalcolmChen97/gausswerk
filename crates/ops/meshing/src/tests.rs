@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
-use super::*;
 use gw_core::SplatCloud;
 use gw_core::encoding::{logit, rgb_to_sh_dc};
 use gw_core::progress::Progress;
 use gw_core::sampling::sphere_directions;
+
+use super::*;
 
 /// Flat splats on a sphere of `radius` (Fibonacci spiral), facing out, in
 /// color `color`.

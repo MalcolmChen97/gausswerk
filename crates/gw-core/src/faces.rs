@@ -24,14 +24,14 @@ use crate::{Batch, Command, Document, Snapshot};
 
 mod geometry;
 mod stroke;
-pub use geometry::{Replaced, copy_selected_faces};
-pub(crate) use geometry::{
+pub use self::geometry::{Replaced, copy_selected_faces};
+pub(crate) use self::geometry::{
     carry_flags, delete_faces_where, split_off_faces_where, transform_selected_faces,
 };
-pub use stroke::{FaceStroke, NO_FACE, render_faces, triangle_distance};
+pub use self::stroke::{FaceStroke, NO_FACE, render_faces, triangle_distance};
 mod parts;
-pub(crate) use parts::triangles_where;
-pub use parts::{FaceMove, PreviewParts, Triangles};
+pub(crate) use self::parts::triangles_where;
+pub use self::parts::{FaceMove, PreviewParts, Triangles};
 
 /// A primitive where a node of a mesh layer places it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

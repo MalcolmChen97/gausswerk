@@ -20,11 +20,11 @@ use super::gpu_sync::layer_params;
 mod bake;
 mod light;
 mod refine;
-pub use bake::BakeScene;
-use bake::BakeTask;
+pub use self::bake::BakeScene;
+use self::bake::BakeTask;
 mod views;
-use views::ViewTask;
-pub(super) use views::view_frame;
+use self::views::ViewTask;
+pub(super) use self::views::view_frame;
 
 /// Work running away from the UI thread: on a worker thread (`crate::threads`),
 /// or in the single-threaded web build on the UI thread one poll after it

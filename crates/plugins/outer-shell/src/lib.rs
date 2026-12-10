@@ -7,20 +7,17 @@ pub mod visibility;
 
 use std::sync::Arc;
 
-use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 use glam::{Mat4, Vec3};
 use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
-use gw_core::{Edit, Faces};
-use gw_core::{Layer, SelectionMode};
-use gw_plugin_api::egui;
+use gw_core::{Edit, Faces, Layer, SelectionMode};
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, glam, gw_core,
+    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, egui, glam, gw_core,
 };
-use gw_plugin_kit::widgets;
-
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, format_count, value_line};
-use gw_plugin_kit::{Slot, active_mesh_layer};
+use gw_plugin_kit::{Slot, active_mesh_layer, widgets};
+
+use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 
 /// The Outer Shell plugin.
 pub struct OuterShellPlugin;

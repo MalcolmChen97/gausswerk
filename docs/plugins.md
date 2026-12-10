@@ -739,7 +739,7 @@ In `gw-plugin-kit`:
   `the_example_plugins_panels_and_menu_item_work` does, and run them with
   `cargo test -p gausswerk --features my-plugin`. See `docs/notes/testing.md`.
 - `cargo clippy --workspace --all-targets --features gausswerk/my-plugin` and
-  `cargo fmt --all` before you send it in.
+  `scripts/fmt.sh` before you send it in.
 
 ## Sandboxed plugins
 

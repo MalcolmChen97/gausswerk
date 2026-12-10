@@ -7,7 +7,8 @@
 //! (one at a time, keeping only the result).
 
 use glam::{Quat, Vec3};
-use gw_core::{Document, bounds::robust_bounds};
+use gw_core::Document;
+use gw_core::bounds::robust_bounds;
 use gw_op_collision::{CollisionGrid, CollisionParams, CollisionSource, TILE, tiles_around};
 
 fn main() {

@@ -11,10 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::bindings::gausswerk::plugin::files::{Host, HostResolver};
 use crate::engine;
 use crate::engine::Resource;
-
-use crate::bindings::gausswerk::plugin::files::{Host, HostResolver};
 use crate::host::State;
 use crate::mesh::Budget;
 

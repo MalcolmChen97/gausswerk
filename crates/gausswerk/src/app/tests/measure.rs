@@ -1,8 +1,9 @@
 //! Measure, Level and Align: measurements and their objects, the scene's
 //! scale and units, levelling and aligning.
 
-use super::*;
 use gw_plugin_api::ActiveObject;
+
+use super::*;
 
 #[test]
 fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {

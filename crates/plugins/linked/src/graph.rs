@@ -398,9 +398,10 @@ impl Found {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
     use gw_core::progress::Progress;
     use gw_core::{Document, Layer, SplatCloud, SplatState};
+
+    use super::*;
 
     /// Splats at the given centers, each with the given linear scales and
     /// opacity, unrotated.

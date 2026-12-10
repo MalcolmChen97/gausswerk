@@ -18,9 +18,8 @@ use wasmtime::{Config, Engine};
 use crate::TICK;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
-use crate::bindings::exports::gausswerk::plugin::menus;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, events, formats, panels, roles, tool_marks, tools,
+    about, answering, events, formats, menus, panels, roles, tool_marks, tools,
 };
 #[cfg(wcmp)]
 use crate::calls::CallMarks;

@@ -1,7 +1,6 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
-use crate::engine::{Resource, ResourceTable, format_err};
 use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
@@ -17,6 +16,7 @@ use crate::bindings::gausswerk::plugin::host::{
 use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
 use crate::engine;
+use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;

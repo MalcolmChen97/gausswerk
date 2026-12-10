@@ -3,11 +3,10 @@
 //! surface; splats whose color changes with the viewing angle (reflections,
 //! shiny materials) keep their captured highlights in place.
 
-use gw_plugin_api::gw_core;
-
 use gw_core::attributes::view_dependence;
 use gw_core::encoding::sigmoid;
 use gw_core::{Document, SplatState};
+use gw_plugin_api::gw_core;
 
 /// RMS change of a display color (0–1) with the viewing angle above which a
 /// splat counts as view-dependent. Trained SH vary even on matte surfaces
@@ -81,8 +80,9 @@ pub fn layer_reports(doc: &Document) -> Vec<Option<LayerReport>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::SplatCloud;
+
+    use super::*;
 
     #[test]
     fn counts_the_opacity_in_view_dependent_splats() {

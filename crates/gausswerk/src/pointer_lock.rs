@@ -8,7 +8,8 @@
 use std::cell::Cell;
 
 use eframe::egui;
-use eframe::wasm_bindgen::{JsCast as _, JsValue, closure::Closure};
+use eframe::wasm_bindgen::closure::Closure;
+use eframe::wasm_bindgen::{JsCast as _, JsValue};
 
 thread_local! {
     // The web app runs on one thread, so plain `Cell`s are enough to share

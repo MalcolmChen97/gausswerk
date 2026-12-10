@@ -29,20 +29,20 @@ pub mod train;
 mod values;
 pub mod views;
 
-pub use camera::{OrbitCamera, Projection, UpAxis};
-pub use grid::{GridFrame, GridRenderer};
-pub use placement::LayerParams;
-pub use relight::Relight;
-pub use scene::{
+/// Re-exported so dependents use exactly the wgpu version this crate was built against.
+pub use wgpu;
+
+pub use self::camera::{OrbitCamera, Projection, UpAxis};
+pub use self::grid::{GridFrame, GridRenderer};
+pub use self::placement::LayerParams;
+pub use self::relight::Relight;
+pub use self::scene::{
     Background, BakeInput, BakeJob, BakeSettings, BakeSplats, ContactShadows, FaceHighlight,
     FaceIdDraw, FaceSubset, HighlightFaces, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun,
     ToneMapping,
 };
-pub use selection::SelectionRequest;
-pub use splat::{
+pub use self::selection::SelectionRequest;
+pub use self::splat::{
     FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer, SplitPart, UploadError,
 };
-pub use target::{ViewportDraw, ViewportTarget};
-
-/// Re-exported so dependents use exactly the wgpu version this crate was built against.
-pub use wgpu;
+pub use self::target::{ViewportDraw, ViewportTarget};

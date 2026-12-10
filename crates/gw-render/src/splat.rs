@@ -25,7 +25,7 @@ use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
 pub(crate) mod bake_light;
-pub use bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
+pub use self::bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 pub(crate) mod contact_shadows;
 mod layouts;
 mod queries;
@@ -34,11 +34,11 @@ mod soft;
 pub(crate) mod sun;
 mod upload;
 
-pub(crate) use contact_shadows::ContactShadowBatch;
-use layouts::{draw_layout, no_occluder, splat_layout};
-pub(crate) use sun::SUN_MAP_SIZE;
-use upload::StateHashes;
-pub use upload::UploadError;
+pub(crate) use self::contact_shadows::ContactShadowBatch;
+use self::layouts::{draw_layout, no_occluder, splat_layout};
+pub(crate) use self::sun::SUN_MAP_SIZE;
+use self::upload::StateHashes;
+pub use self::upload::UploadError;
 
 /// The WGSL of the splat passes.
 pub(crate) const SOURCE: &str = concat!(

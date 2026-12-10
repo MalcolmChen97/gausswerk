@@ -155,9 +155,10 @@ fn moved_volume(layer: &Layer, volume: usize, delta: Mat4) -> Crop {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::gw_core::SplatCloud;
     use gw_plugin_api::gw_core::crop::{CropShape, CropVolume};
+
+    use super::*;
 
     fn doc_with_volume() -> Document {
         let mut doc = Document::new(SplatCloud::default(), "layer");

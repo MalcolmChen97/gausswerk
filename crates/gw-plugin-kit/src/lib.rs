@@ -24,7 +24,7 @@ mod slot;
 pub mod views;
 pub mod widgets;
 
-pub use active_layer::{active_mesh_layer, active_splat_layer};
-pub use per_edit::PerEdit;
-pub use picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
-pub use slot::Slot;
+pub use self::active_layer::{active_mesh_layer, active_splat_layer};
+pub use self::per_edit::PerEdit;
+pub use self::picker::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
+pub use self::slot::Slot;

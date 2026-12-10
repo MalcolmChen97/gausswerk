@@ -6,8 +6,7 @@
 
 use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
 use gw_core::{Edit, LayerChange};
-use gw_plugin_api::egui;
-use gw_plugin_api::{ActiveObject, EditorContext, Menu, MenuItem, Role, gw_core, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, Menu, MenuItem, Role, egui, gw_core, icons};
 
 pub(crate) struct AddCrop;
 

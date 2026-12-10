@@ -29,7 +29,7 @@ step() {
   "$@"
 }
 
-step "Formatting" cargo fmt --all --check
+step "Formatting" scripts/fmt.sh --check
 step "Clippy" cargo clippy --workspace --all-targets -- -D warnings
 [ "$mode" = quick ] && { echo; echo "quick checks passed"; exit 0; }
 

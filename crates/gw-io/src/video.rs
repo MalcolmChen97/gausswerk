@@ -15,7 +15,7 @@ mod web;
 use std::io::Write;
 
 #[cfg(not(target_arch = "wasm32"))]
-use mp4::Mp4Track;
+use self::mp4::Mp4Track;
 
 /// Why a video couldn't be made.
 #[derive(Debug)]

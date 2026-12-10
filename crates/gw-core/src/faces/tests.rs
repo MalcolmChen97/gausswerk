@@ -1,13 +1,14 @@
 //! The faces' tests: the helpers more than one area uses, and a module per area.
 
+use glam::camera::rh::{proj, view};
+use glam::{Vec2, Vec3};
+
 use super::*;
 use crate::mesh::{Material, MeshNode};
 use crate::{
     DepthLimit, Edit, Faces, History, Layer, LayerContent, SelectionMode, SelectionShape,
     StateChange,
 };
-use glam::camera::rh::{proj, view};
-use glam::{Vec2, Vec3};
 
 mod flags;
 mod geometry;

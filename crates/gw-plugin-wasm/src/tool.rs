@@ -11,8 +11,6 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::engine;
-use crate::engine::Store;
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
@@ -30,12 +28,12 @@ use crate::bindings::exports::gausswerk::plugin::tools::{
 };
 use crate::bindings::exports::gausswerk::plugin::{roles, tools};
 use crate::bindings::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
+use crate::engine::Store;
 use crate::gizmo::{self, Moved, Request, Shown};
 use crate::host::{self, State};
-use crate::panel::{MAX_SHAPES, color32, kept_settings, point};
-use crate::panel::{line_ok, marker_ok};
+use crate::panel::{MAX_SHAPES, color32, kept_settings, line_ok, marker_ok, point};
 use crate::widget::{Images, draw};
-use crate::{CallError, Instance, Owner, Widget, check};
+use crate::{CallError, Instance, Owner, Widget, check, engine};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.

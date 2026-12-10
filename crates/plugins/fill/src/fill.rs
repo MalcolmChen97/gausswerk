@@ -18,18 +18,16 @@
 //! 4. One flat splat per hole cell, turned to the interpolated surface, tops
 //!    the coverage up.
 
-use gw_plugin_api::{glam, gw_core};
-
 use std::collections::VecDeque;
 use std::ops::{Add, Mul};
 
 use glam::{Mat3, Quat, Vec2, Vec3};
-
 use gw_core::bounds::even_range;
 use gw_core::encoding::{logit, sh_dc_to_rgb, sigmoid};
 use gw_core::primitive::{SplatStyle, Surfel, surfels_to_cloud};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::{Document, SplatCloud, Trs};
+use gw_plugin_api::{glam, gw_core};
 
 /// At most this many cells along each side of the grid; coarser cells are
 /// used for larger selections.
@@ -629,9 +627,10 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::encoding::rgb_to_sh_dc;
     use gw_core::{Edit, History, Named, SelectionMode, Splats};
+
+    use super::*;
 
     #[test]
     fn push_pull_interpolates_smoothly() {

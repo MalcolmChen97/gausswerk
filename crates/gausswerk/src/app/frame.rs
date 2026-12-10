@@ -22,8 +22,8 @@ use crate::lighting;
 use crate::loader::LoadMode;
 use crate::viewport::{self, FrameExtras};
 mod meshes;
-use meshes::ShownParts;
-pub(super) use meshes::{DrawnParts, MeshCaches};
+use self::meshes::ShownParts;
+pub(super) use self::meshes::{DrawnParts, MeshCaches};
 
 /// What this frame's actions ask the viewport to show, without changing the
 /// document.

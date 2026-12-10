@@ -225,8 +225,9 @@ pub(crate) fn contact_flags(s: ContactShadowSettings) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::Vec3;
+
+    use super::*;
 
     #[test]
     fn crop_volumes_follow_the_layers_in_the_table() {

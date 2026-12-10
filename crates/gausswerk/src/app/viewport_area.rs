@@ -10,7 +10,6 @@ use gw_plugin_api::{
 use super::GausswerkApp;
 use super::command_panel::CommandPanel;
 use crate::theme::Theme;
-
 use crate::viewport;
 
 /// The gap between the viewport's edges and what floats over it, and

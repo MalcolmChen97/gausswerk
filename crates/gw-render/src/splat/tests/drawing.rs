@@ -304,8 +304,7 @@ fn render_relit(relight: Option<Relight>, layer: LayerParams) -> Option<[u8; 4]>
 #[test]
 fn relighting_scales_the_diffuse_color_by_the_new_light() {
     use crate::relight::{eval, overcast_sh};
-    use crate::scene::ToneMapping;
-    use crate::scene::{Lighting, Sun};
+    use crate::scene::{Lighting, Sun, ToneMapping};
     // Tone mapping None unless said otherwise: then relit colors are
     // just the light, sRGB-encoded.
     let lighting = |sun_toward: Option<Vec3>, intensity: f32, tone_mapping| Lighting {

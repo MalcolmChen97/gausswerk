@@ -37,49 +37,50 @@ mod request;
 mod settings;
 mod tool;
 mod view;
-pub use bake::{BakeFinish, BakeLightRequest, BakeRequest, BakeThen, RefineRequest};
-pub use context::{
-    Busy, EditorContext, Notice, OpenMode, OverlayContext, ToolAction, ToolContext, ViewInfo,
-};
-pub use file::{FileSink, FileTarget};
-pub use format::{
-    MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera, SplatFile, SplatFormat, WriteSeek,
-};
-pub use gw_core::lighting::LightingSettings;
-pub use gw_core::progress::{Cancelled, Progress, Span};
-pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
-pub use job::{
-    FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
-    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
-    ViewWork, ViewsOnUi,
-};
-pub use menu::{BarButton, ClipboardCommand, Menu, MenuItem};
-pub use overlay::ScenePainter;
-pub use panel::{
-    ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelKind, Section, SectionGroup,
-};
-pub use registry::{PluginInfo, Registry};
-pub use request::{
-    Answer, Asker, Request, RequestId, SelectionKey, SelectionStep, StrokeUse, Values,
-};
-pub use settings::{
-    CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
-};
-pub use tool::{Role, SharedOptions, Tool, ToolKey};
-pub use view::{CameraMove, StandardView, ViewSettings};
-
-/// Re-exported so plugins build against exactly the versions the app uses.
+/// Re-exported, as are `glam`, `gw_core`, `serde`, `serde_json` and
+/// `transform_gizmo_egui`, so plugins build against exactly the versions
+/// the app uses.
 pub use egui;
-pub use glam;
-pub use gw_core;
-pub use serde;
-pub use serde_json;
-pub use transform_gizmo_egui;
-
 /// The Phosphor icon font's glyphs (<https://phosphoricons.com>), for tool
 /// icons and compact buttons. The app installs the font ([`add_icons`]),
 /// so these work in any text.
 pub use egui_phosphor::regular as icons;
+pub use glam;
+pub use gw_core;
+pub use gw_core::lighting::LightingSettings;
+pub use gw_core::progress::{Cancelled, Progress, Span};
+pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
+pub use serde;
+pub use serde_json;
+pub use transform_gizmo_egui;
+
+pub use self::bake::{BakeFinish, BakeLightRequest, BakeRequest, BakeThen, RefineRequest};
+pub use self::context::{
+    Busy, EditorContext, Notice, OpenMode, OverlayContext, ToolAction, ToolContext, ViewInfo,
+};
+pub use self::file::{FileSink, FileTarget};
+pub use self::format::{
+    MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera, SplatFile, SplatFormat, WriteSeek,
+};
+pub use self::job::{
+    FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
+    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
+    ViewWork, ViewsOnUi,
+};
+pub use self::menu::{BarButton, ClipboardCommand, Menu, MenuItem};
+pub use self::overlay::ScenePainter;
+pub use self::panel::{
+    ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelKind, Section, SectionGroup,
+};
+pub use self::registry::{PluginInfo, Registry};
+pub use self::request::{
+    Answer, Asker, Request, RequestId, SelectionKey, SelectionStep, StrokeUse, Values,
+};
+pub use self::settings::{
+    CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
+};
+pub use self::tool::{Role, SharedOptions, Tool, ToolKey};
+pub use self::view::{CameraMove, StandardView, ViewSettings};
 
 /// Adds the icon font to `fonts`, as a fallback for proportional text.
 pub fn add_icons(fonts: &mut egui::FontDefinitions) {

@@ -10,9 +10,6 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::engine;
-use crate::engine::Resource;
-use crate::engine::format_err;
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::{
     AlphaMode, Filter, Id, Material, Mesh, MeshFile, MeshNode, MeshScene, Primitive, Sampler,
@@ -20,14 +17,15 @@ use gw_plugin_api::gw_core::mesh::{
 };
 use gw_plugin_api::{MeshFormat, Resolver};
 
-use crate::Template;
 use crate::bindings::exports::gausswerk::plugin::formats::MeshFormatInfo;
 use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
+use crate::engine::{Resource, format_err};
 use crate::files::Files;
 use crate::format::{FileState, too_large};
 use crate::host::{State, span};
+use crate::{Template, engine};
 
 /// The host's side of the `mesh-io` handles. Plugins only get borrowed
 /// ones, which name whatever the call is reading into or writing.

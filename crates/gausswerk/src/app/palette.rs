@@ -10,8 +10,7 @@ use gw_plugin_api::icons;
 
 use super::column::{self, Page};
 use super::commands::{AppCommand, NO_DOC};
-use super::rail;
-use super::{GausswerkApp, panel_infos};
+use super::{GausswerkApp, panel_infos, rail};
 
 /// Open and close the palette. Ctrl+K, unless the browser takes it (Chrome
 /// and Edge focus their address bar), so Ctrl+Shift+P too.

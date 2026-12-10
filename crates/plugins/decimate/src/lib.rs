@@ -12,12 +12,11 @@ use gw_plugin_api::{
     CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Refined, Role,
     SplatRefine, egui, gw_core,
 };
-
-use self::refine::LayerInfo;
-
 use gw_plugin_kit::views::RefineSettings;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_splat_layer};
+
+use self::refine::LayerInfo;
 
 /// The Decimate plugin.
 pub struct DecimatePlugin;

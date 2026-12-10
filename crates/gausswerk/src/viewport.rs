@@ -10,8 +10,8 @@ use gw_render::{
     SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
 };
 mod navigation;
-use navigation::GRID_REACH;
-pub use navigation::{Navigation, NavigationSettings, approach, navigate};
+use self::navigation::GRID_REACH;
+pub use self::navigation::{Navigation, NavigationSettings, approach, navigate};
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.
@@ -339,8 +339,9 @@ fn offset_shape(shape: gw_core::SelectionShape, offset: [f32; 2]) -> gw_core::Se
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::{Mat4, Vec3, Vec4};
+
+    use super::*;
 
     /// Pixel position (from `rect`'s or `render_rect`'s top left) of a
     /// view-space point.

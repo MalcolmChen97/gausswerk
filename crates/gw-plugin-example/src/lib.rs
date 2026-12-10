@@ -20,14 +20,14 @@ mod xyz_scene_format;
 
 use gw_plugin_api::{Plugin, Registry};
 
-pub use halve_menu_item::HalveSelection;
-pub use height_panel::HeightPanel;
-pub use notes_panel::{NOTE_KEY, NotesPanel};
-pub use off_format::OffFormat;
-pub use probe_tool::ProbeTool;
-pub use thin_out_panel::{ThinOutPanel, thin_out};
-pub use xyz_format::XyzFormat;
-pub use xyz_scene_format::XyzSceneFormat;
+pub use self::halve_menu_item::HalveSelection;
+pub use self::height_panel::HeightPanel;
+pub use self::notes_panel::{NOTE_KEY, NotesPanel};
+pub use self::off_format::OffFormat;
+pub use self::probe_tool::ProbeTool;
+pub use self::thin_out_panel::{ThinOutPanel, thin_out};
+pub use self::xyz_format::XyzFormat;
+pub use self::xyz_scene_format::XyzSceneFormat;
 
 /// The plugin: what the app registers. A unit struct is enough when the
 /// plugin has no state of its own; what it registers keeps its own.

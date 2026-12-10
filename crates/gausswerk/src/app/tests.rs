@@ -10,19 +10,17 @@
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use glam::Vec3;
+use gw_core::{
+    DepthLimit, Faces, Layer, LayerChange, LayerContent, NewLayer, SelectionMode, SelectionShape,
+    Splats, faces,
+};
+use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
+use gw_render::{Projection, UpAxis, wgpu};
 
 use super::persisted::{Persisted, STORAGE_KEY};
 use super::picking::{Pick, PickUse};
 use super::*;
-use glam::Vec3;
-use gw_core::faces;
-use gw_core::{
-    DepthLimit, Faces, Layer, LayerChange, LayerContent, NewLayer, SelectionMode, SelectionShape,
-    Splats,
-};
-use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
-use gw_render::wgpu;
-use gw_render::{Projection, UpAxis};
 
 // The macros come before the modules: `macro_rules!` macros are seen only
 // by the code after them (in this file and the modules declared below it),

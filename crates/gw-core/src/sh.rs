@@ -123,8 +123,9 @@ fn solve(n: usize, a: &mut [f64], b: &mut [f64]) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::{Quat, Vec3};
+
+    use super::*;
 
     /// Color contribution of degrees 1..3 for one channel at direction `d`.
     fn eval(coeffs: &[f32], d: DVec3) -> f64 {

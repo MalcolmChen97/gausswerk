@@ -42,18 +42,18 @@ mod bindings {
     });
 }
 
-use bindings::wasi::cli::{
+use self::bindings::wasi::cli::{
     environment, exit, stderr, stdin, stdout, terminal_input, terminal_output, terminal_stderr,
     terminal_stdin, terminal_stdout,
 };
-use bindings::wasi::clocks::{monotonic_clock, wall_clock};
-use bindings::wasi::filesystem::types::{
+use self::bindings::wasi::clocks::{monotonic_clock, wall_clock};
+use self::bindings::wasi::filesystem::types::{
     Advice, DescriptorFlags, DescriptorStat, DescriptorType, DirectoryEntry, ErrorCode, Filesize,
     MetadataHashValue, NewTimestamp, OpenFlags, PathFlags,
 };
-use bindings::wasi::filesystem::{preopens, types as filesystem};
-use bindings::wasi::io::{error, poll, streams};
-use bindings::wasi::random::{insecure, insecure_seed, random};
+use self::bindings::wasi::filesystem::{preopens, types as filesystem};
+use self::bindings::wasi::io::{error, poll, streams};
+use self::bindings::wasi::random::{insecure, insecure_seed, random};
 
 /// An I/O error: never made, as nothing here fails that way.
 pub struct IoError;

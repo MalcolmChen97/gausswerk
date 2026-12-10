@@ -7,9 +7,10 @@
 //! memory, GPU memory and file size. Clearing the higher bands of the layers
 //! that brought them in shrinks the layout again.
 
+use rayon::prelude::*;
+
 use crate::mesh::Id;
 use crate::{Command, Dirty, DirtyChunks, Document, SplatsEdit};
-use rayon::prelude::*;
 
 /// The highest SH band (degree) Gausswerk renders and stores.
 pub const MAX_BAND: u8 = 3;

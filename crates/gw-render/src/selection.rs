@@ -11,8 +11,7 @@
 //! fairly opaque splat per pixel, drawn by `SplatRenderer::prepare` for the
 //! Surface depth limit) and the lasso's mask (filled on the CPU).
 
-use gw_core::rasterize_polygon;
-use gw_core::{DepthLimit, SelectionShape};
+use gw_core::{DepthLimit, SelectionShape, rasterize_polygon};
 
 use crate::placement::{LatticePoints, LayerGpu, Placement};
 use crate::readback::Readback;

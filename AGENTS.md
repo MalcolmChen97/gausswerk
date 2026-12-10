@@ -140,7 +140,7 @@ cargo run -p gw-cli -- --help     # command line (gwcli)
 cargo build -j 4                  # limit parallel jobs if Windows runs out of virtual memory (os error 1455)
 cargo clippy --workspace          # clippy.toml forbids some calls, each with its reason
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
-cargo fmt --all
+scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
 cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)

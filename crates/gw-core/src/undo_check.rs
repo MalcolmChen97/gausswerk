@@ -329,11 +329,10 @@ mod tests {
     use glam::{Mat4, Quat, Vec3};
 
     use super::*;
-    use crate::SelectionChange;
     use crate::plugin_data::{DataOwner, SetPluginData};
     use crate::scene_setup::SetUnits;
     use crate::transform::transform_command_soft;
-    use crate::{AddLayer, MergeLayer, RemoveLayer, Touch};
+    use crate::{AddLayer, MergeLayer, RemoveLayer, SelectionChange, Touch};
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);

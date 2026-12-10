@@ -14,8 +14,6 @@
 //! says; an edit of a layer removed since it was asked for fails when it's
 //! made, and the app says why.
 
-use crate::engine;
-use crate::engine::Store;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
@@ -26,16 +24,16 @@ use gw_plugin_api::gw_core::{
     StateChange as Change, Trs,
 };
 
-use crate::Action;
 use crate::bindings::gausswerk::plugin::editing::{
     Host, HostPaint, HostStep, SplatSet, StateChange,
 };
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
-use crate::engine::Resource;
+use crate::engine::{Resource, Store};
 use crate::format::too_large;
 use crate::host::{State, with_document};
+use crate::{Action, engine};
 
 /// An edit a call asked for, with its undo step's name.
 #[derive(Debug, PartialEq)]
@@ -1119,8 +1117,9 @@ pub(crate) fn outcome(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::gw_core::{Document, History, Named, SplatState, assert_edit_undoes};
+
+    use super::*;
 
     fn splats(n: usize) -> Splats {
         Splats {
@@ -1265,8 +1264,9 @@ mod tests {
     #[cfg(wire)]
     #[test]
     fn edits_cross_as_bytes_whole() {
-        use crate::wire::{decode, encode};
         use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
+
+        use crate::wire::{decode, encode};
         let values = SplatValues {
             opacities: Some(vec![1.0, 2.0]),
             sh_rest: Some(vec![0.5; 18]),

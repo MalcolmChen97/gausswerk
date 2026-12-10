@@ -50,26 +50,30 @@ mod undo_check;
 mod up_axis;
 pub mod views;
 
-pub use cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
-pub(crate) use command::Command;
-pub use command::{History, StepId};
-pub use dirty::{Dirty, DirtyChunks};
-pub use document::{
+pub use self::cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
+pub(crate) use self::command::Command;
+pub use self::command::{History, StepId};
+pub use self::dirty::{Dirty, DirtyChunks};
+pub use self::document::{
     AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,
     StateCounts, Touch,
 };
-pub use edit::{Base, Edit, EditError, Faces, LayerChange, Named, NewLayer, Splats, StateChange};
-pub(crate) use layer::{AddLayer, Batch, MergeLayer, RemoveLayer, SetLayer, SetLayerOrder, boxed};
-pub use layer::{ColorAdjust, ContactShadowSettings, Layer, LayerContent};
-pub(crate) use selection::SelectionChange;
-pub use selection::{
+pub use self::edit::{
+    Base, Edit, EditError, Faces, LayerChange, Named, NewLayer, Splats, StateChange,
+};
+pub(crate) use self::layer::{
+    AddLayer, Batch, MergeLayer, RemoveLayer, SetLayer, SetLayerOrder, boxed,
+};
+pub use self::layer::{ColorAdjust, ContactShadowSettings, Layer, LayerContent};
+pub(crate) use self::selection::SelectionChange;
+pub use self::selection::{
     DepthLimit, PixelBounds, SelectionMode, SelectionShape, ShaderColors, ShaderFilter,
     ShaderValues, rasterize_polygon,
 };
-pub use set_splats::SplatValues;
-pub use state::{SplatState, StateFlags};
-pub use transform::Trs;
-pub use undo_check::assert_edit_undoes;
+pub use self::set_splats::SplatValues;
+pub use self::state::{SplatState, StateFlags};
+pub use self::transform::Trs;
+pub use self::undo_check::assert_edit_undoes;
 #[cfg(test)]
-pub(crate) use undo_check::assert_undoes;
-pub use up_axis::UpAxis;
+pub(crate) use self::undo_check::assert_undoes;
+pub use self::up_axis::UpAxis;

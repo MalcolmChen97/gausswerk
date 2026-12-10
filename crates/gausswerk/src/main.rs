@@ -23,8 +23,9 @@ mod walk;
 
 use std::sync::Arc;
 
-use app::GausswerkApp;
 use eframe::egui_wgpu::{WgpuConfiguration, WgpuSetup, WgpuSetupCreateNew};
+
+use self::app::GausswerkApp;
 
 /// Asks for the adapter's full buffer size limits: the defaults (128 MiB per
 /// storage binding) cap scenes at ~5M splats. Also for blending into 32-bit

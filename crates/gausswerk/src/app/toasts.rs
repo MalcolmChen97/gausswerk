@@ -7,12 +7,11 @@
 //! shows while no file is open.
 
 use eframe::egui;
+/// The app's notices are the ones plugins give (`EditorContext::notify`).
+pub use gw_plugin_api::Notice;
 use gw_plugin_api::icons;
 
 use super::GausswerkApp;
-
-/// The app's notices are the ones plugins give (`EditorContext::notify`).
-pub use gw_plugin_api::Notice;
 
 /// How a notice looks. A trait, as `Notice` is the API crate's, which only
 /// it can give methods of its own.

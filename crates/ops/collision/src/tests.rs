@@ -2,11 +2,11 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
 
 use glam::{Quat, Vec3};
-
-use super::*;
 use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::primitive::{Shape, SplatStyle, surfels_to_cloud};
 use gw_core::{Layer, SplatCloud, SplatState};
+
+use super::*;
 
 const CELL: f32 = 0.1;
 /// Surfaces read within about a cell of where the splats lie.

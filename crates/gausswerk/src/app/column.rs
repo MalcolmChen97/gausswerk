@@ -15,7 +15,6 @@
 
 use eframe::egui;
 use gw_plugin_api::{Asker, CameraFocus, PanelKind, Role, icons};
-
 use gw_render::Projection;
 
 use super::{GausswerkApp, panel_infos};

@@ -12,10 +12,11 @@
 #[allow(dead_code, reason = "the window icon's items are the app's")]
 mod icon;
 
+use std::path::Path;
+
 use image::codecs::ico::{IcoEncoder, IcoFrame};
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
-use std::path::Path;
 
 const SIZES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
 

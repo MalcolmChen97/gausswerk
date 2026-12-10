@@ -88,8 +88,9 @@ pub fn write_picture(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use PictureFormat as Format;
+
+    use super::*;
 
     /// A 3 × 2 picture: red, green, blue over white, black, see-through.
     fn pixels() -> Vec<u8> {

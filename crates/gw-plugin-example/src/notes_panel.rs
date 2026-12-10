@@ -6,9 +6,8 @@
 //! It changes through the [`Edit::SetPluginData`] edit, so it's undoable like
 //! everything else, and marks the project as having unsaved changes.
 
-use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Edit;
-use gw_plugin_api::{EditorContext, Panel, PanelKind, Section};
+use gw_plugin_api::{EditorContext, Panel, PanelKind, Section, egui};
 
 /// Where the note is kept in a layer's plugin data.
 pub const NOTE_KEY: &str = "example/note";

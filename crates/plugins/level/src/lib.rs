@@ -15,9 +15,8 @@ use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
     glam, gw_core, icons,
 };
-use gw_plugin_kit::plane::{FitError, Plane};
-
 use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::plane::{FitError, Plane};
 use gw_plugin_kit::widgets::AXIS_COLORS;
 use gw_plugin_kit::{PlanePicker, SurfacePoint, plane_of};
 

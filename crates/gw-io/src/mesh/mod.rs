@@ -8,17 +8,16 @@ mod gltf_write;
 pub mod obj;
 mod write;
 
-pub use gltf_splats::write_splats_glb;
-pub(crate) use gltf_write::read_back_places;
-pub use gltf_write::{write_file_glb, write_scene_glb};
-pub use write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
-
 use std::sync::Arc;
 
 use gw_core::color::srgb_to_linear;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::Texture;
 
+pub use self::gltf_splats::write_splats_glb;
+pub(crate) use self::gltf_write::read_back_places;
+pub use self::gltf_write::{write_file_glb, write_scene_glb};
+pub use self::write::{MeshFormat, write_glb, write_mesh, write_mesh_ply};
 use crate::IoError;
 
 /// Fetches a file that another file refers to (an OBJ's material library, a

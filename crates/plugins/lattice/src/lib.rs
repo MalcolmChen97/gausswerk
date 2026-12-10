@@ -21,10 +21,9 @@ use gw_plugin_api::{
     CommandAction, EditorContext, Notice, Role, SharedOptions, Tool, ToolContext, ToolKey,
     ViewInfo, glam, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{self, value_line};
-
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
+use gw_plugin_kit::widgets::{self, value_line};
 
 /// The Lattice plugin.
 pub struct LatticePlugin;

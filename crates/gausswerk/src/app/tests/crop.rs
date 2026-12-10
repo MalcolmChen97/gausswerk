@@ -1,7 +1,8 @@
 //! Crop volumes: cutting, applying, fitting and moving them.
 
-use super::*;
 use gw_plugin_api::ActiveObject;
+
+use super::*;
 
 #[test]
 fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {

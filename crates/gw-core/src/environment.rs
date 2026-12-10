@@ -171,8 +171,9 @@ pub fn default_sky() -> HdrImage {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::Vec3;
+
+    use super::*;
 
     #[test]
     fn downsampling_averages_two_by_two_blocks() {

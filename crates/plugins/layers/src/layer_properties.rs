@@ -2,9 +2,8 @@
 //! (how it takes part in the Scene's lighting).
 
 use gw_core::{ColorAdjust, ContactShadowSettings, Edit, Layer, LayerChange};
-use gw_plugin_api::egui;
 use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
+    ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{checkbox_line, icon_toggle_default, value_line};
 

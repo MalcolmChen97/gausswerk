@@ -4,9 +4,8 @@
 //! measurement, this section by hand.
 
 use gw_core::Edit;
-use gw_plugin_api::egui;
 use gw_plugin_api::{
-    AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, gw_core, icons,
+    AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::value_line;
 

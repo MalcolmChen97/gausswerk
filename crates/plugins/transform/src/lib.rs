@@ -16,7 +16,6 @@ use std::rc::Rc;
 use glam::{Mat4, Vec3};
 use gw_core::scene_setup::{SceneMove, flat_normal, floor_up};
 use gw_core::{Edit, Layer, LayerChange, Trs};
-use gw_plugin_api::egui;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
@@ -24,12 +23,13 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Role, Section, SectionGroup,
-    SharedOptions, Tool, ToolContext, ToolKey, TransformTarget, glam, gw_core, icons,
+    SharedOptions, Tool, ToolContext, ToolKey, TransformTarget, egui, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
-use trs::{TrsFields, gizmo_fields, trs_fields};
+
+use self::trs::{TrsFields, gizmo_fields, trs_fields};
 
 /// The Transform plugin.
 pub struct TransformPlugin;

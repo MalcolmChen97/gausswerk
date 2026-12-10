@@ -21,9 +21,8 @@ use super::shadows::{CasterPipelines, SHADOW_SIZE, ShadowMap, draw_casters};
 use super::{Lighting, MeshDraw, SceneRenderer, lighting_source, mat3_padded};
 use crate::LayerParams;
 use crate::readback::Mapping;
-use crate::splat::OCCLUDER_FORMAT;
 use crate::splat::sun::OccluderView;
-use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
+use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SplatRenderer};
 
 /// Nodes of the quadrature rule: Gauss-Legendre in cos θ (half of them are
 /// shaded, the other half mirrored) times uniform in φ. Exact for

@@ -42,14 +42,14 @@
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 
 use glam::{DQuat, DVec2, DVec3, Mat4, Vec3};
-
-use super::field::Grid;
 use gw_core::capture::depth::{MIN_FACING, PriorPixel, ViewMap, ViewMaps};
 use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
 
+use super::field::Grid;
+
 mod sharpen;
-pub(super) use sharpen::sharpen;
+pub(super) use self::sharpen::sharpen;
 
 /// Rays per view for free space, evenly picked from its surface pixels.
 const CARVE_RAYS: usize = 4096;

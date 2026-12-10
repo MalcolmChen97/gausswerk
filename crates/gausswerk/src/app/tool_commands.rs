@@ -6,9 +6,10 @@
 //! before comes back. Leaving it another way (picking a tool, opening
 //! another command) keeps its work, as leaving any tool does.
 
+use gw_plugin_api::CommandAction;
+
 use super::command_panel::{self, Main};
 use super::*;
-use gw_plugin_api::CommandAction;
 
 impl GausswerkApp {
     /// The main action of the tool `i`, if it's a command with handles,

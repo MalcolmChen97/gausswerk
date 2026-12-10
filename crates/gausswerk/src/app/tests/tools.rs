@@ -1,8 +1,9 @@
 //! Generate and process tools: primitives, Fill Holes, Decimate, paint, and
 //! background jobs.
 
-use super::*;
 use gw_plugin_api::ActiveObject;
+
+use super::*;
 
 #[test]
 fn primitives_are_fitted_to_the_selection_or_placed_in_view() {

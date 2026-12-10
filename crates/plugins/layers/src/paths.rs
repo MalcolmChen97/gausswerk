@@ -4,11 +4,10 @@
 //! viewport are the Output plugin's, which also starts new ones (View →
 //! New Camera Path).
 
-use gw_plugin_api::egui;
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::CameraPath;
-use gw_plugin_api::{ActiveObject, EditorContext, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
 
 use crate::rename::Row;
 use crate::tree::eye;

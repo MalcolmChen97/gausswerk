@@ -6,14 +6,12 @@
 //! nearby, then refines the best few by ICP (nearest splat center per point,
 //! [`gw_core::align::fit_pairs`] on the close pairs, repeated).
 
-use gw_plugin_api::{glam, gw_core};
-
 use glam::{DMat3, DQuat, DVec3, Vec3};
-
 use gw_core::align::fit_pairs;
 use gw_core::capture::{Capture, Similarity};
 use gw_core::kdtree::{KdTree, Nearest};
 use gw_core::progress::{Cancelled, Span};
+use gw_plugin_api::{glam, gw_core};
 
 /// Points each candidate is first scored with.
 const SCORE_POINTS: usize = 2000;
@@ -232,8 +230,9 @@ pub fn find_frame(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::capture::SparsePoints;
+
+    use super::*;
 
     /// Points on three walls of a box, as reliable sparse points.
     fn room() -> Capture {

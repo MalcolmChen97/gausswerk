@@ -36,7 +36,7 @@ use crate::IoError;
 mod cluster;
 mod write;
 
-pub use write::write_sog;
+pub use self::write::write_sog;
 
 const META: &str = "meta.json";
 

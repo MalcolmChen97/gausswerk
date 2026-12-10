@@ -2,8 +2,9 @@
 //! Image (the view as the viewport shows it) and Render Video (a camera
 //! path's flight).
 
-use super::*;
 use gw_plugin_api::ActiveObject;
+
+use super::*;
 
 /// A file of its own in the temp folder, gone if it was there.
 fn temp_file(name: &str) -> std::path::PathBuf {

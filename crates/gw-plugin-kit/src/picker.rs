@@ -3,13 +3,13 @@
 //! world points ([`SurfacePicker`]), or the points with the plane of the
 //! surface around each ([`PlanePicker`]).
 
-use crate::plane::{FitError, Plane, SurfaceFit, fit_surface};
 use glam::{Mat4, Vec3};
 use gw_core::scene_setup::SceneMove;
-
-use crate::overlay::{label, to_screen};
 use gw_plugin_api::egui::{self, Color32, Modifiers, Pos2, Stroke};
 use gw_plugin_api::{Answer, Request, RequestId, ToolContext};
+
+use crate::overlay::{label, to_screen};
+use crate::plane::{FitError, Plane, SurfaceFit, fit_surface};
 
 /// Follows the surface under the cursor and turns clicks into points. The
 /// tool hands it the answers to its picks ([`Self::answered`]).

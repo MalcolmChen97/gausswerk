@@ -21,12 +21,10 @@ use gw_plugin_api::{
     ActiveObject, Answer, EditorContext, RequestId, Tool, ToolContext, ToolKey, glam, gw_core,
     icons,
 };
-use gw_plugin_kit::plane::Plane;
-use gw_plugin_kit::widgets;
-
 use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::plane::Plane;
 use gw_plugin_kit::widgets::format_length;
-use gw_plugin_kit::{PlanePicker, SurfacePicker, SurfacePoint, plane_of};
+use gw_plugin_kit::{PlanePicker, SurfacePicker, SurfacePoint, plane_of, widgets};
 
 /// The Measure plugin.
 pub struct MeasurePlugin;

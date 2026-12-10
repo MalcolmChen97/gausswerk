@@ -6,18 +6,16 @@
 
 use std::sync::Arc;
 
-use crate::engine;
-use crate::engine::Resource;
-use crate::engine::format_err;
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::{SplatFile, SplatFormat};
 
-use crate::Template;
 use crate::bindings::exports::gausswerk::plugin::formats::FormatInfo;
 use crate::bindings::gausswerk::plugin::splat_io::{
     Host, HostCloud, HostCloudBuilder, HostOutput, Splats,
 };
+use crate::engine::{Resource, format_err};
 use crate::host::{State, span};
+use crate::{Template, engine};
 
 // The cloud being written, lent to the call like the document (see
 // `host::DOCUMENT`).

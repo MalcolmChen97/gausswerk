@@ -24,7 +24,7 @@ use gw_plugin_kit::widgets;
 use gw_plugin_kit::widgets::format_count;
 
 mod histogram;
-use histogram::{Grab, HistogramView, histogram_ui};
+use self::histogram::{Grab, HistogramView, histogram_ui};
 
 /// The Select by Attributes plugin.
 pub struct AttributesPlugin;

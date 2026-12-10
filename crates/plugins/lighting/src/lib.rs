@@ -9,19 +9,16 @@ mod sun;
 
 use std::sync::Arc;
 
-use gw_core::environment::HdrImage;
-use gw_core::environment::ToneMapping;
+use gw_core::environment::{HdrImage, ToneMapping};
 use gw_core::{Document, Edit};
-use gw_plugin_api::egui;
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
     OpenMode, Panel, PanelKind, Request, RequestId, Section, SectionGroup, ViewOutput, ViewRequest,
-    gw_core, icons,
+    egui, gw_core, icons,
 };
-use gw_plugin_kit::PerEdit;
-use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
+use gw_plugin_kit::{PerEdit, Slot};
 
 /// The Lighting plugin.
 pub struct LightingPlugin;

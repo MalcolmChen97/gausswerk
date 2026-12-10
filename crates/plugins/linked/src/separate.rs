@@ -32,11 +32,10 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use glam::{DMat3, DVec3, Mat3, Vec3};
-use gw_core::Snapshot;
-use gw_core::apply_filter_3d;
 use gw_core::attributes::oklab;
 use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_core::progress::{Cancelled, Span};
+use gw_core::{Snapshot, apply_filter_3d};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
@@ -372,11 +371,12 @@ fn median_differences(graph: &Graph, features: &[Features]) -> [f32; 6] {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::*;
-    use crate::graph::{Touching, bit};
     use glam::Quat;
     use gw_core::progress::Progress;
     use gw_core::{Document, SplatCloud};
+
+    use super::*;
+    use crate::graph::{Touching, bit};
 
     /// A floor of flat splats a tenth apart in z = 0, from -1 to 1, and a
     /// box of side 0.6 standing on its middle, made of flat splats on its

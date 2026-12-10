@@ -9,12 +9,12 @@
 //! the walker, not with the scene.
 
 use glam::{IVec2, IVec3, Mat3, Mat4, Quat, Vec2, Vec3, Vec3Swizzles};
+use gw_core::{Document, SplatState};
 
 use super::{
     BRICK, Brick, CellMap, CollisionParams, Coverage, MAX_SAMPLES, MIN_ALPHA, TileKey, TileMap,
     parallel_chunks, remove_small_clusters,
 };
-use gw_core::{Document, SplatState};
 
 /// Tiles are columns of `TILE` × `TILE` cells, as high as the scene.
 pub const TILE: i32 = 64;

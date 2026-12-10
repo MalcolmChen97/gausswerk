@@ -136,7 +136,8 @@ impl Navigation {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn grab_cursor(ctx: &egui::Context, lock: bool) {
-        use egui::{ViewportCommand, viewport::CursorGrab};
+        use egui::ViewportCommand;
+        use egui::viewport::CursorGrab;
         if lock {
             // Locked isn't available everywhere (X11): Confined then stays,
             // which at least keeps the cursor in the window.

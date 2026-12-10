@@ -4,10 +4,9 @@
 //! for exact input) and its drawing in the viewport are the Output
 //! plugin's, which also saves new ones (View → Save View).
 
-use gw_plugin_api::egui;
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::saved_view::SavedView;
-use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, icons};
+use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, egui, icons};
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;

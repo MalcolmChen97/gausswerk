@@ -1,8 +1,9 @@
 //! Mesh layers: rendering, faces (hiding, locking, painting, moving, the GPU face image),
 //! baking into splats, splats to meshes.
 
-use super::*;
 use gw_plugin_api::ActiveObject;
+
+use super::*;
 
 /// Renders a real mesh file, lit by the default sky and a sun, into
 /// `GAUSSWERK_TEST_SHOTS`: `GAUSSWERK_TEST_MESH=model.glb

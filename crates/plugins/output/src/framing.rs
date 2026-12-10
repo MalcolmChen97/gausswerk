@@ -36,8 +36,9 @@ pub fn picture_camera(view: ViewInfo, viewport: [f32; 2], size: [u32; 2]) -> Vie
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::glam::Vec4Swizzles as _;
+
+    use super::*;
 
     fn ndc(proj: Mat4, view: Mat4, p: Vec3) -> Vec3 {
         let clip = proj * view * p.extend(1.0);

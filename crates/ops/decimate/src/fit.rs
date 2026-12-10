@@ -12,14 +12,13 @@
 //! color wrong (thin parts, such as reeds, turn to bright smears).
 
 use glam::{Mat3, Vec2, Vec3};
-
-use super::{Blob, Own, SH_C0, Sym};
 use gw_core::kdtree::{KdTree, Nearest};
-use rayon::prelude::*;
-
 use gw_core::parallel::for_each_chunk;
 use gw_core::progress::{Cancelled, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
+use rayon::prelude::*;
+
+use super::{Blob, Own, SH_C0, Sym};
 
 /// Samples per side of the grid a merged splat is fitted on.
 const FIT_SAMPLES: usize = 13;

@@ -65,8 +65,9 @@ pub fn read_mesh_ply(
     data: &[u8],
     resolve: crate::mesh::Resolver,
 ) -> Result<gw_core::mesh::MeshScene, crate::IoError> {
-    use gw_core::mesh::{Material, Mesh, MeshScene, Primitive, TextureRef};
     use std::sync::Arc;
+
+    use gw_core::mesh::{Material, Mesh, MeshScene, Primitive, TextureRef};
 
     let header = parse_header(data)?;
     let mut body = Body::new(data, &header)?;

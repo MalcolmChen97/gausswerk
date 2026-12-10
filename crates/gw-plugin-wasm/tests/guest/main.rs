@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use gw_plugin_api::egui;
-use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+use gw_plugin_api::glam::camera::rh::proj::directx::perspective;
+use gw_plugin_api::glam::camera::rh::view::look_at_mat4;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::faces::FaceHits;
@@ -27,7 +27,8 @@ use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
     JobOutput, MeshFormat, Notice, OverlayContext, Registry, Request, RequestId, Role,
     ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
-    ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo, ViewSettings, icons,
+    ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo, ViewSettings, egui,
+    icons,
 };
 use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{

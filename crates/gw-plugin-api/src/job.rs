@@ -673,8 +673,9 @@ impl JobHandle {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::views::ShownView;
+
+    use super::*;
 
     fn view(shade: u8) -> ViewImage {
         ViewImage::Shown(ShownView {

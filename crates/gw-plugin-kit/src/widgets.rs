@@ -2,11 +2,9 @@
 //! behave alike.
 
 use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
-
 use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
 use gw_core::{Document, Layer};
-
 use gw_plugin_api::{JobHandle, Orientation, TransformSettings, icons};
 
 /// The Euler angles (XYZ, in degrees) a rotation's fields show it as.

@@ -30,7 +30,6 @@ pub(crate) use wasmtime::component::bindgen;
 pub(crate) use wasmtime::component::{HasSelf, Linker, Resource, ResourceTable};
 #[cfg(not(wcmp))]
 pub(crate) use wasmtime::{Result, Store, bail, format_err};
-
 /// What preparing or starting a plugin fails with: [`why`] says why.
 #[cfg(wcmp)]
 pub use wcmp::Error;

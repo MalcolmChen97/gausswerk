@@ -27,11 +27,6 @@
 
 mod faces;
 mod manifest;
-use manifest::{
-    ContentEntry, CropEntry, EnvironmentEntry, FrameEntry, LayerEntry, Manifest, MeasurementEntry,
-    PathEntry, ViewEntry, read_capture,
-};
-
 use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
@@ -44,6 +39,10 @@ use serde_json::Value;
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
+use self::manifest::{
+    ContentEntry, CropEntry, EnvironmentEntry, FrameEntry, LayerEntry, Manifest, MeasurementEntry,
+    PathEntry, ViewEntry, read_capture,
+};
 use crate::IoError;
 use crate::mesh::{no_files, write_scene_glb};
 use crate::ply::{SplatPly, write_splat_ply_rows};
@@ -413,17 +412,16 @@ fn zip_error(e: zip::result::ZipError) -> IoError {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use glam::Mat4;
-    use glam::{Quat, Vec3};
-    use gw_core::Touch;
-    use gw_core::Trs;
+    use glam::{Mat4, Quat, Vec3};
     use gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
     use gw_core::crop::{Crop, CropShape, CropVolume};
     use gw_core::environment::HdrImage;
     use gw_core::measure::{MeasureKind, Measurement};
     use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
     use gw_core::saved_view::{SavedView, ViewPose};
+    use gw_core::{Touch, Trs};
+
+    use super::*;
 
     fn cloud(n: usize) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);

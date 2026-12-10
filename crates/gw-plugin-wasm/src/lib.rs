@@ -132,29 +132,27 @@ use std::time::Duration;
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
 
-use answer::WasmFrameHook;
-use bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
-pub use bindings::exports::gausswerk::plugin::panels::{
+use self::answer::WasmFrameHook;
+use self::bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
+pub use self::bindings::exports::gausswerk::plugin::panels::{
     Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
 };
-use bindings::exports::gausswerk::plugin::{formats, panels, tools};
-use bindings::gausswerk::plugin::types;
-pub use bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
+use self::bindings::exports::gausswerk::plugin::{formats, panels, tools};
+use self::bindings::gausswerk::plugin::types;
+pub use self::bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
 #[cfg(wcmp)]
-pub use calls::CallMarks;
-pub use calls::wait_for_calls;
-use engine::Store;
-pub use engine::{Error, why};
-pub use files::MAX_FILES;
-use host::State;
-pub use manifest::Manifest;
-pub use rights::{INTERFACES, Right};
-
-pub use instance::CallError;
-use instance::{Instance, Owner, Running, Template, wait};
-pub use loading::{Limits, PluginHost, Prepared};
-
-pub use widget::{MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
+pub use self::calls::CallMarks;
+pub use self::calls::wait_for_calls;
+use self::engine::Store;
+pub use self::engine::{Error, why};
+pub use self::files::MAX_FILES;
+use self::host::State;
+pub use self::instance::CallError;
+use self::instance::{Instance, Owner, Running, Template, wait};
+pub use self::loading::{Limits, PluginHost, Prepared};
+pub use self::manifest::Manifest;
+pub use self::rights::{INTERFACES, Right};
+pub use self::widget::{MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built
 /// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)

@@ -350,10 +350,11 @@ impl Command for DeformSplats {
 
 #[cfg(test)]
 mod tests {
+    use glam::Mat4;
+
     use super::*;
     use crate::transform::transform_splats;
     use crate::{History, SelectionChange, Trs};
-    use glam::Mat4;
 
     /// A turned lattice with every point nudged.
     fn bent(interpolation: Interpolation) -> Lattice {

@@ -5,10 +5,9 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use gw_core::faces;
 use gw_core::layer::extract_world;
 use gw_core::{
-    Document, Edit, Faces, Layer, LayerChange, NewLayer, SplatCloud, Splats, StateChange,
+    Document, Edit, Faces, Layer, LayerChange, NewLayer, SplatCloud, Splats, StateChange, faces,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};

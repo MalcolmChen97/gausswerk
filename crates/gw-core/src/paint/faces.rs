@@ -11,16 +11,14 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use glam::{Mat3, Vec3};
-
 use rayon::prelude::*;
 
 use super::Paint;
-use crate::color;
 use crate::faces::{
     FaceFlag, FaceHits, PlacedPrimitive, PreviewParts, Replaced, carry_flags, triangles_where,
 };
 use crate::mesh::{Id, Material, Mesh, Primitive};
-use crate::{Batch, Command, Document, LayerContent, SetLayer};
+use crate::{Batch, Command, Document, LayerContent, SetLayer, color};
 
 /// Paint for one placed primitive.
 #[derive(Clone, Debug, PartialEq)]

@@ -9,9 +9,8 @@
 use glam::camera::rh::{proj, view};
 use glam::{Mat4, Vec3};
 
-use crate::Command;
-use crate::Document;
 use crate::scene_setup::SceneMove;
+use crate::{Command, Document};
 
 /// Where a camera is and what it sees: the viewport's orbit camera, as it
 /// can be put back. It looks from `eye` at `target` (the point it orbits
@@ -132,8 +131,9 @@ impl Command for SetViews {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::{Quat, Vec4Swizzles as _};
+
+    use super::*;
 
     fn pose() -> ViewPose {
         ViewPose {

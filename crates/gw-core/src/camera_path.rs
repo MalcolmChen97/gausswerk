@@ -6,10 +6,9 @@
 //! ([`crate::Edit::AddPath`] and its kin), so undo takes changes back. In
 //! world space, they move with the whole scene ([`crate::Edit::MoveScene`]).
 
-use crate::Command;
-use crate::Document;
 use crate::saved_view::ViewPose;
 use crate::scene_setup::SceneMove;
+use crate::{Command, Document};
 
 /// A camera on a path at a time. Build one with [`PathKey::new`] (and
 /// `..` from it), as later versions may add fields.
@@ -120,8 +119,9 @@ impl Command for SetPaths {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use glam::Vec3;
+
+    use super::*;
 
     fn key(time: f32) -> PathKey {
         PathKey::new(

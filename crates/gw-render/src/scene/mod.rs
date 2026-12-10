@@ -30,45 +30,44 @@ mod sun;
 
 use glam::{Mat3, Mat4, Vec3};
 use gw_core::environment::HdrImage;
-use gw_core::mesh::{Id, MeshScene};
-use gw_core::scene_geometry::SceneGeometry;
-
-use crate::placement::LayerParams;
-use crate::readback::Readback;
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use bake::bake_shader_source;
-pub use bake::{BakeInput, BakeJob, BakeSettings, BakeSplats, Baked};
-pub use bake_views::MeshViews;
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use bake_views::view_shader_source;
-pub use cache::FaceSubset;
-use cache::MeshCache;
-use contact_shadows::ContactShadowState;
-pub use contact_shadows::ContactShadows;
-use draws::{DrawGroup, MeshPipelines};
-use environment::Environment;
-pub use environment::default_sky;
-pub use face_ids::FaceIdDraw;
-use frame::{FrameCamera, FrameGroup};
-use geometry::GeometryRenderer;
-use highlight::Highlights;
-pub use highlight::{FaceHighlight, HighlightFaces};
-use mipmap::MipGenerator;
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use post::POST_SOURCE;
-pub(crate) use post::tone_mapping_mode;
-use post::{PostPasses, Targets};
-use shadows::Shadows;
-// For `fxc_tests`, which runs on Windows only.
-#[cfg(all(test, windows))]
-pub(crate) use shadows::SHADOW_MASKED_SOURCE;
-
 /// How HDR mesh colors are mapped to the screen (defined in `gw-core`, so
 /// the editor's settings can name it).
 pub use gw_core::environment::ToneMapping;
+use gw_core::mesh::{Id, MeshScene};
+use gw_core::scene_geometry::SceneGeometry;
+
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
+pub(crate) use self::bake::bake_shader_source;
+pub use self::bake::{BakeInput, BakeJob, BakeSettings, BakeSplats, Baked};
+pub use self::bake_views::MeshViews;
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
+pub(crate) use self::bake_views::view_shader_source;
+pub use self::cache::FaceSubset;
+use self::cache::MeshCache;
+use self::contact_shadows::ContactShadowState;
+pub use self::contact_shadows::ContactShadows;
+use self::draws::{DrawGroup, MeshPipelines};
+use self::environment::Environment;
+pub use self::environment::default_sky;
+pub use self::face_ids::FaceIdDraw;
+use self::frame::{FrameCamera, FrameGroup};
+use self::geometry::GeometryRenderer;
+use self::highlight::Highlights;
+pub use self::highlight::{FaceHighlight, HighlightFaces};
+use self::mipmap::MipGenerator;
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
+pub(crate) use self::post::POST_SOURCE;
+pub(crate) use self::post::tone_mapping_mode;
+use self::post::{PostPasses, Targets};
+// For `fxc_tests`, which runs on Windows only.
+#[cfg(all(test, windows))]
+pub(crate) use self::shadows::SHADOW_MASKED_SOURCE;
+use self::shadows::Shadows;
+use crate::placement::LayerParams;
+use crate::readback::Readback;
 
 /// What's behind everything.
 #[derive(Clone, Copy, Debug, PartialEq)]

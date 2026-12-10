@@ -2,12 +2,12 @@
 //! outside along its normal.
 
 use glam::Vec3;
+use gw_core::parallel::for_each_chunk;
+use gw_core::progress::{Cancelled, Span};
 
 use super::Blob;
 use super::field::Grid;
 use super::surface::neighbours;
-use gw_core::parallel::for_each_chunk;
-use gw_core::progress::{Cancelled, Span};
 
 /// Blobs are listed in buckets of this many cells per side, so each vertex
 /// only looks at the blobs nearby.

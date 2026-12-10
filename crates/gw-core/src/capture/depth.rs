@@ -624,9 +624,10 @@ fn typical_depth(capture: &Capture, view: &View) -> Option<f64> {
 
 #[cfg(test)]
 mod tests {
+    use glam::DQuat;
+
     use super::*;
     use crate::capture::{Distortion, LensModel};
-    use glam::DQuat;
 
     #[test]
     fn normals_pack_closely() {

@@ -11,9 +11,8 @@ use gw_core::{SplatCloud, convert_sh_rest};
 
 mod compressed;
 mod mesh;
-pub use mesh::{is_mesh_ply, read_mesh_ply};
-
-pub use compressed::write_compressed_ply;
+pub use self::compressed::write_compressed_ply;
+pub use self::mesh::{is_mesh_ply, read_mesh_ply};
 
 #[derive(Debug)]
 pub enum PlyError {

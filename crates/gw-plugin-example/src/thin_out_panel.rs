@@ -18,12 +18,11 @@
 //! commands' are: a label, the field, and ↺ while the value isn't the
 //! panel's `Default`, which sets it back.
 
-use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::{Edit, SelectionMode, Snapshot, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    Cancelled, CommandAction, EditorContext, JobOutput, Panel, PanelKind, Progress, Role, icons,
-    serde_json,
+    Cancelled, CommandAction, EditorContext, JobOutput, Panel, PanelKind, Progress, Role, egui,
+    icons, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, format_count, value_line};
 
@@ -208,8 +207,9 @@ fn hash(mut x: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::gw_core::{Document, History, Named, SplatCloud};
+
+    use super::*;
 
     fn document(n: usize) -> Document {
         let mut cloud = SplatCloud::with_capacity(n, 0);

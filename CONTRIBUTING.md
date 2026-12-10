@@ -60,8 +60,9 @@ Some rules are easy to break without noticing:
 CI (`.github/workflows/ci.yml`) runs its checks on pushes to main and on pull requests, on
 Linux and without a GPU, so the GPU tests skip there. Run them yourself before you push,
 the tests with a GPU: `scripts/check.sh` runs the same steps (in Git Bash on Windows;
-`scripts/check.sh quick` for formatting and clippy only). Run `cargo fmt --all` first to
-fix what the formatting check finds.
+`scripts/check.sh quick` for formatting and clippy only). Run `scripts/fmt.sh` first to fix
+what the formatting check finds: `cargo fmt`, then the imports grouped (std, other crates,
+this crate) by a pinned nightly rustfmt it installs on first use.
 
 Two git hooks check each commit once enabled, with `git config core.hooksPath .githooks`:
 `pre-commit` that the code is formatted, `commit-msg` that a change to the plugins, the

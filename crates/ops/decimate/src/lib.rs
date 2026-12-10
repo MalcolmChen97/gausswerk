@@ -49,16 +49,15 @@ mod fit;
 mod refine;
 
 use glam::{Mat3, Quat, Vec3};
-
-use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
-pub use self::refine::{Layout, Originals, RefineLayer};
-use gw_core::kdtree::{KdTree, Nearest};
-
 use gw_core::encoding::{SH_C0, logit, sigmoid};
+use gw_core::kdtree::{KdTree, Nearest};
 use gw_core::parallel::for_each_chunk;
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
 use gw_core::{Document, Edit, SplatCloud, Splats, StateChange, apply_filter_3d};
+
+use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
+pub use self::refine::{Layout, Originals, RefineLayer};
 
 /// How many splats to keep.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -3,10 +3,9 @@
 //! plane) and Level use them through `gw_plugin_kit::PlanePicker`.
 
 use glam::{Mat3, Vec3};
-use rayon::prelude::*;
-
 use gw_core::Document;
 use gw_core::scene_setup::{SceneMove, flat_normal, plane_through};
+use rayon::prelude::*;
 
 /// An infinite plane: a point on it and its unit normal.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -307,8 +306,9 @@ fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_core::SplatCloud;
+
+    use super::*;
 
     /// A noisy patch of floor at height `y` (a 41 × 41 grid 2 wide, jittered
     /// by `noise` up and down), turned by `tilt` about the x axis.
@@ -385,9 +385,10 @@ mod tests {
     /// a 90° fold (the floor z = 0 for x < 0, a wall x = 0 above it), the
     /// floor split into small triangles.
     fn folded_mesh() -> Document {
+        use std::sync::Arc;
+
         use gw_core::Layer;
         use gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
-        use std::sync::Arc;
         let mut positions = Vec::new();
         let mut indices = Vec::new();
         for (k, corners) in [

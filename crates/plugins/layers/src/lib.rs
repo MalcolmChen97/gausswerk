@@ -16,15 +16,15 @@ mod tree;
 mod views;
 mod volumes;
 
-use rename::{Renaming, Row};
-
 use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
-use gw_plugin_api::egui;
-use gw_plugin_api::{ActiveObject, EditorContext, Panel, PanelKind, gw_core, icons, modifier_mode};
-use gw_plugin_kit::PerEdit;
-use gw_plugin_kit::widgets;
+use gw_plugin_api::{
+    ActiveObject, EditorContext, Panel, PanelKind, egui, gw_core, icons, modifier_mode,
+};
+use gw_plugin_kit::{PerEdit, widgets};
+
+use self::rename::{Renaming, Row};
 
 /// The Layers plugin.
 pub struct LayersPlugin;

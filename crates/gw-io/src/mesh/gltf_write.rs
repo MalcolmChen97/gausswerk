@@ -552,11 +552,12 @@ fn encode_png(texture: &Texture) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec3;
+    use gw_core::mesh::MeshNode;
+
     use super::*;
     use crate::mesh::gltf::read_gltf;
     use crate::mesh::no_files;
-    use glam::Vec3;
-    use gw_core::mesh::MeshNode;
 
     fn textured_scene() -> MeshScene {
         let texture = Arc::new(Texture::new(

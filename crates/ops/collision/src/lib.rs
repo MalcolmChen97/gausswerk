@@ -32,13 +32,12 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use glam::{IVec2, IVec3, Quat, Vec3};
-use rayon::prelude::*;
-
 use gw_core::Document;
 use gw_core::cells::AROUND;
+use rayon::prelude::*;
 
-pub use source::{CollisionSource, TILE, Tile, tiles_around};
-pub use walker::{Body, Walker};
+pub use self::source::{CollisionSource, TILE, Tile, tiles_around};
+pub use self::walker::{Body, Walker};
 
 /// Bricks are `BRICK³` cells.
 const BRICK: i32 = 8;

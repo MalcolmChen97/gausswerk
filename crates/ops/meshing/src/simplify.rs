@@ -23,7 +23,6 @@
 use std::collections::BinaryHeap;
 
 use glam::Vec3;
-
 use gw_core::progress::{Cancelled, Span};
 
 const DIM: usize = 6;

@@ -23,9 +23,8 @@ use std::fmt;
 use gw_core::SplatCloud;
 use gw_core::mesh::MeshScene;
 
-pub use mesh::{Resolver, is_environment, read_environment};
-
-pub use ply::{PlyError, read_splat_ply, write_splat_ply};
+pub use self::mesh::{Resolver, is_environment, read_environment};
+pub use self::ply::{PlyError, read_splat_ply, write_splat_ply};
 
 /// Room to reserve for a zip entry that says it unpacks to `size` bytes,
 /// from an archive of `archive_len`: no more than deflate makes of that

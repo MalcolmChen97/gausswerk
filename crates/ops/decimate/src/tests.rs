@@ -1,6 +1,7 @@
-use super::*;
 use glam::Vec2;
 use gw_core::{History, Layer, Named, SplatState};
+
+use super::*;
 
 /// A splat at `p` with scale `s`, opacity `alpha`, display color `rgb` and
 /// view-dependent SH coefficients all `rest`.

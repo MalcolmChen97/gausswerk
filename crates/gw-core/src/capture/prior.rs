@@ -345,9 +345,10 @@ fn neighbour_mean(factors: &[Option<f32>], n: [u32; 2], x: u32, y: u32) -> Optio
 
 #[cfg(test)]
 mod tests {
+    use glam::{DQuat, DVec2};
+
     use super::*;
     use crate::capture::{Lens, Pose};
-    use glam::{DQuat, DVec2};
 
     const W: u32 = 160;
     const H: u32 = 120;

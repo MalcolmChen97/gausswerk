@@ -3,14 +3,16 @@
 
 pub mod fill;
 
-use crate::fill::{FillSettings, FillSource};
 use gw_core::primitive::SelectionSample;
 use gw_core::{Edit, LayerChange, NewLayer};
-use gw_plugin_api::egui;
-use gw_plugin_api::{CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, gw_core};
+use gw_plugin_api::{
+    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, egui, gw_core,
+};
+use gw_plugin_kit::widgets::{
+    self, PanelJob, checkbox_line, splat_style_ui, value_line, variation_ui,
+};
 
-use gw_plugin_kit::widgets::{self, PanelJob};
-use gw_plugin_kit::widgets::{checkbox_line, splat_style_ui, value_line, variation_ui};
+use crate::fill::{FillSettings, FillSource};
 
 /// The Fill Holes plugin.
 pub struct FillPlugin;

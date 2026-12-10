@@ -39,8 +39,10 @@ jobs:
         with:
           # The history and tags, for the plugin API's check against the last release.
           fetch-depth: 0
+      # Installs the pinned nightly's rustfmt (rustc, cargo and rustfmt: some 20 s) for
+      # the imports' grouping.
       - name: Formatting
-        run: cargo fmt --all --check
+        run: scripts/fmt.sh --check
       - name: Linux system libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       # For the sandboxed-plugin tests, which build the example guest (they skip without it).

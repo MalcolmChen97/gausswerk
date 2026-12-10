@@ -7,7 +7,6 @@ pub mod frame;
 
 use std::sync::Arc;
 
-use crate::frame::find_frame;
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
@@ -16,14 +15,15 @@ use gw_io::capture::{
     CaptureError, CaptureViews, MapSize, PriorKinds, ViewPick, export_moved, prior_depth,
     read_capture,
 };
-use gw_plugin_api::egui;
-use gw_plugin_api::serde_json;
 use gw_plugin_api::{
     AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, Registry, Section, SectionGroup, ViewOutput, ViewRequest, glam, gw_core,
+    Panel, PanelKind, Registry, Section, SectionGroup, ViewOutput, ViewRequest, egui, glam,
+    gw_core, serde_json,
 };
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::{Slot, overlay};
+
+use crate::frame::find_frame;
 
 /// The Capture plugin.
 pub struct CapturePlugin;

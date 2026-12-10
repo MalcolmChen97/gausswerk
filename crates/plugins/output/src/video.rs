@@ -6,14 +6,13 @@
 //! viewport shows more at its sides than the viewport does.
 
 use gw_io::video::{VideoEncoder, VideoSettings};
-use gw_plugin_api::egui;
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::camera_path::CameraPath;
 use gw_plugin_api::gw_core::views::{ViewCamera, ViewImage};
 use gw_plugin_api::{
     ActiveObject, Answer, CommandAction, EditorContext, FileTarget, JobError, JobOutput, Notice,
     OverlayContext, Panel, PanelKind, Request, RequestId, Role, ViewOutput, ViewRequest, ViewsOnUi,
-    icons, serde, serde_json,
+    egui, icons, serde, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, labeled_line, value_line};
 
@@ -513,9 +512,10 @@ impl Panel for RenderVideoPanel {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use gw_plugin_api::gw_core::camera_path::PathKey;
     use gw_plugin_api::gw_core::saved_view::ViewPose;
+
+    use super::*;
 
     #[test]
     fn a_path_gives_a_frame_each_tick_from_its_start_to_its_end() {

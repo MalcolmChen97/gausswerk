@@ -56,12 +56,12 @@ use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
 
+use self::toasts::Notice;
 use crate::lighting;
 use crate::loader::{Content, FileResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
-use toasts::Notice;
 
 pub struct GausswerkApp {
     registry: gw_plugin_api::Registry,

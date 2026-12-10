@@ -41,8 +41,8 @@ use gw_core::SplatCloud;
 use gw_core::views::ViewCamera;
 use rayon::prelude::*;
 
-pub use gpu::TrainJob;
-pub use splat_views::SplatViews;
+pub use self::gpu::TrainJob;
+pub use self::splat_views::SplatViews;
 
 /// The format of [`ViewTargets::colors`].
 pub const COLOR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

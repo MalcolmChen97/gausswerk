@@ -4,11 +4,11 @@
 use std::ops::Range;
 
 use glam::{Mat3, Vec3};
-
-use super::{Blob, Cells};
 use gw_core::cells::AROUND;
 use gw_core::parallel::for_each_slab;
 use gw_core::progress::{Cancelled, Progress, Span};
+
+use super::{Blob, Cells};
 
 /// A splat's reach is cut off at this many cells from its center, so huge
 /// blurry splats don't take long.

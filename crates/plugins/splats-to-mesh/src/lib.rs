@@ -8,12 +8,10 @@ use gw_core::mesh::{Material, Mesh, MeshScene, Primitive};
 use gw_core::{Document, Edit, LayerChange, NewLayer, Splats, StateChange};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
-use gw_plugin_api::egui;
 use gw_plugin_api::{
     CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Role, Span, ViewOutput,
-    ViewRequest, gw_core,
+    ViewRequest, egui, gw_core,
 };
-
 use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::{
     self, PanelJob, checkbox_line, format_count, labeled_line, value_line,

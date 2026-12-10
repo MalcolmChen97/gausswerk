@@ -3,8 +3,7 @@
 //! removing them).
 
 use gw_core::{Edit, LayerChange};
-use gw_plugin_api::egui;
-use gw_plugin_api::{ActiveObject, EditorContext, glam, gw_core, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, egui, glam, gw_core, icons};
 use gw_plugin_kit::widgets;
 
 use crate::{Action, LayersPanel, count_line};

@@ -11,7 +11,6 @@ use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
     glam, gw_core, icons,
 };
-
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, label, to_screen};
 use gw_plugin_kit::widgets::format_length;

@@ -900,8 +900,9 @@ mod tests {
     /// (PLY) flattens it, which must give what `flatten_meshes` does.
     #[test]
     fn a_flattened_export_is_the_flattened_document() {
-        use crate::mesh::{Material, Mesh, Primitive};
         use std::sync::Arc;
+
+        use crate::mesh::{Material, Mesh, Primitive};
         let material = Arc::new(Material {
             base_color: [0.8, 0.5, 0.25, 1.0],
             ..Material::default()

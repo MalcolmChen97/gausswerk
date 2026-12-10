@@ -25,7 +25,8 @@
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use std::sync::atomic::AtomicU32;
+use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
 
 use gw_plugin_api::gw_core::progress::Progress;
@@ -33,13 +34,12 @@ use js_sys::{Atomics, Int32Array, Uint8Array, WebAssembly};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
-use crate::Limits;
 use crate::call::{Call, Return};
 use crate::calls::Marking;
-use crate::engine;
 use crate::job::Reporting;
 use crate::side::{self, Side, Source};
 use crate::wire::{self, In, Out, Wire};
+use crate::{Limits, engine};
 
 /// What a plugin's worker makes its side instance from, sent there as
 /// bytes.

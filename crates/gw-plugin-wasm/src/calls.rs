@@ -27,13 +27,12 @@ use std::rc::Rc;
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
-use crate::engine;
-use crate::engine::Resource;
 use gw_plugin_api::egui;
 use gw_plugin_api::gw_core::Snapshot;
 
+use crate::engine::Resource;
 use crate::host::{self, LentDocument};
-use crate::{CallError, Running};
+use crate::{CallError, Running, engine};
 
 /// Where calls into plugins are marked while they run, on the web, where a
 /// call can't be stopped: one that ran over its time limit switches the

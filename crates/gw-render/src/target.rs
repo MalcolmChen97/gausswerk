@@ -402,11 +402,12 @@ impl ViewportDraw<'_> {
 
 #[cfg(test)]
 mod tests {
+    use glam::Mat4;
+    use gw_core::SplatCloud;
+
     use super::*;
     use crate::radix_sort::tests::device;
     use crate::{FrameParams, LayerParams, SplatRenderer};
-    use glam::Mat4;
-    use gw_core::SplatCloud;
 
     const SIZE: u32 = 64;
     const SURFACE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;

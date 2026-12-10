@@ -20,9 +20,10 @@ use crate::answer::{Answer, Asking, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
-use crate::bindings::exports::gausswerk::plugin::menus;
 use crate::bindings::exports::gausswerk::plugin::panels::{Event, Shape, Widget};
-use crate::bindings::exports::gausswerk::plugin::{answering, events, panels, tool_marks, tools};
+use crate::bindings::exports::gausswerk::plugin::{
+    answering, events, menus, panels, tool_marks, tools,
+};
 use crate::bindings::gausswerk::plugin::tool_control::GizmoTransform;
 use crate::bindings::gausswerk::plugin::types::Action;
 use crate::calls::Calls;

@@ -3,10 +3,9 @@
 //! belongs to the scene, not to a layer; its section (with its points and
 //! lengths) and its handles are the Measure plugin's.
 
-use gw_plugin_api::egui;
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
-use gw_plugin_api::{ActiveObject, EditorContext, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;

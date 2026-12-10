@@ -5,22 +5,19 @@
 //! worker thread, in a fresh instance of the plugin started from its
 //! [`Template`] (on the web, in its side instance, `side.rs`).
 
-use crate::engine;
-use crate::engine::Resource;
-use crate::engine::Store;
-use crate::engine::format_err;
+use std::sync::{Arc, mpsc};
+
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
-use std::sync::{Arc, mpsc};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
 use crate::edit::{self, Labeled};
-use crate::host;
+use crate::engine::{Resource, Store, format_err};
 use crate::host::State;
-use crate::{Action, Template};
+use crate::{Action, Template, engine, host};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
 /// lent to `run-job`.
