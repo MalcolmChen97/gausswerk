@@ -10,6 +10,7 @@ use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::CameraPath;
 use gw_plugin_api::{ActiveObject, EditorContext, icons};
 
+use crate::rename::Row;
 use crate::tree::eye;
 use crate::{Action, LayersPanel, count_line};
 
@@ -64,7 +65,7 @@ impl LayersPanel {
             ) {
                 actions.push(Action::SetPathVisible(k, !path.visible));
             }
-            if self.rename_path_line(ui, k, actions) {
+            if self.rename_line(ui, Row::Path, k, actions) {
                 return;
             }
             let mut name = egui::RichText::new(format!("{}  {}", icons::PATH, path.name));
@@ -82,41 +83,17 @@ impl LayersPanel {
                 actions.push(Action::ActivatePath(k));
             }
             if response.double_clicked() {
-                actions.push(Action::StartRenamePath(k));
+                actions.push(Action::StartRename(Row::Path, k));
             }
             response.context_menu(|ui| Self::path_menu(ui, k, actions));
         });
-    }
-
-    /// The name being typed for path `k`, if it's being renamed: returns
-    /// whether it is.
-    fn rename_path_line(&mut self, ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) -> bool {
-        let Some((_, name)) = self.renaming_path.as_mut().filter(|(i, _)| *i == k) else {
-            return false;
-        };
-        let edit = ui.add(
-            egui::TextEdit::singleline(name)
-                .desired_width(f32::INFINITY)
-                .hint_text("Path name"),
-        );
-        if !edit.has_focus() && !edit.lost_focus() {
-            edit.request_focus();
-        }
-        if edit.lost_focus() {
-            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let (_, name) = self.renaming_path.take().expect("renaming this row");
-            if !cancelled {
-                actions.push(Action::RenamePath(k, name));
-            }
-        }
-        true
     }
 
     /// The commands for path `k`: in its row's context menu and in its
     /// header's ⋯.
     fn path_menu(ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) {
         if ui.button("Rename").clicked() {
-            actions.push(Action::StartRenamePath(k));
+            actions.push(Action::StartRename(Row::Path, k));
             ui.close();
         }
         ui.separator();
@@ -151,7 +128,7 @@ impl LayersPanel {
                 )
                 .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
-                actions.push(Action::StartRenamePath(k));
+                actions.push(Action::StartRename(Row::Path, k));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(icons::DOTS_THREE, |ui| Self::path_menu(ui, k, actions))
@@ -164,22 +141,12 @@ impl LayersPanel {
     }
 
     /// Does an action on a camera path.
-    pub(crate) fn run_path(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
-        let doc = ctx.document();
+    pub(crate) fn run_path(ctx: &mut EditorContext<'_>, action: Action) {
         match action {
             Action::ActivatePath(k) => ctx.set_active_object(ActiveObject::Path(k)),
             Action::SetPathVisible(k, visible) => {
                 let name = if visible { "Show Path" } else { "Hide Path" };
                 Self::change_path(ctx, k, name, |p| p.visible = visible);
-            }
-            Action::StartRenamePath(k) => {
-                self.renaming_path = doc.paths().get(k).map(|p| (k, p.name.clone()));
-            }
-            Action::RenamePath(k, name) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    Self::change_path(ctx, k, "Rename Path", |p| p.name = name);
-                }
             }
             Action::RemovePath(index) => ctx.edit("Delete Path", Edit::RemovePath { index }),
             _ => {}
@@ -187,7 +154,7 @@ impl LayersPanel {
     }
 
     /// Changes path `index` by `change`, as one edit.
-    fn change_path(
+    pub(crate) fn change_path(
         ctx: &mut EditorContext<'_>,
         index: usize,
         name: &str,

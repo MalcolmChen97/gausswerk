@@ -2,8 +2,8 @@
 //! nodes of mesh layers and the crop volumes of splat layers (`tree.rs`),
 //! then the kept measurements (`measurements.rs`), the saved views
 //! (`views.rs`) and the camera paths (`paths.rs`),
-//! with visibility, renaming, reordering and merging by drag and drop and a
-//! menu per layer; and under it the active object's header. Picking a
+//! with visibility, renaming in place (`rename.rs`), reordering and merging
+//! by drag and drop and a menu per layer (a crop volume's in `volumes.rs`); and under it the active object's header. Picking a
 //! layer, a node or a volume there makes it the active object, whose
 //! sections Properties shows: a layer's Look and Light are here
 //! (`layer_properties.rs`).
@@ -11,16 +11,18 @@
 mod layer_properties;
 mod measurements;
 mod paths;
+mod rename;
 mod tree;
 mod views;
+mod volumes;
+
+use rename::{Renaming, Row};
 
 use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::egui;
-use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelKind, glam, gw_core, icons, modifier_mode,
-};
+use gw_plugin_api::{ActiveObject, EditorContext, Panel, PanelKind, gw_core, icons, modifier_mode};
 use gw_plugin_kit::PerEdit;
 use gw_plugin_kit::widgets;
 
@@ -41,14 +43,8 @@ impl gw_plugin_api::Plugin for LayersPlugin {
 
 #[derive(Default)]
 pub struct LayersPanel {
-    /// The layer being renamed in its row, and the name typed so far.
-    renaming: Option<(usize, String)>,
-    /// The same for a measurement.
-    renaming_measurement: Option<(usize, String)>,
-    /// The same for a saved view.
-    renaming_view: Option<(usize, String)>,
-    /// The same for a camera path.
-    renaming_path: Option<(usize, String)>,
+    /// The row being renamed in its place, and the name typed so far.
+    renaming: Option<Renaming>,
     /// Live splat (or triangle) count per layer.
     counts: PerEdit<Vec<usize>>,
     /// Hidden, locked and deleted splats per layer.
@@ -101,9 +97,6 @@ enum Action {
     /// Make measurement `.0` the active object.
     ActivateMeasurement(usize),
     SetMeasurementVisible(usize, bool),
-    /// Edit the name in the measurement's row.
-    StartRenameMeasurement(usize),
-    RenameMeasurement(usize, String),
     RemoveMeasurement(usize),
     /// Make saved view `.0` the active object.
     ActivateView(usize),
@@ -112,20 +105,14 @@ enum Action {
     SetViewVisible(usize, bool),
     /// Make saved view `.0` the viewport's camera as it is now.
     SetViewFromViewport(usize),
-    /// Edit the name in the view's row.
-    StartRenameView(usize),
-    RenameView(usize, String),
     RemoveView(usize),
     /// Make camera path `.0` the active object.
     ActivatePath(usize),
     SetPathVisible(usize, bool),
-    /// Edit the name in the path's row.
-    StartRenamePath(usize),
-    RenamePath(usize, String),
     RemovePath(usize),
-    /// Edit the name in the layer's row.
-    StartRename(usize),
-    Rename(usize, String),
+    /// Edit the name in the row of a layer, measurement, view or path.
+    StartRename(Row, usize),
+    Rename(Row, usize, String),
     Duplicate(usize),
     /// Make the layer active and select its contents.
     Select(usize),
@@ -230,8 +217,7 @@ impl LayersPanel {
     }
 
     /// Does an action on a measurement.
-    fn run_measurement(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
-        let doc = ctx.document();
+    fn run_measurement(ctx: &mut EditorContext<'_>, action: Action) {
         match action {
             Action::ActivateMeasurement(k) => ctx.set_active_object(ActiveObject::Measurement(k)),
             Action::SetMeasurementVisible(k, visible) => {
@@ -242,77 +228,8 @@ impl LayersPanel {
                 };
                 Self::change_measurement(ctx, k, name, |m| m.visible = visible);
             }
-            Action::StartRenameMeasurement(k) => {
-                self.renaming_measurement = doc.measurements().get(k).map(|m| (k, m.name.clone()));
-            }
-            Action::RenameMeasurement(k, name) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    Self::change_measurement(ctx, k, "Rename Measurement", |m| m.name = name);
-                }
-            }
             Action::RemoveMeasurement(index) => {
                 ctx.edit("Delete Measurement", Edit::RemoveMeasurement { index });
-            }
-            _ => {}
-        }
-    }
-
-    /// The crop volumes' actions.
-    fn run_volume(ctx: &mut EditorContext<'_>, action: Action) {
-        let doc = ctx.document();
-        match action {
-            Action::ActivateVolume(layer, volume) => {
-                ctx.set_active_object(ActiveObject::CropVolume { layer, volume });
-            }
-            Action::SetVolumeEnabled(layer, volume, enabled) => {
-                let mut crop = doc.layers()[layer].crop.clone();
-                let Some(v) = crop.as_mut().and_then(|c| c.volumes.get_mut(volume)) else {
-                    return;
-                };
-                v.enabled = enabled;
-                let name = if enabled {
-                    "Crop Volume On"
-                } else {
-                    "Crop Volume Off"
-                };
-                Self::change_layer(ctx, layer, name, LayerChange::Crop(crop));
-            }
-            Action::ApplyCrop(layer) => {
-                Self::apply_crop(ctx, layer, "Apply Crop", Edit::ApplyCrop { layer });
-            }
-            Action::ApplyVolume(layer, volume) => {
-                let Some(edit) = apply_volume(doc, layer, volume) else {
-                    return;
-                };
-                Self::apply_crop(ctx, layer, "Apply Crop Volume", edit);
-            }
-            Action::FitVolume(layer, volume) => {
-                let Some(mut crop) = doc.layers()[layer].crop.clone() else {
-                    return;
-                };
-                let (Some(v), Some((lo, hi))) = (
-                    crop.volumes.get_mut(volume),
-                    gw_core::crop::fit_box(doc, layer, true),
-                ) else {
-                    return;
-                };
-                v.volume = gw_core::crop::CropVolume::around(v.shape, lo, hi).volume;
-                let change = LayerChange::Crop(Some(crop));
-                Self::change_layer(ctx, layer, "Fit Crop Volume", change);
-            }
-            Action::RemoveVolume(layer, volume) => {
-                let Some(mut crop) = doc.layers()[layer].crop.clone() else {
-                    return;
-                };
-                if volume >= crop.volumes.len() {
-                    return;
-                }
-                crop.volumes.remove(volume);
-                // Without volumes, no crop.
-                let crop = (!crop.volumes.is_empty()).then_some(crop);
-                Self::change_layer(ctx, layer, "Remove Crop Volume", LayerChange::Crop(crop));
-                ctx.set_active_layer(layer);
             }
             _ => {}
         }
@@ -351,31 +268,17 @@ impl LayersPanel {
             | Action::RemoveVolume(..) => Self::run_volume(ctx, action),
             Action::ActivateMeasurement(_)
             | Action::SetMeasurementVisible(..)
-            | Action::StartRenameMeasurement(_)
-            | Action::RenameMeasurement(..)
-            | Action::RemoveMeasurement(_) => self.run_measurement(ctx, action),
+            | Action::RemoveMeasurement(_) => Self::run_measurement(ctx, action),
             Action::ActivateView(_)
             | Action::GoToView(_)
             | Action::SetViewVisible(..)
             | Action::SetViewFromViewport(_)
-            | Action::StartRenameView(_)
-            | Action::RenameView(..)
-            | Action::RemoveView(_) => self.run_view(ctx, action),
-            Action::ActivatePath(_)
-            | Action::SetPathVisible(..)
-            | Action::StartRenamePath(_)
-            | Action::RenamePath(..)
-            | Action::RemovePath(_) => self.run_path(ctx, action),
-            Action::StartRename(index) => {
-                self.renaming = Some((index, doc.layers()[index].name.clone()));
+            | Action::RemoveView(_) => Self::run_view(ctx, action),
+            Action::ActivatePath(_) | Action::SetPathVisible(..) | Action::RemovePath(_) => {
+                Self::run_path(ctx, action)
             }
-            Action::Rename(index, name) => {
-                let name = name.trim();
-                if !name.is_empty() {
-                    let change = LayerChange::Name(name.to_owned());
-                    Self::change_layer(ctx, index, "Rename Layer", change);
-                }
-            }
+            Action::StartRename(row, index) => self.start_rename(doc, row, index),
+            Action::Rename(row, index, name) => Self::rename(ctx, row, index, &name),
             Action::Duplicate(layer) => ctx.edit("Duplicate Layer", Edit::DuplicateLayer { layer }),
             Action::Select(layer) => {
                 // The selection lies in the active layer.
@@ -474,7 +377,7 @@ impl LayersPanel {
                 )
                 .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
-                actions.push(Action::StartRename(active));
+                actions.push(Action::StartRename(Row::Layer, active));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(icons::DOTS_THREE, |ui| {
@@ -587,101 +490,6 @@ impl LayersPanel {
         ui.add(count_line(parts.join(" · ")));
     }
 
-    /// Crop volume `volume` of layer `layer`'s header: its name, with its
-    /// commands in ⋯ at the right, and a line with its layer and what the
-    /// volume cuts by itself (what applying it deletes).
-    fn volume_header(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
-        layer: usize,
-        volume: usize,
-        actions: &mut Vec<Action>,
-    ) {
-        let doc = ctx.document();
-        let Some(crop) = doc.layers()[layer].crop.as_ref() else {
-            return;
-        };
-        let cut = self.volume_cut(ctx, layer, volume);
-        ui.horizontal(|ui| {
-            let name = format!(
-                "{}  {}",
-                tree::volume_icon(crop.volumes[volume].cut),
-                tree::volume_name(crop, volume)
-            );
-            ui.add(egui::Label::new(egui::RichText::new(name).strong().size(15.0)).truncate());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let fits = ctx.counts().selected > 0 && doc.active_layer() == layer;
-                ui.menu_button(icons::DOTS_THREE, |ui| {
-                    Self::volume_menu(ui, crop, (layer, volume), fits, actions);
-                })
-                .response
-                .on_hover_text("Apply or remove the volume.");
-            });
-        });
-        let line = format!(
-            "{} · {} splats cut",
-            doc.layers()[layer].name,
-            widgets::format_count(cut)
-        );
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add(count_line(line));
-    }
-
-    /// How many of layer `layer`'s splats its crop volume `volume` cuts
-    /// by itself, whatever the other volumes cut and whether it's on.
-    fn volume_cut(&mut self, ctx: &EditorContext<'_>, layer: usize, volume: usize) -> usize {
-        let doc = ctx.document();
-        *self.cuts.get(doc, (layer, volume), || {
-            let Some(&v) = doc.layers()[layer]
-                .crop
-                .as_ref()
-                .and_then(|c| c.volumes.get(volume))
-            else {
-                return 0;
-            };
-            let alone = gw_core::crop::Crop {
-                volumes: vec![gw_core::crop::CropVolume { enabled: true, ..v }],
-            };
-            let positions = &doc.splats().positions;
-            doc.layer_indices(layer)
-                .into_iter()
-                .filter(|&i| !alone.keeps(glam::Vec3::from(positions[i as usize])))
-                .count()
-        })
-    }
-
-    /// Makes `edit`, which applies crop volumes of layer `layer`, makes
-    /// the layer the active object, and says how many splats it deleted.
-    fn apply_crop(ctx: &mut EditorContext<'_>, layer: usize, name: &str, edit: Edit) {
-        let before = ctx.document().live_count();
-        ctx.edit(name, edit);
-        ctx.set_active_layer(layer);
-        let deleted = before.saturating_sub(ctx.document().live_count());
-        ctx.say(format!("Deleted {} splats", widgets::format_count(deleted)));
-    }
-
-    /// "Apply all volumes", for layer `layer`'s `crop`.
-    fn apply_all_button(
-        ui: &mut egui::Ui,
-        crop: &gw_core::crop::Crop,
-        layer: usize,
-        actions: &mut Vec<Action>,
-    ) {
-        if ui
-            .add_enabled(crop.is_on(), egui::Button::new("Apply all volumes"))
-            .on_hover_text(
-                "Delete the splats the layer's crop volumes cut away, and remove the volumes \
-                 (those turned off stay)",
-            )
-            .on_disabled_hover_text("Every volume is off: turn one on first.")
-            .clicked()
-        {
-            actions.push(Action::ApplyCrop(layer));
-            ui.close();
-        }
-    }
-
     /// The commands for node `node` of mesh layer `layer` (in `scene`):
     /// in its row's context menu and in its header's ⋯.
     pub(crate) fn node_menu(
@@ -707,53 +515,6 @@ impl LayersPanel {
         }
     }
 
-    /// The commands for crop volume `volume` of layer `layer` (with
-    /// `crop`): in its row's context menu and in its header's ⋯. They act
-    /// on the volume without selecting it, so Fit to selection (offered when
-    /// `fits`: splats of the layer are selected) can use the selection.
-    fn volume_menu(
-        ui: &mut egui::Ui,
-        crop: &gw_core::crop::Crop,
-        (layer, volume): (usize, usize),
-        fits: bool,
-        actions: &mut Vec<Action>,
-    ) {
-        if ui
-            .add_enabled(fits, egui::Button::new("Fit to selection"))
-            .on_hover_text("Size and place the volume around the selected splats.")
-            .on_disabled_hover_text("Select splats of the layer first.")
-            .clicked()
-        {
-            actions.push(Action::FitVolume(layer, volume));
-            ui.close();
-        }
-        let on = crop.volumes.get(volume).is_some_and(|v| v.enabled);
-        if ui
-            .add_enabled(on, egui::Button::new("Apply this volume"))
-            .on_hover_text(
-                "Delete the splats this volume cuts away, and remove it; the layer's other \
-                 volumes stay",
-            )
-            .on_disabled_hover_text("The volume is off: turn it on first.")
-            .clicked()
-        {
-            actions.push(Action::ApplyVolume(layer, volume));
-            ui.close();
-        }
-        if crop.volumes.len() > 1 {
-            Self::apply_all_button(ui, crop, layer, actions);
-        }
-        ui.separator();
-        if ui
-            .button("Remove")
-            .on_hover_text("Remove the volume; no splat is deleted.")
-            .clicked()
-        {
-            actions.push(Action::RemoveVolume(layer, volume));
-            ui.close();
-        }
-    }
-
     /// The commands for layer `index`: in its row's context menu and in
     /// the active layer's ⋯ under the list.
     fn layer_menu(
@@ -766,7 +527,7 @@ impl LayersPanel {
         let layer = &doc.layers()[index];
         let live_layers = doc.layers().iter().filter(|l| !l.removed).count();
         if ui.button("Rename").clicked() {
-            actions.push(Action::StartRename(index));
+            actions.push(Action::StartRename(Row::Layer, index));
             ui.close();
         }
         if ui
@@ -963,40 +724,6 @@ impl Panel for LayersPanel {
             self.run(ctx, action);
         }
     }
-}
-
-/// The edit that applies crop volume `volume` of layer `layer` alone:
-/// `None` if it's off or gone. `Edit::ApplyCrop` applies the volumes that
-/// are on, so the others are turned off for it and back on after it, in
-/// one undo step.
-fn apply_volume(doc: &gw_core::Document, layer: usize, volume: usize) -> Option<Edit> {
-    let crop = doc.layers()[layer].crop.clone()?;
-    if !crop.volumes.get(volume)?.enabled {
-        return None;
-    }
-    let others_on = crop
-        .volumes
-        .iter()
-        .enumerate()
-        .any(|(k, v)| k != volume && v.enabled);
-    if !others_on {
-        return Some(Edit::ApplyCrop { layer });
-    }
-    let mut alone = crop.clone();
-    for (k, v) in alone.volumes.iter_mut().enumerate() {
-        v.enabled = k == volume;
-    }
-    let mut rest = crop;
-    rest.volumes.remove(volume);
-    let crop = |crop| Edit::ChangeLayer {
-        layer,
-        change: LayerChange::Crop(Some(crop)),
-    };
-    Some(Edit::Batch(vec![
-        crop(alone),
-        Edit::ApplyCrop { layer },
-        crop(rest),
-    ]))
 }
 
 /// Every face of node `node` of layer `layer` and the nodes under it that

@@ -15,6 +15,7 @@ use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::{ActiveObject, EditorContext, icons};
 use gw_plugin_kit::widgets;
 
+use crate::rename::Row;
 use crate::{Action, DraggedLayer, Drop, LayersPanel, MAX_REVEAL_FRAMES};
 
 /// What every row of a frame's tree reads.
@@ -216,22 +217,7 @@ impl LayersPanel {
         if eye(ui, layer.visible, "Visible", "Show or hide this layer") {
             actions.push(Action::SetVisible(index, !layer.visible));
         }
-        if let Some((_, name)) = self.renaming.as_mut().filter(|(i, _)| *i == index) {
-            let edit = ui.add(
-                egui::TextEdit::singleline(name)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Layer name"),
-            );
-            if !edit.has_focus() && !edit.lost_focus() {
-                edit.request_focus();
-            }
-            if edit.lost_focus() {
-                let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-                let (_, name) = self.renaming.take().expect("renaming this row");
-                if !cancelled {
-                    actions.push(Action::Rename(index, name));
-                }
-            }
+        if self.rename_line(ui, Row::Layer, index, actions) {
             return;
         }
         let count = shown.counts[index];
@@ -284,7 +270,7 @@ impl LayersPanel {
             actions.push(Action::Activate(index));
         }
         if response.double_clicked() {
-            actions.push(Action::StartRename(index));
+            actions.push(Action::StartRename(Row::Layer, index));
         }
         response.context_menu(|ui| Self::layer_menu(ui, ctx, index, actions));
     }

@@ -9,6 +9,7 @@ use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
 use gw_plugin_api::{ActiveObject, EditorContext, icons};
 use gw_plugin_kit::widgets;
 
+use crate::rename::Row;
 use crate::tree::eye;
 use crate::{Action, LayersPanel, count_line};
 
@@ -60,7 +61,7 @@ impl LayersPanel {
             if eye(ui, m.visible, "Visible", "Show or hide the measurement") {
                 actions.push(Action::SetMeasurementVisible(k, !m.visible));
             }
-            if self.rename_line(ui, k, actions) {
+            if self.rename_line(ui, Row::Measurement, k, actions) {
                 return;
             }
             let mut name = egui::RichText::new(format!("{}  {}", icons::RULER, m.name));
@@ -78,41 +79,17 @@ impl LayersPanel {
                 actions.push(Action::ActivateMeasurement(k));
             }
             if response.double_clicked() {
-                actions.push(Action::StartRenameMeasurement(k));
+                actions.push(Action::StartRename(Row::Measurement, k));
             }
             response.context_menu(|ui| Self::measurement_menu(ui, k, actions));
         });
-    }
-
-    /// The name being typed for measurement `k`, if it's being renamed:
-    /// returns whether it is.
-    fn rename_line(&mut self, ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) -> bool {
-        let Some((_, name)) = self.renaming_measurement.as_mut().filter(|(i, _)| *i == k) else {
-            return false;
-        };
-        let edit = ui.add(
-            egui::TextEdit::singleline(name)
-                .desired_width(f32::INFINITY)
-                .hint_text("Measurement name"),
-        );
-        if !edit.has_focus() && !edit.lost_focus() {
-            edit.request_focus();
-        }
-        if edit.lost_focus() {
-            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let (_, name) = self.renaming_measurement.take().expect("renaming this row");
-            if !cancelled {
-                actions.push(Action::RenameMeasurement(k, name));
-            }
-        }
-        true
     }
 
     /// The commands for measurement `k`: in its row's context menu and in
     /// its header's ⋯.
     fn measurement_menu(ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) {
         if ui.button("Rename").clicked() {
-            actions.push(Action::StartRenameMeasurement(k));
+            actions.push(Action::StartRename(Row::Measurement, k));
             ui.close();
         }
         ui.separator();
@@ -149,7 +126,7 @@ impl LayersPanel {
                 )
                 .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
-                actions.push(Action::StartRenameMeasurement(k));
+                actions.push(Action::StartRename(Row::Measurement, k));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(icons::DOTS_THREE, |ui| {

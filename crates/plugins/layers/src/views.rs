@@ -10,6 +10,7 @@ use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, icons};
 use gw_plugin_kit::widgets;
 
+use crate::rename::Row;
 use crate::tree::eye;
 use crate::{Action, LayersPanel, count_line};
 
@@ -64,7 +65,7 @@ impl LayersPanel {
             ) {
                 actions.push(Action::SetViewVisible(k, !view.visible));
             }
-            if self.rename_view_line(ui, k, actions) {
+            if self.rename_line(ui, Row::View, k, actions) {
                 return;
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -90,35 +91,11 @@ impl LayersPanel {
                     actions.push(Action::ActivateView(k));
                 }
                 if response.double_clicked() {
-                    actions.push(Action::StartRenameView(k));
+                    actions.push(Action::StartRename(Row::View, k));
                 }
                 response.context_menu(|ui| Self::view_menu(ui, k, actions));
             });
         });
-    }
-
-    /// The name being typed for view `k`, if it's being renamed: returns
-    /// whether it is.
-    fn rename_view_line(&mut self, ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) -> bool {
-        let Some((_, name)) = self.renaming_view.as_mut().filter(|(i, _)| *i == k) else {
-            return false;
-        };
-        let edit = ui.add(
-            egui::TextEdit::singleline(name)
-                .desired_width(f32::INFINITY)
-                .hint_text("View name"),
-        );
-        if !edit.has_focus() && !edit.lost_focus() {
-            edit.request_focus();
-        }
-        if edit.lost_focus() {
-            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let (_, name) = self.renaming_view.take().expect("renaming this row");
-            if !cancelled {
-                actions.push(Action::RenameView(k, name));
-            }
-        }
-        true
     }
 
     /// The commands for view `k`: in its row's context menu and in its
@@ -141,7 +118,7 @@ impl LayersPanel {
             ui.close();
         }
         if ui.button("Rename").clicked() {
-            actions.push(Action::StartRenameView(k));
+            actions.push(Action::StartRename(Row::View, k));
             ui.close();
         }
         ui.separator();
@@ -177,7 +154,7 @@ impl LayersPanel {
                 )
                 .on_hover_text("Double-click to rename.");
             if name.double_clicked() {
-                actions.push(Action::StartRenameView(k));
+                actions.push(Action::StartRename(Row::View, k));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.menu_button(icons::DOTS_THREE, |ui| Self::view_menu(ui, k, actions))
@@ -190,7 +167,7 @@ impl LayersPanel {
     }
 
     /// Does an action on a saved view.
-    pub(crate) fn run_view(&mut self, ctx: &mut EditorContext<'_>, action: Action) {
+    pub(crate) fn run_view(ctx: &mut EditorContext<'_>, action: Action) {
         let doc = ctx.document();
         match action {
             Action::ActivateView(k) => ctx.set_active_object(ActiveObject::View(k)),
@@ -207,15 +184,6 @@ impl LayersPanel {
                 let pose = ctx.camera().pose();
                 Self::change_view(ctx, k, "Set View from Viewport", |v| v.pose = pose);
             }
-            Action::StartRenameView(k) => {
-                self.renaming_view = doc.views().get(k).map(|v| (k, v.name.clone()));
-            }
-            Action::RenameView(k, name) => {
-                let name = name.trim().to_owned();
-                if !name.is_empty() {
-                    Self::change_view(ctx, k, "Rename View", |v| v.name = name);
-                }
-            }
             Action::RemoveView(index) => {
                 ctx.edit(
                     "Delete View",
@@ -227,7 +195,7 @@ impl LayersPanel {
     }
 
     /// Changes view `index` by `change`, as one edit.
-    fn change_view(
+    pub(crate) fn change_view(
         ctx: &mut EditorContext<'_>,
         index: usize,
         name: &str,
