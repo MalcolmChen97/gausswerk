@@ -1,0 +1,473 @@
+//! The rails and the command panel: a button per tool and command, tooltips,
+//! folding, the selection bar beside the panel, results, failures and
+//! settings' defaults.
+
+use super::*;
+use crate::app::viewport_tab::EDGE_MARGIN;
+
+/// Every tool and command has a button of its own, on two rails at the
+/// viewport's left edge: the tools at the top with the options bar beside
+/// them, the commands (commands with handles among them) at the bottom with
+/// the open command's panel beside them.
+#[test]
+fn every_tool_and_command_has_a_button_on_its_rail() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1200.0, 900.0));
+    harness.run_steps(3);
+    let (tools, commands) = (area(&harness, "rail"), area(&harness, "commands rail"));
+    let on = |rail: egui::Rect, label: &str| {
+        let button = harness.get_by_label(label).rect();
+        assert!(
+            rail.contains_rect(button),
+            "{label}: {button:?} in {rail:?}"
+        );
+    };
+    for label in [
+        "Box Select (Q)",
+        "Lasso Select (Q)",
+        "Move (W)",
+        "Crop (C)",
+        "Paint (P)",
+        "Save View",
+        "New Camera Path",
+    ] {
+        on(tools, label);
+    }
+    for label in ["Decimate…", "Fill Holes…", "Primitives…", "Level", "Align"] {
+        on(commands, label);
+    }
+    assert!(tools.bottom() < commands.top(), "{tools:?} {commands:?}");
+    let options = area(&harness, "tool options");
+    assert!(
+        options.left() > tools.right() && (options.top() - tools.top()).abs() < 0.5,
+        "{options:?} {tools:?}"
+    );
+
+    // A tool picked is the filled one; a command opens beside its rail,
+    // the tool staying active.
+    harness.get_by_label("Lasso Select (Q)").click();
+    harness.run_steps(2);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert_eq!(
+        harness.state_mut().active_tool_name().as_deref(),
+        Some("Lasso Select")
+    );
+    let panel = harness.state().viewport.command_panel().expect("the panel");
+    assert!(
+        panel.left() > commands.right() && (panel.bottom() - commands.bottom()).abs() < 1.0,
+        "{panel:?} {commands:?}"
+    );
+    shot(&mut harness, "two_rails");
+
+    // An action runs: Crop adds a crop volume.
+    harness.get_by_label("Crop (C)").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).layers()[0].crop.is_some());
+    // Save View and New Camera Path add a view and a path.
+    harness.get_by_label("Save View").click();
+    harness.run_steps(2);
+    harness.get_by_label("New Camera Path").click();
+    harness.run_steps(2);
+    assert_eq!(
+        (doc(&harness).views().len(), doc(&harness).paths().len()),
+        (1, 1)
+    );
+}
+
+/// An open command's button is as large as the others, hovered or not:
+/// the commands rail is placed by its bottom, so a button changing size
+/// would move every button above it.
+#[test]
+fn the_commands_rail_keeps_its_size_with_a_command_open() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness.run_steps(3);
+    let rail = |h: &Harness<'_, GausswerkApp>| area(h, "commands rail");
+    let closed = rail(&harness);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(3);
+    assert_eq!(rail(&harness), closed);
+    harness
+        .get_all_by_label("Decimate…")
+        .next()
+        .expect("button")
+        .hover();
+    harness.run_steps(3);
+    assert_eq!(rail(&harness), closed);
+}
+
+/// A command's reason why it can't run yet stays in its panel, however
+/// long: Align's, until three pairs are placed, is longer than the panel
+/// is wide.
+#[test]
+fn a_long_reason_wraps_in_the_command_panel() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1600.0, 1000.0));
+    harness.run_steps(3);
+    rail_pick(&mut harness, "Align");
+    harness.run_steps(2);
+    let panel = area(&harness, "command panel");
+    let why = harness.get_by_label_contains("Place 3 more pairs").rect();
+    assert!(panel.contains_rect(why), "{why:?} in {panel:?}");
+    assert!(panel.left() > harness.state().viewport.rail_right);
+}
+
+/// The selection bar shares the viewport's bottom edge with the command
+/// panel, as near the center as fits right of it; in a window too narrow
+/// for that, it's above the panel, lined up with it.
+#[test]
+fn the_selection_bar_moves_aside_for_the_command_panel() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1400.0, 900.0));
+    harness.run_steps(2);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(3);
+    let (bar, panel) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "command panel"),
+    );
+    let view = harness.state().viewport.rect;
+    assert!(
+        (bar.bottom() - panel.bottom()).abs() < 1.0
+            && bar.left() >= panel.right() + EDGE_MARGIN - 0.5
+            && bar.right() <= view.right(),
+        "{bar:?} {panel:?} {view:?}"
+    );
+    harness.set_size(egui::vec2(1000.0, 900.0));
+    harness.run_steps(3);
+    let (bar, panel) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "command panel"),
+    );
+    assert!(
+        (bar.bottom() + EDGE_MARGIN - panel.top()).abs() < 1.0
+            && (bar.left() - panel.left()).abs() < 1.0,
+        "{bar:?} {panel:?}"
+    );
+}
+
+/// Where the bottom edge is short of room, the selection bar covers the
+/// instructions rather than moving away from them: they're only hints.
+#[test]
+fn the_selection_bar_covers_the_instructions_where_they_meet() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1180.0, 680.0));
+    harness.run_steps(2);
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(3);
+    let (bar, instructions) = (
+        area(&harness, "selection_bar"),
+        area(&harness, "instructions"),
+    );
+    let view = harness.state().viewport.rect;
+    assert!(
+        bar.intersects(instructions)
+            && (bar.center().x - view.center().x).abs() < 1.0
+            && (view.bottom() - EDGE_MARGIN - bar.bottom()).abs() < 1.0,
+        "{bar:?} {instructions:?} {view:?}"
+    );
+    let top = harness
+        .ctx
+        .memory(|m| m.areas().top_layer_id(egui::Order::Middle));
+    assert_eq!(top.map(|l| l.id), Some(egui::Id::new("selection_bar")));
+    shot(&mut harness, "selection_bar_over_instructions");
+}
+
+/// A toggle's tooltip is one card, its name above what it does: egui shows
+/// each tooltip a widget adds as a card of its own.
+#[test]
+fn a_toggles_tooltip_is_one_card() {
+    let mut harness = or_skip!(harness());
+    harness.run_steps(2);
+    harness.get_by_label("Grid").hover();
+    // Past the tooltip delay.
+    for _ in 0..10 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(
+        harness
+            .query_by_label_contains("Lines on the ground plane")
+            .is_some()
+    );
+    let cards = harness.ctx.memory(|m| {
+        m.areas()
+            .visible_layer_ids()
+            .iter()
+            .filter(|layer| layer.order == egui::Order::Tooltip)
+            .count()
+    });
+    assert_eq!(cards, 1);
+}
+
+/// A rail button's tooltip names its group, for users to learn where to
+/// look for what.
+#[test]
+fn a_rail_buttons_tooltip_names_its_role() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Clean up").is_none());
+    harness.get_by_label("Crop (C)").hover();
+    // Past the tooltip delay.
+    for _ in 0..10 {
+        harness.step();
+        std::thread::sleep(std::time::Duration::from_millis(60));
+    }
+    assert!(harness.query_by_label("Clean up").is_some());
+    shot(&mut harness, "rail_tooltip");
+}
+
+/// In a viewport too short for both rails, the commands rail folds into
+/// one button whose flyout holds its buttons; Escape closes the flyout
+/// before the open command.
+#[test]
+fn the_commands_rail_folds_in_a_short_window() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1200.0, 460.0));
+    harness.run_steps(4);
+    harness.get_by_label("Box Select (Q)");
+    assert!(harness.query_by_label("Decimate…").is_none());
+    harness.get_by_label(rail::COMMANDS).click();
+    harness.run_steps(2);
+    shot(&mut harness, "commands_folded");
+    harness.get_by_label("Decimate…").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.query_by_label("Fill Holes…").is_none());
+    harness.get_by_label(rail::COMMANDS).click();
+    harness.run_steps(2);
+    harness.get_by_label("Fill Holes…");
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Fill Holes…").is_none());
+    assert!(harness.state().dialogs.is_open("Decimate"));
+}
+
+/// The command panel at the viewport's lower left, right of the rail:
+/// `Close  Esc` and the verb's button with `Enter`. After a run it folds
+/// to its header, which reads the result in place of a toast; unfolded,
+/// `Close  Esc`, and Update (all along for a command that keeps no
+/// settings, such as Primitives), which replaces the result. It's set up
+/// again when its result is no longer the last step. One command is open
+/// at a time.
+#[test]
+fn the_command_panel_shows_the_result_and_update_replaces_it() {
+    let mut harness = or_skip!(harness());
+    let steps = |harness: &Harness<'_, GausswerkApp>| harness.state().history.done_names().count();
+    let applied = format!("{} Primitives", gw_plugin_api::icons::CHECK);
+    open_panel(&mut harness, "Primitives");
+    let panel = harness.state().viewport.command_panel().expect("the panel");
+    let view = harness.state().viewport.rect;
+    assert!(panel.left() > harness.state().viewport.rail_right);
+    assert!((panel.bottom() - (view.bottom() - EDGE_MARGIN)).abs() < 1.0);
+    // Nothing to cancel yet: it closes.
+    harness.get_by_label("Close Esc");
+    assert!(harness.query_by_label("Update Enter").is_none());
+    shot(&mut harness, "command_panel_set_up");
+    harness.get_by_label("Create Plane Enter").click();
+    harness.run_steps(3);
+    assert_eq!(doc(&harness).layers().len(), 2);
+
+    // Folded to its header, which says what it made; no toast does. It
+    // holds the footer's Close, which says what Escape does.
+    let header = harness.get_by_label(&applied).rect();
+    assert!(harness.query_by_label("Create Plane Enter").is_none());
+    let close = harness.get_by_label("Close Esc").rect();
+    assert!(header.contains_rect(close), "{close:?} in {header:?}");
+    let toasts = harness.state().toasts.texts().join(" | ");
+    assert!(!toasts.contains("Plane"), "{toasts}");
+    let before = (steps(&harness), harness.state().history.last_step());
+    shot(&mut harness, "command_applied");
+
+    // Unfolded by a click anywhere else on its header, its arrow at the
+    // right end: Close, now in the footer alone, and Update, which replaces
+    // the plane: the same number of layers and steps, a new step at the top.
+    click_with(
+        &mut harness,
+        PointerButton::Primary,
+        egui::pos2(close.left() - 6.0, header.center().y),
+        Modifiers::NONE,
+    );
+    harness.run_steps(3);
+    let header = harness.get_by_label(&applied).rect();
+    assert!(harness.get_by_label("Close Esc").rect().top() > header.bottom());
+    harness.get_by_label("Update Enter").click();
+    harness.run_steps(3);
+    assert_eq!(doc(&harness).layers().len(), 2);
+    assert_eq!(steps(&harness), before.0);
+    assert_ne!(harness.state().history.last_step(), before.1);
+    harness.get_by_label(&applied);
+
+    // Undone, its result is gone: it's set up again, its settings showing.
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.run_steps(3);
+    assert!(harness.state().dialogs.is_open("Primitives"));
+    assert_eq!(doc(&harness).layers().len(), 1);
+    assert!(harness.query_by_label(&applied).is_none());
+    harness.get_by_label("Create Plane Enter");
+
+    // Close closes it: nothing had happened. Folded, its header's does.
+    harness.get_by_label_contains(" Primitives").click();
+    harness.run_steps(3);
+    assert!(harness.query_by_label("Create Plane Enter").is_none());
+    harness.get_by_label("Close Esc").click();
+    harness.run_steps(2);
+    assert!(!harness.state().dialogs.is_open("Primitives"));
+
+    // Opening another command closes the open one.
+    open_panel(&mut harness, "Primitives");
+    open_panel(&mut harness, "Decimate");
+    assert!(!harness.state().dialogs.is_open("Primitives"));
+    assert!(harness.state().dialogs.is_open("Decimate"));
+
+    // Escape closes it (the tool has nothing to cancel), F4 opens it again,
+    // and the palette offers it first, then the commands opened last.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(!harness.state().dialogs.is_open("Decimate"));
+    key(&mut harness, Key::F4, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert_eq!(harness.state().dialogs.recent, ["Decimate", "Primitives"]);
+    key(&mut harness, Key::K, Modifiers::COMMAND);
+    harness.run_steps(3);
+    harness.get_by_label("Repeat Decimate");
+    harness.get_by_label("Recent");
+    shot(&mut harness, "palette_repeat_recent");
+    // Escape closes the palette, not the command under it.
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(2);
+    assert!(!harness.state().palette.is_open());
+    assert!(harness.state().dialogs.is_open("Decimate"));
+}
+
+/// A command whose run fails once `gate` lets it.
+struct Failing {
+    gate: std::sync::Arc<std::sync::Barrier>,
+}
+
+impl gw_plugin_api::Panel for Failing {
+    fn title(&self) -> &str {
+        "Failing"
+    }
+
+    fn kind(&self) -> gw_plugin_api::PanelKind {
+        gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More)
+    }
+
+    fn action(
+        &self,
+        _ctx: &gw_plugin_api::EditorContext<'_>,
+    ) -> Option<gw_plugin_api::CommandAction> {
+        Some(gw_plugin_api::CommandAction::new("Fail"))
+    }
+
+    fn run_action(&mut self, ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        let gate = std::sync::Arc::clone(&self.gate);
+        ctx.run_job("Fail", move |_| {
+            gate.wait();
+            Err(gw_plugin_api::JobError::Failed(
+                "Out of memory. Lower the count.".into(),
+            ))
+        });
+    }
+
+    fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
+}
+
+/// A command's failed run says so in a red toast, which stays, and in its
+/// panel, whose button reads Try again; Help → Messages keeps it. Failed
+/// once its panel is closed, its toast offers Adjust, which opens it.
+#[test]
+fn a_failed_run_says_so_in_its_panel_and_a_toast() {
+    let mut harness = or_skip!(harness());
+    let gate = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let failing = Failing {
+        gate: std::sync::Arc::clone(&gate),
+    };
+    harness.state_mut().registry.register_panel(failing);
+    let said = "Fail failed; nothing was changed. Out of memory. Lower the count.";
+    open_panel(&mut harness, "Failing");
+    harness.get_by_label("Fail Enter").click();
+    harness.run_steps(2);
+    gate.wait();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    assert_eq!(harness.query_all_by_label(said).count(), 2);
+    harness.get_by_label("Try again Enter");
+    assert!(harness.query_by_label("Adjust").is_none());
+    assert_eq!(harness.state().toasts.messages(), [said]);
+    assert_eq!(doc(&harness).layers().len(), 1);
+    shot(&mut harness, "command_failed");
+
+    // Run again, and another command opened meanwhile: the toast offers
+    // Adjust, which opens it again, set up afresh.
+    harness.get_by_label("Try again Enter").click();
+    harness.run_steps(2);
+    open_panel(&mut harness, "Primitives");
+    gate.wait();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Primitives"));
+    harness.get_by_label("Adjust").click();
+    harness.run_steps(2);
+    assert!(harness.state().dialogs.is_open("Failing"));
+    harness.get_by_label("Fail Enter");
+    assert_eq!(harness.state().toasts.messages().len(), 2);
+
+    // Help → Messages lists them.
+    harness.state_mut().windows.messages = true;
+    harness.run_steps(2);
+    harness.get_by_label("Copy messages");
+}
+
+/// A command's setting off its default has ↺, which sets it back; one the
+/// panel holds to the scene (Decimate's count, to the splats there are) is
+/// at its default when it's as close to it as it can be.
+#[test]
+fn a_command_setting_resets_to_its_default() {
+    let mut harness = or_skip!(harness());
+    open_panel(&mut harness, "Decimate");
+    assert!(harness.query_by_label("Reset Keep").is_none());
+    harness.get_by_label("Count").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Count").is_none());
+    harness.get_by_label("Reset Keep").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Keep").is_none());
+    assert!(harness.query_by_label("Share").is_some(), "back to a share");
+}
+
+/// Checkboxes on lines of their own name their ↺ for themselves, so two
+/// changed on one panel can be told apart.
+#[test]
+fn a_command_checkbox_resets_by_its_own_name() {
+    let mut harness = or_skip!(harness());
+    open_panel(&mut harness, "Splats to Mesh");
+    harness.get_by_label("Unlit").click();
+    harness.get_by_label("Hide the splats").click();
+    harness.run_steps(2);
+    harness.get_by_label("Reset Unlit").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Unlit").is_none());
+    assert!(harness.query_by_label("Reset Hide the splats").is_some());
+}
+
+/// A mesh primitive can't take its splats' default color (Texture): its own
+/// default is what it falls back to, so the color has no ↺ for it, and back
+/// to splats the choice is still Texture.
+#[test]
+fn a_mesh_primitive_color_is_at_its_default() {
+    let mut harness = or_skip!(harness());
+    open_panel(&mut harness, "Primitives");
+    harness.get_by_label("Mesh").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Color").is_none());
+    harness.get_by_label("Reset Make").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("Reset Make").is_none());
+    assert!(harness.query_by_label("Reset Color").is_none());
+}

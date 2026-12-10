@@ -55,10 +55,16 @@ macro_rules! scene_var {
 }
 
 mod camera;
+mod capture;
+mod crop;
+mod keys;
 mod layers;
 mod lighting;
+mod measure;
 mod meshes;
 mod output;
+mod rails;
+mod sections;
 mod selection;
 mod shell;
 #[cfg(any(feature = "example-plugin", feature = "wasm-plugins"))]

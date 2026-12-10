@@ -411,7 +411,6 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   `STRIP_BUTTON`) and areas ("tab", `ViewportTab`, `properties_tab`); `app/edit.rs` holds
   import, saving and GPU mirroring, and `loader::JobResult` is a file's read or write. The
   meshing op's `decimate.rs` is the mesh's Simplify.
-- Files whose parts stand alone: the app tests' `tools.rs` and `shell.rs`.
 - gw-core keeps about 25 `#[cfg(test)]` command constructors beside `Edit`: their tests
   could go through `Edit` instead.
 - The example plugin shows neither a background job (`run_job`, `widgets::PanelJob`), which
