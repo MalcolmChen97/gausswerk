@@ -1,105 +1,16 @@
-//! Import and save, plus helpers that mirror the document to the
-//! renderer.
+//! Files coming in and going out: splat and mesh files imported as layers
+//! or opened as a new scene, and the visible layers saved as a splat or
+//! mesh file.
 
-use eframe::{egui, egui_wgpu};
-use glam::{Mat4, Vec3};
+use eframe::egui;
+use glam::Mat4;
 use gw_core::layer::{export_meshes, flatten};
 use gw_core::mesh::{MeshFile, MeshScene, PlacedSplats};
-use gw_core::{
-    Dirty, Document, Edit, History, Layer, LayerChange, Named, NewLayer, SplatCloud, Trs,
-};
+use gw_core::{Document, Edit, History, Layer, LayerChange, Named, NewLayer, SplatCloud, Trs};
 use gw_plugin_kit::widgets::format_count;
-use gw_render::LayerParams;
 
 use super::GausswerkApp;
 use super::toasts::Notice;
-use crate::viewport::ViewportResources;
-
-/// What [`GausswerkApp::sync_gpu`] last worked out from the document.
-#[derive(Default)]
-pub(super) struct Synced {
-    /// The document revision `shared.counts` and `meshes.drawn_faces` were
-    /// taken at.
-    pub(super) revision: Option<u64>,
-    /// The SH degree of the splats on the GPU.
-    pub(super) sh_degree: u32,
-    /// What the scene holds, as last shown in the status.
-    pub(super) summary: String,
-}
-
-/// Frees the GPU copy of the document (its splats and meshes), so the next
-/// [`sync`] uploads afresh.
-pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
-    if let Some(rs) = render_state
-        && let Some(res) = rs
-            .renderer
-            .write()
-            .callback_resources
-            .get_mut::<ViewportResources>()
-    {
-        res.splats = None;
-        // Syncing with no meshes frees them all.
-        res.scene
-            .sync_meshes(&rs.device, &rs.queue, std::iter::empty(), &[]);
-    }
-}
-
-/// Mirrors the `dirty` parts of `doc` to the GPU, or all of it if there is no
-/// GPU copy yet. Returns the uploaded SH degree if the number of splats on
-/// the GPU changed (or everything was uploaded), `None` if not.
-pub fn sync(
-    render_state: Option<&egui_wgpu::RenderState>,
-    doc: &Document,
-    dirty: &Dirty,
-) -> Result<Option<u32>, String> {
-    let rs = render_state.ok_or("no GPU")?;
-    let mut renderer = rs.renderer.write();
-    let res = renderer
-        .callback_resources
-        .get_mut::<ViewportResources>()
-        .ok_or("renderer missing")?;
-    let n = doc.splats().len();
-    // `res.renderer` and `res.splats` are different fields, so borrowing one
-    // mutably and the other at the same time is fine.
-    let Some(splats) = &mut res.splats else {
-        let mut splats = res
-            .renderer
-            .upload(&rs.device, &rs.queue, doc.splats())
-            .map_err(|e| e.to_string())?;
-        splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &[0..n]);
-        let degree = splats.sh_degree();
-        res.splats = Some(splats);
-        return Ok(Some(degree));
-    };
-    let old_len = splats.len();
-    let uploaded = res
-        .renderer
-        .resize(&rs.device, &rs.queue, splats, doc.splats())
-        .map_err(|e| e.to_string())?;
-    let state_ranges = if uploaded {
-        vec![0..n]
-    } else {
-        splats.write_splats(&rs.queue, doc.splats(), &dirty.splats.ranges(n));
-        dirty.state.ranges(n)
-    };
-    splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &state_ranges);
-    Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
-}
-
-/// How each layer is drawn, with `previews` (layers being edited) applied.
-pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerParams> {
-    doc.layers()
-        .iter()
-        .enumerate()
-        .map(|(i, layer)| {
-            let layer = previews
-                .iter()
-                .find(|(index, _)| *index == i)
-                .map_or(layer, |(_, preview)| preview);
-            LayerParams::from_layer(layer)
-        })
-        .collect()
-}
 
 /// A file name without its extension.
 pub fn file_stem(name: &str) -> &str {
@@ -130,124 +41,6 @@ fn layer_transform(m: Mat4) -> Option<Trs> {
         .iter()
         .all(|d| d.abs() <= 1e-5 * size);
     (same && trs.is_valid()).then_some(trs)
-}
-
-/// A sphere (center, radius) around the bulk of the splats and the visible
-/// meshes, of one layer or of all shown layers: for framing and pivots.
-pub fn scene_sphere(doc: &Document, layer: Option<usize>) -> Option<(Vec3, f32)> {
-    let splats = gw_core::bounds::robust_bounds(&sample_world_positions(doc, layer));
-    let meshes = doc.mesh_bounds(layer);
-    match (splats, meshes) {
-        (Some(sphere), None) => Some(sphere),
-        (None, Some((lo, hi))) => Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length().max(1e-3))),
-        (Some((center, radius)), Some((lo, hi))) => {
-            let (lo, hi) = (lo.min(center - radius), hi.max(center + radius));
-            Some(((lo + hi) * 0.5, ((hi - lo) * 0.5).length()))
-        }
-        (None, None) => None,
-    }
-}
-
-/// Uploads the meshes of every layer (removed ones too, so undoing a
-/// removal is instant) and frees those no layer uses.
-pub fn sync_meshes<'a>(
-    render_state: Option<&egui_wgpu::RenderState>,
-    doc: &'a Document,
-    previews: impl Iterator<Item = &'a MeshScene>,
-    subsets: &[gw_render::FaceSubset],
-) {
-    let Some(rs) = render_state else {
-        return;
-    };
-    let mut renderer = rs.renderer.write();
-    if let Some(res) = renderer.callback_resources.get_mut::<ViewportResources>() {
-        let scenes = doc
-            .layers()
-            .iter()
-            .filter_map(|l| l.mesh_scene())
-            .chain(previews);
-        res.scene
-            .sync_meshes(&rs.device, &rs.queue, scenes, subsets);
-    }
-}
-
-/// The image of the faces seen that `stroke` tests against (see
-/// `FaceStroke::needs_seen`), drawn on the GPU: far faster than the stroke
-/// draws it itself on heavy meshes. `None` where it can't be (on the web,
-/// or before the meshes are synced).
-pub fn render_face_ids(
-    render_state: Option<&egui_wgpu::RenderState>,
-    doc: &Document,
-    stroke: &gw_core::faces::FaceStroke,
-) -> Option<Vec<u32>> {
-    let rs = render_state?;
-    let (view_proj, size) = stroke.seen_view();
-    let placed = doc.placed_primitives();
-    // Numbered as the stroke numbers them: in order, one after another.
-    let mut first = 0;
-    let draws: Vec<gw_render::FaceIdDraw> = placed
-        .iter()
-        .map(|p| {
-            let draw = gw_render::FaceIdDraw {
-                primitive: p.primitive,
-                matrix: p.matrix,
-                first,
-                hidden: doc.faces().hidden.get(&p.key).map(|b| &b.words[..]),
-            };
-            first += (p.primitive.indices.len() / 3) as u32;
-            draw
-        })
-        .collect();
-    let mut renderer = rs.renderer.write();
-    let res = renderer.callback_resources.get_mut::<ViewportResources>()?;
-    let size = size.map(|v| v as u32);
-    res.scene
-        .render_face_ids(&rs.device, &rs.queue, view_proj, size, &draws)
-}
-
-/// "N splats, M triangles in K layer(s)", for `GausswerkApp::status`.
-pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
-    let live = doc.layers().iter().filter(|l| !l.removed);
-    let triangles: usize = live
-        .clone()
-        .filter_map(|l| l.mesh_scene())
-        .map(|s| s.stats().triangles)
-        .sum();
-    let layers = live.count();
-    let splats = doc.splats().len();
-    let (n_splats, n_triangles) = (splats, triangles);
-    let (splats, triangles) = (format_count(splats), format_count(triangles));
-    match (n_splats, n_triangles) {
-        (_, 0) => format!("{splats} splats in {layers} layer(s), SH degree {sh_degree}"),
-        (0, _) => format!("{triangles} triangles in {layers} layer(s)"),
-        _ => format!("{splats} splats and {triangles} triangles in {layers} layers"),
-    }
-}
-
-/// Up to ~100k splat positions in world space (of one layer, or all visible
-/// layers), for framing and pivots: a sample is plenty for robust bounds.
-pub fn sample_world_positions(doc: &Document, layer: Option<usize>) -> Vec<[f32; 3]> {
-    let matrices: Vec<_> = (0..doc.layers().len())
-        .map(|l| doc.layer_matrix(l))
-        .collect();
-    let n = doc.splats().len();
-    let step = (n / 100_000).max(1);
-    (0..n)
-        .step_by(step)
-        .filter(|&i| {
-            let l = doc.layer_of()[i] as usize;
-            !doc.states()[i].is_deleted()
-                && doc.is_kept(i)
-                && match layer {
-                    Some(only) => l == only,
-                    None => doc.layers()[l].is_shown(),
-                }
-        })
-        .map(|i| {
-            let m = &matrices[doc.layer_of()[i] as usize];
-            m.transform_point3(doc.splats().positions[i].into()).into()
-        })
-        .collect()
 }
 
 impl GausswerkApp {

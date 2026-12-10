@@ -17,7 +17,7 @@ use gw_render::SelectionRequest;
 
 use super::selecting::masks_faces;
 use super::viewport_tab::ViewportSlot;
-use super::{GausswerkApp, edit};
+use super::{GausswerkApp, framing, gpu_sync};
 use crate::lighting;
 use crate::loader::LoadMode;
 use crate::viewport::{self, FrameExtras};
@@ -258,7 +258,7 @@ impl GausswerkApp {
             .collect();
         self.meshes
             .sync_previews(self.render_state.as_ref(), doc, &preview_scenes, &parts);
-        let mut layers = edit::layer_params(doc, &layer_previews);
+        let mut layers = gpu_sync::layer_params(doc, &layer_previews);
         let mut selection_transform = None;
         if let Some(delta) = preview {
             // (Soft selection moves splats near selected faces too.)
@@ -283,7 +283,7 @@ impl GausswerkApp {
         let shadow_region = self
             .environment
             .shadow_region
-            .get(doc, || edit::scene_sphere(doc, None));
+            .get(doc, || framing::scene_sphere(doc, None));
         let settings = self.lighting().clone();
         let environment = self.scene_environment().cloned();
         let relight = lighting::relight(
@@ -387,7 +387,7 @@ impl GausswerkApp {
         let shadow_region = self
             .environment
             .shadow_region
-            .get(doc, || edit::scene_sphere(doc, None));
+            .get(doc, || framing::scene_sphere(doc, None));
         let settings = self.lighting().clone();
         let environment = self.scene_environment().cloned();
         frame.relight = lighting::relight(

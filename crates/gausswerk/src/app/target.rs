@@ -10,7 +10,7 @@ use gw_core::transform::rotation_part;
 use gw_core::{Edit, Faces, SelectionMode, SelectionStats, Splats};
 use gw_plugin_api::TransformTarget;
 
-use super::{GausswerkApp, axes_editor, edit};
+use super::{GausswerkApp, axes_editor, framing};
 
 /// How many selections' axes are remembered.
 const REMEMBERED_FRAMES: usize = 64;
@@ -255,7 +255,7 @@ impl GausswerkApp {
             None => {
                 self.target.stats = None;
                 let layer = doc.active_layer();
-                let pivot = edit::scene_sphere(doc, Some(layer)).map_or(Vec3::ZERO, |(c, _)| c);
+                let pivot = framing::scene_sphere(doc, Some(layer)).map_or(Vec3::ZERO, |(c, _)| c);
                 TransformTarget {
                     pivot,
                     orientation: doc.layers()[layer].transform.rotation,

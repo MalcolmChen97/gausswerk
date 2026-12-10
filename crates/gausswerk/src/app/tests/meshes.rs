@@ -632,7 +632,7 @@ fn face_images(
     let stroke = faces::FaceStroke::new(doc, view, proj, [size.x, size.y], false);
     let (view_proj, size) = stroke.seen_view();
     let start = std::time::Instant::now();
-    let gpu = edit::render_face_ids(app.render_state.as_ref(), doc, &stroke)?;
+    let gpu = gpu_sync::render_face_ids(app.render_state.as_ref(), doc, &stroke)?;
     let gpu_time = start.elapsed();
     let start = std::time::Instant::now();
     let cpu = faces::render_faces(doc, view_proj, size);

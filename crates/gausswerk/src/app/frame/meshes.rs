@@ -13,7 +13,7 @@ use gw_core::mesh::{Id, Mesh, MeshScene, Primitive};
 use gw_core::soft::SoftField;
 use gw_render::{FaceHighlight, FaceSubset, HighlightFaces, LayerParams, MeshDraw};
 
-use crate::app::edit;
+use crate::app::gpu_sync;
 use crate::app::selecting::{PendingSelection, highlight_faces, shown_faces};
 
 /// What the GPU's mesh cache and the face highlights were last made from.
@@ -209,7 +209,7 @@ impl MeshCaches {
                 .chain(part_subsets())
                 .cloned()
                 .collect();
-            edit::sync_meshes(render_state, doc, scenes.into_iter(), &subsets);
+            gpu_sync::sync_meshes(render_state, doc, scenes.into_iter(), &subsets);
             self.previews = Some(key);
         }
     }

@@ -11,8 +11,8 @@ use gw_plugin_api::{AppEvent, ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::toasts::Notice;
-use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, edit};
-use crate::loader::{JobResult, Loaded, Saving, is_native};
+use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, files};
+use crate::loader::{FileResult, Loaded, Saving, is_native};
 
 /// What to do once the user has answered about unsaved changes.
 pub(super) enum AfterPrompt {
@@ -132,7 +132,7 @@ impl GausswerkApp {
     /// The scene's name with `format`'s extension, to suggest when saving.
     fn suggested_name(&self, format: &dyn ProjectFormat) -> String {
         let extension = format.extensions().first().copied().unwrap_or("scene");
-        let stem = edit::file_stem(&self.project.file_name)
+        let stem = files::file_stem(&self.project.file_name)
             .trim()
             .replace(['/', '\\'], "_");
         let stem = if stem.is_empty() { "scene" } else { &stem };
@@ -162,7 +162,7 @@ impl GausswerkApp {
         } else {
             self.project.path.clone()
         };
-        let done = JobResult::ProjectSaved;
+        let done = FileResult::ProjectSaved;
         let started = self
             .loader
             .save_scene(ctx, &name, path, format, scene, done);
@@ -183,7 +183,7 @@ impl GausswerkApp {
         let name = self.suggested_name(&*format);
         if self
             .loader
-            .save_scene(ctx, &name, None, format, scene, JobResult::Saved)
+            .save_scene(ctx, &name, None, format, scene, FileResult::Saved)
         {
             self.toasts.status = "Exporting the scene…".into();
         }

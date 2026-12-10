@@ -13,8 +13,8 @@ use gw_render::train::{TrainJob, TrainReport, TrainSettings};
 use gw_render::{BakeJob, BakeSettings, FrameParams, LayerParams, Lighting, MeshDraw};
 
 use super::Background;
-use crate::app::edit::layer_params;
 use crate::app::frame::MeshCaches;
+use crate::app::gpu_sync::layer_params;
 use crate::viewport::ViewportResources;
 
 /// Where a bake is.

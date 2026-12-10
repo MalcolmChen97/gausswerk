@@ -102,7 +102,7 @@ impl IrradianceCache {
 
 /// Where splats take part in the sun's shadows (cast on meshes, or on each
 /// other while relit): a sphere around the bulk of
-/// the scene (`edit::scene_sphere`), found again only when the document
+/// the scene (`framing::scene_sphere`), found again only when the document
 /// changes.
 #[derive(Default)]
 pub struct ShadowRegion {

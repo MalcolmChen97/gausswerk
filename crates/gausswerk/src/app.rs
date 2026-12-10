@@ -9,10 +9,12 @@ mod commands;
 #[cfg(test)]
 mod conventions;
 mod dialogs;
-mod edit;
 mod environment;
+mod files;
 mod folding;
 mod frame;
+mod framing;
+mod gpu_sync;
 mod jobs;
 mod licenses;
 mod menu_bar;
@@ -55,7 +57,7 @@ use gw_render::{
 };
 
 use crate::lighting;
-use crate::loader::{Content, JobResult, LoadMode, Loaded, Loader};
+use crate::loader::{Content, FileResult, LoadMode, Loaded, Loader};
 use crate::theme::Theme;
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
@@ -112,7 +114,7 @@ pub struct GausswerkApp {
     /// and what plugins draw in the scene go this frame.
     viewport: viewport_tab::ViewportTab,
     /// What [`Self::sync_gpu`] last worked out from the document.
-    synced: edit::Synced,
+    synced: gpu_sync::Synced,
     /// What happened since the plugins were last told
     /// ([`Self::deliver_events`]).
     events: Vec<AppEvent>,
@@ -302,7 +304,7 @@ impl GausswerkApp {
             frame_actions: Vec::new(),
             target: target::Target::default(),
             viewport: viewport_tab::ViewportTab::default(),
-            synced: edit::Synced::default(),
+            synced: gpu_sync::Synced::default(),
             events: Vec::new(),
             meshes: frame::MeshCaches::default(),
             project: project::ProjectState::default(),
@@ -350,7 +352,7 @@ impl GausswerkApp {
     fn receive_files(&mut self) {
         while let Some(result) = self.loader.poll() {
             match result {
-                JobResult::Loaded(Ok(loaded)) => {
+                FileResult::Loaded(Ok(loaded)) => {
                     // Replacing unsaved work waits for the user's answer.
                     if self.replaces_scene(&loaded) && self.has_unsaved_changes() {
                         self.ask_about_unsaved(project::AfterPrompt::Open(loaded));
@@ -358,12 +360,12 @@ impl GausswerkApp {
                         self.apply_loaded(*loaded);
                     }
                 }
-                JobResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
-                JobResult::ProjectSaved(result) => self.project_saved(result),
+                FileResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
+                FileResult::ProjectSaved(result) => self.project_saved(result),
                 // An empty message means the dialog was cancelled.
-                JobResult::Loaded(Err(msg)) | JobResult::Saved(Err(msg)) if msg.is_empty() => {}
-                JobResult::Saved(Err(msg)) => self.save_failed(msg),
-                JobResult::Loaded(Err(msg)) => {
+                FileResult::Loaded(Err(msg)) | FileResult::Saved(Err(msg)) if msg.is_empty() => {}
+                FileResult::Saved(Err(msg)) => self.save_failed(msg),
+                FileResult::Loaded(Err(msg)) => {
                     log::error!("{msg}");
                     self.notify(Notice::Error, msg);
                 }
@@ -425,7 +427,7 @@ impl GausswerkApp {
 
     /// Replaces the scene with `cloud`.
     fn set_cloud(&mut self, name: String, cloud: SplatCloud) {
-        let layer_name = edit::file_stem(&name).to_owned();
+        let layer_name = files::file_stem(&name).to_owned();
         self.new_scene(name, Document::new(cloud, layer_name));
     }
 
@@ -510,7 +512,7 @@ impl GausswerkApp {
 
     /// Replaces the scene with `doc`, framing it in view.
     fn set_document(&mut self, name: String, doc: Document) {
-        if let Some((center, radius)) = edit::scene_sphere(&doc, None) {
+        if let Some((center, radius)) = framing::scene_sphere(&doc, None) {
             self.camera.frame_sphere(center, radius);
         }
         if let Some(old) = &self.document {
@@ -547,13 +549,13 @@ impl GausswerkApp {
     fn forget_scene(&mut self) {
         // A job's edit wouldn't fit another scene.
         self.jobs.cancel();
-        edit::drop_gpu_copy(self.render_state.as_ref());
+        gpu_sync::drop_gpu_copy(self.render_state.as_ref());
         self.history.clear();
         self.selecting.clear();
         self.shared.histograms = None;
         self.target.clear();
         self.shared.counts = StateCounts::default();
-        self.synced = edit::Synced::default();
+        self.synced = gpu_sync::Synced::default();
         self.meshes.clear();
         self.shared.face_counts = FaceCounts::default();
         self.project.path = None;
@@ -1000,7 +1002,7 @@ impl GausswerkApp {
 
     fn frame_scene(&mut self) {
         if let Some(doc) = &self.document
-            && let Some((center, radius)) = edit::scene_sphere(doc, None)
+            && let Some((center, radius)) = framing::scene_sphere(doc, None)
         {
             self.camera.frame_sphere(center, radius);
         }
@@ -1156,24 +1158,24 @@ impl GausswerkApp {
                 .collect();
             // Mesh layers changed maybe: upload new meshes, free unused ones.
             let subsets: Vec<FaceSubset> = self.meshes.drawn_faces.values().cloned().collect();
-            edit::sync_meshes(
+            gpu_sync::sync_meshes(
                 self.render_state.as_ref(),
                 doc,
                 std::iter::empty(),
                 &subsets,
             );
         }
-        match edit::sync(self.render_state.as_ref(), doc, &dirty) {
+        match gpu_sync::sync(self.render_state.as_ref(), doc, &dirty) {
             Ok(Some(sh_degree)) => {
                 self.synced.sh_degree = sh_degree;
-                self.synced.summary = edit::scene_summary(doc, sh_degree);
+                self.synced.summary = gpu_sync::scene_summary(doc, sh_degree);
                 self.toasts.status = self.synced.summary.clone();
             }
             // The splats on the GPU didn't change, but layers may have (a
             // mesh imported, layers merged): show that, but don't overwrite
             // other messages otherwise.
             Ok(None) if edited => {
-                let summary = edit::scene_summary(doc, self.synced.sh_degree);
+                let summary = gpu_sync::scene_summary(doc, self.synced.sh_degree);
                 if summary != self.synced.summary {
                     self.toasts.status = summary.clone();
                     self.synced.summary = summary;

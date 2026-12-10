@@ -15,7 +15,7 @@ fn real_scene_relit() {
     let mut harness = or_skip!(harness_with(cloud));
     scene_up(&mut harness);
     // From above at an angle, the whole scene in view.
-    let (middle, radius) = edit::scene_sphere(doc(&harness), None).unwrap();
+    let (middle, radius) = framing::scene_sphere(doc(&harness), None).unwrap();
     let camera = &mut harness.state_mut().camera;
     camera.pitch = -0.6;
     camera.yaw = 0.6;

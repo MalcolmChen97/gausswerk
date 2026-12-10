@@ -8,7 +8,7 @@ use gw_render::views::{ShownScene, ViewRenders};
 use gw_render::{FrameParams, SceneFrame};
 
 use super::Background;
-use crate::app::edit::layer_params;
+use crate::app::gpu_sync::layer_params;
 use crate::viewport::ViewportResources;
 
 /// Rendering readbacks in flight for a view job.

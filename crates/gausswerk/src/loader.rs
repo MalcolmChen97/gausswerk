@@ -55,9 +55,9 @@ pub struct Loaded {
     pub mode: LoadMode,
 }
 
-/// Outcome of a background job. `Err` holds a message for the user; an empty
-/// one means the user cancelled.
-pub enum JobResult {
+/// How a file's read or write ended. `Err` holds a message for the user; an
+/// empty one means the user cancelled.
+pub enum FileResult {
     // Boxed: a `Loaded` is big, and results wait in a channel.
     Loaded(Result<Box<Loaded>, String>),
     Saved(Result<String, String>),
@@ -88,8 +88,8 @@ impl Saving {
 
 pub struct Loader {
     /// Results, with the id of the save they finish.
-    tx: Sender<(Option<u64>, JobResult)>,
-    rx: Receiver<(Option<u64>, JobResult)>,
+    tx: Sender<(Option<u64>, FileResult)>,
+    rx: Receiver<(Option<u64>, FileResult)>,
     /// Jobs started and not polled yet, saves included.
     pending: usize,
     saves: Vec<Saving>,
@@ -115,7 +115,7 @@ struct Download {
     id: u64,
     name: String,
     bytes: Result<Vec<u8>, String>,
-    done: fn(Result<String, String>) -> JobResult,
+    done: fn(Result<String, String>) -> FileResult,
 }
 
 /// Image formats that can be environment maps (besides the HDR ones).
@@ -209,7 +209,7 @@ fn parse(
     mode: LoadMode,
     resolve: gw_io::Resolver,
     formats: &Formats,
-) -> JobResult {
+) -> FileResult {
     let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
         gw_io::read_environment(&name, bytes)
             .map(Content::Environment)
@@ -222,7 +222,7 @@ fn parse(
         Ok(Content::Environment(_)) => LoadMode::Environment,
         _ => mode,
     };
-    JobResult::Loaded(
+    FileResult::Loaded(
         content
             .map(|content| {
                 Box::new(Loaded {
@@ -243,7 +243,7 @@ fn parse_batch(
     files: &[(String, Arc<Vec<u8>>)],
     mode: LoadMode,
     formats: &Formats,
-) -> Vec<JobResult> {
+) -> Vec<FileResult> {
     let resolve = |path: &str| {
         let wanted = base_name(path);
         files
@@ -265,12 +265,12 @@ fn parse_batch(
 #[cfg(target_arch = "wasm32")]
 fn parse_in_background(
     ctx: &egui::Context,
-    tx: Sender<(Option<u64>, JobResult)>,
+    tx: Sender<(Option<u64>, FileResult)>,
     files: Vec<(String, Vec<u8>)>,
     mode: LoadMode,
     formats: Formats,
     count: usize,
-    finish: impl FnOnce(Vec<JobResult>) -> Vec<JobResult> + Send + 'static,
+    finish: impl FnOnce(Vec<FileResult>) -> Vec<FileResult> + Send + 'static,
 ) {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let crash_message = format!("{}: the reader crashed", names.join(", "));
@@ -289,7 +289,7 @@ fn parse_in_background(
     #[cfg(threads)]
     crate::threads::spawn(ctx, parse, move || {
         for _ in 0..count {
-            let _ = crash_tx.send((None, JobResult::Loaded(Err(crash_message.clone()))));
+            let _ = crash_tx.send((None, FileResult::Loaded(Err(crash_message.clone()))));
         }
     });
     #[cfg(not(threads))]
@@ -354,7 +354,7 @@ impl Loader {
     }
 
     /// Returns a finished job, if any.
-    pub fn poll(&mut self) -> Option<JobResult> {
+    pub fn poll(&mut self) -> Option<FileResult> {
         // Only the UI thread can make the browser download a file.
         #[cfg(target_arch = "wasm32")]
         while let Ok(Download {
@@ -377,7 +377,7 @@ impl Loader {
                 self.pending += 1;
                 let _ = self
                     .tx
-                    .send((None, JobResult::Saved(Err(format!("{name}: {e}")))));
+                    .send((None, FileResult::Saved(Err(format!("{name}: {e}")))));
             }
         }
         let (save, result) = self.rx.try_recv().ok()?;
@@ -391,7 +391,7 @@ impl Loader {
     /// Reports `message` as a failed load.
     fn fail(&mut self, message: String) {
         self.pending += 1;
-        let _ = self.tx.send((None, JobResult::Loaded(Err(message))));
+        let _ = self.tx.send((None, FileResult::Loaded(Err(message))));
     }
 
     fn filter(&self, mode: LoadMode) -> (&'static str, Vec<&str>) {
@@ -438,7 +438,7 @@ impl Loader {
         wasm_bindgen_futures::spawn_local(async move {
             let Some(picked) = dialog.pick_files().await else {
                 // Cancelled; report nothing but still balance `pending`.
-                let _ = tx.send((None, JobResult::Loaded(Err(String::new()))));
+                let _ = tx.send((None, FileResult::Loaded(Err(String::new()))));
                 ctx.request_repaint();
                 return;
             };
@@ -455,9 +455,11 @@ impl Loader {
     /// Several results as one job: the first one is sent, plus extra jobs
     /// for the rest (counted by the caller's single `pending`).
     #[cfg(target_arch = "wasm32")]
-    fn batch_result(mut results: Vec<JobResult>) -> JobResult {
+    fn batch_result(mut results: Vec<FileResult>) -> FileResult {
         if results.is_empty() {
-            return JobResult::Loaded(Err("No splat, mesh or environment file among those".into()));
+            return FileResult::Loaded(
+                Err("No splat, mesh or environment file among those".into()),
+            );
         }
         // Only one result fits the job counted for the dialog; the others
         // are rare (several scenes picked at once) and reported as one.
@@ -500,19 +502,19 @@ impl Loader {
             let result = match std::fs::read(&path).map(Arc::new) {
                 Ok(bytes) => {
                     match parse(name.clone(), Some(&path), &bytes, mode, &resolve, &formats) {
-                        JobResult::Loaded(Ok(mut loaded)) => {
+                        FileResult::Loaded(Ok(mut loaded)) => {
                             loaded.path = Some(path.clone());
-                            JobResult::Loaded(Ok(loaded))
+                            FileResult::Loaded(Ok(loaded))
                         }
                         result => result,
                     }
                 }
-                Err(e) => JobResult::Loaded(Err(format!("{name}: {e}"))),
+                Err(e) => FileResult::Loaded(Err(format!("{name}: {e}"))),
             };
             let _ = tx.send((None, result));
         };
         crate::threads::spawn(ctx, read, move || {
-            let _ = crash_tx.send((None, JobResult::Loaded(Err(crash_message))));
+            let _ = crash_tx.send((None, FileResult::Loaded(Err(crash_message))));
         });
     }
 
@@ -572,7 +574,7 @@ impl Loader {
                     primaries,
                     move |mut results| {
                         // Balance `pending` if some file had no data.
-                        results.resize_with(primaries, || JobResult::Loaded(Err(String::new())));
+                        results.resize_with(primaries, || FileResult::Loaded(Err(String::new())));
                         results
                     },
                 );
@@ -596,7 +598,7 @@ impl Loader {
             let (format, cloud) = (Arc::clone(&format), Arc::new(cloud));
             move |_: &str, out: &mut dyn WriteSeek| format.write_shared(cloud, antialiased, out)
         };
-        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write)
+        self.save_with(ctx, suggested_name, &filters, FileResult::Saved, write)
     }
 
     /// Asks where to save, then writes `scene` as `format`. Returns whether
@@ -614,14 +616,14 @@ impl Loader {
             let format = Arc::clone(&format);
             move |_: &str, out: &mut dyn WriteSeek| format.write(&scene, out)
         };
-        self.save_with(ctx, suggested_name, &filters, JobResult::Saved, write)
+        self.save_with(ctx, suggested_name, &filters, FileResult::Saved, write)
     }
 
     /// Writes `scene` as `format`: natively to `path` if there is one, else
     /// where the user picks (on the web it's downloaded). Returns whether
     /// it's being saved (not if the user cancelled); `done(..)` follows then
-    /// ([`JobResult::ProjectSaved`] for Save Project, else
-    /// [`JobResult::Saved`]).
+    /// ([`FileResult::ProjectSaved`] for Save Project, else
+    /// [`FileResult::Saved`]).
     pub fn save_scene(
         &mut self,
         ctx: &egui::Context,
@@ -629,7 +631,7 @@ impl Loader {
         path: Option<std::path::PathBuf>,
         format: Arc<dyn ProjectFormat>,
         scene: Scene,
-        done: fn(Result<String, String>) -> JobResult,
+        done: fn(Result<String, String>) -> FileResult,
     ) -> bool {
         let extension = format.extensions().first().copied().unwrap_or("scene");
         let filters = [(format.name(), extension)];
@@ -657,7 +659,7 @@ impl Loader {
         ctx: &egui::Context,
         suggested_name: &str,
         filters: &[(&str, &str)],
-        done: fn(Result<String, String>) -> JobResult,
+        done: fn(Result<String, String>) -> FileResult,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) -> bool {
         let mut dialog = rfd::FileDialog::new().set_file_name(suggested_name);
@@ -680,7 +682,7 @@ impl Loader {
         &mut self,
         ctx: &egui::Context,
         path: std::path::PathBuf,
-        done: fn(Result<String, String>) -> JobResult,
+        done: fn(Result<String, String>) -> FileResult,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) {
         let name = path.display().to_string();
@@ -720,7 +722,7 @@ impl Loader {
         ctx: &egui::Context,
         name: &str,
         _filters: &[(&str, &str)],
-        done: fn(Result<String, String>) -> JobResult,
+        done: fn(Result<String, String>) -> FileResult,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) -> bool {
         let id = self.next_save;
@@ -936,7 +938,7 @@ mod tests {
         let mut loader = Loader::new(Formats::of(&registry));
         loader.load_path(&egui::Context::default(), path, LoadMode::Import);
         match wait(&mut loader) {
-            JobResult::Loaded(Err(message)) => assert_eq!(message, "m.panics: the reader crashed"),
+            FileResult::Loaded(Err(message)) => assert_eq!(message, "m.panics: the reader crashed"),
             _ => panic!("not an error"),
         }
         assert!(!loader.is_busy());
@@ -944,7 +946,7 @@ mod tests {
     }
 
     /// Polls `loader` until a result arrives.
-    fn wait(loader: &mut Loader) -> JobResult {
+    fn wait(loader: &mut Loader) -> FileResult {
         for _ in 0..1000 {
             if let Some(result) = loader.poll() {
                 return result;
@@ -966,7 +968,7 @@ mod tests {
 
         // A save that waits to be let go: listed meanwhile, not loading.
         let (go, wait_for_go) = std::sync::mpsc::channel::<bool>();
-        loader.write_to(&ctx, target.clone(), JobResult::Saved, move |_, out| {
+        loader.write_to(&ctx, target.clone(), FileResult::Saved, move |_, out| {
             out.write_all(&[1; 100_000]).map_err(|e| e.to_string())?;
             if wait_for_go.recv().unwrap() {
                 Ok(())
@@ -978,7 +980,7 @@ mod tests {
         assert_eq!(loader.saves()[0].name, "scene.spz");
         assert!(loader.is_busy() && !loader.is_loading());
         go.send(false).unwrap();
-        let JobResult::Saved(Err(msg)) = wait(&mut loader) else {
+        let FileResult::Saved(Err(msg)) = wait(&mut loader) else {
             panic!("not a failed save");
         };
         assert!(msg.ends_with("disk full"), "{msg}");
@@ -986,28 +988,28 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
 
         // A panicking format ends its save too.
-        loader.write_to(&ctx, target.clone(), JobResult::Saved, |_, _| {
+        loader.write_to(&ctx, target.clone(), FileResult::Saved, |_, _| {
             panic!("format bug")
         });
-        assert!(matches!(wait(&mut loader), JobResult::Saved(Err(_))));
+        assert!(matches!(wait(&mut loader), FileResult::Saved(Err(_))));
         assert!(loader.saves().is_empty());
 
         // Abandoned (quitting without waiting): the target stays.
         let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
-        loader.write_to(&ctx, target.clone(), JobResult::Saved, move |_, out| {
+        loader.write_to(&ctx, target.clone(), FileResult::Saved, move |_, out| {
             wait_for_go.recv().unwrap();
             out.write_all(&[2; 100_000]).map_err(|e| e.to_string())
         });
         loader.abandon_saves();
         go.send(()).unwrap();
-        assert!(matches!(wait(&mut loader), JobResult::Saved(Err(_))));
+        assert!(matches!(wait(&mut loader), FileResult::Saved(Err(_))));
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
 
         // A save that works replaces the file, and only it is left.
-        loader.write_to(&ctx, target.clone(), JobResult::ProjectSaved, |_, out| {
+        loader.write_to(&ctx, target.clone(), FileResult::ProjectSaved, |_, out| {
             out.write_all(b"new").map_err(|e| e.to_string())
         });
-        let JobResult::ProjectSaved(Ok(path)) = wait(&mut loader) else {
+        let FileResult::ProjectSaved(Ok(path)) = wait(&mut loader) else {
             panic!("not saved");
         };
         assert_eq!(path, target.display().to_string());

@@ -15,7 +15,7 @@ use gw_render::{FrameParams, Lighting, SceneFrame};
 
 use self::light::LightTask;
 use self::refine::RefineTask;
-use super::edit::layer_params;
+use super::gpu_sync::layer_params;
 
 mod bake;
 mod light;
@@ -431,7 +431,7 @@ impl super::GausswerkApp {
                     splat_shadow_region: self
                         .environment
                         .shadow_region
-                        .get(doc, || super::edit::scene_sphere(doc, None)),
+                        .get(doc, || super::framing::scene_sphere(doc, None)),
                     ..crate::lighting::to_render(self.lighting(), self.camera.up)
                 };
                 let open = BakeScene {
@@ -460,7 +460,7 @@ impl super::GausswerkApp {
         let shadow_region = self
             .environment
             .shadow_region
-            .get(doc, || super::edit::scene_sphere(doc, None));
+            .get(doc, || super::framing::scene_sphere(doc, None));
         let settings = self.scene_lighting().clone();
         let environment = self.scene_environment().cloned();
         let relight = crate::lighting::relight(

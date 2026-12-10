@@ -17,7 +17,7 @@ use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, Strok
 use gw_render::{HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
-use super::{GausswerkApp, edit};
+use super::{GausswerkApp, gpu_sync};
 
 /// A stroke being made or read back, and what's kept between strokes.
 #[derive(Default)]
@@ -216,7 +216,7 @@ impl GausswerkApp {
             if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
                 if faces.needs_seen(&step.shape, step.depth)
                     && let Some(seen) =
-                        edit::render_face_ids(self.render_state.as_ref(), doc, faces)
+                        gpu_sync::render_face_ids(self.render_state.as_ref(), doc, faces)
                 {
                     faces.set_seen(seen);
                 }

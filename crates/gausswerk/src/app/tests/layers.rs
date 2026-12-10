@@ -587,7 +587,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
         };
         let app = harness.state_mut();
         app.loader
-            .write_to(&ctx, target.clone(), JobResult::Saved, save);
+            .write_to(&ctx, target.clone(), FileResult::Saved, save);
         go
     };
 

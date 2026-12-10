@@ -11,7 +11,7 @@ use gw_plugin_kit::widgets::{self, format_count};
 
 use gw_plugin_api::{ActiveObject, Asker, Menu, PanelKind};
 
-use super::{GausswerkApp, edit, palette};
+use super::{GausswerkApp, framing, palette};
 
 /// "1,234 splats selected", with faces too if any are.
 fn selected_text(splats: usize, faces: usize) -> String {
@@ -70,7 +70,7 @@ impl GausswerkApp {
         let scene = self
             .document
             .as_ref()
-            .and_then(|doc| edit::scene_sphere(doc, None))
+            .and_then(|doc| framing::scene_sphere(doc, None))
             .map_or(1.0, |(_, radius)| radius);
         let radius = ((stats.max - stats.min).length() * 0.5).max(scene * 0.01);
         self.camera
