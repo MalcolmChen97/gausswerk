@@ -1,0 +1,149 @@
+//! What is read from a plugin before it starts: its manifest, rights and
+//! contract version, and the parts it has.
+
+use super::*;
+
+/// What a plugin says about itself (its `gausswerk:manifest` section) is
+/// read before it runs, as its rights are. One without a manifest has
+/// none; one whose manifest isn't right isn't loaded, with why.
+#[test]
+fn a_plugins_manifest_is_read_before_it_starts() {
+    let Some(component) = component() else {
+        return;
+    };
+    let host = PluginHost::new(limits()).unwrap();
+    let prepared = host.prepare(component).expect("it's prepared");
+    let manifest = prepared.manifest().expect("a manifest");
+    assert_eq!(manifest.id, "gausswerk.example");
+    assert_eq!(manifest.version, "0.1.0");
+    assert_eq!(manifest.name.as_deref(), Some("WebAssembly Example"));
+    let reasons: BTreeSet<_> = manifest.reasons.keys().copied().collect();
+    assert_eq!(
+        reasons,
+        BTreeSet::from([Right::Edit, Right::Jobs, Right::Files])
+    );
+    let plugin = prepared.start().expect("it starts");
+    let id = plugin.manifest().map(|m| m.id.as_str());
+    assert_eq!(id, Some("gausswerk.example"));
+    assert!(host.prepare(&minimal()).unwrap().manifest().is_none());
+
+    // The same component with an id that isn't one in its section (as
+    // long, so the rest of the file stays as it was).
+    let bytes = std::fs::read(component).unwrap();
+    let find = |what: &[u8], from: usize| {
+        let found = bytes[from..].windows(what.len()).position(|w| w == what);
+        from + found.expect("in the file")
+    };
+    let (good, bad) = (b"\"gausswerk.example\"", b"\"Gausswerk.example\"");
+    let at = find(good, find(b"gausswerk:manifest", 0));
+    let mut broken = bytes.clone();
+    broken[at..at + bad.len()].copy_from_slice(bad);
+    let dir = cache_dir("broken-manifest");
+    std::fs::write(dir.join("broken.wasm"), broken).unwrap();
+    let Err(e) = host.prepare(&dir.join("broken.wasm")) else {
+        panic!("loaded with a broken manifest");
+    };
+    let why = format!("{e:#}");
+    assert!(
+        why.contains("its manifest (`gausswerk:manifest`) isn't right"),
+        "{why}"
+    );
+    assert!(why.contains("isn't `author.plugin`"), "{why}");
+}
+
+#[test]
+fn a_menu_item_can_be_on_the_tools_rail_too() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let items = registry.menu_items_mut();
+    let rail = |label: &str| {
+        let item = items.iter().find(|m| m.name() == label).expect(label);
+        (item.role(), item.icon().to_owned())
+    };
+    // From `menu-item-roles`.
+    assert_eq!(
+        rail("Delete Faint Splats"),
+        (Some(Role::CleanUp), icons::BROOM.to_owned())
+    );
+    assert_eq!(
+        rail("Select Faint Splats"),
+        (None, icons::PUZZLE_PIECE.to_owned())
+    );
+}
+
+#[test]
+fn a_plugin_with_only_menus_has_nothing_else() {
+    let host = PluginHost::new(limits()).unwrap();
+    let plugin = host.load(&minimal()).expect("it loads");
+    assert_eq!(plugin.panels().count(), 0);
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    assert_eq!(registry.menu_items_mut().len(), 1);
+    assert!(registry.tools_mut().is_empty());
+    assert!(registry.formats().is_empty() && registry.mesh_formats().is_empty());
+    // It only reads: the right every plugin has.
+    let plugin = host.load(&minimal()).unwrap();
+    assert_eq!(plugin.rights(), &BTreeSet::from([Right::Scene]));
+    let actions = plugin.run_menu_item("faint", &document()).unwrap();
+    let [Action::Status(_), Action::Select((indices, _, _))] = &actions[..] else {
+        panic!("a status and a selection, not {actions:?}");
+    };
+    let expected: Vec<u32> = (3..SPLATS as u32).step_by(3).collect();
+    assert_eq!(indices, &expected);
+}
+
+#[test]
+fn a_plugin_built_for_the_first_contract_is_turned_away_with_why() {
+    // The example as built for 0.1.0, which 0.2 hosts don't run.
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
+    let host = PluginHost::new(limits()).unwrap();
+    let Err(e) = host.prepare(&fixture) else {
+        panic!("a 0.1 plugin is prepared");
+    };
+    let message = format!("{e:#}");
+    // wcmp (the web) says "host error: " first.
+    let message = message.strip_prefix("host error: ").unwrap_or(&message);
+    assert_eq!(
+        message,
+        format!(
+            "built for version 0.1.0 of the plugin contract, but this app runs plugins built \
+             for 0.2 (up to {})",
+            gw_plugin_wasm::WIT_VERSION
+        )
+    );
+}
+
+/// A plugin's rights come from what it imports, read before it starts.
+#[test]
+fn a_plugins_rights_are_read_from_its_imports_before_it_starts() {
+    let Some(component) = component() else {
+        return;
+    };
+    let host = PluginHost::new(limits()).unwrap();
+    let prepared = host.prepare(component).expect("it's prepared");
+    assert_eq!(prepared.file_name(), "gw_wasm_example.wasm");
+    // The example edits, runs jobs and reads the files a mesh list names.
+    let all = BTreeSet::from(Right::ALL);
+    assert_eq!(prepared.rights(), &all);
+    let plugin = prepared.start().expect("it starts");
+    assert_eq!(plugin.rights(), &all);
+    assert!(plugin.run_menu_item("faint", &document()).is_ok());
+
+    // A folder's plugins, prepared in file name order.
+    let dir = cache_dir("prepare-dir");
+    std::fs::copy(component, dir.join("b.wasm")).unwrap();
+    std::fs::copy(minimal(), dir.join("a.wasm")).unwrap();
+    std::fs::write(dir.join("notes.txt"), "not a plugin").unwrap();
+    let prepared = host.prepare_dir(&dir);
+    let found: Vec<_> = prepared
+        .iter()
+        .map(|(_, p)| {
+            let p = p.as_ref().expect("prepared");
+            (p.file_name(), p.rights().len())
+        })
+        .collect();
+    assert_eq!(found, [("a.wasm", 1), ("b.wasm", 4)]);
+}

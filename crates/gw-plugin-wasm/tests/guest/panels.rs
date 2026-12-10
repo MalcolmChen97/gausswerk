@@ -1,0 +1,485 @@
+//! Panels drawn from the widgets a plugin lists: sliders, histograms, images
+//! and plots, slow work, drawing in the scene, settings.
+
+use super::*;
+
+#[test]
+fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let panels: Vec<_> = plugin.panels().map(|(_, title)| title.to_owned()).collect();
+    assert_eq!(panels[0], "Opacity Filter");
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    harness.run();
+    // Counted in the plugin: every third splat is faint, but splat 0 is
+    // hidden.
+    harness.get_by_label("49,999 of 149,999 splats below");
+    // Where they are, as an image the plugin made.
+    harness.get_by_label("Where the splats below are");
+    assert_eq!(textures(&harness, "Opacity Filter/map").len(), 1);
+
+    harness.get_by_label("Select").click();
+    harness.run();
+    let app = harness.state_mut();
+    app.apply_edits();
+    assert_eq!(app.doc.selected_count(), 49_999);
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    let colors = harness.state().actions.iter().find_map(|a| match a {
+        ToolAction::SetSplatColors { colors, .. } => Some(colors.clone()),
+        _ => None,
+    });
+    let colors = colors.flatten().expect("the preview's colors");
+    assert_eq!(colors.params[0][0], 0.1);
+}
+
+#[test]
+fn a_slider_previews_while_dragged_and_counts_when_let_go() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let doc = document();
+    let drag = |value: f64, done: bool| Event {
+        id: "threshold".into(),
+        value: Value::Number(value),
+        done,
+    };
+    let count = |plugin: &WasmPlugin| {
+        let widgets = plugin.view("filter", &doc).unwrap();
+        check(&widgets).unwrap();
+        let count = widgets.into_iter().find(|w| w.id == "count").unwrap();
+        (count.label, count.enabled)
+    };
+    assert_eq!(count(&plugin).0, "49,999 of 149,999 splats below");
+
+    let show = Event {
+        id: "preview".into(),
+        value: Value::Toggled(true),
+        done: true,
+    };
+    plugin.update("filter", &show, &doc).unwrap();
+    // Recolored as the slider moves; the count waits (greyed out).
+    let actions = plugin.update("filter", &drag(0.001, false), &doc).unwrap();
+    assert!(matches!(&actions[..], [Action::SetSplatColors(Some(_))]));
+    assert_eq!(
+        count(&plugin),
+        ("49,999 of 149,999 splats below".into(), false)
+    );
+    plugin.update("filter", &drag(0.001, true), &doc).unwrap();
+    assert_eq!(count(&plugin), ("0 of 149,999 splats below".into(), true));
+}
+
+#[test]
+fn the_histogram_stays_greyed_out_while_its_count_is_out_of_date() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut doc = document();
+    let histogram = |doc: &Document| {
+        let widgets = plugin.view("filter", doc).unwrap();
+        check(&widgets).unwrap();
+        let histogram = widgets.into_iter().find(|w| w.id == "histogram");
+        histogram.map(|w| w.enabled)
+    };
+    assert_eq!(histogram(&doc), Some(true));
+    // While the slider is dragged the count waits, and so does the
+    // histogram if the document changes meanwhile (as it does for a cloud
+    // too large to count in `view`): it's shown greyed out, not dropped.
+    let drag = |done| Event {
+        id: "threshold".into(),
+        value: Value::Number(0.05),
+        done,
+    };
+    plugin.update("filter", &drag(false), &doc).unwrap();
+    doc.set_flags(&[1], SplatState::SELECTED, true);
+    assert_eq!(histogram(&doc), Some(false));
+    plugin.update("filter", &drag(true), &doc).unwrap();
+    assert_eq!(histogram(&doc), Some(true));
+}
+
+#[test]
+fn a_panel_is_asked_for_its_widgets_again_only_after_a_change() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Views"));
+    harness.run();
+    harness.run_steps(5);
+    harness.get_by_label("Viewed 1 times");
+    harness.get_by_label("Again").click();
+    harness.run();
+    harness.get_by_label("Viewed 2 times");
+    // An edit, an undo or another file (any change to a layer bumps the
+    // revision).
+    harness.state_mut().doc.layer_mut(0);
+    harness.run();
+    harness.get_by_label("Viewed 3 times");
+}
+
+#[test]
+fn widgets_that_cant_be_drawn_are_turned_away() {
+    let widget = |id: &str, kind| Widget {
+        id: id.into(),
+        label: String::new(),
+        hint: None,
+        enabled: true,
+        kind,
+    };
+    let (row, end) = (
+        || widget("", WidgetKind::Row),
+        || widget("", WidgetKind::End),
+    );
+    let button = |id| widget(id, WidgetKind::Button);
+    assert!(check(&[row(), button("a"), end()]).is_ok());
+    assert!(check(&[row(), button("a")]).is_err(), "not closed");
+    assert!(check(&[button("a"), end()]).is_err(), "nothing to close");
+    assert!(
+        check(&[button("a"), button("a")]).is_err(),
+        "the same id twice"
+    );
+    let slider = |min, max| {
+        widget(
+            "s",
+            WidgetKind::Slider(gw_plugin_wasm::Slider {
+                value: 0.5,
+                min,
+                max,
+                logarithmic: false,
+            }),
+        )
+    };
+    assert!(check(&[slider(0.0, 1.0)]).is_ok());
+    assert!(check(&[slider(1.0, 0.0)]).is_err());
+    assert!(check(&[slider(0.0, f64::NAN)]).is_err());
+    let many: Vec<_> = (0..=gw_plugin_wasm::MAX_WIDGETS)
+        .map(|_| widget("", WidgetKind::Separator))
+        .collect();
+    assert!(check(&many).is_err());
+
+    // A plugin's: the panel says why instead.
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Unclosed Row"));
+    harness.run();
+    harness.get_by_label("a `row` or `collapsing` without an `end`");
+}
+
+#[test]
+#[cfg_attr(wcmp, ignore = "calls can't be stopped on wcmp")]
+fn a_slow_view_switches_the_plugin_off() {
+    let Some(plugin) = load(Limits::default()) else {
+        return;
+    };
+    let started = Instant::now();
+    let mut harness = harness(App::new(plugin, "Slow View"));
+    harness.run();
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "stopped after 50 ms"
+    );
+    // "The plugin stopped: … wasm trap: interrupt".
+    harness.get_by_label_contains("The plugin stopped");
+    harness.get_by_label_contains("interrupt");
+    let App { registry, doc, .. } = harness.state_mut();
+    assert!(
+        run_in_app(registry, "Select Faint Splats", doc).is_none(),
+        "its menu items are greyed out too"
+    );
+}
+
+#[test]
+fn a_panel_leaves_slow_work_for_update() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    // Past what the example counts in `view` (2M splats).
+    let n = 2_000_001;
+    let mut cloud = SplatCloud::with_capacity(n, 0);
+    cloud.positions.resize(n, [0.0; 3]);
+    cloud.scales.resize(n, [-3.0; 3]);
+    cloud.rotations.resize(n, [1.0, 0.0, 0.0, 0.0]);
+    cloud.opacities.resize(n, -5.0);
+    cloud.sh_dc.resize(n, [0.0; 3]);
+    let doc = Document::new(cloud, "large");
+    let ids = |plugin: &WasmPlugin| -> Vec<(String, String)> {
+        let widgets = plugin.view("filter", &doc).unwrap();
+        widgets.into_iter().map(|w| (w.id, w.label)).collect()
+    };
+    let before = ids(&plugin);
+    assert!(before.contains(&("count".into(), "Not counted".into())));
+    assert!(before.iter().any(|(id, _)| id == "recount"));
+    let click = Event {
+        id: "recount".into(),
+        value: Value::Clicked,
+        done: true,
+    };
+    plugin.update("filter", &click, &doc).unwrap();
+    let after = ids(&plugin);
+    assert!(after.contains(&("count".into(), "2,000,001 of 2,000,001 splats below".into())));
+    assert!(!after.iter().any(|(id, _)| id == "recount"));
+}
+
+#[test]
+fn a_panel_draws_in_the_scene_while_its_plugin_says_so() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut app = App::new(plugin, "Opacity Filter");
+    // The layer moved up by 10: overlays are in world space.
+    app.doc.layer_mut(0).transform = Trs {
+        translation: Vec3::new(0.0, 10.0, 0.0),
+        ..Trs::IDENTITY
+    };
+    let mut harness = harness(app);
+    harness.run();
+    assert!(harness.state().scene.is_empty(), "nothing until previewing");
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    let lines = &harness.state().scene.lines;
+    // A box around the faint splats: splats 3 to 149,997 along x.
+    assert_eq!(lines.len(), 12);
+    let xs = lines.iter().flat_map(|l| [l.a.x, l.b.x]);
+    let (min, max) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
+    assert_eq!((min, max), (3.0, 149_997.0));
+    assert!(lines.iter().all(|l| l.a.y == 10.0 && l.b.y == 10.0));
+    assert_eq!(lines[0].color, [255, 38, 26, 255]);
+
+    harness.get_by_label("Show").click();
+    harness.run();
+    assert!(harness.state().scene.is_empty());
+}
+
+#[test]
+fn a_panels_settings_are_kept_between_sessions() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut first = harness(App::new(plugin, "Opacity Filter"));
+    first.run();
+    first.get_by_label("Show").click();
+    first.run();
+    let saved = first.state().registry.save_settings();
+    let mine = &saved["panel/Opacity Filter"];
+    assert!(mine.starts_with("1 0.1 0 1 "), "{mine}");
+
+    // The next session: a new instance of the plugin, with the settings.
+    let mut registry = Registry::default();
+    registry.register(load(limits()).unwrap());
+    registry.load_settings(&saved);
+    let mut next = harness(App {
+        registry,
+        ..App::new(load(limits()).unwrap(), "Opacity Filter")
+    });
+    next.run();
+    assert_eq!(next.state().scene.lines.len(), 12, "previewing again");
+
+    // Settings it doesn't understand are left alone.
+    let plugin = load(limits()).unwrap();
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let garbled = [("panel/Opacity Filter".to_owned(), "9 x".to_owned())].into();
+    registry.load_settings(&garbled);
+    let mut other = harness(App {
+        registry,
+        ..App::new(load(limits()).unwrap(), "Opacity Filter")
+    });
+    other.run();
+    assert!(other.state().scene.is_empty());
+}
+
+#[test]
+fn a_panels_view_and_events_go_by_its_id() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let doc = document();
+    let widgets = plugin.view("views", &doc).unwrap();
+    check(&widgets).unwrap();
+    assert!(matches!(widgets[1].kind, WidgetKind::Button));
+    let again = Event {
+        id: "again".into(),
+        value: Value::Clicked,
+        done: true,
+    };
+    assert!(plugin.update("views", &again, &doc).unwrap().is_empty());
+    // A panel it doesn't have isn't asked about.
+    let Err(CallError::Plugin(e)) = plugin.view("nothing", &doc) else {
+        panic!("no panel");
+    };
+    assert_eq!(e, "no panel nothing");
+}
+
+/// The ids of the textures named `name` (a panel's title, `/`, an image's
+/// id).
+fn textures<S>(harness: &Harness<'_, S>, name: &str) -> Vec<egui::TextureId> {
+    let manager = harness.ctx.tex_manager();
+    let manager = manager.read();
+    let named = manager.allocated().filter(|(_, meta)| meta.name == name);
+    named.map(|(id, _)| *id).collect()
+}
+
+#[test]
+fn new_widgets_are_drawn_and_send_events() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    harness.get_by_label("Checkerboard");
+    harness.get_by_label("Curve");
+    assert_eq!(textures(&harness, "New Widgets/checker").len(), 1);
+    // The curve, in its color: one path through its five points.
+    let green = egui::Color32::from_rgb(51, 204, 77);
+    let curves = harness.output().shapes.iter().filter(|clipped| {
+        matches!(&clipped.shape, egui::Shape::Path(path)
+            if path.points.len() == 5 && path.stroke.color == egui::epaint::ColorMode::Solid(green))
+    });
+    assert_eq!(curves.count(), 1);
+    let progress = harness.get_by_role(egui::accesskit::Role::ProgressIndicator);
+    assert_eq!(progress.accesskit_node().numeric_value(), Some(25.0));
+
+    // A number dragged: events while it moves, a last one when let go.
+    let number = harness.get_by_role(egui::accesskit::Role::SpinButton);
+    let from = number.rect().center();
+    harness.drag_at(from);
+    harness.run();
+    harness.hover_at(from + egui::vec2(20.0, 0.0));
+    harness.run();
+    harness.get_by_label_contains(", not done");
+    harness.drop_at(from + egui::vec2(20.0, 0.0));
+    harness.run();
+    harness.get_by_label_contains(", done");
+    assert!(
+        harness.query_by_label("amount 2.5, done").is_none(),
+        "moved"
+    );
+
+    // Text typed over several lines: done once the field is left.
+    harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .focus();
+    harness.run();
+    harness
+        .get_by_role(egui::accesskit::Role::MultilineTextInput)
+        .type_text("a\nb");
+    harness.run();
+    harness.get_by_label("notes \"a\\nb\", not done");
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    harness.get_by_label("notes \"a\\nb\", done");
+}
+
+#[test]
+fn an_image_is_uploaded_again_only_when_it_changes() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    let first = textures(&harness, "New Widgets/checker");
+    // Asked for again, with the same pixels: the same texture.
+    harness.get_by_label("Again").click();
+    harness.run();
+    harness.get_by_label("again");
+    assert_eq!(textures(&harness, "New Widgets/checker"), first);
+    // Other pixels: a new texture, and the old one gone.
+    harness.get_by_label("Flip").click();
+    harness.run();
+    harness.get_by_label("flipped");
+    let flipped = textures(&harness, "New Widgets/checker");
+    assert_eq!(flipped.len(), 1);
+    assert_ne!(flipped, first);
+}
+
+#[test]
+fn bad_images_and_plots_are_turned_away_with_a_reason() {
+    let widget = |kind| Widget {
+        id: "w".into(),
+        label: String::new(),
+        hint: None,
+        enabled: true,
+        kind,
+    };
+    let image = |side: u32, bytes: usize| {
+        widget(WidgetKind::Image(Image {
+            width: side,
+            height: side,
+            pixels: vec![0; bytes],
+            size: (10.0, 10.0),
+        }))
+    };
+    assert!(check(&[image(2, 16)]).is_ok());
+    assert_eq!(
+        check(&[image(2, 15)]),
+        Err("image w: 15 bytes for 2×2 pixels (16 expected)".into())
+    );
+    let side = gw_plugin_wasm::MAX_IMAGE_SIDE;
+    assert!(check(&[image(side + 1, 0)]).is_err(), "too large a side");
+    assert!(check(&[image(0, 0)]).is_err(), "no pixels");
+    // Each one fits, but not all of them together.
+    let large: Vec<_> = (0..5)
+        .map(|k| Widget {
+            id: k.to_string(),
+            ..image(side, (side * side * 4) as usize)
+        })
+        .collect();
+    assert!(check(&large[..4]).is_ok());
+    assert!(check(&large).is_err(), "more than 16 MB of images");
+
+    let plot = |points: Vec<(f64, f64)>| {
+        widget(WidgetKind::Plot(Plot {
+            series: vec![Series {
+                name: String::new(),
+                color: (1.0, 1.0, 1.0),
+                points,
+            }],
+            x_label: String::new(),
+            y_label: String::new(),
+            height: 50.0,
+        }))
+    };
+    assert!(check(&[plot(vec![(0.0, 1.0)])]).is_ok());
+    assert!(check(&[plot(vec![(0.0, f64::INFINITY)])]).is_err());
+    let many = vec![(0.0, 0.0); gw_plugin_wasm::MAX_PLOT_POINTS + 1];
+    assert!(check(&[plot(many)]).is_err(), "too many points");
+
+    let number = |min, max, speed| {
+        widget(WidgetKind::Number(Number {
+            value: 1.0,
+            min,
+            max,
+            speed,
+            decimals: None,
+            suffix: String::new(),
+        }))
+    };
+    assert!(check(&[number(None, None, 1.0)]).is_ok());
+    assert!(check(&[number(Some(0.0), Some(2.0), 0.1)]).is_ok());
+    assert!(check(&[number(Some(2.0), Some(0.0), 1.0)]).is_err());
+    assert!(check(&[number(Some(f64::NAN), None, 1.0)]).is_err());
+    assert!(check(&[number(None, None, 0.0)]).is_err(), "no speed");
+    let rows = |rows| {
+        widget(WidgetKind::TextArea(TextArea {
+            text: String::new(),
+            rows,
+        }))
+    };
+    assert!(check(&[rows(3)]).is_ok());
+    assert!(check(&[rows(0)]).is_err());
+    assert!(check(&[widget(WidgetKind::Progress(f32::NAN))]).is_err());
+
+    // A plugin's: the panel says why instead.
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut bad_image = harness(App::new(plugin, "Bad Image"));
+    bad_image.run();
+    bad_image.get_by_label("image image: 3 bytes for 4×4 pixels (64 expected)");
+    let mut bad_plot = harness(App::new(load(limits()).unwrap(), "Bad Plot"));
+    bad_plot.run();
+    bad_plot.get_by_label("plot plot: a number that isn't one");
+}

@@ -1,0 +1,239 @@
+//! Menu items: their edits through undo and the frame hook, and a UI that
+//! doesn't wait for a plugin that runs long.
+
+use super::*;
+
+#[test]
+fn the_plugins_menu_items_edit_through_undo_and_are_switched_off_when_it_crashes() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let info = registry.plugins().next().unwrap();
+    assert_eq!(info.name, "WebAssembly Example");
+    assert!(info.menu_items.contains(&"Select Faint Splats"));
+
+    let mut doc = document();
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).unwrap();
+    let named = actions
+        .into_iter()
+        .find_map(|a| match a {
+            ToolAction::Edit(named) => Some(named),
+            _ => None,
+        })
+        .expect("an edit");
+    let mut history = make(named, &mut doc);
+    assert_eq!(doc.selected_count(), SPLATS / 3 - 1);
+    history.undo(&mut doc);
+    assert_eq!(doc.selected_count(), 0);
+
+    let actions = run_in_app(&mut registry, "Panic", &doc).unwrap();
+    assert!(matches!(&actions[..], [ToolAction::Say(s)] if s.contains("stopped")));
+    assert!(
+        run_in_app(&mut registry, "Select Faint Splats", &doc).is_none(),
+        "greyed out"
+    );
+}
+
+/// A menu item's answer is done by the plugin's frame hook, not by the
+/// item: it waits for the hook, and in it while edits can't be made.
+#[test]
+fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut actions = Vec::new();
+    let item = registry
+        .menu_items_mut()
+        .iter_mut()
+        .find(|m| m.name() == "Select Faint Splats")
+        .unwrap();
+    with_context(&doc, &mut actions, |mut ctx| item.run(&mut ctx));
+    assert!(actions.is_empty(), "nothing done by the item itself");
+    // The frame ends, and its call is sent.
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks_alone(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "its answer comes later");
+
+    let busy = Busy {
+        job: Some("Something".into()),
+        ..Busy::default()
+    };
+    with_busy_context(&doc, busy, &mut actions, |mut ctx| {
+        frame_hooks_alone(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "kept while a job runs");
+
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks_alone(&mut registry, &mut ctx)
+    });
+    let edits = |actions: &[ToolAction]| {
+        let edit = |a: &&ToolAction| matches!(a, ToolAction::Edit(_));
+        actions.iter().filter(edit).count()
+    };
+    assert_eq!(edits(&actions), 1);
+    actions.clear();
+    with_context(&doc, &mut actions, |mut ctx| {
+        frame_hooks_alone(&mut registry, &mut ctx)
+    });
+    assert!(actions.is_empty(), "done once");
+}
+
+/// The menu item `label` of the plugin in `registry`.
+fn menu_item<'r>(
+    registry: &'r mut Registry,
+    label: &str,
+) -> &'r mut Box<dyn gw_plugin_api::MenuItem> {
+    let items = registry.menu_items_mut().iter_mut();
+    items.into_iter().find(|m| m.name() == label).unwrap()
+}
+
+/// A call runs on the plugin's thread: the UI goes on while it runs, even
+/// one that never returns, until the time limit stops it.
+#[test]
+#[cfg_attr(wcmp, ignore = "calls run on the UI thread on wcmp")]
+fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
+    let limits = Limits {
+        time: Duration::from_millis(500),
+        ..limits()
+    };
+    let Some(plugin) = load(limits) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut actions = Vec::new();
+    let ui = egui::Context::default();
+    let started = Instant::now();
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Loop Forever").run(&mut ctx);
+        for hook in registry.frame_hooks_mut() {
+            hook.frame(&ui, &mut ctx);
+            hook.after_frame(&ui, Some(&doc));
+        }
+    });
+    // The frame is over (its call sent) long before the plugin is
+    // stopped. A call made next waits behind it.
+    let elapsed = started.elapsed();
+    assert!(elapsed < Duration::from_millis(250), "{elapsed:?}");
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    assert!(actions.is_empty());
+
+    // Once stopped: the first is answered with why, the second with the
+    // plugin switched off, in order.
+    for _ in 0..2 {
+        with_context(&doc, &mut actions, |mut ctx| {
+            frame_hooks(&mut registry, &ui, &mut ctx)
+        });
+    }
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+    let statuses: Vec<_> = actions
+        .iter()
+        .filter_map(|a| match a {
+            ToolAction::Say(s) => Some(s.as_str()),
+            _ => None,
+        })
+        .collect();
+    let [first, second] = statuses[..] else {
+        panic!("{statuses:?}");
+    };
+    assert!(
+        first.starts_with("Loop Forever: the plugin stopped"),
+        "{first}"
+    );
+    assert!(first.contains("interrupt"), "{first}");
+    assert!(
+        second.starts_with("Select Faint Splats: the plugin stopped"),
+        "{second}"
+    );
+}
+
+/// The plugin's thread wakes the UI once an answer is there, so the frame
+/// that uses it comes without input; the frame hook says which UI.
+#[test]
+fn an_answer_wakes_the_ui() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let ui = egui::Context::default();
+    // A frame, so the context's repaints are counted.
+    let frame = |ui: &egui::Context, registry: &mut Registry| {
+        let mut actions = Vec::new();
+        let mut output = ui.run_ui(egui::RawInput::default(), |_| {
+            with_context(&doc, &mut actions, |mut ctx| {
+                frame_hooks(registry, ui, &mut ctx)
+            });
+        });
+        // The font atlas, which nothing here draws.
+        output.textures_delta.clear();
+        actions
+    };
+    frame(&ui, &mut registry);
+    // Asks for one more frame when it first hears of the UI (for answers
+    // sent before then).
+    assert!(ui.has_requested_repaint());
+    // Frames until nothing more is asked (the settings it asks for in its
+    // first frame are answered, which wakes it once more).
+    for _ in 0..5 {
+        frame(&ui, &mut registry);
+        wait_for_calls();
+        if !ui.has_requested_repaint() {
+            break;
+        }
+    }
+    assert!(!ui.has_requested_repaint(), "nothing asked");
+
+    let mut actions = Vec::new();
+    with_context(&doc, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    // Sent at the end of the frame; nothing else asks for one.
+    send_calls(&mut registry, &ui, Some(&doc));
+    assert!(ui.has_requested_repaint(), "woken by the answer");
+    let actions = frame(&ui, &mut registry);
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
+}
+
+/// An answer made on a document closed since (another file opened) is
+/// dropped: its edits would land in another scene.
+#[test]
+fn an_answer_for_a_closed_document_is_dropped() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let (old, new) = (document(), document());
+    let mut actions = Vec::new();
+    with_context(&old, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    for _ in 0..2 {
+        with_context(&new, &mut actions, |mut ctx| {
+            frame_hooks_alone(&mut registry, &mut ctx)
+        });
+    }
+    assert!(actions.is_empty(), "nothing done");
+    // The same on the document it was made on.
+    with_context(&new, &mut actions, |mut ctx| {
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+    });
+    for _ in 0..2 {
+        with_context(&new, &mut actions, |mut ctx| {
+            frame_hooks_alone(&mut registry, &mut ctx)
+        });
+    }
+    assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
+}

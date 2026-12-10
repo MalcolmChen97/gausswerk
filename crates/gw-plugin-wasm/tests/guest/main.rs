@@ -1,0 +1,430 @@
+//! Runs the example component (`plugins/wasm-example`, built here with its
+//! `misbehave` items and panels) in the host. Skipped when the
+//! `wasm32-wasip2` target isn't installed (`rustup target add
+//! wasm32-wasip2`). Panels are drawn with egui_kittest, without a GPU.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use gw_plugin_api::egui;
+use gw_plugin_api::glam::camera::rh::{proj::directx::perspective, view::look_at_mat4};
+use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::gw_core::crop::{Crop, CropShape};
+use gw_plugin_api::gw_core::faces::FaceHits;
+use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::measure::MeasureKind;
+use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
+use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
+use gw_plugin_api::gw_core::{
+    Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
+};
+use gw_plugin_api::{
+    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
+    JobOutput, MeshFormat, Notice, OverlayContext, Registry, Request, RequestId, Role,
+    ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
+    ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo, ViewSettings, icons,
+};
+use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
+use gw_plugin_wasm::{
+    Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
+    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,
+};
+
+mod cache;
+mod edits;
+mod formats;
+mod host;
+mod jobs;
+mod limits;
+mod loading;
+mod menus;
+mod meshes;
+mod panels;
+mod tools;
+
+const SPLATS: usize = 150_000;
+
+/// The example component, built once per test run; `None` without the
+/// target.
+fn component() -> Option<&'static Path> {
+    static BUILT: OnceLock<Option<PathBuf>> = OnceLock::new();
+    BUILT
+        .get_or_init(|| {
+            let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+            let sysroot = Command::new(rustc)
+                .args(["--print", "sysroot"])
+                .output()
+                .ok()?;
+            let sysroot = String::from_utf8(sysroot.stdout).ok()?;
+            let target = Path::new(sysroot.trim()).join("lib/rustlib/wasm32-wasip2");
+            if !target.exists() {
+                eprintln!("skipped: the wasm32-wasip2 target isn't installed");
+                return None;
+            }
+            let manifest =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/wasm-example/Cargo.toml");
+            let target_dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("wasm-example");
+            let status = Command::new(env!("CARGO"))
+                .args(["build", "--release", "--target", "wasm32-wasip2"])
+                .args(["--features", "misbehave", "--manifest-path"])
+                .arg(&manifest)
+                .arg("--target-dir")
+                .arg(&target_dir)
+                .status()
+                .expect("cargo runs");
+            assert!(status.success(), "the example component builds");
+            Some(target_dir.join("wasm32-wasip2/release/gw_wasm_example.wasm"))
+        })
+        .as_deref()
+}
+
+/// The app's limits, but with more time for views: these tests run a
+/// debug build of the host, many at once, where a first view can take
+/// longer than the app's 50 ms.
+fn limits() -> Limits {
+    Limits {
+        view_time: Duration::from_secs(1),
+        ..Limits::default()
+    }
+}
+
+fn load(limits: Limits) -> Option<WasmPlugin> {
+    let host = PluginHost::new(limits).expect("the host starts");
+    Some(host.load(component()?).expect("the component loads"))
+}
+
+/// Every third splat faint, the first of them hidden.
+fn document() -> Document {
+    let mut cloud = SplatCloud::with_capacity(SPLATS, 0);
+    for i in 0..SPLATS {
+        cloud.positions.push([i as f32, 0.0, 0.0]);
+        cloud.scales.push([-3.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(if i % 3 == 0 { -5.0 } else { 2.0 });
+        // Splat 1 white, the rest mid grey.
+        cloud.sh_dc.push([if i == 1 { 1.8 } else { 0.0 }; 3]);
+    }
+    let mut doc = Document::new(cloud, "test");
+    doc.set_flags(&[0], SplatState::HIDDEN, true);
+    doc
+}
+
+/// Makes the edits among `actions` on `doc`, as the app would.
+fn make_edits(actions: &mut Vec<ToolAction>, doc: &mut Document) {
+    for action in std::mem::take(actions) {
+        match action {
+            ToolAction::Edit(named) => {
+                make(named, doc);
+            }
+            other => actions.push(other),
+        }
+    }
+}
+
+/// Makes `named` on `doc` as the app would, in a history of its own,
+/// which is returned to undo it with.
+fn make(named: Named, doc: &mut Document) -> History {
+    let mut history = History::default();
+    let name = named.name.clone();
+    history
+        .apply(doc, named)
+        .unwrap_or_else(|e| panic!("{name}: {e}"));
+    history
+}
+
+/// The edit a job's output asks for, made on `doc`: its history.
+fn make_output(output: &mut JobOutput, doc: &mut Document) -> History {
+    let (name, edit) = output.edit.take().expect("an edit");
+    make(Named::new(name, edit, doc), doc)
+}
+
+/// `f` with an editor context like the app's, whose actions go to
+/// `actions`.
+fn with_context<R>(
+    doc: &Document,
+    actions: &mut Vec<ToolAction>,
+    f: impl FnOnce(EditorContext<'_>) -> R,
+) -> R {
+    with_busy_context(doc, Busy::default(), actions, f)
+}
+
+/// As [`with_context`], with `busy` keeping edits from being made, or not.
+fn with_busy_context<R>(
+    doc: &Document,
+    busy: Busy,
+    actions: &mut Vec<ToolAction>,
+    f: impl FnOnce(EditorContext<'_>) -> R,
+) -> R {
+    let (mut selection, mut transform) =
+        (SelectionSettings::default(), TransformSettings::default());
+    let mut view = ViewSettings::default();
+    let target = TransformTarget {
+        pivot: Vec3::ZERO,
+        orientation: Quat::IDENTITY,
+        selected: 0,
+        faces: 0,
+    };
+    let camera = CameraFocus {
+        target: Vec3::ZERO,
+        distance: 1.0,
+        up_frame: Quat::IDENTITY,
+        eye: Vec3::Z,
+        orthographic: false,
+        fov_y: 1.0,
+    };
+    let ctx = EditorContext::new(
+        doc,
+        &mut selection,
+        &mut transform,
+        &mut view,
+        busy,
+        target,
+        camera,
+        actions,
+    );
+    f(ctx)
+}
+
+/// Runs the menu item labelled `label` the way the app does (then the
+/// frame hooks, which make its edits), for the actions it leaves.
+fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Vec<ToolAction>> {
+    let mut actions = Vec::new();
+    let item = registry
+        .menu_items_mut()
+        .iter_mut()
+        .find(|m| m.name() == label)?;
+    let ran = with_context(doc, &mut actions, |mut ctx| {
+        item.enabled(&ctx).then(|| item.run(&mut ctx)).is_some()
+    });
+    // The frame that sends its call, and the next, which does its answer.
+    for _ in 0..2 {
+        with_context(doc, &mut actions, |mut ctx| {
+            frame_hooks_alone(registry, &mut ctx)
+        });
+    }
+    ran.then_some(actions)
+}
+
+/// Ends a frame as the app does: calls the frame hooks (which do the
+/// answers that have come), each the asker of what it asks, then, once the
+/// frame's edits would be made, has them send the calls asked for this
+/// frame, and waits for those to be answered (on the plugins' threads), so
+/// the next frame finds them. `ui` is woken by answers.
+fn frame_hooks(registry: &mut Registry, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
+    for (i, hook) in registry.frame_hooks_mut().iter_mut().enumerate() {
+        ctx.set_asker(Some(Asker::Hook(i)));
+        hook.frame(ui, ctx);
+    }
+    send_calls(registry, ui, Some(ctx.document()));
+}
+
+/// Has the frame hooks send the calls asked for since the last time, with
+/// `doc` (as the app does at the end of a frame), and waits for their
+/// answers.
+fn send_calls(registry: &mut Registry, ui: &egui::Context, doc: Option<&Document>) {
+    for hook in registry.frame_hooks_mut() {
+        hook.after_frame(ui, doc);
+    }
+    wait_for_calls();
+}
+
+/// [`frame_hooks`] outside a UI, which no answer needs to wake.
+fn frame_hooks_alone(registry: &mut Registry, ctx: &mut EditorContext<'_>) {
+    frame_hooks(registry, &egui::Context::default(), ctx);
+}
+
+/// A plugin's panel in a window of its own, as the app's dock would show
+/// it: the state of an egui_kittest harness.
+struct App {
+    registry: Registry,
+    doc: Document,
+    /// What the panel asked for, every frame's.
+    actions: Vec<ToolAction>,
+    /// What the panels drew in the scene last frame.
+    scene: SceneGeometry,
+    panel: &'static str,
+}
+
+impl App {
+    fn new(plugin: WasmPlugin, panel: &'static str) -> Self {
+        let mut registry = Registry::default();
+        registry.register(plugin);
+        Self {
+            registry,
+            doc: document(),
+            actions: Vec::new(),
+            scene: SceneGeometry::default(),
+            panel,
+        }
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let panel = self
+            .registry
+            .panels_mut()
+            .iter_mut()
+            .find(|p| p.title() == self.panel)
+            .expect("the panel is registered");
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            ctx.set_asker(Some(Asker::Panel(0)));
+            panel.ui(ui, &mut ctx)
+        });
+        // Every panel's overlay, open or not, as the viewport does.
+        let scene = ScenePainter::new(1.0);
+        let view = ViewInfo {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+        };
+        let camera = CameraFocus {
+            target: Vec3::ZERO,
+            distance: 1.0,
+            up_frame: Quat::IDENTITY,
+            eye: Vec3::Z,
+            orthographic: false,
+            fov_y: 1.0,
+        };
+        let rect = ui.max_rect();
+        let ctx = OverlayContext::new(&self.doc, ui.painter(), &scene, rect, (view, camera));
+        for panel in self.registry.panels_mut() {
+            panel.viewport_overlay(&ctx);
+        }
+        self.scene = scene.take();
+        // Last, as in the app. Its wait means what was asked this frame
+        // has its answer, and its wake-up, before the harness decides
+        // whether to step another frame.
+        let registry = &mut self.registry;
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            frame_hooks(registry, ui.ctx(), &mut ctx)
+        });
+    }
+
+    /// What the plugin's frame hook asked the app for so far, taken.
+    fn hook_asked(&mut self) -> Vec<(RequestId, Request)> {
+        let mut asked = Vec::new();
+        for action in std::mem::take(&mut self.actions) {
+            match action {
+                ToolAction::Ask {
+                    asker: Asker::Hook(0),
+                    id,
+                    request,
+                } => asked.push((id, request)),
+                other => self.actions.push(other),
+            }
+        }
+        asked
+    }
+
+    /// Hands the plugin's frame hook the answer to its request `id`, as
+    /// the app does.
+    fn answer_hook(&mut self, id: RequestId, answer: Answer) {
+        let hook = &mut self.registry.frame_hooks_mut()[0];
+        with_context(&self.doc, &mut self.actions, |mut ctx| {
+            ctx.set_asker(Some(Asker::Hook(0)));
+            hook.answered(id, answer, &mut ctx);
+        });
+    }
+
+    /// The edits asked for so far, applied to the document.
+    fn apply_edits(&mut self) {
+        for action in self.actions.drain(..) {
+            if let ToolAction::Edit(named) = action {
+                make(named, &mut self.doc);
+            }
+        }
+    }
+}
+
+fn harness(app: App) -> Harness<'static, App> {
+    Harness::new_ui_state(|ui, app: &mut App| app.draw(ui), app)
+}
+
+/// The minimal guest (`plugins/wasm-minimal`) as built for 0.2.0: only
+/// `about` and `menus`.
+fn minimal() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal-0.2.0.wasm")
+}
+
+/// The job a menu item or panel asked the app for, if any.
+fn take_job(actions: &mut Vec<ToolAction>) -> Option<Job> {
+    let k = actions
+        .iter()
+        .position(|a| matches!(a, ToolAction::RunJob(_)))?;
+    match actions.remove(k) {
+        ToolAction::RunJob(job) => Some(job),
+        _ => unreachable!(),
+    }
+}
+
+/// Runs `job` on a thread of its own, as the app does, cancelling it after
+/// `cancel` if given. On wcmp, on this one, where the plugin started, as
+/// the single-threaded web build does: nothing can cancel it there while it
+/// runs.
+fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
+    let progress = job.handle.progress().clone();
+    #[cfg(wcmp)]
+    {
+        assert!(cancel.is_none(), "jobs can't be cancelled on wcmp");
+        (job.work)(&progress)
+    }
+    #[cfg(not(wcmp))]
+    {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "wasmtime runs on the desktop only"
+        )]
+        let worker = std::thread::spawn(move || (job.work)(&progress));
+        if let Some(after) = cancel {
+            std::thread::sleep(after);
+            job.handle.cancel();
+        }
+        worker.join().expect("the job doesn't panic")
+    }
+}
+
+/// `f`'s result, run on a thread of its own as the app's loader does. On
+/// wcmp, on this one, as the single-threaded web build does: the plugin's
+/// formats run where it started there (`side.rs`).
+#[cfg_attr(
+    not(wcmp),
+    expect(
+        clippy::disallowed_methods,
+        reason = "wasmtime runs on the desktop only"
+    )
+)]
+
+fn elsewhere<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    #[cfg(wcmp)]
+    return f();
+    #[cfg(not(wcmp))]
+    std::thread::spawn(f).join().unwrap()
+}
+
+/// The selection by GPU filter among `actions`: its shader's first
+/// parameter and its label.
+fn filter_selection(actions: &[ToolAction]) -> Option<(f32, &str)> {
+    actions.iter().find_map(|a| match a {
+        ToolAction::Select(SelectionStep {
+            shape: SelectionShape::Shader(filter),
+            label,
+            ..
+        }) => Some((filter.params[0][0], label.as_deref()?)),
+        _ => None,
+    })
+}
+
+fn undo(mut history: History, doc: &mut Document) {
+    while history.undo(doc) {}
+}
+
+/// An empty folder of its own for a test's cache, `name`d after it.
+fn cache_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("plugin-cache-{name}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
