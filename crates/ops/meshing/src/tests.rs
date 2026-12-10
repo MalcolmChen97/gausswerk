@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use super::*;
 use gw_core::SplatCloud;
 use gw_core::encoding::{logit, rgb_to_sh_dc};
