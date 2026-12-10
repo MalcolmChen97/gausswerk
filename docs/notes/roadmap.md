@@ -403,6 +403,10 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 ## Code health
 
+- `app.rs` is over `conventions.rs`'s `MAX_FILE_LINES`: `GausswerkApp`'s methods there
+  go into modules by part, as `frame.rs`, `files.rs` and `gpu_sync.rs` hold theirs. Lower
+  the limit once it's split, as the next files over it are.
+
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).

@@ -279,6 +279,58 @@ fn modules_say_what_they_are_for() {
     );
 }
 
+/// The longest a file may be, in lines before its test module: a reader
+/// takes in a whole file to change one thing in it. Held where the code
+/// stood when it was set and lowered as the files over it are split, as
+/// `clippy.toml`'s thresholds are.
+const MAX_FILE_LINES: usize = 1300;
+
+/// Files longer than [`MAX_FILE_LINES`], each with why.
+const LONG_FILES: &[(&str, &str)] = &[(
+    "crates/gausswerk/src/app.rs",
+    "`GausswerkApp`'s methods that no module of their own has taken yet (roadmap, \"Code health\")",
+)];
+
+/// Files stay within [`MAX_FILE_LINES`], but for [`LONG_FILES`], which
+/// are taken off the list once they're split.
+#[test]
+fn files_stay_short() {
+    let root = root();
+    let long: Vec<_> = rust_files(&root.join("crates"))
+        .into_iter()
+        .filter(|f| !is_test_file(f))
+        .filter_map(|f| {
+            let lines = code(&f).lines().count();
+            let name = f
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            (lines > MAX_FILE_LINES).then_some((name, lines))
+        })
+        .collect();
+    let over: Vec<_> = long
+        .iter()
+        .filter(|(name, _)| !LONG_FILES.iter().any(|(f, _)| f == name))
+        .map(|(name, lines)| format!("{name}: {lines} lines"))
+        .collect();
+    assert!(
+        over.is_empty(),
+        "files over {MAX_FILE_LINES} lines before their test module (split them):\n{}",
+        over.join("\n")
+    );
+    let short: Vec<_> = LONG_FILES
+        .iter()
+        .filter(|(f, _)| !long.iter().any(|(name, _)| name == f))
+        .map(|(f, _)| *f)
+        .collect();
+    assert!(
+        short.is_empty(),
+        "files in LONG_FILES within {MAX_FILE_LINES} lines now (take them off):\n{}",
+        short.join("\n")
+    );
+}
+
 /// The app doesn't find plugins' tools, panels or menu items by name: a
 /// third party's couldn't be offered that way, and a renamed one would
 /// go missing without a word. So no string in its code (outside tests)
