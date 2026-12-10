@@ -1266,16 +1266,27 @@ mod tests {
     #[cfg(wire)]
     #[test]
     fn edits_cross_as_bytes_whole() {
+        use crate::wire::{decode, encode};
+        for edit in every_kind_of_edit() {
+            let edit = labeled("Label", edit);
+            let back: Labeled = decode(&encode(&edit)).unwrap();
+            assert_eq!(back, edit);
+        }
+    }
+
+    /// An edit of each kind `editing` makes, some kinds with more than one
+    /// of their variants.
+    #[cfg(wire)]
+    fn every_kind_of_edit() -> Vec<Edit> {
         use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
 
-        use crate::wire::{decode, encode};
         let values = SplatValues {
             opacities: Some(vec![1.0, 2.0]),
             sh_rest: Some(vec![0.5; 18]),
             sh_rest_count: 9,
             ..SplatValues::default()
         };
-        let edits = [
+        vec![
             Edit::SetStates {
                 splats: Which::Indices(vec![3, 1]),
                 change: Change::Unlock,
@@ -1403,12 +1414,7 @@ mod tests {
                 Edit::SetUnits { per_meter: None },
                 Edit::Batch(vec![Edit::RemoveLayer { layer: 0 }]),
             ]),
-        ];
-        for edit in edits {
-            let edit = labeled("Label", edit);
-            let back: Labeled = decode(&encode(&edit)).unwrap();
-            assert_eq!(back, edit);
-        }
+        ]
     }
 
     /// The edits `editing` makes undo and redo cleanly, as every edit does.

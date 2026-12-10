@@ -397,7 +397,6 @@ fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
         reason = "wasmtime runs on the desktop only"
     )
 )]
-
 fn elsewhere<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
     #[cfg(wcmp)]
     return f();
