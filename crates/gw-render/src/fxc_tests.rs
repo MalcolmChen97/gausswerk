@@ -7,7 +7,11 @@
 //! build on DX12. GPU tests usually run on Vulkan, so this translates each
 //! entry point to HLSL with naga, as wgpu does, and compiles it with FXC.
 
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
+
 use naga::back::hlsl;
+use rayon::prelude::*;
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_SKIP_OPTIMIZATION, D3DCompile};
 use windows::Win32::Graphics::Direct3D::ID3DBlob;
 use windows::core::PCSTR;
@@ -99,10 +103,21 @@ fn fxc(source: &str, entry: &str, target: &str) -> Result<(), String> {
     })
 }
 
+/// The file that marks `source`'s `entry` as compiled for `target`, by
+/// their hash: the same HLSL compiles the same, so a later run skips it.
+/// FXC takes seconds over the larger shaders, and most runs change none.
+fn passed_marker(source: &str, entry: &str, target: &str) -> PathBuf {
+    let mut hasher = DefaultHasher::new();
+    (source, entry, target).hash(&mut hasher);
+    let name = format!("{:016x}", hasher.finish());
+    std::env::temp_dir().join("gausswerk-fxc-passed").join(name)
+}
+
 /// Shader model 5.1, the highest FXC compiles and what wgpu asks of it.
 #[test]
 fn every_shader_builds_with_fxc() {
-    let mut failures = Vec::new();
+    // Each entry point as HLSL, with its label, entry name and FXC target.
+    let mut entries = Vec::new();
     for (name, source) in modules() {
         let module = naga::front::wgsl::parse_str(&source)
             .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
@@ -141,11 +156,33 @@ fn every_shader_builds_with_fxc() {
                 naga::ShaderStage::Compute => "cs",
                 other => panic!("{name} {}: no FXC target for {other:?}", entry.name),
             };
-            if let Err(e) = fxc(&hlsl_source, hlsl_entry, &format!("{stage}_5_1")) {
-                failures.push(format!("{name} {}: {e}", entry.name));
-            }
+            entries.push((
+                format!("{name} {}", entry.name),
+                hlsl_source,
+                hlsl_entry.clone(),
+                format!("{stage}_5_1"),
+            ));
         }
     }
+    // `D3DCompile` is thread-safe: the entry points compile side by side.
+    let failures: Vec<String> = entries
+        .par_iter()
+        .filter_map(|(label, source, entry, target)| {
+            let marker = passed_marker(source, entry, target);
+            if marker.exists() {
+                return None;
+            }
+            match fxc(source, entry, target) {
+                Ok(()) => {
+                    // Not marking it only costs the next run the time.
+                    let _ = std::fs::create_dir_all(marker.parent().unwrap());
+                    let _ = std::fs::write(&marker, "");
+                    None
+                }
+                Err(e) => Some(format!("{label}: {e}")),
+            }
+        })
+        .collect();
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
