@@ -77,7 +77,7 @@ impl Grid {
     /// and a margin: where its edge cut through a closed blocker, the flood
     /// fill would get inside, and the meshed part's inside would become a
     /// surface.
-    pub fn lattice(blobs: &[Blob], ids: &[u32], cells: Cells) -> Option<Self> {
+    pub(crate) fn lattice(blobs: &[Blob], ids: &[u32], cells: Cells) -> Option<Self> {
         let meshed: Vec<u32> = ids
             .iter()
             .copied()
@@ -120,7 +120,7 @@ impl Grid {
 
     /// A lattice over the same space with `factor` times larger cells (for
     /// a lattice, not a tile).
-    pub fn coarse(&self, factor: usize) -> Self {
+    pub(crate) fn coarse(&self, factor: usize) -> Self {
         let n = self.global.map(|g| (g - 1).div_ceil(factor) + 1);
         Self {
             n,
@@ -132,7 +132,7 @@ impl Grid {
     }
 
     /// The tile of this lattice with lattice samples `lo..hi` per axis.
-    pub fn tile(&self, lo: [usize; 3], hi: [usize; 3]) -> Self {
+    pub(crate) fn tile(&self, lo: [usize; 3], hi: [usize; 3]) -> Self {
         let lo: [usize; 3] = std::array::from_fn(|a| lo[a].min(self.global[a] - 1));
         let hi: [usize; 3] = std::array::from_fn(|a| hi[a].clamp(lo[a] + 1, self.global[a]));
         Self {
@@ -144,22 +144,22 @@ impl Grid {
         }
     }
 
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.n.iter().product()
     }
 
     /// Samples per z plane.
-    pub fn plane(&self) -> usize {
+    pub(crate) fn plane(&self) -> usize {
         self.n[0] * self.n[1]
     }
 
-    pub fn index(&self, x: usize, y: usize, z: usize) -> usize {
+    pub(crate) fn index(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.n[1] + y) * self.n[0] + x
     }
 
     /// The indices of sample `(x, y, z)` and those next to it (3 × 3 × 3,
     /// fewer at the grid's edges), z slowest.
-    pub fn around(&self, x: usize, y: usize, z: usize) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn around(&self, x: usize, y: usize, z: usize) -> impl Iterator<Item = usize> + '_ {
         let span = |c: usize, n: usize| c.saturating_sub(1)..(c + 2).min(n);
         let [nx, ny, nz] = self.n;
         span(z, nz).flat_map(move |dz| {
@@ -167,24 +167,24 @@ impl Grid {
         })
     }
 
-    pub fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
+    pub(crate) fn point(&self, x: usize, y: usize, z: usize) -> Vec3 {
         self.origin + Vec3::new(x as f32, y as f32, z as f32) * self.cell
     }
 
     /// The lattice index of local sample `p`.
-    pub fn global_of(&self, p: [usize; 3]) -> [usize; 3] {
+    pub(crate) fn global_of(&self, p: [usize; 3]) -> [usize; 3] {
         std::array::from_fn(|a| p[a] + self.offset[a])
     }
 
     /// Whether local sample `p` is in the lattice's padding layer.
-    pub fn is_pad(&self, p: [usize; 3]) -> bool {
+    pub(crate) fn is_pad(&self, p: [usize; 3]) -> bool {
         let g = self.global_of(p);
         (0..3).any(|a| g[a] == 0 || g[a] == self.global[a] - 1)
     }
 
     /// Local samples along `axis`, outside the padding, whose coordinate
     /// lies in `lo..=hi`.
-    pub fn samples(&self, axis: usize, lo: f32, hi: f32) -> Range<usize> {
+    pub(crate) fn samples(&self, axis: usize, lo: f32, hi: f32) -> Range<usize> {
         let o = self.origin[axis];
         let first = (1.0 - self.offset[axis] as f32).max(0.0);
         let last = (self.global[axis] as f32 - 2.0 - self.offset[axis] as f32)

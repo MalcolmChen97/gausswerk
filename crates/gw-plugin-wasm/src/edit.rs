@@ -47,6 +47,7 @@ mod wire_impls;
 
 /// The host's side of a `step` handle: which step it opened. Public
 /// because the bindings name it in their public types.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Step {
     id: u64,
 }
@@ -75,7 +76,7 @@ pub(crate) struct EditState {
 }
 
 impl EditState {
-    pub fn new(room: usize) -> Self {
+    pub(crate) fn new(room: usize) -> Self {
         Self {
             open: false,
             edits: Vec::new(),
@@ -683,6 +684,7 @@ impl Host for State {
 }
 
 /// The host's side of a `paint` handle: the settings it's been given.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct PaintSettings(Paint);
 
 impl PaintSettings {

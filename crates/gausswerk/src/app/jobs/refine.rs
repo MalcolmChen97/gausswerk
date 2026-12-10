@@ -9,7 +9,7 @@ use gw_render::train::{SplatViews, TrainJob, TrainSettings, Trained};
 
 use super::Background;
 
-pub struct RefineTask {
+pub(super) struct RefineTask {
     /// The parts not started yet, in order.
     parts: std::vec::IntoIter<RefinePart>,
     count: usize,
@@ -37,7 +37,7 @@ impl Drop for RefineTask {
 }
 
 impl RefineTask {
-    pub fn new(refine: SplatRefine) -> Self {
+    pub(super) fn new(refine: SplatRefine) -> Self {
         let SplatRefine {
             parts,
             progress,
@@ -55,7 +55,7 @@ impl RefineTask {
         }
     }
 
-    pub fn poll(
+    pub(super) fn poll(
         &mut self,
         ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,

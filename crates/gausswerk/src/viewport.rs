@@ -11,11 +11,11 @@ use gw_render::{
 };
 mod navigation;
 use self::navigation::GRID_REACH;
-pub use self::navigation::{Navigation, NavigationSettings, approach, navigate};
+pub(crate) use self::navigation::{Navigation, NavigationSettings, approach, navigate};
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.
-pub struct ViewportResources {
+pub(crate) struct ViewportResources {
     pub renderer: SplatRenderer,
     pub splats: Option<GpuSplats>,
     /// Meshes, environment lighting and the background.
@@ -32,7 +32,7 @@ pub struct ViewportResources {
 /// User-facing render options, set from the View menu (rendered with
 /// [`FrameParams::mip_filter`], [`FrameParams::rings`] and so on). In the
 /// plugin API, so View menu items can change them.
-pub use gw_plugin_api::ViewSettings;
+pub(crate) use gw_plugin_api::ViewSettings;
 
 /// One frame's draw request. egui runs `prepare`/`paint` later, during rendering.
 struct ViewportCallback {
@@ -141,14 +141,14 @@ impl CallbackTrait for ViewportCallback {
 }
 
 /// Reserves the rest of `ui` for the viewport.
-pub fn allocate(ui: &mut egui::Ui) -> egui::Response {
+pub(crate) fn allocate(ui: &mut egui::Ui) -> egui::Response {
     let rect = ui.available_rect_before_wrap();
     ui.allocate_rect(rect, egui::Sense::click_and_drag())
 }
 
 /// Everything the renderers need for one frame besides the camera.
 #[derive(Default)]
-pub struct FrameExtras {
+pub(crate) struct FrameExtras {
     pub selection: Option<SelectionRequest>,
     pub selection_preview: Option<SelectionMode>,
     /// See [`FrameParams::paint_preview`].
@@ -188,7 +188,7 @@ pub struct FrameExtras {
 /// past the viewport's edges (under the Floating theme's see-through
 /// panels), what's in `rect` landing on the same pixels as it would drawn
 /// into `rect` alone. The camera, tools and picking stay in `rect`'s terms.
-pub fn viewport_shape(
+pub(crate) fn viewport_shape(
     ctx: &egui::Context,
     rect: egui::Rect,
     render_rect: egui::Rect,

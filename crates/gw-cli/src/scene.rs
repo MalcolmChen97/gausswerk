@@ -14,7 +14,7 @@ use gw_io::project::{self, ProjectSave};
 use serde_json::Value;
 
 /// A file read into a document.
-pub struct Scene {
+pub(crate) struct Scene {
     pub path: PathBuf,
     /// What the file is, e.g. "3DGS PLY".
     pub kind: String,
@@ -27,7 +27,7 @@ pub struct Scene {
 }
 
 /// Reads a splat file or project.
-pub fn read(path: &Path) -> Result<Scene, String> {
+pub(crate) fn read(path: &Path) -> Result<Scene, String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let in_file = |e: gw_io::IoError| format!("{}: {e}", path.display());
@@ -74,7 +74,7 @@ pub fn read(path: &Path) -> Result<Scene, String> {
 /// Reads `path` to process it. Nothing selects here, so a selection saved
 /// in a project is cleared: steps that work on the selection (like
 /// decimate) would otherwise only touch that.
-pub fn read_for_edit(path: &Path) -> Result<Scene, String> {
+pub(crate) fn read_for_edit(path: &Path) -> Result<Scene, String> {
     let mut scene = read(path)?;
     for state in scene.document.edit_states(Touch::All) {
         state.set(SplatState::SELECTED, false);
@@ -84,7 +84,7 @@ pub fn read_for_edit(path: &Path) -> Result<Scene, String> {
 
 /// Adds the visible layers of `other` to `into` as layers of their own,
 /// their transforms and color adjustments baked in.
-pub fn merge(into: &mut Scene, other: Scene) -> Result<(), String> {
+pub(crate) fn merge(into: &mut Scene, other: Scene) -> Result<(), String> {
     let doc = &other.document;
     for &index in doc.layer_order() {
         let layer = &doc.layers()[index];
@@ -152,7 +152,7 @@ pub fn merge(into: &mut Scene, other: Scene) -> Result<(), String> {
 /// Writes `scene` to `path` (atomically: an error leaves what was there),
 /// in the format its extension names. Projects keep the layers; splat
 /// formats get what's visible, flattened. Returns a note for the log.
-pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
+pub(crate) fn write(scene: Scene, path: &Path) -> Result<String, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy();
     let in_file = |e: String| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
@@ -214,7 +214,10 @@ pub fn write(scene: Scene, path: &Path) -> Result<String, String> {
 
 /// World-space positions of the drawn splats: every `step`th one, and the
 /// exact bounds of all of them.
-pub fn world_positions(doc: &Document, step: usize) -> (Vec<[f32; 3]>, Option<(Vec3, Vec3)>) {
+pub(crate) fn world_positions(
+    doc: &Document,
+    step: usize,
+) -> (Vec<[f32; 3]>, Option<(Vec3, Vec3)>) {
     let matrices: Vec<_> = (0..doc.layers().len())
         .map(|l| doc.layer_matrix(l))
         .collect();
@@ -241,14 +244,14 @@ pub fn world_positions(doc: &Document, step: usize) -> (Vec<[f32; 3]>, Option<(V
 
 /// Center and radius of the bulk of the drawn splats (2nd–98th percentile
 /// per axis, so floaters don't count).
-pub fn bulk(doc: &Document) -> Option<(Vec3, f32)> {
+pub(crate) fn bulk(doc: &Document) -> Option<(Vec3, f32)> {
     // A sample is plenty for percentiles.
     let step = (doc.splats().len() / 200_000).max(1);
     gw_core::bounds::robust_bounds(&world_positions(doc, step).0)
 }
 
 /// The file name without its extension.
-pub fn stem(path: &Path) -> String {
+pub(crate) fn stem(path: &Path) -> String {
     path.file_stem()
         .unwrap_or_default()
         .to_string_lossy()
@@ -256,7 +259,7 @@ pub fn stem(path: &Path) -> String {
 }
 
 /// `n` with thousands separators: 1,234,567.
-pub fn count(n: usize) -> String {
+pub(crate) fn count(n: usize) -> String {
     let digits = n.to_string();
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {

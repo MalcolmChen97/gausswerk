@@ -32,7 +32,7 @@ use super::{MeshDraw, SceneFrame, SceneRenderer};
 use crate::splat::{self, ContactShadowBatch, FrameParams, GpuSplats, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
-pub const DIRECTIONS: usize = 64;
+pub(super) const DIRECTIONS: usize = 64;
 /// Sky directions the mesh shader's `sky_visibility` takes at most (the
 /// mesh-to-splat bake samples more than the viewport).
 pub(super) const MAX_DIRECTIONS: usize = 128;

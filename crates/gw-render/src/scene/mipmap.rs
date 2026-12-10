@@ -10,7 +10,7 @@ pub(crate) struct MipGenerator {
 }
 
 impl MipGenerator {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("mipmap.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("mipmap.wgsl").into()),
@@ -31,7 +31,7 @@ impl MipGenerator {
     /// Records filling every mip level of `texture` below the first, which
     /// must already hold the image. The texture needs `RENDER_ATTACHMENT`
     /// and `TEXTURE_BINDING` usage.
-    pub fn generate(
+    pub(crate) fn generate(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,

@@ -33,13 +33,13 @@ fn basis(l: usize, d: DVec3) -> Vec<f64> {
 /// `Σ (D a)_k Y_k(d) = Σ a_k Y_k(Rᵀ d)` for all `d`. It's found numerically,
 /// by least squares over sample directions, which avoids long Wigner-D
 /// formulas.
-pub struct ShRotation {
+pub(crate) struct ShRotation {
     /// `matrices[l - 1]` is row-major, (2l+1) × (2l+1).
     matrices: [Vec<f32>; 3],
 }
 
 impl ShRotation {
-    pub fn new(rotation: Mat3) -> Self {
+    pub(crate) fn new(rotation: Mat3) -> Self {
         let r_inv = rotation.as_dmat3().transpose();
         // Fibonacci sphere: many well-spread directions, so the fit is well posed.
         let samples: Vec<DVec3> = crate::sampling::sphere_directions(32)
@@ -69,7 +69,7 @@ impl ShRotation {
 
     /// Rotates one splat's coefficients in place. `rest` holds `rest.len() / 3`
     /// coefficients per channel, in PLY order (channel-major).
-    pub fn apply(&self, rest: &mut [f32]) {
+    pub(crate) fn apply(&self, rest: &mut [f32]) {
         let per_channel = rest.len() / 3;
         let mut tmp = [0f32; 7];
         for channel in rest.chunks_exact_mut(per_channel) {

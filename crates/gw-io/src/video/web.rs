@@ -73,7 +73,7 @@ extern "C" {
 
 /// Whether the browser has an encoder (only on secure pages, in browsers
 /// with WebCodecs).
-pub fn available() -> bool {
+pub(crate) fn available() -> bool {
     Reflect::has(&js_sys::global(), &"VideoEncoder".into()).unwrap_or(false)
 }
 
@@ -89,7 +89,7 @@ thread_local! {
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// An encoder of the browser's, by the id it's kept under.
-pub struct Browser {
+pub(crate) struct Browser {
     id: u64,
     frames: u32,
 }
@@ -165,7 +165,7 @@ fn config(settings: &VideoSettings, codec: Codec, level: u8) -> Object {
 }
 
 impl Browser {
-    pub fn new(settings: VideoSettings) -> Result<Self, VideoError> {
+    pub(crate) fn new(settings: VideoSettings) -> Result<Self, VideoError> {
         if !available() {
             return Err(VideoError("this browser has no video encoder".into()));
         }
@@ -229,7 +229,7 @@ impl Browser {
     }
 
     /// Hands the browser the next frame, `rgba` as big as the video.
-    pub fn push(&mut self, rgba: &[u8]) -> Result<(), VideoError> {
+    pub(crate) fn push(&mut self, rgba: &[u8]) -> Result<(), VideoError> {
         let state = self.state()?;
         let mut state = state.borrow_mut();
         state.check()?;
@@ -262,7 +262,7 @@ impl Browser {
 
     /// Whether frames wait: for the browser to choose its codec, or to
     /// encode those it has.
-    pub fn is_busy(&self) -> bool {
+    pub(crate) fn is_busy(&self) -> bool {
         let Ok(state) = self.state() else {
             return false;
         };
@@ -277,7 +277,7 @@ impl Browser {
     }
 
     /// Asks the browser to finish encoding what it has.
-    pub fn flush(&mut self) -> Result<(), VideoError> {
+    pub(crate) fn flush(&mut self) -> Result<(), VideoError> {
         let state = self.state()?;
         {
             let mut s = state.borrow_mut();
@@ -292,7 +292,7 @@ impl Browser {
     }
 
     /// Whether every frame is encoded, once [`Browser::flush`] was called.
-    pub fn is_done(&self) -> Result<bool, VideoError> {
+    pub(crate) fn is_done(&self) -> Result<bool, VideoError> {
         let state = self.state()?;
         let state = state.borrow();
         state.check()?;
@@ -300,7 +300,7 @@ impl Browser {
     }
 
     /// The track the browser's frames made.
-    pub fn take_track(&mut self) -> Result<Mp4Track, VideoError> {
+    pub(crate) fn take_track(&mut self) -> Result<Mp4Track, VideoError> {
         let state = self.state()?;
         let mut state = state.borrow_mut();
         state.check()?;

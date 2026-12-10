@@ -85,7 +85,7 @@ pub(crate) struct SelectPipeline {
 }
 
 impl SelectPipeline {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("select.wgsl"),
             source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
@@ -242,13 +242,13 @@ pub(crate) struct SelectFrame<'a> {
 
 impl SelectFrame<'_> {
     /// The viewport size in whole pixels, at least 1 × 1.
-    pub fn size(&self) -> [u32; 2] {
+    pub(crate) fn size(&self) -> [u32; 2] {
         self.viewport_px.map(|v| (v.round() as u32).max(1))
     }
 }
 
 impl SelectionBuffers {
-    pub fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         pipeline: &SelectPipeline,
         centers: &wgpu::Buffer,
@@ -328,12 +328,12 @@ impl SelectionBuffers {
         }
     }
 
-    pub fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.empty || self.readback.busy()
     }
 
     /// The viewport-sized images, made (or remade) for `size`.
-    pub fn targets(
+    pub(crate) fn targets(
         &mut self,
         device: &wgpu::Device,
         pipeline: &SelectPipeline,
@@ -347,13 +347,13 @@ impl SelectionBuffers {
 
     /// Starts mapping the staging buffer if last frame copied into it. Must run
     /// after that frame's commands were submitted, hence one frame later.
-    pub fn start_readback(&mut self) {
+    pub(crate) fn start_readback(&mut self) {
         self.readback.start();
     }
 
     /// Makes the next poll report a finished selection without hits (there
     /// are no splats to test).
-    pub fn answer_empty(&mut self) {
+    pub(crate) fn answer_empty(&mut self) {
         if !self.readback.busy() {
             self.empty = true;
         }
@@ -362,7 +362,7 @@ impl SelectionBuffers {
     /// Records one selection dispatch (and the readback copy if `finish`).
     /// With the Surface depth limit, the surface image must have been drawn
     /// into [`SelectionBuffers::targets`] already.
-    pub fn encode(
+    pub(crate) fn encode(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -451,7 +451,7 @@ impl SelectionBuffers {
     /// Starts recording a selection step: clears the hits if it begins a
     /// stroke. Returns `false` (record nothing) while the previous stroke
     /// is still being read back.
-    pub fn begin(
+    pub(crate) fn begin(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         request: &SelectionRequest,
@@ -470,14 +470,14 @@ impl SelectionBuffers {
 
     /// Ends recording a selection step whose hits were added after
     /// [`SelectionBuffers::begin`]: copies them for readback if it finishes the stroke.
-    pub fn end(&mut self, encoder: &mut wgpu::CommandEncoder, request: &SelectionRequest) {
+    pub(crate) fn end(&mut self, encoder: &mut wgpu::CommandEncoder, request: &SelectionRequest) {
         if request.finish {
             self.readback.copy(encoder, &self.hits);
         }
     }
 
     /// Returns the hit bitset once a finished stroke has been read back.
-    pub fn poll(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
+    pub(crate) fn poll(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
         if std::mem::take(&mut self.empty) {
             return Some(Vec::new());
         }

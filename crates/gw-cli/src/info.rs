@@ -8,7 +8,7 @@ use crate::run::expand;
 use crate::scene::{self, Scene, count};
 
 #[derive(clap::Args)]
-pub struct InfoArgs {
+pub(crate) struct InfoArgs {
     /// Splat files (.ply, .spz, .splat, .sog, .ksplat, .glb) or projects
     /// (.gwproj). Wildcards are expanded: "scans/*.ply".
     #[arg(required = true)]
@@ -18,7 +18,7 @@ pub struct InfoArgs {
     json: bool,
 }
 
-pub fn run(args: &InfoArgs) -> Result<(), String> {
+pub(crate) fn run(args: &InfoArgs) -> Result<(), String> {
     let mut failed = 0;
     let mut all = Vec::new();
     for path in expand(&args.inputs)? {

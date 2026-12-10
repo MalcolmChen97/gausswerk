@@ -48,7 +48,7 @@ pub(crate) struct FaceIdRenderer {
 }
 
 impl FaceIdRenderer {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(super) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("face_ids.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("face_ids.wgsl").into()),
@@ -136,7 +136,7 @@ impl FaceIdRenderer {
     /// `u32::MAX` where none is) of `draws` seen through `view_proj`, `size`
     /// pixels big. Waits for the GPU. `None` if a draw's primitive isn't in
     /// `cache` or is too big to bind, or the image too big for a texture.
-    pub fn render(
+    pub(super) fn render(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

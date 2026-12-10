@@ -10,7 +10,7 @@ use crate::steps::{self, Options, Step, StepArgs};
 const STEM: &str = "{stem}";
 
 #[derive(clap::Args)]
-pub struct RunArgs {
+pub(crate) struct RunArgs {
     /// Splat files (.ply, .spz, .splat, .sog, .ksplat, .glb) or projects
     /// (.gwproj). Wildcards are expanded: "scans/*.ply".
     #[arg(required = true)]
@@ -45,7 +45,7 @@ struct Job {
     output: PathBuf,
 }
 
-pub fn run(args: &RunArgs, steps: Vec<Step>) -> Result<(), String> {
+pub(crate) fn run(args: &RunArgs, steps: Vec<Step>) -> Result<(), String> {
     let jobs = plan(args)?;
     let options = Options {
         color_detail: args.color_detail,
@@ -159,7 +159,7 @@ fn run_job(
 
 /// The input paths, with wildcards expanded (shells on Windows leave that
 /// to the program). A pattern that matches nothing is an error.
-pub fn expand(inputs: &[String]) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn expand(inputs: &[String]) -> Result<Vec<PathBuf>, String> {
     let mut paths = Vec::new();
     for input in inputs {
         if !input.contains(['*', '?', '[']) {

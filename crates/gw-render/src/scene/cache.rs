@@ -23,7 +23,7 @@ pub(crate) struct Vertex {
 }
 
 impl Vertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    pub(super) const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
         0 => Float32x3,
         1 => Float32x3,
         2 => Float32x2,
@@ -32,7 +32,7 @@ impl Vertex {
         5 => Float32x4,
     ];
 
-    pub fn layout() -> wgpu::VertexBufferLayout<'static> {
+    pub(super) fn layout() -> wgpu::VertexBufferLayout<'static> {
         wgpu::VertexBufferLayout {
             array_stride: size_of::<Self>() as u64,
             step_mode: wgpu::VertexStepMode::Vertex,
@@ -94,7 +94,7 @@ pub(crate) struct MeshCache {
 }
 
 impl MeshCache {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
         let pixel = |label, rgba: [u8; 4]| {
             device
                 .create_texture_with_data(
@@ -163,7 +163,7 @@ impl MeshCache {
 
     /// Uploads whatever `scenes` and `subsets` use that isn't on the GPU
     /// yet, and drops what none of them uses any more.
-    pub fn sync<'a>(
+    pub(super) fn sync<'a>(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Color32, CornerRadius, FontData, FontFamily, Margin, Stroke, Visuals};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Theme {
+pub(crate) enum Theme {
     /// The default: the viewport fills the window and the panels are
     /// see-through cards over it, with a violet accent and its own fonts
     /// (Manrope, JetBrains Mono). See [`Theme::floating`].
@@ -36,7 +36,7 @@ const CARD_RADIUS: u8 = 12;
 
 impl Theme {
     /// In the order Preferences lists them, the default first.
-    pub const ALL: [Theme; 6] = [
+    pub(crate) const ALL: [Theme; 6] = [
         Self::Floating,
         Self::Graphite,
         Self::Dark,
@@ -45,7 +45,7 @@ impl Theme {
         Self::Light,
     ];
 
-    pub fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Graphite => "Graphite",
             Self::Dark => "Dark",
@@ -60,11 +60,11 @@ impl Theme {
     /// and the column being see-through cards over it. The
     /// part of the viewport no panel covers stays the viewport for the
     /// camera, tools and picking.
-    pub fn floating(self) -> bool {
+    pub(crate) fn floating(self) -> bool {
         self == Self::Floating
     }
 
-    pub fn apply(self, ctx: &egui::Context) {
+    pub(crate) fn apply(self, ctx: &egui::Context) {
         let theme = if self == Self::Light {
             egui::Theme::Light
         } else {
@@ -144,7 +144,7 @@ impl Theme {
 
     /// The column's card: rounded in the Floating theme, square in the
     /// others.
-    pub fn card_frame(self, style: &egui::Style) -> egui::Frame {
+    pub(crate) fn card_frame(self, style: &egui::Style) -> egui::Frame {
         let radius = if self.floating() { CARD_RADIUS } else { 0 };
         egui::Frame::new()
             .fill(style.visuals.panel_fill)
@@ -154,7 +154,7 @@ impl Theme {
     /// The frame of a bar over the viewport (the top bar, the tool
     /// options): in the Floating theme a card `outer` away from
     /// what's around it, else `None` (the panel's own frame).
-    pub fn bar_frame(self, style: &egui::Style, outer: Margin) -> Option<egui::Frame> {
+    pub(crate) fn bar_frame(self, style: &egui::Style, outer: Margin) -> Option<egui::Frame> {
         self.floating().then(|| {
             egui::Frame::new()
                 .fill(style.visuals.panel_fill)
@@ -167,7 +167,7 @@ impl Theme {
     /// What floats over the viewport (its bars and panels): a rounded card
     /// in every theme, outlined in those whose viewport has edges of its own
     /// rather than the Floating theme's backdrop.
-    pub fn float_frame(self, style: &egui::Style) -> egui::Frame {
+    pub(crate) fn float_frame(self, style: &egui::Style) -> egui::Frame {
         let frame = egui::Frame::new()
             .fill(style.visuals.panel_fill)
             .corner_radius(CornerRadius::same(CARD_RADIUS));
@@ -179,7 +179,7 @@ impl Theme {
     }
 
     /// The gap the Floating theme leaves between cards and around them.
-    pub fn floating_gap() -> i8 {
+    pub(crate) fn floating_gap() -> i8 {
         FLOATING_GAP
     }
 
@@ -188,7 +188,7 @@ impl Theme {
     /// on dark), tinted like the theme, a little lighter at the top. The
     /// dark themes' stay at most 40, which the app tests take as "nothing
     /// drawn here".
-    pub fn viewport_background(self) -> ([u8; 3], [u8; 3]) {
+    pub(crate) fn viewport_background(self) -> ([u8; 3], [u8; 3]) {
         match self {
             Self::Graphite | Self::Dark => ([20, 20, 21], [35, 36, 39]),
             Self::Midnight => ([10, 12, 18], [22, 28, 40]),

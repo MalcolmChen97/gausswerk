@@ -126,7 +126,7 @@ pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
 /// `[method]resolver.resolve`). Always [`Right::Scene`], and one for each
 /// function that adds one. Other packages' imports (the WASI the host
 /// stubs, which grants nothing but stderr) add none.
-pub fn rights_of<I, N, F, S>(imports: I) -> BTreeSet<Right>
+pub(crate) fn rights_of<I, N, F, S>(imports: I) -> BTreeSet<Right>
 where
     I: IntoIterator<Item = (N, F)>,
     N: AsRef<str>,

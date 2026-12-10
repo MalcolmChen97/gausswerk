@@ -243,7 +243,7 @@ pub(super) struct MassGate<'a> {
 }
 
 impl MassGate<'_> {
-    pub fn allows(&self, p: Vec3) -> bool {
+    pub(crate) fn allows(&self, p: Vec3) -> bool {
         sample_at(self.grid, p).is_some_and(|i| self.near[i])
     }
 }
@@ -750,7 +750,7 @@ impl Tsdf {
     /// how many views saw the sample. Steeper than the truncation: a ramp
     /// over all of it leaves a thin sheet seen from one side (a lawn) less
     /// solid than its splats under the surface, and the blur removes it.
-    pub fn blend_into(&self, field: &mut [f32], level: f32, cell: f32) {
+    pub(crate) fn blend_into(&self, field: &mut [f32], level: f32, cell: f32) {
         for (i, v) in field.iter_mut().enumerate() {
             let w = self.weight[i];
             if w <= 0.0 {
@@ -772,7 +772,7 @@ impl Tsdf {
     }
 
     /// Whether sample `i` was seen well enough to override the opacity field.
-    pub fn is_seen(&self, i: usize) -> bool {
+    pub(crate) fn is_seen(&self, i: usize) -> bool {
         self.weight[i] >= FULL_WEIGHT
     }
 }

@@ -13,7 +13,7 @@ use super::GausswerkApp;
 use super::toasts::Notice;
 
 /// A file name without its extension.
-pub fn file_stem(name: &str) -> &str {
+pub(super) fn file_stem(name: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 

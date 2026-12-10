@@ -398,7 +398,12 @@ impl AddLayer {
     /// `data` has them in, so they draw as fast as a file's
     /// ([`SplatCloud::morton_order`]): refer to the new splats as a layer,
     /// not by where they were in `data`.
-    pub fn new(name: impl Into<String>, mut data: SplatCloud, layer: Layer, select: bool) -> Self {
+    pub(crate) fn new(
+        name: impl Into<String>,
+        mut data: SplatCloud,
+        layer: Layer,
+        select: bool,
+    ) -> Self {
         // Here rather than in `apply`, so that a redo doesn't do it again.
         let order = data.morton_order();
         data.permute(&order);
@@ -412,7 +417,7 @@ impl AddLayer {
     }
 
     /// Adds a mesh layer (`layer` holds the scene).
-    pub fn mesh(name: impl Into<String>, layer: Layer) -> Self {
+    pub(crate) fn mesh(name: impl Into<String>, layer: Layer) -> Self {
         Self::new(name, SplatCloud::with_capacity(0, 0), layer, false)
     }
 }
@@ -459,7 +464,7 @@ pub(crate) struct SetLayerOrder {
 impl SetLayerOrder {
     /// Moves `layer` right above (or below) layer `target` in the shown
     /// order; `None` if that changes nothing.
-    pub fn moving(doc: &Document, layer: usize, target: usize, above: bool) -> Option<Self> {
+    pub(crate) fn moving(doc: &Document, layer: usize, target: usize, above: bool) -> Option<Self> {
         let old = doc.layer_order().to_vec();
         if layer == target || !old.contains(&target) {
             return None;
@@ -515,7 +520,7 @@ pub(crate) struct RemoveLayer {
 }
 
 impl RemoveLayer {
-    pub fn new(index: usize) -> Self {
+    pub(crate) fn new(index: usize) -> Self {
         Self {
             index,
             old_active: 0,
@@ -569,7 +574,7 @@ enum MergeKind {
 impl MergeLayer {
     /// Returns `None` if `src` and `dst` are the same layer or hold
     /// different kinds of content (splats and meshes don't mix).
-    pub fn new(doc: &Document, src: usize, dst: usize) -> Option<Self> {
+    pub(crate) fn new(doc: &Document, src: usize, dst: usize) -> Option<Self> {
         let (s, d) = (&doc.layers()[src], &doc.layers()[dst]);
         if src == dst || !s.same_kind(d) {
             return None;

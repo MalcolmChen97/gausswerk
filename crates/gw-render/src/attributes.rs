@@ -75,7 +75,7 @@ pub(crate) struct AttributePipelines {
 }
 
 impl AttributePipelines {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("attributes.wgsl"),
             source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
@@ -129,7 +129,7 @@ pub(crate) struct AttributeBuffers {
 }
 
 impl AttributeBuffers {
-    pub fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         pipelines: &AttributePipelines,
         inputs: AttributeInputs<'_>,
@@ -186,7 +186,7 @@ impl AttributeBuffers {
     /// Records the filter, which adds the splats of `layer` (any layer's for
     /// `None`) passing it to the hit bitset (cleared first by the selection
     /// if it begins a stroke).
-    pub fn encode_filter(
+    pub(crate) fn encode_filter(
         &self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
@@ -216,14 +216,14 @@ impl AttributeBuffers {
         pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
     }
 
-    pub fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.asked.is_some()
     }
 
     /// Records counting the histograms of `layer`'s splats (any layer's for
     /// `None`) and copying them for readback. Ignored while earlier ones
     /// are still being read back.
-    pub fn encode_histograms(
+    pub(crate) fn encode_histograms(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
@@ -264,12 +264,12 @@ impl AttributeBuffers {
     }
 
     /// Starts mapping the staging buffer if last frame copied into it.
-    pub fn start_readback(&mut self) {
+    pub(crate) fn start_readback(&mut self) {
         self.readback.start();
     }
 
     /// The histograms asked for last, once they have been read back.
-    pub fn poll(&mut self, device: &wgpu::Device) -> Option<Histograms> {
+    pub(crate) fn poll(&mut self, device: &wgpu::Device) -> Option<Histograms> {
         if std::mem::take(&mut self.empty) {
             let request = self.asked.take()?;
             return Some(decode(&[0; HISTOGRAM_WORDS], &request));

@@ -17,10 +17,10 @@ use wasmparser::{Parser, Payload};
 use crate::rights::Right;
 
 /// The custom section's name.
-pub const SECTION: &str = "gausswerk:manifest";
+pub(crate) const SECTION: &str = "gausswerk:manifest";
 
 /// The most bytes a manifest may have.
-pub const MAX_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_BYTES: usize = 16 * 1024;
 
 /// A plugin's manifest, checked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -60,7 +60,7 @@ struct Raw {
 }
 
 /// The manifest in `component` (a component's bytes), if it has one.
-pub fn read(component: &[u8]) -> Result<Option<Manifest>, String> {
+pub(crate) fn read(component: &[u8]) -> Result<Option<Manifest>, String> {
     // `parse_all` goes into the core modules inside the component too: a
     // section a Rust plugin adds (`#[link_section]`) lands in its module.
     let mut found = None;
@@ -79,7 +79,7 @@ pub fn read(component: &[u8]) -> Result<Option<Manifest>, String> {
 }
 
 /// A manifest from its section's bytes, checked.
-pub fn parse(bytes: &[u8]) -> Result<Manifest, String> {
+pub(crate) fn parse(bytes: &[u8]) -> Result<Manifest, String> {
     if bytes.len() > MAX_BYTES {
         return Err(format!("larger than {} kB", MAX_BYTES / 1024));
     }

@@ -14,12 +14,12 @@ use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{MeshFile, MeshScene};
 use gw_plugin_api::{MeshFormat, ProjectFormat, Scene, SplatFormat, WriteSeek};
-pub use gw_plugin_kit::formats::FileFormats as Formats;
+pub(crate) use gw_plugin_kit::formats::FileFormats as Formats;
 use gw_plugin_kit::formats::Reader;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LoadMode {
+pub(crate) enum LoadMode {
     /// Replace the scene.
     Open,
     /// Add as a new layer.
@@ -29,7 +29,7 @@ pub enum LoadMode {
 }
 
 /// What a loaded file holds.
-pub enum Content {
+pub(crate) enum Content {
     Splats {
         cloud: SplatCloud,
         /// The file says it was trained with anti-aliasing (Mip-Splatting).
@@ -47,7 +47,7 @@ pub enum Content {
     },
 }
 
-pub struct Loaded {
+pub(crate) struct Loaded {
     pub name: String,
     /// Where the file is, natively (projects are saved back there).
     pub path: Option<std::path::PathBuf>,
@@ -57,7 +57,7 @@ pub struct Loaded {
 
 /// How a file's read or write ended. `Err` holds a message for the user; an
 /// empty one means the user cancelled.
-pub enum FileResult {
+pub(crate) enum FileResult {
     // Boxed: a `Loaded` is big, and results wait in a channel.
     Loaded(Result<Box<Loaded>, String>),
     Saved(Result<String, String>),
@@ -68,7 +68,7 @@ pub enum FileResult {
 /// A file being written: natively whole or not at all, to a temporary file
 /// renamed over the target once it's complete (`gw_io::atomic`); on the web
 /// to memory, then downloaded.
-pub struct Saving {
+pub(crate) struct Saving {
     id: u64,
     /// The file's name, without its folder.
     pub name: String,
@@ -78,7 +78,7 @@ pub struct Saving {
 
 impl Saving {
     /// Bytes written so far.
-    pub fn written(&self) -> u64 {
+    pub(crate) fn written(&self) -> u64 {
         #[cfg(not(target_arch = "wasm32"))]
         return self.save.written();
         #[cfg(target_arch = "wasm32")]
@@ -86,7 +86,7 @@ impl Saving {
     }
 }
 
-pub struct Loader {
+pub(crate) struct Loader {
     /// Results, with the id of the save they finish.
     tx: Sender<(Option<u64>, FileResult)>,
     rx: Receiver<(Option<u64>, FileResult)>,
@@ -127,7 +127,7 @@ fn extension(name: &str) -> String {
 }
 
 /// Whether `format` is Gausswerk's own projects.
-pub fn is_native(format: &dyn ProjectFormat) -> bool {
+pub(crate) fn is_native(format: &dyn ProjectFormat) -> bool {
     format.extensions().contains(&gw_io::project::EXTENSION)
 }
 
@@ -301,7 +301,7 @@ fn parse_in_background(
 }
 
 impl Loader {
-    pub fn new(formats: Formats) -> Self {
+    pub(crate) fn new(formats: Formats) -> Self {
         let (tx, rx) = channel();
         Self {
             tx,
@@ -323,30 +323,30 @@ impl Loader {
         not(feature = "wasm-plugins"),
         expect(dead_code, reason = "only sandboxed plugins register formats late")
     )]
-    pub fn set_formats(&mut self, formats: Formats) {
+    pub(crate) fn set_formats(&mut self, formats: Formats) {
         self.formats = formats;
     }
 
     /// Whether a file is being read or written (tests wait for that).
     #[cfg_attr(not(test), expect(dead_code, reason = "only tests wait for it"))]
-    pub fn is_busy(&self) -> bool {
+    pub(crate) fn is_busy(&self) -> bool {
         self.pending > 0
     }
 
     /// Whether a file is being read.
-    pub fn is_loading(&self) -> bool {
+    pub(crate) fn is_loading(&self) -> bool {
         self.pending > self.saves.len()
     }
 
     /// The files being written, oldest first.
-    pub fn saves(&self) -> &[Saving] {
+    pub(crate) fn saves(&self) -> &[Saving] {
         &self.saves
     }
 
     /// Gives up on the files being written, for quitting without waiting:
     /// their targets stay as they were, and their temporary files are
     /// removed if they can be.
-    pub fn abandon_saves(&mut self) {
+    pub(crate) fn abandon_saves(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         for saving in &self.saves {
             saving.save.cancel();
@@ -354,7 +354,7 @@ impl Loader {
     }
 
     /// Returns a finished job, if any.
-    pub fn poll(&mut self) -> Option<FileResult> {
+    pub(crate) fn poll(&mut self) -> Option<FileResult> {
         // Only the UI thread can make the browser download a file.
         #[cfg(target_arch = "wasm32")]
         while let Ok(Download {
@@ -409,7 +409,7 @@ impl Loader {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
+    pub(crate) fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
         let (label, extensions) = self.filter(mode);
         // The native dialog is modal anyway, so blocking the UI thread here is fine.
         let path = rfd::FileDialog::new()
@@ -421,7 +421,7 @@ impl Loader {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
+    pub(crate) fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
         let (label, mut extensions) = self.filter(mode);
         // Files that the chosen ones refer to can be picked along with them.
         if mode != LoadMode::Environment {
@@ -476,7 +476,12 @@ impl Loader {
     /// Reads `path` on another thread. A reader that panics ends the load
     /// with an error, so the app doesn't wait for it forever.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_path(&mut self, ctx: &egui::Context, path: std::path::PathBuf, mode: LoadMode) {
+    pub(crate) fn load_path(
+        &mut self,
+        ctx: &egui::Context,
+        path: std::path::PathBuf,
+        mode: LoadMode,
+    ) {
         self.pending += 1;
         let tx = self.tx.clone();
         let crash_tx = self.tx.clone();
@@ -520,7 +525,7 @@ impl Loader {
 
     /// Starts loading any files dropped onto the window. Files that others
     /// refer to (materials, textures) are found by those, not loaded alone.
-    pub fn handle_dropped_files(&mut self, ctx: &egui::Context, mode: LoadMode) {
+    pub(crate) fn handle_dropped_files(&mut self, ctx: &egui::Context, mode: LoadMode) {
         let dropped = ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files));
         if dropped.is_empty() {
             return;
@@ -584,7 +589,7 @@ impl Loader {
 
     /// Asks where to save, then writes `cloud` as `format`. Returns whether
     /// it's being saved (not if the user cancelled).
-    pub fn save_dialog(
+    pub(crate) fn save_dialog(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
@@ -603,7 +608,7 @@ impl Loader {
 
     /// Asks where to save, then writes `scene` as `format`. Returns whether
     /// it's being saved.
-    pub fn save_mesh_dialog(
+    pub(crate) fn save_mesh_dialog(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
@@ -624,7 +629,7 @@ impl Loader {
     /// it's being saved (not if the user cancelled); `done(..)` follows then
     /// ([`FileResult::ProjectSaved`] for Save Project, else
     /// [`FileResult::Saved`]).
-    pub fn save_scene(
+    pub(crate) fn save_scene(
         &mut self,
         ctx: &egui::Context,
         suggested_name: &str,
@@ -770,7 +775,7 @@ impl Loader {
 /// written whole or not at all (`gw_io::atomic`), on the thread that
 /// writes it.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn disk_file(path: std::path::PathBuf) -> gw_plugin_api::FileTarget {
+pub(crate) fn disk_file(path: std::path::PathBuf) -> gw_plugin_api::FileTarget {
     struct Disk(std::path::PathBuf);
 
     impl gw_plugin_api::FileSink for Disk {
@@ -791,7 +796,7 @@ impl Loader {
     /// A plugin's file ([`gw_plugin_api::Request::SaveFile`]) downloaded as
     /// `name`: written to memory (on a worker in the threaded build), then
     /// downloaded by `poll`, as only the UI thread can.
-    pub fn download_file(&self, name: &str) -> gw_plugin_api::FileTarget {
+    pub(crate) fn download_file(&self, name: &str) -> gw_plugin_api::FileTarget {
         struct Memory {
             name: String,
             tx: Sender<PluginFile>,

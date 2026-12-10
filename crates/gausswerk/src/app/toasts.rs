@@ -8,7 +8,7 @@
 
 use eframe::egui;
 /// The app's notices are the ones plugins give (`EditorContext::notify`).
-pub use gw_plugin_api::Notice;
+pub(super) use gw_plugin_api::Notice;
 use gw_plugin_api::icons;
 
 use super::GausswerkApp;
@@ -62,7 +62,7 @@ struct Toast {
 
 /// A toast's button.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Offer {
+pub(super) enum Offer {
     /// Undo, for the edit that left the document at this revision: shown
     /// while nothing else has changed the document.
     Undo(u64),
@@ -73,7 +73,7 @@ pub enum Offer {
 
 /// What a click on a toast's button asks for.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Clicked {
+pub(super) enum Clicked {
     Undo,
     /// Open the command panel of this title.
     Adjust(String),
@@ -88,7 +88,7 @@ const FADE: f32 = 0.4;
 pub(super) const WIDTH: f32 = 320.0;
 
 #[derive(Default)]
-pub struct Toasts {
+pub(super) struct Toasts {
     /// The last thing said (a notice, a remark, what a file holds), shown
     /// on the viewport while no file is open.
     pub(super) status: String,
@@ -102,14 +102,14 @@ pub struct Toasts {
 
 impl Toasts {
     /// No toasts yet, with `status` as the last thing said.
-    pub fn new(status: String) -> Self {
+    pub(super) fn new(status: String) -> Self {
         Self {
             status,
             ..Self::default()
         }
     }
 
-    pub fn push(&mut self, notice: Notice, text: impl Into<String>) {
+    pub(super) fn push(&mut self, notice: Notice, text: impl Into<String>) {
         let text = text.into();
         if notice == Notice::Error {
             self.messages.push(text.clone());
@@ -135,7 +135,7 @@ impl Toasts {
     /// Says `text` in passing: in the remark shown, if there is one, which
     /// then starts its time again, else in a new one. The same text again
     /// changes nothing, so a source may say it every frame.
-    pub fn remark(&mut self, text: impl Into<String>) {
+    pub(super) fn remark(&mut self, text: impl Into<String>) {
         let text = text.into();
         match self.list.iter_mut().find(|t| t.remark) {
             Some(toast) if toast.text == text => {}
@@ -153,30 +153,30 @@ impl Toasts {
     }
 
     /// Takes away the toast showing `text`, if there is one.
-    pub fn dismiss(&mut self, text: &str) {
+    pub(super) fn dismiss(&mut self, text: &str) {
         self.list.retain(|t| t.text != text);
     }
 
     /// Gives the newest toast a button (`Offer`).
-    pub fn offer(&mut self, offer: Offer) {
+    pub(super) fn offer(&mut self, offer: Offer) {
         if let Some(toast) = self.list.last_mut() {
             toast.offer = Some(offer);
         }
     }
 
     /// The errors said, oldest first (Help → Messages).
-    pub fn messages(&self) -> &[String] {
+    pub(super) fn messages(&self) -> &[String] {
         &self.messages
     }
 
     /// Forgets the errors said.
-    pub fn clear_messages(&mut self) {
+    pub(super) fn clear_messages(&mut self) {
         self.messages.clear();
     }
 
     /// The texts shown, oldest first. For tests.
     #[cfg(test)]
-    pub fn texts(&self) -> Vec<&str> {
+    pub(super) fn texts(&self) -> Vec<&str> {
         self.list.iter().map(|t| t.text.as_str()).collect()
     }
 
@@ -184,7 +184,7 @@ impl Toasts {
     /// newest at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the
     /// one the document was left at. Returns the button clicked, if any.
-    pub fn ui(
+    pub(super) fn ui(
         &mut self,
         ctx: &egui::Context,
         anchor: egui::Pos2,

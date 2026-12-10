@@ -155,7 +155,7 @@ pub(crate) struct Prefilter {
 }
 
 impl Prefilter {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("prefilter.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("prefilter.wgsl").into()),

@@ -57,7 +57,7 @@ pub(super) enum Command {
 
 /// The open command and page.
 #[derive(Default)]
-pub struct CommandPanel {
+pub(super) struct CommandPanel {
     /// The open command.
     command: Option<Command>,
     /// The tool active before a command with handles was picked, which
@@ -112,13 +112,13 @@ struct Run {
 
 impl CommandPanel {
     /// Whether the panel `title` is open, as the command or the page.
-    pub fn is_open(&self, title: &str) -> bool {
+    pub(super) fn is_open(&self, title: &str) -> bool {
         self.command() == Some(title)
             || matches!(&self.page, Some(Page::Panel(open)) if open == title)
     }
 
     /// The open command's title, if one with a panel is open.
-    pub fn command(&self) -> Option<&str> {
+    pub(super) fn command(&self) -> Option<&str> {
         match &self.command {
             Some(Command::Panel(title)) => Some(title),
             _ => None,
@@ -139,19 +139,19 @@ impl CommandPanel {
     }
 
     /// The open page, if any.
-    pub fn page(&self) -> Option<&Page> {
+    pub(super) fn page(&self) -> Option<&Page> {
         self.page.as_ref()
     }
 
     /// Closes the open command, if any. True if there was one.
-    pub fn close_command(&mut self) -> bool {
+    pub(super) fn close_command(&mut self) -> bool {
         self.run = None;
         self.failed = None;
         self.command.take().is_some()
     }
 
     /// Closes the open page, if any. True if there was one.
-    pub fn close_page(&mut self) -> bool {
+    pub(super) fn close_page(&mut self) -> bool {
         self.page.take().is_some()
     }
 
@@ -184,7 +184,7 @@ impl CommandPanel {
     /// Takes `message`, what the open command's run said it made (its
     /// job's message, a remark), as its result for the header, if a run is
     /// waiting for its result. True if it took it: no toast says it then.
-    pub fn claim_result(&mut self, message: &str) -> bool {
+    pub(super) fn claim_result(&mut self, message: &str) -> bool {
         match &mut self.run {
             Some(run) if !run.landed && self.command.is_some() => {
                 message.clone_into(&mut run.outcome);

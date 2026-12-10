@@ -14,7 +14,7 @@ use gw_render::{FrameParams, LIGHT_BAKED_FLOATS, LightBakeJob};
 use super::Background;
 use crate::viewport::ViewportResources;
 
-pub struct LightTask {
+pub(super) struct LightTask {
     phase: LightPhase,
     /// How the splats are relit, as the viewport relights them.
     frame: FrameParams,
@@ -38,7 +38,7 @@ const SHADED: f32 = 0.9;
 
 impl LightTask {
     /// Bakes `request.layers` of `doc`, relit as `frame` relights them.
-    pub fn new(
+    pub(super) fn new(
         doc: &Document,
         request: &BakeLightRequest,
         frame: FrameParams,
@@ -72,7 +72,7 @@ impl LightTask {
         })
     }
 
-    pub fn poll(
+    pub(super) fn poll(
         &mut self,
         ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,

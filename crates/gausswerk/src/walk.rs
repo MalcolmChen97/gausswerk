@@ -19,7 +19,7 @@ use rayon::prelude::*;
 /// Walking options, saved between sessions (except the scene's scale).
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub struct WalkSettings {
+pub(crate) struct WalkSettings {
     /// Scene units per meter. Scans have arbitrary units, so this scales the
     /// body, speeds and gravity to the scene. It belongs to the scene: the
     /// document's own (`Document::units_per_meter`, set by measuring, the
@@ -41,8 +41,8 @@ impl Default for WalkSettings {
 }
 
 impl WalkSettings {
-    pub const MIN_UNITS_PER_METER: f32 = 1e-3;
-    pub const MAX_UNITS_PER_METER: f32 = 1e3;
+    pub(crate) const MIN_UNITS_PER_METER: f32 = 1e-3;
+    pub(crate) const MAX_UNITS_PER_METER: f32 = 1e3;
 
     /// Eye height above the feet in scene units, standing or crouching.
     fn eye(&self, crouching: bool) -> f32 {
@@ -66,7 +66,7 @@ impl WalkSettings {
     }
 
     /// Scales the player by `factor` (the wheel while walking).
-    pub fn scale(&mut self, factor: f32) {
+    pub(crate) fn scale(&mut self, factor: f32) {
         self.units_per_meter = (self.units_per_meter * factor)
             .clamp(Self::MIN_UNITS_PER_METER, Self::MAX_UNITS_PER_METER);
     }
@@ -240,7 +240,7 @@ fn tile_gap(key: TileKey, p: Vec3, cell: f32) -> f32 {
 /// Walk-mode state: its options, whether right-drag walks or flies, and the
 /// walker.
 #[derive(Default)]
-pub struct Walk {
+pub(crate) struct Walk {
     pub settings: WalkSettings,
     /// Right-drag walks (instead of flying). Sticks across drags.
     pub enabled: bool,
@@ -284,7 +284,7 @@ pub struct Walk {
 }
 
 /// Movement keys while walking, read by `viewport::navigate`.
-pub struct WalkInput {
+pub(crate) struct WalkInput {
     /// x = right, z = forward (y unused).
     pub direction: Vec3,
     pub run: bool,
@@ -295,19 +295,19 @@ pub struct WalkInput {
 
 impl Walk {
     /// Switches between walking and flying.
-    pub fn toggle(&mut self) {
+    pub(crate) fn toggle(&mut self) {
         self.enabled = !self.enabled;
         self.walker = None;
     }
 
     /// Stops walking (E takes off into flight).
-    pub fn take_off(&mut self) {
+    pub(crate) fn take_off(&mut self) {
         self.enabled = false;
         self.walker = None;
     }
 
     /// A note for the viewport: what walking is waiting for, if anything.
-    pub fn note(&self) -> Option<&'static str> {
+    pub(crate) fn note(&self) -> Option<&'static str> {
         if self.waiting {
             Some("Building collision…")
         } else if self.walker.is_some_and(|w| w.no_ground) {
@@ -334,7 +334,7 @@ impl Walk {
     }
 
     /// One frame of walking: moves `camera`'s eye with the walker.
-    pub fn update(
+    pub(crate) fn update(
         &mut self,
         ctx: &egui::Context,
         camera: &mut OrbitCamera,
@@ -500,7 +500,7 @@ const ASSUMED_SCENE_RADIUS: f32 = 8.0;
 
 /// A first guess at a scene's units per meter, from its size (see
 /// [`ASSUMED_SCENE_RADIUS`]). Mesh-only scenes are in meters (glTF's unit).
-pub fn guess_units_per_meter(doc: &Document) -> f32 {
+pub(crate) fn guess_units_per_meter(doc: &Document) -> f32 {
     // A sample of the visible splats is plenty for the scene's extent.
     let stride = (doc.splats().len() / 100_000).max(1);
     let points: Vec<[f32; 3]> = (0..doc.splats().len())
@@ -525,7 +525,7 @@ pub fn guess_units_per_meter(doc: &Document) -> f32 {
 /// Takes Tab presses out of egui's input while right-dragging in the
 /// viewport, so they toggle walking instead of moving keyboard focus (egui
 /// handles focus before the app sees the input).
-pub fn intercept_tab(walk: &mut Walk, raw: &mut egui::RawInput) {
+pub(crate) fn intercept_tab(walk: &mut Walk, raw: &mut egui::RawInput) {
     if !walk.navigating {
         return;
     }

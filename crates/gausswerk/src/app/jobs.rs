@@ -20,7 +20,7 @@ use super::gpu_sync::layer_params;
 mod bake;
 mod light;
 mod refine;
-pub use self::bake::BakeScene;
+pub(super) use self::bake::BakeScene;
 use self::bake::BakeTask;
 mod views;
 use self::views::ViewTask;
@@ -29,7 +29,7 @@ pub(super) use self::views::view_frame;
 /// Work running away from the UI thread: on a worker thread (`crate::threads`),
 /// or in the single-threaded web build on the UI thread one poll after it
 /// was started, so the frame in between shows that it's running.
-pub struct Background<T> {
+pub(super) struct Background<T> {
     /// The result, or `None` if the work crashed.
     #[cfg(threads)]
     rx: std::sync::mpsc::Receiver<Option<T>>,
@@ -41,7 +41,7 @@ pub struct Background<T> {
 
 impl<T: Send + 'static> Background<T> {
     /// Starts `work`. With threads, it wakes the UI up when it's done.
-    pub fn spawn(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
+    pub(super) fn spawn(ctx: &egui::Context, work: impl FnOnce() -> T + Send + 'static) -> Self {
         #[cfg(threads)]
         {
             let (tx, rx) = std::sync::mpsc::channel();
@@ -68,7 +68,7 @@ impl<T: Send + 'static> Background<T> {
     }
 
     /// The result, once there is one; `Err` if the work crashed.
-    pub fn poll(&mut self) -> Option<Result<T, String>> {
+    pub(super) fn poll(&mut self) -> Option<Result<T, String>> {
         #[cfg(threads)]
         {
             use std::sync::mpsc::TryRecvError;
@@ -112,7 +112,7 @@ struct Running {
 
 /// The background job, if one is running.
 #[derive(Default)]
-pub struct Jobs {
+pub(super) struct Jobs {
     running: Option<Running>,
     /// Who asked to hear when a job ends ([`gw_plugin_api::Request::JobEnded`]):
     /// the job's handle, and the asker and id to answer.
@@ -121,7 +121,7 @@ pub struct Jobs {
 
 /// A finished job's edit, what it hands back to its plugin after it, and
 /// the message about it.
-pub struct Finished {
+pub(super) struct Finished {
     pub edit: Option<Named>,
     pub hand_back: Option<HandBack>,
     pub message: String,
@@ -133,20 +133,20 @@ pub struct Finished {
 
 impl Jobs {
     /// The running job's name and handle.
-    pub fn running(&self) -> Option<(&str, &JobHandle)> {
+    pub(super) fn running(&self) -> Option<(&str, &JobHandle)> {
         self.running.as_ref().map(|r| (r.name.as_str(), &r.handle))
     }
 
     /// Notes that the running job is the run of the command `title`, if no
     /// command was noted for it yet.
-    pub fn note_command(&mut self, title: &str) {
+    pub(super) fn note_command(&mut self, title: &str) {
         if let Some(running) = &mut self.running {
             running.command.get_or_insert_with(|| title.to_owned());
         }
     }
 
     /// Starts `job`, unless one is running already (then `job` fails).
-    pub fn start(&mut self, ctx: &egui::Context, job: Job, base: Base) {
+    pub(super) fn start(&mut self, ctx: &egui::Context, job: Job, base: Base) {
         if self.refuse(&job.handle) {
             return;
         }
@@ -166,7 +166,7 @@ impl Jobs {
 
     /// Starts a [`FolderJob`] on the folder picked (`None`: none was, and
     /// it ends cancelled).
-    pub fn start_folder(
+    pub(super) fn start_folder(
         &mut self,
         ctx: &egui::Context,
         job: FolderJob,
@@ -187,7 +187,7 @@ impl Jobs {
     /// Starts baking mesh layer `request.layer` of the open scene: placing
     /// the samples in the background, then shading them on the GPU batch by
     /// batch.
-    pub fn start_bake(
+    pub(super) fn start_bake(
         &mut self,
         ctx: &egui::Context,
         open: BakeScene<'_>,
@@ -215,7 +215,7 @@ impl Jobs {
 
     /// Starts baking the light of relit splat layers of `doc`, relit as
     /// `frame` relights them.
-    pub fn start_light_bake(
+    pub(super) fn start_light_bake(
         &mut self,
         doc: &Document,
         request: &gw_plugin_api::BakeLightRequest,
@@ -242,7 +242,7 @@ impl Jobs {
     /// Starts `job`: its views drawn as `frame` draws the splats (with
     /// `scene`, the scene as shown: [`ViewOutput::Shown`]), a few a frame,
     /// then its work in the background.
-    pub fn start_views(
+    pub(super) fn start_views(
         &mut self,
         render_state: Option<&egui_wgpu::RenderState>,
         job: ViewJob,
@@ -277,7 +277,7 @@ impl Jobs {
     }
 
     /// Asks the running job to stop; it's dropped at the next poll.
-    pub fn cancel(&self) {
+    pub(super) fn cancel(&self) {
         if let Some((_, handle)) = self.running() {
             handle.cancel();
         }
@@ -285,7 +285,7 @@ impl Jobs {
 
     /// Advances the running job. Returns its edit and message once it has
     /// ended (the message only, if it failed or was cancelled).
-    pub fn poll(
+    pub(super) fn poll(
         &mut self,
         ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,

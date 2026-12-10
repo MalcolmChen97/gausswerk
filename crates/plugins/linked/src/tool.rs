@@ -63,7 +63,7 @@ struct Splitting {
     revision: u64,
 }
 
-pub struct SeparateTool {
+pub(crate) struct SeparateTool {
     /// Brush radius in points.
     pub radius: f32,
     pub cues: Cues,
@@ -95,7 +95,7 @@ enum Awaiting {
 }
 
 impl SeparateTool {
-    pub fn new(graph: Slot<Arc<Graph>>) -> Self {
+    pub(crate) fn new(graph: Slot<Arc<Graph>>) -> Self {
         Self {
             radius: 20.0,
             cues: Cues::default(),

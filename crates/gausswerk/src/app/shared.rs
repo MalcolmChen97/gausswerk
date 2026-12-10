@@ -52,7 +52,7 @@ pub(super) struct Shared {
 impl Shared {
     /// The context tools, panels and menu items get, on `document`. What
     /// they ask for goes into `actions`.
-    pub fn context<'a>(
+    pub(super) fn context<'a>(
         &'a mut self,
         document: &'a Document,
         busy: Busy,
@@ -81,7 +81,7 @@ impl Shared {
     }
 
     /// The active object in `document` ([`ActiveObject::in_document`]).
-    pub fn active_object(object: Option<ActiveObject>, document: &Document) -> ActiveObject {
+    pub(super) fn active_object(object: Option<ActiveObject>, document: &Document) -> ActiveObject {
         object
             .unwrap_or(ActiveObject::Layer(document.active_layer()))
             .in_document(document)

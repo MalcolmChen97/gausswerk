@@ -29,12 +29,14 @@ use crate::{Template, engine};
 
 /// The host's side of the `mesh-io` handles. Plugins only get borrowed
 /// ones, which name whatever the call is reading into or writing.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Building;
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Writing;
 
 /// The largest texture side taken: what the app keeps of its own files'
 /// textures (WebGPU guarantees 8192).
-pub const MAX_TEXTURE_SIDE: u32 = 8192;
+pub(crate) const MAX_TEXTURE_SIDE: u32 = 8192;
 
 /// What each texture, material, mesh, primitive and node counts against the
 /// bytes the host holds for a plugin, besides its data: so that a plugin
@@ -84,12 +86,12 @@ pub(crate) struct Budget {
 }
 
 impl Budget {
-    pub fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self { used: 0, limit }
     }
 
     /// Counts `bytes` more, or says they'd be too many.
-    pub fn take(&mut self, bytes: usize) -> Result<(), String> {
+    pub(crate) fn take(&mut self, bytes: usize) -> Result<(), String> {
         let used = self.used.saturating_add(bytes);
         if used > self.limit {
             return Err(too_large(self.limit));
@@ -739,7 +741,7 @@ pub(crate) struct WasmMeshFormat {
 impl WasmMeshFormat {
     /// `None` (and a log line) if the format can't be used: it reads and
     /// writes nothing, or has no extension to save with.
-    pub fn new(info: MeshFormatInfo, template: Arc<Template>) -> Option<Self> {
+    pub(crate) fn new(info: MeshFormatInfo, template: Arc<Template>) -> Option<Self> {
         let extensions = crate::format::extensions(&info.extensions);
         if extensions.is_empty() || !(info.can_read || info.can_write) {
             log::warn!(

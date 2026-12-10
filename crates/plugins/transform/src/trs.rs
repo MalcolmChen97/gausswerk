@@ -7,24 +7,24 @@ use gw_plugin_api::gw_core::Trs;
 use gw_plugin_kit::widgets;
 
 /// The smallest scale the fields go down to (see [`trs_fields`]).
-pub const MIN_SCALE: f32 = 1e-4;
+pub(crate) const MIN_SCALE: f32 = 1e-4;
 
 /// Translation, rotation (Euler XYZ, degrees) and scale as edited in the UI.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TrsFields {
+pub(crate) struct TrsFields {
     pub translation: Vec3,
     pub rotation_deg: Vec3,
     pub scale: Vec3,
 }
 
 impl TrsFields {
-    pub const IDENTITY: Self = Self {
+    pub(crate) const IDENTITY: Self = Self {
         translation: Vec3::ZERO,
         rotation_deg: Vec3::ZERO,
         scale: Vec3::ONE,
     };
 
-    pub fn from_trs(t: Trs) -> Self {
+    pub(crate) fn from_trs(t: Trs) -> Self {
         Self {
             translation: t.translation,
             rotation_deg: widgets::euler_degrees(t.rotation),
@@ -32,7 +32,7 @@ impl TrsFields {
         }
     }
 
-    pub fn rotation(&self) -> Quat {
+    pub(crate) fn rotation(&self) -> Quat {
         widgets::from_euler_degrees(self.rotation_deg)
     }
 
@@ -42,7 +42,7 @@ impl TrsFields {
     /// (`to_trs` times `base` inverted, applied to `base`) gives every part
     /// back a few ulps off, so a reset wouldn't land on its default, and a
     /// turn read back from degrees comes out a hair off.
-    pub fn onto(self, base: Trs) -> Trs {
+    pub(crate) fn onto(self, base: Trs) -> Trs {
         let shown = Self::from_trs(base);
         Trs {
             translation: if self.translation == shown.translation {
@@ -63,7 +63,7 @@ impl TrsFields {
         }
     }
 
-    pub fn to_trs(self) -> Trs {
+    pub(crate) fn to_trs(self) -> Trs {
         Trs {
             translation: self.translation,
             rotation: self.rotation(),
@@ -73,7 +73,7 @@ impl TrsFields {
 
     /// The fields as a relative transform around `pivot` (scale, then rotate,
     /// then move), measured along the axes of `axes`.
-    pub fn delta_around(&self, pivot: Vec3, axes: Quat) -> Mat4 {
+    pub(crate) fn delta_around(&self, pivot: Vec3, axes: Quat) -> Mat4 {
         let frame = Mat4::from_rotation_translation(axes, pivot);
         frame * self.to_trs().matrix() * frame.inverse()
     }
@@ -82,7 +82,7 @@ impl TrsFields {
 impl TrsFields {
     /// Splits a transform around `pivot` back into fields, the inverse of
     /// [`TrsFields::delta_around`].
-    pub fn around(delta: Mat4, pivot: Vec3, axes: Quat) -> Self {
+    pub(crate) fn around(delta: Mat4, pivot: Vec3, axes: Quat) -> Self {
         let frame = Mat4::from_rotation_translation(axes, pivot);
         Self::from_trs(Trs::from_matrix(frame.inverse() * delta * frame))
     }
@@ -93,7 +93,7 @@ impl TrsFields {
 /// `uniform` is the shared uniform-scale setting
 /// (`gw_plugin_api::TransformSettings::uniform_scale`). Scales stay at least
 /// [`MIN_SCALE`] from zero.
-pub fn trs_fields(
+pub(crate) fn trs_fields(
     ui: &mut egui::Ui,
     fields: &mut TrsFields,
     defaults: Option<TrsFields>,
@@ -168,7 +168,7 @@ fn keep_off_zero(scale: Vec3, before: Vec3) -> Vec3 {
 }
 
 /// Shows fields a gizmo drag is driving: read-only until the drag ends.
-pub fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
+pub(crate) fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
     ui.add_enabled_ui(false, |ui| trs_fields(ui, &mut fields, None, &mut uniform));
     ui.label(egui::RichText::new("Gizmo in use…").small().weak());
 }

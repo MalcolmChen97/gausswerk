@@ -247,19 +247,19 @@ pub(crate) fn write_glb_container(
 
 /// glTF's numbers for buffer targets, component types and samplers.
 mod gl {
-    pub const ARRAY_BUFFER: u32 = 34962;
-    pub const ELEMENT_ARRAY_BUFFER: u32 = 34963;
-    pub const FLOAT: u32 = 5126;
-    pub const UNSIGNED_INT: u32 = 5125;
-    pub const NEAREST: u32 = 9728;
-    pub const LINEAR: u32 = 9729;
-    pub const NEAREST_MIPMAP_NEAREST: u32 = 9984;
-    pub const LINEAR_MIPMAP_NEAREST: u32 = 9985;
-    pub const NEAREST_MIPMAP_LINEAR: u32 = 9986;
-    pub const LINEAR_MIPMAP_LINEAR: u32 = 9987;
-    pub const CLAMP_TO_EDGE: u32 = 33071;
-    pub const MIRRORED_REPEAT: u32 = 33648;
-    pub const REPEAT: u32 = 10497;
+    pub(super) const ARRAY_BUFFER: u32 = 34962;
+    pub(super) const ELEMENT_ARRAY_BUFFER: u32 = 34963;
+    pub(super) const FLOAT: u32 = 5126;
+    pub(super) const UNSIGNED_INT: u32 = 5125;
+    pub(super) const NEAREST: u32 = 9728;
+    pub(super) const LINEAR: u32 = 9729;
+    pub(super) const NEAREST_MIPMAP_NEAREST: u32 = 9984;
+    pub(super) const LINEAR_MIPMAP_NEAREST: u32 = 9985;
+    pub(super) const NEAREST_MIPMAP_LINEAR: u32 = 9986;
+    pub(super) const LINEAR_MIPMAP_LINEAR: u32 = 9987;
+    pub(super) const CLAMP_TO_EDGE: u32 = 33071;
+    pub(super) const MIRRORED_REPEAT: u32 = 33648;
+    pub(super) const REPEAT: u32 = 10497;
 }
 
 /// The glTF arrays being built, and what has been added to them already

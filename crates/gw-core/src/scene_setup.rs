@@ -196,7 +196,7 @@ pub(crate) struct SetLayerTransforms {
 impl SetLayerTransforms {
     /// Applies `scene_move` to every layer, removed ones included, so that
     /// a layer brought back by undo still fits the rest.
-    pub fn moving(doc: &Document, scene_move: &SceneMove, name: impl Into<String>) -> Self {
+    pub(crate) fn moving(doc: &Document, scene_move: &SceneMove, name: impl Into<String>) -> Self {
         let changes = doc
             .layers()
             .iter()

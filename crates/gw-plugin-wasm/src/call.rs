@@ -76,7 +76,7 @@ pub(crate) enum Return {
 
 impl Call {
     /// How long it may run.
-    pub fn limit(&self, limits: &Limits) -> Option<Duration> {
+    pub(crate) fn limit(&self, limits: &Limits) -> Option<Duration> {
         match self {
             Self::Job { .. } => None,
             _ => Some(limits.file_time),
@@ -85,7 +85,7 @@ impl Call {
 
     /// Runs it on `side`, which may hold `room` bytes for the plugin, with
     /// a job's progress going to `reporting`.
-    pub fn run(
+    pub(crate) fn run(
         self,
         side: &mut Side,
         room: usize,
@@ -141,28 +141,28 @@ fn unexpected() -> String {
 }
 
 impl Return {
-    pub fn into_splats(self) -> Result<SplatFile, String> {
+    pub(crate) fn into_splats(self) -> Result<SplatFile, String> {
         match self {
             Self::Splats(file) => Ok(file),
             _ => Err(unexpected()),
         }
     }
 
-    pub fn into_bytes(self) -> Result<Vec<u8>, String> {
+    pub(crate) fn into_bytes(self) -> Result<Vec<u8>, String> {
         match self {
             Self::Bytes(bytes) => Ok(bytes),
             _ => Err(unexpected()),
         }
     }
 
-    pub fn into_mesh(self) -> Result<MeshScene, String> {
+    pub(crate) fn into_mesh(self) -> Result<MeshScene, String> {
         match self {
             Self::Mesh(scene) => Ok(scene),
             _ => Err(unexpected()),
         }
     }
 
-    pub fn into_job(self) -> Result<crate::job::Asked, String> {
+    pub(crate) fn into_job(self) -> Result<crate::job::Asked, String> {
         match self {
             Self::Job(actions, edits, result) => Ok((actions, edits, result)),
             _ => Err(unexpected()),

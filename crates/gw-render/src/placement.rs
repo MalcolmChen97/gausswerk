@@ -175,7 +175,7 @@ impl Placement {
     /// them (also in world space) after that. With `soft`, the transform
     /// moves the splats near the selection too (the shader that draws
     /// splats binds its values).
-    pub fn new(
+    pub(crate) fn new(
         selection_transform: Option<Mat4>,
         lattice: Option<&Lattice>,
         soft: Option<&SoftField>,

@@ -56,30 +56,38 @@ use self::bindings::wasi::io::{error, poll, streams};
 use self::bindings::wasi::random::{insecure, insecure_seed, random};
 
 /// An I/O error: never made, as nothing here fails that way.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct IoError;
 
 /// Something to wait for: always ready.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Pollable;
 
 /// Stdin: always empty.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct InputStream;
 
 /// Stdout or stderr.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub enum OutputStream {
     Stdout,
     Stderr,
 }
 
 /// A terminal: never given, as there is none.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct TerminalInput;
 
 /// A terminal: never given, as there is none.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct TerminalOutput;
 
 /// A file or folder: never made, as there are no folders to open one in.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Descriptor;
 
 /// A folder's entries: never made, as there are no folders.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct DirectoryEntryStream;
 
 /// Links the stand-ins, for every plugin.

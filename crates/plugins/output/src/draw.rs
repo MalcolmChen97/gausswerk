@@ -19,29 +19,29 @@ use gw_plugin_api::{OverlayContext, ToolContext, ViewInfo};
 use gw_plugin_kit::overlay::label;
 
 /// The color saved views are drawn in.
-pub const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
+pub(crate) const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
 /// The color camera paths are drawn in.
-pub const PATH: Color32 = Color32::from_rgb(120, 205, 255);
+pub(crate) const PATH: Color32 = Color32::from_rgb(120, 205, 255);
 
 /// Whether a camera path is playing, which the views' section and the
 /// paths' share: while one plays the viewport is the path's camera, a
 /// preview of its shot, so neither draws its cameras over it.
 #[derive(Clone, Default)]
-pub struct Playing(Rc<Cell<bool>>);
+pub(crate) struct Playing(Rc<Cell<bool>>);
 
 impl Playing {
-    pub fn get(&self) -> bool {
+    pub(crate) fn get(&self) -> bool {
         self.0.get()
     }
 
-    pub fn set(&self, playing: bool) {
+    pub(crate) fn set(&self, playing: bool) {
         self.0.set(playing);
     }
 }
 
 /// Where cameras are drawn: the viewport's painter and camera, and the
 /// scene's up direction.
-pub struct Canvas<'a> {
+pub(crate) struct Canvas<'a> {
     painter: &'a egui::Painter,
     view: ViewInfo,
     rect: egui::Rect,
@@ -55,7 +55,7 @@ pub struct Canvas<'a> {
 }
 
 /// How a camera is drawn.
-pub struct Look<'a> {
+pub(crate) struct Look<'a> {
     pub color: Color32,
     /// Brighter, wider, and named.
     pub active: bool,
@@ -66,7 +66,7 @@ pub struct Look<'a> {
 }
 
 impl<'a> Canvas<'a> {
-    pub fn of_overlay(ctx: &OverlayContext<'a>) -> Self {
+    pub(crate) fn of_overlay(ctx: &OverlayContext<'a>) -> Self {
         let camera = ctx.camera();
         Self {
             painter: ctx.painter(),
@@ -78,7 +78,7 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub fn of_tool(ctx: &ToolContext<'a>) -> Self {
+    pub(crate) fn of_tool(ctx: &ToolContext<'a>) -> Self {
         let camera = ctx.camera();
         Self {
             painter: ctx.painter(),
@@ -111,21 +111,21 @@ impl<'a> Canvas<'a> {
     }
 
     /// `p` on screen, if it's in front of the near plane.
-    pub fn point(&self, p: Vec3) -> Option<Pos2> {
+    pub(crate) fn point(&self, p: Vec3) -> Option<Pos2> {
         let clip = self.clip(p);
         (clip.w >= self.near).then(|| self.screen(clip))
     }
 
     /// Whether [`Self::camera`] draws `pose`: a camera, not seen from its
     /// own eye (where it would only outline the viewport).
-    pub fn shows(&self, pose: &ViewPose) -> bool {
+    pub(crate) fn shows(&self, pose: &ViewPose) -> bool {
         pose.is_valid() && pose.eye.distance(self.eye) >= pose.distance() * 1e-3
     }
 
     /// Draws `pose` as a camera: a pyramid from its eye (a box, for an
     /// orthographic one) to a frame of the viewport's shape, with a
     /// triangle over the frame's top.
-    pub fn camera(&self, pose: &ViewPose, look: &Look<'_>) {
+    pub(crate) fn camera(&self, pose: &ViewPose, look: &Look<'_>) {
         if !self.shows(pose) {
             return;
         }
@@ -153,7 +153,7 @@ impl<'a> Canvas<'a> {
 
     /// How far `pos` is from the line through `points` as drawn, in points;
     /// `None` when none of it is in front of the viewport.
-    pub fn line_distance(&self, points: &[Vec3], pos: Pos2) -> Option<f32> {
+    pub(crate) fn line_distance(&self, points: &[Vec3], pos: Pos2) -> Option<f32> {
         points
             .windows(2)
             .filter_map(|p| self.segment(p[0], p[1]))
@@ -164,7 +164,7 @@ impl<'a> Canvas<'a> {
     /// How far `pos` is from the camera `pose` as [`Self::camera`] draws it
     /// `size` of the way to its target, in points; `None` when it isn't
     /// drawn.
-    pub fn camera_distance(&self, pose: &ViewPose, size: f32, pos: Pos2) -> Option<f32> {
+    pub(crate) fn camera_distance(&self, pose: &ViewPose, size: f32, pos: Pos2) -> Option<f32> {
         if !self.shows(pose) {
             return None;
         }
@@ -179,7 +179,7 @@ impl<'a> Canvas<'a> {
 
     /// Draws a handle at `p`: a dot, or a ring for one that aims (where a
     /// camera looks), larger while the pointer is on it.
-    pub fn handle(&self, p: Vec3, color: Color32, ring: bool, hovered: bool) {
+    pub(crate) fn handle(&self, p: Vec3, color: Color32, ring: bool, hovered: bool) {
         let Some(at) = self.point(p) else {
             return;
         };
@@ -196,7 +196,7 @@ impl<'a> Canvas<'a> {
 
     /// Draws a line through `points`, cut at the near plane and broken at
     /// sharp turns.
-    pub fn line(&self, points: &[Vec3], look: &Look<'_>) {
+    pub(crate) fn line(&self, points: &[Vec3], look: &Look<'_>) {
         let stroke = Stroke::new(if look.active { 2.0 } else { 1.25 }, shade(look));
         let segments = points.windows(2).map(|p| self.segment(p[0], p[1]));
         for run in runs(segments) {

@@ -326,7 +326,7 @@ pub(crate) struct ReduceShBands {
 }
 
 impl ReduceShBands {
-    pub fn new(layer: usize, keep: u8) -> Self {
+    pub(crate) fn new(layer: usize, keep: u8) -> Self {
         Self {
             name: format!("Reduce Layer to SH {keep}"),
             layer,

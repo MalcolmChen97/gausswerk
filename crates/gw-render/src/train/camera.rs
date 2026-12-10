@@ -6,7 +6,7 @@ use glam::{Mat3, Vec2, Vec3};
 use gw_core::views::ViewCamera;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Camera {
+pub(super) struct Camera {
     /// World to camera.
     pub rotation: Mat3,
     pub translation: Vec3,
@@ -21,7 +21,7 @@ pub struct Camera {
 
 impl Camera {
     /// `view`'s camera, or `None` for an orthographic one.
-    pub fn new(view: &ViewCamera) -> Option<Self> {
+    pub(super) fn new(view: &ViewCamera) -> Option<Self> {
         let proj = view.proj;
         if proj.w_axis.w != 0.0 {
             return None;
@@ -50,7 +50,7 @@ impl Camera {
 
     /// Where world point `p` lands, in pixels, and its depth.
     #[cfg(test)]
-    pub fn project(&self, p: Vec3) -> (Vec2, f32) {
+    pub(super) fn project(&self, p: Vec3) -> (Vec2, f32) {
         let c = self.rotation * p + self.translation;
         (self.focal * Vec2::new(c.x, c.y) / c.z + self.center, c.z)
     }

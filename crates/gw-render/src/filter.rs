@@ -149,7 +149,7 @@ pub(crate) struct FilterPipelines {
 }
 
 impl FilterPipelines {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let storage = |binding, read_only| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::COMPUTE,
@@ -207,7 +207,7 @@ impl FilterPipelines {
 
     /// Why the last filter that ran didn't compile, once; or colors, the
     /// first time they ran.
-    pub fn take_error(&self) -> Option<String> {
+    pub(crate) fn take_error(&self) -> Option<String> {
         lock(&self.error).take()
     }
 
@@ -215,7 +215,7 @@ impl FilterPipelines {
     /// `None`), adding those it keeps to the hit bitset `inputs.output`
     /// (cleared first by the selection if it begins a stroke). One that
     /// doesn't compile records nothing.
-    pub fn encode(
+    pub(crate) fn encode(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -238,7 +238,7 @@ impl FilterPipelines {
 
     /// Records working out `values` for every splat into `inputs.output`
     /// (an `f32` each). If it doesn't compile, records nothing and says why.
-    pub fn encode_values(
+    pub(crate) fn encode_values(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -264,7 +264,7 @@ impl FilterPipelines {
         clippy::too_many_arguments,
         reason = "the GPU handles, then the inputs already in structs of their own"
     )]
-    pub fn encode_colors(
+    pub(crate) fn encode_colors(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -378,20 +378,20 @@ fn with_prelude(source: &str) -> String {
 /// Checks a filter's shader with naga: it parses, validates and defines
 /// `fn keep(i: u32) -> bool`. The error says what's wrong, with the line.
 #[cfg(test)]
-pub fn check(source: &str) -> Result<(), String> {
+pub(crate) fn check(source: &str) -> Result<(), String> {
     check_kind(Kind::Keep, source)
 }
 
 /// Checks a values shader with naga, as `check` does a filter's, for
 /// `fn value(i: u32) -> f32`.
-pub fn check_values(source: &str) -> Result<(), String> {
+pub(crate) fn check_values(source: &str) -> Result<(), String> {
     check_kind(Kind::Value, source)
 }
 
 /// Checks a colors shader with naga, like [`check`], for
 /// `fn color(i: u32) -> vec4<f32>`.
 #[cfg(test)]
-pub fn check_colors(source: &str) -> Result<(), String> {
+pub(crate) fn check_colors(source: &str) -> Result<(), String> {
     check_kind(Kind::Color, source)
 }
 

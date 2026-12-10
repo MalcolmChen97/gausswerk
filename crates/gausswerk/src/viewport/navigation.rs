@@ -39,7 +39,7 @@ const ZOOM_PER_HEIGHT: f32 = 3.0;
 /// Mouse and movement preferences, saved between sessions.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
-pub struct NavigationSettings {
+pub(crate) struct NavigationSettings {
     /// Mouse-look speed (right drag), as a multiple of the default.
     pub look_speed: f32,
     /// Orbit speed (middle drag), as a multiple of the default.
@@ -66,13 +66,13 @@ impl Default for NavigationSettings {
 }
 
 impl NavigationSettings {
-    pub const MIN_SPEED: f32 = 0.1;
-    pub const MAX_SPEED: f32 = 10.0;
-    pub const MAX_SMOOTHING: f32 = 0.2;
+    pub(crate) const MIN_SPEED: f32 = 0.1;
+    pub(crate) const MAX_SPEED: f32 = 10.0;
+    pub(crate) const MAX_SMOOTHING: f32 = 0.2;
 
     /// The yaw and pitch a drag of `delta` orbits by, in a view `height`
     /// points tall.
-    pub fn orbit_angles(&self, delta: egui::Vec2, height: f32) -> (f32, f32) {
+    pub(crate) fn orbit_angles(&self, delta: egui::Vec2, height: f32) -> (f32, f32) {
         let speed = std::f32::consts::PI / height * self.orbit_speed;
         let dy = if self.invert_y { -delta.y } else { delta.y };
         (delta.x * speed, dy * speed)
@@ -92,7 +92,7 @@ pub(super) const GRID_REACH: f32 = 6.0;
 
 /// Navigation state between frames.
 #[derive(Default)]
-pub struct Navigation {
+pub(crate) struct Navigation {
     pub settings: NavigationSettings,
     /// Mouse look still to turn by (yaw, pitch in radians), eased in over
     /// [`NavigationSettings::look_smoothing`].
@@ -112,7 +112,7 @@ pub struct Navigation {
 impl Navigation {
     /// Whether the last right-button press moved the camera (looked, flew
     /// or walked), so its release isn't a click to open the context menu.
-    pub fn flew(&self) -> bool {
+    pub(crate) fn flew(&self) -> bool {
         self.flew
     }
 
@@ -174,7 +174,7 @@ impl Navigation {
 
 /// Eases a velocity toward `target` over a frame of `dt` seconds, so moving
 /// starts and stops smoothly.
-pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 {
+pub(crate) fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 {
     let next = current.lerp(target, 1.0 - (-MOVE_RESPONSE * dt).exp());
     // Settle instead of creeping toward the target forever.
     if next.distance(target) < 1e-3 * current.length().max(target.length()) {
@@ -188,7 +188,7 @@ pub fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam::Vec3 
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
 /// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player).
 /// The wheel zooms, and middle drag orbits, pans or zooms (see [`camera_drag`]).
-pub fn navigate(
+pub(crate) fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,
     camera: &mut OrbitCamera,

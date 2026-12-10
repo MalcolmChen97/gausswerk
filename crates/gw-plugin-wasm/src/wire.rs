@@ -28,51 +28,51 @@ pub(crate) type Result<T> = std::result::Result<T, String>;
 pub(crate) struct Out(Vec<u8>);
 
 impl Out {
-    pub fn u8(&mut self, v: u8) {
+    pub(crate) fn u8(&mut self, v: u8) {
         self.0.push(v);
     }
 
-    pub fn bool(&mut self, v: bool) {
+    pub(crate) fn bool(&mut self, v: bool) {
         self.u8(v.into());
     }
 
-    pub fn u32(&mut self, v: u32) {
+    pub(crate) fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
-    pub fn u64(&mut self, v: u64) {
+    pub(crate) fn u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_le_bytes());
     }
 
-    pub fn f32(&mut self, v: f32) {
+    pub(crate) fn f32(&mut self, v: f32) {
         self.u32(v.to_bits());
     }
 
     /// A count or length.
-    pub fn len(&mut self, n: usize) {
+    pub(crate) fn len(&mut self, n: usize) {
         self.u64(n as u64);
     }
 
     /// Values of a known number: no length first.
-    pub fn floats<const N: usize>(&mut self, v: &[f32; N]) {
+    pub(crate) fn floats<const N: usize>(&mut self, v: &[f32; N]) {
         self.0.extend_from_slice(bytemuck::cast_slice(v));
     }
 
     /// A list of plain values, copied whole.
-    pub fn pod<T: Pod>(&mut self, v: &[T]) {
+    pub(crate) fn pod<T: Pod>(&mut self, v: &[T]) {
         self.len(v.len());
         self.0.extend_from_slice(bytemuck::cast_slice(v));
     }
 
-    pub fn str(&mut self, v: &str) {
+    pub(crate) fn str(&mut self, v: &str) {
         self.pod(v.as_bytes());
     }
 
-    pub fn put<T: Wire>(&mut self, v: &T) {
+    pub(crate) fn put<T: Wire>(&mut self, v: &T) {
         v.put(self);
     }
 
-    pub fn some<T>(&mut self, v: Option<&T>, put: impl FnOnce(&mut Self, &T)) {
+    pub(crate) fn some<T>(&mut self, v: Option<&T>, put: impl FnOnce(&mut Self, &T)) {
         self.bool(v.is_some());
         if let Some(v) = v {
             put(self, v);
@@ -86,7 +86,7 @@ pub(crate) struct In<'a> {
 }
 
 impl<'a> In<'a> {
-    pub fn new(data: &'a [u8]) -> Self {
+    pub(crate) fn new(data: &'a [u8]) -> Self {
         Self { rest: data }
     }
 
@@ -103,11 +103,11 @@ impl<'a> In<'a> {
         Ok(self.take(N)?.try_into().expect("taken N bytes"))
     }
 
-    pub fn u8(&mut self) -> Result<u8> {
+    pub(crate) fn u8(&mut self) -> Result<u8> {
         Ok(self.array::<1>()?[0])
     }
 
-    pub fn bool(&mut self) -> Result<bool> {
+    pub(crate) fn bool(&mut self) -> Result<bool> {
         match self.u8()? {
             0 => Ok(false),
             1 => Ok(true),
@@ -115,19 +115,19 @@ impl<'a> In<'a> {
         }
     }
 
-    pub fn u32(&mut self) -> Result<u32> {
+    pub(crate) fn u32(&mut self) -> Result<u32> {
         Ok(u32::from_le_bytes(self.array()?))
     }
 
-    pub fn u64(&mut self) -> Result<u64> {
+    pub(crate) fn u64(&mut self) -> Result<u64> {
         Ok(u64::from_le_bytes(self.array()?))
     }
 
-    pub fn f32(&mut self) -> Result<f32> {
+    pub(crate) fn f32(&mut self) -> Result<f32> {
         Ok(f32::from_bits(self.u32()?))
     }
 
-    pub fn len(&mut self) -> Result<usize> {
+    pub(crate) fn len(&mut self) -> Result<usize> {
         let n = self.u64()?;
         // No more than the bytes left could hold, even of one-byte items: a
         // bad length mustn't make room for more.
@@ -137,7 +137,7 @@ impl<'a> In<'a> {
         }
     }
 
-    pub fn floats<const N: usize>(&mut self) -> Result<[f32; N]> {
+    pub(crate) fn floats<const N: usize>(&mut self) -> Result<[f32; N]> {
         let mut out = [0.0; N];
         for v in &mut out {
             *v = self.f32()?;
@@ -145,7 +145,7 @@ impl<'a> In<'a> {
         Ok(out)
     }
 
-    pub fn pod<T: Pod>(&mut self) -> Result<Vec<T>> {
+    pub(crate) fn pod<T: Pod>(&mut self) -> Result<Vec<T>> {
         let n = self.len()?;
         let bytes = n
             .checked_mul(size_of::<T>())
@@ -154,15 +154,18 @@ impl<'a> In<'a> {
         Ok(bytemuck::pod_collect_to_vec(self.take(bytes)?))
     }
 
-    pub fn str(&mut self) -> Result<String> {
+    pub(crate) fn str(&mut self) -> Result<String> {
         String::from_utf8(self.pod()?).map_err(|_| "text that isn't UTF-8".into())
     }
 
-    pub fn get<T: Wire>(&mut self) -> Result<T> {
+    pub(crate) fn get<T: Wire>(&mut self) -> Result<T> {
         T::get(self)
     }
 
-    pub fn some<T>(&mut self, get: impl FnOnce(&mut Self) -> Result<T>) -> Result<Option<T>> {
+    pub(crate) fn some<T>(
+        &mut self,
+        get: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<Option<T>> {
         Ok(match self.bool()? {
             true => Some(get(self)?),
             false => None,

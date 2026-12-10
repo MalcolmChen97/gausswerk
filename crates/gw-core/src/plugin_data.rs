@@ -35,7 +35,7 @@ pub(crate) struct SetPluginData {
 impl SetPluginData {
     /// The edit, named `name` in the undo history. `None` if the value is
     /// already that, or the layer doesn't exist.
-    pub fn new(
+    pub(crate) fn new(
         name: impl Into<String>,
         doc: &Document,
         owner: DataOwner,

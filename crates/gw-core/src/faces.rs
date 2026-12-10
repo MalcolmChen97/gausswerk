@@ -339,7 +339,7 @@ impl FaceChange {
     /// Gives each placed primitive the `flag` bits `new_words(placed, old)`
     /// makes of its current ones (one bit per triangle, as in
     /// [`FaceBits::words`]). Returns `None` if nothing changes.
-    pub fn from_fn(
+    pub(crate) fn from_fn(
         name: impl Into<String>,
         doc: &Document,
         flag: FaceFlag,

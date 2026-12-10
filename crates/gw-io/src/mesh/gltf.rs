@@ -537,7 +537,7 @@ mod tests {
 
     /// A GLB holding one triangle with a red, double-sided material, under
     /// a parent node that moves it up by 2.
-    pub fn triangle_glb() -> Vec<u8> {
+    pub(super) fn triangle_glb() -> Vec<u8> {
         triangle_glb_with(
             r#"{"name": "red", "doubleSided": true,
                 "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1], "metallicFactor": 0.25},

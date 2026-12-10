@@ -72,7 +72,7 @@ pub(super) struct Frame {
 
 impl Frame {
     /// The frame of `merged`, the moment-matched blob of a group.
-    pub fn of(merged: &Blob) -> Self {
+    pub(crate) fn of(merged: &Blob) -> Self {
         let (rotation, s) = decompose_covariance(merged.cov.to_mat3());
         let m = Mat3::from_quat(rotation);
         let mut axes = [(s.x, m.x_axis), (s.y, m.y_axis), (s.z, m.z_axis)];

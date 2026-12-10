@@ -10,14 +10,14 @@ use super::{COLOR_FORMAT, DEPTH_FORMAT, MeshView, TrainViews, ViewTargets, to_cl
 
 /// Views kept on the GPU, a layer each, copied into a job's targets as it
 /// draws them.
-pub struct StoredViews {
+pub(super) struct StoredViews {
     colors: wgpu::Texture,
     depths: wgpu::Texture,
     sizes: Vec<[u32; 2]>,
 }
 
 impl StoredViews {
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &[MeshView]) -> Self {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, views: &[MeshView]) -> Self {
         let size = views.iter().fold([1, 1], |[w, h], v| {
             [w.max(v.camera.width), h.max(v.camera.height)]
         });
@@ -116,7 +116,7 @@ impl TrainViews for StoredViews {
 }
 
 /// The cameras of `views`.
-pub fn cameras_of(views: &[MeshView]) -> Vec<ViewCamera> {
+pub(super) fn cameras_of(views: &[MeshView]) -> Vec<ViewCamera> {
     views.iter().map(|v| v.camera).collect()
 }
 
@@ -135,7 +135,7 @@ fn shown(dc: [f32; 3]) -> [f32; 3] {
 
 /// A flat 20 × 20 grid of thin splats in the plane z = 0, colored by a
 /// checker of 4 × 4 splats.
-pub fn grid() -> SplatCloud {
+pub(super) fn grid() -> SplatCloud {
     let mut cloud = SplatCloud::with_capacity(400, 45);
     for y in 0..20 {
         for x in 0..20 {
@@ -157,7 +157,7 @@ pub fn grid() -> SplatCloud {
 
 /// `cloud` gray, half as opaque, too large and moved about: what training
 /// starts from.
-pub fn disturbed(cloud: &SplatCloud) -> SplatCloud {
+pub(super) fn disturbed(cloud: &SplatCloud) -> SplatCloud {
     let mut start = cloud.clone();
     for (i, p) in start.positions.iter_mut().enumerate() {
         let wobble = Vec2::new((i as f32 * 1.3).sin(), (i as f32 * 2.1).cos()) * 0.02;
@@ -174,7 +174,7 @@ pub fn disturbed(cloud: &SplatCloud) -> SplatCloud {
 }
 
 /// 16 cameras around the grid, from 40° to 65° above it, 96 px square.
-pub fn cameras() -> Vec<ViewCamera> {
+pub(super) fn cameras() -> Vec<ViewCamera> {
     let center = Vec3::new(0.95, 0.95, 0.0);
     (0..16)
         .map(|i| {
@@ -192,7 +192,7 @@ pub fn cameras() -> Vec<ViewCamera> {
 
 /// Where each pixel center of `camera` sees the plane z = 0, and how far
 /// along the camera's view direction that is (infinite where it doesn't).
-pub fn plane_hits(camera: &ViewCamera) -> Vec<(Vec3, f32)> {
+pub(super) fn plane_hits(camera: &ViewCamera) -> Vec<(Vec3, f32)> {
     let to_world = camera.view.inverse();
     let eye = to_world.w_axis.truncate();
     let (w, h) = (camera.width, camera.height);
@@ -219,7 +219,7 @@ pub fn plane_hits(camera: &ViewCamera) -> Vec<(Vec3, f32)> {
 
 /// Views from [`cameras`] of the checkered square [`grid`]'s splats cover,
 /// as the app draws a mesh's: premultiplied, 8 bits, with its depths.
-pub fn checker_views() -> Vec<MeshView> {
+pub(super) fn checker_views() -> Vec<MeshView> {
     let half = SPACING / 2.0;
     let side = 20.0 * SPACING;
     let cell = CHECKER as f32 * SPACING;

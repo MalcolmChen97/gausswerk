@@ -24,7 +24,7 @@ pub(super) struct Synced {
 
 /// Frees the GPU copy of the document (its splats and meshes), so the next
 /// [`sync`] uploads afresh.
-pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
+pub(super) fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
     if let Some(rs) = render_state
         && let Some(res) = rs
             .renderer
@@ -42,7 +42,7 @@ pub fn drop_gpu_copy(render_state: Option<&egui_wgpu::RenderState>) {
 /// Mirrors the `dirty` parts of `doc` to the GPU, or all of it if there is no
 /// GPU copy yet. Returns the uploaded SH degree if the number of splats on
 /// the GPU changed (or everything was uploaded), `None` if not.
-pub fn sync(
+pub(super) fn sync(
     render_state: Option<&egui_wgpu::RenderState>,
     doc: &Document,
     dirty: &Dirty,
@@ -82,7 +82,7 @@ pub fn sync(
 }
 
 /// How each layer is drawn, with `previews` (layers being edited) applied.
-pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerParams> {
+pub(super) fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerParams> {
     doc.layers()
         .iter()
         .enumerate()
@@ -98,7 +98,7 @@ pub fn layer_params(doc: &Document, previews: &[(usize, Layer)]) -> Vec<LayerPar
 
 /// Uploads the meshes of every layer (removed ones too, so undoing a
 /// removal is instant) and frees those no layer uses.
-pub fn sync_meshes<'a>(
+pub(super) fn sync_meshes<'a>(
     render_state: Option<&egui_wgpu::RenderState>,
     doc: &'a Document,
     previews: impl Iterator<Item = &'a MeshScene>,
@@ -123,7 +123,7 @@ pub fn sync_meshes<'a>(
 /// `FaceStroke::needs_seen`), drawn on the GPU: far faster than the stroke
 /// draws it itself on heavy meshes. `None` where it can't be (on the web,
 /// or before the meshes are synced).
-pub fn render_face_ids(
+pub(super) fn render_face_ids(
     render_state: Option<&egui_wgpu::RenderState>,
     doc: &Document,
     stroke: &gw_core::faces::FaceStroke,
@@ -154,7 +154,7 @@ pub fn render_face_ids(
 }
 
 /// "N splats, M triangles in K layer(s)", for `GausswerkApp::status`.
-pub fn scene_summary(doc: &Document, sh_degree: u32) -> String {
+pub(super) fn scene_summary(doc: &Document, sh_degree: u32) -> String {
     let live = doc.layers().iter().filter(|l| !l.removed);
     let triangles: usize = live
         .clone()

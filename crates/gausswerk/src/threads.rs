@@ -8,7 +8,7 @@ use eframe::egui;
 /// for a repaint. If `work` panics, `crashed` is called first: natively on
 /// the worker thread, on the web on the UI thread (a worker that traps can't
 /// run anything more).
-pub fn spawn(
+pub(crate) fn spawn(
     ctx: &egui::Context,
     work: impl FnOnce() + Send + 'static,
     crashed: impl FnOnce() + gw_threads::MaybeSend + 'static,

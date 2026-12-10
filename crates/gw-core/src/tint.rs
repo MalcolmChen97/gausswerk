@@ -32,7 +32,7 @@ fn key(tint: Mat3, opacity: f32) -> TintKey {
 /// Makes tinted copies of meshes, materials and textures, each once per
 /// tint (so shared ones stay shared).
 #[derive(Default)]
-pub struct TintBaker {
+pub(crate) struct TintBaker {
     meshes: HashMap<(Id, TintKey), Arc<Mesh>>,
     /// By material, tint and whether the base color texture or the vertex
     /// colors carry the base color factor.
@@ -51,7 +51,7 @@ enum BaseTarget {
 impl TintBaker {
     /// `mesh` with `tint` applied to its colors and its opacity multiplied
     /// by `opacity` (`mesh` itself if both are neutral).
-    pub fn mesh(&mut self, mesh: &Arc<Mesh>, tint: Mat3, opacity: f32) -> Arc<Mesh> {
+    pub(crate) fn mesh(&mut self, mesh: &Arc<Mesh>, tint: Mat3, opacity: f32) -> Arc<Mesh> {
         if tint == Mat3::IDENTITY && opacity == 1.0 {
             return mesh.clone();
         }

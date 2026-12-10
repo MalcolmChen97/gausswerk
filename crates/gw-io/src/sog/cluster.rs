@@ -4,7 +4,7 @@
 use rayon::prelude::*;
 
 /// Entries in a codebook.
-pub const CODEBOOK: usize = 256;
+pub(super) const CODEBOOK: usize = 256;
 
 /// Histogram bins [`quantize_1d`] clusters instead of the values themselves.
 const BINS: usize = 1 << 14;
@@ -25,7 +25,7 @@ const CHUNK: usize = 1 << 14;
 /// get more entries than plain k-means gives them. (Lloyd iterations
 /// instead of the exact solution can leave a value shared by 1% of the
 /// splats far from every entry.)
-pub fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
+pub(super) fn quantize_1d(values: &[f32]) -> (Vec<f32>, Vec<u8>) {
     let (lo, hi) = values
         .iter()
         .filter(|v| v.is_finite())
@@ -214,7 +214,7 @@ fn update(points: &[f32], dim: usize, labels: &[u32], centroids: &mut [f32]) {
 /// side, so [`refine`] then lets each point search the centroids of its
 /// [`NEAR`] nearest coarse clusters, which brings the error close to that
 /// of a full k-means in a small part of its time.
-pub fn cluster(points: &[f32], dim: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
+pub(super) fn cluster(points: &[f32], dim: usize, k: usize) -> (Vec<f32>, Vec<u32>) {
     // All the same, e.g. scenes whose SH is all zero.
     let n = points.len() / dim;
     if n > 0 && points.chunks_exact(dim).all(|p| p == &points[..dim]) {

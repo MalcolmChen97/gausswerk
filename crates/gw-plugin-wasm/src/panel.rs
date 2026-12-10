@@ -19,7 +19,7 @@ use crate::widget::{Images, check, draw};
 use crate::{CallError, Instance, Owner, host};
 
 /// The most shapes a panel's overlay may have; with more it draws none.
-pub const MAX_SHAPES: usize = 10_000;
+pub(crate) const MAX_SHAPES: usize = 10_000;
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
 /// ones aren't kept.
@@ -66,7 +66,7 @@ pub(crate) struct WasmPanel {
 impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
-    pub fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
+    pub(crate) fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
         // A sandboxed panel is a page (`PanelKind::Page`, the default), so
         // it has no role on the rails.
         let icon = match info.category {
@@ -269,7 +269,7 @@ pub(crate) fn marker_ok(marker: &Marker) -> bool {
 
 /// Whether `shapes` can be drawn: not too many, numbers finite, sizes from
 /// 0 to 100 points.
-pub fn check_shapes(shapes: &[Shape]) -> Result<(), String> {
+pub(crate) fn check_shapes(shapes: &[Shape]) -> Result<(), String> {
     if shapes.len() > MAX_SHAPES {
         return Err(format!("more than {MAX_SHAPES} shapes"));
     }

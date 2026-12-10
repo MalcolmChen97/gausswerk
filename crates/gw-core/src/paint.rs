@@ -207,7 +207,7 @@ struct Before {
 
 impl PaintSplats {
     /// Returns `None` if nothing would change (no splat with any weight).
-    pub fn new(
+    pub(crate) fn new(
         name: impl Into<String>,
         paint: Paint,
         indices: Vec<u32>,

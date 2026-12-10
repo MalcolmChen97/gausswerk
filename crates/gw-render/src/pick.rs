@@ -34,7 +34,7 @@ pub(crate) struct PickPipeline {
 }
 
 impl PickPipeline {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pick.wgsl"),
             source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
@@ -62,7 +62,7 @@ pub(crate) struct PickBuffers {
 }
 
 impl PickBuffers {
-    pub fn new(
+    pub(crate) fn new(
         device: &wgpu::Device,
         pipeline: &PickPipeline,
         centers: &wgpu::Buffer,
@@ -104,17 +104,17 @@ impl PickBuffers {
         }
     }
 
-    pub fn busy(&self) -> bool {
+    pub(crate) fn busy(&self) -> bool {
         self.nothing || self.readback.busy()
     }
 
-    pub fn start_readback(&mut self) {
+    pub(crate) fn start_readback(&mut self) {
         self.readback.start();
     }
 
     /// Makes the next poll report that nothing is seen (there are no splats
     /// to pick from).
-    pub fn answer_nothing(&mut self) {
+    pub(crate) fn answer_nothing(&mut self) {
         if !self.readback.busy() {
             self.nothing = true;
         }
@@ -122,7 +122,7 @@ impl PickBuffers {
 
     /// Records the pass for the pixel `cursor` (viewport pixels, y down) and
     /// the copy for reading it back.
-    pub fn encode(
+    pub(crate) fn encode(
         &mut self,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
@@ -164,7 +164,7 @@ impl PickBuffers {
 
     /// Once a pick has been read back: the view depth of what's seen at the
     /// pixel, or `Some(None)` if nothing solid is there.
-    pub fn poll(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
+    pub(crate) fn poll(&mut self, device: &wgpu::Device) -> Option<Option<f32>> {
         if std::mem::take(&mut self.nothing) {
             return Some(None);
         }

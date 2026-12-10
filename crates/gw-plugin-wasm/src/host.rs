@@ -432,6 +432,7 @@ impl Doc for Copied {
 
 /// The host's side of a `document` handle. Plugins only ever get borrowed
 /// handles (`borrow<document>`), which name whatever [`DOCUMENT`] is lent.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentDocument;
 
 /// A plugin's store data: everything its calls into the host can reach.

@@ -35,7 +35,7 @@ use crate::{Command, Dirty, Document, Edit, EditError, Layer, SplatCloud, SplatS
 /// [`assert_edit_undoes`] for one command, applied as it is.
 #[track_caller] // a panic reports the caller's line, not this function's
 #[cfg(test)]
-pub fn assert_undoes(doc: &mut Document, mut command: impl Command) {
+pub(crate) fn assert_undoes(doc: &mut Document, mut command: impl Command) {
     let before = Snapshot::of(doc);
     doc.take_dirty();
     command.apply(doc);

@@ -55,7 +55,7 @@ impl Drop for Finishing {
 
 /// What a bake takes from the open scene: the document, its lighting, and
 /// the meshes on the GPU (for the faces left to draw where some are hidden).
-pub struct BakeScene<'a> {
+pub(crate) struct BakeScene<'a> {
     pub doc: &'a Document,
     pub lighting: Lighting,
     pub meshes: &'a MeshCaches,

@@ -294,7 +294,7 @@ mod native {
     /// The encoder for `settings`. Quality picks the quantizer (rav1e's
     /// 0–255, lower better): from 230 down to 40. Its fastest speed: the
     /// pure-Rust build is much slower than one with its assembly.
-    pub fn context(settings: &VideoSettings) -> Result<Context<u8>, VideoError> {
+    pub(super) fn context(settings: &VideoSettings) -> Result<Context<u8>, VideoError> {
         let quality = settings.quality.clamp(0.0, 1.0);
         let quantizer = (230.0 - 190.0 * quality).round() as usize;
         // A tile per 640 × 360 or so, up to 16: tiles are encoded in parallel.
@@ -333,7 +333,7 @@ mod native {
 
     /// Sends `yuv` (`width` wide) to the encoder and adds what it has
     /// finished to `track`.
-    pub fn send(
+    pub(super) fn send(
         encoder: &mut Context<u8>,
         track: &mut Mp4Track,
         yuv: &Yuv,
@@ -349,7 +349,7 @@ mod native {
     }
 
     /// Encodes the frames the encoder still holds.
-    pub fn flush(encoder: &mut Context<u8>, track: &mut Mp4Track) -> Result<(), VideoError> {
+    pub(super) fn flush(encoder: &mut Context<u8>, track: &mut Mp4Track) -> Result<(), VideoError> {
         encoder.flush();
         drain(encoder, track)
     }

@@ -23,8 +23,11 @@ scoped_tls::scoped_thread_local!(static CLOUD: SplatCloud);
 
 /// The host's side of the `splat-io` handles. Plugins only get borrowed
 /// ones, which name whatever the call is reading into or writing.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Building;
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Writing;
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Output;
 
 /// Values per splat besides the higher SH coefficients: position, scale,
@@ -201,7 +204,7 @@ pub(crate) struct WasmFormat {
 impl WasmFormat {
     /// `None` (and a log line) if the format can't be used: it reads and
     /// writes nothing, or has no extension to save with.
-    pub fn new(info: FormatInfo, template: Arc<Template>) -> Option<Self> {
+    pub(crate) fn new(info: FormatInfo, template: Arc<Template>) -> Option<Self> {
         let extensions = extensions(&info.extensions);
         if extensions.is_empty() || !(info.can_read || info.can_write) {
             log::warn!(

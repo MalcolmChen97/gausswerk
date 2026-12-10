@@ -63,7 +63,7 @@ use crate::theme::Theme;
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
 
-pub struct GausswerkApp {
+pub(crate) struct GausswerkApp {
     registry: gw_plugin_api::Registry,
     /// What the app keeps about plugins beyond the registry.
     plugins: plugins::PluginState,
@@ -195,7 +195,7 @@ struct JobEnd {
 }
 
 impl GausswerkApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
         // The welcome screen says how to open one.
         let mut status = String::from("No file open.");
 

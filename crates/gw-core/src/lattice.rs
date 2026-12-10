@@ -320,7 +320,7 @@ pub(crate) struct DeformSplats {
 }
 
 impl DeformSplats {
-    pub fn new(name: impl Into<String>, lattice: Lattice) -> Self {
+    pub(crate) fn new(name: impl Into<String>, lattice: Lattice) -> Self {
         Self {
             name: name.into(),
             lattice,

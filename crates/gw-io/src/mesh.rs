@@ -130,7 +130,7 @@ pub(crate) mod tests {
     use super::*;
 
     /// A PNG of `w`×`h` pixels of one color.
-    pub fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
+    pub(crate) fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {
         let image = image::RgbaImage::from_pixel(w, h, image::Rgba(rgba));
         let mut bytes = std::io::Cursor::new(Vec::new());
         image.write_to(&mut bytes, image::ImageFormat::Png).unwrap();

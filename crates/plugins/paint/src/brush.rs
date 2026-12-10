@@ -18,7 +18,7 @@ const MAX_CELLS: f32 = (1 << 20) as f32;
 /// comes within the brush radius of them. Everything within the radius of a
 /// point is filed under the point's cell; so is everything within the
 /// radius of a triangle under the cells its box covers.
-pub struct SegmentGrid {
+pub(crate) struct SegmentGrid {
     /// The corner of cell (0, 0), in pixels.
     origin: Vec2,
     /// Cell width in pixels.
@@ -40,7 +40,7 @@ type CellRange = ([usize; 2], [usize; 2]);
 
 impl SegmentGrid {
     /// Files `segments` (pixel endpoints) for a brush of `radius` pixels.
-    pub fn new(segments: Vec<(Vec2, Vec2)>, radius: f32) -> Self {
+    pub(crate) fn new(segments: Vec<(Vec2, Vec2)>, radius: f32) -> Self {
         let r = radius.max(1e-3);
         let (lo, hi) = segments
             .iter()
@@ -111,7 +111,7 @@ impl SegmentGrid {
 
     /// The distance from `p` to the stroke, exactly where it is under the
     /// radius; at least the radius otherwise (perhaps infinite).
-    pub fn distance(&self, p: Vec2) -> f32 {
+    pub(crate) fn distance(&self, p: Vec2) -> f32 {
         let Some((cell, _)) = self.cells_in(p, p) else {
             return f32::INFINITY;
         };
@@ -124,7 +124,7 @@ impl SegmentGrid {
     /// The distance from the triangle `t` to the stroke (0 where they
     /// overlap), exactly where it is under the radius; at least the radius
     /// otherwise.
-    pub fn triangle_distance(&self, t: [Vec2; 3]) -> f32 {
+    pub(crate) fn triangle_distance(&self, t: [Vec2; 3]) -> f32 {
         let lo = t[0].min(t[1]).min(t[2]);
         let hi = t[0].max(t[1]).max(t[2]);
         let Some(range) = self.cells_in(lo, hi) else {
@@ -177,7 +177,7 @@ impl SegmentGrid {
 }
 
 /// The distance from `p` to the segment `a`–`b`.
-pub fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
+pub(crate) fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
     let e = b - a;
     let ee = e.length_squared();
     let t = if ee > 1e-12 {

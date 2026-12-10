@@ -48,11 +48,11 @@ pub(super) struct Palette {
 }
 
 impl Palette {
-    pub fn is_open(&self) -> bool {
+    pub(super) fn is_open(&self) -> bool {
         self.open
     }
 
-    pub fn open(&mut self) {
+    pub(super) fn open(&mut self) {
         self.open = true;
         self.query.clear();
         self.highlighted = 0;

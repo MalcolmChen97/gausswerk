@@ -18,7 +18,7 @@ pub const MAX_IMAGE_SIDE: u32 = 1024;
 
 /// The most bytes of pixels a view's images may have together: what it
 /// can put on the GPU.
-pub const MAX_IMAGE_BYTES: usize = 16 << 20;
+pub(crate) const MAX_IMAGE_BYTES: usize = 16 << 20;
 
 /// The most points a view's plots may have together, since they're drawn
 /// every frame.
@@ -173,7 +173,7 @@ impl Images {
     /// pixels out of the widgets, since the textures have them now.
     /// `owner` (a panel's title) names the textures, which shows in egui's
     /// texture list.
-    pub fn update(&mut self, ctx: &egui::Context, owner: &str, widgets: &mut [Widget]) {
+    pub(crate) fn update(&mut self, ctx: &egui::Context, owner: &str, widgets: &mut [Widget]) {
         let mut shown = HashSet::new();
         for widget in widgets {
             let WidgetKind::Image(image) = &mut widget.kind else {

@@ -21,6 +21,7 @@ use crate::{Action, Template, engine, host};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
 /// lent to `run-job`.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentProgress;
 
 /// What a finished job hands back once its edit is made, for the plugin's
@@ -42,7 +43,7 @@ pub(crate) struct AfterJobs {
 }
 
 impl AfterJobs {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (send, receive) = mpsc::channel();
         Self { send, receive }
     }
@@ -54,7 +55,7 @@ impl AfterJobs {
 
     /// What was handed back since the last call, oldest first. Never
     /// waits.
-    pub fn take(&self) -> impl Iterator<Item = Ended> + '_ {
+    pub(crate) fn take(&self) -> impl Iterator<Item = Ended> + '_ {
         self.receive.try_iter()
     }
 }
@@ -114,7 +115,7 @@ pub(crate) struct JobState {
 }
 
 impl JobState {
-    pub fn new(exported: bool) -> Self {
+    pub(crate) fn new(exported: bool) -> Self {
         Self {
             exported,
             open: false,
@@ -126,14 +127,14 @@ impl JobState {
     }
 
     /// The job the running call started, if any.
-    pub fn started(&mut self) -> Option<&mut JobRequest> {
+    pub(crate) fn started(&mut self) -> Option<&mut JobRequest> {
         self.request.as_mut()
     }
 
     /// Whether `document.sh-rest` reads the coefficients: always but in a
     /// job that didn't ask for them. (The contract gives such a job a
     /// document without them; its snapshot has them, so they're hidden.)
-    pub fn reads_sh_rest(&self) -> bool {
+    pub(crate) fn reads_sh_rest(&self) -> bool {
         self.sh_rest != Some(false)
     }
 }

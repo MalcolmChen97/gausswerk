@@ -28,7 +28,7 @@ const NEW_DURATION: f32 = 10.0;
 
 /// The name a new path gets: "Path" and the number after the highest one
 /// so named.
-pub fn next_name(paths: &[CameraPath]) -> String {
+pub(crate) fn next_name(paths: &[CameraPath]) -> String {
     let highest = paths
         .iter()
         .filter_map(|p| p.name.strip_prefix("Path ")?.parse::<usize>().ok())
@@ -154,7 +154,7 @@ pub(crate) struct PathSection {
 }
 
 impl PathSection {
-    pub fn new(playing: Playing) -> Self {
+    pub(crate) fn new(playing: Playing) -> Self {
         Self {
             playhead: (0, 0.0),
             playing,

@@ -183,7 +183,7 @@ pub(crate) struct ApplyCrop {
 
 impl ApplyCrop {
     /// `None` if none of layer `layer`'s crop volumes is on.
-    pub fn new(doc: &Document, layer: usize) -> Option<Self> {
+    pub(crate) fn new(doc: &Document, layer: usize) -> Option<Self> {
         let crop = doc.layers()[layer].crop.clone()?;
         Some(Self {
             layer,

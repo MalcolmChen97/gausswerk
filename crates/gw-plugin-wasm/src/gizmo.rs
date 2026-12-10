@@ -165,7 +165,7 @@ pub(crate) struct Moved {
 }
 
 impl Shown {
-    pub fn new(spec: Spec) -> Self {
+    pub(crate) fn new(spec: Spec) -> Self {
         Self {
             spec,
             gizmo: Gizmo::default(),
@@ -177,7 +177,7 @@ impl Shown {
     /// Shows `spec` instead. The same again changes nothing, so a tool
     /// can show its gizmo at every call without it flickering (it'd be
     /// drawn unhovered for a frame).
-    pub fn show(&mut self, spec: Spec) {
+    pub(crate) fn show(&mut self, spec: Spec) {
         if spec != self.spec {
             self.spec = spec;
             self.updated = false;
@@ -186,7 +186,7 @@ impl Shown {
 
     /// The user is dragging it: until they let go the pointer is the
     /// gizmo's, not the tool's.
-    pub fn dragged(&self) -> bool {
+    pub(crate) fn dragged(&self) -> bool {
         self.drag.is_some()
     }
 
@@ -216,7 +216,7 @@ impl Shown {
     /// begin while edits can be made (`can_edit`); one under way goes on,
     /// as a tool's own drag does. Returns where a drag took it, if it
     /// moved, or that it ended (then it stays there).
-    pub fn update(&mut self, ctx: &ToolContext<'_>) -> Option<Moved> {
+    pub(crate) fn update(&mut self, ctx: &ToolContext<'_>) -> Option<Moved> {
         self.configure(ctx);
         self.updated = true;
         let targets = [self.current()];
@@ -257,7 +257,7 @@ impl Shown {
     }
 
     /// Draws it, over what the tool drew.
-    pub fn draw(&mut self, ctx: &ToolContext<'_>) {
+    pub(crate) fn draw(&mut self, ctx: &ToolContext<'_>) {
         if !std::mem::take(&mut self.updated) {
             // Shown since this frame's update: placed, but not hovered.
             self.configure(ctx);

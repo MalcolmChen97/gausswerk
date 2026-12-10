@@ -16,7 +16,7 @@ use gw_plugin_kit::views::{self, RefineSettings, Surface};
 
 /// What the job needs of a layer it refines, taken from the document.
 #[derive(Clone, Debug)]
-pub struct LayerInfo {
+pub(crate) struct LayerInfo {
     pub layer: usize,
     /// The scene's up, in the layer's space.
     pub up: Vec3,
@@ -34,7 +34,11 @@ const SAMPLE: usize = 2_000;
 const OUTLYING: f32 = 0.01;
 
 /// `layer`'s part of the refine.
-pub fn part(layer: RefineLayer, info: Option<&LayerInfo>, settings: RefineSettings) -> RefinePart {
+pub(crate) fn part(
+    layer: RefineLayer,
+    info: Option<&LayerInfo>,
+    settings: RefineSettings,
+) -> RefinePart {
     let up = info.map_or(Vec3::Y, |i| i.up);
     let mut cameras = around_and_closer(&layer, up, settings);
     if let Some(capture) = info.and_then(|i| i.capture.as_ref()) {

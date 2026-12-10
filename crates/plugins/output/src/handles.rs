@@ -20,7 +20,7 @@ use crate::draw::{Canvas, Look};
 
 /// The part of a camera a handle moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
+pub(crate) enum Part {
     /// Where it is, looking at what it did.
     Eye,
     /// What it looks at.
@@ -29,7 +29,7 @@ pub enum Part {
 
 /// What a handle did once let go.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     /// Camera `.0`'s dot was clicked, not dragged.
     Clicked(usize),
     /// Camera `camera` is `pose` now, its `part` moved.
@@ -57,7 +57,7 @@ struct Drag {
 
 /// The handles of some cameras, and the one being dragged.
 #[derive(Default)]
-pub struct CameraHandles {
+pub(crate) struct CameraHandles {
     drag: Option<Drag>,
     /// The surface under the pointer, for the ring.
     picker: SurfacePicker,
@@ -66,27 +66,27 @@ pub struct CameraHandles {
 impl CameraHandles {
     /// The camera of `owner`'s being dragged, as it is now: its index and
     /// pose.
-    pub fn dragged(&self, owner: usize) -> Option<(usize, ViewPose)> {
+    pub(crate) fn dragged(&self, owner: usize) -> Option<(usize, ViewPose)> {
         self.drag
             .filter(|d| d.owner == owner)
             .map(|d| (d.camera, d.now))
     }
 
     /// Drops a drag and the picks under way (the handles went).
-    pub fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.drag = None;
         self.picker.reset();
     }
 
     /// Takes the answer to one of its picks: `false` if `id` isn't one.
-    pub fn answered(&mut self, id: RequestId, answer: &Answer) -> bool {
+    pub(crate) fn answered(&mut self, id: RequestId, answer: &Answer) -> bool {
         self.picker.answered(id, answer)
     }
 
     /// Draws the handles of `cameras` (`owner`'s, a path's index say), a
     /// ring for those `aims` picks, and drags them. Returns whether the
     /// pointer is on one or dragging one, and what one did when let go.
-    pub fn run(
+    pub(crate) fn run(
         &mut self,
         ctx: &mut ToolContext<'_>,
         owner: usize,

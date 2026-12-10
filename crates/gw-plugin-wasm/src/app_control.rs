@@ -46,7 +46,7 @@ pub(crate) struct AppState {
 
 impl AppState {
     /// Keeps `request`, if a call that may ask is running.
-    pub fn push(&mut self, request: Request) -> Result<(), String> {
+    pub(crate) fn push(&mut self, request: Request) -> Result<(), String> {
         if !self.open {
             return Err(NOT_NOW.into());
         }

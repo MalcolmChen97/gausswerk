@@ -23,7 +23,7 @@ struct Params {
 }
 
 /// The sort pipelines. Create once per device.
-pub struct RadixSorter {
+pub(crate) struct RadixSorter {
     args: wgpu::ComputePipeline,
     count: wgpu::ComputePipeline,
     scan: wgpu::ComputePipeline,
@@ -37,7 +37,7 @@ pub struct RadixSorter {
 /// [`SortBuffers::values`], call [`RadixSorter::encode`], and they end up
 /// sorted by key. `len` is read from [`SortBuffers::len`] on the GPU, so a
 /// shader can write it.
-pub struct SortBuffers {
+pub(crate) struct SortBuffers {
     pub keys: wgpu::Buffer,
     pub values: wgpu::Buffer,
     /// The ping-pong halves of `keys` and `values`, otherwise held only by
@@ -55,7 +55,7 @@ pub struct SortBuffers {
 impl SortBuffers {
     /// Frees the per-pair buffers now (once the GPU is done with them),
     /// although bind groups still refer to them: they can't be used again.
-    pub fn destroy(&self) {
+    pub(crate) fn destroy(&self) {
         for buffer in [&self.keys, &self.values, &self.tmp[0], &self.tmp[1]] {
             buffer.destroy();
         }
@@ -63,7 +63,7 @@ impl SortBuffers {
 
     /// Sets how many pairs are sorted, up to the capacity allocated.
     #[cfg(test)]
-    pub fn set_len(&self, queue: &wgpu::Queue, len: u32) {
+    pub(crate) fn set_len(&self, queue: &wgpu::Queue, len: u32) {
         assert!(
             u64::from(len) * 4 <= self.keys.size(),
             "sort length beyond capacity"
@@ -86,7 +86,7 @@ struct ScanLevel {
 }
 
 impl RadixSorter {
-    pub fn new(device: &wgpu::Device) -> Self {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
         let module = device.create_shader_module(wgpu::include_wgsl!("radix_sort.wgsl"));
         // `layout: None` asks wgpu to derive each pipeline's bind group layout
         // from the bindings its entry point actually uses.
@@ -115,7 +115,7 @@ impl RadixSorter {
     /// and an even number of them leaves the result where it started.
     /// `keys` and `values` get `extra_usage` on top of what the sort needs
     /// (e.g. `COPY_DST`).
-    pub fn create_buffers(
+    pub(crate) fn create_buffers(
         &self,
         device: &wgpu::Device,
         capacity: u32,
@@ -254,7 +254,7 @@ impl RadixSorter {
     }
 
     /// Records the sort into `encoder`.
-    pub fn encode(&self, encoder: &mut wgpu::CommandEncoder, buffers: &SortBuffers) {
+    pub(crate) fn encode(&self, encoder: &mut wgpu::CommandEncoder, buffers: &SortBuffers) {
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("radix sort"),
             timestamp_writes: None,

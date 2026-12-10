@@ -181,7 +181,7 @@ pub(crate) struct SelectionChange {
 impl SelectionChange {
     /// Builds the change that gives each selectable splat `i` the selection
     /// `new_selected(i, currently_selected)`. Returns `None` if nothing changes.
-    pub fn from_fn(
+    pub(crate) fn from_fn(
         name: impl Into<String>,
         doc: &Snapshot,
         new_selected: impl Fn(usize, bool) -> bool + Sync,

@@ -33,7 +33,7 @@ fn document() -> Option<web_sys::Document> {
 /// Listens to the mouse's movement and the lock's changes, and keeps the
 /// middle button from starting the browser's autoscroll (it orbits and
 /// focuses here). Call once at start-up.
-pub fn install() {
+pub(crate) fn install() {
     let Some(page) = document() else {
         return;
     };
@@ -78,7 +78,7 @@ pub fn install() {
 }
 
 /// Adds the movement since the last frame to `raw_input` as raw motion.
-pub fn push_motion(raw_input: &mut egui::RawInput) {
+pub(crate) fn push_motion(raw_input: &mut egui::RawInput) {
     let motion = MOTION.take();
     if motion != egui::Vec2::ZERO {
         raw_input.events.push(egui::Event::MouseMoved(motion));
@@ -86,7 +86,7 @@ pub fn push_motion(raw_input: &mut egui::RawInput) {
 }
 
 /// Locks the pointer to the canvas and hides it, or releases it.
-pub fn set_locked(lock: bool) {
+pub(crate) fn set_locked(lock: bool) {
     WANT_LOCK.set(lock);
     if lock {
         request();

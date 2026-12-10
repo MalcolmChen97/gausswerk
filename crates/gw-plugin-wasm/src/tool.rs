@@ -37,7 +37,7 @@ use crate::{CallError, Instance, Owner, Widget, check, engine};
 
 /// The most points a lasso, or all of a response's paths together, may
 /// have.
-pub const MAX_POINTS: usize = 10_000;
+pub(crate) const MAX_POINTS: usize = 10_000;
 
 /// The keys a tool can ask for, by their names in the WIT file. Escape
 /// (the app's, to leave a tool), Tab (egui's, to move the keyboard between
@@ -334,7 +334,7 @@ pub(crate) struct WasmTool {
 impl WasmTool {
     /// `shortcut` is the tool's key, if no one else has it; `keys` those
     /// it hears while active ([`tool_key`]).
-    pub fn new(
+    pub(crate) fn new(
         info: ToolInfo,
         role: Option<Role>,
         shortcut: Option<egui::Key>,
@@ -970,7 +970,7 @@ fn step(
 
 /// Whether `response` can be used: its stroke's numbers finite, its marks
 /// not too many, numbers finite and sizes in range.
-pub fn check_response(response: &Response) -> Result<(), String> {
+pub(crate) fn check_response(response: &Response) -> Result<(), String> {
     let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
     let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
     if let Some(stroke) = &response.stroke {
@@ -994,7 +994,7 @@ pub fn check_response(response: &Response) -> Result<(), String> {
 
 /// Whether `marks` can be drawn: not too many, numbers finite and sizes in
 /// range.
-pub fn check_marks(marks: &[Mark]) -> Result<(), String> {
+pub(crate) fn check_marks(marks: &[Mark]) -> Result<(), String> {
     let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
     let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
     if marks.len() > MAX_SHAPES {

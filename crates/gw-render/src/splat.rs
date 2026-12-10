@@ -68,7 +68,7 @@ pub(crate) struct SkyView {
 }
 
 impl SkyView {
-    pub fn matrix(&self) -> Mat4 {
+    pub(crate) fn matrix(&self) -> Mat4 {
         self.proj * self.view
     }
 }

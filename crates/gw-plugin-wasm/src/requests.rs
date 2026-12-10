@@ -44,7 +44,7 @@ pub(crate) enum Answered {
 
 impl Answered {
     /// The answer the app gave, if it's one the plugin can read.
-    pub fn of(answer: gw_plugin_api::Answer) -> Option<Self> {
+    pub(crate) fn of(answer: gw_plugin_api::Answer) -> Option<Self> {
         if let Some(values) = answer.clone().into_values() {
             return Some(Self::Values(values));
         }

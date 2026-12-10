@@ -31,7 +31,7 @@ const GRIP: f32 = 8.0;
 /// What the context area holds instead of the sections, or floats while
 /// the panels are hidden.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Page {
+pub(super) enum Page {
     /// The undo history.
     History,
     /// A plugin panel, by title: a command or a page of its own.
@@ -39,7 +39,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub fn title(&self) -> &str {
+    pub(super) fn title(&self) -> &str {
         match self {
             Self::History => "History",
             Self::Panel(title) => title,
@@ -47,7 +47,7 @@ impl Page {
     }
 
     /// Shown before its title in the palette.
-    pub fn icon<'a>(&self, panels: &'a [PanelInfo]) -> &'a str {
+    pub(super) fn icon<'a>(&self, panels: &'a [PanelInfo]) -> &'a str {
         match self {
             Self::History => icons::CLOCK_COUNTER_CLOCKWISE,
             Self::Panel(title) => panels
@@ -60,7 +60,7 @@ impl Page {
 
 /// A plugin panel's title and what it is.
 #[derive(Clone, Debug)]
-pub struct PanelInfo {
+pub(super) struct PanelInfo {
     pub title: String,
     /// [`gw_plugin_api::Panel::kind`].
     pub kind: PanelKind,
@@ -70,7 +70,7 @@ pub struct PanelInfo {
 
 impl PanelInfo {
     /// Its role, if it's a command, opened in the command panel.
-    pub fn command(&self) -> Option<Role> {
+    pub(super) fn command(&self) -> Option<Role> {
         match self.kind {
             PanelKind::Command(role) => Some(role),
             _ => None,
@@ -79,32 +79,32 @@ impl PanelInfo {
 
     /// Whether it's a section of the active object, shown in the context
     /// area.
-    pub fn is_section(&self) -> bool {
+    pub(super) fn is_section(&self) -> bool {
         matches!(self.kind, PanelKind::Section(_))
     }
 
     /// Neither a section nor a command: a page, or the outliner (an
     /// outliner after the first is shown as a page).
-    pub fn is_page(&self) -> bool {
+    pub(super) fn is_page(&self) -> bool {
         matches!(self.kind, PanelKind::Page | PanelKind::Outliner)
     }
 }
 
 /// Whether `title` is a panel that opens as a command.
-pub fn is_command(panels: &[PanelInfo], title: &str) -> bool {
+pub(super) fn is_command(panels: &[PanelInfo], title: &str) -> bool {
     panels
         .iter()
         .any(|p| p.title == title && p.command().is_some())
 }
 
 /// Whether `title` is a panel shown as a section.
-pub fn is_section(panels: &[PanelInfo], title: &str) -> bool {
+pub(super) fn is_section(panels: &[PanelInfo], title: &str) -> bool {
     panels.iter().any(|p| p.title == title && p.is_section())
 }
 
 /// The panel at the column's top: the first that says it's the outliner
 /// (the Layers panel).
-pub fn outliner(panels: &[PanelInfo]) -> Option<&str> {
+pub(super) fn outliner(panels: &[PanelInfo]) -> Option<&str> {
     panels
         .iter()
         .find(|p| p.kind == PanelKind::Outliner)
@@ -113,7 +113,7 @@ pub fn outliner(panels: &[PanelInfo]) -> Option<&str> {
 
 /// What can be opened as a page: the history, then the panels that are
 /// neither sections, commands nor the outliner, in registration order.
-pub fn pages(panels: &[PanelInfo]) -> Vec<Page> {
+pub(super) fn pages(panels: &[PanelInfo]) -> Vec<Page> {
     let outliner = outliner(panels);
     let mut pages = vec![Page::History];
     pages.extend(
@@ -128,7 +128,7 @@ pub fn pages(panels: &[PanelInfo]) -> Vec<Page> {
 /// The column's own state; what the context area holds is
 /// [`super::command_panel::CommandPanel`].
 #[derive(Default)]
-pub struct Column {
+pub(super) struct Column {
     /// The outliner part's height as the divider was dragged to; `None`: it
     /// fits its content. Kept between sessions.
     pub dragged: Option<f32>,

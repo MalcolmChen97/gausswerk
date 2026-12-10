@@ -18,7 +18,7 @@ use crate::scene;
 /// order they appear on the command line.
 #[derive(clap::Args)]
 #[command(next_help_heading = "Steps (run in the order given, each may repeat)")]
-pub struct StepArgs {
+pub(crate) struct StepArgs {
     /// Merge splats down to a count (1000000, 1.5M, 250k) or a share of
     /// them (50%). Splats only merge within their layer.
     #[arg(long, value_name = "COUNT|SHARE%", value_parser = parse_budget)]
@@ -48,7 +48,7 @@ pub struct StepArgs {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Step {
+pub(crate) enum Step {
     Decimate(Budget),
     Sh(u8),
     Translate(Vec3),
@@ -62,7 +62,7 @@ impl StepArgs {
     /// The steps in the order given. clap collects each option's values in a
     /// list of their own, so the order between options is lost in `self`;
     /// `indices_of` says where on the command line each value was.
-    pub fn ordered(&self, matches: &ArgMatches) -> Vec<Step> {
+    pub(crate) fn ordered(&self, matches: &ArgMatches) -> Vec<Step> {
         let mut steps: Vec<(usize, Step)> = Vec::new();
         // A closure that captures `steps` mutably: while it's alive nothing
         // else may touch `steps`, so it's dropped before the sort below.
@@ -96,14 +96,14 @@ impl StepArgs {
 }
 
 /// Settings that steps share, from options outside the steps.
-pub struct Options {
+pub(crate) struct Options {
     pub color_detail: f32,
     pub quiet: bool,
 }
 
 impl Step {
     /// Applies the step to `doc`, returning what it did, for the log.
-    pub fn apply(&self, doc: &mut Document, options: &Options) -> String {
+    pub(crate) fn apply(&self, doc: &mut Document, options: &Options) -> String {
         match *self {
             Self::Decimate(budget) => decimate(doc, budget, options),
             Self::Sh(band) => {
@@ -247,7 +247,7 @@ fn with_progress<T>(label: &str, quiet: bool, work: impl FnOnce(&Progress) -> T)
 }
 
 /// Times `f`, for the log.
-pub fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
+pub(crate) fn timed<T>(f: impl FnOnce() -> T) -> (T, Duration) {
     let start = Instant::now();
     let out = f();
     (out, start.elapsed())

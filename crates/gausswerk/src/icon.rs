@@ -19,7 +19,7 @@ use gw_core::sampling::{Rng, sphere_directions};
 /// Pixels per side of the window icon. Windows scales it down for the title
 /// bar and the taskbar; the executable's own icon comes from `assets/icon.ico`.
 #[cfg(not(target_arch = "wasm32"))]
-pub const WINDOW_ICON_SIZE: u32 = 64;
+pub(crate) const WINDOW_ICON_SIZE: u32 = 64;
 
 /// The size Windows shows the window icon at: the title bar (16–20 px) and
 /// the taskbar (24 px at 100 % scaling). It picks the window icon's drawing.
@@ -55,14 +55,14 @@ const CORNER: f32 = 62.0 / 256.0;
 
 /// How much of the ball is drawn: see the module documentation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Detail {
+pub(crate) enum Detail {
     Fine,
     Coarse,
 }
 
 impl Detail {
     /// The drawing for an icon of `size` pixels.
-    pub fn for_size(size: u32) -> Self {
+    pub(crate) fn for_size(size: u32) -> Self {
         if size <= COARSE_UP_TO {
             Self::Coarse
         } else {
@@ -77,14 +77,14 @@ impl Detail {
     dead_code,
     reason = "examples/icon.rs writes it to assets/icon.ico; the app draws only its window icon"
 )]
-pub fn rgba(size: u32) -> Vec<u8> {
+pub(crate) fn rgba(size: u32) -> Vec<u8> {
     draw(size, Detail::for_size(size))
 }
 
 /// The window icon: handed over at [`WINDOW_ICON_SIZE`], in the drawing for
 /// the size Windows shows it at.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn window_rgba() -> Vec<u8> {
+pub(crate) fn window_rgba() -> Vec<u8> {
     draw(WINDOW_ICON_SIZE, Detail::for_size(WINDOW_ICON_SHOWN_AT))
 }
 
@@ -94,7 +94,7 @@ const BALL_SHARE: f32 = 0.7;
 /// The fine ball alone, on nothing, about `size` pixels across: its width
 /// and height, and its RGBA8 pixels (sRGB, straight alpha), cut to the
 /// ball.
-pub fn ball_rgba(size: u32) -> ([usize; 2], Vec<u8>) {
+pub(crate) fn ball_rgba(size: u32) -> ([usize; 2], Vec<u8>) {
     let side = (size as f32 / BALL_SHARE).ceil() as u32;
     let pixels = draw_on(side, Detail::Fine, Backdrop::None);
     crop_to_drawn(side as usize, &pixels)
@@ -110,7 +110,7 @@ enum Backdrop {
 }
 
 /// The icon in the given drawing as `size` × `size` RGBA8 pixels.
-pub fn draw(size: u32, detail: Detail) -> Vec<u8> {
+pub(crate) fn draw(size: u32, detail: Detail) -> Vec<u8> {
     draw_on(size, detail, Backdrop::Square)
 }
 

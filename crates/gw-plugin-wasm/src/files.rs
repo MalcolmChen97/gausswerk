@@ -21,6 +21,7 @@ use crate::mesh::Budget;
 pub const MAX_FILES: usize = 1000;
 
 /// The host's side of a `resolver` handle. Plugins only get borrowed ones.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Lent;
 
 /// What a read may fetch, in its store.
@@ -37,7 +38,7 @@ pub(crate) struct Files {
 
 impl Files {
     /// For a read of the file at `path`, with `room` bytes to fetch.
-    pub fn new(path: Option<&Path>, room: usize) -> Self {
+    pub(crate) fn new(path: Option<&Path>, room: usize) -> Self {
         let folder = path
             .and_then(Path::parent)
             .and_then(|folder| folder.canonicalize().ok());

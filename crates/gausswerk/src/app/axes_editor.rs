@@ -19,7 +19,7 @@ const AXIS_LENGTH: f32 = 110.0;
 /// A rotation gizmo that turns the selection's local axes. The app runs it
 /// instead of the active tool while axes are being edited.
 #[derive(Default)]
-pub struct AxesEditor {
+pub(super) struct AxesEditor {
     gizmo: Gizmo,
     /// The gizmo transform as the drag in progress left it.
     drag: Option<Transform>,

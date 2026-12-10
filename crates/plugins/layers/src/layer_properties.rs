@@ -12,7 +12,7 @@ use crate::LayersPanel;
 /// The Look section: the active layer's hue, saturation, brightness and
 /// opacity.
 #[derive(Default)]
-pub struct LookSection {
+pub(crate) struct LookSection {
     /// Color settings being dragged: (layer, current value).
     color_edit: Option<(usize, ColorAdjust)>,
 }
@@ -129,7 +129,7 @@ impl Panel for LookSection {
 /// The Light section: whether the active layer casts and receives contact
 /// shadows and is relit, as icon toggles on its row; in it, the settings
 /// that need their explanation at hand.
-pub struct LightSection;
+pub(crate) struct LightSection;
 
 /// What contact shadows are, for the toggles' tooltips.
 const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \

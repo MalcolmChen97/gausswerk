@@ -52,7 +52,7 @@ pub(crate) struct Reply {
 impl Reply {
     /// `actions`, with the edits and job the call that returned them asked
     /// for, taken out of `store`, so the next call starts with none.
-    pub fn take(actions: Vec<Action>, base: Base, store: &mut Store<State>) -> Self {
+    pub(crate) fn take(actions: Vec<Action>, base: Base, store: &mut Store<State>) -> Self {
         Self {
             actions,
             edits: edit::take(store),
@@ -65,7 +65,7 @@ impl Reply {
 
     /// Whether it's for `doc`: not made on a document since closed. Its
     /// edits would be worked out on another scene.
-    pub fn is_for(&self, doc: &Document) -> bool {
+    pub(crate) fn is_for(&self, doc: &Document) -> bool {
         self.base.document == doc.id()
     }
 }
@@ -90,19 +90,19 @@ pub(crate) struct Answers {
 }
 
 impl Answers {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let (send, receive) = mpsc::channel();
         Self { send, receive }
     }
 
-    pub fn send(&self, answer: Answer) {
+    pub(crate) fn send(&self, answer: Answer) {
         // The receiver lives as long as the sender: it's in `self` too.
         let _ = self.send.send(answer);
     }
 
     /// What sends the reply to a call (from `from`) as an answer, on the
     /// plugin's thread.
-    pub fn deliver(
+    pub(crate) fn deliver(
         &self,
         from: &str,
         one_step: bool,
@@ -143,21 +143,21 @@ pub(crate) fn pending<T: Send + 'static>() -> (impl FnOnce(T) + Send + 'static, 
 impl<T> Pending<T> {
     /// An answer that's there at once.
     #[cfg(test)]
-    pub fn now(call: impl FnOnce() -> T) -> Self {
+    pub(crate) fn now(call: impl FnOnce() -> T) -> Self {
         let (send, receive) = mpsc::channel();
         let _ = send.send(call());
         Self(receive)
     }
 
     /// The answer, if it has come (and wasn't taken). Never waits.
-    pub fn try_take(&self) -> Option<T> {
+    pub(crate) fn try_take(&self) -> Option<T> {
         self.0.try_recv().ok()
     }
 
     /// Waits for the answer: only for [`crate::WasmPlugin`]'s calls that
     /// return one, not the app's. `None` if it never comes (the plugin's
     /// thread stopped).
-    pub fn wait(self) -> Option<T> {
+    pub(crate) fn wait(self) -> Option<T> {
         self.0.recv().ok()
     }
 }
@@ -183,7 +183,7 @@ impl<K: PartialEq, T> Default for Asking<K, T> {
 impl<K: PartialEq, T> Asking<K, T> {
     /// Asks (`ask`) for `key`, unless the last call was for it or one is
     /// still waiting: then it's asked once that one's answer has come.
-    pub fn ask_for(&mut self, key: K, ask: impl FnOnce() -> Pending<T>) {
+    pub(crate) fn ask_for(&mut self, key: K, ask: impl FnOnce() -> Pending<T>) {
         if self.waiting.is_none() && self.asked.as_ref() != Some(&key) {
             self.asked = Some(key);
             self.waiting = Some(ask());
@@ -191,7 +191,7 @@ impl<K: PartialEq, T> Asking<K, T> {
     }
 
     /// The answer of the call waiting, once it has come.
-    pub fn answer(&mut self) -> Option<T> {
+    pub(crate) fn answer(&mut self) -> Option<T> {
         let answer = self.waiting.as_ref()?.try_take()?;
         self.waiting = None;
         Some(answer)
@@ -199,7 +199,7 @@ impl<K: PartialEq, T> Asking<K, T> {
 
     /// Asks again at the next [`Self::ask_for`], whatever its key. An
     /// answer still to come is dropped.
-    pub fn again(&mut self) {
+    pub(crate) fn again(&mut self) {
         self.asked = None;
         self.waiting = None;
     }
@@ -222,7 +222,7 @@ pub(crate) struct WasmFrameHook {
 }
 
 impl WasmFrameHook {
-    pub fn new(instance: Rc<Instance>) -> Self {
+    pub(crate) fn new(instance: Rc<Instance>) -> Self {
         Self {
             instance,
             asked: Vec::new(),

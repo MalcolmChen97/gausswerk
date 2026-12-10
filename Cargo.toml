@@ -46,6 +46,12 @@ repository = "https://github.com/Mistale/gausswerk"
 # Lint levels for every crate, each with why: a crate takes them with
 # `[lints] workspace = true` (checked by `app/conventions.rs`). Calls clippy
 # should refuse are in `clippy.toml`.
+[workspace.lints.rust]
+# `pub` only on what a crate's users can reach: an item that's `pub` inside a
+# private module is `pub(crate)`, which also lets rustc's dead-code lint see
+# when nothing uses it.
+unreachable_pub = "warn"
+
 [workspace.lints.clippy]
 # Lists of splat ranges often hold a single range on purpose (e.g. `[0..n]`:
 # everything), which this lint mistakes for a typo of `(0..n).collect()`.

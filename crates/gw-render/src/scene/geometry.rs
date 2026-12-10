@@ -139,7 +139,7 @@ pub(super) struct GeometryRenderer {
 }
 
 impl GeometryRenderer {
-    pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
+    pub(super) fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("geometry.wgsl"),
             source: wgpu::ShaderSource::Wgsl(include_str!("geometry.wgsl").into()),
@@ -287,7 +287,7 @@ impl GeometryRenderer {
         clippy::too_many_arguments,
         reason = "the GPU handles, then the camera and target of its one caller"
     )]
-    pub fn prepare(
+    pub(super) fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -498,13 +498,13 @@ impl GeometryRenderer {
 
     /// Composites the opaque geometry [`Self::prepare`] drew into the
     /// viewport, under what it holds: after the splats.
-    pub fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn paint(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.composite(pass, 0);
     }
 
     /// Composites the see-through geometry over what the viewport holds:
     /// last.
-    pub fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
+    pub(super) fn paint_over(&self, pass: &mut wgpu::RenderPass<'_>) {
         self.composite(pass, 1);
     }
 

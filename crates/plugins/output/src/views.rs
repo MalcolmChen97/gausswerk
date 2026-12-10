@@ -102,7 +102,7 @@ pub(crate) struct ViewSection {
 }
 
 impl ViewSection {
-    pub fn new(playing: Playing) -> Self {
+    pub(crate) fn new(playing: Playing) -> Self {
         Self {
             playing,
             ..Self::default()

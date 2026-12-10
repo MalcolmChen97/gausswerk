@@ -16,7 +16,7 @@ pub(crate) struct SplatValues {
 
 impl SplatValues {
     /// The buffers for `count` splats.
-    pub fn new(device: &wgpu::Device, count: u32) -> Self {
+    pub(crate) fn new(device: &wgpu::Device, count: u32) -> Self {
         let bytes = u64::from(count.max(1)) * 4;
         let output = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat values"),
@@ -32,29 +32,33 @@ impl SplatValues {
     }
 
     /// Answered without the GPU.
-    pub fn answered(device: &wgpu::Device, answer: Result<Vec<f32>, String>) -> Self {
+    pub(crate) fn answered(device: &wgpu::Device, answer: Result<Vec<f32>, String>) -> Self {
         Self {
             answer: Some(answer),
             ..Self::new(device, 0)
         }
     }
 
-    pub fn output(&self) -> &wgpu::Buffer {
+    pub(crate) fn output(&self) -> &wgpu::Buffer {
         &self.output
     }
 
     /// Records copying the output for readback.
-    pub fn copy(&mut self, encoder: &mut wgpu::CommandEncoder) {
+    pub(crate) fn copy(&mut self, encoder: &mut wgpu::CommandEncoder) {
         self.readback.copy(encoder, &self.output);
     }
 
     /// Starts mapping the copy if last frame made it.
-    pub fn start_readback(&mut self) {
+    pub(crate) fn start_readback(&mut self) {
         self.readback.start();
     }
 
     /// The values, once read back: one per splat.
-    pub fn poll(&mut self, device: &wgpu::Device, count: u32) -> Option<Result<Vec<f32>, String>> {
+    pub(crate) fn poll(
+        &mut self,
+        device: &wgpu::Device,
+        count: u32,
+    ) -> Option<Result<Vec<f32>, String>> {
         if let Some(answer) = self.answer.take() {
             return Some(answer);
         }

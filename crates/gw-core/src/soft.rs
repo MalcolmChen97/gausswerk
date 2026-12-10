@@ -355,7 +355,7 @@ pub(crate) struct DeformBand {
 
 impl DeformBand {
     /// `None` if no splat is in the band.
-    pub fn new(
+    pub(crate) fn new(
         doc: &Document,
         field: Arc<SoftField>,
         delta: Mat4,

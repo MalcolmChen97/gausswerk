@@ -13,7 +13,7 @@ use gw_render::{Background, ContactShadows, Lighting, Relight, Sun, UpAxis};
 /// than the viewport's (which takes the theme's, [`Theme::viewport_background`]).
 ///
 /// [`Theme::viewport_background`]: crate::theme::Theme::viewport_background
-pub const BACKGROUND_GRAY: u8 = 20;
+pub(crate) const BACKGROUND_GRAY: u8 = 20;
 
 /// World direction → environment direction: the scene's up axis turned
 /// to +Y, then the map's turn.
@@ -23,7 +23,7 @@ fn environment_rotation(settings: &LightingSettings, up: UpAxis) -> Mat3 {
 }
 
 /// The settings as the renderer takes them, for a scene whose up axis is `up`.
-pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
+pub(crate) fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
     let rotation = environment_rotation(settings, up);
     Lighting {
         environment_intensity: settings.environment_intensity,
@@ -58,7 +58,7 @@ pub fn to_render(settings: &LightingSettings, up: UpAxis) -> Lighting {
 /// The light to relight splats with, if they are relit. `environment` is
 /// the environment map's irradiance; `region` (center, radius) is where sun
 /// shadows and sky occlusion are worked out.
-pub fn relight(
+pub(crate) fn relight(
     settings: &LightingSettings,
     up: UpAxis,
     environment: &IrradianceSh,
@@ -79,14 +79,14 @@ pub fn relight(
 /// The environment map's irradiance, worked out again only when the map
 /// changes.
 #[derive(Default)]
-pub struct IrradianceCache {
+pub(crate) struct IrradianceCache {
     /// For which map (`None`: the default sky), once worked out.
     cached: Option<(Option<Id>, IrradianceSh)>,
 }
 
 impl IrradianceCache {
     /// The irradiance of `env` (`None`: the default sky).
-    pub fn get(&mut self, env: Option<&HdrImage>) -> &IrradianceSh {
+    pub(crate) fn get(&mut self, env: Option<&HdrImage>) -> &IrradianceSh {
         let id = env.map(|e| e.id);
         if self.cached.as_ref().is_none_or(|(cached, _)| *cached != id) {
             let sh = match env {
@@ -105,13 +105,13 @@ impl IrradianceCache {
 /// the scene (`framing::scene_sphere`), found again only when the document
 /// changes.
 #[derive(Default)]
-pub struct ShadowRegion {
+pub(crate) struct ShadowRegion {
     key: Option<(Id, u64)>,
     sphere: Option<(Vec3, f32)>,
 }
 
 impl ShadowRegion {
-    pub fn get(
+    pub(crate) fn get(
         &mut self,
         doc: &gw_core::Document,
         sphere: impl FnOnce() -> Option<(Vec3, f32)>,

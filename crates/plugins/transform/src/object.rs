@@ -17,7 +17,7 @@ const MIN_HALF: f32 = 1e-4;
 
 /// An active object with a transform of its own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Object {
+pub(crate) enum Object {
     Node(NodeRef),
     Volume { layer: usize, volume: usize },
 }
@@ -25,7 +25,7 @@ pub enum Object {
 impl Object {
     /// `object`, if it's a node or a crop volume that `doc` still has (an
     /// undo can take it away).
-    pub fn active(object: ActiveObject, doc: &Document) -> Option<Self> {
+    pub(crate) fn active(object: ActiveObject, doc: &Document) -> Option<Self> {
         match object {
             ActiveObject::Node { layer, node } => {
                 let node = NodeRef { layer, node };
@@ -44,7 +44,7 @@ impl Object {
     }
 
     /// The layer that holds it.
-    pub fn layer(self) -> usize {
+    pub(crate) fn layer(self) -> usize {
         match self {
             Self::Node(n) => n.layer,
             Self::Volume { layer, .. } => layer,
@@ -53,7 +53,7 @@ impl Object {
 
     /// Where the gizmo sits on it, and how it's turned, in world space; a
     /// node's at `pivot`.
-    pub fn frame(self, doc: &Document, pivot: Pivot) -> (Vec3, Quat) {
+    pub(crate) fn frame(self, doc: &Document, pivot: Pivot) -> (Vec3, Quat) {
         let layer = &doc.layers()[self.layer()];
         match self {
             Self::Node(n) => {
@@ -77,7 +77,7 @@ impl Object {
     }
 
     /// Its layer once `delta` (in world space) moves it.
-    pub fn moved(self, doc: &Document, delta: Mat4) -> Layer {
+    pub(crate) fn moved(self, doc: &Document, delta: Mat4) -> Layer {
         let layer = &doc.layers()[self.layer()];
         match self {
             Self::Node(n) => {
@@ -98,7 +98,7 @@ impl Object {
     }
 
     /// The edit that moves it by `delta` (in world space).
-    pub fn edit(self, doc: &Document, delta: Mat4) -> Edit {
+    pub(crate) fn edit(self, doc: &Document, delta: Mat4) -> Edit {
         let layer = &doc.layers()[self.layer()];
         let change = match self {
             Self::Node(n) => {
@@ -121,7 +121,7 @@ impl Object {
     }
 
     /// The undo label of a gizmo's edit of it.
-    pub fn edit_name(self, kind: TransformKind) -> String {
+    pub(crate) fn edit_name(self, kind: TransformKind) -> String {
         let verb = match kind {
             TransformKind::Move => "Move",
             TransformKind::Rotate => "Rotate",

@@ -96,7 +96,7 @@ const LENT: &str = "its formats and jobs are already running a call";
 pub(crate) struct Key(u64);
 
 impl Key {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }

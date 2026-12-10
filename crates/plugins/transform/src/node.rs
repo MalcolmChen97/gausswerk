@@ -17,7 +17,7 @@ use gw_plugin_kit::overlay;
 /// A node of a mesh layer: indices into the document's layers and that
 /// layer's nodes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NodeRef {
+pub(crate) struct NodeRef {
     pub layer: usize,
     pub node: usize,
 }
@@ -25,14 +25,14 @@ pub struct NodeRef {
 impl NodeRef {
     /// The node's layer, if `doc` still has the node (a mesh layer, not
     /// removed, with that many nodes): an undo can take it away.
-    pub fn layer(self, doc: &Document) -> Option<&Layer> {
+    pub(crate) fn layer(self, doc: &Document) -> Option<&Layer> {
         let layer = doc.layers().get(self.layer).filter(|l| !l.removed)?;
         let scene = layer.mesh_scene()?;
         (self.node < scene.nodes.len()).then_some(layer)
     }
 
     /// The active node of `object`, if it's one.
-    pub fn active(object: ActiveObject) -> Option<Self> {
+    pub(crate) fn active(object: ActiveObject) -> Option<Self> {
         match object {
             ActiveObject::Node { layer, node } => Some(Self { layer, node }),
             _ => None,
@@ -45,11 +45,11 @@ impl NodeRef {
 /// the section own it together; `Cell` lets either set it through a shared
 /// reference, which works for a value that's copied in and out whole (a
 /// `Mat4` is `Copy`), with no borrow to check.
-pub type Dragged = Rc<Cell<Option<Mat4>>>;
+pub(crate) type Dragged = Rc<Cell<Option<Mat4>>>;
 
 /// The transform from node `node`'s parent (the layer's space for a root
 /// node) to the world.
-pub fn parent_matrix(layer: &Layer, scene: &MeshScene, node: usize) -> Mat4 {
+pub(crate) fn parent_matrix(layer: &Layer, scene: &MeshScene, node: usize) -> Mat4 {
     let model = layer.transform.matrix();
     match scene.nodes[node].parent {
         Some(parent) => model * scene.resolve()[parent].matrix,
@@ -58,13 +58,17 @@ pub fn parent_matrix(layer: &Layer, scene: &MeshScene, node: usize) -> Mat4 {
 }
 
 /// The transform from node `node` to the world.
-pub fn world_matrix(layer: &Layer, scene: &MeshScene, node: usize) -> Mat4 {
+pub(crate) fn world_matrix(layer: &Layer, scene: &MeshScene, node: usize) -> Mat4 {
     parent_matrix(layer, scene, node) * scene.nodes[node].local
 }
 
 /// The world bounds of the meshes of node `node` and the nodes under it,
 /// visible or not; `None` if none of them has a mesh.
-pub fn subtree_bounds(layer: &Layer, scene: &MeshScene, node: usize) -> Option<(Vec3, Vec3)> {
+pub(crate) fn subtree_bounds(
+    layer: &Layer,
+    scene: &MeshScene,
+    node: usize,
+) -> Option<(Vec3, Vec3)> {
     let model = layer.transform.matrix();
     let resolved = scene.resolve();
     // Parents come before their children, so one pass from the node on
@@ -87,7 +91,7 @@ pub fn subtree_bounds(layer: &Layer, scene: &MeshScene, node: usize) -> Option<(
 
 /// Where the gizmo sits on the active node.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Pivot {
+pub(crate) enum Pivot {
     /// The middle of the bounds of what moves, which a node's origin often
     /// isn't (exporters leave many nodes at the scene's).
     #[default]
@@ -98,14 +102,14 @@ pub enum Pivot {
 
 impl Pivot {
     /// Its name in the Placement section's saved settings.
-    pub fn key(self) -> &'static str {
+    pub(crate) fn key(self) -> &'static str {
         match self {
             Self::Center => "center",
             Self::Origin => "origin",
         }
     }
 
-    pub fn from_key(key: &str) -> Option<Self> {
+    pub(crate) fn from_key(key: &str) -> Option<Self> {
         [Self::Center, Self::Origin]
             .into_iter()
             .find(|p| p.key() == key)
@@ -114,7 +118,7 @@ impl Pivot {
 
 /// Where `pivot` is on node `node`, in world space: its origin when no
 /// mesh is under it.
-pub fn pivot(layer: &Layer, scene: &MeshScene, node: usize, pivot: Pivot) -> Vec3 {
+pub(crate) fn pivot(layer: &Layer, scene: &MeshScene, node: usize, pivot: Pivot) -> Vec3 {
     let origin = world_matrix(layer, scene, node).transform_point3(Vec3::ZERO);
     match pivot {
         Pivot::Center => {
@@ -125,7 +129,7 @@ pub fn pivot(layer: &Layer, scene: &MeshScene, node: usize, pivot: Pivot) -> Vec
 }
 
 /// `layer` with node `node`'s local transform set to `local`.
-pub fn with_local(layer: &Layer, node: usize, local: Mat4) -> Layer {
+pub(crate) fn with_local(layer: &Layer, node: usize, local: Mat4) -> Layer {
     let mut scene = layer.mesh_scene().cloned().unwrap_or_default();
     if let Some(n) = scene.nodes.get_mut(node) {
         n.local = local;
@@ -138,7 +142,7 @@ pub fn with_local(layer: &Layer, node: usize, local: Mat4) -> Layer {
 
 /// Node `node`'s local transform once `delta` (in world space) moves it,
 /// and the nodes under it with it.
-pub fn moved_local(layer: &Layer, scene: &MeshScene, node: usize, delta: Mat4) -> Mat4 {
+pub(crate) fn moved_local(layer: &Layer, scene: &MeshScene, node: usize, delta: Mat4) -> Mat4 {
     let parent = parent_matrix(layer, scene, node);
     parent.inverse() * delta * parent * scene.nodes[node].local
 }
@@ -147,7 +151,7 @@ pub fn moved_local(layer: &Layer, scene: &MeshScene, node: usize, delta: Mat4) -
 const OUTLINE: Color32 = Color32::from_rgb(255, 160, 40);
 
 /// Draws the box `bounds` (world space) with `name` over its top.
-pub fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
+pub(crate) fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
     let view = ctx.view();
     let rect = ctx.response().rect;
     let corners = box_corners(lo, hi);

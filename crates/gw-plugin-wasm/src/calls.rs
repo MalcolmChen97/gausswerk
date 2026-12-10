@@ -61,7 +61,7 @@ pub(crate) struct Marking {
 
 #[cfg(wcmp)]
 impl Marking {
-    pub fn new(id: &str, marks: Option<Rc<dyn CallMarks>>) -> Self {
+    pub(crate) fn new(id: &str, marks: Option<Rc<dyn CallMarks>>) -> Self {
         Self {
             id: id.into(),
             marks,
@@ -70,7 +70,7 @@ impl Marking {
 
     /// Marks a call, until what's returned is dropped (also when the call
     /// traps; not if it never returns).
-    pub fn begin(&self) -> Marked {
+    pub(crate) fn begin(&self) -> Marked {
         if let Some(marks) = &self.marks {
             marks.begin(&self.id);
         }
@@ -126,7 +126,7 @@ impl Calls {
     /// on and runs what's sent to it until this is dropped (the channel
     /// then closes, and the thread drops the store and ends).
     #[cfg(not(wcmp))]
-    pub fn start(running: Running, name: String) -> std::io::Result<Self> {
+    pub(crate) fn start(running: Running, name: String) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             name,
             broken: OnceLock::new(),
@@ -147,7 +147,7 @@ impl Calls {
 
     /// Keeps `running` for plugin `name`'s calls, made as they're sent.
     #[cfg(wcmp)]
-    pub fn start(running: Running, name: String) -> std::io::Result<Self> {
+    pub(crate) fn start(running: Running, name: String) -> std::io::Result<Self> {
         let shared = Arc::new(Shared {
             name,
             broken: OnceLock::new(),
@@ -163,7 +163,7 @@ impl Calls {
     /// host never does: calls are sent between frames) switches the plugin
     /// off rather than run inside it.
     #[cfg(wcmp)]
-    pub fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
+    pub(crate) fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
         let flight = Flight::start();
         match self.running.try_borrow_mut() {
             Ok(mut running) => job(&mut running, &self.shared),
@@ -181,7 +181,7 @@ impl Calls {
     /// Sends `job` to the plugin's thread, to run after those sent before.
     /// Once it has run, the thread wakes the UI.
     #[cfg(not(wcmp))]
-    pub fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
+    pub(crate) fn submit(&self, job: impl FnOnce(&mut Running, &Shared) + Send + 'static) {
         let flight = Flight::start();
         let job: Job = Box::new(move |running, shared| {
             job(running, shared);
@@ -202,7 +202,7 @@ impl Calls {
     /// Makes a call into the plugin (`f`) on its thread, with `doc` lent
     /// to it, if any, stopping it after `ticks`, and hands `deliver` its
     /// answer there. A trap switches the plugin off.
-    pub fn call<R>(
+    pub(crate) fn call<R>(
         &self,
         ticks: u64,
         doc: Option<Snapshot>,
