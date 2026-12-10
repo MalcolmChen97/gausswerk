@@ -664,15 +664,15 @@ fn refining_at_a_chosen_size() {
     let steps = std::env::var("GAUSSWERK_TEST_REFINE_STEPS")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(panel.steps);
-    let [views, close] = crate::view_counts(steps);
+        .unwrap_or(panel.refine_settings.steps);
+    let [views, close] = gw_plugin_kit::views::view_counts(steps);
     let size = Size::from_env(Size {
         splats: panel.budget,
         oversample: panel.oversample,
         steps,
         views,
         close,
-        view_size: panel.view_size,
+        view_size: panel.refine_settings.view_size,
     });
     let measured = run(&size).expect("a GPU adapter");
     print(&measured);

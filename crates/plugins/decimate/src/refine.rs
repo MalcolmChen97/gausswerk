@@ -12,16 +12,7 @@ use gw_plugin_api::gw_core::capture::CaptureRef;
 use gw_plugin_api::gw_core::capture::depth::view_render;
 use gw_plugin_api::gw_core::views::ViewCamera;
 use gw_plugin_api::{RefinePart, RefineRequest};
-use gw_plugin_kit::views::{self, Surface};
-
-/// How long to train, on views how large.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RefineSettings {
-    /// Steps per layer, a fresh view each.
-    pub steps: usize,
-    /// The views' largest size in pixels across.
-    pub view_size: u32,
-}
+use gw_plugin_kit::views::{self, RefineSettings, Surface};
 
 /// What the job needs of a layer it refines, taken from the document.
 #[derive(Clone, Debug)]
@@ -33,9 +24,6 @@ pub struct LayerInfo {
     pub capture: Option<CaptureRef>,
 }
 
-/// The most views held out of a training (as `gw_render`'s trainer holds
-/// out), which the views from all around and closer in leave room for.
-const HELD_OUT: usize = 32;
 /// The share of a layer's splats (of `SAMPLE`) a capture's camera must see
 /// for the training to use it.
 const SEEN: f32 = 0.01;
@@ -64,7 +52,7 @@ pub fn part(layer: RefineLayer, info: Option<&LayerInfo>, settings: RefineSettin
 }
 
 /// Views from all around the layer's splats and closer in, as many as the
-/// steps want, half each (as Mesh to Splats has them), with pixels about
+/// steps want ([`views::view_counts`]), with pixels about
 /// half a kept splat wide at the center.
 fn around_and_closer(layer: &RefineLayer, up: Vec3, settings: RefineSettings) -> Vec<ViewCamera> {
     let centers: Vec<Vec3> = layer
@@ -77,12 +65,12 @@ fn around_and_closer(layer: &RefineLayer, up: Vec3, settings: RefineSettings) ->
         return Vec::new();
     };
     let pixel = 0.5 * typical_size(&layer.kept).max(1e-6);
-    let half = (settings.steps + HELD_OUT).div_ceil(2).max(4);
-    let mut cameras = views::cameras_around(lo, hi, up, half, pixel, settings.view_size);
+    let [around, closer] = views::view_counts(settings.steps);
+    let mut cameras = views::cameras_around(lo, hi, up, around, pixel, settings.view_size);
     if let Some(distance) = views::close_distance(&cameras, pixel)
         && let Some(surface) = Surface::of_points(&centers, distance)
     {
-        let closer = views::cameras_closer(&surface, (lo, hi), &cameras, half, distance);
+        let closer = views::cameras_closer(&surface, (lo, hi), &cameras, closer, distance);
         cameras.extend(closer);
     }
     cameras

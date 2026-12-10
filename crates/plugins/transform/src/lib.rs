@@ -27,6 +27,7 @@ use gw_plugin_api::{
     SharedOptions, Tool, ToolContext, ToolKey, TransformTarget, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
 use trs::{TrsFields, gizmo_fields, trs_fields};
 
@@ -97,7 +98,7 @@ impl TransformTool {
     /// together. While it owns the mouse (so the gizmo must not react),
     /// returns the scale it makes and whether it was let go.
     fn uniform_dot(&mut self, ctx: &mut ToolContext<'_>, pivot: Vec3) -> Option<(Mat4, bool)> {
-        let center = project(ctx, pivot);
+        let center = to_screen(&ctx.view(), ctx.response().rect, pivot)?;
         const RADIUS: f32 = 6.0;
         let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
@@ -106,7 +107,7 @@ impl TransformTool {
                 i.pointer.primary_down(),
             )
         });
-        let hovered = pointer.is_some_and(|p| p.distance(center) <= RADIUS + 4.0);
+        let hovered = pointer.is_some_and(|p| p.distance(center) <= HANDLE_REACH);
         let in_viewport = ctx.response().hovered();
         if self.uniform_drag.is_none() && pressed && hovered && in_viewport {
             self.uniform_drag = pointer;
@@ -165,16 +166,6 @@ impl TransformTool {
             }
         }
     }
-}
-
-/// Where world point `p` appears in the viewport.
-fn project(ctx: &ToolContext<'_>, p: Vec3) -> egui::Pos2 {
-    let ndc = (ctx.view().proj * ctx.view().view).project_point3(p);
-    let rect = ctx.response().rect;
-    egui::pos2(
-        rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-        rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-    )
 }
 
 impl Tool for TransformTool {

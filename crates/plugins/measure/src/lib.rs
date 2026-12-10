@@ -45,12 +45,6 @@ impl gw_plugin_api::Plugin for MeasurePlugin {
 
 const LINE: Color32 = Color32::from_rgb(255, 210, 60);
 const PLANE: Color32 = Color32::from_rgb(120, 220, 255);
-/// The X, Y and Z axes' colors, as on the gizmos.
-const AXES: [Color32; 3] = [
-    Color32::from_rgb(230, 80, 80),
-    Color32::from_rgb(110, 200, 90),
-    Color32::from_rgb(80, 140, 240),
-];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Mode {
@@ -229,17 +223,9 @@ impl MeasureTool {
         let index = kept.len();
         // Picking a measurement clears the selection: here in the same
         // undo step (deselecting nothing changes nothing).
-        let mode = gw_core::SelectionMode::Subtract;
         let edit = Edit::Batch(vec![
             Edit::AddMeasurement { measurement },
-            Edit::Select {
-                splats: gw_core::Splats::All,
-                mode,
-            },
-            Edit::SelectFaces {
-                faces: gw_core::Faces::All,
-                mode,
-            },
+            Edit::deselect_all(),
         ]);
         ctx.edit("Keep Measurement", edit);
         ctx.set_active_object(ActiveObject::Measurement(index));
@@ -471,7 +457,7 @@ fn draw_legs(ctx: &ToolContext<'_>, a: Vec3, b: Vec3) {
     let units = ctx.document().units_per_meter();
     let d = b - a;
     let mut from = a;
-    for (axis, color) in AXES.into_iter().enumerate() {
+    for (axis, color) in gw_plugin_kit::widgets::AXIS_COLORS.into_iter().enumerate() {
         let mut to = from;
         to[axis] = b[axis];
         if let (Some(p), Some(q)) = (screen(from), screen(to))

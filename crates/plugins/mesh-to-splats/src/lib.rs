@@ -15,7 +15,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_api::{egui, gw_core};
 
-use gw_plugin_kit::views::{self, Surface};
+use gw_plugin_kit::views::{self, RefineSettings, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_mesh_layer};
 
@@ -34,9 +34,6 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
 
 /// The most splats a bake makes before merging (the budget slider's end).
 const MAX_SPLATS: usize = 20_000_000;
-/// The most views a refine holds out of the training
-/// (`RefineRequest::cameras`).
-const HELD_OUT: usize = 32;
 
 pub struct BakePanel {
     /// About this many splats.
@@ -49,12 +46,9 @@ pub struct BakePanel {
     sun_size: f32,
     style: SplatStyle,
     /// Train the splats against views of the mesh after baking (and
-    /// merging), for this many steps, a fresh view each ([`view_counts`]).
+    /// merging).
     refine: bool,
-    steps: usize,
-    /// The views' largest size in pixels: the far ones are made about two
-    /// pixels a splat up to that (`refine_request`).
-    view_size: u32,
+    refine_settings: RefineSettings,
     /// The active mesh layer's surface area, for the layer.
     area: PerEdit<f32, usize>,
     /// The active mesh layer's surface area as of the last frame drawn
@@ -83,14 +77,7 @@ impl Default for BakePanel {
                 ..SplatStyle::default()
             },
             refine: true,
-            // Training still gains past this, but slowly for the time it
-            // takes (`tests::refining_at_a_chosen_size` measures it).
-            steps: 1000,
-            // High, so that large budgets still get about two pixels a
-            // splat: views are drawn as they're needed, so their size costs
-            // time rather than memory, and splats smaller than a pixel train
-            // poorly.
-            view_size: 4096,
+            refine_settings: RefineSettings::default(),
             area: PerEdit::default(),
             area_shown: None,
             outcome_shown: String::new(),
@@ -351,8 +338,9 @@ impl BakePanel {
         let (lo, hi) = scene.bounds(model).filter(|_| self.refine)?;
         // About two pixels per splat across, at the center.
         let pixel = 0.5 * spacing_for_budget(area, self.budget);
-        let [views, close] = view_counts(self.steps);
-        let mut cameras = views::cameras_around(lo, hi, up, views, pixel, self.view_size);
+        let settings = self.refine_settings;
+        let [around, close] = views::view_counts(settings.steps);
+        let mut cameras = views::cameras_around(lo, hi, up, around, pixel, settings.view_size);
         let distance = views::close_distance(&cameras, pixel);
         let surface = distance.and_then(|d| Surface::of_mesh(scene, model, area, d));
         if let (Some(surface), Some(distance)) = (surface, distance) {
@@ -360,7 +348,7 @@ impl BakePanel {
             cameras.extend(closer);
         }
         Some(RefineRequest {
-            steps: self.steps,
+            steps: settings.steps,
             ..RefineRequest::new(cameras)
         })
     }
@@ -412,8 +400,8 @@ impl BakePanel {
         value_line(
             ui,
             "Refine steps",
-            (&mut self.steps, &d.steps),
-            &d.steps.to_string(),
+            (&mut self.refine_settings.steps, &d.refine_settings.steps),
+            &d.refine_settings.steps.to_string(),
             |ui, v| {
                 ui.add(egui::Slider::new(v, 50..=5000).logarithmic(true))
                     .on_hover_text(
@@ -428,8 +416,11 @@ impl BakePanel {
         value_line(
             ui,
             "View size",
-            (&mut self.view_size, &d.view_size),
-            &format!("{} px", d.view_size),
+            (
+                &mut self.refine_settings.view_size,
+                &d.refine_settings.view_size,
+            ),
+            &format!("{} px", d.refine_settings.view_size),
             |ui, v| {
                 ui.add(egui::Slider::new(v, 128..=4096).suffix(" px"))
                     .on_hover_text(
@@ -440,17 +431,6 @@ impl BakePanel {
             },
         );
     }
-}
-
-/// How many views a refine of `steps` steps has from all around and from
-/// closer in: enough for a fresh view each step besides those held out, as
-/// a fixed set, however large, is fitted better than views it doesn't
-/// have. As many from closer in as from all around: with fewer, the
-/// splats still sink into the surface for the far views (the `views`
-/// module's docs).
-fn view_counts(steps: usize) -> [usize; 2] {
-    let half = (steps + HELD_OUT).div_ceil(2).max(4);
-    [half, half]
 }
 
 /// The bake's splats merged down to `merge_to` as Decimate merges, if

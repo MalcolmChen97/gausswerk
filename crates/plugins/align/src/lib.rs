@@ -13,7 +13,7 @@ use gw_plugin_api::{
 };
 
 use gw_plugin_kit::SurfacePicker;
-use gw_plugin_kit::overlay::{label, to_screen};
+use gw_plugin_kit::overlay::{HANDLE_REACH, label, to_screen};
 use gw_plugin_kit::widgets::format_length;
 
 /// The Align plugin.
@@ -31,8 +31,6 @@ impl gw_plugin_api::Plugin for AlignPlugin {
 
 const SUBJECT: Color32 = Color32::from_rgb(255, 150, 50);
 const REFERENCE: Color32 = Color32::from_rgb(80, 200, 255);
-/// How near the cursor must be to a point to grab or remove it, in points.
-const GRAB_RADIUS: f32 = 8.0;
 
 /// Which half of a pair.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,10 +185,10 @@ impl AlignTool {
         }
     }
 
-    /// The point drawn nearest to `pos`, within [`GRAB_RADIUS`].
+    /// The point drawn nearest to `pos`, within [`HANDLE_REACH`].
     fn point_at(&self, ctx: &ToolContext<'_>, pos: Pos2) -> Option<(usize, Side)> {
         let mut best = None;
-        let mut best_distance = GRAB_RADIUS;
+        let mut best_distance = HANDLE_REACH;
         for (i, pair) in self.pairs.iter().enumerate() {
             for side in [Side::Subject, Side::Reference] {
                 let Some(dot) = self

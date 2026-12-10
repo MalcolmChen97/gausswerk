@@ -10,6 +10,10 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Rect, pos2};
 
 const LABEL_BG: Color32 = Color32::from_black_alpha(170);
 
+/// How near (in points) the pointer must come to a handle (a dot over the
+/// viewport, a range's end) to grab it.
+pub const HANDLE_REACH: f32 = 9.0;
+
 /// Where the world point `p` shows in the viewport `rect`; `None` behind
 /// the camera.
 pub fn to_screen(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<Pos2> {
@@ -44,6 +48,20 @@ pub fn pointer_ray(view: &ViewInfo, rect: Rect, pos: Pos2) -> Option<(Vec3, Vec3
     (a.is_finite() && along != Vec3::ZERO).then_some((a, along))
 }
 
+/// Where the pointer at `pos` is on the plane facing the camera through
+/// `through`: where a point dragged across the screen at its depth goes.
+/// `None` if the pointer's ray runs along that plane.
+pub fn across_screen(view: &ViewInfo, rect: Rect, pos: Pos2, through: Vec3) -> Option<Vec3> {
+    let (a, along) = pointer_ray(view, rect, pos)?;
+    let forward = -view.view.inverse().z_axis.truncate();
+    let across = along.dot(forward);
+    if across.abs() < 1e-9 {
+        return None;
+    }
+    let at = a + along * ((through - a).dot(forward) / across);
+    at.is_finite().then_some(at)
+}
+
 /// `text` on a dark backing, centered at `pos`.
 pub fn label(painter: &egui::Painter, pos: Pos2, text: &str) {
     let galley = painter.layout_no_wrap(
@@ -54,4 +72,25 @@ pub fn label(painter: &egui::Painter, pos: Pos2, text: &str) {
     let rect = egui::Align2::CENTER_CENTER.anchor_size(pos, galley.size());
     painter.rect_filled(rect.expand(3.0), 3.0, LABEL_BG);
     painter.galley(rect.min, galley, Color32::WHITE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pointer_crosses_the_plane_through_the_point() {
+        let view = ViewInfo {
+            view: glam::camera::rh::view::look_to_mat4(Vec3::new(0.0, 0.0, 5.0), -Vec3::Z, Vec3::Y),
+            proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
+        };
+        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 100.0));
+        let through = Vec3::new(0.5, 0.0, 1.0);
+        let at = across_screen(&view, rect, Pos2::new(50.0, 50.0), through).unwrap();
+        // The view's center, at the point's depth.
+        assert!(at.abs_diff_eq(Vec3::new(0.0, 0.0, 1.0), 1e-4), "{at}");
+        let on = to_screen(&view, rect, through).unwrap();
+        let back = across_screen(&view, rect, on, Vec3::ZERO).unwrap();
+        assert!((back.z).abs() < 1e-4 && back.x > 0.0, "{back}");
+    }
 }

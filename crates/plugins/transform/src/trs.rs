@@ -2,7 +2,7 @@
 //! section edits, with the transform they stand for.
 
 use gw_plugin_api::egui;
-use gw_plugin_api::glam::{EulerRot, Mat4, Quat, Vec3};
+use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::Trs;
 use gw_plugin_kit::widgets;
 
@@ -25,18 +25,15 @@ impl TrsFields {
     };
 
     pub fn from_trs(t: Trs) -> Self {
-        let (x, y, z) = t.rotation.to_euler(EulerRot::XYZ);
         Self {
             translation: t.translation,
-            // `+ 0.0` turns -0.0 into 0.0, which would otherwise show as "-0.0°".
-            rotation_deg: Vec3::new(x, y, z) * (180.0 / std::f32::consts::PI) + Vec3::ZERO,
+            rotation_deg: widgets::euler_degrees(t.rotation),
             scale: t.scale,
         }
     }
 
     pub fn rotation(&self) -> Quat {
-        let r = self.rotation_deg * (std::f32::consts::PI / 180.0);
-        Quat::from_euler(EulerRot::XYZ, r.x, r.y, r.z)
+        widgets::from_euler_degrees(self.rotation_deg)
     }
 
     /// The transform the fields stand for, edited from `base`: a part
@@ -178,6 +175,8 @@ pub fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool)
 
 #[cfg(test)]
 mod tests {
+    use gw_plugin_api::glam::EulerRot;
+
     use super::*;
 
     /// The X, Y and Z headers sit over their fields, in a wide panel.

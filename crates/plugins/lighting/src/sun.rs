@@ -5,10 +5,8 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Shape, Stroke};
 use gw_plugin_api::glam::{Quat, Vec3};
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::{CameraFocus, LightingSettings, ToolContext, ViewInfo};
-use gw_plugin_kit::overlay::{pointer_ray, to_screen};
+use gw_plugin_kit::overlay::{HANDLE_REACH, pointer_ray, to_screen};
 
-/// How near the sun, in points, a press grabs it.
-const HANDLE_REACH: f32 = 10.0;
 /// The dome's radius on screen, as a share of half the viewport's height.
 const DOME_SHARE: f32 = 0.6;
 const SUN: Color32 = Color32::from_rgb(255, 196, 64);

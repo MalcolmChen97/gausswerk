@@ -411,12 +411,6 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   `STRIP_BUTTON`) and areas ("tab", `ViewportTab`, `properties_tab`); `app/edit.rs` holds
   import, saving and GPU mirroring, and `loader::JobResult` is a file's read or write. The
   meshing op's `decimate.rs` is the mesh's Simplify.
-- Helpers copied where one would do. Between plugins, for the kit: a handle's grab
-  distance (six names, 6 to 10 points), projecting to the screen beside
-  `overlay::to_screen` (transform, capture, lattice), moving a point across the screen's
-  plane (measure, output, lattice), deselecting splats and faces (six plugins), transform
-  fields in Euler degrees (crop, transform), refine's view counts and defaults (decimate,
-  mesh-to-splats), measure's own axis colors.
 - Files whose parts stand alone: gw-render's `scene/mod.rs` (shadows, post passes, the
   frame uniform; tests are over half of it) and `splat.rs` (upload, layouts, queries; half
   tests), gw-plugin-api's `lib.rs` (tools, menus, panels, requests, bakes, contexts, the

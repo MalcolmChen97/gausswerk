@@ -5,7 +5,7 @@
 //! resizes it (a dot of another of the layer's volumes makes that one
 //! active). Moving and turning it as a whole is Move and Rotate's.
 
-use glam::{EulerRot, Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
@@ -13,15 +13,13 @@ use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, ToolContext,
     glam, gw_core, icons,
 };
-use gw_plugin_kit::overlay::to_screen;
+use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
 
 /// Outlines of keeping volumes.
 const KEEP: Color32 = Color32::from_rgb(255, 150, 50);
 /// Outlines of cutting volumes.
 const CUT: Color32 = Color32::from_rgb(235, 70, 90);
-/// How close (in points) the pointer must be to grab a face's dot.
-const HANDLE_REACH: f32 = 9.0;
 /// Segments per circle of a drawn sphere.
 const CIRCLE_SEGMENTS: usize = 48;
 /// The smallest half size the fields go down to.
@@ -49,22 +47,19 @@ struct Fields {
 
 impl Fields {
     fn of(v: &CropVolume) -> Self {
-        let (x, y, z) = v.volume.rotation.to_euler(EulerRot::XYZ);
         Self {
             position: v.volume.translation,
-            // `+ 0.0` turns -0.0 into 0.0, which would show as "-0.0°".
-            rotation_deg: Vec3::new(x, y, z) * (180.0 / std::f32::consts::PI) + Vec3::ZERO,
+            rotation_deg: widgets::euler_degrees(v.volume.rotation),
             size: v.volume.scale * 2.0,
         }
     }
 
     /// `v` with these fields.
     fn apply(&self, v: CropVolume) -> CropVolume {
-        let r = self.rotation_deg * (std::f32::consts::PI / 180.0);
         CropVolume {
             volume: Trs {
                 translation: self.position,
-                rotation: Quat::from_euler(EulerRot::XYZ, r.x, r.y, r.z),
+                rotation: widgets::from_euler_degrees(self.rotation_deg),
                 scale: (self.size * 0.5).abs().max(Vec3::splat(MIN_HALF)),
             },
             ..v
@@ -446,6 +441,8 @@ impl Panel for VolumeSection {
 
 #[cfg(test)]
 mod tests {
+    use glam::Quat;
+
     use super::*;
 
     #[test]

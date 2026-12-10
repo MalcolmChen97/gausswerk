@@ -8,9 +8,9 @@
 //! viewport is its camera then. The motion is `path.rs`'s.
 
 use gw_plugin_api::egui::{self, CursorIcon, Pos2, Sense, Stroke, WidgetInfo, WidgetType};
+use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
-use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
     Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
@@ -90,18 +90,7 @@ impl MenuItem for NewPath {
             keys: vec![PathKey::new(0.0, ctx.camera().pose())],
         };
         // Picking a path clears the selection: here in the same undo step.
-        let mode = gw_core::SelectionMode::Subtract;
-        let edit = Edit::Batch(vec![
-            Edit::AddPath { path },
-            Edit::Select {
-                splats: gw_core::Splats::All,
-                mode,
-            },
-            Edit::SelectFaces {
-                faces: gw_core::Faces::All,
-                mode,
-            },
-        ]);
+        let edit = Edit::Batch(vec![Edit::AddPath { path }, Edit::deselect_all()]);
         ctx.edit("New Camera Path", edit);
         ctx.set_active_object(ActiveObject::Path(index));
     }

@@ -5,7 +5,7 @@
 //! applies the result as one undoable edit; Escape drops it. Until then, undo
 //! and redo step through the point moves.
 
-use glam::{Vec3, Vec4Swizzles as _};
+use glam::Vec3;
 use gw_core::lattice::{Interpolation, Lattice, MAX_RESOLUTION};
 use gw_core::{Document, Edit, Named};
 
@@ -24,6 +24,7 @@ use gw_plugin_api::{
 use gw_plugin_kit::widgets::{self, value_line};
 
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
 /// The Lattice plugin.
 pub struct LatticePlugin;
@@ -38,8 +39,6 @@ impl gw_plugin_api::Plugin for LatticePlugin {
     }
 }
 
-/// How close (in points) the pointer must be to grab a control point.
-const PICK_RADIUS: f32 = 9.0;
 const POINT_RADIUS: f32 = 4.5;
 const PICKED: Color32 = Color32::from_rgb(255, 170, 30);
 const BAND: Color32 = Color32::from_rgb(255, 200, 30);
@@ -151,11 +150,11 @@ impl Session {
 }
 
 enum Drag {
-    /// Dragging the picked points in the view plane: their positions at the
-    /// start, the depth (NDC z) of the grabbed point, and where the drag began.
+    /// Dragging the picked points across the screen: their positions at
+    /// the start, where the grabbed point was, and where the drag began.
     Points {
         start: Vec<Vec3>,
-        ndc_z: f32,
+        grabbed: Vec3,
         from: Pos2,
         moved: bool,
     },
@@ -176,37 +175,13 @@ enum PickMode {
     Subtract,
 }
 
-/// Where world point `p` appears in the viewport, and its NDC depth; `None`
-/// if it is behind the camera.
-fn project(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<(Pos2, f32)> {
-    let clip = view.proj * view.view * p.extend(1.0);
-    if clip.w <= 1e-6 {
-        return None;
-    }
-    let ndc = clip.xyz() / clip.w;
-    let pos = egui::pos2(
-        rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-        rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-    );
-    Some((pos, ndc.z))
-}
-
-/// The world point under viewport position `pos`, at NDC depth `ndc_z`.
-fn unproject(view: &ViewInfo, rect: Rect, pos: Pos2, ndc_z: f32) -> Vec3 {
-    let x = (pos.x - rect.left()) / rect.width() * 2.0 - 1.0;
-    let y = 1.0 - (pos.y - rect.top()) / rect.height() * 2.0;
-    (view.proj * view.view)
-        .inverse()
-        .project_point3(Vec3::new(x, y, ndc_z))
-}
-
 /// The drag a press at `ptr` starts, picking as it does: on the `hovered`
 /// point, moving the picked points once it is one of them (Shift toggles
 /// it, Ctrl unpicks it, a plain press picks it alone); elsewhere, a band to
 /// pick the points in.
 fn press(
     session: &mut Session,
-    projected: &[Option<(Pos2, f32)>],
+    projected: &[Option<Pos2>],
     hovered: Option<usize>,
     ptr: Pos2,
     modifiers: egui::Modifiers,
@@ -229,10 +204,10 @@ fn press(
         session.picked.fill(false);
         session.picked[h] = true;
     }
-    let (_, ndc_z) = projected[h].filter(|_| session.picked[h])?;
+    projected[h].filter(|_| session.picked[h])?;
     Some(Drag::Points {
         start: session.lattice.points.clone(),
-        ndc_z,
+        grabbed: session.lattice.points[h],
         from: ptr,
         moved: false,
     })
@@ -246,23 +221,25 @@ fn drag_to(
     session: &mut Session,
     view: &ViewInfo,
     rect: Rect,
-    projected: &[Option<(Pos2, f32)>],
+    projected: &[Option<Pos2>],
     pointer: Option<Pos2>,
     down: bool,
 ) -> (Option<Rect>, bool) {
     match drag {
         Drag::Points {
             start,
-            ndc_z,
+            grabbed,
             from,
             moved,
         } => {
             let ptr = pointer.unwrap_or(*from);
             // A click shouldn't nudge the points.
             *moved |= ptr.distance(*from) > 2.0;
-            if *moved {
-                let offset =
-                    unproject(view, rect, ptr, *ndc_z) - unproject(view, rect, *from, *ndc_z);
+            if *moved
+                && let Some(now) = across_screen(view, rect, ptr, *grabbed)
+                && let Some(then) = across_screen(view, rect, *from, *grabbed)
+            {
+                let offset = now - then;
                 session.move_picked(start, |p| p + offset);
             }
             if !down {
@@ -277,7 +254,7 @@ fn drag_to(
                     session.picked.fill(false);
                 }
                 for (picked, p) in session.picked.iter_mut().zip(projected) {
-                    if p.is_some_and(|(pos, _)| r.contains(pos)) {
+                    if p.is_some_and(|pos| r.contains(pos)) {
                         *picked = *mode != PickMode::Subtract;
                     }
                 }
@@ -292,19 +269,19 @@ fn drag_to(
 /// the band being dragged.
 fn lattice_shapes(
     session: &Session,
-    projected: &[Option<(Pos2, f32)>],
+    projected: &[Option<Pos2>],
     hovered: Option<usize>,
     band: Option<Rect>,
 ) -> Vec<Shape> {
     let mut shapes = Vec::new();
     let edge = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 130));
     for (a, b) in session.lattice.edges() {
-        if let (Some((pa, _)), Some((pb, _))) = (projected[a], projected[b]) {
+        if let (Some(pa), Some(pb)) = (projected[a], projected[b]) {
             shapes.push(Shape::line_segment([pa, pb], edge));
         }
     }
     for (i, p) in projected.iter().enumerate() {
-        let Some((pos, _)) = p else {
+        let Some(pos) = p else {
             continue;
         };
         let hot = hovered == Some(i);
@@ -682,11 +659,11 @@ impl Tool for LatticeTool {
         };
         session.lattice.interpolation = self.interpolation;
         let view = ctx.view();
-        let projected: Vec<Option<(Pos2, f32)>> = session
+        let projected: Vec<Option<Pos2>> = session
             .lattice
             .points
             .iter()
-            .map(|&p| project(&view, rect, p))
+            .map(|&p| to_screen(&view, rect, p))
             .collect();
         let in_viewport = pointer.is_some_and(|p| rect.contains(p));
         let hovered = pointer
@@ -695,8 +672,8 @@ impl Tool for LatticeTool {
                 projected
                     .iter()
                     .enumerate()
-                    .filter_map(|(i, p)| Some((i, p.as_ref()?.0.distance(ptr))))
-                    .filter(|(_, d)| *d <= PICK_RADIUS)
+                    .filter_map(|(i, p)| Some((i, p.as_ref()?.distance(ptr))))
+                    .filter(|(_, d)| *d <= HANDLE_REACH)
                     .min_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(i, _)| i)
             });

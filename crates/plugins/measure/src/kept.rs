@@ -15,13 +15,10 @@ use gw_plugin_api::{
     Section, SectionGroup, ToolContext, ViewInfo, glam, gw_core, icons,
 };
 use gw_plugin_kit::SurfacePicker;
-use gw_plugin_kit::overlay::{label, pointer_ray, to_screen};
+use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, label, to_screen};
 use gw_plugin_kit::widgets::{self, format_length};
 
 use crate::{LINE, PLANE, format_signed, label_at};
-
-/// How close (in points) the pointer must be to grab a point.
-const HANDLE_REACH: f32 = 9.0;
 
 /// Where to draw: the viewport's painter and camera, and the scene's units.
 pub(crate) struct Canvas<'a> {
@@ -344,19 +341,6 @@ fn readout(m: &Measurement, units: Option<f32>, up: Vec3) -> Vec<Row> {
     }
 }
 
-/// Where the pointer at `pos` is on the plane facing the camera through
-/// `through`; `None` if its ray runs along that plane.
-fn across_screen(view: &ViewInfo, rect: Rect, pos: Pos2, through: Vec3) -> Option<Vec3> {
-    let (a, along) = pointer_ray(view, rect, pos)?;
-    let forward = -view.view.inverse().z_axis.truncate();
-    let across = along.dot(forward);
-    if across.abs() < 1e-9 {
-        return None;
-    }
-    let at = a + along * ((through - a).dot(forward) / across);
-    at.is_finite().then_some(at)
-}
-
 /// The active object, if it's a measurement the document has.
 fn active_measurement(ctx: &EditorContext<'_>) -> Option<usize> {
     let ActiveObject::Measurement(k) = ctx.active_object() else {
@@ -456,22 +440,6 @@ impl Panel for MeasurementSection {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_pointer_crosses_the_plane_through_the_point() {
-        let view = ViewInfo {
-            view: glam::camera::rh::view::look_to_mat4(Vec3::new(0.0, 0.0, 5.0), -Vec3::Z, Vec3::Y),
-            proj: glam::camera::rh::proj::directx::perspective(1.0, 1.0, 0.1, 100.0),
-        };
-        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(100.0, 100.0));
-        let through = Vec3::new(0.5, 0.0, 1.0);
-        let at = across_screen(&view, rect, Pos2::new(50.0, 50.0), through).unwrap();
-        // The view's center, at the point's depth.
-        assert!(at.abs_diff_eq(Vec3::new(0.0, 0.0, 1.0), 1e-4), "{at}");
-        let on = to_screen(&view, rect, through).unwrap();
-        let back = across_screen(&view, rect, on, Vec3::ZERO).unwrap();
-        assert!((back.z).abs() < 1e-4 && back.x > 0.0, "{back}");
-    }
 
     #[test]
     fn readouts_name_each_segment_and_target() {

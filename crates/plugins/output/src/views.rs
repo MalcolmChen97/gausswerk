@@ -6,8 +6,8 @@
 //! is drawn in the viewport as a camera looking where it looks.
 
 use gw_plugin_api::egui;
+use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::saved_view::SavedView;
-use gw_plugin_api::gw_core::{self, Edit};
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
     Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
@@ -72,18 +72,7 @@ impl MenuItem for SaveView {
         };
         // Picking a view clears the selection: here in the same undo step
         // (deselecting nothing changes nothing).
-        let mode = gw_core::SelectionMode::Subtract;
-        let edit = Edit::Batch(vec![
-            Edit::AddView { view },
-            Edit::Select {
-                splats: gw_core::Splats::All,
-                mode,
-            },
-            Edit::SelectFaces {
-                faces: gw_core::Faces::All,
-                mode,
-            },
-        ]);
+        let edit = Edit::Batch(vec![Edit::AddView { view }, Edit::deselect_all()]);
         ctx.edit("Save View", edit);
         ctx.set_active_object(ActiveObject::View(index));
     }

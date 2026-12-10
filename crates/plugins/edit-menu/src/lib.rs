@@ -174,10 +174,7 @@ fn register_select(registry: &mut Registry) {
             select,
             shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
             always,
-            || {
-                let none = select_both(Splats::All, Faces::All, SelectionMode::Subtract);
-                ("Select None", none)
-            },
+            || ("Select None", Edit::deselect_all()),
         )
     });
     registry.register_menu_item(EditCommand {

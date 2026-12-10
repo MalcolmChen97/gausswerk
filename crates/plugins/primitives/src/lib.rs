@@ -9,7 +9,7 @@ use glam::Vec3;
 use gw_core::color::srgb_to_linear;
 use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
-use gw_core::{Edit, Faces, LayerChange, NewLayer, SelectionMode, Splats, Trs};
+use gw_core::{Edit, LayerChange, NewLayer, Trs};
 use gw_plugin_api::egui;
 use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, glam, gw_core};
 use gw_plugin_kit::widgets::{self, checkbox_line, labeled_line, value_line};
@@ -355,17 +355,9 @@ impl PrimitivesPanel {
                 NewLayer::Mesh(MeshScene::single(mesh))
             }
         };
-        let none = SelectionMode::Subtract;
         let edit = Edit::Batch(vec![
             // Deselect, so transform tools act on the new layer as a whole.
-            Edit::Select {
-                splats: Splats::All,
-                mode: none,
-            },
-            Edit::SelectFaces {
-                faces: Faces::All,
-                mode: none,
-            },
+            Edit::deselect_all(),
             Edit::AddLayer {
                 name: self.kind.label().into(),
                 content,

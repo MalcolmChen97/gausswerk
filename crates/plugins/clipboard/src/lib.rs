@@ -8,8 +8,7 @@ use std::rc::Rc;
 use gw_core::faces;
 use gw_core::layer::extract_world;
 use gw_core::{
-    Document, Edit, Faces, Layer, LayerChange, NewLayer, SelectionMode, SplatCloud, Splats,
-    StateChange,
+    Document, Edit, Faces, Layer, LayerChange, NewLayer, SplatCloud, Splats, StateChange,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};
@@ -226,17 +225,7 @@ fn copy(ctx: &mut EditorContext<'_>, clipboard: &mut Clipboard) {
 /// faces as one called the same, or, if more than one layer is pasted,
 /// after the layer they were copied from too.
 fn paste(doc: &Document, name: &str, copied: Copied, number: usize) -> Edit {
-    let none = SelectionMode::Subtract;
-    let mut parts = vec![
-        Edit::Select {
-            splats: Splats::All,
-            mode: none,
-        },
-        Edit::SelectFaces {
-            faces: Faces::All,
-            mode: none,
-        },
-    ];
+    let mut parts = vec![Edit::deselect_all()];
     let pasted = format!("{name} {number}");
     let several = usize::from(copied.splats.is_some()) + copied.meshes.len() > 1;
     // Added layers go at the end of the list.

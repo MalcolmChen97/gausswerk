@@ -22,8 +22,8 @@ use gw_plugin_api::{
     AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext,
     Panel, PanelKind, Registry, Section, SectionGroup, ViewOutput, ViewRequest, glam, gw_core,
 };
-use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, PanelJob};
+use gw_plugin_kit::{Slot, overlay};
 
 /// The Capture plugin.
 pub struct CapturePlugin;
@@ -486,7 +486,7 @@ impl Panel for CapturePanel {
             return;
         }
         let model = layer.transform.matrix();
-        let view_proj = ctx.view().proj * ctx.view().view;
+        let view = ctx.view();
         let rect = ctx.rect();
         let size = frustum_size(capture);
         let stride = capture.views.len().div_ceil(MAX_FRUSTUMS).max(1);
@@ -494,16 +494,7 @@ impl Panel for CapturePanel {
             1.0,
             egui::Color32::from_rgba_unmultiplied(255, 190, 60, 150),
         );
-        let to_screen = |p: Vec3| -> Option<egui::Pos2> {
-            let clip = view_proj * model.transform_point3(p).extend(1.0);
-            (clip.w > 1e-6).then(|| {
-                let ndc = clip.truncate() / clip.w;
-                egui::pos2(
-                    rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-                    rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-                )
-            })
-        };
+        let to_screen = |p: Vec3| overlay::to_screen(&view, rect, model.transform_point3(p));
         let mut shapes = Vec::new();
         for view in capture.views.iter().step_by(stride) {
             let Some(corners) = frustum(capture.lens(view), view, size) else {

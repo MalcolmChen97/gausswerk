@@ -79,6 +79,11 @@ only.
 - **Breaking: `MeshFormat::read` and `read_from` return a `MeshFile`** (`gw_core::mesh`),
   the meshes and any splats placed among them (`PlacedSplats`, a splat layer each): wrap
   what they returned in `MeshFile::new(scene)`.
+- For handles and fields plugins draw alike: `overlay::HANDLE_REACH` (how near a press
+  grabs a handle) and `overlay::across_screen` (a point dragged across the screen at its
+  depth); `widgets::euler_degrees` and `from_euler_degrees` (rotation fields); and
+  `views::RefineSettings` (steps and view size, with the built-in commands' defaults) with
+  `views::view_counts`. `Edit::deselect_all` clears the selection, splats and faces.
 - `SplatFormat::writes_y_up`: the app turns the scene Y-up before the format writes, as it
   does for mesh formats.
 - `Request::SaveFile` asks where to save a file (the save dialog, a download on the web),

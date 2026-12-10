@@ -14,6 +14,48 @@ use gw_plugin_api::gw_core::kdtree::{KdTree, Nearest};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::views::ViewCamera;
 
+/// How long a refine trains, on views how large. Its `Default` is what
+/// Decimate and Mesh to Splats start at.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RefineSettings {
+    /// Steps per layer, a fresh view each ([`view_counts`]).
+    pub steps: usize,
+    /// The views' largest size in pixels across: the far ones are made
+    /// about two pixels a splat up to that.
+    pub view_size: u32,
+}
+
+impl Default for RefineSettings {
+    fn default() -> Self {
+        Self {
+            // Training still gains past this, but slowly for the time it
+            // takes (Mesh to Splats' `refining_at_a_chosen_size` test
+            // measures it).
+            steps: 1000,
+            // High, so that large budgets still get about two pixels a
+            // splat: views are drawn as they're needed, so their size costs
+            // time rather than memory, and splats smaller than a pixel train
+            // poorly.
+            view_size: 4096,
+        }
+    }
+}
+
+/// The most views a refine holds out of its training
+/// ([`RefineRequest::cameras`](gw_plugin_api::RefineRequest::cameras)).
+const HELD_OUT: usize = 32;
+
+/// How many views a refine of `steps` steps has from all around
+/// ([`cameras_around`]) and from closer in ([`cameras_closer`]): enough
+/// for a fresh view each step besides those held out, as a fixed set,
+/// however large, is fitted better than views it doesn't have. As many
+/// from closer in as from all around: with fewer, the splats still sink
+/// into the surface for the far views (the module's docs).
+pub fn view_counts(steps: usize) -> [usize; 2] {
+    let half = (steps + HELD_OUT).div_ceil(2).max(4);
+    [half, half]
+}
+
 /// Each view's field of view, top to bottom (40°).
 const FOV: f32 = 0.698;
 /// The lowest view, below the horizon: things are mostly seen from above

@@ -5,7 +5,7 @@
 //! selected splats, to show up selected again once it changes.
 
 use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
-use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
+use gw_core::{Edit, LayerChange};
 use gw_plugin_api::egui;
 use gw_plugin_api::{ActiveObject, EditorContext, Menu, MenuItem, Role, gw_core, icons};
 
@@ -101,14 +101,7 @@ impl MenuItem for AddCrop {
         };
         let mut edits = Vec::new();
         if selected.is_some() {
-            edits.push(Edit::Select {
-                splats: Splats::All,
-                mode: SelectionMode::Subtract,
-            });
-            edits.push(Edit::SelectFaces {
-                faces: Faces::All,
-                mode: SelectionMode::Subtract,
-            });
+            edits.push(Edit::deselect_all());
         }
         let change = LayerChange::Crop(Some(crop));
         edits.push(Edit::ChangeLayer { layer, change });

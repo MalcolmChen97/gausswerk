@@ -13,8 +13,9 @@ use gw_plugin_api::{
     SplatRefine, egui, gw_core,
 };
 
-use self::refine::{LayerInfo, RefineSettings};
+use self::refine::LayerInfo;
 
+use gw_plugin_kit::views::RefineSettings;
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_splat_layer};
 
@@ -59,15 +60,7 @@ impl Default for DecimatePanel {
             count: 1_000_000,
             refine: true,
             available: 0,
-            refine_settings: RefineSettings {
-                // As Mesh to Splats refines: training still gains past
-                // this, but slowly for the time it takes.
-                steps: 1000,
-                // High, so that large budgets still get about two pixels
-                // a splat: views are drawn as they're needed, so their
-                // size costs time rather than memory.
-                view_size: 4096,
-            },
+            refine_settings: RefineSettings::default(),
             visible: PerEdit::default(),
             job: PanelJob::default(),
         }

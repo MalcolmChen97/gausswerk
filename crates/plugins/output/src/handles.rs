@@ -14,12 +14,9 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::{Answer, RequestId, ToolContext};
 use gw_plugin_kit::SurfacePicker;
-use gw_plugin_kit::overlay::pointer_ray;
+use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen};
 
 use crate::draw::{Canvas, Look};
-
-/// How near (in points) the pointer catches a handle.
-const REACH: f32 = 8.0;
 
 /// The part of a camera a handle moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +109,7 @@ impl CameraHandles {
                 .iter()
                 .rev()
                 .filter_map(|&(i, part, p)| Some((i, part, canvas.point(p)?.distance(pos))))
-                .filter(|(.., d)| *d <= REACH)
+                .filter(|(.., d)| *d <= HANDLE_REACH)
                 .min_by(|a, b| a.2.total_cmp(&b.2))
                 .map(|(i, part, _)| (i, part))
         });
@@ -180,14 +177,9 @@ impl CameraHandles {
         drag: &Drag,
         pos: Pos2,
     ) -> Option<ViewPose> {
-        let camera = ctx.camera();
-        let facing = (camera.target - camera.eye).normalize_or_zero();
         let view = ctx.view();
         let rect = ctx.response().rect;
-        let across = |p: Pos2, through: Vec3| {
-            let (origin, direction) = pointer_ray(&view, rect, p)?;
-            on_plane(origin, direction, through, facing)
-        };
+        let across = |p: Pos2, through: Vec3| across_screen(&view, rect, p, through);
         let pose = match drag.part {
             Part::Eye => {
                 let from = drag.start.eye;
@@ -234,35 +226,4 @@ fn handles(
         handles.push((i, Part::Target, camera.target));
     }
     handles
-}
-
-/// Where the line from `origin` along `direction` meets the plane through
-/// `point` facing `normal`; `None` along it.
-fn on_plane(origin: Vec3, direction: Vec3, point: Vec3, normal: Vec3) -> Option<Vec3> {
-    let along = direction.dot(normal);
-    if along.abs() < 1e-6 {
-        return None;
-    }
-    Some(origin + direction * ((point - origin).dot(normal) / along))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_ray_meets_a_plane_facing_it() {
-        let hit = on_plane(
-            Vec3::new(1.0, 2.0, 10.0),
-            Vec3::NEG_Z,
-            Vec3::new(0.0, 0.0, 3.0),
-            Vec3::Z,
-        );
-        assert_eq!(hit, Some(Vec3::new(1.0, 2.0, 3.0)));
-        assert_eq!(
-            on_plane(Vec3::ZERO, Vec3::X, Vec3::Z, Vec3::Z),
-            None,
-            "along it"
-        );
-    }
 }

@@ -484,6 +484,23 @@ impl fmt::Display for EditError {
 impl std::error::Error for EditError {}
 
 impl Edit {
+    /// Clears the selection, splats and faces: a part of the edits that
+    /// add or pick an object, which the selection would otherwise act on
+    /// instead.
+    pub fn deselect_all() -> Self {
+        let mode = SelectionMode::Subtract;
+        Self::Batch(vec![
+            Self::Select {
+                splats: Splats::All,
+                mode,
+            },
+            Self::SelectFaces {
+                faces: Faces::All,
+                mode,
+            },
+        ])
+    }
+
     /// The highest layer index and splat index it names, if it names any:
     /// what [`History::apply`](crate::History::apply) checks against undos made
     /// since the edit's base.

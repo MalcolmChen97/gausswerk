@@ -21,6 +21,7 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
     EditorContext, Panel, PanelKind, Role, SelectionKey, SelectionStep, glam, gw_core, icons,
 };
+use gw_plugin_kit::overlay::HANDLE_REACH;
 use gw_plugin_kit::widgets;
 
 use gw_plugin_kit::widgets::format_count;
@@ -40,8 +41,6 @@ impl gw_plugin_api::Plugin for AttributesPlugin {
 
 /// Height of a rule's histogram, in points.
 const HISTOGRAM_HEIGHT: f32 = 56.0;
-/// How close (in points) a press must be to a range end to drag that end.
-const GRAB_DISTANCE: f32 = 6.0;
 const SELECTION_COLOR: Color32 = Color32::from_rgb(255, 200, 30);
 
 /// The panel's title.
@@ -787,7 +786,7 @@ fn drag_range(
             axis.x_of(axis.t_of(rule.max)),
         );
         let (d_min, d_max) = ((pos.x - x_min).abs(), (pos.x - x_max).abs());
-        grab = Some(if !rule.passes_all() && d_min.min(d_max) <= GRAB_DISTANCE {
+        grab = Some(if !rule.passes_all() && d_min.min(d_max) <= HANDLE_REACH {
             if d_min <= d_max { Grab::Min } else { Grab::Max }
         } else {
             Grab::New(pos.x)
