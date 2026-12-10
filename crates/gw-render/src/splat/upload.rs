@@ -1,0 +1,717 @@
+//! Uploading splat clouds: packing splats into the GPU layout, the buffers
+//! a cloud is held in, and keeping them in step with edits.
+
+use std::ops::Range;
+
+use glam::{Mat3, Quat, Vec3};
+use gw_core::encoding::SH_C0;
+use gw_core::{SplatCloud, SplatState, apply_filter_3d};
+use rayon::prelude::*;
+
+use super::layouts::PassBuffers;
+use super::{GpuSplats, MAX_LAYERS, SplatRenderer, draw_args_buffer, storage_buffer};
+use crate::attributes::{AttributeBuffers, AttributeInputs};
+use crate::compute::{dispatch_size, max_binding_bytes};
+use crate::pick::PickBuffers;
+use crate::placement::LayerGpu;
+use crate::selection::SelectionBuffers;
+
+#[derive(Debug)]
+pub enum UploadError {
+    /// The cloud does not fit in one storage buffer on this device.
+    TooLarge { splats: usize, max_splats: usize },
+}
+
+impl std::fmt::Display for UploadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::TooLarge { splats, max_splats } => write!(
+                f,
+                "{splats} splats exceed this GPU's buffer limit of {max_splats} splats"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for UploadError {}
+
+/// Bytes per splat of the covariance buffer, the largest buffer apart from SH.
+const COV_BYTES: u64 = 24;
+/// Bytes per splat of `projected_out` (`splat.wgsl`): a view depth and a record
+/// (`RECORD_WORDS` in `splat.wgsl`).
+const PROJECTED_BYTES: u64 = 4 + RECORD_BYTES;
+/// The bits of the depth keys the drawn splats are sorted by: `cs_compact`
+/// fits the frame's depths into them (see `sort_key` in `splat.wgsl`).
+const SORT_KEY_BITS: u32 = 16;
+const RECORD_BYTES: u64 = 28;
+
+/// `u32` words per splat holding RGB f16 triples for SH degrees `0..=degree`.
+fn sh_words(degree: u32) -> u32 {
+    let coeffs = (degree + 1) * (degree + 1);
+    (coeffs * 3).div_ceil(2)
+}
+
+/// Splats per hash in [`GpuSplats::state_hashes`]: the app's dirty chunks,
+/// so its writes cover whole chunks.
+const STATE_CHUNK: usize = gw_core::DirtyChunks::CHUNK;
+
+/// Per [`STATE_CHUNK`] splats, a hash of their state without the selected
+/// and locked flags.
+#[derive(Default)]
+pub(super) struct StateHashes(Vec<u64>);
+
+impl StateHashes {
+    /// Rehashes the chunks of `n` splats that `range` covers; returns whether
+    /// any of them changed in more than the selected and locked flags. A
+    /// range that doesn't cover whole chunks counts as changed: the chunks'
+    /// other splats may not have been written yet.
+    fn update(
+        &mut self,
+        n: usize,
+        state: &[SplatState],
+        layer_of: &[u16],
+        range: Range<usize>,
+    ) -> bool {
+        let aligned = range.start.is_multiple_of(STATE_CHUNK)
+            && (range.end.is_multiple_of(STATE_CHUNK) || range.end == n)
+            && state.len() >= n
+            && layer_of.len() >= n;
+        let chunks = n.div_ceil(STATE_CHUNK);
+        // Chunks never hashed get a value no hash is likely to match.
+        self.0.resize(chunks, u64::MAX);
+        let first = range.start / STATE_CHUNK;
+        let hashes = &mut self.0[first..range.end.div_ceil(STATE_CHUNK)];
+        if !aligned {
+            hashes.fill(u64::MAX);
+            return true;
+        }
+        // In parallel: each hash is a long chain of multiplies, which one
+        // core works through only one at a time. `reduce`, unlike `any`,
+        // doesn't stop early, so every chunk's hash is stored.
+        hashes
+            .par_iter_mut()
+            .enumerate()
+            .map(|(k, old)| {
+                let chunk = first + k;
+                let splats = chunk * STATE_CHUNK..((chunk + 1) * STATE_CHUNK).min(n);
+                let hash = state_hash(&state[splats.clone()], &layer_of[splats]);
+                let changed = *old != hash;
+                *old = hash;
+                changed
+            })
+            .reduce(|| false, |a, b| a || b)
+    }
+}
+
+/// FNV-1a over the splats' layers and flags, leaving out the flags that
+/// don't change what shadow maps see.
+fn state_hash(state: &[SplatState], layer_of: &[u16]) -> u64 {
+    let ignored = SplatState::SELECTED | SplatState::LOCKED;
+    state
+        .iter()
+        .zip(layer_of)
+        .fold(0xcbf2_9ce4_8422_2325, |h, (s, &layer)| {
+            let word = u64::from(s.bits() & !ignored.bits()) | (u64::from(layer) << 8);
+            (h ^ word).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+}
+
+/// Highest SH degree fully present in `sh_rest_count` extra coefficients.
+fn sh_degree_of(sh_rest_count: usize) -> u32 {
+    match sh_rest_count / 3 {
+        15.. => 3,
+        8.. => 2,
+        3.. => 1,
+        _ => 0,
+    }
+}
+
+/// Most splats `device` can hold (the covariance and projected buffers are
+/// the limit).
+fn max_splats(device: &wgpu::Device) -> usize {
+    (max_binding_bytes(device) / COV_BYTES.max(PROJECTED_BYTES)) as usize
+}
+
+/// The SH degree to upload for `capacity` splats: the cloud's, lowered until
+/// the SH buffer fits on `device`.
+fn sh_degree_for(device: &wgpu::Device, sh_rest_count: usize, capacity: usize) -> u32 {
+    let max_bytes = max_binding_bytes(device);
+    let mut degree = sh_degree_of(sh_rest_count);
+    while degree > 0 && u64::from(sh_words(degree)) * 4 * capacity as u64 > max_bytes {
+        degree -= 1;
+    }
+    degree
+}
+
+/// The layer table: storage for most shaders, a uniform for `splat.wgsl`.
+fn layers_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("splat layers"),
+        size: (MAX_LAYERS * size_of::<LayerGpu>()) as u64,
+        usage: wgpu::BufferUsages::STORAGE
+            | wgpu::BufferUsages::UNIFORM
+            | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Splats [`pack_into`] packs at a time (~9 MB at SH degree 3).
+const PACK_WINDOW: usize = 1 << 16;
+
+/// Converts splats `start..` of `cloud` to the GPU layout straight into
+/// the staging memory `centers`, `covs` and `sh` (as many splats as they
+/// hold: 16, [`COV_BYTES`] and `sh_words(sh_degree) * 4` bytes each).
+/// Packing everything into `Vec`s for `Queue::write_buffer`, which copies
+/// them into staging memory, would hold the packed splats twice: on a big
+/// upload, gigabytes. Here only a window of them is held.
+fn pack_into(
+    cloud: &SplatCloud,
+    start: usize,
+    sh_degree: u32,
+    mut centers: wgpu::WriteOnly<'_, [u8]>,
+    mut covs: wgpu::WriteOnly<'_, [u8]>,
+    mut sh: wgpu::WriteOnly<'_, [u8]>,
+) {
+    let halves = sh_words(sh_degree) as usize * 2;
+    let n = centers.len() / 16;
+    let window = n.min(PACK_WINDOW);
+    // Padding halves of SH are never written, so they stay zero.
+    let mut packed_centers = vec![[0.0f32; 4]; window];
+    let mut packed_covs = vec![[0.0f32; 6]; window];
+    let mut packed_sh = vec![0u16; window * halves];
+    let chunk = window.div_ceil(rayon::current_num_threads()).max(4096);
+    for first in (0..n).step_by(PACK_WINDOW) {
+        let len = (n - first).min(PACK_WINDOW);
+        let c = &mut packed_centers[..len];
+        let v = &mut packed_covs[..len];
+        let s = &mut packed_sh[..len * halves];
+        c.par_chunks_mut(chunk)
+            .zip(v.par_chunks_mut(chunk))
+            .zip(s.par_chunks_mut(chunk * halves))
+            .enumerate()
+            .for_each(|(k, ((c, v), s))| {
+                pack_range(cloud, start + first + k * chunk, c, v, s, sh_degree)
+            });
+        // On this thread: wgpu 30's `WriteOnly` (a `&mut [u8]` that can't be
+        // read, for write-combined memory) isn't `Send` for slices.
+        let bytes = |per_splat: usize| first * per_splat..(first + len) * per_splat;
+        centers
+            .slice(bytes(16))
+            .copy_from_slice(bytemuck::cast_slice(c));
+        covs.slice(bytes(COV_BYTES as usize))
+            .copy_from_slice(bytemuck::cast_slice(v));
+        sh.slice(bytes(halves * 2))
+            .copy_from_slice(bytemuck::cast_slice(s));
+    }
+}
+
+/// Packs splats `start..start + centers.len()` into the given output slices.
+fn pack_range(
+    cloud: &SplatCloud,
+    start: usize,
+    centers: &mut [[f32; 4]],
+    covs: &mut [[f32; 6]],
+    sh: &mut [u16],
+    sh_degree: u32,
+) {
+    let halves = sh_words(sh_degree) as usize * 2;
+    let rest_per_channel = cloud.sh_rest_count / 3;
+    let coeffs = ((sh_degree + 1) * (sh_degree + 1)) as usize;
+    for (j, (center, cov)) in centers.iter_mut().zip(covs.iter_mut()).enumerate() {
+        let i = start + j;
+        let [x, y, z] = cloud.positions[i];
+        let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+        let (scale, opacity_scale) = apply_filter_3d(cloud.scales[i], filter);
+        *center = [
+            x,
+            y,
+            z,
+            gw_core::encoding::sigmoid(cloud.opacities[i]) * opacity_scale,
+        ];
+        *cov = covariance(scale, cloud.rotations[i]);
+
+        let out = &mut sh[j * halves..][..coeffs * 3];
+        let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
+        for c in 0..3 {
+            out[c] = half::f16::from_f32(0.5 + SH_C0 * cloud.sh_dc[i][c]).to_bits();
+            for k in 1..coeffs {
+                // PLY stores f_rest channel-major: all red, then green, then blue.
+                let value = rest[c * rest_per_channel + k - 1];
+                out[k * 3 + c] = half::f16::from_f32(value).to_bits();
+            }
+        }
+    }
+}
+
+/// 3D covariance `R S Sᵀ Rᵀ` (with `s` the linear scales) as its upper
+/// triangle: xx, xy, xz, yy, yz, zz.
+fn covariance(s: Vec3, rot_wxyz: [f32; 4]) -> [f32; 6] {
+    let [w, x, y, z] = rot_wxyz;
+    let q = Quat::from_xyzw(x, y, z, w).normalize();
+    let q = if q.is_finite() { q } else { Quat::IDENTITY };
+    // Scaling the rotation's columns gives M = R S, so M Mᵀ = R S Sᵀ Rᵀ.
+    let r = Mat3::from_quat(q);
+    let m = Mat3::from_cols(r.x_axis * s.x, r.y_axis * s.y, r.z_axis * s.z);
+    let c = m * m.transpose();
+    [
+        c.x_axis.x, c.y_axis.x, c.z_axis.x, c.y_axis.y, c.z_axis.y, c.z_axis.z,
+    ]
+}
+
+impl SplatRenderer {
+    /// Converts `cloud` to the GPU layout and uploads it, in buffers that fit
+    /// it exactly. State is all zero; see [`GpuSplats::write_state`].
+    ///
+    /// If the SH coefficients don't fit in one buffer, lower degrees are kept
+    /// and the rest dropped; see [`GpuSplats::sh_degree`].
+    pub fn upload(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        cloud: &SplatCloud,
+    ) -> Result<GpuSplats, UploadError> {
+        let n = cloud.len();
+        let max_splats = max_splats(device);
+        if n > max_splats {
+            return Err(UploadError::TooLarge {
+                splats: n,
+                max_splats,
+            });
+        }
+        let sh_degree = sh_degree_for(device, cloud.sh_rest_count, n);
+        let mut splats = self.allocate(device, n as u32, cloud.sh_rest_count, sh_degree);
+        splats.set_count(n as u32);
+        splats.write_splats(queue, cloud, &[0..n]);
+        Ok(splats)
+    }
+
+    /// Fits `splats` to `cloud`'s splat count after edits, keeping what is
+    /// already uploaded: fewer splats only lowers the count; more reallocates
+    /// with some headroom (copying the old contents on the GPU) if they don't
+    /// fit. Data and state of added splats are *not* written; the caller
+    /// writes them with the other changes.
+    ///
+    /// Returns `true` if everything was uploaded again instead (the SH layout
+    /// changed), in which case the caller must rewrite all of the state.
+    pub fn resize(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        splats: &mut GpuSplats,
+        cloud: &SplatCloud,
+    ) -> Result<bool, UploadError> {
+        let n = cloud.len();
+        if cloud.sh_rest_count != splats.sh_rest_count {
+            *splats = self.upload(device, queue, cloud)?;
+            return Ok(true);
+        }
+        if n <= splats.capacity as usize {
+            splats.set_count(n as u32);
+            return Ok(false);
+        }
+        let max_splats = max_splats(device);
+        if n > max_splats {
+            return Err(UploadError::TooLarge {
+                splats: n,
+                max_splats,
+            });
+        }
+        // Headroom, so pasting again doesn't reallocate again right away.
+        let capacity = (n + n / 4).min(max_splats);
+        let sh_degree = sh_degree_for(device, cloud.sh_rest_count, capacity);
+        if sh_degree != splats.sh_degree {
+            // Bigger buffers would need fewer SH degrees: start over at the
+            // exact size instead.
+            *splats = self.upload(device, queue, cloud)?;
+            return Ok(true);
+        }
+        // Lower memory peaks on big scenes: old and new buffers both exist
+        // while the data is copied, but the working buffers aren't copied,
+        // so they go before the new ones are made. wgpu frees a buffer only
+        // once the GPU is done with it, so the waits here and after the
+        // copy let it free them right away rather than at a later frame,
+        // after the added splats' staging memory has been made too. (On the
+        // web the waits are no-ops and the browser frees them itself.)
+        splats.free_working_buffers();
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        let mut grown = self.allocate(device, capacity as u32, cloud.sh_rest_count, sh_degree);
+        let old = u64::from(splats.count);
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("grow splat buffers"),
+        });
+        for (from, to, bytes_per_splat) in [
+            (&splats.centers, &grown.centers, 16),
+            (&splats.covs, &grown.covs, COV_BYTES),
+            (&splats.sh, &grown.sh, u64::from(splats.sh_words) * 4),
+            (&splats.state, &grown.state, 4),
+        ] {
+            if old > 0 {
+                encoder.copy_buffer_to_buffer(from, 0, to, 0, old * bytes_per_splat);
+            }
+        }
+        // Contact shadows keep showing until they're worked out again
+        // (one byte per splat, copied in whole words).
+        if old > 0 {
+            encoder.copy_buffer_to_buffer(
+                &splats.sky_shade,
+                0,
+                &grown.sky_shade,
+                0,
+                old.div_ceil(4) * 4,
+            );
+        }
+        grown.sky_strength = splats.sky_strength;
+        // Submitted now, so the copies run before the writes of the added
+        // splats, which go out with the next submission.
+        queue.submit([encoder.finish()]);
+        grown.set_count(n as u32);
+        *splats = grown;
+        let _ = device.poll(wgpu::PollType::wait_indefinitely());
+        Ok(false)
+    }
+
+    /// Creates buffers for up to `capacity` splats, with none drawn yet.
+    fn allocate(
+        &self,
+        device: &wgpu::Device,
+        capacity: u32,
+        sh_rest_count: usize,
+        sh_degree: u32,
+    ) -> GpuSplats {
+        let words = sh_words(sh_degree);
+        let n64 = u64::from(capacity);
+        let centers = storage_buffer(device, "splat centers", n64 * 16);
+        let covs = storage_buffer(device, "splat covariances", n64 * COV_BYTES);
+        let sh = storage_buffer(device, "splat SH", n64 * u64::from(words) * 4);
+        let sort = self.sorter.create_buffers(
+            device,
+            capacity,
+            SORT_KEY_BITS,
+            wgpu::BufferUsages::empty(),
+        );
+        // One word per splat: state flags and layer index.
+        let state = storage_buffer(device, "splat state", n64 * 4);
+        let layers = layers_buffer(device);
+        let selection = SelectionBuffers::new(
+            device,
+            &self.select,
+            &centers,
+            &covs,
+            &state,
+            &layers,
+            capacity,
+        );
+        let pick = PickBuffers::new(device, &self.pick, &centers, &covs, &state, &layers);
+        let attributes = AttributeBuffers::new(
+            device,
+            &self.attributes,
+            AttributeInputs {
+                centers: &centers,
+                covs: &covs,
+                sh: &sh,
+                state: &state,
+                layers: &layers,
+                hits: &selection.hits,
+            },
+        );
+        let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
+        let projected = storage_buffer(device, "splat projected", n64 * PROJECTED_BYTES);
+        let (groups_x, groups_y) = dispatch_size(capacity.div_ceil(256));
+        // Per workgroup a count, then the least and greatest depth keys
+        // (`splat.wgsl`), and the frame's two after them.
+        let group_counts = storage_buffer(
+            device,
+            "splat group counts",
+            (3 * u64::from(groups_x * groups_y) + 2) * 4,
+        );
+        let draw_args = draw_args_buffer(device);
+
+        let [
+            bind_group,
+            project_bind_group,
+            offsets_bind_group,
+            compact_bind_group,
+            draw_bind_group,
+        ] = self.pass_bind_groups(
+            device,
+            &PassBuffers {
+                centers: &centers,
+                covs: &covs,
+                sh: &sh,
+                state: &state,
+                hits: &selection.hits,
+                layers: &layers,
+                sky_shade: &sky_shade,
+                projected: &projected,
+                group_counts: &group_counts,
+                draw_args: &draw_args,
+                sort: &sort,
+            },
+        );
+
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        GpuSplats {
+            id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            sky_shade,
+            sky_strength: 0.0,
+            sky: None,
+            sun: None,
+            sky_light: None,
+            relight_group: None,
+            soft: None,
+            relight_list: None,
+            count: 0,
+            capacity,
+            sh_rest_count,
+            sh_degree,
+            sh_words: words,
+            centers,
+            covs,
+            sh,
+            bind_group,
+            sort,
+            project_bind_group,
+            offsets_bind_group,
+            compact_bind_group,
+            draw_args,
+            draw_bind_group,
+            projected,
+            projected_for: None,
+            generation: 0,
+            placement: 0,
+            state_hashes: StateHashes::default(),
+            state,
+            layers,
+            selection,
+            pick,
+            attributes,
+            values: None,
+        }
+    }
+}
+
+impl GpuSplats {
+    /// Frees the per-splat buffers that are worked out again each frame or
+    /// on first use, ahead of [`SplatRenderer::resize`] replacing these
+    /// buffers. They can't be drawn with afterwards.
+    ///
+    /// The big ones are `destroy`ed rather than dropped: bind groups hold
+    /// handles to them too (a `wgpu::Buffer` is reference counted), so
+    /// dropping ours alone wouldn't free them.
+    fn free_working_buffers(&mut self) {
+        self.projected.destroy();
+        self.sort.destroy();
+        // Made again on first use, as the replacement starts without them.
+        self.relight_group = None;
+        self.sky = None;
+        self.sun = None;
+        self.sky_light = None;
+        self.soft = None;
+        self.relight_list = None;
+        self.values = None;
+    }
+
+    fn set_count(&mut self, count: u32) {
+        if count != self.count {
+            self.count = count;
+            self.moved();
+        }
+    }
+
+    /// Re-uploads splats `ranges` of `cloud` after edits. The cloud must
+    /// have the splat count last given to [`SplatRenderer::resize`].
+    pub fn write_splats(
+        &mut self,
+        queue: &wgpu::Queue,
+        cloud: &SplatCloud,
+        ranges: &[Range<usize>],
+    ) {
+        assert_eq!(cloud.len(), self.len(), "splat count changed");
+        // Whole u32 words per splat, so offsets and sizes stay 4-byte aligned.
+        let sh_bytes = u64::from(self.sh_words) * 4;
+        for range in ranges.iter().filter(|r| !r.is_empty()) {
+            let (first, n) = (range.start as u64, range.len() as u64);
+            // Staging memory, copied into the buffers at the next submit.
+            let views = [
+                (&self.centers, 16),
+                (&self.covs, COV_BYTES),
+                (&self.sh, sh_bytes),
+            ]
+            .map(|(buffer, bytes)| {
+                let size = wgpu::BufferSize::new(n * bytes).expect("splats take bytes");
+                queue.write_buffer_with(buffer, first * bytes, size)
+            });
+            let (mut centers, mut covs, mut sh) = match views {
+                [Some(centers), Some(covs), Some(sh)] => (centers, covs, sh),
+                partial => {
+                    // wgpu has told the device's error handler why (out of
+                    // memory?). What did get staging memory gets zeros:
+                    // invisible splats rather than whatever it held.
+                    for mut view in partial.into_iter().flatten() {
+                        view.slice(..).fill(0);
+                    }
+                    log::error!("no staging memory for {n} splats");
+                    continue;
+                }
+            };
+            pack_into(
+                cloud,
+                range.start,
+                self.sh_degree,
+                centers.slice(..),
+                covs.slice(..),
+                sh.slice(..),
+            );
+            self.moved();
+        }
+    }
+
+    /// Mirrors the document's per-splat state (selection, deletion, ...) and
+    /// layer membership for splats `ranges` to the GPU: one word per splat,
+    /// flags in the low byte.
+    pub fn write_state(
+        &mut self,
+        queue: &wgpu::Queue,
+        state: &[SplatState],
+        layer_of: &[u16],
+        ranges: &[Range<usize>],
+    ) {
+        for range in ranges.iter().filter(|r| !r.is_empty()) {
+            assert!(range.end <= self.len(), "state beyond the splat count");
+            let words: Vec<u32> = state[range.clone()]
+                .par_iter()
+                .zip(&layer_of[range.clone()])
+                .map(|(s, &layer)| u32::from(s.bits()) | (u32::from(layer) << 8))
+                .collect();
+            queue.write_buffer(
+                &self.state,
+                range.start as u64 * 4,
+                bytemuck::cast_slice(&words),
+            );
+            // Selected splats may sort differently while a transform is previewed.
+            self.changed();
+            if self
+                .state_hashes
+                .update(self.len(), state, layer_of, range.clone())
+            {
+                self.placement += 1;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn covariance_of_axis_aligned_splat() {
+        let c = covariance(Vec3::new(1.0, 2.0, 3.0), [1.0, 0.0, 0.0, 0.0]);
+        let expected = [1.0, 0.0, 0.0, 4.0, 0.0, 9.0];
+        for (a, b) in c.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-5, "{c:?}");
+        }
+    }
+
+    #[test]
+    fn covariance_of_rotated_splat() {
+        // 90° about Z swaps the x and y extents.
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let c = covariance(Vec3::new(2.0, 1.0, 1.0), [h, 0.0, 0.0, h]);
+        assert!(
+            (c[0] - 1.0).abs() < 1e-5 && (c[3] - 4.0).abs() < 1e-5,
+            "{c:?}"
+        );
+    }
+
+    #[test]
+    fn state_hashes_ignore_selecting_and_locking() {
+        // Two and a half chunks.
+        let n = STATE_CHUNK * 5 / 2;
+        let mut state = vec![SplatState::default(); n];
+        let mut layer_of = vec![0u16; n];
+        let mut hashes = StateHashes::default();
+        assert!(hashes.update(n, &state, &layer_of, 0..n), "first write");
+        assert!(!hashes.update(n, &state, &layer_of, 0..n), "same state");
+
+        // What the app writes: whole chunks, the last one cut short.
+        let last = 2 * STATE_CHUNK..n;
+        state[n - 1].set(SplatState::SELECTED, true);
+        state[n - 2].set(SplatState::LOCKED, true);
+        assert!(!hashes.update(n, &state, &layer_of, last.clone()));
+        state[n - 1].set(SplatState::HIDDEN, true);
+        assert!(hashes.update(n, &state, &layer_of, last.clone()));
+        state[0].set(SplatState::DELETED, true);
+        assert!(hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
+        layer_of[STATE_CHUNK] = 1;
+        assert!(hashes.update(n, &state, &layer_of, STATE_CHUNK..2 * STATE_CHUNK));
+
+        // Part of a chunk: its other splats may be written later, so it
+        // counts as changed, and so does the next whole write of it.
+        assert!(hashes.update(n, &state, &layer_of, 1..2));
+        assert!(hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
+        assert!(!hashes.update(n, &state, &layer_of, 0..STATE_CHUNK));
+    }
+
+    #[test]
+    fn sh_layout() {
+        assert_eq!(sh_degree_of(0), 0);
+        assert_eq!(sh_degree_of(9), 1);
+        assert_eq!(sh_degree_of(45), 3);
+        assert_eq!(sh_words(0), 2);
+        assert_eq!(sh_words(3), 24);
+    }
+
+    #[test]
+    fn packing_into_staging_memory_matches_packing_each_splat() {
+        // More than a window, from an offset, at an SH degree with a padding
+        // half (2: 27 halves in 14 words) and one without (3).
+        let n = PACK_WINDOW + 1000;
+        let start = 7;
+        let mut cloud = SplatCloud::with_capacity(start + n, 45);
+        for i in 0..start + n {
+            let f = i as f32;
+            cloud.positions.push([f, -f, 0.5 * f]);
+            cloud.scales.push([-1.0, -2.0, f * 1e-5]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(f * 1e-4);
+            cloud.sh_dc.push([0.1, 0.2, 0.3]);
+            cloud
+                .sh_rest
+                .extend((0..45).map(|k| k as f32 * 0.01 + f * 1e-6));
+        }
+        for degree in [2, 3] {
+            let halves = sh_words(degree) as usize * 2;
+            let mut centers = vec![0u8; n * 16];
+            let mut covs = vec![0u8; n * COV_BYTES as usize];
+            // Not zero, to see that padding halves are written.
+            let mut sh = vec![0xAAu8; n * halves * 2];
+            pack_into(
+                &cloud,
+                start,
+                degree,
+                wgpu::WriteOnly::from_mut(centers.as_mut_slice()),
+                wgpu::WriteOnly::from_mut(covs.as_mut_slice()),
+                wgpu::WriteOnly::from_mut(sh.as_mut_slice()),
+            );
+
+            let mut want_centers = vec![[0.0f32; 4]; n];
+            let mut want_covs = vec![[0.0f32; 6]; n];
+            let mut want_sh = vec![0u16; n * halves];
+            pack_range(
+                &cloud,
+                start,
+                &mut want_centers,
+                &mut want_covs,
+                &mut want_sh,
+                degree,
+            );
+            assert!(centers == bytemuck::cast_slice::<_, u8>(&want_centers));
+            assert!(covs == bytemuck::cast_slice::<_, u8>(&want_covs));
+            assert!(
+                sh == bytemuck::cast_slice::<_, u8>(&want_sh),
+                "degree {degree}"
+            );
+        }
+    }
+}

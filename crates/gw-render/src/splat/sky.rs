@@ -4,7 +4,8 @@
 
 use glam::{Mat4, Vec3};
 
-use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, make_bind_group};
+use super::layouts::make_bind_group;
+use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms};
 use crate::compute::{buffer_entry, dispatch_size};
 use crate::placement::{LatticePoints, Placement};
 use crate::relight::RelightGpu;

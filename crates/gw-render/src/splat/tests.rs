@@ -1,0 +1,28 @@
+//! GPU tests of drawing splat clouds.
+//!
+//! The tests are in a module per area (`tests/*.rs`); this file holds the
+//! helpers more than one area uses, which the areas see through
+//! `use super::*`. A helper one area uses stays there.
+
+use glam::{Mat3, Vec3};
+use gw_core::encoding::SH_C0;
+use gw_core::{SelectionShape, SplatCloud, SplatState};
+
+use super::*;
+use crate::radix_sort::tests::{device, read_u32s};
+
+mod drawing;
+mod selection;
+mod sorting;
+
+/// An opaque, mid-gray splat.
+fn push_gray_splat(cloud: &mut SplatCloud, position: [f32; 3]) {
+    cloud.positions.push(position);
+    cloud.scales.push([0.0; 3]);
+    cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+    cloud.opacities.push(10.0);
+    cloud.sh_dc.push([0.0; 3]);
+    cloud
+        .sh_rest
+        .extend(std::iter::repeat_n(0.0, cloud.sh_rest_count));
+}

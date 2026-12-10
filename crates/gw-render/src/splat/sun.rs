@@ -7,7 +7,8 @@
 
 use glam::Mat4;
 
-use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms, make_bind_group};
+use super::layouts::make_bind_group;
+use super::{FrameParams, GpuSplats, SplatRenderer, Uniforms};
 use crate::placement::Placement;
 use crate::relight::{RelightGpu, SunShadowParams};
 
