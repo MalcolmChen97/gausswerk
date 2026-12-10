@@ -14,11 +14,11 @@ use gw_core::primitive::SplatStyle;
 use gw_core::views::ViewCamera;
 
 use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
+use super::draws::Draws;
+use super::frame::{FrameBindings, FrameCamera, FrameUniform};
 use super::occlusion::{SkyUniform, depth_pass, merge_pipeline, sky_views};
-use super::{
-    Draws, FrameBindings, FrameCamera, Lighting, MeshDraw, SceneRenderer, lighting_source,
-    mat3_padded,
-};
+use super::shadows::{CasterPipelines, SHADOW_SIZE, ShadowMap, draw_casters};
+use super::{Lighting, MeshDraw, SceneRenderer, lighting_source, mat3_padded};
 use crate::LayerParams;
 use crate::readback::Mapping;
 use crate::splat::sky::OCCLUDER_FORMAT;
@@ -45,7 +45,7 @@ const SKY_MAP_SIZE: u32 = 1024;
 /// Points of the sun's disc with a shadow map each (`BakeSun` in `bake.wgsl`).
 const SUN_SAMPLES: usize = 16;
 /// Width and height of each of the sun's maps.
-const SUN_MAP_SIZE: u32 = super::SHADOW_SIZE;
+const SUN_MAP_SIZE: u32 = SHADOW_SIZE;
 /// The bake's maps: their range is the scene's size, which 16 bits resolve
 /// finely enough (1/16000 of it), at half the memory of 32. The sun's maps
 /// reach out to the splats around when those cast shadows, and a range
@@ -211,7 +211,7 @@ pub(super) struct Baker {
     directions: wgpu::Buffer,
     direction_count: u32,
     /// Draws meshes' depth into the bake's sun and sky maps.
-    map_pipeline: super::CasterPipelines,
+    map_pipeline: CasterPipelines,
     /// Merge maps of meshes and of splats into [`MAP_FORMAT`] maps and
     /// [`OCCLUDER_FORMAT`] ones.
     merge: wgpu::RenderPipeline,
@@ -310,7 +310,7 @@ impl Baker {
         });
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bake frame"),
-            size: size_of::<super::FrameUniform>() as u64,
+            size: size_of::<FrameUniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -488,13 +488,13 @@ impl SceneRenderer {
     fn draw_map_meshes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        pipelines: &super::CasterPipelines,
+        pipelines: &CasterPipelines,
         light: &wgpu::BindGroup,
         maps: &MapSet<'_>,
         target: &wgpu::TextureView,
     ) {
         let mut pass = depth_pass(encoder, maps.label, target);
-        super::draw_casters(
+        draw_casters(
             &mut pass,
             &self.cache,
             pipelines,
@@ -929,7 +929,7 @@ impl SceneRenderer {
             orthographic: false,
         };
         // The frame's shadow map is off: the sun's maps above stand in.
-        let frame = self.frame_uniform(lighting, &super::ShadowMap::NONE, &camera, None);
+        let frame = self.frame_uniform(lighting, &ShadowMap::NONE, &camera, None);
         queue.write_buffer(&baker.frame_buffer, 0, bytemuck::bytes_of(&frame));
         let frame_group = FrameBindings {
             buffer: &baker.frame_buffer,

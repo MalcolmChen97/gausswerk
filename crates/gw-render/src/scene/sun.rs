@@ -13,8 +13,10 @@ use glam::{Mat4, Vec3};
 use gw_core::lattice::Lattice;
 use gw_core::mesh::Id;
 
+use super::draws::draw_buffer;
 use super::occlusion::depth_pass;
-use super::{SceneFrame, SceneRenderer, ShadowMap, draw_buffer};
+use super::shadows::{ShadowMap, draw_casters};
+use super::{SceneFrame, SceneRenderer};
 use crate::placement::LayerParams;
 use crate::relight::SunShadowParams;
 use crate::splat::sun::OccluderView;
@@ -327,7 +329,7 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            super::draw_casters(
+            draw_casters(
                 &mut pass,
                 &self.cache,
                 &self.shadow.pipelines,

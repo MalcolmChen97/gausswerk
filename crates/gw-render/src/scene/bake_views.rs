@@ -8,9 +8,11 @@ use wgpu::util::DeviceExt as _;
 
 use super::bake::{SunUniform, bake_sun_source};
 use super::cache::Vertex;
+use super::draws::{DrawUniform, draw_buffer};
+use super::frame::{FrameBindings, FrameCamera};
+use super::shadows::ShadowMap;
 use super::{
-    DEPTH_FORMAT, DrawUniform, FrameBindings, FrameCamera, Lighting, MeshDraw, SAMPLES,
-    SceneRenderer, ShadowMap, draw_buffer, lighting_source, reverse_depth,
+    DEPTH_FORMAT, Lighting, MeshDraw, SAMPLES, SceneRenderer, lighting_source, reverse_depth,
 };
 use crate::readback::Mapping;
 use crate::train::{self, MeshView, TrainViews, ViewTargets};

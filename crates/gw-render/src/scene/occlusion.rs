@@ -24,8 +24,11 @@ use glam::{Mat4, Vec3};
 use gw_core::bounds::box_corners;
 use gw_core::mesh::Id;
 
+use super::draws::DrawUniform;
+use super::frame::FrameBindings;
+use super::shadows::draw_casters;
 use super::sun::SplatKey;
-use super::{DrawUniform, FrameBindings, MeshDraw, SceneFrame, SceneRenderer};
+use super::{MeshDraw, SceneFrame, SceneRenderer};
 use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
@@ -455,7 +458,7 @@ impl SceneRenderer {
                 bytemuck::bytes_of(&view.matrix().to_cols_array_2d()),
             );
             let mut pass = depth_pass(encoder, "contact shadow meshes", &gpu.mesh_temp.layers[j]);
-            super::draw_casters(
+            draw_casters(
                 &mut pass,
                 &self.cache,
                 &self.shadow.pipelines,

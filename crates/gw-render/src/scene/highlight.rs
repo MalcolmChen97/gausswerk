@@ -9,7 +9,8 @@ use std::sync::Arc;
 use gw_core::mesh::Id;
 
 use super::cache::{MeshCache, Vertex};
-use super::{COLOR_FORMAT, DEPTH_FORMAT, Item, SAMPLES, SceneFrame, mesh_shader_source};
+use super::draws::Item;
+use super::{COLOR_FORMAT, DEPTH_FORMAT, SAMPLES, SceneFrame, mesh_shader_source};
 
 /// The WGSL of the pass masking highlighted faces: the mesh pass's, on
 /// `PRIMITIVE_INDEX`.
@@ -81,7 +82,7 @@ struct MaskShading {
 /// A variant of the pipeline drawing highlighted faces over their mesh.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct HighlightKey {
-    /// Culled as the faces' own pipeline culls ([`super::PipelineKey`]).
+    /// Culled as the faces' own pipeline culls ([`super::draws::PipelineKey`]).
     double_sided: bool,
     mirrored: bool,
     /// [`FaceHighlight::locked`].

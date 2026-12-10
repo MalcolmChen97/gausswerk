@@ -15,6 +15,7 @@ use glam::{Mat4, Vec3};
 use gw_core::mesh::Id;
 
 use super::occlusion::hemisphere_direction;
+use super::shadows::draw_casters;
 use super::sun::{SUN_SLOT, SplatKey, region_view};
 use super::{SceneFrame, SceneRenderer};
 use crate::splat::sky_light::{MAX_BATCH, SkyLightBatch};
@@ -191,7 +192,7 @@ impl SceneRenderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            super::draw_casters(
+            draw_casters(
                 &mut pass,
                 &self.cache,
                 &self.shadow.pipelines,
