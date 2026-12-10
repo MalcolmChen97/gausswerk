@@ -7,11 +7,11 @@
 //! object's sections (`properties.rs`), or in their place a page: a panel
 //! that's neither a section nor a command, or the history, opened from the
 //! View menu (Edit for the history) or the palette under its title. Commands
-//! open in their own panel over the viewport (`dialogs.rs`).
+//! open in their own panel over the viewport (`command_panel.rs`).
 //!
 //! There are no layouts to arrange: what the context area shows follows the
 //! active object and what was opened. While the panels are hidden, the open
-//! page floats as a window instead (`dialogs.rs`).
+//! page floats as a window instead (`command_panel.rs`).
 
 use eframe::egui;
 use gw_plugin_api::{Asker, CameraFocus, PanelKind, Role, icons};
@@ -35,7 +35,7 @@ const GRIP: f32 = 8.0;
 pub enum Page {
     /// The undo history.
     History,
-    /// A plugin panel, by title: a command (a dialog) or a page of its own.
+    /// A plugin panel, by title: a command or a page of its own.
     Panel(String),
 }
 
@@ -113,7 +113,7 @@ pub fn outliner(panels: &[PanelInfo]) -> Option<&str> {
 }
 
 /// What can be opened as a page: the history, then the panels that are
-/// neither sections, dialogs nor the outliner, in registration order.
+/// neither sections, commands nor the outliner, in registration order.
 pub fn pages(panels: &[PanelInfo]) -> Vec<Page> {
     let outliner = outliner(panels);
     let mut pages = vec![Page::History];
@@ -127,7 +127,7 @@ pub fn pages(panels: &[PanelInfo]) -> Vec<Page> {
 }
 
 /// The column's own state; what the context area holds is
-/// [`super::dialogs::Dialogs`].
+/// [`super::command_panel::CommandPanel`].
 #[derive(Default)]
 pub struct Column {
     /// The outliner part's height as the divider was dragged to; `None`: it
@@ -146,7 +146,7 @@ impl GausswerkApp {
     /// a scene or a page is open. With neither, it would only say to open a
     /// file, which the welcome screen says better with the room.
     pub(super) fn column_shown(&self) -> bool {
-        !self.panels_hidden && (self.document.is_some() || self.dialogs.page().is_some())
+        !self.panels_hidden && (self.document.is_some() || self.command_panel.page().is_some())
     }
 
     /// The column: the outliner part, the divider, the context area.
@@ -195,7 +195,7 @@ impl GausswerkApp {
                 // what's too wide for the column would draw on over the
                 // viewport. Cut it at the card's edge.
                 ui.set_clip_rect(ui.clip_rect().intersect(context));
-                match self.dialogs.page().cloned() {
+                match self.command_panel.page().cloned() {
                     Some(page) => self.page_ui(ui, &page),
                     None => {
                         egui::ScrollArea::vertical()
@@ -289,7 +289,7 @@ impl GausswerkApp {
             .auto_shrink(false)
             .show(ui, |ui| self.page_body(ui, page));
         if close {
-            self.dialogs.close_page();
+            self.command_panel.close_page();
             // What it drew over the viewport goes (`OverlayContext::is_open`).
             ui.ctx().request_repaint();
         }

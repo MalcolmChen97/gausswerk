@@ -5,10 +5,10 @@
 mod about;
 mod axes_editor;
 mod column;
+mod command_panel;
 mod commands;
 #[cfg(test)]
 mod conventions;
-mod dialogs;
 mod environment;
 mod files;
 mod folding;
@@ -132,7 +132,7 @@ pub struct GausswerkApp {
     /// The command palette (Ctrl+K or Ctrl+Shift+P).
     palette: palette::Palette,
     /// The command or page open in the column's context area.
-    dialogs: dialogs::Dialogs,
+    command_panel: command_panel::CommandPanel,
     /// Notices at the viewport's corner, and the last thing said.
     toasts: toasts::Toasts,
     /// Asks the user for places in the file system; tests answer
@@ -311,7 +311,7 @@ impl GausswerkApp {
             windows: about::HelpWindows::default(),
             panels_hidden: false,
             palette: palette::Palette::default(),
-            dialogs: dialogs::Dialogs::default(),
+            command_panel: command_panel::CommandPanel::default(),
             toasts: toasts::Toasts::new(status),
             pickers: Pickers {
                 folder: Box::new(pick_folder),
@@ -730,8 +730,8 @@ impl GausswerkApp {
         }
         // The job running while the open command's run waits for its result
         // is the run's: noted before it can end.
-        if let (Some(title), false) = (self.dialogs.command(), self.dialogs.applied())
-            && self.dialogs.has_run()
+        if let (Some(title), false) = (self.command_panel.command(), self.command_panel.applied())
+            && self.command_panel.has_run()
         {
             self.jobs.note_command(title);
         }
@@ -761,9 +761,9 @@ impl GausswerkApp {
         let failed_here = end
             .failed_command
             .as_deref()
-            .is_some_and(|title| self.dialogs.command() == Some(title));
+            .is_some_and(|title| self.command_panel.command() == Some(title));
         if failed_here {
-            self.dialogs.failed = Some(end.message.clone());
+            self.command_panel.failed = Some(end.message.clone());
         }
         let toasted = if end.edited.is_none() {
             // A run that made no edit (a file saved, nothing found to do)
@@ -849,10 +849,10 @@ impl GausswerkApp {
     }
 
     /// [`Self::notify`], true if a toast says it (not the header of a
-    /// command's panel, [`dialogs::Dialogs::claim_result`]).
+    /// command's panel, [`command_panel::CommandPanel::claim_result`]).
     fn toast(&mut self, notice: Notice, message: impl Into<String>) -> bool {
         self.toasts.status = message.into();
-        if notice == Notice::Done && self.dialogs.claim_result(&self.toasts.status) {
+        if notice == Notice::Done && self.command_panel.claim_result(&self.toasts.status) {
             return false;
         }
         self.toasts.push(notice, self.toasts.status.clone());
@@ -864,7 +864,7 @@ impl GausswerkApp {
     /// what a command's run made goes in its panel's header instead.
     pub(super) fn say(&mut self, message: impl Into<String>) {
         self.toasts.status = message.into();
-        if !self.dialogs.claim_result(&self.toasts.status) {
+        if !self.command_panel.claim_result(&self.toasts.status) {
             self.toasts.remark(self.toasts.status.clone());
         }
     }
@@ -1025,8 +1025,8 @@ impl GausswerkApp {
         }
         // The tool a command with handles goes back to: the one before it,
         // unless that was one too.
-        if self.dialogs.tool_command() != self.tool.active {
-            self.dialogs.tool_before = self.tool.active;
+        if self.command_panel.tool_command() != self.tool.active {
+            self.command_panel.tool_before = self.tool.active;
         }
         // A handle on the document, so the tool can read it while borrowed.
         let doc = self.document.clone();
@@ -1228,7 +1228,7 @@ impl GausswerkApp {
         if pressed(HIDE_PANELS) {
             self.toggle_panels(ctx);
         }
-        if pressed(dialogs::REPEAT) {
+        if pressed(command_panel::REPEAT) {
             self.repeat_command();
         }
         if pressed(OPEN) {
@@ -1251,26 +1251,26 @@ impl GausswerkApp {
                 self.selecting.drop_unfinished();
             } else if self.shared.transform_settings.edit_axes {
                 self.shared.transform_settings.edit_axes = false;
-            } else if self.dialogs.tool_command().is_some() {
+            } else if self.command_panel.tool_command().is_some() {
                 // A command with handles: as its Cancel, unless a field
                 // being typed in takes it to stop editing.
                 if ctx.memory(|m| m.focused().is_none()) {
-                    self.escape_dialogs();
+                    self.escape_command_or_page();
                     ctx.request_repaint();
                 }
             } else if !self.active_tool_mut().is_some_and(|tool| tool.cancel())
                 // A field being typed in takes it to stop editing.
                 && ctx.memory(|m| m.focused().is_none())
-                && self.escape_dialogs()
+                && self.escape_command_or_page()
             {
                 // What the command drew over the viewport goes.
                 ctx.request_repaint();
             }
         }
-        // Enter runs the open command, a dialog or one with handles. The
+        // Enter runs the open command, one with a panel or with handles. The
         // active tool's keys were claimed above: Crop applies with Enter.
-        if self.dialogs.has_command() && pressed(S::new(M::NONE, Key::Enter)) {
-            self.dialogs.apply_key = true;
+        if self.command_panel.has_command() && pressed(S::new(M::NONE, Key::Enter)) {
+            self.command_panel.apply_key = true;
         }
 
         // Letter shortcuts, but not while flying (WASD/QE are movement keys,
@@ -1446,7 +1446,7 @@ impl eframe::App for GausswerkApp {
             self.panels_ui(ui, &ctx, side(gap, 0));
         }
 
-        self.dialogs_ui(&ctx);
+        self.page_window_ui(&ctx);
         self.jobs_tray(&ctx);
         let revision = self.document.as_ref().map(|doc| doc.revision());
         let anchor = self.viewport.toasts_anchor(toasts::WIDTH);

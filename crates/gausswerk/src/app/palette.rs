@@ -230,7 +230,7 @@ fn ranked<'a>(entries: &'a [Entry], query: &str, recent: &[String]) -> Vec<&'a E
 
 /// What the palette lists for `query`, and the headings over its groups
 /// (by the row they go over). With nothing typed: `repeat` first, then
-/// the dialogs opened last (`opened`, by title) under Recent, then all
+/// the commands opened last (`opened`, by title) under Recent, then all
 /// the others under All; otherwise the entries matching it, best first.
 fn listed<'a>(
     entries: &'a [Entry],
@@ -481,7 +481,7 @@ impl GausswerkApp {
             repeat.as_ref(),
             &palette.query,
             &palette.recent,
-            &self.dialogs.recent,
+            &self.command_panel.recent,
         );
         palette.highlighted = palette.highlighted.min(list.len().saturating_sub(1));
 
@@ -623,7 +623,7 @@ impl GausswerkApp {
             Action::Page(page),
         )
         .hint("Opens it again with its settings, to run it once more.")
-        .keys(ctx.format_shortcut(&super::dialogs::REPEAT));
+        .keys(ctx.format_shortcut(&super::command_panel::REPEAT));
         Some(entry)
     }
 

@@ -52,7 +52,7 @@ fn render_image_saves_what_the_viewport_shows() {
     // The viewport's size, so the picture's pixels are the viewport's.
     render_settings(&mut harness, r#"{"size":"Viewport","transparent":true}"#);
     open_panel(&mut harness, "Render Image");
-    shot(&mut harness, "render_image_dialog");
+    shot(&mut harness, "render_image_panel");
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Render Enter")
         .click();
@@ -594,7 +594,7 @@ fn render_video_saves_a_camera_paths_flight() {
         .load_settings(r#"{"size":"Custom","custom":[64,48],"fps":24}"#);
     open_panel(&mut harness, "Render Video");
     harness.get_by_label_contains("64 × 48, 1.0 s, 25 frames");
-    shot(&mut harness, "render_video_dialog");
+    shot(&mut harness, "render_video_panel");
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Render Enter")
         .click();

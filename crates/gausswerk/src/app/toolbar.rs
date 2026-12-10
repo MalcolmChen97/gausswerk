@@ -200,7 +200,7 @@ impl GausswerkApp {
         // What it asks for is done with the panels' and menu items', at the
         // end of the frame. A command with handles draws its own in the
         // command panel.
-        let in_panel = self.dialogs.tool_command() == Some(i);
+        let in_panel = self.command_panel.tool_command() == Some(i);
         if let (Some(doc), Some(target)) = (&self.document, target)
             && !in_panel
         {

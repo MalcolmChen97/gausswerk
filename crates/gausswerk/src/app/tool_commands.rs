@@ -1,12 +1,12 @@
 //! Commands with handles: a tool with a main action
 //! ([`gw_plugin_api::Tool::action`]), such as Align, shows the command
 //! panel while it's active, with its settings and the same footer as a
-//! dialog's: `Cancel  Esc` drops what was placed, the action's button
-//! (`Enter`) applies it, and either way the tool used before comes back.
-//! Leaving it another way (picking a tool, opening another command) keeps
-//! its work, as leaving any tool does.
+//! command with a panel: `Cancel  Esc` drops what was placed, the
+//! action's button (`Enter`) applies it, and either way the tool used
+//! before comes back. Leaving it another way (picking a tool, opening
+//! another command) keeps its work, as leaving any tool does.
 
-use super::dialogs::{self, Main};
+use super::command_panel::{self, Main};
 use super::*;
 use gw_plugin_api::CommandAction;
 
@@ -32,17 +32,17 @@ impl GausswerkApp {
     /// isn't active (left without its buttons, keeping its work).
     pub(super) fn sync_tool_command(&mut self) {
         let active = self.tool.active;
-        let open = self.dialogs.tool_command();
+        let open = self.command_panel.tool_command();
         if open.is_some() && open != active {
-            self.dialogs.close_command();
-            self.dialogs.tool_before = None;
+            self.command_panel.close_command();
+            self.command_panel.tool_before = None;
         }
         if let Some(i) = active
             && open != Some(i)
             && self.tool_action(i).is_some()
         {
-            self.dialogs.close_command();
-            self.dialogs.open_tool(i);
+            self.command_panel.close_command();
+            self.command_panel.open_tool(i);
         }
     }
 
@@ -50,17 +50,21 @@ impl GausswerkApp {
     /// `cancel`, dropping what it placed ([`gw_plugin_api::Tool::cancel`]); otherwise
     /// keeping it, a pending edit applied ([`gw_plugin_api::Tool::take_pending`]).
     pub(super) fn leave_tool_command(&mut self, cancel: bool) {
-        let Some(i) = self.dialogs.tool_command() else {
+        let Some(i) = self.command_panel.tool_command() else {
             return;
         };
         if cancel {
             self.registry.tools_mut()[i].cancel();
         }
-        let before = self.dialogs.tool_before.take().or_else(|| self.rest_tool());
+        let before = self
+            .command_panel
+            .tool_before
+            .take()
+            .or_else(|| self.rest_tool());
         // While it's still the open command, so it isn't remembered as the
         // tool before the next one.
         self.set_tool(before.filter(|&b| b != i));
-        self.dialogs.close_command();
+        self.command_panel.close_command();
     }
 
     /// The command panel of the command with handles `i`: its name, its
@@ -87,7 +91,7 @@ impl GausswerkApp {
             return egui::Rect::NOTHING;
         };
         let can_edit = self.tool_can_edit();
-        let enter = std::mem::take(&mut self.dialogs.apply_key);
+        let enter = std::mem::take(&mut self.command_panel.apply_key);
         let (icon, name) = {
             let tool = &self.registry.tools_mut()[i];
             (tool.icon().to_owned(), tool.name().to_owned())
@@ -97,7 +101,7 @@ impl GausswerkApp {
         let shown = self.command_area(ctx, rect, |app, ui| {
             cancel = app.command_header(ui, &icon, &name);
             // Folded, its handles still work, and Enter and Escape.
-            let open = !app.dialogs.folded;
+            let open = !app.command_panel.folded;
             super::folding::fold_body(ui, egui::Id::new(("tool command body", i)), open, |ui| {
                 let Some(doc) = &app.document else {
                     return;
@@ -110,7 +114,7 @@ impl GausswerkApp {
                 editor.set_asker(Some(Asker::Tool(i)));
                 egui::ScrollArea::vertical()
                     .id_salt(("tool command", i))
-                    .max_height(rect.height() * dialogs::MAX_SHARE)
+                    .max_height(rect.height() * command_panel::MAX_SHARE)
                     .show(ui, |ui| tool.options_ui(ui, &mut editor));
                 ui.separator();
                 if !action.outcome.is_empty() {
@@ -134,7 +138,7 @@ impl GausswerkApp {
                     why_not,
                 };
                 let left;
-                (left, run) = dialogs::footer_buttons(ui, leave, Some(&main), enter);
+                (left, run) = command_panel::footer_buttons(ui, leave, Some(&main), enter);
                 cancel |= left;
                 if run {
                     tool.run_action(&mut editor);

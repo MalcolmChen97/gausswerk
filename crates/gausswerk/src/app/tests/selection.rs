@@ -275,7 +275,7 @@ fn the_selection_bar_suggests_the_commands_that_fit() {
     shot(&mut harness, "selection_bar_commands");
     harness.get_by_label(decimate).click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     // Nothing selected: no bar, no suggestions.
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.run_steps(2);

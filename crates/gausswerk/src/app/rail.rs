@@ -84,7 +84,7 @@ impl GausswerkApp {
             .map(|i| self.tool_action(i).is_some())
             .collect();
         let active = self.tool.active;
-        let open = self.dialogs.tool_command();
+        let open = self.command_panel.tool_command();
         let tools = self.registry.tools_mut();
         (0..tools.len())
             .filter(|&i| tools[i].role() == role && with_action[i] == commands)
@@ -143,7 +143,7 @@ impl GausswerkApp {
     }
 
     /// The commands rail's buttons, a group per role with any: its
-    /// commands with handles, then its dialogs, each as registered.
+    /// commands with handles, then those with a panel, each as registered.
     fn command_buttons(&mut self) -> Vec<Vec<Button>> {
         let with_handles: Vec<Vec<Button>> = Role::ALL
             .iter()
@@ -156,7 +156,7 @@ impl GausswerkApp {
             .iter()
             .map(|p| p.hint().map(str::to_owned))
             .collect();
-        let open = self.dialogs.command();
+        let open = self.command_panel.command();
         let mut groups: Vec<Vec<Button>> = Role::ALL
             .iter()
             .zip(with_handles)

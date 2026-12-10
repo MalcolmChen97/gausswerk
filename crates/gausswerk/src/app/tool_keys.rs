@@ -142,7 +142,7 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
         (super::OPEN, "Open"),
         (super::HIDE_PANELS, "Hide Panels"),
         (super::PREFERENCES, "Preferences"),
-        (super::dialogs::REPEAT, "Repeat the last command"),
+        (super::command_panel::REPEAT, "Repeat the last command"),
         (s(Modifiers::NONE, Key::F1), "Controls"),
         (s(Modifiers::NONE, Key::Escape), "Cancel"),
         (s(Modifiers::NONE, Key::D), "Edit the local axes (held)"),

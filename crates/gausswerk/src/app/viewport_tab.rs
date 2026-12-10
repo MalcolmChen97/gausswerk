@@ -8,7 +8,7 @@ use gw_plugin_api::{
 };
 
 use super::GausswerkApp;
-use super::dialogs::Dialogs;
+use super::command_panel::CommandPanel;
 use crate::theme::Theme;
 
 use crate::viewport;
@@ -338,7 +338,7 @@ impl GausswerkApp {
     fn run_handles(&mut self, ui: &egui::Ui, response: &egui::Response) {
         self.viewport.handles_hot = false;
         // A command with handles owns the pointer.
-        if self.dialogs.tool_command().is_some() {
+        if self.command_panel.tool_command().is_some() {
             return;
         }
         let busy = self.busy();
@@ -406,7 +406,9 @@ impl GausswerkApp {
         ui: &egui::Ui,
         response: &egui::Response,
     ) -> Option<gw_plugin_api::ActiveObject> {
-        if self.viewport.handles_hot || self.dialogs.tool_command().is_some() || !response.hovered()
+        if self.viewport.handles_hot
+            || self.command_panel.tool_command().is_some()
+            || !response.hovered()
         {
             return None;
         }
@@ -508,7 +510,7 @@ impl GausswerkApp {
         });
         self.frame_actions.extend(actions);
         if previews
-            && let Some(i) = self.dialogs.tool_command()
+            && let Some(i) = self.command_panel.tool_command()
             && self.tool.active == Some(i)
             && !self.target.editing_axes
         {
@@ -519,7 +521,7 @@ impl GausswerkApp {
     /// Whether the sections show: the column does, with no page open in
     /// their place.
     fn sections_shown(&self) -> bool {
-        self.column_shown() && self.dialogs.page().is_none()
+        self.column_shown() && self.command_panel.page().is_none()
     }
 
     /// Draws the splats as they are again once the panel that colored them
@@ -530,11 +532,10 @@ impl GausswerkApp {
             return;
         };
         let sections_shown = self.sections_shown();
-        let open = self
-            .registry
-            .panels_mut()
-            .get(i)
-            .is_some_and(|panel| panel_open(panel.as_ref(), sections_shown, &self.dialogs));
+        let open =
+            self.registry.panels_mut().get(i).is_some_and(|panel| {
+                panel_open(panel.as_ref(), sections_shown, &self.command_panel)
+            });
         if !open {
             self.shared.splat_colors = None;
             self.shared.splat_colors_panel = None;
@@ -560,7 +561,7 @@ impl GausswerkApp {
         );
         let sections_shown = self.sections_shown();
         for panel in self.registry.panels_mut() {
-            let open = panel_open(panel.as_ref(), sections_shown, &self.dialogs);
+            let open = panel_open(panel.as_ref(), sections_shown, &self.command_panel);
             // `with_open` takes the context by value; the assignment hands
             // it back to `ctx`.
             ctx = ctx.with_open(open);
@@ -765,10 +766,10 @@ fn shadowed(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, wrap: bool) ->
 /// Whether `panel` is open ([`OverlayContext::is_open`]): a section while
 /// the sections show, a page while it's open in their place, a command
 /// while its panel shows.
-fn panel_open(panel: &dyn Panel, sections_shown: bool, dialogs: &Dialogs) -> bool {
+fn panel_open(panel: &dyn Panel, sections_shown: bool, command_panel: &CommandPanel) -> bool {
     if matches!(panel.kind(), PanelKind::Section(_)) {
         sections_shown
     } else {
-        dialogs.is_open(panel.title())
+        command_panel.is_open(panel.title())
     }
 }

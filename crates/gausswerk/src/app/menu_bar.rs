@@ -196,10 +196,10 @@ impl GausswerkApp {
     /// Preferences.
     fn edit_menu(&mut self, ui: &mut egui::Ui) {
         self.undo_redo_items(ui);
-        let open = self.dialogs.page() == Some(&Page::History);
+        let open = self.command_panel.page() == Some(&Page::History);
         if ui.selectable_label(open, "History").clicked() {
             if open {
-                self.dialogs.close_page();
+                self.command_panel.close_page();
             } else {
                 self.show_page(Page::History);
             }
@@ -235,10 +235,10 @@ impl GausswerkApp {
             if page == Page::History {
                 continue;
             }
-            let open = self.dialogs.page() == Some(&page);
+            let open = self.command_panel.page() == Some(&page);
             if ui.selectable_label(open, page.title()).clicked() {
                 if open {
-                    self.dialogs.close_page();
+                    self.command_panel.close_page();
                 } else {
                     self.show_page(page);
                 }

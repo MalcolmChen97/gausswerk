@@ -55,7 +55,9 @@ pub(super) struct Persisted {
     /// The commands last run from the command palette, most recent first.
     pub(super) palette_recent: Lenient<Vec<String>>,
     /// The titles of the commands opened last, most recent first.
-    pub(super) dialogs_recent: Lenient<Vec<String>>,
+    /// Its key is `dialogs_recent`, which settings already saved use.
+    #[serde(rename = "dialogs_recent")]
+    pub(super) recent_commands: Lenient<Vec<String>>,
     /// The height the column's divider was dragged to (`None`: it fits the
     /// outliner).
     pub(super) column_divider: Lenient<Option<f32>>,
@@ -138,7 +140,7 @@ impl GausswerkApp {
             plugin_settings,
             plugin_approvals: _,
             palette_recent,
-            dialogs_recent,
+            recent_commands,
             column_divider,
             recent_files,
             environment_file,
@@ -183,8 +185,8 @@ impl GausswerkApp {
             self.registry.load_settings(&settings);
             self.plugins.settings = settings;
         }
-        if let Some(recent) = dialogs_recent.0 {
-            self.dialogs.recent = recent;
+        if let Some(recent) = recent_commands.0 {
+            self.command_panel.recent = recent;
         }
         if let Some(recent) = palette_recent.0 {
             self.palette.recent = recent;
@@ -209,7 +211,7 @@ impl GausswerkApp {
             plugin_settings: plugin_settings.into(),
             plugin_approvals: self.plugins.approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
-            dialogs_recent: self.dialogs.recent.clone().into(),
+            recent_commands: self.command_panel.recent.clone().into(),
             column_divider: self.column.dragged.into(),
             recent_files: self.welcome.recent_files.clone().into(),
             environment_file: self.environment_file().into(),
@@ -231,6 +233,7 @@ mod tests {
         fov_degrees: 40.0,
         plugin_settings: {"tool/Brush Select": "40"},
         palette_recent: ["Invert Selection"],
+        dialogs_recent: ["Decimate"],
         something_from_a_newer_build: (a: 1),
     )"#;
 
@@ -247,6 +250,7 @@ mod tests {
             saved.palette_recent.0.expect("recent"),
             ["Invert Selection"]
         );
+        assert_eq!(saved.recent_commands.0.expect("recent"), ["Decimate"]);
         // Missing parts are `None`, not their type's default.
         assert!(saved.orthographic.0.is_none());
         assert!(saved.recent_files.0.is_none());

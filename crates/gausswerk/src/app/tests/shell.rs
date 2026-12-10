@@ -157,9 +157,12 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
     );
     // A page by its name, and a command by a keyword.
     run_from_palette(&mut harness, "history");
-    assert_eq!(harness.state().dialogs.page(), Some(&column::Page::History));
+    assert_eq!(
+        harness.state().command_panel.page(),
+        Some(&column::Page::History)
+    );
     run_from_palette(&mut harness, "reduce");
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     // A menu item, by words of its name; it's remembered as recent.
     run_from_palette(&mut harness, "select all");
     assert_eq!(selected(&harness), 10_000);

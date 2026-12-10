@@ -12,7 +12,7 @@ use crate::app::viewport_tab::EDGE_MARGIN;
 fn properties_are_rows_of_the_active_layers_sections() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
-    assert!(harness.state().dialogs.page().is_none());
+    assert!(harness.state().command_panel.page().is_none());
     // The header: the layer's name and counts.
     harness.get_by_label(&format!(
         "{} splats",
@@ -112,29 +112,32 @@ fn pages_open_in_place_of_the_sections() {
     harness.run_steps(2);
     harness.get_by_label("History").click();
     harness.run_steps(3);
-    assert_eq!(harness.state().dialogs.page(), Some(&column::Page::History));
+    assert_eq!(
+        harness.state().command_panel.page(),
+        Some(&column::Page::History)
+    );
     harness.get_by_label("Original");
     assert!(harness.query_by_label("Uniform scale").is_none());
     shot(&mut harness, "column_page");
     // × goes back to the sections.
     harness.get_by_label(gw_plugin_api::icons::X).click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.page().is_none());
+    assert!(harness.state().command_panel.page().is_none());
     harness.get_by_label("Uniform scale");
 
     // A command opens over the viewport, and the sections stay; a page
     // asked for then opens beside it, a section brings the sections back.
     open_panel(&mut harness, "Decimate");
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     harness.get_by_label("Uniform scale");
     shot(&mut harness, "command_panel");
     harness.state_mut().show_page(column::Page::History);
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     run_from_palette(&mut harness, "relit");
     harness.run_steps(2);
-    assert!(harness.state().dialogs.page().is_none());
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.page().is_none());
+    assert!(harness.state().command_panel.is_open("Decimate"));
     harness.get_by_label("Light baked in");
 
     // Hidden panels: the page floats.

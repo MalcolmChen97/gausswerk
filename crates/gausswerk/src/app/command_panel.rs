@@ -48,7 +48,7 @@ pub(super) const MAX_SHARE: f32 = 0.6;
 /// A command open in the command panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
-    /// A dialog panel, by title.
+    /// A command with a panel, by title.
     Panel(String),
     /// A command with handles: the tool at this index in the registry,
     /// while it's active ([`gw_plugin_api::Tool::action`]).
@@ -57,7 +57,7 @@ pub(super) enum Command {
 
 /// The open command and page.
 #[derive(Default)]
-pub struct Dialogs {
+pub struct CommandPanel {
     /// The open command.
     command: Option<Command>,
     /// The tool active before a command with handles was picked, which
@@ -65,7 +65,7 @@ pub struct Dialogs {
     pub(super) tool_before: Option<usize>,
     /// The page open in the context area.
     page: Option<Page>,
-    /// The titles of the dialogs opened last, most recent first, kept
+    /// The titles of the commands opened last, most recent first, kept
     /// between sessions; one whose plugin isn't loaded stays for when it's
     /// back.
     pub recent: Vec<String>,
@@ -100,7 +100,7 @@ struct Run {
     /// The command's settings when it ran ([`Panel::save_settings`]).
     settings: Option<String>,
     /// Its result, for the header: what it said running would make, until
-    /// its job or the plugin says what it made ([`Dialogs::claim_result`]).
+    /// its job or the plugin says what it made ([`CommandPanel::claim_result`]).
     outcome: String,
     /// What it said running would make, which Update would make again: the
     /// command's action, asked now, describes the document with the result
@@ -110,14 +110,14 @@ struct Run {
     replaced: Option<Box<Run>>,
 }
 
-impl Dialogs {
+impl CommandPanel {
     /// Whether the panel `title` is open, as the command or the page.
     pub fn is_open(&self, title: &str) -> bool {
         self.command() == Some(title)
             || matches!(&self.page, Some(Page::Panel(open)) if open == title)
     }
 
-    /// The open dialog command's title, if any.
+    /// The open command's title, if one with a panel is open.
     pub fn command(&self) -> Option<&str> {
         match &self.command {
             Some(Command::Panel(title)) => Some(title),
@@ -133,7 +133,7 @@ impl Dialogs {
         }
     }
 
-    /// Whether a command is open, a dialog or one with handles.
+    /// Whether a command is open, one with a panel or with handles.
     pub(super) fn has_command(&self) -> bool {
         self.command.is_some()
     }
@@ -227,17 +227,17 @@ impl GausswerkApp {
         let panels = panel_infos(&mut self.registry);
         if column::is_section(&panels, title) {
             self.open_sections.reveal = Some(title.to_owned());
-            self.dialogs.close_page();
+            self.command_panel.close_page();
             self.activate_object_with(title);
         } else if column::is_command(&panels, title) {
             // One command at a time: a command with handles is left (keeping
             // its work), its tool going back to the one before.
-            if self.dialogs.tool_command().is_some() {
+            if self.command_panel.tool_command().is_some() {
                 self.leave_tool_command(false);
             }
-            self.dialogs.open_command(title);
+            self.command_panel.open_command(title);
         } else {
-            self.dialogs.open_page(Page::Panel(title.to_owned()));
+            self.command_panel.open_page(Page::Panel(title.to_owned()));
         }
     }
 
@@ -276,14 +276,14 @@ impl GausswerkApp {
     pub(super) fn show_page(&mut self, page: Page) {
         match page {
             Page::Panel(title) => self.show_panel(&title),
-            Page::History => self.dialogs.open_page(Page::History),
+            Page::History => self.command_panel.open_page(Page::History),
         }
     }
 
     /// The command opened last whose plugin is loaded, by title.
     pub(super) fn last_command(&mut self) -> Option<String> {
         let panels = panel_infos(&mut self.registry);
-        let recent = &self.dialogs.recent;
+        let recent = &self.command_panel.recent;
         recent
             .iter()
             .find(|t| column::is_command(&panels, t))
@@ -300,23 +300,27 @@ impl GausswerkApp {
     /// Escape for the open command or page: cancels the command's job, or
     /// leaves the command (a command with handles dropping what it has
     /// placed), or else closes the page. True if it did any.
-    pub(super) fn escape_dialogs(&mut self) -> bool {
+    pub(super) fn escape_command_or_page(&mut self) -> bool {
         if self.command_running() {
             self.stop_command();
             true
-        } else if self.dialogs.tool_command().is_some() {
+        } else if self.command_panel.tool_command().is_some() {
             // As its Cancel.
             self.leave_tool_command(true);
             true
         } else {
-            self.dialogs.close_command() || self.dialogs.close_page()
+            self.command_panel.close_command() || self.command_panel.close_page()
         }
     }
 
     /// Whether the open command's run is still making its result (its job
     /// is running).
     pub(super) fn command_running(&self) -> bool {
-        let waiting = self.dialogs.run.as_ref().is_some_and(|run| !run.landed);
+        let waiting = self
+            .command_panel
+            .run
+            .as_ref()
+            .is_some_and(|run| !run.landed);
         waiting && self.jobs.running().is_some()
     }
 
@@ -352,14 +356,14 @@ impl GausswerkApp {
         let last = self.history.last_step();
         let active = self.document.as_ref().map(|doc| doc.active_layer());
         let job = self.jobs.running().is_some();
-        let Some(run) = &mut self.dialogs.run else {
+        let Some(run) = &mut self.command_panel.run else {
             return;
         };
         if run.landed {
             if last != Some(run.step) || run.layer != active {
                 // Set up again, its settings showing.
-                self.dialogs.run = None;
-                self.dialogs.folded = false;
+                self.command_panel.run = None;
+                self.command_panel.folded = false;
             }
             return;
         }
@@ -367,15 +371,15 @@ impl GausswerkApp {
             run.landed = true;
             run.layer = active;
             // Its header reads the result; the settings are a click away.
-            self.dialogs.folded = true;
+            self.command_panel.folded = true;
         } else if !job {
             // A job its action asked for starts at the end of the frame.
             if run.waited < 2 {
                 run.waited += 1;
             } else {
                 let replaced = run.replaced.take();
-                self.dialogs.run = replaced.map(|run| *run);
-                if self.dialogs.run.is_some() {
+                self.command_panel.run = replaced.map(|run| *run);
+                if self.command_panel.run.is_some() {
                     self.redo_document();
                 }
             }
@@ -389,7 +393,7 @@ impl GausswerkApp {
     pub(super) fn command_panel(&mut self, ctx: &egui::Context, rect: egui::Rect) -> egui::Rect {
         self.sync_tool_command();
         self.settle_run();
-        let shown = match self.dialogs.command.clone() {
+        let shown = match self.command_panel.command.clone() {
             None => return egui::Rect::NOTHING,
             Some(Command::Panel(title)) => {
                 let (mut close, mut left) = (false, false);
@@ -398,7 +402,7 @@ impl GausswerkApp {
                     let icon = Page::Panel(title.clone()).icon(&panels).to_owned();
                     left = app.command_header(ui, &icon, &title);
                     let id = egui::Id::new(("command body", &title));
-                    let open = !app.dialogs.folded;
+                    let open = !app.command_panel.folded;
                     super::folding::fold_body(ui, id, open, |ui| {
                         ui.add_space(4.0);
                         // Its settings can't change the run going on: only
@@ -415,10 +419,10 @@ impl GausswerkApp {
                 });
                 if left {
                     // As Escape.
-                    self.escape_dialogs();
+                    self.escape_command_or_page();
                     ctx.request_repaint();
                 } else if close {
-                    self.dialogs.close_command();
+                    self.command_panel.close_command();
                     // What it drew over the viewport goes (`OverlayContext::is_open`).
                     ctx.request_repaint();
                 }
@@ -427,7 +431,7 @@ impl GausswerkApp {
             Some(Command::Tool(i)) => self.tool_command_panel(ctx, rect, i),
         };
         // Enter is for the command drawn this frame.
-        self.dialogs.apply_key = false;
+        self.command_panel.apply_key = false;
         shown
     }
 
@@ -469,14 +473,14 @@ impl GausswerkApp {
     pub(super) fn command_header(&mut self, ui: &mut egui::Ui, icon: &str, title: &str) -> bool {
         let leave = self.command_leave();
         let mut left = false;
-        let result = self.dialogs.result().map(str::to_owned);
+        let result = self.command_panel.result().map(str::to_owned);
         // The one place the command's job shows (the panel's Cancel cancels
         // it): where it was started, rather than the top bar.
         let progress = self
             .command_running()
             .then(|| self.jobs.running().map(|(_, handle)| handle.fraction()))
             .flatten();
-        let folded = self.dialogs.folded;
+        let folded = self.command_panel.folded;
         let mark = if result.is_some() { icons::CHECK } else { icon };
         let name = format!("{mark} {title}");
         let height = ui.spacing().interact_size.y + 4.0;
@@ -546,7 +550,7 @@ impl GausswerkApp {
             "Fold it to this line"
         };
         if row.on_hover_text(hover).clicked() {
-            self.dialogs.folded ^= true;
+            self.command_panel.folded ^= true;
         }
         left
     }
@@ -558,13 +562,13 @@ impl GausswerkApp {
     /// to drop: its settings stay for next time.
     pub(super) fn command_leave(&mut self) -> (&'static str, &'static str) {
         let running = self.command_running();
-        match self.dialogs.command {
+        match self.command_panel.command {
             Some(Command::Tool(_)) => (
                 "Cancel",
                 "Drop what's placed and go back to the tool before",
             ),
             _ if running => ("Cancel", "Cancel the run, changing nothing"),
-            _ if self.dialogs.applied() => ("Close", "Close it, keeping what it made"),
+            _ if self.command_panel.applied() => ("Close", "Close it, keeping what it made"),
             _ => ("Close", "Close it: nothing has been changed"),
         }
     }
@@ -573,17 +577,17 @@ impl GausswerkApp {
     /// action's button with `Enter`, the reason it can't run under them.
     /// Running: the action's button disabled, Cancel cancelling the job
     /// (which shows in the header). Applied: Close again, and once a
-    /// setting changes the result line and Update. A dialog without an
+    /// setting changes the result line and Update. A command without an
     /// action draws its own buttons: it has Close alone. True when it's to
     /// close.
     fn command_footer(&mut self, ui: &mut egui::Ui, title: &str) -> bool {
         let action = self.panel_action(title);
-        let enter = std::mem::take(&mut self.dialogs.apply_key);
+        let enter = std::mem::take(&mut self.command_panel.apply_key);
         let running = self.command_running();
-        let applied = self.dialogs.applied();
+        let applied = self.command_panel.applied();
         let changed = applied && {
             let now = self.panel_settings(title);
-            let run = self.dialogs.run.as_ref();
+            let run = self.command_panel.run.as_ref();
             run.is_some_and(|run| run.settings.is_none() || run.settings != now)
         };
         // The main button, unless there's none to show: (label, hint).
@@ -593,7 +597,7 @@ impl GausswerkApp {
                     "Update".to_owned(),
                     "Replace the result with one made with these settings".to_owned(),
                 )
-            } else if self.dialogs.failed.is_some() {
+            } else if self.command_panel.failed.is_some() {
                 (
                     "Try again".to_owned(),
                     "Run it again, with these settings".to_owned(),
@@ -617,13 +621,13 @@ impl GausswerkApp {
             None => None,
         };
         ui.separator();
-        if let Some(failed) = &self.dialogs.failed {
+        if let Some(failed) = &self.command_panel.failed {
             ui.add(
                 egui::Label::new(egui::RichText::new(failed).color(ui.visuals().error_fg_color))
                     .wrap(),
             );
         }
-        let outcome = match (&action, &self.dialogs.run) {
+        let outcome = match (&action, &self.command_panel.run) {
             (Some(_), Some(run)) if applied => run.asked.as_str(),
             (Some(a), _) => a.outcome.as_str(),
             (None, _) => "",
@@ -646,9 +650,9 @@ impl GausswerkApp {
         }
         if run && let Some(a) = action {
             if applied {
-                self.update_dialog(title);
+                self.update_command(title);
             } else {
-                self.run_dialog(title, a.outcome, None);
+                self.run_command(title, a.outcome, None);
             }
         }
         cancel
@@ -658,28 +662,28 @@ impl GausswerkApp {
     /// again, on the document as it was before. If the action can't run
     /// there (its settings now say why not), the result comes back and the
     /// reason shows.
-    fn update_dialog(&mut self, title: &str) {
+    fn update_command(&mut self, title: &str) {
         self.undo_document();
         // What the action and the run see is this frame's target, from
         // before the undo.
         self.target.frame = self.transform_target();
-        let replaced = self.dialogs.run.take().map(Box::new);
+        let replaced = self.command_panel.run.take().map(Box::new);
         match self.panel_action(title) {
-            Some(a) if a.why_not.is_none() => self.run_dialog(title, a.outcome, replaced),
+            Some(a) if a.why_not.is_none() => self.run_command(title, a.outcome, replaced),
             a => {
                 self.redo_document();
                 self.target.frame = self.transform_target();
-                self.dialogs.run = replaced.map(|run| *run);
-                self.dialogs.failed = a.and_then(|a| a.why_not);
+                self.command_panel.run = replaced.map(|run| *run);
+                self.command_panel.failed = a.and_then(|a| a.why_not);
             }
         }
     }
 
     /// Runs the open command's action, noting the run: what it said it
     /// would make (`outcome`), and the run it replaces, if any.
-    fn run_dialog(&mut self, title: &str, outcome: String, replaced: Option<Box<Run>>) {
-        self.dialogs.failed = None;
-        self.dialogs.run = Some(Run {
+    fn run_command(&mut self, title: &str, outcome: String, replaced: Option<Box<Run>>) {
+        self.command_panel.failed = None;
+        self.command_panel.run = Some(Run {
             step: self.history.next_step(),
             landed: false,
             layer: None,
@@ -693,16 +697,16 @@ impl GausswerkApp {
     }
 
     /// Draws the open page as a window while the column is hidden.
-    pub(super) fn dialogs_ui(&mut self, ctx: &egui::Context) {
+    pub(super) fn page_window_ui(&mut self, ctx: &egui::Context) {
         if self.column_shown() {
             return;
         }
-        let Some(page) = self.dialogs.page.clone() else {
+        let Some(page) = self.command_panel.page.clone() else {
             return;
         };
         let title = page.title().to_owned();
         let id = egui::Id::new(("page", &title));
-        if std::mem::take(&mut self.dialogs.raise) {
+        if std::mem::take(&mut self.command_panel.raise) {
             ctx.move_to_top(layer(id));
         }
         let max_height = ctx.content_rect().height() * 0.7;
@@ -730,7 +734,7 @@ impl GausswerkApp {
                     .show(ui, |ui| self.page_body(ui, &page));
             });
         if !open {
-            self.dialogs.close_page();
+            self.command_panel.close_page();
             // What it drew over the viewport goes (`OverlayContext::is_open`).
             ctx.request_repaint();
         }

@@ -285,7 +285,7 @@ fn decimate_works_on_the_active_layer() {
 fn decimate_panel_merges_splats_and_undo_restores_them() {
     let mut harness = or_skip!(harness_with(splat_sphere(0.8, 20_000)));
     open_panel(&mut harness, "Decimate");
-    shot(&mut harness, "decimate_dialog");
+    shot(&mut harness, "decimate_panel");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     harness
         .get_by_role_and_label(egui::accesskit::Role::Button, "Decimate Enter")
@@ -429,7 +429,7 @@ fn real_splats_decimate() {
         }
         harness.step();
         eprintln!("{:.2?}: {}", t.elapsed(), harness.state().toasts.status);
-        close_dialog(&mut harness, "Decimate");
+        close_command(&mut harness, "Decimate");
         // The job's notice lies over the viewport the views are measured in.
         let notices: Vec<String> = harness
             .state()

@@ -180,7 +180,7 @@ impl GausswerkApp {
                         let title = panel.title();
                         let help = panel.hint().unwrap_or_default();
                         // Selected while its panel is open, as on the rail.
-                        let shown = self.dialogs.is_open(title);
+                        let shown = self.command_panel.is_open(title);
                         if ui
                             .add(egui::Button::new(text).selected(shown))
                             .on_hover_ui(widgets::help_tooltip(title, help))

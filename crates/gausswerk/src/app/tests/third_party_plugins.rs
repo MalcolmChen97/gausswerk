@@ -50,7 +50,7 @@ fn an_inactive_tool_draws_its_overlay() {
     assert!(pinned(&mut harness), "still drawn after leaving");
 }
 
-/// The example plugin's panels and menu item, end to end: dialogs and a
+/// The example plugin's panels and menu item, end to end: commands and a
 /// Properties section like built-in ones, their edits undoable. (`cargo test --features
 /// example-plugin`.)
 #[cfg(feature = "example-plugin")]
@@ -73,7 +73,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     harness.get_by_label_contains("Kept about 50 % of 10\u{a0}000 splats.");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
-    close_dialog(&mut harness, "Thin Out");
+    close_command(&mut harness, "Thin Out");
 
     // Its Notes section of Properties keeps a note on the layer, as one
     // undo step.
@@ -221,7 +221,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
     // A panel's colors are a preview: they go when it closes, which undo
     // couldn't do, and come back when it opens, the box still ticked.
-    close_dialog(harness, "Height Filter");
+    close_command(harness, "Height Filter");
     harness.run_steps(2);
     assert!(harness.state().shared.splat_colors.is_none());
     open_panel(harness, "Height Filter");
@@ -257,7 +257,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
         "outline: {r}, {g}, {b}"
     );
     // Drawn only while the dialog is open.
-    close_dialog(harness, "Height Filter");
+    close_command(harness, "Height Filter");
     harness.run_steps(2);
     let image = harness.render().expect("render");
     let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
@@ -268,7 +268,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     open_panel(harness, "Height Filter");
     harness.get_by_label("Show the plane").click_accesskit();
     harness.run_steps(2);
-    close_dialog(harness, "Height Filter");
+    close_command(harness, "Height Filter");
 }
 
 /// The example plugin's project format: a file of two layers and a camera
@@ -365,7 +365,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     shot(&mut harness, "sandboxed_panel_preview");
     // A sandboxed page's colors go when it closes too, and come back when
     // it opens.
-    harness.state_mut().dialogs.close_page();
+    harness.state_mut().command_panel.close_page();
     harness.run_steps(2);
     assert!(harness.state().shared.splat_colors.is_none());
     harness.state_mut().show_panel("Opacity Filter");

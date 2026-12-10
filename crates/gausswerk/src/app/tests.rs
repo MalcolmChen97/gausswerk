@@ -852,10 +852,10 @@ fn project_harness(path: &str) -> Option<Harness<'static, GausswerkApp>> {
 }
 
 /// Closes the command `title` if it's open, bringing the sections back.
-fn close_dialog(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    let dialogs = &mut harness.state_mut().dialogs;
-    if dialogs.command() == Some(title) {
-        dialogs.close_command();
+fn close_command(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
+    let panel = &mut harness.state_mut().command_panel;
+    if panel.command() == Some(title) {
+        panel.close_command();
     }
     harness.step();
 }

@@ -49,7 +49,7 @@ fn every_tool_and_command_has_a_button_on_its_rail() {
     harness.run_steps(2);
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
         Some("Lasso Select")
@@ -235,7 +235,7 @@ fn the_commands_rail_folds_in_a_short_window() {
     shot(&mut harness, "commands_folded");
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
     assert!(harness.query_by_label("Fill Holes…").is_none());
     harness.get_by_label(rail::COMMANDS).click();
     harness.run_steps(2);
@@ -243,7 +243,7 @@ fn the_commands_rail_folds_in_a_short_window() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     assert!(harness.query_by_label("Fill Holes…").is_none());
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
 }
 
 /// The command panel at the viewport's lower left, right of the rail:
@@ -304,7 +304,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     // Undone, its result is gone: it's set up again, its settings showing.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.run_steps(3);
-    assert!(harness.state().dialogs.is_open("Primitives"));
+    assert!(harness.state().command_panel.is_open("Primitives"));
     assert_eq!(doc(&harness).layers().len(), 1);
     assert!(harness.query_by_label(&applied).is_none());
     harness.get_by_label("Create Plane Enter");
@@ -315,23 +315,26 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(harness.query_by_label("Create Plane Enter").is_none());
     harness.get_by_label("Close Esc").click();
     harness.run_steps(2);
-    assert!(!harness.state().dialogs.is_open("Primitives"));
+    assert!(!harness.state().command_panel.is_open("Primitives"));
 
     // Opening another command closes the open one.
     open_panel(&mut harness, "Primitives");
     open_panel(&mut harness, "Decimate");
-    assert!(!harness.state().dialogs.is_open("Primitives"));
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(!harness.state().command_panel.is_open("Primitives"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
 
     // Escape closes it (the tool has nothing to cancel), F4 opens it again,
     // and the palette offers it first, then the commands opened last.
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
-    assert!(!harness.state().dialogs.is_open("Decimate"));
+    assert!(!harness.state().command_panel.is_open("Decimate"));
     key(&mut harness, Key::F4, Modifiers::NONE);
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Decimate"));
-    assert_eq!(harness.state().dialogs.recent, ["Decimate", "Primitives"]);
+    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert_eq!(
+        harness.state().command_panel.recent,
+        ["Decimate", "Primitives"]
+    );
     key(&mut harness, Key::K, Modifiers::COMMAND);
     harness.run_steps(3);
     harness.get_by_label("Repeat Decimate");
@@ -341,7 +344,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     assert!(!harness.state().palette.is_open());
-    assert!(harness.state().dialogs.is_open("Decimate"));
+    assert!(harness.state().command_panel.is_open("Decimate"));
 }
 
 /// A command whose run fails once `gate` lets it.
@@ -411,10 +414,10 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
     gate.wait();
     finish_job(&mut harness);
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Primitives"));
+    assert!(harness.state().command_panel.is_open("Primitives"));
     harness.get_by_label("Adjust").click();
     harness.run_steps(2);
-    assert!(harness.state().dialogs.is_open("Failing"));
+    assert!(harness.state().command_panel.is_open("Failing"));
     harness.get_by_label("Fail Enter");
     assert_eq!(harness.state().toasts.messages().len(), 2);
 
