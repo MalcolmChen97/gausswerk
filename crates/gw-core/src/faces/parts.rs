@@ -14,7 +14,8 @@ use std::sync::Arc;
 use glam::Mat4;
 use rayon::prelude::*;
 
-use super::{FaceBits, MoveClasses, Moves, PlacedPrimitive, moved_primitive, overlaps};
+use super::geometry::{MoveClasses, Moves, moved_primitive, overlaps};
+use super::{FaceBits, PlacedPrimitive};
 use crate::Document;
 use crate::mesh::{Id, Primitive};
 use crate::soft::SoftField;
