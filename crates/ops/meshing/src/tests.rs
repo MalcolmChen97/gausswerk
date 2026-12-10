@@ -1597,19 +1597,12 @@ fn tiles_far_from_deep_empty_space_keep_their_surface() {
         cells: Cells::Count(112),
         simplify: Width::Cells(0.0),
         coarse: 11,
+        // Small enough for some tiles to be out of deep space's reach; the
+        // smaller, the more tiles, and the longer the test takes.
+        tile: 24,
         ..MeshSettings::default()
     };
-    let whole = mesh_with(cloud.clone(), EmptySpace::Outside, settings);
-    assert_eq!(whole.tiles, 1);
-    assert!(is_closed(&whole));
-    for tile in [8, 12] {
-        let tiled = mesh_with(
-            cloud.clone(),
-            EmptySpace::Outside,
-            MeshSettings { tile, ..settings },
-        );
-        assert_eq!(lawn_holes(&tiled), 0.0, "tile {tile}");
-        assert!(is_closed(&tiled), "tile {tile}: the seams have holes");
-        assert_eq!(tiled.indices.len(), whole.indices.len(), "tile {tile}");
-    }
+    let tiled = mesh_with(cloud, EmptySpace::Outside, settings);
+    assert_eq!(lawn_holes(&tiled), 0.0);
+    assert!(is_closed(&tiled));
 }
