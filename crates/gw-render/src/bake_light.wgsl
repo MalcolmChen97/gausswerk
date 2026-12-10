@@ -132,7 +132,7 @@ fn cs_bake_light(@builtin(global_invocation_id) gid: vec3<u32>) {
     let gain_back = relight_gain(idx, placed.center, placed.cov, world_axis);
     var contact = 1.0;
     if u.sky.x > 0.0 {
-        let dark = f32((sky_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
+        let dark = f32((contact_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
         contact = 1.0 - u.sky.x * dark;
     }
     let base = srgb_to_linear(clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0)));

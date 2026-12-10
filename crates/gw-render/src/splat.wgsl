@@ -42,7 +42,7 @@ struct Uniforms {
     paint: vec4<f32>,
     // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
     paint_opacity: vec4<f32>,
-    // x: strength of the contact shadows in `sky_shade` (0 = off).
+    // x: strength of the contact shadows in `contact_shade` (0 = off).
     // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
     //    which casting layers it draws (1 = captured, 2 = added, 3 = all: the
     //    sun's map); w: the sky direction's number (seeds its random choices).
@@ -105,7 +105,7 @@ struct Relight {
 const MAX_LAYERS: u32 = 256u;
 @group(0) @binding(7) var<uniform> layers: array<LayerGpu, MAX_LAYERS>;
 // Per splat, four to a word: how much meshes darken it (contact shadows, 0–255).
-@group(0) @binding(8) var<storage, read> sky_shade: array<u32>;
+@group(0) @binding(8) var<storage, read> contact_shade: array<u32>;
 
 // What `cs_project` writes per splat: words 0..capacity hold the view depth
 // (NOT_DRAWN for splats that aren't drawn), its lowest bit (`FRONT`) set for
@@ -526,7 +526,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     // Occlusion (contact shadows) takes light away: a factor of linear light.
     var contact = 1.0;
     if u.sky.x > 0.0 {
-        let dark = f32((sky_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
+        let dark = f32((contact_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;
         contact = 1.0 - u.sky.x * dark;
     }
     if u.relight.params.x != 0.0 && layer_relit(layer) {

@@ -1,4 +1,4 @@
-// Contact shadows (sky occlusion) on splats. `project.wgsl` is prepended.
+// Contact shadows on splats. `project.wgsl` is prepended.
 //
 // `cull` (once per run) lists the splats any direction's map can see:
 // only those are drawn into the maps and shaded. `args` turns their count
@@ -25,7 +25,7 @@
 // don't block: without it, a wall under eaves, which sees little sky, would
 // lose nearly all its light to a mesh that blocks the little it sees.
 
-struct SkyParams {
+struct ContactShadowParams {
     // World to each direction's depth map (orthographic, depth 0–1).
     matrices: array<mat4x4<f32>, 4>,
     // xyz: unit direction towards the sky; w: depth-map units per world unit.
@@ -44,7 +44,7 @@ struct SkyParams {
     lattice: array<vec4<f32>, 256>,
 };
 
-@group(0) @binding(0) var<uniform> sky: SkyParams;
+@group(0) @binding(0) var<uniform> sky: ContactShadowParams;
 @group(0) @binding(1) var<storage, read> centers: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 @group(0) @binding(3) var<storage, read> state: array<u32>;
@@ -79,7 +79,7 @@ struct CullParams {
 // each: a key (0: empty), then Σ blocked and Σ light × POOL_SCALE.
 @group(0) @binding(14) var<storage, read_write> cells: array<atomic<u32>>;
 
-// Must match `POOL_SLOTS` in `splat/sky.rs`.
+// Must match `POOL_SLOTS` in `splat/contact_shadows.rs`.
 const POOL_SLOTS: u32 = 2097152u;
 // Slots tried for a cell before giving up on it.
 const POOL_PROBES: u32 = 16u;

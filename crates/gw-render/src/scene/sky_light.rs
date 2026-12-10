@@ -14,12 +14,12 @@
 use glam::{Mat4, Vec3};
 use gw_core::mesh::Id;
 
-use super::occlusion::hemisphere_direction;
+use super::contact_shadows::hemisphere_direction;
 use super::shadows::draw_casters;
 use super::sun::{SUN_SLOT, SplatKey, region_view};
 use super::{SceneFrame, SceneRenderer};
 use crate::splat::sky_light::{MAX_BATCH, SkyLightBatch};
-use crate::splat::{FrameParams, GpuSplats, SkyView, SplatRenderer, sky::OCCLUDER_FORMAT};
+use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
 const DIRECTIONS: usize = 64;
@@ -61,7 +61,7 @@ pub(super) struct SkyLight {
     /// The run in progress: its views and how many are done.
     views: Vec<SkyView>,
     done: usize,
-    /// The key changed on the last call (as in `occlusion.rs`, a batch is
+    /// The key changed on the last call (as in `contact_shadows.rs`, a batch is
     /// done only when it doesn't change on two in a row).
     moving: bool,
 }

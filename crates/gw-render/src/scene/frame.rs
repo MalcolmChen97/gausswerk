@@ -3,8 +3,8 @@
 
 use glam::{Mat4, Vec3};
 
+use super::contact_shadows::ContactShadowState;
 use super::environment::{self, Environment, GpuEnvironment};
-use super::occlusion::SkyOcclusion;
 use super::shadows::{ShadowMap, Shadows};
 use super::{Background, Lighting, SHADING, SceneRenderer, mat3_padded, uniform_entry};
 
@@ -39,7 +39,7 @@ impl FrameGroup {
         device: &wgpu::Device,
         environment: &Environment,
         shadow: &Shadows,
-        sky: &SkyOcclusion,
+        contact_shadows: &ContactShadowState,
     ) -> Self {
         let layout = frame_layout(device);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -54,8 +54,8 @@ impl FrameGroup {
             env_sampler: &environment.sampler,
             shadow_view: &shadow.view,
             shadow_sampler: &shadow.sampler,
-            sky_uniform: &sky.uniform,
-            sky_maps: sky.shown_maps(),
+            sky_uniform: &contact_shadows.uniform,
+            sky_maps: contact_shadows.shown_maps(),
         }
         .bind_group(device, &layout);
         Self {

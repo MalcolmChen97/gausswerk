@@ -15,7 +15,7 @@ pub(super) struct PassBuffers<'a> {
     /// The selection's hits.
     pub(super) hits: &'a wgpu::Buffer,
     pub(super) layers: &'a wgpu::Buffer,
-    pub(super) sky_shade: &'a wgpu::Buffer,
+    pub(super) contact_shade: &'a wgpu::Buffer,
     pub(super) projected: &'a wgpu::Buffer,
     pub(super) group_counts: &'a wgpu::Buffer,
     pub(super) draw_args: &'a wgpu::Buffer,
@@ -179,7 +179,7 @@ impl SplatRenderer {
                 b.state,
                 b.hits,
                 b.layers,
-                b.sky_shade,
+                b.contact_shade,
             ],
         );
         let bind = |label, pipeline: &wgpu::ComputePipeline, list: &[(u32, &wgpu::Buffer)]| {
@@ -200,7 +200,7 @@ impl SplatRenderer {
                 (5, b.state),
                 (6, b.hits),
                 (7, b.layers),
-                (8, b.sky_shade),
+                (8, b.contact_shade),
                 (9, b.projected),
                 (10, b.group_counts),
             ],

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec4};
+use glam::{Mat4, Vec3, Vec4};
 use gw_core::lattice::Lattice;
 use gw_core::paint::PaintPreview;
 use gw_core::soft::SoftField;
@@ -26,16 +26,16 @@ use crate::values::SplatValues;
 
 pub(crate) mod bake_light;
 pub use bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
+pub(crate) mod contact_shadows;
 mod layouts;
 mod queries;
-pub(crate) mod sky;
 pub(crate) mod sky_light;
 mod soft;
 pub(crate) mod sun;
 mod upload;
 
+pub(crate) use contact_shadows::ContactShadowBatch;
 use layouts::{draw_layout, no_occluder, splat_layout};
-pub(crate) use sky::{SkyBatch, SkyView};
 pub(crate) use sun::SUN_MAP_SIZE;
 use upload::StateHashes;
 pub use upload::UploadError;
@@ -46,6 +46,50 @@ pub(crate) const SOURCE: &str = concat!(
     include_str!("scene/tonemap.wgsl"),
     include_str!("splat.wgsl")
 );
+
+/// Format of the splats' depth maps.
+pub(crate) const OCCLUDER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+
+/// One sky direction's depth map: an orthographic view looking down from
+/// that direction.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SkyView {
+    pub view: Mat4,
+    pub proj: Mat4,
+    /// Unit vector towards the sky.
+    pub dir: Vec3,
+    /// Depth range of the map: depth 1 is this far from the eye.
+    pub far: f32,
+    /// Texel size in world units (the larger side, if they aren't square).
+    pub texel: f32,
+    /// Seeds the random choices of its occluder pass (`fs_occluder`), so
+    /// each direction makes different ones.
+    pub seed: u32,
+}
+
+impl SkyView {
+    pub fn matrix(&self) -> Mat4 {
+        self.proj * self.view
+    }
+}
+
+impl GpuSplats {
+    /// Identifies this upload (see the `id` field).
+    pub(crate) fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// Bumped by every change of the splats or their state.
+    pub(crate) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Bumped by changes that move, show or hide splats, but not by
+    /// selecting or locking them.
+    pub(crate) fn placement(&self) -> u64 {
+        self.placement
+    }
+}
 
 /// Per-frame camera data for [`SplatRenderer::prepare`].
 #[derive(Debug, Clone)]
@@ -198,7 +242,7 @@ pub struct SplatRenderer {
     /// Draws splats into a sky direction's depth map (contact shadows).
     occluder_pipeline: wgpu::RenderPipeline,
     /// Lists and shades splats for the contact shadows.
-    sky: sky::SkyPipelines,
+    contact_shadows: contact_shadows::ContactShadowPipelines,
     bind_group_layout: wgpu::BindGroupLayout,
     /// Group 1: the meshes' view depth, which hides splats behind them.
     occluder_layout: wgpu::BindGroupLayout,
@@ -294,11 +338,11 @@ pub struct GpuSplats {
     /// Per-layer settings, rewritten every frame.
     layers: wgpu::Buffer,
     /// Contact shadows: per splat, four to a word, how much meshes darken
-    /// it (0–255). Written by the sky occlusion; drawn with `sky_strength`.
-    pub(crate) sky_shade: wgpu::Buffer,
-    pub(crate) sky_strength: f32,
-    /// The sky occlusion's working buffers, made on first use.
-    sky: Option<sky::SplatSky>,
+    /// it (0–255). Written by the contact shadows; drawn with `contact_strength`.
+    pub(crate) contact_shade: wgpu::Buffer,
+    pub(crate) contact_strength: f32,
+    /// The contact shadows' working buffers, made on first use.
+    contact_shadows: Option<contact_shadows::SplatContactShadows>,
     /// The sun's shadow map for relighting, if there is one.
     sun: Option<sun::SplatSun>,
     /// Each relit splat's sky occlusion, if it was worked out.
@@ -512,7 +556,7 @@ impl SplatRenderer {
             &layout,
             &shader,
             ("splat sky occluder pipeline", "fs_occluder"),
-            sky::OCCLUDER_FORMAT,
+            OCCLUDER_FORMAT,
             None,
         );
 
@@ -549,7 +593,7 @@ impl SplatRenderer {
             marked_pipeline,
             surface_pipeline,
             occluder_pipeline,
-            sky: sky::SkyPipelines::new(device),
+            contact_shadows: contact_shadows::ContactShadowPipelines::new(device),
             bind_group_layout,
             occluder_layout,
             no_occluder,
@@ -778,7 +822,7 @@ impl SplatRenderer {
                     0.0,
                 ]
             }),
-            sky: [splats.sky_strength, 0.0, 0.0, 0.0],
+            sky: [splats.contact_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
             split: frame.split_plane.map_or([0.0; 4], |plane| {
                 // Flipped to be positive on the camera's side.

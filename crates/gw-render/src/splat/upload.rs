@@ -353,14 +353,14 @@ impl SplatRenderer {
         // (one byte per splat, copied in whole words).
         if old > 0 {
             encoder.copy_buffer_to_buffer(
-                &splats.sky_shade,
+                &splats.contact_shade,
                 0,
-                &grown.sky_shade,
+                &grown.contact_shade,
                 0,
                 old.div_ceil(4) * 4,
             );
         }
-        grown.sky_strength = splats.sky_strength;
+        grown.contact_strength = splats.contact_strength;
         // Submitted now, so the copies run before the writes of the added
         // splats, which go out with the next submission.
         queue.submit([encoder.finish()]);
@@ -414,7 +414,7 @@ impl SplatRenderer {
                 hits: &selection.hits,
             },
         );
-        let sky_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
+        let contact_shade = storage_buffer(device, "splat contact shadows", n64.div_ceil(4) * 4);
         let projected = storage_buffer(device, "splat projected", n64 * PROJECTED_BYTES);
         let (groups_x, groups_y) = dispatch_size(capacity.div_ceil(256));
         // Per workgroup a count, then the least and greatest depth keys
@@ -441,7 +441,7 @@ impl SplatRenderer {
                 state: &state,
                 hits: &selection.hits,
                 layers: &layers,
-                sky_shade: &sky_shade,
+                contact_shade: &contact_shade,
                 projected: &projected,
                 group_counts: &group_counts,
                 draw_args: &draw_args,
@@ -452,9 +452,9 @@ impl SplatRenderer {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         GpuSplats {
             id: NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-            sky_shade,
-            sky_strength: 0.0,
-            sky: None,
+            contact_shade,
+            contact_strength: 0.0,
+            contact_shadows: None,
             sun: None,
             sky_light: None,
             relight_group: None,
@@ -503,7 +503,7 @@ impl GpuSplats {
         self.sort.destroy();
         // Made again on first use, as the replacement starts without them.
         self.relight_group = None;
-        self.sky = None;
+        self.contact_shadows = None;
         self.sun = None;
         self.sky_light = None;
         self.soft = None;

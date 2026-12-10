@@ -241,12 +241,12 @@ impl ViewRenders {
         self.collect(device);
         if matches!(self.drawing, Drawing::Splats { .. }) {
             // The splats as captured: without contact shadows from the meshes.
-            let strength = std::mem::replace(&mut splats.sky_strength, 0.0);
+            let strength = std::mem::replace(&mut splats.contact_strength, 0.0);
             while let Some((view, slot)) = self.next_free() {
                 let row = self.draw(device, queue, renderer, splats, frame, view, slot);
                 self.slots[slot].reading = Some((view, row));
             }
-            splats.sky_strength = strength;
+            splats.contact_strength = strength;
         }
         self.finished == self.cameras.len()
     }

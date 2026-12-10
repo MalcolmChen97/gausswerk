@@ -14,14 +14,14 @@ use gw_core::primitive::SplatStyle;
 use gw_core::views::ViewCamera;
 
 use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
+use super::contact_shadows::{SkyUniform, depth_pass, merge_pipeline, sky_views};
 use super::draws::Draws;
 use super::frame::{FrameBindings, FrameCamera, FrameUniform};
-use super::occlusion::{SkyUniform, depth_pass, merge_pipeline, sky_views};
 use super::shadows::{CasterPipelines, SHADOW_SIZE, ShadowMap, draw_casters};
 use super::{Lighting, MeshDraw, SceneRenderer, lighting_source, mat3_padded};
 use crate::LayerParams;
 use crate::readback::Mapping;
-use crate::splat::sky::OCCLUDER_FORMAT;
+use crate::splat::OCCLUDER_FORMAT;
 use crate::splat::sun::OccluderView;
 use crate::splat::{FrameParams, GpuSplats, SplatRenderer};
 
@@ -37,9 +37,9 @@ const BATCH: usize = 1 << 16;
 const MAX_JOBS: usize = 64;
 
 /// Sky directions of the bake's sky occlusion (the viewport's contact
-/// shadows take [`super::occlusion::DIRECTIONS`]): fewer leave steps in soft
-/// shadows, as each direction's shadow has a hard edge.
-const SKY_DIRECTIONS: usize = super::occlusion::MAX_DIRECTIONS;
+/// shadows take [`super::contact_shadows::DIRECTIONS`]): fewer leave steps
+/// in soft shadows, as each direction's shadow has a hard edge.
+const SKY_DIRECTIONS: usize = super::contact_shadows::MAX_DIRECTIONS;
 /// Width and height of each sky direction's map.
 const SKY_MAP_SIZE: u32 = 1024;
 /// Points of the sun's disc with a shadow map each (`BakeSun` in `bake.wgsl`).

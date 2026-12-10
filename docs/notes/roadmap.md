@@ -406,11 +406,3 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).
-- Names: "sky occlusion" names both the contact shadows (`scene/occlusion.rs`,
-  `splat/sky.rs`, `SkyOcclusion`, `SplatSky`, `SceneRenderer::sky`) and relighting's open
-  sky (`sky_light.rs`, `Relight::sky_occlusion`): the first should be called contact
-  shadows in the code, as in the UI. The app shell keeps older words for what the UI calls
-  commands (`dialogs.rs`, `Dialogs`; mind the persisted key), the rail ("strip",
-  `STRIP_BUTTON`) and areas ("tab", `ViewportTab`, `properties_tab`); `app/edit.rs` holds
-  import, saving and GPU mirroring, and `loader::JobResult` is a file's read or write. The
-  meshing op's `decimate.rs` is the mesh's Simplify.

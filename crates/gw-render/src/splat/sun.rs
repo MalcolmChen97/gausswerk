@@ -101,7 +101,7 @@ impl StandIns {
                 .create_view(&Default::default())
         };
         Self {
-            sun: view("no sun shadow", super::sky::OCCLUDER_FORMAT),
+            sun: view("no sun shadow", super::OCCLUDER_FORMAT),
             sky: view("no sky occlusion", wgpu::TextureFormat::R32Uint),
         }
     }
@@ -228,7 +228,7 @@ impl SplatRenderer {
             state,
             selection,
             layers,
-            sky_shade,
+            contact_shade,
             ..
         } = splats;
         let mut list = relight_list.as_mut();
@@ -256,7 +256,7 @@ impl SplatRenderer {
                         state,
                         &selection.hits,
                         layers,
-                        sky_shade,
+                        contact_shade,
                     ],
                 );
                 list.occluders.push((uniforms, bind_group));

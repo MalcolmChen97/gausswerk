@@ -7,7 +7,7 @@
 //! `SURFACE_ALPHA` opaque) are drawn into orthographic depth maps looking
 //! down from that direction, over a region around the meshes. Then:
 //!
-//! - Splats get the occlusion meshes add (`sky.wgsl`): a direction counts if
+//! - Splats get the occlusion meshes add (`contact_shadows.wgsl`): a direction counts if
 //!   the sky is open past the splats, and is lost if a mesh is in the way.
 //!   Their own occlusion by other splats is in the capture already.
 //! - Meshes get the occlusion by everything: their shader (`sky_visibility`
@@ -29,7 +29,7 @@ use super::frame::FrameBindings;
 use super::shadows::draw_casters;
 use super::sun::SplatKey;
 use super::{MeshDraw, SceneFrame, SceneRenderer};
-use crate::splat::{self, FrameParams, GpuSplats, SkyBatch, SkyView, SplatRenderer};
+use crate::splat::{self, ContactShadowBatch, FrameParams, GpuSplats, SkyView, SplatRenderer};
 
 /// Sky directions sampled.
 pub const DIRECTIONS: usize = 64;
@@ -37,14 +37,14 @@ pub const DIRECTIONS: usize = 64;
 /// mesh-to-splat bake samples more than the viewport).
 pub(super) const MAX_DIRECTIONS: usize = 128;
 /// Directions worked out per frame.
-const BATCH: usize = splat::sky::MAX_BATCH;
+const BATCH: usize = splat::contact_shadows::MAX_BATCH;
 /// Width and height of each direction's depth map.
 const MAP_SIZE: u32 = 512;
 /// The kept maps. Their range is a few dozen meters at most, which 16 bits
 /// resolve to about a millimeter.
 const MAP_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth16Unorm;
 /// The per-batch maps of meshes alone and splats alone.
-const TEMP_FORMAT: wgpu::TextureFormat = splat::sky::OCCLUDER_FORMAT;
+const TEMP_FORMAT: wgpu::TextureFormat = splat::OCCLUDER_FORMAT;
 /// The maps cover the meshes' bounds grown by this many times their size
 /// (the radius around them) on every side, so the ground around them gets
 /// their shadow.
@@ -97,7 +97,7 @@ impl SkyUniform {
 
 /// Everything a run's result depends on: when it changes, start over.
 #[derive(PartialEq)]
-struct SkyKey {
+struct ContactShadowKey {
     casters: Vec<(Id, Mat4)>,
     up: Vec3,
     reach: f32,
@@ -145,7 +145,7 @@ impl Maps {
 }
 
 /// The GPU side, made when contact shadows are first used (about 70 MB).
-struct SkyGpu {
+struct ContactShadowGpu {
     mesh_temp: Maps,
     splat_temp: Maps,
     /// One set is shown, the other worked on.
@@ -161,13 +161,13 @@ struct SkyGpu {
 }
 
 /// State of the contact shadows; part of [`SceneRenderer`].
-pub(super) struct SkyOcclusion {
+pub(super) struct ContactShadowState {
     /// Bound for the maps while none are shown.
     off_maps: wgpu::TextureView,
     /// What the mesh shader reads; rewritten every frame.
     pub(super) uniform: wgpu::Buffer,
-    gpu: Option<SkyGpu>,
-    key: Option<SkyKey>,
+    gpu: Option<ContactShadowGpu>,
+    key: Option<ContactShadowKey>,
     /// The run in progress: its views and how many are done.
     views: Vec<SkyView>,
     pub(super) done: usize,
@@ -180,7 +180,7 @@ pub(super) struct SkyOcclusion {
     shown: Option<(SkyUniform, Option<u64>)>,
 }
 
-impl SkyOcclusion {
+impl ContactShadowState {
     pub(super) fn new(device: &wgpu::Device) -> Self {
         let uniform = |label| {
             device.create_buffer(&wgpu::BufferDescriptor {
@@ -338,12 +338,12 @@ impl SceneRenderer {
         else {
             self.clear_contact_shadows(device, queue);
             if let Some((_, gpu)) = splats {
-                gpu.sky_strength = 0.0;
+                gpu.contact_strength = 0.0;
             }
             return false;
         };
         let up = (frame.lighting.environment_rotation.transpose() * Vec3::Y).normalize();
-        let key = SkyKey {
+        let key = ContactShadowKey {
             casters: casters.key.clone(),
             up,
             reach: settings.reach,
@@ -351,44 +351,48 @@ impl SceneRenderer {
                 .as_ref()
                 .map(|(_, gpu)| SplatKey::new(gpu, splat_frame)),
         };
-        let changed = self.sky.key.as_ref() != Some(&key);
-        let dragged = changed && self.sky.moving;
-        self.sky.moving = changed;
+        let changed = self.contact_shadows.key.as_ref() != Some(&key);
+        let dragged = changed && self.contact_shadows.moving;
+        self.contact_shadows.moving = changed;
         if changed {
-            self.sky.key = Some(key);
+            self.contact_shadows.key = Some(key);
             self.start_contact_shadows(&casters, up, settings.reach);
         }
-        if self.sky.done < DIRECTIONS && !dragged {
+        if self.contact_shadows.done < DIRECTIONS && !dragged {
             self.contact_shadow_batch(device, queue, encoder, &casters, &mut splats, splat_frame);
         }
 
         let splat_id = splats.as_ref().map(|(_, gpu)| gpu.id());
         let mut uniform = SkyUniform::zeroed();
         let mut splat_strength = 0.0;
-        if let Some((shown, shown_splats)) = &self.sky.shown {
+        if let Some((shown, shown_splats)) = &self.contact_shadows.shown {
             uniform = *shown;
             uniform.params[1] = settings.strength;
             if *shown_splats == splat_id {
                 splat_strength = settings.strength;
             }
         }
-        queue.write_buffer(&self.sky.uniform, 0, bytemuck::bytes_of(&uniform));
+        queue.write_buffer(
+            &self.contact_shadows.uniform,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
         if let Some((_, gpu)) = splats {
-            gpu.sky_strength = splat_strength;
+            gpu.contact_strength = splat_strength;
         }
-        self.sky.done < DIRECTIONS
+        self.contact_shadows.done < DIRECTIONS
     }
 
     /// Drops the contact shadows and their GPU memory.
     fn clear_contact_shadows(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        self.sky.key = None;
-        self.sky.done = 0;
-        self.sky.moving = false;
-        let had_maps = self.sky.gpu.is_some();
-        self.sky.gpu = None;
-        if self.sky.shown.take().is_some() {
+        self.contact_shadows.key = None;
+        self.contact_shadows.done = 0;
+        self.contact_shadows.moving = false;
+        let had_maps = self.contact_shadows.gpu.is_some();
+        self.contact_shadows.gpu = None;
+        if self.contact_shadows.shown.take().is_some() {
             queue.write_buffer(
-                &self.sky.uniform,
+                &self.contact_shadows.uniform,
                 0,
                 bytemuck::bytes_of(&SkyUniform::zeroed()),
             );
@@ -405,8 +409,8 @@ impl SceneRenderer {
             env_sampler: &self.environment.sampler,
             shadow_view: self.shown_shadow_view(),
             shadow_sampler: &self.shadow.sampler,
-            sky_uniform: &self.sky.uniform,
-            sky_maps: self.sky.shown_maps(),
+            sky_uniform: &self.contact_shadows.uniform,
+            sky_maps: self.contact_shadows.shown_maps(),
         }
         .bind_group(device, &self.frame.layout);
     }
@@ -414,7 +418,7 @@ impl SceneRenderer {
     /// Sets up a run's views: a region around the casters, seen from each
     /// direction from far enough away to see what's within `reach` sizes.
     fn start_contact_shadows(&mut self, casters: &Casters, up: Vec3, reach: f32) {
-        self.sky.views = sky_views(
+        self.contact_shadows.views = sky_views(
             casters.lo,
             casters.hi,
             up,
@@ -423,7 +427,7 @@ impl SceneRenderer {
             DIRECTIONS,
             MAP_SIZE,
         );
-        self.sky.done = 0;
+        self.contact_shadows.done = 0;
     }
 
     fn contact_shadow_batch(
@@ -435,14 +439,14 @@ impl SceneRenderer {
         splats: &mut Option<(&SplatRenderer, &mut GpuSplats)>,
         splat_frame: &FrameParams,
     ) {
-        if self.sky.gpu.is_none() {
-            self.sky.gpu = Some(self.sky_gpu(device));
+        if self.contact_shadows.gpu.is_none() {
+            self.contact_shadows.gpu = Some(self.contact_shadow_gpu(device));
         }
-        let first = self.sky.done;
+        let first = self.contact_shadows.done;
         let n = BATCH.min(DIRECTIONS - first);
-        let views = self.sky.views[first..first + n].to_vec();
+        let views = self.contact_shadows.views[first..first + n].to_vec();
         let stride = self.draws.stride;
-        let gpu = self.sky.gpu.as_mut().expect("made above");
+        let gpu = self.contact_shadows.gpu.as_mut().expect("made above");
 
         // The meshes alone.
         if casters.uniforms.len() as u64 > gpu.draws.size() {
@@ -472,11 +476,18 @@ impl SceneRenderer {
         if first == 0
             && let Some((renderer, splats)) = splats
         {
-            renderer.cull_sky(device, queue, encoder, splats, splat_frame, &self.sky.views);
+            renderer.cull_contact_shadows(
+                device,
+                queue,
+                encoder,
+                splats,
+                splat_frame,
+                &self.contact_shadows.views,
+            );
         }
         let targets = &gpu.splat_temp.layers[..n];
         match splats {
-            Some((renderer, splats)) => renderer.draw_sky_occluders(
+            Some((renderer, splats)) => renderer.draw_contact_occluders(
                 device,
                 queue,
                 encoder,
@@ -505,28 +516,35 @@ impl SceneRenderer {
 
         let last = first + n == DIRECTIONS;
         if let Some((renderer, splats)) = splats {
-            let up = self.sky.key.as_ref().map_or(Vec3::Z, |k| k.up);
-            let batch = SkyBatch {
+            let up = self.contact_shadows.key.as_ref().map_or(Vec3::Z, |k| k.up);
+            let batch = ContactShadowBatch {
                 views: &views,
                 up,
-                cell: pool_cell(&self.sky.views),
+                cell: pool_cell(&self.contact_shadows.views),
                 first: first == 0,
                 last,
                 mesh_maps: &gpu.mesh_temp.array,
                 splat_maps: &gpu.splat_temp.array,
                 sampler: &self.shadow.sampler,
             };
-            renderer.accumulate_sky(device, queue, encoder, splats, splat_frame, &batch);
+            renderer.accumulate_contact_shadows(
+                device,
+                queue,
+                encoder,
+                splats,
+                splat_frame,
+                &batch,
+            );
         }
-        self.sky.done = first + n;
+        self.contact_shadows.done = first + n;
 
         if last {
             gpu.shown = 1 - gpu.shown;
-            let up = self.sky.key.as_ref().map_or(Vec3::Z, |k| k.up);
+            let up = self.contact_shadows.key.as_ref().map_or(Vec3::Z, |k| k.up);
             // The strength is set each frame.
-            let uniform = SkyUniform::new(&self.sky.views, up);
+            let uniform = SkyUniform::new(&self.contact_shadows.views, up);
             let splat_id = splats.as_ref().map(|(_, gpu)| gpu.id());
-            self.sky.shown = Some((uniform, splat_id));
+            self.contact_shadows.shown = Some((uniform, splat_id));
             self.rebind_frame(device);
         }
     }
@@ -567,7 +585,7 @@ impl SceneRenderer {
         casters
     }
 
-    fn sky_gpu(&self, device: &wgpu::Device) -> SkyGpu {
+    fn contact_shadow_gpu(&self, device: &wgpu::Device) -> ContactShadowGpu {
         let mesh_temp = Maps::new(device, "contact shadow meshes", TEMP_FORMAT, BATCH as u32);
         let splat_temp = Maps::new(device, "contact shadow splats", TEMP_FORMAT, BATCH as u32);
         let maps =
@@ -612,7 +630,7 @@ impl SceneRenderer {
                 })
             })
             .collect();
-        SkyGpu {
+        ContactShadowGpu {
             mesh_temp,
             splat_temp,
             maps,

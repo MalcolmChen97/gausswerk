@@ -498,7 +498,7 @@ fn small_wall_visibility(p: Vec3) -> f32 {
     let n = 4096;
     let (mut total, mut blocked) = (0.0, 0.0);
     for k in 0..n {
-        let d = occlusion::hemisphere_direction(k, n, Vec3::Y);
+        let d = crate::scene::contact_shadows::hemisphere_direction(k, n, Vec3::Y);
         total += d.y;
         if d.z < 0.0 {
             let hit = p + d * ((-8.0 - p.z) / d.z);

@@ -15,6 +15,7 @@
 pub(crate) mod bake;
 mod bake_views;
 mod cache;
+mod contact_shadows;
 mod draws;
 pub(crate) mod environment;
 mod face_ids;
@@ -22,7 +23,6 @@ mod frame;
 mod geometry;
 pub(crate) mod highlight;
 mod mipmap;
-mod occlusion;
 mod post;
 mod shadows;
 mod sky_light;
@@ -45,6 +45,8 @@ pub use bake_views::MeshViews;
 pub(crate) use bake_views::view_shader_source;
 pub use cache::FaceSubset;
 use cache::MeshCache;
+use contact_shadows::ContactShadowState;
+pub use contact_shadows::ContactShadows;
 use draws::{DrawGroup, MeshPipelines};
 use environment::Environment;
 pub use environment::default_sky;
@@ -54,8 +56,6 @@ use geometry::GeometryRenderer;
 use highlight::Highlights;
 pub use highlight::{FaceHighlight, HighlightFaces};
 use mipmap::MipGenerator;
-pub use occlusion::ContactShadows;
-use occlusion::SkyOcclusion;
 // For `fxc_tests`, which runs on Windows only.
 #[cfg(all(test, windows))]
 pub(crate) use post::POST_SOURCE;
@@ -300,7 +300,7 @@ pub struct SceneRenderer {
     baker: Option<bake::Baker>,
     /// Images of the face seen per pixel, made on first use.
     face_ids: Option<face_ids::FaceIdRenderer>,
-    sky: SkyOcclusion,
+    contact_shadows: ContactShadowState,
     relight: Relighting,
     /// [`SceneFrame::geometry`].
     geometry: GeometryRenderer,
@@ -373,10 +373,10 @@ impl SceneRenderer {
         let draws = DrawGroup::new(device);
         let cache = MeshCache::new(device, queue);
         let shadow = Shadows::new(device, &draws.layout, &cache.material_layout);
-        let sky = SkyOcclusion::new(device);
+        let contact_shadows = ContactShadowState::new(device);
         let mut mips = MipGenerator::new(device);
         let environment = Environment::new(device, queue, &mut mips);
-        let frame = FrameGroup::new(device, &environment, &shadow, &sky);
+        let frame = FrameGroup::new(device, &environment, &shadow, &contact_shadows);
         let layouts = [&frame.layout, &cache.material_layout, &draws.layout];
         let pipelines = MeshPipelines::new(device, layouts);
         let highlights = Highlights::new(device, &pipelines.module, &pipelines.layout, layouts);
@@ -399,7 +399,7 @@ impl SceneRenderer {
             drawn: Drawn::Nothing,
             baker: None,
             face_ids: None,
-            sky,
+            contact_shadows,
             relight: Relighting::default(),
             geometry: GeometryRenderer::new(device, target_format),
         }

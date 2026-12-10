@@ -19,7 +19,7 @@ pub(super) const SHADOW_SIZE: u32 = 2048;
 /// Drawing meshes' depth as a light sees them (`shadow.wgsl`,
 /// `shadow_masked.wgsl`), and the sun's shadow map of meshes made so. The
 /// maps of splats and meshes the sun and the sky light relit splats by
-/// (`sun.rs`, `sky_light.rs`), and the contact shadows (`occlusion.rs`),
+/// (`sun.rs`, `sky_light.rs`), and the contact shadows (`contact_shadows.rs`),
 /// draw with the same pipelines and are read with the same sampler.
 pub(super) struct Shadows {
     /// Drawing into maps in [`DEPTH_FORMAT`].

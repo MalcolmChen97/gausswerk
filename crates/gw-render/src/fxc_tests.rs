@@ -26,7 +26,10 @@ fn modules() -> Vec<(&'static str, String)> {
         ("attributes", crate::attributes::SOURCE.into()),
         ("pick", crate::pick::SOURCE.into()),
         ("select", crate::selection::SOURCE.into()),
-        ("sky", crate::splat::sky::SOURCE.into()),
+        (
+            "contact_shadows",
+            crate::splat::contact_shadows::SOURCE.into(),
+        ),
         ("sky_light", crate::splat::sky_light::SOURCE.into()),
         ("filter keep", filter(crate::filter::Kind::Keep)),
         ("filter value", filter(crate::filter::Kind::Value)),

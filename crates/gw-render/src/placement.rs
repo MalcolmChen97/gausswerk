@@ -278,7 +278,7 @@ mod tests {
             ("attributes", crate::attributes::SOURCE),
             ("pick", crate::pick::SOURCE),
             ("select", crate::selection::SOURCE),
-            ("sky", crate::splat::sky::SOURCE),
+            ("contact_shadows", crate::splat::contact_shadows::SOURCE),
             ("sky_light", crate::splat::sky_light::SOURCE),
         ];
         let capabilities = naga::valid::Capabilities::default()

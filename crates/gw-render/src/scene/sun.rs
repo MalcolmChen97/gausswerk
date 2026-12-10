@@ -13,14 +13,14 @@ use glam::{Mat4, Vec3};
 use gw_core::lattice::Lattice;
 use gw_core::mesh::Id;
 
+use super::contact_shadows::depth_pass;
 use super::draws::draw_buffer;
-use super::occlusion::depth_pass;
 use super::shadows::{ShadowMap, draw_casters};
 use super::{SceneFrame, SceneRenderer};
 use crate::placement::LayerParams;
 use crate::relight::SunShadowParams;
 use crate::splat::sun::OccluderView;
-use crate::splat::{FrameParams, GpuSplats, SUN_MAP_SIZE, SplatRenderer, sky::OCCLUDER_FORMAT};
+use crate::splat::{FrameParams, GpuSplats, OCCLUDER_FORMAT, SUN_MAP_SIZE, SplatRenderer};
 
 /// What the splats' map shows: when it changes, draw it again.
 #[derive(PartialEq)]

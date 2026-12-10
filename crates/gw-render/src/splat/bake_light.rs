@@ -154,7 +154,7 @@ impl SplatRenderer {
                 (4, &splats.sh),
                 (5, &splats.state),
                 (7, &layer_buffer),
-                (8, &splats.sky_shade),
+                (8, &splats.contact_shade),
             ]),
         });
         let group1 = device.create_bind_group(&wgpu::BindGroupDescriptor {

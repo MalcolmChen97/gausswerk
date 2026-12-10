@@ -136,7 +136,8 @@ fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
             break;
         }
     }
-    let words = crate::radix_sort::tests::read_u32s(&device, &queue, &gpu.sky_shade, n.div_ceil(4));
+    let words =
+        crate::radix_sort::tests::read_u32s(&device, &queue, &gpu.contact_shade, n.div_ceil(4));
     Some(
         (0..n)
             .map(|i| (words[i / 4] >> (8 * (i % 4))) as u8)
@@ -535,7 +536,10 @@ fn contact_shadows_wait_for_a_drag_to_stop() {
         geometry: Default::default(),
     };
     let splat_frame = splat_frame(proj, &TestLayers::default(), 0, true);
-    let (directions, batch) = (occlusion::DIRECTIONS, crate::splat::sky::MAX_BATCH);
+    let (directions, batch) = (
+        crate::scene::contact_shadows::DIRECTIONS,
+        crate::splat::contact_shadows::MAX_BATCH,
+    );
     let step = |scene: &mut SceneRenderer, frame: &SceneFrame| {
         let mut encoder = device.create_command_encoder(&Default::default());
         let busy =
@@ -548,7 +552,11 @@ fn contact_shadows_wait_for_a_drag_to_stop() {
     for k in 0..5 {
         frame.draws[1].model = Mat4::from_translation(Vec3::X * 0.1 * k as f32);
         assert!(step(&mut scene, &frame));
-        assert_eq!(scene.sky.done, if k == 0 { batch } else { 0 }, "frame {k}");
+        assert_eq!(
+            scene.contact_shadows.done,
+            if k == 0 { batch } else { 0 },
+            "frame {k}"
+        );
     }
     // Let go: the run goes through.
     let mut frames = 1;
@@ -556,5 +564,5 @@ fn contact_shadows_wait_for_a_drag_to_stop() {
         frames += 1;
     }
     assert_eq!(frames, directions.div_ceil(batch));
-    assert_eq!(scene.sky.done, directions);
+    assert_eq!(scene.contact_shadows.done, directions);
 }
