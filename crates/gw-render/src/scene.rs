@@ -224,21 +224,23 @@ impl SceneFrame {
 /// surfaces (the mesh pass, the mesh-to-splat bake) start with it.
 pub(crate) fn lighting_source() -> String {
     [
-        include_str!("frame.wgsl"),
-        include_str!("material.wgsl"),
-        include_str!("pbr.wgsl"),
+        include_str!("scene/frame.wgsl"),
+        include_str!("scene/material.wgsl"),
+        include_str!("scene/pbr.wgsl"),
     ]
     .concat()
 }
 
 /// The WGSL of the mesh pass.
 pub(crate) fn mesh_shader_source() -> String {
-    lighting_source() + include_str!("mesh.wgsl")
+    lighting_source() + include_str!("scene/mesh.wgsl")
 }
 
 /// The WGSL of the background pass.
-pub(crate) const BACKGROUND_SOURCE: &str =
-    concat!(include_str!("frame.wgsl"), include_str!("background.wgsl"));
+pub(crate) const BACKGROUND_SOURCE: &str = concat!(
+    include_str!("scene/frame.wgsl"),
+    include_str!("scene/background.wgsl")
+);
 
 fn mat3_padded(m: Mat3) -> [[f32; 4]; 3] {
     [m.x_axis, m.y_axis, m.z_axis].map(|c| c.extend(0.0).to_array())

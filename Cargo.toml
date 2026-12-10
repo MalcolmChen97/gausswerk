@@ -67,6 +67,9 @@ allow_attributes_without_reason = "warn"
 # here (clippy.toml's threshold would turn it on everywhere) and the crates
 # without UI turn it on at their roots, which `conventions.rs` checks.
 excessive_nesting = "allow"
+# A module with children is `foo.rs` beside its `foo/` folder, never
+# `foo/mod.rs`, so its file is named after it in an editor's tabs and search.
+mod_module_files = "warn"
 # Tried and left out: `struct_excessive_bools`, whose hits are settings
 # structs of checkboxes, fine as they are.
 

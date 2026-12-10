@@ -99,7 +99,7 @@ struct Control {
 @group(0) @binding(0) var<uniform> setup: Setup;
 @group(0) @binding(1) var<storage, read> ops: array<Op>;
 @group(0) @binding(2) var<storage, read_write> control: Control;
-// PARAMS floats a splat (see train/mod.rs), parameter-major: parameter k
+// PARAMS floats a splat (see train.rs), parameter-major: parameter k
 // of splat i at k * splats + i, so that neighbouring threads read
 // neighbouring floats (`at`).
 @group(0) @binding(3) var<storage, read_write> params: array<f32>;
