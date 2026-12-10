@@ -26,7 +26,9 @@ step() {
   echo
   echo "== $1"
   shift
+  local start=$SECONDS
   "$@"
+  echo "-- $((SECONDS - start)) s"
 }
 
 step "Formatting" scripts/fmt.sh --check
@@ -37,6 +39,8 @@ step "Clippy, the app with its optional features" \
   cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin -- -D warnings
 step "Clippy, the web build" \
   cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
+  cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features
 # Links in doc comments to items that were renamed or moved.
 step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin

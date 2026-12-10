@@ -68,6 +68,8 @@ jobs:
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin -- -D warnings
       - name: Clippy, the web build
         run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+      - name: Clippy, sandboxed plugins on the web's engine (wcmp)
+        run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features
         run: cargo check -p gausswerk --no-default-features
       - name: Docs' links
