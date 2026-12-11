@@ -13,7 +13,7 @@ mod trs;
 use std::cell::Cell;
 use std::rc::Rc;
 
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Quat, Vec3};
 use gw_core::scene_setup::{SceneMove, flat_normal, floor_up};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
@@ -431,6 +431,12 @@ impl TransformPanel {
                 }
             }
         }
+        if self.cloud_edit.is_none()
+            && let Some(axis) = mirror_row(ui, "the layer along its own")
+        {
+            let pivot = ctx.target().pivot;
+            set_layer_transform(ctx, "Mirror Layer", mirrored_layer(current, axis, pivot));
+        }
     }
 
     fn selection_ui(
@@ -446,36 +452,33 @@ impl TransformPanel {
             gizmo_fields(ui, live, ctx.transform().uniform_scale);
             return;
         }
+        // The fields hold a change while it's dragged or typed, previewed,
+        // and apply it when the edit ends (one undo step, as the layer's
+        // fields and the gizmo do), going back to no change: values left
+        // waiting for a button were easy to take for an edit made.
         let mut fields = self.relative;
         let identity = Some(TrsFields::IDENTITY);
-        trs_fields(
+        let (_, editing) = trs_fields(
             ui,
             &mut fields,
             identity,
             &mut ctx.transform_mut().uniform_scale,
         );
-        self.relative = fields;
-        let delta = fields.delta_around(target.pivot, ctx.transform().axes(&target));
-        let pending = fields != TrsFields::IDENTITY;
-        if pending {
-            ctx.preview_transform(delta);
-        }
-        ui.horizontal(|ui| {
-            let unchanged = (!pending).then_some("Change the values above first.");
-            if widgets::add_unless(ui, unchanged, egui::Button::new("Apply"))
-                .on_hover_text("Move, turn and scale the selection by the values above.")
-                .clicked()
-            {
+        let axes = ctx.transform().axes(&target);
+        let delta = fields.delta_around(target.pivot, axes);
+        self.relative = TrsFields::IDENTITY;
+        if fields != TrsFields::IDENTITY {
+            if editing {
+                self.relative = fields;
+                ctx.preview_transform(delta);
+            } else {
                 ctx.commit_transform(delta, "Transform Selection");
-                self.relative = TrsFields::IDENTITY;
             }
-            if widgets::add_unless(ui, unchanged, egui::Button::new("Clear"))
-                .on_hover_text("Set the values back to no change.")
-                .clicked()
-            {
-                self.relative = TrsFields::IDENTITY;
-            }
-        });
+        }
+        if !editing && let Some(axis) = mirror_row(ui, "the selection along the") {
+            let mirror = mirror_around(axis, target.pivot, axes);
+            ctx.commit_transform(mirror, "Mirror Selection");
+        }
     }
 
     /// Level Scene: turns every layer so the selection (a patch of floor)
@@ -604,6 +607,36 @@ impl TransformPanel {
     }
 }
 
+/// The Mirror row: X, Y and Z buttons that mirror `what` ("the selection
+/// along") along an axis, through its center. Returns the axis clicked.
+fn mirror_row(ui: &mut egui::Ui, what: &str) -> Option<usize> {
+    let hints = ["X", "Y", "Z"].map(|a| format!("Mirror {what} {a} axis, through its center"));
+    widgets::xyz_buttons(ui, "Mirror", true, hints.each_ref().map(String::as_str))
+}
+
+/// A mirror along axis `axis` (0 for X) of `axes`, through `pivot`.
+fn mirror_around(axis: usize, pivot: Vec3, axes: Quat) -> Mat4 {
+    let mut flip = Vec3::ONE;
+    flip[axis] = -1.0;
+    let frame = Mat4::from_rotation_translation(axes, pivot);
+    frame * Mat4::from_scale(flip) * frame.inverse()
+}
+
+/// `layer` mirrored along its own axis `axis` through the world point
+/// `pivot`: that scale's sign flips, the rotation stays, and the layer
+/// moves so `pivot` stays put. (Composing matrices and decomposing the
+/// product would give the same mirror back as a negative X scale and a
+/// half turn.)
+fn mirrored_layer(layer: Trs, axis: usize, pivot: Vec3) -> Trs {
+    let mut mirrored = layer;
+    mirrored.scale[axis] = -layer.scale[axis];
+    // M' p = M F p must hold at pivot's local point c, so the translation
+    // moves by M c − M' c.
+    let c = layer.matrix().inverse().transform_point3(pivot);
+    mirrored.translation += pivot - mirrored.matrix().transform_point3(c);
+    mirrored
+}
+
 /// Sets the active layer's transform to `transform`, one undo step named
 /// `name`.
 fn set_layer_transform(ctx: &mut EditorContext<'_>, name: &str, transform: Trs) {
@@ -709,7 +742,7 @@ impl Panel for TransformPanel {
         (layer && ctx.target().is_selection()).then(|| "The selection".into())
     }
 
-    /// With a selection, a change waiting for Apply; else the active layer
+    /// With a selection, a field being edited; else the active layer
     /// moved, turned or scaled. A node's transform is where its file put
     /// it, which isn't a default.
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -729,7 +762,7 @@ impl Panel for TransformPanel {
         true
     }
 
-    /// With a selection, no change waiting; else the active layer back
+    /// With a selection, the field being edited back to no change; else the active layer back
     /// where it was loaded. (Never asked for a node, which isn't
     /// [`Self::edited`].)
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
@@ -753,7 +786,7 @@ impl Panel for TransformPanel {
         } else {
             ui.label(egui::RichText::new(format!("{} selected", target.describe())).strong());
             ui.label(
-                egui::RichText::new("Relative to the selection's center; preview, then Apply.")
+                egui::RichText::new("Changes apply to the selection, around its center.")
                     .small()
                     .weak(),
             );

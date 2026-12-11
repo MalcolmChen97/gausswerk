@@ -10,8 +10,9 @@ only.
 
 ### Added
 
-- **Mirroring**: a scale field in Placement taken past zero (typed or dragged) mirrors the
-  layer or the selection along that axis. Mirrored splats' view-dependent color is mirrored
+- **Mirroring**: Placement's Mirror row (X, Y and Z buttons) mirrors the layer or the
+  selection along an axis, through its center, and a scale field taken past zero (typed or
+  dragged) mirrors too. Mirrored splats' view-dependent color is mirrored
   with them, here and when a mirrored layer is saved, and a mirrored layer moved with the
   gizmos keeps its mirror on the axis it was given.
 - **Compressed PLY** (PlayCanvas's, as SuperSplat and splat-transform write it): opened like
@@ -72,6 +73,8 @@ only.
 
 ### Changed
 
+- Placement's fields for a selection apply when a field's edit ends, each edit one undo
+  step, as the layer's do: there's no Apply button, and the gizmo moves with the selection.
 - A splat or mesh file opened as a new scene starts looking as captured: it takes the last
   scene's environment map and how it's shown (intensity, rotation, background, blur, tone
   mapping), but not its relighting, sun, exposure or contact shadows. A project keeps its
@@ -87,6 +90,7 @@ only.
 
 ### Plugin API
 
+- `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and
   `format_for` are `gw_plugin_kit::formats`'s: change the `use` paths.
 - **Breaking: splats' value helpers left `gw_core::primitive`**: `logit`, `sigmoid`,

@@ -871,6 +871,40 @@ pub fn xyz_line(
     edit
 }
 
+/// A line of X, Y and Z buttons under `label`, laid out as an
+/// [`xyz_line`]'s fields are (`reset`: whether the lines around it have a
+/// reset button's column), each marked with its axis's color and showing
+/// its `hints` entry on hover. Each is named "`label` X" and so on, for
+/// assistive technology and tests. Returns the axis clicked (0 for X).
+pub fn xyz_buttons(ui: &mut Ui, label: &str, reset: bool, hints: [&str; 3]) -> Option<usize> {
+    let (stacked, mut line) = xyz_layout(ui, reset);
+    if stacked {
+        line.label = line.label.with_max_x(line.end.right());
+        line.label(ui, label);
+        line.finish(ui);
+        line = Line::new(ui, false, reset);
+    } else {
+        line.label(ui, label);
+    }
+    let mut clicked = None;
+    for (axis, rect) in xyz_columns(ui, line.value).into_iter().enumerate() {
+        let name = ["X", "Y", "Z"][axis];
+        let r = line.cell(ui, rect, |ui| {
+            let r = ui.add_sized(rect.size(), egui::Button::new(name));
+            axis_stripe(ui, &r, axis);
+            r
+        });
+        r.widget_info(|| {
+            WidgetInfo::labeled(WidgetType::Button, r.enabled(), format!("{label} {name}"))
+        });
+        if r.on_hover_text(hints[axis]).clicked() {
+            clicked = Some(axis);
+        }
+    }
+    line.finish(ui);
+    clicked
+}
+
 /// The gap between X, Y and Z fields.
 fn xyz_gap(ui: &Ui) -> f32 {
     ui.spacing().item_spacing.x.min(6.0)

@@ -568,6 +568,128 @@ fn scale_fields_mirror_past_zero_without_flattening() {
     assert_eq!(cloud_scale(&harness), glam::Vec3::ONE);
 }
 
+/// A selection's Placement fields apply when an edit ends, one undo step
+/// that the gizmo follows, and its Mirror row mirrors it through its center.
+#[test]
+fn placement_fields_and_mirror_edit_the_selection() {
+    let mut harness = or_skip!(harness());
+    rail_pick(&mut harness, "Box Select (Q)");
+    harness.step();
+    let view = harness.state().viewport.rect;
+    drag(
+        &mut harness,
+        pos2(view.left() + 5.0, view.top() + 5.0),
+        pos2(view.center().x, view.bottom() - 5.0),
+    );
+    assert!(selected(&harness) > 4000);
+    open_panel(&mut harness, "Placement");
+    harness.run_steps(2);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let before = steps(&harness);
+    let pivot_before = pivot(&harness);
+
+    // Position X, dragged right: the selection moves along +X when the drag ends.
+    let row = harness.get_by_label("Position").rect().center().y;
+    let column = harness
+        .get_all_by_label("X")
+        .map(|n| n.rect().center())
+        .find(|p| (p.y - row).abs() < 120.0 && p.y < row)
+        .expect("the X column heading")
+        .x;
+    let field = pos2(column, row);
+    drag(&mut harness, field, field + egui::vec2(100.0, 0.0));
+    harness.run_steps(2);
+    assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
+    assert_eq!(
+        harness.state().history.done_names().last(),
+        Some("Transform Selection")
+    );
+    let moved = pivot(&harness) - pivot_before;
+    assert!(
+        moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
+        "the gizmo's pivot follows: {moved}"
+    );
+    let d = doc(&harness);
+    let i = (0..d.splats().len())
+        .find(|&i| d.states()[i].is_selected())
+        .unwrap();
+    let x = d.splats().positions[i][0];
+    let original = grid_cloud().positions[i];
+    assert!(
+        (x - original[0] - moved.x).abs() < 1e-4,
+        "{x} vs {original:?}"
+    );
+
+    // Mirror X: the selection flips through its center, one more step.
+    let center = pivot(&harness);
+    harness.get_by_label("Mirror X").click();
+    harness.run_steps(2);
+    assert_eq!(
+        harness.state().history.done_names().last(),
+        Some("Mirror Selection")
+    );
+    let mirrored = doc(&harness).splats().positions[i];
+    assert!(
+        (mirrored[0] - (2.0 * center.x - x)).abs() < 1e-4,
+        "{mirrored:?}"
+    );
+    assert_eq!(mirrored[1..], original[1..]);
+    assert!((pivot(&harness) - center).length() < 1e-4);
+
+    while steps(&harness) > before {
+        harness.state_mut().undo_document();
+    }
+    harness.step();
+    let back = glam::Vec3::from(doc(&harness).splats().positions[i]);
+    assert!(
+        (back - glam::Vec3::from(original)).length() < 1e-5,
+        "{back}"
+    );
+}
+
+/// The layer's Mirror row flips its scale on that axis, through the
+/// gizmo's pivot (the center Scale works around).
+#[test]
+fn mirror_row_mirrors_the_layer_in_place() {
+    let mut harness = or_skip!(harness());
+    open_panel(&mut harness, "Placement");
+    harness.run_steps(2);
+    let world_box = |h: &Harness<'_, GausswerkApp>| {
+        let d = doc(h);
+        let m = d.layer_matrix(0);
+        d.splats().positions.iter().fold(
+            (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY),
+            |(lo, hi), &p| {
+                let w = m.transform_point3(p.into());
+                (lo.min(w), hi.max(w))
+            },
+        )
+    };
+    let before = world_box(&harness);
+    let p = pivot(&harness);
+    harness.get_by_label("Mirror Y").click();
+    harness.run_steps(2);
+    assert_eq!(
+        doc(&harness).layers()[0].transform.scale,
+        glam::Vec3::new(1.0, -1.0, 1.0)
+    );
+    let after = world_box(&harness);
+    let flip = |v: glam::Vec3| glam::Vec3::new(v.x, 2.0 * p.y - v.y, v.z);
+    assert!(
+        after
+            .0
+            .abs_diff_eq(flip(before.1).min(flip(before.0)), 1e-4)
+            && after
+                .1
+                .abs_diff_eq(flip(before.0).max(flip(before.1)), 1e-4),
+        "{before:?} → {after:?} through {p}"
+    );
+    assert_eq!(
+        harness.state().history.done_names().last(),
+        Some("Mirror Layer")
+    );
+}
+
 #[test]
 fn soft_move_carries_the_splats_near_the_selection() {
     let mut harness = or_skip!(harness());
