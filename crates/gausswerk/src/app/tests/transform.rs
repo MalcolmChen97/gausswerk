@@ -523,7 +523,7 @@ fn local_axes_can_be_turned_by_hand() {
 }
 
 #[test]
-fn scale_fields_cannot_flatten_a_layer() {
+fn scale_fields_mirror_past_zero_without_flattening() {
     let mut harness = or_skip!(harness());
     // The Placement section's Scale X field: right of the "Scale" label,
     // under the "X" column heading.
@@ -538,11 +538,15 @@ fn scale_fields_cannot_flatten_a_layer() {
     let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
     let before = steps(&harness);
 
-    // Dragging far left would take the scale through zero; it stops short.
+    // Dragging far left takes the scale through zero: it mirrors, and no
+    // frame of the drag flattens the layer.
     drag(&mut harness, field, field + egui::vec2(-600.0, 0.0));
     let s = cloud_scale(&harness);
-    assert!(s.is_finite() && s.min_element() > 0.0, "{s}");
-    assert!(s.max_element() <= 1e-3, "dragged down: {s}");
+    assert!(
+        s.is_finite() && s.max_element() < 0.0,
+        "dragged past zero: {s}"
+    );
+    assert!(s.abs().min_element() >= 1e-4, "{s}");
     assert!(doc(&harness).layers()[0].transform.is_valid());
     assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
     // Nothing keeps committing afterwards, and dragging on stays put.
@@ -555,7 +559,7 @@ fn scale_fields_cannot_flatten_a_layer() {
     assert!(steps(&harness) <= before + 2);
 
     // And it can be scaled back up, and undone.
-    drag(&mut harness, field, field + egui::vec2(300.0, 0.0));
+    drag(&mut harness, field, field + egui::vec2(1200.0, 0.0));
     assert!(cloud_scale(&harness).x > 0.5, "{}", cloud_scale(&harness));
     while steps(&harness) > before {
         harness.state_mut().undo_document();

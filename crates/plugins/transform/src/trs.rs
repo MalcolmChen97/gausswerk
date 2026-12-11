@@ -149,15 +149,16 @@ pub(crate) fn trs_fields(
 }
 
 /// `scale` after an edit from `before`, with each factor kept at least
-/// [`MIN_SCALE`] from zero and on its old side of it: a flattened
-/// transform can't be undone, and inverting it to edit it further gives
-/// infinities. (A NaN has no sign that matches, so it ends up clamped too.)
+/// [`MIN_SCALE`] from zero: a flattened transform can't be undone, and
+/// inverting it to edit it further gives infinities. A factor taken past
+/// zero mirrors; one that lands near zero (or isn't a number) stays on the
+/// side it was on.
 fn keep_off_zero(scale: Vec3, before: Vec3) -> Vec3 {
     let keep = |s: f32, before: f32| {
-        if s.abs() < MIN_SCALE || s.signum() != before.signum() {
-            MIN_SCALE.copysign(before)
-        } else {
+        if s.is_finite() && s.abs() >= MIN_SCALE {
             s
+        } else {
+            MIN_SCALE.copysign(before)
         }
     };
     Vec3::new(
@@ -255,10 +256,10 @@ mod tests {
     #[test]
     fn scale_fields_stop_short_of_zero() {
         let before = Vec3::new(0.5, -2.0, 1.0);
-        let after = keep_off_zero(Vec3::new(0.0, 0.3, f32::NAN), before);
+        let after = keep_off_zero(Vec3::new(0.0, -1e-5, f32::NAN), before);
         assert_eq!(after, Vec3::new(MIN_SCALE, -MIN_SCALE, MIN_SCALE));
-        // Ordinary edits, mirrored ones included, pass unchanged.
-        let edit = Vec3::new(0.25, -3.0, 1e-3);
+        // Ordinary edits pass unchanged, mirroring ones included.
+        let edit = Vec3::new(-0.25, 3.0, 1e-3);
         assert_eq!(keep_off_zero(edit, before), edit);
     }
 

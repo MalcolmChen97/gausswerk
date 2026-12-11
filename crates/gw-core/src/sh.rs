@@ -144,6 +144,14 @@ mod tests {
     fn rotated_coefficients_match_rotated_directions() {
         let rotation = Quat::from_axis_angle(Vec3::new(0.3, -0.8, 0.5).normalize(), 1.1);
         let r = Mat3::from_quat(rotation);
+        // A rotation, and a rotation times a mirror.
+        let mirror = Mat3::from_diagonal(Vec3::new(1.0, -1.0, 1.0));
+        for r in [r, r * mirror] {
+            transformed_coefficients_match(r);
+        }
+    }
+
+    fn transformed_coefficients_match(r: Mat3) {
         let rot = ShRotation::new(r);
         // Three channels of 15 coefficients each.
         let original: Vec<f32> = (0..45)

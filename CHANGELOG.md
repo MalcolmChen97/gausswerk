@@ -10,6 +10,10 @@ only.
 
 ### Added
 
+- **Mirroring**: a scale field in Placement taken past zero (typed or dragged) mirrors the
+  layer or the selection along that axis. Mirrored splats' view-dependent color is mirrored
+  with them, here and when a mirrored layer is saved, and a mirrored layer moved with the
+  gizmos keeps its mirror on the axis it was given.
 - **Compressed PLY** (PlayCanvas's, as SuperSplat and splat-transform write it): opened like
   any PLY, and offered when saving splats ("Compressed PLY (PlayCanvas)"). It quantizes
   splats in chunks of 256, about a quarter the size of a 3DGS PLY. Saved files say when the viewport's anti-aliasing filter is on, and have

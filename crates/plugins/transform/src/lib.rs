@@ -403,7 +403,7 @@ impl TransformPanel {
     fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let current = ctx.document().layers()[ctx.document().active_layer()].transform;
         if let (Some(delta), None) = (ctx.tool_preview(), self.cloud_edit) {
-            let live = Trs::from_matrix(delta * current.matrix());
+            let live = Trs::from_matrix_like(delta * current.matrix(), &current);
             gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform().uniform_scale);
             return;
         }

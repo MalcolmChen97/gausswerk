@@ -49,6 +49,7 @@ impl Trs {
     }
 
     /// Decomposes `m`. Shear (from non-uniform scale along rotated axes) is lost.
+    /// A mirror comes back as a negative X scale.
     pub fn from_matrix(m: Mat4) -> Self {
         let (scale, rotation, translation) = m.to_scale_rotation_translation();
         Self {
@@ -56,6 +57,23 @@ impl Trs {
             rotation: rotation.normalize(),
             scale,
         }
+    }
+
+    /// Decomposes `m` as [`Trs::from_matrix`] does, with the scale's signs
+    /// taken from `like` where `m` mirrors as it does: a layer mirrored along
+    /// Y, then moved, stays scaled by −1 along Y, rather than coming back
+    /// mirrored along X and turned half a turn.
+    pub fn from_matrix_like(m: Mat4, like: &Trs) -> Self {
+        let signs = like.scale.signum();
+        let mirrors = Mat3::from_mat4(m).determinant() < 0.0;
+        if !signs.is_finite() || (signs.element_product() < 0.0) != mirrors {
+            return Self::from_matrix(m);
+        }
+        // m F (F the signs on the diagonal) doesn't mirror, so it splits into
+        // positive scales S: m F = T R S, so m = T R (S F), since F F = I.
+        let mut trs = Self::from_matrix(m * Mat4::from_scale(signs));
+        trs.scale *= signs;
+        trs
     }
 
     /// Finite, with no scale near zero: a transform that can be inverted (and
@@ -138,7 +156,7 @@ pub(crate) fn transform_command_soft(
         let index = doc.active_layer();
         let old = doc.layers()[index].clone();
         let mut new = old.clone();
-        new.transform = Trs::from_matrix(world_delta * old.transform.matrix());
+        new.transform = Trs::from_matrix_like(world_delta * old.transform.matrix(), &old.transform);
         if !new.transform.is_valid() {
             return None;
         }
@@ -186,9 +204,11 @@ pub fn transform_splats(cloud: &mut SplatsMut<'_>, indices: &[u32], m: Mat4) {
     }
     let translation_only = a.abs_diff_eq(Mat3::IDENTITY, 1e-7);
     let similarity = similarity_parts(a);
-    let rotation = similarity.map_or_else(|| polar_rotation(a), |(r, _)| r);
-    let sh_rotation = (cloud.sh_rest_count >= 3 && !translation_only && det > 0.0)
-        .then(|| ShRotation::new(Mat3::from_quat(rotation)));
+    // A mirror's orthogonal part is improper (determinant −1), which
+    // `ShRotation` takes as it takes a rotation.
+    let sh_rotation = (cloud.sh_rest_count >= 3 && !translation_only).then(|| {
+        ShRotation::new(similarity.map_or_else(|| orthogonal_part(a), |(r, _)| Mat3::from_quat(r)))
+    });
 
     for &i in indices {
         let i = i as usize;
@@ -217,8 +237,10 @@ pub(crate) fn deform_splats_by(
         .collect();
     // Building an SH rotation is slow next to everything else here, and nearby
     // splats turn by nearly the same amount, so rotations are rounded (to
-    // about half a degree) and each one is built once.
-    let mut sh_rotations: HashMap<[i16; 4], ShRotation> = HashMap::new();
+    // about half a degree) and each one is built once. A mirrored splat's
+    // orthogonal part is −R for a rotation R (the polar part of −A): R is
+    // what's rounded, keyed with the mirror.
+    let mut sh_rotations: HashMap<([i16; 4], bool), ShRotation> = HashMap::new();
     let SplatsEdit {
         splats: mut cloud,
         layer_of,
@@ -237,14 +259,16 @@ pub(crate) fn deform_splats_by(
             continue;
         }
         let similarity = similarity_parts(a);
-        let sh = if has_sh && a.determinant() > 0.0 {
-            let rotation = similarity.map_or_else(|| polar_rotation(a), |(r, _)| r);
-            let key = quantize(rotation);
-            Some(
-                &*sh_rotations
-                    .entry(key)
-                    .or_insert_with(|| ShRotation::new(Mat3::from_quat(dequantize(key)))),
-            )
+        let det = a.determinant();
+        let sh = if has_sh && det.abs() >= 1e-12 {
+            let mirrored = det < 0.0;
+            let proper = if mirrored { -a } else { a };
+            let rotation = similarity.map_or_else(|| polar_rotation(proper), |(r, _)| r);
+            let key = (quantize(rotation), mirrored);
+            Some(&*sh_rotations.entry(key).or_insert_with(|| {
+                let r = Mat3::from_quat(dequantize(key.0));
+                ShRotation::new(if mirrored { -r } else { r })
+            }))
         } else {
             None
         };
@@ -322,9 +346,15 @@ pub(crate) fn similarity_parts(a: Mat3) -> Option<(Quat, f32)> {
     })
 }
 
-/// The rotation part `R` of the polar decomposition `A = R S` (for `det A > 0`),
-/// by Newton iteration `X ← (X + X⁻ᵀ) / 2`.
+/// The rotation part `R` of the polar decomposition `A = R S` (for `det A > 0`).
 pub(crate) fn polar_rotation(a: Mat3) -> Quat {
+    Quat::from_mat3(&orthogonal_part(a)).normalize()
+}
+
+/// The orthogonal part `Q` of the polar decomposition `A = Q S` of an
+/// invertible `A`, by Newton iteration `X ← (X + X⁻ᵀ) / 2`: a rotation, or
+/// for a mirroring `A`, a rotation times a mirror.
+pub(crate) fn orthogonal_part(a: Mat3) -> Mat3 {
     let mut x = a;
     for _ in 0..30 {
         let next = (x + x.inverse().transpose()) * 0.5;
@@ -334,7 +364,7 @@ pub(crate) fn polar_rotation(a: Mat3) -> Quat {
             break;
         }
     }
-    Quat::from_mat3(&x).normalize()
+    x
 }
 
 /// Splits a symmetric positive semi-definite covariance into a rotation and
@@ -416,12 +446,19 @@ mod tests {
 
     #[test]
     fn general_affine_transforms_covariance() {
-        let mut c = cloud();
         let m = Mat4::from_scale_rotation_translation(
             Vec3::new(2.0, 0.5, 1.5),
             Quat::from_rotation_y(0.7),
             Vec3::new(1.0, 2.0, 3.0),
         ) * Mat4::from_rotation_x(0.4);
+        let mirror = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
+        for m in [m, m * mirror] {
+            transforms_covariance(m);
+        }
+    }
+
+    fn transforms_covariance(m: Mat4) {
+        let mut c = cloud();
         let a = Mat3::from_mat4(m);
         let before: Vec<Mat3> = (0..3)
             .map(|i| covariance(c.scales[i], c.rotations[i]))
@@ -440,6 +477,55 @@ mod tests {
         for (i, cov) in before.iter().enumerate() {
             assert!(covariance(c.scales[i], c.rotations[i]).abs_diff_eq(*cov, 1e-5));
         }
+    }
+
+    /// A mirror turns view-dependent color with the splat: mirrored along X,
+    /// a splat brighter towards −X is brighter towards +X.
+    #[test]
+    fn mirroring_mirrors_view_dependent_color() {
+        let mut c = SplatCloud::with_capacity(1, 9);
+        c.positions.push([1.0, 2.0, 3.0]);
+        c.scales.push([0.1f32.ln(), 0.2f32.ln(), 0.05f32.ln()]);
+        let q = Quat::from_euler(glam::EulerRot::XYZ, 0.3, 0.2, -0.4);
+        c.rotations.push([q.w, q.x, q.y, q.z]);
+        c.opacities.push(0.0);
+        c.sh_dc.push([0.0; 3]);
+        // Degree 1 per channel, in the shader's order: −y, z, −x.
+        c.sh_rest.extend([1.0, 2.0, 3.0].repeat(3));
+        let mirror = Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
+        transform_splats(&mut c.slices_mut(), &[0], mirror);
+        assert_eq!(c.positions[0], [-1.0, 2.0, 3.0]);
+        for (got, want) in c.sh_rest.iter().zip([1.0, 2.0, -3.0].repeat(3)) {
+            assert!((got - want).abs() < 1e-4, "{:?}", c.sh_rest);
+        }
+        // A mirror with a stretch and a turn goes back exactly.
+        let m = Mat4::from_rotation_z(0.6) * Mat4::from_scale(Vec3::new(2.0, -1.0, 0.5));
+        let before = c.sh_rest.clone();
+        transform_splats(&mut c.slices_mut(), &[0], m);
+        transform_splats(&mut c.slices_mut(), &[0], m.inverse());
+        for (got, want) in c.sh_rest.iter().zip(&before) {
+            assert!((got - want).abs() < 1e-4, "{:?} vs {before:?}", c.sh_rest);
+        }
+    }
+
+    /// A layer mirrored along one axis keeps its mirror on that axis when
+    /// it's moved, turned or scaled.
+    #[test]
+    fn moved_mirrors_keep_their_axis() {
+        let like = Trs {
+            translation: Vec3::new(1.0, 0.0, 0.0),
+            rotation: Quat::from_rotation_z(0.3),
+            scale: Vec3::new(2.0, -1.0, 1.0),
+        };
+        let moved = Mat4::from_rotation_x(0.5) * Mat4::from_translation(Vec3::Y) * like.matrix();
+        let trs = Trs::from_matrix_like(moved, &like);
+        assert!(trs.scale.abs_diff_eq(like.scale, 1e-5), "{}", trs.scale);
+        assert!(trs.matrix().abs_diff_eq(moved, 1e-5));
+        // A move that undoes the mirror leaves no negative scale.
+        let unmirrored = Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0)) * like.matrix();
+        let trs = Trs::from_matrix_like(unmirrored, &like);
+        assert!(trs.scale.min_element() > 0.0, "{}", trs.scale);
+        assert!(trs.matrix().abs_diff_eq(unmirrored, 1e-5));
     }
 
     #[test]
