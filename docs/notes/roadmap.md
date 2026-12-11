@@ -110,11 +110,6 @@ Docs: `docs/plugins.md`.
     can't give a lent handle back (their `drop` refuses a borrowed one), so every call
     that's lent the document traps. Look again as componentize-qjs matures, and add an
     example then.
-  - Drop the wcmp fork once upstream finds a component's exports under a compatible
-    version (dialog-db/wasm-component-model-polyfill#10; the fork's
-    `fix/export-version-lookup` does it meanwhile): wcmp 0.1.3
-    finds them by their exact versioned name, so on the web a plugin built for WIT 0.2.0
-    doesn't load in a 0.2.1 host.
 - Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
   they show in the Controls window but not the instruction line: descriptions would need a
   `tool-info2` (`docs/design/sandboxed-plugin-gaps.md`, "What to add").

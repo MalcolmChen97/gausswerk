@@ -131,16 +131,6 @@ rayon = "1.12.0"
 # Must match the wgpu version eframe uses.
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "wgsl"] }
 
-# wcmp 0.1.3 (the web's engine for sandboxed plugins, in gw-plugin-wasm) finds a
-# component's exports by their exact version, so a plugin built for an older
-# patch of the WIT doesn't load on the web. The fork finds them under a
-# compatible version, as wasmtime does; nothing else. Drop this once a release
-# of wcmp does the same.
-[patch.crates-io]
-wcmp = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "13c2bd47b4c2ad06d86bbddc5bd283d20d75cc86" }
-wcmp-wasm-core-web = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "13c2bd47b4c2ad06d86bbddc5bd283d20d75cc86" }
-wcmp-wasm-core-wasmtime = { git = "https://github.com/Mistale/wasm-component-model-polyfill", rev = "13c2bd47b4c2ad06d86bbddc5bd283d20d75cc86" }
-
 [profile.dev]
 # Splat processing is heavy; keep dependencies fast even in debug builds.
 [profile.dev.package."*"]

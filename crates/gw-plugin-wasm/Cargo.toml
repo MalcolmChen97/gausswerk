@@ -27,9 +27,7 @@ sha2 = { version = "0.10.9", default-features = false }
 # the web's host code (`cargo test -p gw-plugin-wasm --features wcmp`).
 # wcmp is the component model over the browser's own WebAssembly, with an API
 # that mirrors wasmtime's. MPL-2.0: its files stay MPL, the rest stays MIT
-# (the exception is in `deny.toml`). Built from a fork until upstream finds
-# exports under a compatible version: see `[patch.crates-io]` in the workspace
-# manifest.
+# (the exception is in `deny.toml`).
 # Clocks for the WASI stand-ins (`wasi.rs`) and call timings on wcmp:
 # std's natively, the browser's on the web.
 web-time = "1.1.0"
@@ -51,16 +49,16 @@ wasmtime = { version = "50.0.3", default-features = false, features = [
     "parallel-compilation",
     "component-model",
 ] }
-wcmp = { version = "0.1.3", optional = true }
+wcmp = { version = "0.1.4", optional = true }
 # wcmp's backend natively: wasmtime underneath, for the tests.
-wcmp-wasm-core-wasmtime = { version = "0.1.3", optional = true }
+wcmp-wasm-core-wasmtime = { version = "0.1.4", optional = true }
 # The errors host functions make on wcmp (`engine::format_err!`).
 anyhow = { version = "1.0.100", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wcmp = "0.1.3"
+wcmp = "0.1.4"
 # wcmp's backend in the browser.
-wcmp-wasm-core-web = "0.1.3"
+wcmp-wasm-core-web = "0.1.4"
 anyhow = "1.0.100"
 # The browser's random numbers (see .cargo/config.toml).
 getrandom = { version = "0.3.4", features = ["wasm_js"] }
