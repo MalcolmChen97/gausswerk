@@ -111,7 +111,7 @@ Scene
 └─ Paths                a camera path each: its timeline is its object bar
 ```
 
-- Rows have visibility and lock toggles; a row's own commands (rename, duplicate, merge into,
+- Rows have a visibility toggle; a row's own commands (rename, duplicate, merge into,
   delete) are in its ⋯ and right-click menu, and act on the row without selecting it.
 - Within a group the user decides the order. Groups fold; an empty group isn't shown.
 - While dragging, valid targets highlight and the rest dim. Dropping a layer on another of the

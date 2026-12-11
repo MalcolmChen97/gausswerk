@@ -15,13 +15,9 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
 - Sandboxed panels as commands (dialogs) with a role of their own: they're pages today, so
   only a sandboxed tool picks its role (`roles`).
-- Move, Rotate and Scale as one tool with a combined gizmo (`transform-gizmo-egui` takes several
-  modes at once), which would save two buttons on the tools rail.
 - Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),
   and Details under warnings and errors for what the headline leaves out (an error's code, the
   file's path).
-- The outliner: a lock toggle on rows beside the eye, and while a layer is dragged, the rows it
-  can't be dropped on dimmed (the target is highlighted already).
 - The active object outlined in the viewport with its name when it has no handles: only a mesh
   node is today, not a layer.
 - Several active objects at once (the grammar's sections showing "–" for values that differ):
