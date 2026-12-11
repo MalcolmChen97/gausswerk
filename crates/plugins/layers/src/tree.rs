@@ -32,6 +32,8 @@ struct Shown {
     reveal: Option<(usize, Vec<usize>)>,
     /// Its row was drawn in full view.
     revealed: Cell<bool>,
+    /// The layer being dragged, if one is.
+    dragged: Option<usize>,
 }
 
 impl Shown {
@@ -63,6 +65,7 @@ impl LayersPanel {
                 let path = std::iter::successors(Some(node), |&n| scene.nodes[n].parent);
                 Some((layer, path.collect()))
             });
+        let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
         let shown = Shown {
             counts: self.counts(ctx),
             stored_band: Self::stored_band(ctx),
@@ -70,11 +73,11 @@ impl LayersPanel {
             selected_in: (ctx.counts().selected > 0).then(|| ctx.document().active_layer()),
             reveal,
             revealed: Cell::new(false),
+            dragged,
         };
-        let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
         let scene = egui::RichText::new(format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST));
-        if ui
-            .add(
+        let scene_clicked = dimmed(ui, dragged.is_some(), |ui| {
+            ui.add(
                 egui::Button::selectable(shown.object == ActiveObject::Scene, scene)
                     .min_size(egui::vec2(ui.available_width(), 0.0)),
             )
@@ -82,7 +85,8 @@ impl LayersPanel {
                 "What every layer shares: the environment, the sun, relighting, exposure",
             )
             .clicked()
-        {
+        });
+        if scene_clicked {
             actions.push(Action::ActivateScene);
         }
         let mut rows = Vec::new();
@@ -107,18 +111,24 @@ impl LayersPanel {
             {
                 group.set_open(true);
             }
-            group
-                .show_header(ui, |ui| ui.label(egui::RichText::new(title).weak()))
-                .body(|ui| {
-                    for index in layers {
-                        let rect = self.layer_row(ui, ctx, index, &shown, actions);
-                        rows.push((index, rect));
-                    }
-                });
+            // A layer merges with and moves among the layers of its kind only.
+            let other_kind = dragged.is_some_and(|d| doc.layers()[d].is_mesh() != mesh);
+            dimmed(ui, other_kind, |ui| {
+                group
+                    .show_header(ui, |ui| ui.label(egui::RichText::new(title).weak()))
+                    .body(|ui| {
+                        for index in layers {
+                            let rect = self.layer_row(ui, ctx, index, &shown, actions);
+                            rows.push((index, rect));
+                        }
+                    });
+            });
         }
-        self.measurement_group(ui, ctx, actions);
-        self.view_group(ui, ctx, actions);
-        self.path_group(ui, ctx, actions);
+        dimmed(ui, dragged.is_some(), |ui| {
+            self.measurement_group(ui, ctx, actions);
+            self.view_group(ui, ctx, actions);
+            self.path_group(ui, ctx, actions);
+        });
         if let Some(dragged) = dragged {
             self.drop_target(ui, ctx, dragged, &rows, actions);
         }
@@ -164,9 +174,11 @@ impl LayersPanel {
                     rect = ui.min_rect();
                 })
                 .body(|ui| {
-                    for volume in 0..crop.volumes.len() {
-                        volume_row(ui, crop, index, volume, shown, actions);
-                    }
+                    dimmed(ui, shown.dragged.is_some(), |ui| {
+                        for volume in 0..crop.volumes.len() {
+                            volume_row(ui, crop, index, volume, shown, actions);
+                        }
+                    });
                 });
             return rect;
         }
@@ -195,9 +207,11 @@ impl LayersPanel {
                 rect = ui.min_rect();
             })
             .body(|ui| {
-                for root in scene.children(None) {
-                    node_row(ui, scene, root, index, shown, actions);
-                }
+                dimmed(ui, shown.dragged.is_some(), |ui| {
+                    for root in scene.children(None) {
+                        node_row(ui, scene, root, index, shown, actions);
+                    }
+                });
             });
         rect
     }
@@ -367,6 +381,23 @@ impl LayersPanel {
             });
         }
     }
+}
+
+/// How opaque the rows a dragged layer can't be dropped on are drawn.
+const UNDROPPABLE_OPACITY: f32 = 0.35;
+
+/// What `add` draws in `ui`, dimmed if `dim`: the rows a dragged layer
+/// can't be dropped on, so the ones it can stand out. The opacity is set and
+/// put back rather than scoped in a child `Ui`, whose new id would move the
+/// ids the groups' folding is kept under.
+fn dimmed<R>(ui: &mut egui::Ui, dim: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let opacity = ui.opacity();
+    if dim {
+        ui.multiply_opacity(UNDROPPABLE_OPACITY);
+    }
+    let inner = add(ui);
+    ui.set_opacity(opacity);
+    inner
 }
 
 /// Node `node` of layer `layer`'s row, and under it the rows of its

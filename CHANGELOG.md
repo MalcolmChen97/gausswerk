@@ -77,6 +77,9 @@ only.
 - **Separate** takes strokes while it splits: those made meanwhile are taken in together
   by the next split. Strokes after the first split are added to it rather than splitting
   the whole scene again, so a correction lands in a fraction of the time on a large scene.
+- While a layer is dragged in the outliner, what it can't be dropped on dims: the layers
+  of the other kind (a splat layer merges with splat layers only, a mesh layer with mesh
+  layers), the Scene, and the rows that aren't layers.
 
 ### Plugin API
 
