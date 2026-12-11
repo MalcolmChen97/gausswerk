@@ -9,3 +9,6 @@ dist/
 # Claude Code: settings of one person, and agents' worktrees (.claude/settings.json is shared).
 .claude/settings.local.json
 .claude/worktrees/
+
+# Handover notes between sessions of a multi-step effort (CLAUDE.local.md)
+.claude/handover.md
