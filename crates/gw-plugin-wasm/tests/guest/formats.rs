@@ -43,7 +43,15 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
 #[test]
 fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let limits = Limits {
-        file_time: Duration::from_millis(300),
+        // Short on wasmtime, which stops the endless loop below at it. On
+        // wcmp nothing stops a call, and one over its limit fails once it
+        // returns, in place of its own error: the calls here are to fail
+        // for their own reasons, however slow the machine.
+        file_time: if cfg!(wcmp) {
+            Duration::from_secs(10)
+        } else {
+            Duration::from_millis(300)
+        },
         host_memory: 64 << 20,
         ..limits()
     };
