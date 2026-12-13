@@ -85,7 +85,7 @@ use gw_core::{Document, apply_filter_3d};
 
 use self::field::Grid;
 use self::simplify::Tolerance;
-use self::tiles::{Carving, Stitched, TileJob, TilePlan, TileSurface};
+use self::tiles::{Carving, Piece, Stitched, TileJob, TilePlan};
 use self::views::MassGate;
 
 /// The coarse lattice for carving has at most this many samples.
@@ -458,9 +458,6 @@ impl MeshSource {
             .filter(|&t| lists[t].iter().any(|&i| self.blobs[i as usize].meshed))
             .collect();
 
-        // Tiles one after another; each tile's colors and simplifying (much
-        // of it on one thread) run while the next tile's field is made. One
-        // tile at a time waits for that, which bounds the memory they hold.
         let tiles_span = progress.span(0.1, 0.9);
         let jobs: Vec<(TileJob, Span)> = busy
             .iter()
@@ -484,23 +481,7 @@ impl MeshSource {
                 (job, tiles_span.span(k as f32 / n, (k + 1) as f32 / n))
             })
             .collect();
-        let mut stitched = Stitched::default();
-        // The last tile's surface, finished while the next one's is made.
-        let mut last: Option<(TileSurface, &TileJob, Span)> = None;
-        for (job, span) in &jobs {
-            let finish = last.take();
-            let (piece, surface) = rayon::join(
-                || finish.map(|(surface, job, span)| job.finish(surface, span)),
-                || job.surface(*span),
-            );
-            if let Some(piece) = piece {
-                stitched.add(piece?);
-            }
-            last = surface?.map(|surface| (surface, job, *span));
-        }
-        if let Some((surface, job, span)) = last {
-            stitched.add(job.finish(surface, span)?);
-        }
+        let stitched = mesh_tiles(&jobs)?;
         let Stitched {
             mut positions,
             mut colors,
@@ -657,6 +638,48 @@ impl MeshSource {
             point_outside,
         })
     }
+}
+
+/// Meshes the tiles `jobs` (each with its share of the progress) and
+/// stitches their pieces. Each tile's colors and simplifying (much of it on
+/// one thread) go to the thread pool as soon as its surface is made, so many
+/// run at once, beside the next tiles' fields. Surfaces are made one at a
+/// time, which bounds the memory their fields hold; the surfaces waiting to
+/// be finished are small next to a field. Results come back through a
+/// channel and are stitched in tile order, so the mesh is the same however
+/// the threads ran.
+fn mesh_tiles(jobs: &[(TileJob<'_>, Span<'_>)]) -> Result<Stitched, Cancelled> {
+    let (send, finished) = std::sync::mpsc::channel();
+    let mut cancelled = None;
+    rayon::scope(|scope| {
+        for (k, (job, span)) in jobs.iter().enumerate() {
+            match job.surface(*span) {
+                Ok(Some(surface)) => {
+                    let send = send.clone();
+                    scope.spawn(move |_| {
+                        // The receiver outlives the scope: this can't fail.
+                        let _ = send.send((k, job.finish(surface, *span)));
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    cancelled = Some(e);
+                    break;
+                }
+            }
+        }
+    });
+    drop(send);
+    if let Some(e) = cancelled {
+        return Err(e);
+    }
+    let mut pieces: Vec<(usize, Result<Piece, Cancelled>)> = finished.into_iter().collect();
+    pieces.sort_unstable_by_key(|(k, _)| *k);
+    let mut stitched = Stitched::default();
+    for (_, piece) in pieces {
+        stitched.add(piece?);
+    }
+    Ok(stitched)
 }
 
 fn tolerance(settings: &MeshSettings, cell: f32) -> Tolerance {

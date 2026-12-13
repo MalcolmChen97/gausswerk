@@ -7,7 +7,8 @@ use std::ops::Range;
 
 use glam::Vec3;
 use gw_core::capture::depth::ViewMaps;
-use gw_core::progress::{Cancelled, Span};
+use gw_core::parallel::for_each_slab;
+use gw_core::progress::{Cancelled, Progress, Span};
 
 use crate::field::Grid;
 use crate::views::MassGate;
@@ -82,16 +83,22 @@ impl Carving {
         grid: &Grid,
         reach: usize,
     ) -> Vec<bool> {
-        let [nx, ny, nz] = grid.n;
+        let [nx, ny, _] = grid.n;
+        let plane = grid.plane();
         let mut fill = vec![false; grid.len()];
-        for z in 0..nz {
-            for y in 0..ny {
-                for x in 0..nx {
-                    let i = grid.index(x, y, z);
-                    fill[i] = filled[i] && unseen[self.coarse_of(grid.global_of([x, y, z]))];
+        let _ = for_each_slab(
+            &mut fill,
+            plane,
+            Progress::default().span(0.0, 1.0),
+            |z0, slab| {
+                for (k, f) in slab.iter_mut().enumerate() {
+                    let i = z0 * plane + k;
+                    let g = grid.global_of([i % nx, i / nx % ny, i / plane]);
+                    *f = filled[i] && unseen[self.coarse_of(g)];
                 }
-            }
-        }
+                Ok(())
+            },
+        );
         let near = crate::field::dilate(&fill, grid.n, reach);
         (0..grid.len())
             .map(|i| near[i] && (filled[i] || field[i] < level))

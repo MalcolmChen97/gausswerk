@@ -631,30 +631,43 @@ pub(super) fn fill_inside(
     grid: &Grid,
     level: f32,
     close_gaps: usize,
-    seed: impl Fn([usize; 3], bool) -> bool,
-    closed: impl Fn([usize; 3]) -> bool,
+    seed: impl Fn([usize; 3], bool) -> bool + Sync,
+    closed: impl Fn([usize; 3]) -> bool + Sync,
 ) -> Vec<bool> {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
     let mut blocked = dilate(&solid, grid.n, close_gaps);
     for_each_pad(grid, |i| blocked[i] = false);
-    let mut stack: Vec<u32> = Vec::new();
     let [nx, ny, nz] = grid.n;
-    for z in 0..nz {
-        for y in 0..ny {
-            for x in 0..nx {
-                let i = grid.index(x, y, z);
-                if !blocked[i] && closed([x, y, z]) {
-                    blocked[i] = true;
-                    continue;
-                }
+    let plane = grid.plane();
+    // Per sample: blocked (1), a seed (2) or neither (0). `closed` and
+    // `seed` read the coarse pass for every sample, most of the work here,
+    // so they run in slabs on every thread.
+    let mut state = vec![0u8; field.len()];
+    let _ = for_each_slab(
+        &mut state,
+        plane,
+        Progress::default().span(0.0, 1.0),
+        |z0, slab| {
+            for (k, s) in slab.iter_mut().enumerate() {
+                let i = z0 * plane + k;
+                let (x, y, z) = (i % nx, i / nx % ny, i / plane);
                 let border =
                     x == 0 || y == 0 || z == 0 || x == nx - 1 || y == ny - 1 || z == nz - 1;
-                if !blocked[i] && seed([x, y, z], border) {
-                    stack.push(i as u32);
-                }
+                *s = if blocked[i] || closed([x, y, z]) {
+                    1
+                } else {
+                    u8::from(seed([x, y, z], border)) * 2
+                };
             }
-        }
-    }
+            Ok(())
+        },
+    );
+    let blocked: Vec<bool> = state.iter().map(|&s| s == 1).collect();
+    let stack: Vec<u32> = (0..state.len())
+        .filter(|&i| state[i] == 2)
+        .map(|i| i as u32)
+        .collect();
+    drop(state);
     let reached = flood(&blocked, grid.n, stack);
     drop(blocked);
     // Grow empty space back into the samples the gap closing took from it,
