@@ -24,6 +24,7 @@ use std::collections::BinaryHeap;
 
 use glam::Vec3;
 use gw_core::progress::{Cancelled, Span};
+use rayon::prelude::*;
 
 const DIM: usize = 6;
 type Point = [f64; DIM];
@@ -235,17 +236,19 @@ pub(super) fn simplify(
     }
     let mut mesh = Simplifier::new(positions, colors, indices, locked, tolerance);
 
-    let mut heap = BinaryHeap::new();
-    for t in &mesh.tris {
-        for k in 0..3 {
-            let (a, b) = (t[k], t[(k + 1) % 3]);
-            if a < b
-                && let Some(c) = mesh.plan(a, b)
-            {
-                heap.push(c);
-            }
-        }
-    }
+    // Each edge once (from its lower end), planned on every thread.
+    let first: Vec<Candidate> = mesh
+        .tris
+        .par_iter()
+        .flat_map_iter(|t| {
+            let mesh = &mesh;
+            (0..3).filter_map(move |k| {
+                let (a, b) = (t[k], t[(k + 1) % 3]);
+                (a < b).then(|| mesh.plan(a, b)).flatten()
+            })
+        })
+        .collect();
+    let mut heap = BinaryHeap::from(first);
 
     let mut collapsed = 0usize;
     while let Some(c) = heap.pop() {
