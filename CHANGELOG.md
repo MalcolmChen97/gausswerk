@@ -94,6 +94,14 @@ only.
 
 ### Plugin API
 
+- **Live strokes**: a stroke with `SelectionStep::live` hands its tool the hits so far
+  every few frames while it goes on (`Tool::receive_live_hits`), so the tool can edit as
+  the pointer moves. Those edits and the one made from the stroke's last hits are one undo
+  step, and cancelling the stroke undoes them. `gw_core::History::apply_merged` joins
+  edits made with the same `MergeKey` into one step that way, keeping splats whose values
+  are set again and again once.
+- **Breaking: `SelectionStep` has a new field, `live`**: build one with
+  `..SelectionStep::new(shape)`, as the docs say, and it's `false`.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and
   `format_for` are `gw_plugin_kit::formats`'s: change the `use` paths.

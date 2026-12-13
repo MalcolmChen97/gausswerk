@@ -32,6 +32,10 @@ pub struct SelectionRequest {
     pub begin: bool,
     /// Read the hit set back after this shape; see [`crate::GpuSplats::poll_selection`].
     pub finish: bool,
+    /// Read the hits so far back too, while the stroke lasts, for a stroke
+    /// whose hits are used before it ends; see
+    /// [`crate::GpuSplats::poll_live_selection`].
+    pub live: bool,
     /// Only splats of this layer are hit (the active one, where the selection
     /// lies); `None`: any layer's.
     pub layer: Option<u16>,
@@ -223,6 +227,25 @@ pub(crate) struct SelectionBuffers {
     readback: Readback,
     /// A selection finished with no splats to test: report no hits.
     empty: bool,
+    /// The hits so far of a live stroke ([`SelectionRequest::live`]),
+    /// apart from `readback` so that the stroke goes on while they're read.
+    live: LiveHits,
+    live_readback: Readback,
+}
+
+/// Where reading a live stroke's hits so far is.
+#[derive(Default)]
+struct LiveHits {
+    /// Counts the strokes begun, to tell this stroke's hits from an
+    /// earlier one's still being read.
+    stroke: u64,
+    /// The stroke the readback in progress is of.
+    reading: u64,
+    /// The stroke has finished: its hits come from the final readback.
+    finished: bool,
+    /// Hits were added since the last copy, which waits for the readback
+    /// to be free.
+    owed: bool,
 }
 
 /// Inputs for [`SelectionBuffers::encode`] that come from the frame.
@@ -325,6 +348,8 @@ impl SelectionBuffers {
             targets: None,
             readback: Readback::new(device, "selection readback", size),
             empty: false,
+            live: LiveHits::default(),
+            live_readback: Readback::new(device, "live selection readback", size),
         }
     }
 
@@ -349,6 +374,18 @@ impl SelectionBuffers {
     /// after that frame's commands were submitted, hence one frame later.
     pub(crate) fn start_readback(&mut self) {
         self.readback.start();
+        self.live_readback.start();
+    }
+
+    /// Records copying a live stroke's hits so far for reading back, if
+    /// steps added some since the last copy and the readback is free.
+    pub(crate) fn copy_live(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let live = &mut self.live;
+        if live.owed && !live.finished && !self.live_readback.busy() {
+            self.live_readback.copy(encoder, &self.hits);
+            live.reading = live.stroke;
+            live.owed = false;
+        }
     }
 
     /// Makes the next poll report a finished selection without hits (there
@@ -464,6 +501,9 @@ impl SelectionBuffers {
         }
         if request.begin {
             encoder.clear_buffer(&self.hits, 0, None);
+            self.live.stroke += 1;
+            self.live.finished = false;
+            self.live.owed = false;
         }
         true
     }
@@ -473,6 +513,10 @@ impl SelectionBuffers {
     pub(crate) fn end(&mut self, encoder: &mut wgpu::CommandEncoder, request: &SelectionRequest) {
         if request.finish {
             self.readback.copy(encoder, &self.hits);
+            self.live.finished = true;
+        } else if request.live {
+            self.live.owed = true;
+            self.copy_live(encoder);
         }
     }
 
@@ -484,6 +528,16 @@ impl SelectionBuffers {
         let bytes = self.readback.poll(device)?;
         // Copied: a byte vector isn't necessarily aligned for `u32`.
         Some(bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))
+    }
+
+    /// Returns the hits so far of the live stroke in progress, when a copy
+    /// of them has been read back; a copy of a stroke that has finished, or
+    /// was followed by another, is dropped.
+    pub(crate) fn poll_live(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
+        let bytes = self.live_readback.poll(device)?;
+        let live = &self.live;
+        (live.reading == live.stroke && !live.finished)
+            .then(|| bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))
     }
 }
 

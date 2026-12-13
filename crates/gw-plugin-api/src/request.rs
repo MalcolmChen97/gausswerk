@@ -34,6 +34,12 @@ pub struct SelectionStep {
     /// selection made with that key (nothing changed since), that edit is
     /// undone first, so the new one starts from the selection it started from.
     pub amend: Option<SelectionKey>,
+    /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
+    /// frames while the stroke lasts ([`crate::Tool::receive_live_hits`]),
+    /// so that it can edit as it goes. The edits it makes then, and the one
+    /// it makes from the stroke's hits at its end, undo as one step;
+    /// cancelling the stroke undoes them. Read from the stroke's first step.
+    pub live: bool,
 }
 
 impl SelectionStep {
@@ -51,6 +57,7 @@ impl SelectionStep {
             purpose: StrokeUse::Select,
             label: None,
             amend: None,
+            live: false,
         }
     }
 }

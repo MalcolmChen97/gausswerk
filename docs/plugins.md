@@ -187,8 +187,10 @@ Read these for more:
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
   its hits for `receive_hits` instead of selecting them, previewed meanwhile
   (`crates/plugins/paint`, `crates/plugins/similar`); it returns the edit to make, if any
-  (`Named::new(name, edit, doc)`). A panel asks for a filter's hits instead
-  (`Request::Hits`, below).
+  (`Named::new(name, edit, doc)`). With `live: true` on its steps, the tool gets the
+  hits so far every few frames while the stroke goes on, in `receive_live_hits`, to edit
+  as the pointer moves: those edits and the last one undo as one step, and cancelling the
+  stroke undoes them. A panel asks for a filter's hits instead (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar).

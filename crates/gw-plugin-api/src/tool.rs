@@ -102,6 +102,22 @@ pub trait Tool {
         None
     }
 
+    /// The hits so far of a live stroke this tool is making
+    /// ([`crate::SelectionStep::live`]), as [`Self::receive_hits`] has
+    /// them: every few frames while it lasts, each read back a frame or two
+    /// behind the pointer, each holding all of the stroke's hits up to then.
+    /// Returns the edit to make now, if any, made against `doc`; it joins
+    /// the stroke's undo step. Not called once the stroke has finished:
+    /// [`Self::receive_hits`] has the last hits.
+    fn receive_live_hits(
+        &mut self,
+        _hits: &[u32],
+        _faces: &FaceHits,
+        _doc: &Document,
+    ) -> Option<Named> {
+        None
+    }
+
     /// The answer to what the tool asked with `id` ([`EditorContext::ask`]),
     /// while it's still the active tool (one that comes after is dropped).
     /// It may edit and ask again through `ctx`.

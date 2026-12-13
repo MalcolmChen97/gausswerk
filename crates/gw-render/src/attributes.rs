@@ -480,6 +480,7 @@ pub(crate) mod tests {
             depth: gw_core::DepthLimit::Off,
             begin: true,
             finish: true,
+            live: false,
             layer,
         });
         for _ in 0..2 {

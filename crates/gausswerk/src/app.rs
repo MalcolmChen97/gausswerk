@@ -580,7 +580,13 @@ impl GausswerkApp {
             let layer = object.layer().unwrap_or(doc.active_layer());
             self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));
         }
-        match self.history.apply(doc, named) {
+        let applied = self.history.apply(doc, named);
+        self.applied(applied, name)
+    }
+
+    /// Notes an edit `History` applied, or says why it didn't.
+    fn applied(&mut self, result: Result<bool, gw_core::EditError>, name: String) -> bool {
+        match result {
             Ok(true) => {
                 self.events.push(AppEvent::Edited { name });
                 true
@@ -595,6 +601,26 @@ impl GausswerkApp {
 
     /// [`Self::apply_edit`] if edits can run now; else the instructions
     /// flash, if editing is paused. Whether it changed the document.
+    /// Applies an edit of a live stroke's tool, made while the stroke goes
+    /// on or at its end, joining the stroke's one undo step (`key`). The
+    /// stroke itself doesn't keep it waiting.
+    fn apply_stroke_edit(&mut self, named: gw_core::Named, key: gw_core::MergeKey) -> bool {
+        let busy = Busy {
+            selection: false,
+            ..self.tool_busy()
+        };
+        if !busy.allows_edits() {
+            self.refused_edit();
+            return false;
+        }
+        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        let name = named.name.clone();
+        let applied = self.history.apply_merged(doc, named, key);
+        self.applied(applied, name)
+    }
+
     fn edit_if_free(&mut self, named: gw_core::Named) -> bool {
         if self.can_edit() {
             self.apply_edit(named)
@@ -1036,7 +1062,7 @@ impl GausswerkApp {
             old.deactivate();
             // A stroke the tool won't finish now would keep the selection
             // busy for good. (A finished one is still read back and applied.)
-            self.selecting.drop_unfinished();
+            self.drop_unfinished_stroke();
             if let Some(named) = pending
                 && self.tool_can_edit()
             {
@@ -1247,8 +1273,9 @@ impl GausswerkApp {
             if self.viewport.press && has_tool {
                 // The tool hears of it in `viewport_ui`, which has its context.
                 self.viewport.press_cancelled = true;
-                // A stroke the tool won't finish would keep the selection busy.
-                self.selecting.drop_unfinished();
+                // A stroke the tool won't finish would keep the selection
+                // busy; what a live one edited so far goes with it.
+                self.drop_unfinished_stroke();
             } else if self.shared.transform_settings.edit_axes {
                 self.shared.transform_settings.edit_axes = false;
             } else if self.command_panel.tool_command().is_some() {

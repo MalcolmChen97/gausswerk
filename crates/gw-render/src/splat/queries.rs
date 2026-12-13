@@ -82,6 +82,13 @@ impl GpuSplats {
         self.selection.poll(device)
     }
 
+    /// The hits so far of the live stroke in progress
+    /// ([`crate::SelectionRequest::live`]), every few frames while it lasts
+    /// (each a frame or two old). Call every frame.
+    pub fn poll_live_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
+        self.selection.poll_live(device)
+    }
+
     /// Once a pick ([`super::FrameParams::pick`]) has been read back: the view-space
     /// depth of what's seen at that pixel, or `Some(None)` if nothing solid is
     /// there. Call every frame.

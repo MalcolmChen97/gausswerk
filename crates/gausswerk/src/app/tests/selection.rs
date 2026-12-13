@@ -243,6 +243,7 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
             purpose: StrokeUse::Select,
             label: Some("Broken".into()),
             amend: None,
+            live: false,
         }));
     settle(&mut harness);
     harness.step();

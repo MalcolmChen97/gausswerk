@@ -116,6 +116,88 @@ impl SetSplats {
     }
 }
 
+/// The splats a run of [`SetSplats`] set, one after another, each kept
+/// once ([`crate::History::apply_merged`]): as it was before the first set
+/// it, and as the last left it.
+pub(crate) struct SetSplatsRun {
+    name: String,
+    /// The splats set, each once, in the order they were first set.
+    indices: Vec<u32>,
+    /// Which splats `indices` holds, a bit each.
+    seen: Vec<u64>,
+    before: SplatCloud,
+    /// Their values as the run left them, taken when it's reverted: while
+    /// it's applied, the document holds them.
+    after: Option<SplatCloud>,
+}
+
+impl SetSplatsRun {
+    pub(crate) fn new(first: SetSplats) -> Self {
+        let mut run = Self {
+            name: first.name.clone(),
+            indices: Vec::new(),
+            seen: Vec::new(),
+            before: SplatCloud::with_capacity(0, first.before.sh_rest_count),
+            after: None,
+        };
+        run.absorb(first);
+        run
+    }
+
+    /// Takes in `set`, applied right after the run: its splats the run
+    /// hadn't set yet join it with their values from before.
+    pub(crate) fn absorb(&mut self, set: SetSplats) {
+        self.after = None;
+        let rows: Vec<u32> = (0..set.indices.len() as u32)
+            .filter(|&row| self.mark(set.indices[row as usize]))
+            .collect();
+        self.indices
+            .extend(rows.iter().map(|&row| set.indices[row as usize]));
+        self.before.append(&set.before.subset(&rows));
+    }
+
+    /// How many splats it holds.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.indices.len()
+    }
+
+    /// Marks splat `i` as set: whether it wasn't yet.
+    fn mark(&mut self, i: u32) -> bool {
+        let (word, bit) = (i as usize / 64, 1u64 << (i % 64));
+        if word >= self.seen.len() {
+            self.seen.resize(word + 1, 0);
+        }
+        let new = self.seen[word] & bit == 0;
+        self.seen[word] |= bit;
+        new
+    }
+}
+
+impl Command for SetSplatsRun {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn apply(&mut self, doc: &mut Document) {
+        // Only ever applied again after a revert, which took `after`.
+        if let Some(after) = &self.after {
+            doc.edit_splats(&self.indices[..])
+                .splats
+                .set_subset(&self.indices, after);
+        }
+    }
+
+    fn revert(&mut self, doc: &mut Document) {
+        if self.after.is_none() {
+            self.after = Some(doc.splats().subset(&self.indices));
+        }
+        doc.edit_splats(&self.indices[..])
+            .splats
+            .set_subset(&self.indices, &self.before);
+    }
+}
+
 /// `values` if each list it holds has a value per splat of `n`, all
 /// finite, its rotations normalized.
 fn checked(mut values: SplatValues, n: usize) -> Result<SplatValues, EditError> {

@@ -953,7 +953,6 @@ fn step(
         },
     };
     SelectionStep {
-        shape,
         mode: stroke.mode.into(),
         whole_gaussian: settings.whole_gaussian,
         depth: match purpose {
@@ -963,8 +962,7 @@ fn step(
         begin: stroke.begin,
         finish: stroke.finish,
         purpose,
-        label: None,
-        amend: None,
+        ..SelectionStep::new(shape)
     }
 }
 

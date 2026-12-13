@@ -29,6 +29,7 @@ fn select(
         depth: DepthLimit::Off,
         begin: true,
         finish: true,
+        live: false,
         layer: None,
     };
     select_request(
@@ -276,6 +277,7 @@ fn depth_limits_keep_selections_off_what_is_behind() {
             depth,
             begin: true,
             finish: true,
+            live: false,
             layer: None,
         };
         let proj = test_perspective();
@@ -380,6 +382,7 @@ fn surface_brush_over_a_hole_selects_around_it() {
             depth: DepthLimit::Surface { tolerance: 0.05 },
             begin: true,
             finish: true,
+            live: false,
             layer: None,
         };
         select_request(
@@ -530,6 +533,7 @@ fn rings_make_faint_splats_selectable_to_their_edge() {
             depth: DepthLimit::Off,
             begin: true,
             finish: true,
+            live: false,
             layer: None,
         };
         let proj = test_perspective();
@@ -577,6 +581,7 @@ fn a_click_selects_the_splat_seen_or_the_one_behind() {
             depth,
             begin: true,
             finish: true,
+            live: false,
             layer: None,
         };
         let proj = test_perspective();
@@ -619,6 +624,7 @@ fn a_click_selects_the_splat_seen_or_the_one_behind() {
         depth: DepthLimit::Off,
         begin: true,
         finish: true,
+        live: false,
         layer: None,
     };
     let proj = test_perspective();
@@ -633,4 +639,90 @@ fn a_click_selects_the_splat_seen_or_the_one_behind() {
         false,
     );
     assert!(hits.is_empty(), "{hits:?}");
+}
+
+/// A live stroke's hits so far are read back while it goes on, each copy
+/// holding all its hits up to then; once it has finished, only the final
+/// readback has them.
+#[test]
+fn a_live_stroke_reads_its_hits_back_as_it_goes() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // At pixels (25, 50) and (75, 50).
+    let mut cloud = SplatCloud::with_capacity(2, 0);
+    for x in [-5.0, 5.0] {
+        push_gray_splat(&mut cloud, [x, 0.0, -10.0]);
+    }
+    let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    splats.write_state(&queue, &[SplatState::default(); 2], &[0; 2], &[0..2]);
+    let step = |x: f32, begin, finish| SelectionRequest {
+        shape: SelectionShape::Capsule {
+            a: [x, 50.0],
+            b: [x, 50.0],
+            radius: 5.0,
+        },
+        whole_gaussian: false,
+        depth: DepthLimit::Off,
+        begin,
+        finish,
+        live: true,
+        layer: None,
+    };
+    let mut frame = FrameParams {
+        view: Mat4::IDENTITY,
+        proj: test_perspective(),
+        viewport_px: [100.0, 100.0],
+        max_sh_degree: 0,
+        mip_filter: false,
+        selection: None,
+        selection_preview: None,
+        tint_locked: true,
+        layers: vec![LayerParams::default()],
+        selection_transform: None,
+        selection_lattice: None,
+        selection_soft: None,
+        pick: None,
+        depth_range: None,
+        paint_preview: None,
+        tint_selected: true,
+        only_selected: false,
+        rings: false,
+        mesh_occlusion: false,
+        exposure: 1.0,
+        relight: None,
+        split_plane: None,
+        colors: None,
+    };
+    // Sends `request`, in the first of `frames` (two start the readbacks).
+    let mut send = |splats: &mut GpuSplats, request: SelectionRequest, frames: usize| {
+        frame.selection = Some(request);
+        for _ in 0..frames {
+            let mut encoder = device.create_command_encoder(&Default::default());
+            renderer.prepare(&device, &queue, &mut encoder, splats, &frame);
+            queue.submit([encoder.finish()]);
+            frame.selection = None;
+        }
+        device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    };
+    let hit = |hits: Vec<u32>| {
+        (0..2)
+            .filter(|&i| hits[0] & 1 << i != 0)
+            .collect::<Vec<_>>()
+    };
+
+    send(&mut splats, step(25.0, true, false), 2);
+    assert_eq!(splats.poll_live_selection(&device).map(hit), Some(vec![0]));
+    send(&mut splats, step(75.0, false, false), 2);
+    assert_eq!(
+        splats.poll_live_selection(&device).map(hit),
+        Some(vec![0, 1])
+    );
+    // A live copy in flight as the stroke finishes is dropped.
+    send(&mut splats, step(75.0, false, false), 1);
+    send(&mut splats, step(75.0, false, true), 2);
+    assert_eq!(splats.poll_live_selection(&device), None);
+    assert_eq!(splats.poll_selection(&device).map(hit), Some(vec![0, 1]));
 }

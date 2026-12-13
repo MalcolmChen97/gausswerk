@@ -663,6 +663,7 @@ impl SplatRenderer {
         queue.write_buffer(&self.uniforms, 0, bytemuck::bytes_of(&uniforms));
 
         splats.selection.start_readback();
+        splats.selection.copy_live(encoder);
         splats.pick.start_readback();
         splats.attributes.start_readback();
         if let Some(values) = &mut splats.values {

@@ -612,6 +612,7 @@ fn subtract_and_intersect_strokes_show_what_they_would_drop() {
             depth: DepthLimit::Off,
             begin: true,
             finish: false,
+            live: false,
             layer: None,
         };
         Some((request, mode))
