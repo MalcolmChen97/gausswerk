@@ -107,6 +107,30 @@ impl Paint {
     pub fn rest_factor(&self, w: f32) -> f32 {
         1.0 - (w * self.strength * self.flatten).clamp(0.0, 1.0)
     }
+
+    /// What painting with weight `w` makes of a splat whose stored SH DC
+    /// and opacity are `sh_dc` and `opacity`, in a layer that shows it as
+    /// `look` has it. What painting doesn't change stays as it is.
+    pub fn paint_splat(&self, look: &LayerLook, sh_dc: [f32; 3], opacity: f32, w: f32) -> Painted {
+        let mut out = Painted {
+            sh_dc,
+            rest_factor: 1.0,
+            opacity,
+            faded: false,
+        };
+        if self.recolor {
+            let painted = self.apply(look.matrix * sh_dc_to_rgb(sh_dc), w);
+            out.sh_dc = rgb_to_sh_dc(look.inverse * painted);
+            out.rest_factor = self.rest_factor(w);
+        }
+        // A layer faded out completely shows nothing to paint against.
+        if self.set_opacity && look.opacity > 1e-4 {
+            let painted = self.apply_opacity(sigmoid(opacity) * look.opacity, w);
+            out.faded = painted < MIN_OPACITY;
+            out.opacity = logit(painted.max(MIN_OPACITY) / look.opacity);
+        }
+        out
+    }
 }
 
 /// How the renderer shows a paint stroke in progress: the splats it hit so
@@ -151,33 +175,61 @@ pub fn falloff(d: f32, hardness: f32) -> f32 {
     1.0 - t * t * (3.0 - 2.0 * t)
 }
 
-/// The layer color matrices (local → display) and their inverses, per layer.
-fn layer_colors(doc: &Document) -> Vec<(Mat3, Mat3)> {
+/// How a layer shows its splats, which paint works against: colors and
+/// opacity as seen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LayerLook {
+    /// The layer's color adjustment, stored color to display color.
+    pub matrix: Mat3,
+    pub inverse: Mat3,
+    /// The layer's opacity, which multiplies its splats'.
+    pub opacity: f32,
+}
+
+/// Each layer's [`LayerLook`].
+pub fn layer_looks(doc: &Document) -> Vec<LayerLook> {
     doc.layers()
         .iter()
         .map(|l| {
             let m = l.adjust.matrix();
             // A fully desaturated layer can't be inverted: paint its stored
             // colors as they are.
-            if m.determinant().abs() < 1e-6 {
+            let (matrix, inverse) = if m.determinant().abs() < 1e-6 {
                 (Mat3::IDENTITY, Mat3::IDENTITY)
             } else {
                 (m, m.inverse())
+            };
+            LayerLook {
+                matrix,
+                inverse,
+                opacity: l.adjust.opacity,
             }
         })
         .collect()
+}
+
+/// What painting makes of a splat's stored values ([`Paint::paint_splat`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Painted {
+    pub sh_dc: [f32; 3],
+    /// What its view-dependent coefficients are multiplied by.
+    pub rest_factor: f32,
+    /// Stored opacity; at least [`MIN_OPACITY`] as seen.
+    pub opacity: f32,
+    /// Painted below [`MIN_OPACITY`] as seen: to be deleted.
+    pub faded: bool,
 }
 
 /// The opacity-weighted average display color of splats `indices` (each
 /// also weighted by `weights`), view-independent part only. `None` if they
 /// have no weight at all.
 pub fn average_color(doc: &Document, indices: &[u32], weights: &[f32]) -> Option<Vec3> {
-    let colors = layer_colors(doc);
+    let looks = layer_looks(doc);
     let (mut sum, mut total) = (Vec3::ZERO, 0.0);
     for (&i, &w) in indices.iter().zip(weights) {
         let i = i as usize;
         let alpha = 1.0 / (1.0 + (-doc.splats().opacities[i]).exp());
-        let m = colors[doc.layer_of()[i] as usize].0;
+        let m = looks[doc.layer_of()[i] as usize].matrix;
         let rgb = (m * sh_dc_to_rgb(doc.splats().sh_dc[i])).clamp(Vec3::ZERO, Vec3::ONE);
         sum += rgb * alpha * w;
         total += alpha * w;
@@ -235,13 +287,13 @@ impl Command for PaintSplats {
     }
 
     fn apply(&mut self, doc: &mut Document) {
-        let colors = layer_colors(doc);
+        let looks = layer_looks(doc);
         let count = self.indices.len();
         let SplatsEdit {
             splats: cloud,
             states,
             layer_of,
-            layers,
+            ..
         } = doc.edit_splats(&self.indices);
         let n = cloud.sh_rest_count;
         let mut before = Before {
@@ -256,30 +308,18 @@ impl Command for PaintSplats {
             before.opacities.push(cloud.opacities[i]);
             let coeffs = &mut cloud.sh_rest[i * n..(i + 1) * n];
             before.rest.extend_from_slice(coeffs);
-            let layer = layer_of[i] as usize;
-
-            if self.paint.recolor {
-                let (m, inverse) = colors[layer];
-                let base = m * sh_dc_to_rgb(cloud.sh_dc[i]);
-                let painted = self.paint.apply(base, w);
-                cloud.sh_dc[i] = rgb_to_sh_dc(inverse * painted);
-                let k = self.paint.rest_factor(w);
-                if k != 1.0 {
-                    coeffs.iter_mut().for_each(|c| *c *= k);
-                }
+            let look = &looks[layer_of[i] as usize];
+            let painted = self
+                .paint
+                .paint_splat(look, cloud.sh_dc[i], cloud.opacities[i], w);
+            cloud.sh_dc[i] = painted.sh_dc;
+            if painted.rest_factor != 1.0 {
+                coeffs.iter_mut().for_each(|c| *c *= painted.rest_factor);
             }
-
-            // Opacity as seen includes the layer's; a layer faded out
-            // completely shows nothing to paint against.
-            let layer_opacity = layers[layer].adjust.opacity;
-            if self.paint.set_opacity && layer_opacity > 1e-4 {
-                let seen = sigmoid(cloud.opacities[i]) * layer_opacity;
-                let painted = self.paint.apply_opacity(seen, w);
-                if painted < MIN_OPACITY {
-                    before.faded.push((i as u32, states[i]));
-                } else {
-                    cloud.opacities[i] = logit(painted / layer_opacity);
-                }
+            if painted.faded {
+                before.faded.push((i as u32, states[i]));
+            } else {
+                cloud.opacities[i] = painted.opacity;
             }
         }
         // Faded-out splats get deleted (and so deselected).

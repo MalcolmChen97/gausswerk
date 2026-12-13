@@ -4,14 +4,16 @@
 //! average color under the brush.
 //!
 //! The GPU finds the splats under the stroke, as for brush selection, and
-//! the app the faces it touches; when the stroke ends their hits come back
-//! to [`Tool::receive_hits`], which weighs each splat (and face corner) by
-//! the brush falloff and makes one undoable edit.
+//! the app the faces it touches. The splats' hits so far come back every
+//! few frames ([`Tool::receive_live_hits`]), and the tool paints them as the
+//! stroke goes ([`live`]), each by the brush falloff; when the stroke ends,
+//! the last of them come back to [`Tool::receive_hits`], with the faces,
+//! which are painted then. The stroke undoes as one step.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview};
-use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
+use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape, Splats, StateChange};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
@@ -22,8 +24,10 @@ use gw_plugin_kit::widgets;
 use rayon::prelude::*;
 
 mod brush;
+mod live;
 
 use self::brush::SegmentGrid;
+use self::live::Painting;
 
 /// The Paint plugin.
 pub struct PaintPlugin;
@@ -70,6 +74,8 @@ struct PaintStroke {
     viewport_px: Vec2,
     /// The stroke's points in viewport pixels.
     points: Vec<Vec2>,
+    /// The splats it painted so far.
+    painting: Painting,
 }
 
 impl Default for PaintTool {
@@ -194,6 +200,7 @@ impl PaintStroke {
             begin,
             finish,
             purpose: self.preview(),
+            live: !self.sample,
             ..SelectionStep::new(SelectionShape::Capsule {
                 a: a.to_array(),
                 b: b.to_array(),
@@ -219,17 +226,43 @@ impl PaintStroke {
         std::iter::once((first, first)).chain(segments)
     }
 
-    /// The finished stroke, ready to weigh what it hit.
+    /// The stroke so far, ready to weigh what it hit.
     fn brush(&self) -> Brush<'_> {
+        self.brush_of(self.segments().collect())
+    }
+
+    /// A brush of the stroke's `segments` (some of them).
+    fn brush_of(&self, segments: Vec<(Vec2, Vec2)>) -> Brush<'_> {
         Brush {
             stroke: self,
-            grid: SegmentGrid::new(self.segments().collect(), self.radius_px),
+            grid: SegmentGrid::new(segments, self.radius_px),
+        }
+    }
+
+    /// Paints the splats `hits` marks as far as the stroke reached them;
+    /// the edit for those that changed, if any.
+    fn paint_hits(&mut self, hits: &[u32], doc: &Document) -> Option<Edit> {
+        // `Painting::update` reads the stroke while changing its painting,
+        // two borrows of `self` at once (one mutable), which Rust refuses:
+        // the painting is taken out for the update and put back.
+        let mut painting = std::mem::take(&mut self.painting);
+        let changed = painting.update(self, hits, doc);
+        self.painting = painting;
+        self.painting.edit(&changed, &self.paint, doc)
+    }
+
+    /// The undo step's name.
+    fn name(&self) -> &'static str {
+        match self.paint {
+            Paint { recolor: true, .. } => self.paint.mode.label(),
+            Paint { opacity, .. } if opacity < paint::MIN_OPACITY => "Fade",
+            _ => "Paint Opacity",
         }
     }
 }
 
-/// A finished stroke with its segments filed by where they are on screen,
-/// for weighing the splats and faces it hit. (`'a`: it borrows the stroke,
+/// A stroke with its segments filed by where they are on screen, for
+/// weighing the splats and faces it hit. (`'a`: it borrows the stroke,
 /// which outlives it.)
 struct Brush<'a> {
     stroke: &'a PaintStroke,
@@ -246,10 +279,7 @@ impl Brush<'_> {
     /// Brush weight of a splat at world position `p`: the falloff at its
     /// distance from the stroke on screen.
     fn weight(&self, p: Vec3) -> f32 {
-        match self.stroke.to_px(p) {
-            Some(px) => self.falloff(self.grid.distance(px)),
-            None => 0.0,
-        }
+        self.stroke.to_px(p).map_or(0.0, |px| self.weight_at(px))
     }
 
     /// Brush weight of a face with world corners `corners`: the falloff at
@@ -577,6 +607,7 @@ impl Tool for PaintTool {
                 view_proj: ctx.view().proj * ctx.view().view,
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
                 points: vec![p],
+                painting: Painting::default(),
             };
             // Picking up looks at the surface, not through it.
             let depth = match ctx.selection().depth {
@@ -612,11 +643,10 @@ impl Tool for PaintTool {
     }
 
     fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
-        let stroke = self.finished.take()?;
-        let brush = stroke.brush();
-        let faces = brush.face_paints(faces, doc);
-        let (indices, weights) = brush.weigh_hits(hits, doc);
+        let mut stroke = self.finished.take()?;
+        let faces = stroke.brush().face_paints(faces, doc);
         if stroke.sample {
+            let (indices, weights) = stroke.brush().weigh_hits(hits, doc);
             // Splats and face corners, by their total weights.
             let total: f32 = weights.iter().sum();
             let splats = paint::average_color(doc, &indices, &weights).map(|c| (c, total));
@@ -630,21 +660,28 @@ impl Tool for PaintTool {
             }
             return None;
         }
-        let name = match stroke.paint {
-            Paint { recolor: true, .. } => stroke.paint.mode.label(),
-            Paint { opacity, .. } if opacity < paint::MIN_OPACITY => "Fade",
-            _ => "Paint Opacity",
-        };
         let paint = stroke.paint;
-        let edit = Edit::Batch(vec![
-            Edit::Paint {
-                splats: indices,
-                weights,
-                paint,
-            },
-            Edit::PaintFaces { faces, paint },
-        ]);
-        Some(Named::new(name, edit, doc))
+        let mut edits: Vec<Edit> = stroke.paint_hits(hits, doc).into_iter().collect();
+        let faded = stroke.painting.faded(&paint, doc);
+        if !faded.is_empty() {
+            edits.push(Edit::SetStates {
+                splats: Splats::Indices(faded),
+                change: StateChange::Delete,
+            });
+        }
+        edits.push(Edit::PaintFaces { faces, paint });
+        Some(Named::new(stroke.name(), Edit::Batch(edits), doc))
+    }
+
+    fn receive_live_hits(
+        &mut self,
+        hits: &[u32],
+        _faces: &FaceHits,
+        doc: &Document,
+    ) -> Option<Named> {
+        let stroke = self.stroke.as_mut().or(self.finished.as_mut())?;
+        let edit = stroke.paint_hits(hits, doc)?;
+        Some(Named::new(stroke.name(), edit, doc))
     }
 
     fn deactivate(&mut self) {
@@ -693,6 +730,7 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(100.0, 100.0),
             points: vec![Vec2::new(20.0, 50.0), Vec2::new(80.0, 50.0)],
+            painting: Painting::default(),
         };
         // NDC (0, 0) is pixel (50, 50): on the stroke.
         let brush = stroke.brush();
@@ -736,6 +774,7 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(w, h),
             points,
+            painting: Painting::default(),
         };
         let side = 2000;
         let mut cloud = gw_core::SplatCloud::with_capacity(side * side, 0);
@@ -755,8 +794,7 @@ mod tests {
         let doc = Document::new(cloud, "timing");
         let hits = vec![u32::MAX; (side * side).div_ceil(32)];
         let start = std::time::Instant::now();
-        let brush = stroke.brush();
-        let (indices, _) = brush.weigh_hits(&hits, &doc);
+        let (indices, _) = stroke.brush().weigh_hits(&hits, &doc);
         eprintln!(
             "{} segments, {} splats hit, {} painted, on {} threads: {:?}",
             stroke.points.len(),
@@ -765,5 +803,18 @@ mod tests {
             rayon::current_num_threads(),
             start.elapsed()
         );
+
+        // Painted as it goes: the update that meets every splat, then one
+        // after the stroke went a step further.
+        let mut stroke = stroke;
+        let start = std::time::Instant::now();
+        let edit = stroke.paint_hits(&hits, &doc);
+        eprintln!("first live update: {:?}", start.elapsed());
+        assert!(edit.is_some());
+        let last = *stroke.points.last().unwrap();
+        stroke.points.push(last + Vec2::new(STEP * r, 0.0));
+        let start = std::time::Instant::now();
+        stroke.paint_hits(&hits, &doc);
+        eprintln!("the next: {:?}", start.elapsed());
     }
 }

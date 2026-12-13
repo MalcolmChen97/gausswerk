@@ -599,8 +599,6 @@ impl GausswerkApp {
         }
     }
 
-    /// [`Self::apply_edit`] if edits can run now; else the instructions
-    /// flash, if editing is paused. Whether it changed the document.
     /// Applies an edit of a live stroke's tool, made while the stroke goes
     /// on or at its end, joining the stroke's one undo step (`key`). The
     /// stroke itself doesn't keep it waiting.
@@ -621,6 +619,8 @@ impl GausswerkApp {
         self.applied(applied, name)
     }
 
+    /// [`Self::apply_edit`] if edits can run now; else the instructions
+    /// flash, if editing is paused. Whether it changed the document.
     fn edit_if_free(&mut self, named: gw_core::Named) -> bool {
         if self.can_edit() {
             self.apply_edit(named)

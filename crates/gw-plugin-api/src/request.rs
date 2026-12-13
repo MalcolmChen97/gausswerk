@@ -86,7 +86,9 @@ pub enum StrokeUse {
     #[default]
     Select,
     /// Handed to the tool that made the stroke ([`crate::Tool::receive_hits`]).
-    /// Meanwhile the hit splats are drawn painted with `preview`, if given.
+    /// Meanwhile the hit splats are drawn painted with `preview`, if given,
+    /// and so are the faces. A live stroke's splats aren't
+    /// ([`SelectionStep::live`]): its tool's edits show them as they are.
     /// With `faces`, the mesh faces the stroke touches anywhere are handed
     /// over too (hidden and locked ones aren't).
     Tool {

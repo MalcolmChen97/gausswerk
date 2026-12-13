@@ -535,7 +535,7 @@ fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
 }
 
 #[test]
-fn paint_brush_recolors_previews_and_picks_up_colors() {
+fn paint_brush_recolors_as_it_goes_and_picks_up_colors() {
     let mut harness = or_skip!(harness());
     let gray = glam::Vec3::splat(0.5);
     let paint = gw_core::paint::Paint::default();
@@ -543,18 +543,23 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     harness.step();
     assert_eq!(green_pixels(&mut harness), 0);
 
-    // While the stroke is drawn, the hit splats are shown painted.
+    // The stroke paints as it goes (its hits come back a few frames later).
     let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
     let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+    let expected = gray.lerp(paint.color, paint.strength);
     press_and_move(&mut harness, a, b);
+    for _ in 0..4 {
+        harness.step();
+    }
+    let center = grid_color(&harness, 0.0, 0.0);
+    assert!(center.abs_diff_eq(expected, 1e-3), "{center}");
     assert!(green_pixels(&mut harness) > 100);
-    assert_eq!(grid_color(&harness, 0.0, 0.0), gray, "not painted yet");
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_1_stroke");
+    assert_eq!(harness.state().history.undo_name(), Some("Paint"));
 
     // On the stroke: at full brush weight; far off it: untouched.
-    let expected = gray.lerp(paint.color, paint.strength);
     let center = grid_color(&harness, 0.0, 0.0);
     assert!(center.abs_diff_eq(expected, 1e-3), "{center}");
     assert_eq!(grid_color(&harness, 0.0, 0.8), gray);
@@ -610,7 +615,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     let regrayed = expected.lerp(gray, paint.strength);
     assert!(center.abs_diff_eq(regrayed, 1e-3), "{center}");
 
-    // Undo takes both strokes back exactly.
+    // Undo takes both strokes back exactly, a step each.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert!(
@@ -620,8 +625,19 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
             .iter()
             .all(|&dc| dc == [0.0; 3])
     );
+}
 
-    // Opacity alone, toward 0: a soft eraser. The preview fades the stroke.
+#[test]
+fn paint_brush_fades_and_escape_takes_a_stroke_back() {
+    let mut harness = or_skip!(harness());
+    let gray = glam::Vec3::splat(0.5);
+    let paint = gw_core::paint::Paint::default();
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+
+    // Opacity alone, toward 0: a soft eraser, fading the stroke as it goes.
     // The options bar's "Color" checkbox (panels have "Color" labels too).
     let recolor = egui_kittest::kittest::By::new()
         .role(egui::accesskit::Role::CheckBox)
@@ -659,4 +675,19 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     assert!(lit_pixels(&mut harness) < shown - 100);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert!((opacity(&harness, 0.0, 0.0) - full).abs() < 1e-6);
+
+    // Escape mid-stroke takes back what it faded so far, leaving no undo
+    // step.
+    let before = doc(&harness).splats().opacities.clone();
+    let undo = harness.state().history.undo_name().map(str::to_owned);
+    press_and_move(&mut harness, a, b);
+    for _ in 0..4 {
+        harness.step();
+    }
+    assert!(opacity(&harness, 0.0, 0.0) < full - 0.1);
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    release(&mut harness, b);
+    settle(&mut harness);
+    assert_eq!(doc(&harness).splats().opacities, before);
+    assert_eq!(harness.state().history.undo_name(), undo.as_deref());
 }
