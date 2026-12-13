@@ -373,7 +373,8 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   per-layer opt-out.
 - The weight of priors against splat depth: one number now; from each view's anchor fit?
 - A sparse field (only bricks near splats), so empty tiles cost nothing.
-- Multithread the flood fill and Surface Nets.
+- The seams' simplify pass works out the whole mesh's quadrics and collapses one at a time;
+  the tiles simplified all but the seams, so a pass over a band around them would do.
 - Color detail in scene units or per tolerance: it counts a color change as so many
   cells of distance, so with Simplify by size, finer cells let colors hold back less.
 - A preview of the grid bounds.

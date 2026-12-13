@@ -1066,20 +1066,20 @@ fn what_no_view_saw_is_filled_with_no_faces_of_its_own() {
         simplify: Width::Cells(0.0),
         ..MeshSettings::default()
     };
-    let open = mesh_seen(dome.clone(), Some(views.clone()), settings);
+    let open = mesh_seen(
+        dome.clone(),
+        Some(views.clone()),
+        MeshSettings {
+            fill_unseen: false,
+            ..settings
+        },
+    );
     assert!(
         facing_in(&open) > 0.2,
         "inside meshed: {}",
         facing_in(&open)
     );
-    let filled = mesh_seen(
-        dome,
-        Some(views),
-        MeshSettings {
-            fill_unseen: true,
-            ..settings
-        },
-    );
+    let filled = mesh_seen(dome, Some(views), settings);
     assert!(
         facing_in(&filled) < 0.01,
         "inside meshed: {}",
@@ -1167,9 +1167,12 @@ fn capped_sphere(deleted: bool) -> SplatCloud {
 
 #[test]
 fn priors_fill_where_the_splats_are_thin_but_not_where_they_were_deleted() {
+    // Without filling what no view saw: the views see little of the inside,
+    // so that would fill the shell the cases without priors measure.
     let settings = MeshSettings {
         cells: Cells::Count(64),
         simplify: Width::Cells(0.0),
+        fill_unseen: false,
         ..MeshSettings::default()
     };
     // The faint cap leaves a hole: empty space floods in, leaving a shell.

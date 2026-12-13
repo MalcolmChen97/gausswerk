@@ -10,7 +10,7 @@ only.
 
 ### Added
 
-- **Splats to Mesh: Fill what no camera saw** (with a capture's views): space none of the
+- **Splats to Mesh: Fill what no camera saw** (with a capture's views, on by default): space none of the
   photos saw counts as inside, so the backs of things (under a deck, behind where the splats
   were cropped, inside walls) aren't meshed. Where that space meets space the photos saw,
   the mesh is left open, as where other splats block.

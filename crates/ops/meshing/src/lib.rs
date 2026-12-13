@@ -220,7 +220,7 @@ impl Default for MeshSettings {
             tile: 0,
             coarse: 0,
             sharpen: true,
-            fill_unseen: false,
+            fill_unseen: true,
         }
     }
 }
