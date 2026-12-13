@@ -10,6 +10,12 @@
 //!   windows, they see the rooms, and the flood would get in (an inner shell
 //!   where the user closed the house off). Stopping them at opaque samples
 //!   doesn't help: they come in through the gaps, not through the splats.
+//! - **Unseen space** (coarse, with `MeshSettings::fill_unseen`): what no
+//!   ray came near ([`unseen()`]). The flood fill doesn't enter it, so it's
+//!   inside, and the faces it alone would make go (`Carving::unseen_fill`).
+//!   It decides only what's inside, never where a surface lies: that stays
+//!   the fine field's, which keeps the coarse lattice's blocks out of the
+//!   mesh.
 //! - **TSDF** (per tile): the samples in a thin tube around each ray, from
 //!   the truncation distance in front of its surface to a cell behind it,
 //!   get their signed distance to the surface's plane (positive in front;
@@ -270,6 +276,8 @@ pub(super) fn near_mass(grid: &Grid, field: &[f32]) -> Vec<bool> {
 
 /// What the views' rays say about a coarse lattice.
 pub(super) struct FreeSpace {
+    /// Per sample: a ray crossed it.
+    pub seen: Vec<bool>,
     /// Per sample: an opaque floater the views saw through.
     pub floaters: Vec<bool>,
     /// Per sample: not opaque, but priors of several views show a surface
@@ -294,7 +302,7 @@ pub(super) fn free_space(
     gate: Option<MassGate>,
     progress: Span,
 ) -> Result<FreeSpace, Cancelled> {
-    let truncation = (TRUNCATION * cell).max(1.5 * grid.cell);
+    let truncation = carve_truncation(grid, cell);
     let counters = || -> Vec<AtomicU32> { (0..grid.len()).map(|_| AtomicU32::new(0)).collect() };
     let (through, hits) = (counters(), counters());
     // Only made if there are priors.
@@ -400,9 +408,41 @@ pub(super) fn free_space(
         }
     }
     Ok(FreeSpace {
+        seen: through.iter().map(|&n| n > 0).collect(),
         floaters,
         prior_solid,
     })
+}
+
+/// How far before the surface it saw a free-space ray stops, on the coarse
+/// lattice `grid` of a lattice with cells `cell` wide: the TSDF's
+/// truncation, and at least short of the coarse cell the surface is in.
+fn carve_truncation(grid: &Grid, cell: f32) -> f32 {
+    (TRUNCATION * cell).max(1.5 * grid.cell)
+}
+
+/// Space no view saw on the coarse lattice `grid` (its opacity `field`):
+/// samples below `level` no ray crossed (`seen`, [`FreeSpace::seen`]) or
+/// came near. Rays stop short of their surface ([`carve_truncation`]), so
+/// seen space reaches that much and a sample further, up to and past the
+/// surfaces seen. The padding counts as seen: the flood fill starts there.
+pub(super) fn unseen(
+    grid: &Grid,
+    field: &[f32],
+    level: f32,
+    seen: &[bool],
+    cell: f32,
+) -> Vec<bool> {
+    // `as` saturates, so a huge truncation can't wrap.
+    let reach = (carve_truncation(grid, cell) / grid.cell).ceil() as usize + 1;
+    let near = crate::field::dilate(seen, grid.n, reach);
+    let mut unseen: Vec<bool> = near
+        .iter()
+        .zip(field)
+        .map(|(&near, &v)| !near && v < level)
+        .collect();
+    crate::field::for_each_pad(grid, |i| unseen[i] = false);
+    unseen
 }
 
 /// The sample of `grid` nearest `p`, if inside.

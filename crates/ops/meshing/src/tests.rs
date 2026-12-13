@@ -10,9 +10,14 @@ use super::*;
 /// Flat splats on a sphere of `radius` (Fibonacci spiral), facing out, in
 /// color `color`.
 fn shell(radius: f32, count: usize, color: Vec3) -> SplatCloud {
+    shell_where(radius, count, color, |_| true)
+}
+
+/// [`shell`], but only where `keep` holds for the direction from the center.
+fn shell_where(radius: f32, count: usize, color: Vec3, keep: impl Fn(Vec3) -> bool) -> SplatCloud {
     let mut cloud = SplatCloud::with_capacity(count, 0);
     let spacing = (4.0 * std::f32::consts::PI * radius * radius / count as f32).sqrt();
-    for n in sphere_directions(count) {
+    for n in sphere_directions(count).filter(|&n| keep(n)) {
         let rot = Quat::from_rotation_arc(Vec3::Z, n);
         cloud.positions.push((n * radius).into());
         cloud
@@ -1037,6 +1042,72 @@ fn views_seeing_through_a_closed_gap_dont_open_the_inside() {
         facing_in(&m) < 0.01,
         "the inside became a surface: {}",
         facing_in(&m)
+    );
+}
+
+/// A dome: the unit sphere without its bottom (below `y = -0.7`), seen by
+/// the views of [`sphere_views`] from above (`y > 2.4`), which can't see
+/// the missing bottom, nor into the dome. Empty space comes in through the
+/// opening, so the inside becomes a surface, unless what no view saw is
+/// filled: then the inside is filled, and where that meets space the views
+/// saw (around the opening, below the dome) the mesh is left open, with no
+/// faces off the sphere.
+#[test]
+fn what_no_view_saw_is_filled_with_no_faces_of_its_own() {
+    let dome = shell_where(1.0, 20_000, Vec3::X, |n| n.y > -0.7);
+    let mut views = sphere_views(1.0);
+    views.views.retain(|v| {
+        let eye = -(v.pose.rotation.inverse() * v.pose.translation);
+        eye.y > 2.4
+    });
+    assert!(views.views.len() >= 4, "{} views", views.views.len());
+    let settings = MeshSettings {
+        cells: Cells::Count(64),
+        simplify: Width::Cells(0.0),
+        ..MeshSettings::default()
+    };
+    let open = mesh_seen(dome.clone(), Some(views.clone()), settings);
+    assert!(
+        facing_in(&open) > 0.2,
+        "inside meshed: {}",
+        facing_in(&open)
+    );
+    let filled = mesh_seen(
+        dome,
+        Some(views),
+        MeshSettings {
+            fill_unseen: true,
+            ..settings
+        },
+    );
+    assert!(
+        facing_in(&filled) < 0.01,
+        "inside meshed: {}",
+        facing_in(&filled)
+    );
+    let off: Vec<f32> = filled
+        .positions
+        .iter()
+        .map(|&p| (Vec3::from(p).length() - 1.0).abs())
+        .collect();
+    let worst = off.iter().copied().fold(0.0, f32::max);
+    assert!(worst < 0.1, "faces off the sphere, {worst} from it");
+    // The area facing out above y = 0.5, which the views saw.
+    let top = |m: &SplatMesh| -> f32 {
+        let p = |i: u32| Vec3::from(m.positions[i as usize]);
+        m.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|t| t.map(p))
+            .filter(|[a, b, c]| (a + b + c).y > 1.5)
+            .map(|[a, b, c]| (b - a).cross(c - a).dot(a + b + c).max(0.0) / (a + b + c).length())
+            .sum()
+    };
+    let (kept, before) = (top(&filled), top(&open));
+    assert!(
+        (kept / before - 1.0).abs() < 0.02,
+        "the top the views saw: area {kept}, {before} without filling"
     );
 }
 

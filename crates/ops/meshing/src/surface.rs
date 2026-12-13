@@ -36,13 +36,15 @@ pub(super) fn cube_id(c: [usize; 3], global: [usize; 3]) -> u64 {
 /// Only edges whose first sample lies in `own` (lattice indices per axis)
 /// get quads; those in `core` are marked. Faces next to the lattice's
 /// padding are left out, so where the lattice cuts through solid the mesh
-/// stays open rather than getting a cap.
+/// stays open rather than getting a cap, and so are faces whose solid sample
+/// `skip` marks.
 pub(super) fn surface_nets(
     field: &[f32],
     grid: &Grid,
     level: f32,
     own: &[Range<usize>; 3],
     core: &[Range<usize>; 3],
+    skip: Option<&[bool]>,
 ) -> Net {
     let [nx, ny, nz] = grid.n;
     // Cubes per axis: between neighbouring samples.
@@ -108,6 +110,11 @@ pub(super) fn surface_nets(
                     let (b, c) = ((a + 1) % 3, (a + 2) % 3);
                     let inside0 = mask & 1 != 0;
                     if inside0 == (mask >> (1 << a) & 1 != 0) || p[b] == 0 || p[c] == 0 {
+                        continue;
+                    }
+                    let mut solid = p;
+                    solid[a] += usize::from(!inside0);
+                    if skip.is_some_and(|s| s[grid.index(solid[0], solid[1], solid[2])]) {
                         continue;
                     }
                     let mut cubes = [p; 4];

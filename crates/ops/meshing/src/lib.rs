@@ -23,8 +23,10 @@
 //!    With the views of the capture the splats were trained from
 //!    ([`MeshSource::views`], see [`views`]), floaters they saw through go,
 //!    and where they saw a surface a TSDF from their depth replaces the
-//!    opacity field, so the surface lies where they saw it. What's inside
-//!    is the same with them or without: they don't seed the flood fill.
+//!    opacity field, so the surface lies where they saw it. They don't seed
+//!    the flood fill, but with [`MeshSettings::fill_unseen`] it stays in
+//!    space they saw: what none of them saw is inside, and where that meets
+//!    space they saw, the mesh is left open, as at blockers.
 //! 3. **Smoothing.** The field is blurred, which rounds off noise and lumps.
 //! 4. **Surface.** Surface Nets: one vertex per lattice cube the level
 //!    crosses, at the mean of the crossings on its edges, and a quad per
@@ -185,6 +187,11 @@ pub struct MeshSettings {
     /// brings back edges and corners the smoothing rounded (if the views
     /// have normal priors; `views::sharpen`).
     pub sharpen: bool,
+    /// With views: space none of them saw counts as inside, so the backs of
+    /// surfaces facing only it (under a deck, past a crop's cut) aren't
+    /// meshed, and where it meets space they saw, the mesh is left open, as
+    /// at blockers. Only when carving: [`EmptySpace::Off`] fills nothing.
+    pub fill_unseen: bool,
 }
 
 impl MeshSettings {
@@ -213,6 +220,7 @@ impl Default for MeshSettings {
             tile: 0,
             coarse: 0,
             sharpen: true,
+            fill_unseen: false,
         }
     }
 }
@@ -608,6 +616,10 @@ impl MeshSource {
                 }
             }
         }
+        let unseen = free
+            .as_ref()
+            .filter(|_| settings.fill_unseen && empty != EmptySpace::Off)
+            .map(|free| views::unseen(&coarse, &field, settings.level(), &free.seen, lattice.cell));
         let mut point_outside = false;
         let empty = match empty {
             EmptySpace::Off => None,
@@ -621,8 +633,15 @@ impl MeshSource {
                 // `as` saturates: NaN and negative widths become 0.
                 let openings = (opening.ceil() as usize).min(MAX_OPENING_SAMPLES).max(gaps);
                 // The views don't seed it (see `views`).
-                let (empty, outside) =
-                    field::empty_space(&field, &coarse, settings.level(), gaps, openings, seed);
+                let (empty, outside) = field::empty_space(
+                    &field,
+                    &coarse,
+                    settings.level(),
+                    gaps,
+                    openings,
+                    seed,
+                    unseen.as_deref(),
+                );
                 point_outside = outside;
                 Some(empty)
             }
@@ -630,6 +649,7 @@ impl MeshSource {
         Ok(Carving {
             empty,
             floaters: free.map(|f| f.floaters),
+            unseen,
             mass,
             coarse,
             factor,

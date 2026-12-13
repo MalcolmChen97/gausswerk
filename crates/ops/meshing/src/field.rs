@@ -1,6 +1,7 @@
 //! The opacity field on a grid: where it lies, laying splats onto it,
 //! carving out empty space and blurring.
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use glam::{Mat3, Vec3};
@@ -450,6 +451,10 @@ fn enclosure(reached: &[bool], solid: &[bool], blocked: &[bool], n: [usize; 3]) 
 /// flood keeping out of narrow gaps elsewhere (between a railing's bars).
 /// Also returns whether `seed` was outside the lattice, so the padding was
 /// used.
+///
+/// The flood doesn't enter `unseen` samples (space no view saw), but they
+/// aren't solid: the gap closing doesn't grow them, and they count as
+/// enclosed, so the tiles fill them (`fill_inside`).
 pub(super) fn empty_space(
     field: &[f32],
     grid: &Grid,
@@ -457,9 +462,10 @@ pub(super) fn empty_space(
     close_gaps: usize,
     close_openings: usize,
     seed: Option<Vec3>,
+    unseen: Option<&[bool]>,
 ) -> (EmptySamples, bool) {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
-    let carved = Carved::new(&solid, grid, close_gaps, seed);
+    let carved = Carved::new(&solid, grid, close_gaps, seed, unseen);
     // Deep: not next to anything unreached.
     let shallow = dilate(
         &carved.flooded.iter().map(|r| !r).collect::<Vec<_>>(),
@@ -467,9 +473,18 @@ pub(super) fn empty_space(
         1,
     );
     let deep = shallow.iter().map(|s| !s).collect();
-    let reached = carved.grown_back(&solid, grid.n, close_gaps);
+    let reached = carved.grown_back(&either(&solid, unseen), grid.n, close_gaps);
     let enclosed = (close_openings > close_gaps)
-        .then(|| enclosed_by(&solid, grid, close_openings, seed, carved.point_outside))
+        .then(|| {
+            enclosed_by(
+                &solid,
+                unseen,
+                grid,
+                close_openings,
+                seed,
+                carved.point_outside,
+            )
+        })
         .flatten()
         .unwrap_or_else(|| enclosure(&reached, &solid, &carved.blocked, grid.n));
     (
@@ -491,6 +506,7 @@ pub(super) fn empty_space(
 /// room would count as enclosed.
 fn enclosed_by(
     solid: &[bool],
+    unseen: Option<&[bool]>,
     grid: &Grid,
     r: usize,
     seed: Option<Vec3>,
@@ -505,19 +521,24 @@ fn enclosed_by(
         global: n,
     };
     let inner = |x: usize, y: usize, z: usize| big.index(x + r, y + r, z + r);
-    let mut wide = vec![false; n.iter().product()];
-    for z in 0..grid.n[2] {
-        for y in 0..grid.n[1] {
-            for x in 0..grid.n[0] {
-                wide[inner(x, y, z)] = solid[grid.index(x, y, z)];
+    let widen = |mask: &[bool]| {
+        let mut wide = vec![false; n.iter().product()];
+        for z in 0..grid.n[2] {
+            for y in 0..grid.n[1] {
+                for x in 0..grid.n[0] {
+                    wide[inner(x, y, z)] = mask[grid.index(x, y, z)];
+                }
             }
         }
-    }
-    let carved = Carved::new(&wide, &big, r, seed);
+        wide
+    };
+    let wide = widen(solid);
+    let wide_unseen = unseen.map(widen);
+    let carved = Carved::new(&wide, &big, r, seed, wide_unseen.as_deref());
     if carved.point_outside != point_outside {
         return None;
     }
-    let reached = carved.grown_back(&wide, n, r);
+    let reached = carved.grown_back(&either(&wide, wide_unseen.as_deref()), n, r);
     let Some(enclosed) = enclosure(&reached, &wide, &carved.blocked, n) else {
         return Some(None);
     };
@@ -542,13 +563,27 @@ struct Carved {
 }
 
 impl Carved {
-    fn new(solid: &[bool], grid: &Grid, close_gaps: usize, seed: Option<Vec3>) -> Self {
+    fn new(
+        solid: &[bool],
+        grid: &Grid,
+        close_gaps: usize,
+        seed: Option<Vec3>,
+        unseen: Option<&[bool]>,
+    ) -> Self {
         let mut blocked = dilate(solid, grid.n, close_gaps);
         // The flood starts in the padding, which mustn't be blocked.
         for_each_pad(grid, |i| blocked[i] = false);
+        // What the flood doesn't enter. `blocked` itself stays the solid's:
+        // `enclosure` seeds the enclosed side from what isn't, which unseen
+        // space must be. (`Cow` holds either a borrowed or an owned slice,
+        // so the common case without views copies nothing.)
+        let walls: Cow<[bool]> = match unseen {
+            Some(unseen) => Cow::Owned(either(&blocked, Some(unseen))),
+            None => Cow::Borrowed(&blocked),
+        };
         let mut stack: Vec<u32> = Vec::new();
         let mut point_outside = false;
-        match seed.map(|p| nearest_open(grid, &blocked, p, close_gaps + 2)) {
+        match seed.map(|p| nearest_open(grid, &walls, p, close_gaps + 2)) {
             Some(Some(i)) => stack.push(i as u32),
             Some(None) => {
                 point_outside = true;
@@ -556,7 +591,8 @@ impl Carved {
             }
             None => for_each_pad(grid, |i| stack.push(i as u32)),
         }
-        let flooded = flood(&blocked, grid.n, stack);
+        let flooded = flood(&walls, grid.n, stack);
+        drop(walls);
         Self {
             blocked,
             flooded,
@@ -566,13 +602,21 @@ impl Carved {
 
     /// As `fill_inside` does on the fine lattice: what the flood reached,
     /// grown back no further than the gap closing took, so not through the
-    /// gaps it closed.
-    fn grown_back(&self, solid: &[bool], n: [usize; 3], close_gaps: usize) -> Vec<bool> {
+    /// gaps it closed, nor into `keep_out` (the solid, and unseen space).
+    fn grown_back(&self, keep_out: &[bool], n: [usize; 3], close_gaps: usize) -> Vec<bool> {
         let mut reached = dilate(&self.flooded, n, close_gaps);
-        for (r, s) in reached.iter_mut().zip(solid) {
+        for (r, s) in reached.iter_mut().zip(keep_out) {
             *r &= !s;
         }
         reached
+    }
+}
+
+/// `mask`, or `also` where there is one.
+fn either(mask: &[bool], also: Option<&[bool]>) -> Vec<bool> {
+    match also {
+        Some(also) => mask.iter().zip(also).map(|(a, b)| *a || *b).collect(),
+        None => mask.to_vec(),
     }
 }
 
@@ -580,7 +624,8 @@ impl Carved {
 /// that a flood fill from the `seed` samples doesn't reach, without passing
 /// gaps narrower than about `2 × close_gaps` samples, become fully opaque.
 /// `seed` is also told whether the sample is on the tile's border. The
-/// flood doesn't enter samples `closed` says are closed.
+/// flood doesn't enter samples `closed` says are closed. Returns the samples
+/// it filled.
 pub(super) fn fill_inside(
     field: &mut [f32],
     grid: &Grid,
@@ -588,7 +633,7 @@ pub(super) fn fill_inside(
     close_gaps: usize,
     seed: impl Fn([usize; 3], bool) -> bool,
     closed: impl Fn([usize; 3]) -> bool,
-) {
+) -> Vec<bool> {
     let solid: Vec<bool> = field.iter().map(|&v| v >= level).collect();
     let mut blocked = dilate(&solid, grid.n, close_gaps);
     for_each_pad(grid, |i| blocked[i] = false);
@@ -615,11 +660,14 @@ pub(super) fn fill_inside(
     // Grow empty space back into the samples the gap closing took from it,
     // but no further than that, so it doesn't leak through the gaps.
     let empty = dilate(&reached, grid.n, close_gaps);
+    let mut filled = vec![false; field.len()];
     for (i, v) in field.iter_mut().enumerate() {
         if !empty[i] && !solid[i] {
             *v = 1.0;
+            filled[i] = true;
         }
     }
+    filled
 }
 
 /// The samples a flood fill from `stack` reaches through samples that
@@ -691,7 +739,7 @@ fn nearest_open(grid: &Grid, blocked: &[bool], p: Vec3, reach: usize) -> Option<
 }
 
 /// Calls `f` with the index of every sample of `grid` in the lattice's padding.
-fn for_each_pad(grid: &Grid, mut f: impl FnMut(usize)) {
+pub(super) fn for_each_pad(grid: &Grid, mut f: impl FnMut(usize)) {
     let [nx, ny, nz] = grid.n;
     for z in 0..nz {
         for y in 0..ny {

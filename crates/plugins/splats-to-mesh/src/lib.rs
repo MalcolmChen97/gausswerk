@@ -843,44 +843,57 @@ impl MeshPanel {
         .on_hover_text(format!(
             "Render the splats' depth from the cameras of “{name}”'s capture: the \
                  surface goes where the photos see it (not around the outermost \
-                 splats), and floaters they saw through go. What's filled as inside \
-                 stays the same."
+                 splats), and floaters they saw through go."
         ));
         let (depth, normals) = (has_priors(doc, layer), has_normals(doc, layer));
-        if depth || normals {
-            ui.add_enabled_ui(self.use_views, |ui| {
-                ui.indent("priors", |ui| {
-                    if depth {
-                        checkbox_line(
-                            ui,
-                            "Fill thin spots from depth priors",
-                            (&mut self.use_priors, d.use_priors),
-                        )
-                        .on_hover_text(
-                            "Where the splats are too faint to show a surface from a \
+        let carving = self.subject != Subject::Open;
+        ui.add_enabled_ui(self.use_views, |ui| {
+            ui.indent("views", |ui| {
+                ui.add_enabled_ui(carving, |ui| {
+                    checkbox_line(
+                        ui,
+                        "Fill what no camera saw",
+                        (&mut self.settings.fill_unseen, d.settings.fill_unseen),
+                    )
+                })
+                .inner
+                .on_hover_text(
+                    "Count space none of the photos saw as inside: the backs of things \
+                     (under a deck, behind where the splats were cropped, inside walls) \
+                     aren't meshed. Where that space meets space the photos saw, the mesh \
+                     is left open.",
+                )
+                .on_disabled_hover_text("Not with Open, which fills nothing.");
+                if depth {
+                    checkbox_line(
+                        ui,
+                        "Fill thin spots from depth priors",
+                        (&mut self.use_priors, d.use_priors),
+                    )
+                    .on_hover_text(
+                        "Where the splats are too faint to show a surface from a \
                                  view, use that photo's depth estimate instead (refit to \
                                  the splats' depth; views that still disagree are left \
                                  out). Only near splats: what you deleted stays deleted.",
-                        );
-                    }
-                    if normals {
-                        checkbox_line(
-                            ui,
-                            "Sharpen with normal priors",
-                            (&mut self.use_normals, d.use_normals),
-                        )
-                        .on_hover_text(
-                            "Use the photos' normal estimates: rays they show grazing \
+                    );
+                }
+                if normals {
+                    checkbox_line(
+                        ui,
+                        "Sharpen with normal priors",
+                        (&mut self.use_normals, d.use_normals),
+                    )
+                    .on_hover_text(
+                        "Use the photos' normal estimates: rays they show grazing \
                                  a surface count less, and the mesh's vertices move onto \
                                  the surfaces the views see, which brings back edges and \
                                  corners that smoothing rounds off (by up to a cell). \
                                  Views whose normals disagree with the splats are left \
                                  out.",
-                        );
-                    }
-                });
+                    );
+                }
             });
-        }
+        });
     }
 }
 

@@ -19,6 +19,9 @@ pub(super) struct Carving {
     pub(super) empty: Option<crate::field::EmptySamples>,
     /// Per coarse sample: a floater the views saw through.
     pub(super) floaters: Option<Vec<bool>>,
+    /// Per coarse sample: space no view saw, which counts as inside
+    /// (`MeshSettings::fill_unseen`; `views::unseen`).
+    pub(super) unseen: Option<Vec<bool>>,
     /// Per coarse sample: near splat mass, where priors may add surface
     /// (`None` without priors).
     pub(super) mass: Option<Vec<bool>>,
@@ -60,6 +63,39 @@ impl Carving {
                 }
             }
         }
+    }
+
+    /// The samples of `grid` (a tile) whose faces go: those `fill_inside`
+    /// `filled` where no view saw (`unseen`), and any but the splats' own
+    /// solid samples (`field` at `level` or above, not filled) within
+    /// `reach` of those. The reach takes in what the gap closing filled
+    /// beside them (a wedge of seen space where unseen space meets a
+    /// surface at a slant) and what the blur makes solid next to them. The
+    /// splats' samples keep their faces, so the mesh opens where unseen
+    /// space meets space the views saw.
+    fn unseen_fill(
+        &self,
+        unseen: &[bool],
+        filled: &[bool],
+        field: &[f32],
+        level: f32,
+        grid: &Grid,
+        reach: usize,
+    ) -> Vec<bool> {
+        let [nx, ny, nz] = grid.n;
+        let mut fill = vec![false; grid.len()];
+        for z in 0..nz {
+            for y in 0..ny {
+                for x in 0..nx {
+                    let i = grid.index(x, y, z);
+                    fill[i] = filled[i] && unseen[self.coarse_of(grid.global_of([x, y, z]))];
+                }
+            }
+        }
+        let near = crate::field::dilate(&fill, grid.n, reach);
+        (0..grid.len())
+            .map(|i| near[i] && (filled[i] || field[i] < level))
+            .collect()
     }
 
     /// Whether lattice sample `g` lies on the enclosed side of the coarse
@@ -236,6 +272,7 @@ impl TileJob<'_> {
         if let Some(tsdf) = tsdf {
             tsdf.blend_into(&mut field, self.level, grid.cell);
         }
+        let mut skip = None;
         if let Some(carving) = self.carving
             && let Some(empty) = &carving.empty
         {
@@ -245,7 +282,7 @@ impl TileJob<'_> {
             // its core, so a tile can have none of those. What the
             // coarse flood found enclosed stays closed, though the tile's
             // finer gap closing would let its flood in (`field::enclosure`).
-            crate::field::fill_inside(
+            let filled = crate::field::fill_inside(
                 &mut field,
                 &grid,
                 self.level,
@@ -261,6 +298,10 @@ impl TileJob<'_> {
                         .is_some_and(|e| carving.is_enclosed(e, grid.global_of(p)))
                 },
             );
+            skip = carving.unseen.as_deref().map(|unseen| {
+                let reach = settings.close_gaps + 2;
+                carving.unseen_fill(unseen, &filled, &field, self.level, &grid, reach)
+            });
         }
         progress.set(0.5)?;
         crate::field::blur(
@@ -269,8 +310,15 @@ impl TileJob<'_> {
             settings.smoothing,
             progress.span(0.5, 0.6),
         )?;
-        let net = crate::surface::surface_nets(&field, &grid, self.level, &own, &self.core);
-        drop(field);
+        let net = crate::surface::surface_nets(
+            &field,
+            &grid,
+            self.level,
+            &own,
+            &self.core,
+            skip.as_deref(),
+        );
+        drop((field, skip));
         if net.indices.is_empty() {
             return Ok(None);
         }
