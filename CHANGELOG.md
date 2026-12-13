@@ -174,6 +174,8 @@ only.
   ("Tools · Clean up"), and shows a rail button's own icon: Crop there didn't look like the
   rail's. A rail button's tooltip names its group above its name.
 - A file whose reader crashes is reported as an error, instead of loading forever.
+- Splats to Mesh keeps its capture options (the views, the priors) after converting a whole
+  layer, which the mesh hides, so they can be changed for Update.
 - Sandboxed plugins: the errors saying when edits, jobs and the app's actions can be asked
   for name every call that allows them (`answered`, and a tool's `key`, `picked` and
   `gizmo-moved`).

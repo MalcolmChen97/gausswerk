@@ -830,7 +830,17 @@ impl MeshPanel {
     /// The option to use a capture's views, if `layer`, the one meshed, has
     /// a capture.
     fn capture_ui(&mut self, ui: &mut egui::Ui, doc: &Document, layer: usize) {
-        let Some(layer) = self.capture_layer(doc, layer) else {
+        // The layer meshed last counts while hidden: its mesh hid it ("Hide
+        // the splats"), and Update undoes that before meshing it again.
+        let hidden_by_mesh = self.meshed == Some(layer)
+            && doc
+                .layers()
+                .get(layer)
+                .is_some_and(|l| !l.is_shown() && !l.is_mesh() && l.capture.is_some());
+        let Some(layer) = self
+            .capture_layer(doc, layer)
+            .or(hidden_by_mesh.then_some(layer))
+        else {
             return;
         };
         let name = &doc.layers()[layer].name;
