@@ -274,6 +274,21 @@ fn crosshair(painter: &egui::Painter, at: egui::Pos2) {
     }
 }
 
+/// Where Stamp copies from, `at`, when it's outside `rect`: an arrow at
+/// the edge, pointing toward it.
+fn off_view_arrow(painter: &egui::Painter, rect: egui::Rect, at: egui::Pos2) {
+    let tip = rect.shrink(14.0).clamp(at);
+    let dir = (at - tip).normalized();
+    let side = dir.rot90();
+    let points = vec![
+        tip + dir * 8.0,
+        tip - dir * 6.0 + side * 7.0,
+        tip - dir * 6.0 - side * 7.0,
+    ];
+    let outline = Stroke::new(1.5, Color32::BLACK);
+    painter.add(egui::Shape::convex_polygon(points, Color32::WHITE, outline));
+}
+
 fn to_color32(c: Vec3) -> Color32 {
     let [r, g, b] = c
         .clamp(Vec3::ZERO, Vec3::ONE)
@@ -550,7 +565,8 @@ impl PaintTool {
         let rect = ctx.response().rect;
         let ppp = ctx.ui().ctx().pixels_per_point();
         // Where Stamp copies from: during a stroke, what it copies under the
-        // brush's center; else the source.
+        // brush's center; else the source. Outside the view, an arrow at
+        // its edge points to it.
         if self.effect == Effect::Stamp {
             let view = ctx.view();
             let viewport_px = Vec2::new(rect.width(), rect.height()) * ppp;
@@ -565,8 +581,10 @@ impl PaintTool {
                     .and_then(|s| project(view.proj * view.view, viewport_px, s.point))
                     .map(|px| rect.min + egui::Vec2::from((px / ppp).to_array())),
             };
-            if let Some(at) = at {
-                crosshair(ctx.painter(), at);
+            match at {
+                Some(at) if rect.contains(at) => crosshair(ctx.painter(), at),
+                Some(at) => off_view_arrow(ctx.painter(), rect, at),
+                None => {}
             }
         }
     }
@@ -902,6 +920,7 @@ impl Tool for PaintTool {
                         stroke.stamping = Some(Stamping {
                             offset,
                             cells: None,
+                            off_view: false,
                         });
                     }
                     Err(why) => {
@@ -926,6 +945,16 @@ impl Tool for PaintTool {
         let last = *stroke.points.last().expect("a stroke has a point");
         let p = pointer.map_or(last, |pos| Vec2::from(ctx.to_viewport_px(pos)));
         let finish = !primary_down;
+        let off_view = stroke
+            .stamping
+            .as_ref()
+            .is_some_and(|s| !stroke.in_view(p + s.offset));
+        if let Some(stamping) = &mut stroke.stamping {
+            if off_view && !stamping.off_view && !finish {
+                ctx.say("Stamp's source left the view: nothing is copied there.");
+            }
+            stamping.off_view = off_view;
+        }
         // (A step where the pointer is, once a blend's radius came, so the
         // preview blends without waiting for the pointer to move.)
         let learnt = std::mem::take(&mut self.blend_radius_learnt);

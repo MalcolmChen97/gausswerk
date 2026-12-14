@@ -85,10 +85,11 @@ only.
   it started, each splat those of the splat seen there, its view-dependent color too (to
   cover a blemish with texture from beside it). **Aligned** (on by default) keeps that
   offset for the strokes after; off, each stroke starts copying at the source. A crosshair
-  shows the source, and what a stroke copies while it goes. The source stays put when the
+  shows the source, and what a stroke copies while it goes; off the view, an arrow at its
+  edge points to it. The source stays put when the
   view moves; strokes copy what's in view, from the active layer: a stroke that would start
-  copying from outside the view is refused, and one whose source leaves it says why it
-  copied nothing. Splats only.
+  copying from outside the view is refused, and one whose source leaves the view says so.
+  Splats only.
 
 ### Changed
 

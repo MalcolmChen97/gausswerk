@@ -49,6 +49,9 @@ pub(crate) struct Stamping {
     pub(crate) offset: Vec2,
     /// The cells the preview copied from, once the stroke ended.
     pub(crate) cells: Option<StampCells>,
+    /// Where the brush's center copies from is outside the view now
+    /// (nothing is copied there): said once each time it leaves.
+    pub(crate) off_view: bool,
 }
 
 impl PaintStroke {
@@ -167,6 +170,7 @@ mod tests {
             stamping: Some(Stamping {
                 offset,
                 cells: None,
+                off_view: false,
             }),
         };
         (Document::new(cloud, "stamp"), stroke)

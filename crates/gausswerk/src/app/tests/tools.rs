@@ -766,6 +766,50 @@ fn paint_stamp_refuses_a_source_outside_the_view() {
     );
 }
 
+/// A Stamp stroke whose source leaves the view while it's dragged says so
+/// as it leaves.
+#[test]
+fn paint_stamp_says_when_its_source_leaves_the_view() {
+    let mut harness = or_skip!(harness());
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    harness.get_by_label("Stamp").click();
+    harness.step();
+    let at = |harness: &Harness<'_, GausswerkApp>, x: f32| {
+        screen_pos(harness, glam::Vec3::new(x, 0.0, 0.0))
+    };
+    let source = at(&harness, 0.0);
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    click_and_pick(&mut harness, source, Modifiers::COMMAND);
+    set_modifiers(&mut harness, Modifiers::NONE);
+
+    // From 0.6, copying from 0.0; dragged to the view's edge on the
+    // source's side, where what it copies is past the edge.
+    let rect = harness.state().viewport.rect;
+    let a = at(&harness, 0.6);
+    let offset = source - a;
+    let b = rect.shrink(8.0).clamp(source + offset * 100.0);
+    assert!(!rect.contains(b + offset), "{b:?} + {offset:?} in {rect:?}");
+    press_and_move(&mut harness, a, b);
+    harness.step();
+    assert_eq!(
+        harness.state().toasts.status,
+        "Stamp's source left the view: nothing is copied there."
+    );
+    // An arrow at the view's edge, white, points toward it.
+    let tip = rect.shrink(14.0).clamp(b + offset);
+    let inside = tip - (b + offset - tip).normalized() * 2.0;
+    let white = |p: [u8; 4]| p[..3].iter().all(|&c| c > 230);
+    let p = pixel_at(&mut harness, inside);
+    assert!(white(p), "{p:?}");
+    // (And not the view's own color there.)
+    let side = (b + offset - tip).normalized().rot90() * 20.0;
+    let p = pixel_at(&mut harness, inside + side);
+    assert!(!white(p), "{p:?}");
+    release(&mut harness, b);
+    settle(&mut harness);
+}
+
 /// Blend looks at the surface, as Stamp does: with the depth limit off, the
 /// grid behind the one in front keeps its colors.
 #[test]
