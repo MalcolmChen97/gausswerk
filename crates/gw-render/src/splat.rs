@@ -11,7 +11,7 @@ use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
 
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
-use crate::blend::{BlendFrame, BlendGrid, BlendPipelines, CellsReadback, PreviewInputs};
+use crate::blend::{BlendGrid, BlendPipelines, CellsReadback};
 use crate::compute::dispatch_size;
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
@@ -22,7 +22,7 @@ use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
     SelectionBuffers, SelectionRequest, SurfaceKey,
 };
-use crate::stamp::{StampFrame, StampGrid, StampPipelines, StampReadback};
+use crate::stamp::{StampGrid, StampPipelines, StampReadback};
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
@@ -30,6 +30,7 @@ pub(crate) mod bake_light;
 pub use self::bake_light::{LIGHT_BAKED_FLOATS, LightBakeJob};
 pub(crate) mod contact_shadows;
 mod layouts;
+mod paint_previews;
 mod queries;
 pub(crate) mod sky_light;
 mod soft;
@@ -813,107 +814,6 @@ impl SplatRenderer {
         self.sorter.encode(encoder, &splats.sort);
     }
 
-    /// Records Blend's preview passes (`crate::blend`) if a paint stroke
-    /// blends, and returns whether it did. A stroke that doesn't blend
-    /// lets go of the table.
-    fn encode_blend(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        splats: &mut GpuSplats,
-        frame: &FrameParams,
-    ) -> bool {
-        let preview = frame.paint_preview;
-        let radius = preview.and_then(|p| p.blend);
-        let Some(radius) = radius.filter(|r| r.is_finite() && *r > 0.0) else {
-            splats.blend = None;
-            return false;
-        };
-        let blend = BlendFrame {
-            radius,
-            view: frame.view,
-            proj: frame.proj,
-            degree: frame.max_sh_degree,
-            only_selected: preview.is_some_and(|p| p.only_selected),
-        };
-        // (Taken out while `inputs` borrows the splats' buffers.)
-        let grid = splats.blend.take();
-        let inputs = preview_inputs(splats);
-        let mut grid = grid.unwrap_or_else(|| BlendGrid::first(device, &self.blend, &inputs));
-        let step = frame.selection.as_ref();
-        let encoded = grid.encode(
-            device,
-            queue,
-            encoder,
-            &self.blend,
-            &inputs,
-            blend,
-            step.is_some(),
-            step.is_some_and(|s| s.begin),
-        );
-        let cells = step
-            .is_some_and(|s| s.finish)
-            .then(|| grid.read_cells(device, encoder, &inputs));
-        splats.blend = Some(grid);
-        if let Some(cells) = cells {
-            splats.blend_cells = cells;
-        }
-        encoded
-    }
-
-    /// Records Stamp's preview passes (`crate::stamp`) if a paint stroke
-    /// stamps, and returns whether it did. A stroke that doesn't stamp lets
-    /// go of its cells.
-    fn encode_stamp(
-        &self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        splats: &mut GpuSplats,
-        frame: &FrameParams,
-    ) -> bool {
-        let preview = frame.paint_preview;
-        let Some(offset) = preview.and_then(|p| p.stamp).filter(|o| o.is_finite()) else {
-            splats.stamp = None;
-            return false;
-        };
-        let grid = splats.stamp.take().filter(|g| g.fits(frame.viewport_px));
-        let inputs = preview_inputs(splats);
-        let mut grid = grid.unwrap_or_else(|| {
-            StampGrid::new(device, &self.blend.layout, &inputs, frame.viewport_px)
-        });
-        let step = frame.selection.as_ref();
-        let stamp = StampFrame {
-            offset,
-            view: frame.view,
-            proj: frame.proj,
-            viewport_px: frame.viewport_px,
-            degree: frame.max_sh_degree,
-            only_selected: preview.is_some_and(|p| p.only_selected),
-            // A step says which layer the stroke hits; between steps, the
-            // last one's.
-            layer: step.map(|s| s.layer).or_else(|| grid.layer()).flatten(),
-        };
-        let encoded = grid.encode(
-            queue,
-            encoder,
-            &self.stamp,
-            &inputs,
-            stamp,
-            step.is_some(),
-            step.is_some_and(|s| s.begin),
-        );
-        let cells = step
-            .is_some_and(|s| s.finish)
-            .then(|| grid.read_cells(device, encoder));
-        splats.stamp = Some(grid);
-        if let Some(cells) = cells {
-            splats.stamp_cells = cells;
-        }
-        encoded
-    }
-
     /// The frame's uniforms, for `frame` of `splats`: `groups` are the
     /// workgroups (x, y) a pass over every splat dispatches.
     fn frame_uniforms(
@@ -1303,28 +1203,6 @@ fn write_layers(queue: &wgpu::Queue, splats: &GpuSplats, frame: &FrameParams) ->
         queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
     }
     layers
-}
-
-/// The buffers the paint previews' passes read and write (`crate::blend`,
-/// `crate::stamp`).
-fn preview_inputs(splats: &GpuSplats) -> PreviewInputs<'_> {
-    let selection = &splats.selection;
-    PreviewInputs {
-        layers: &splats.layers,
-        centers: &splats.centers,
-        sh: &splats.sh,
-        state: &splats.state,
-        hits: &selection.hits,
-        count: splats.count,
-        capacity: splats.capacity,
-        sh_words: splats.sh_words,
-        sh_degree: splats.sh_degree,
-        hits_at: [
-            selection.weights_at,
-            selection.colors_at,
-            selection.bases_at,
-        ],
-    }
 }
 
 #[cfg(test)]
