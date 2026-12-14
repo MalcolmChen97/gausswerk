@@ -42,6 +42,7 @@
   | Crate | Test | Variables |
   |---|---|---|
   | gausswerk | `large_scene_selection_timing` (selection, transforms, duplicate, hide) | `_PLY` |
+  | gausswerk | `large_scene_paint_timing` (frame times of a brush selection and of a Paint stroke, and from release to the edit; `RAYON_NUM_THREADS=1` as on the single-threaded web) | `_PLY` |
   | gausswerk | `real_scene_walk`, `real_scene_relit` | `_PLY`, `_UP` (+z for the house), `_UNITS` |
   | gausswerk | `real_project_pick_latency`, `real_project_contact_shadows` | `_PROJECT` |
   | gausswerk | `real_mesh_renders` (DamagedHelmet works) | `_MESH`, `_HDRI`, `_UP`, `_YAW`, `_PITCH`, `_ZOOM` |

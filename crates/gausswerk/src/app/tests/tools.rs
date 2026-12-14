@@ -718,3 +718,57 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let after = lit_pixels(&mut harness);
     assert!(after > faded + 100, "{after}, faded {faded}");
 }
+
+/// Paint timing on a real scene: a slow stroke across the view as a brush
+/// selection, then as a Paint stroke, frame by frame, and the frames from
+/// its release until its edit is made.
+/// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture large_scene_paint_timing`
+#[test]
+#[ignore = "needs GAUSSWERK_TEST_PLY"]
+fn large_scene_paint_timing() {
+    let path = scene_var!("GAUSSWERK_TEST_PLY");
+    let mut cloud = scene_ply(&path);
+    eprintln!("{} splats", cloud.len());
+    // In Morton order, as the app opens files.
+    let order = cloud.morton_order();
+    cloud.permute(&order);
+    let mut harness = or_skip!(harness_with(cloud));
+    let view = harness.state().viewport.rect;
+    let y = view.center().y;
+    let (a, b) = (pos2(view.left() + 50.0, y), pos2(view.right() - 50.0, y));
+    let stroke = |harness: &mut Harness<'_, GausswerkApp>, label: &str| {
+        harness.event(Event::PointerMoved(a));
+        harness.step();
+        harness.event(Event::PointerButton {
+            pos: a,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+        let mut frames = Vec::new();
+        for k in 1..=60 {
+            harness.event(Event::PointerMoved(a + (b - a) * (k as f32 / 60.0)));
+            let t = std::time::Instant::now();
+            harness.step();
+            frames.push(t.elapsed());
+        }
+        let t = std::time::Instant::now();
+        release(harness, b);
+        settle(harness);
+        let end = t.elapsed();
+        let total: std::time::Duration = frames.iter().sum();
+        frames.sort();
+        eprintln!(
+            "{label}: 60 frames in {total:?}: median {:?}, 90th percentile {:?}, max {:?}; release to edit {end:?}",
+            frames[30], frames[54], frames[59]
+        );
+    };
+    rail_pick(&mut harness, "Brush Select (Q)");
+    harness.step();
+    stroke(&mut harness, "brush select");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    stroke(&mut harness, "paint");
+}
