@@ -190,7 +190,7 @@ Read these for more:
   (`Named::new(name, edit, doc)`). With `live: true` on its steps, the tool gets the
   hits so far every few frames while the stroke goes on, in `receive_live_hits`, to edit
   as the pointer moves: those edits and the last one undo as one step, and cancelling the
-  stroke undoes them; its splats then show those edits rather than the `preview`. A panel asks for a filter's hits instead (`Request::Hits`, below).
+  stroke undoes them. A panel asks for a filter's hits instead (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar).

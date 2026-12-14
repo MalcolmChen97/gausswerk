@@ -77,9 +77,6 @@ only.
 
 ### Changed
 
-- **Paint paints as you drag**: each splat shows the color (or opacity) it ends up with,
-  the brush's soft edge included, while the stroke goes on, rather than at full strength
-  until the stroke ends. The stroke is still one undo step; Escape mid-stroke takes it back.
 - Placement's fields for a selection apply when a field's edit ends, each edit one undo
   step, as the layer's do: there's no Apply button, and the gizmo moves with the selection.
 - A splat or mesh file opened as a new scene starts looking as captured: it takes the last
@@ -102,8 +99,7 @@ only.
   the pointer moves. Those edits and the one made from the stroke's last hits are one undo
   step, and cancelling the stroke undoes them. `gw_core::History::apply_merged` joins
   edits made with the same `MergeKey` into one step that way, keeping splats whose values
-  are set again and again once. A live stroke's splats aren't drawn with `StrokeUse::Tool`'s
-  `preview` (the tool's edits show them); its faces are. `gw_core::paint::Paint::paint_splat`
+  are set again and again once. `gw_core::paint::Paint::paint_splat`
   (with `layer_looks`) gives what painting makes of one splat, as the Paint tool does.
 - **Breaking: `SelectionStep` has a new field, `live`**: build one with
   `..SelectionStep::new(shape)`, as the docs say, and it's `false`.

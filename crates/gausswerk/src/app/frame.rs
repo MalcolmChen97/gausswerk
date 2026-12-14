@@ -300,11 +300,7 @@ impl GausswerkApp {
                 .as_ref()
                 .filter(|p| p.tool.is_none() && p.answer_to.is_none())
                 .map(|p| p.mode),
-            // A live stroke's tool paints the splats itself: drawn painted
-            // again, they'd show the paint twice. (Its faces keep the preview.)
-            paint_preview: (self.selecting.pending.as_ref())
-                .filter(|p| p.merge.is_none())
-                .and_then(|p| p.paint),
+            paint_preview: self.selecting.pending.as_ref().and_then(|p| p.paint),
             hide_selection: !tint_selected,
             layers,
             selection_transform,
