@@ -596,27 +596,29 @@ fn a_paint_preview_mixes_toward_each_splats_own_color() {
             ..Default::default()
         })
     };
-    let previews = |begin| Previews {
-        stroke: Some((
-            SelectionRequest {
-                shape: SelectionShape::Capsule {
-                    a: center,
-                    b: center,
-                    radius: 10.0,
+    let previews = |begin: Option<bool>| Previews {
+        stroke: begin.map(|begin| {
+            (
+                SelectionRequest {
+                    shape: SelectionShape::Capsule {
+                        a: center,
+                        b: center,
+                        radius: 10.0,
+                    },
+                    whole_gaussian: false,
+                    depth: DepthLimit::Off,
+                    begin,
+                    finish: false,
+                    live: false,
+                    layer: None,
+                    falloff: Some(crate::Falloff {
+                        hardness: 1.0,
+                        span: 1.0,
+                    }),
                 },
-                whole_gaussian: false,
-                depth: DepthLimit::Off,
-                begin,
-                finish: false,
-                live: false,
-                layer: None,
-                falloff: Some(crate::Falloff {
-                    hardness: 1.0,
-                    span: 1.0,
-                }),
-            },
-            SelectionMode::Set,
-        )),
+                SelectionMode::Set,
+            )
+        }),
         paint: Some(paint),
         ..Default::default()
     };
@@ -628,10 +630,11 @@ fn a_paint_preview_mixes_toward_each_splats_own_color() {
         &renderer,
         &mut splats,
         layer(),
-        previews(true),
+        previews(Some(true)),
     );
     assert!(plain[0] > 50 && plain[0] == plain[2], "{plain:?}");
-    // Halfway (strength 0.5) toward red.
+    // Halfway (strength 0.5) toward red, in a frame without a step of the
+    // stroke: colors come in as the tool works them out.
     splats.set_paint_colors(&device, &queue, &[0], &[[1.0, 0.0, 0.0]]);
     let mixed = render_center_with(
         &device,
@@ -639,7 +642,7 @@ fn a_paint_preview_mixes_toward_each_splats_own_color() {
         &renderer,
         &mut splats,
         layer(),
-        previews(false),
+        previews(None),
     );
     let ratio = |c: u8, p: u8| f32::from(c) / f32::from(p);
     assert!(

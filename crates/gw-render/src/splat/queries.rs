@@ -104,6 +104,8 @@ impl GpuSplats {
     ) {
         self.selection
             .set_paint_colors(device, queue, splats, colors);
+        // Shaded again: the projection is kept while nothing it reads changes.
+        self.projected_for = None;
     }
 
     /// Once a pick ([`super::FrameParams::pick`]) has been read back: the view-space
