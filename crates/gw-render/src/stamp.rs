@@ -1,9 +1,9 @@
 //! Stamp's preview on the GPU (`stamp.wgsl`, which says how it works): a
 //! paint stroke with [`PaintPreview::stamp`] draws each splat it reaches
 //! moving toward the colors of the splat seen that far off on screen, as
-//! the Paint tool's edit will leave it. The splats it copies from are found
-//! once per stroke, in cells across the viewport, which are read back when
-//! it ends ([`StampCells`]).
+//! the Paint tool's edit will leave it. The splats it copies from are those
+//! the selection's surface image shows at each pixel, copied once per stroke
+//! into cells, which are read back when it ends ([`StampCells`]).
 //!
 //! [`PaintPreview::stamp`]: gw_core::paint::PaintPreview::stamp
 
@@ -12,7 +12,7 @@ use gw_core::paint::StampCells;
 
 use crate::blend::{PreviewInputs, PreviewParams};
 use crate::compute::{buffer_entry, dispatch_size};
-use crate::readback::Readback;
+use crate::readback::{Readback, padded_row};
 
 /// The WGSL of the stamp passes.
 pub(crate) const SOURCE: &str = concat!(
@@ -23,8 +23,7 @@ pub(crate) const SOURCE: &str = concat!(
 
 /// The stamp passes, made once per renderer.
 pub(crate) struct StampPipelines {
-    nearest: wgpu::ComputePipeline,
-    owners: wgpu::ComputePipeline,
+    keep: wgpu::ComputePipeline,
     colors: wgpu::ComputePipeline,
 }
 
@@ -51,8 +50,7 @@ impl StampPipelines {
             })
         };
         Self {
-            nearest: pass("nearest"),
-            owners: pass("owners"),
+            keep: pass("keep"),
             colors: pass("colors"),
         }
     }
@@ -67,6 +65,8 @@ pub(crate) struct StampFrame {
     pub view: Mat4,
     pub proj: Mat4,
     pub viewport_px: [f32; 2],
+    /// The selection's surface image's size (`SelectFrame::size`).
+    pub size: [u32; 2],
     /// The SH degree drawn.
     pub degree: u32,
     pub only_selected: bool,
@@ -75,32 +75,31 @@ pub(crate) struct StampFrame {
     pub layer: Option<u16>,
 }
 
-/// A stroke's cells (`grid` in `stamp.wgsl`), for a viewport size.
+/// A stroke's cells (`grid` in `stamp.wgsl`), a pixel each of the
+/// selection's surface image.
 pub(crate) struct StampGrid {
     grid: wgpu::Buffer,
     /// Cells across and down.
     size: [u32; 2],
+    /// Cells a row holds in `grid`: `size[0]` padded as a texture copy's
+    /// rows are.
+    stride: u32,
     params: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     /// What the cells hold sources for; `None` until filled.
     filled_for: Option<StampFrame>,
 }
 
-/// Cells across and down a viewport `viewport_px` big.
-fn cells_for(viewport_px: [f32; 2]) -> [u32; 2] {
-    viewport_px.map(|v| ((v / StampCells::CELL).ceil() as u32).max(1))
-}
-
 impl StampGrid {
-    /// Cells for `inputs` across a viewport `viewport_px` big.
+    /// Cells for `inputs` across a surface image `size` big.
     pub(crate) fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         inputs: &PreviewInputs<'_>,
-        viewport_px: [f32; 2],
+        size: [u32; 2],
     ) -> Self {
-        let size = cells_for(viewport_px);
-        let cells = u64::from(size[0]) * u64::from(size[1]);
+        let stride = padded_row(size[0], 4) / 4;
+        let cells = u64::from(stride) * u64::from(size[1]);
         let grid = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("stamp cells"),
             size: (2 * cells + u64::from(inputs.hit_words())) * 4,
@@ -131,15 +130,16 @@ impl StampGrid {
         Self {
             grid,
             size,
+            stride,
             params,
             bind_group,
             filled_for: None,
         }
     }
 
-    /// Whether the cells are for a viewport `viewport_px` big.
-    pub(crate) fn fits(&self, viewport_px: [f32; 2]) -> bool {
-        self.size == cells_for(viewport_px)
+    /// Whether the cells are for a surface image `size` big.
+    pub(crate) fn fits(&self, size: [u32; 2]) -> bool {
+        self.size == size
     }
 
     /// The layer the cells were last filled from, if they were.
@@ -150,7 +150,8 @@ impl StampGrid {
     /// Records this frame's stamp passes, if there's anything to do: on a
     /// frame that took a stroke's step (`stepped`), or that fills the
     /// cells again (a new stroke, `begin`, or another offset, view or
-    /// layer). Returns whether it recorded them.
+    /// layer) from `ids`, the selection's surface image's splats, drawn
+    /// for this frame. Returns whether it recorded them.
     #[expect(
         clippy::too_many_arguments,
         reason = "the GPU handles, the splats' buffers and the frame's stamp"
@@ -162,6 +163,7 @@ impl StampGrid {
         pipelines: &StampPipelines,
         inputs: &PreviewInputs<'_>,
         stamp: StampFrame,
+        ids: &wgpu::Texture,
         stepped: bool,
         begin: bool,
     ) -> bool {
@@ -172,6 +174,18 @@ impl StampGrid {
         if fills {
             // (Also forgets which splats have colors: the hits' are theirs.)
             encoder.clear_buffer(&self.grid, 0, None);
+            encoder.copy_texture_to_buffer(
+                ids.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &self.grid,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(self.stride * 4),
+                        rows_per_image: None,
+                    },
+                },
+                ids.size(),
+            );
             self.filled_for = Some(stamp);
         }
         let [vw, vh] = stamp.viewport_px;
@@ -181,7 +195,7 @@ impl StampGrid {
                 self.size[0],
                 self.size[1],
                 stamp.layer.map_or(u32::MAX, u32::from),
-                0,
+                self.stride,
             ],
             ..PreviewParams::new(
                 inputs,
@@ -192,16 +206,16 @@ impl StampGrid {
             )
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-        let splats = dispatch_size(inputs.count.div_ceil(256));
+        let cells = dispatch_size((self.stride * self.size[1]).div_ceil(256));
         let words = dispatch_size(inputs.hit_words().div_ceil(256));
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("stamp"),
             timestamp_writes: None,
         });
         pass.set_bind_group(0, &self.bind_group, &[]);
-        let fill = [(&pipelines.nearest, splats), (&pipelines.owners, splats)];
+        let keep = (&pipelines.keep, cells);
         let colors = (&pipelines.colors, words);
-        let passes = fill.into_iter().filter(|_| fills).chain([colors]);
+        let passes = [keep].into_iter().filter(|_| fills).chain([colors]);
         for (pipeline, (x, y)) in passes {
             pass.set_pipeline(pipeline);
             pass.dispatch_workgroups(x, y, 1);
@@ -217,12 +231,13 @@ impl StampGrid {
         encoder: &mut wgpu::CommandEncoder,
     ) -> Option<StampReadback> {
         self.filled_for?;
-        let cells = u64::from(self.size[0]) * u64::from(self.size[1]) * 4;
+        let cells = u64::from(self.stride) * u64::from(self.size[1]) * 4;
         let mut readback = Readback::new(device, "stamp cells readback", cells);
-        readback.copy_part(encoder, &self.grid, cells, 0, cells);
+        readback.copy_part(encoder, &self.grid, 0, 0, cells);
         Some(StampReadback {
             readback,
             size: self.size,
+            stride: self.stride,
         })
     }
 }
@@ -231,6 +246,8 @@ impl StampGrid {
 pub(crate) struct StampReadback {
     readback: Readback,
     size: [u32; 2],
+    /// Cells a row holds in the readback (`StampGrid::stride`).
+    stride: u32,
 }
 
 impl StampReadback {
@@ -245,10 +262,13 @@ impl StampReadback {
         let Some(bytes) = self.readback.poll(device) else {
             return (!self.readback.busy()).then_some(None);
         };
-        // The GPU keeps `u32::MAX - index`, 0 for none (`stamp.wgsl`).
-        let splats = bytemuck::pod_collect_to_vec::<u8, u32>(&bytes)
-            .into_iter()
-            .map(|v| if v == 0 { u32::MAX } else { u32::MAX - v })
+        // The GPU keeps `u32::MAX - index`, 0 for none (`stamp.wgsl`),
+        // in rows padded to `stride`.
+        let words = bytemuck::pod_collect_to_vec::<u8, u32>(&bytes);
+        let splats = words
+            .chunks(self.stride as usize)
+            .flat_map(|row| &row[..self.size[0] as usize])
+            .map(|&v| if v == 0 { u32::MAX } else { u32::MAX - v })
             .collect();
         Some(Some(StampCells {
             size: self.size,

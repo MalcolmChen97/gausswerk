@@ -3,6 +3,7 @@
 
 use super::{FrameParams, GpuSplats, SplatRenderer};
 use crate::blend::{BlendFrame, BlendGrid, PreviewInputs};
+use crate::selection::{SelectFrame, SurfaceKey};
 use crate::stamp::{StampFrame, StampGrid};
 
 impl SplatRenderer {
@@ -57,7 +58,8 @@ impl SplatRenderer {
 
     /// Records Stamp's preview passes (`crate::stamp`) if a paint stroke
     /// stamps, and returns whether it did. A stroke that doesn't stamp lets
-    /// go of its cells.
+    /// go of its cells. Stamp copies from the splats the selection's surface
+    /// image shows, drawn here for `surface` if it isn't yet.
     pub(super) fn encode_stamp(
         &self,
         device: &wgpu::Device,
@@ -65,23 +67,31 @@ impl SplatRenderer {
         encoder: &mut wgpu::CommandEncoder,
         splats: &mut GpuSplats,
         frame: &FrameParams,
+        (select_frame, surface): (&SelectFrame<'_>, SurfaceKey),
     ) -> bool {
         let preview = frame.paint_preview;
         let Some(offset) = preview.and_then(|p| p.stamp).filter(|o| o.is_finite()) else {
             splats.stamp = None;
             return false;
         };
-        let grid = splats.stamp.take().filter(|g| g.fits(frame.viewport_px));
+        let size = select_frame.size();
+        self.draw_surface(device, encoder, splats, select_frame, surface);
+        let ids = splats
+            .selection
+            .targets(device, &self.select, size)
+            .ids
+            .clone();
+        let grid = splats.stamp.take().filter(|g| g.fits(size));
         let inputs = preview_inputs(splats);
-        let mut grid = grid.unwrap_or_else(|| {
-            StampGrid::new(device, &self.blend.layout, &inputs, frame.viewport_px)
-        });
+        let mut grid =
+            grid.unwrap_or_else(|| StampGrid::new(device, &self.blend.layout, &inputs, size));
         let step = frame.selection.as_ref();
         let stamp = StampFrame {
             offset,
             view: frame.view,
             proj: frame.proj,
             viewport_px: frame.viewport_px,
+            size,
             degree: frame.max_sh_degree,
             only_selected: preview.is_some_and(|p| p.only_selected),
             // A step says which layer the stroke hits; between steps, the
@@ -94,6 +104,7 @@ impl SplatRenderer {
             &self.stamp,
             &inputs,
             stamp,
+            &ids,
             step.is_some(),
             step.is_some_and(|s| s.begin),
         );

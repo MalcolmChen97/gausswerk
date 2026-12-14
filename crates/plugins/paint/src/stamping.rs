@@ -138,17 +138,17 @@ mod tests {
         (Document::new(cloud, "stamp"), stroke)
     }
 
-    /// The cells the renderer would fill for `doc` (every splat is at the
-    /// same depth: the first in each cell).
+    /// Cells as the renderer would fill them for `doc`, with each splat
+    /// seen at its center's pixel alone (all at the same depth: the first).
     fn cells(doc: &Document, stroke: &PaintStroke) -> StampCells {
-        let mut splats = vec![u32::MAX; 50 * 50];
+        let mut splats = vec![u32::MAX; 100 * 100];
         for (i, p) in doc.splats().positions.iter().enumerate() {
-            let c = (stroke.to_px(Vec3::from(*p)).unwrap() / StampCells::CELL).floor();
-            let cell = &mut splats[c.y as usize * 50 + c.x as usize];
+            let c = stroke.to_px(Vec3::from(*p)).unwrap().floor();
+            let cell = &mut splats[c.y as usize * 100 + c.x as usize];
             *cell = (*cell).min(i as u32);
         }
         StampCells {
-            size: [50, 50],
+            size: [100, 100],
             splats,
             ..Default::default()
         }

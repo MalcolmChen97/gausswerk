@@ -160,8 +160,8 @@ pub struct PaintPreview {
     /// Stamp instead of paint: each hit splat with a weight moves toward
     /// the SH coefficients of the splat seen this far away on screen
     /// (viewport pixels), its source: [`StampCells::source_at`] where it's
-    /// seen plus this offset, of the cells the renderer fills with the
-    /// splats of the layer the stroke hits. As the Paint tool's Stamp
+    /// seen plus this offset, of the splats of the layer the stroke hits
+    /// that the renderer finds seen at each pixel. As the Paint tool's Stamp
     /// copies them (`paint.color`, `paint.mode` and `paint.recolor`
     /// aren't used); a splat with no source is drawn as it is.
     pub stamp: Option<Vec2>,
@@ -203,16 +203,16 @@ pub struct BlendCells {
 }
 
 /// The splats a Stamp preview ([`PaintPreview::stamp`]) copies from, as
-/// the renderer reads them back when the stroke ends: the viewport cut into
-/// square cells [`StampCells::CELL`] pixels wide, each holding the splat
-/// whose center is front-most in it, of the splats of the stroke's layer
-/// that are shown and at least [`StampCells::MIN_ALPHA`] opaque.
+/// the renderer reads them back when the stroke ends: a cell per viewport
+/// pixel, holding the splat seen there (of the splats' fragments at the
+/// pixel at least [`StampCells::MIN_ALPHA`] opaque, the nearest one's), if
+/// it's of the stroke's layer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StampCells {
     /// Where the viewport's top left is in the cells' pixels: the renderer
     /// may draw past the viewport's edges (the app sets it).
     pub origin: Vec2,
-    /// Cells across and down.
+    /// Cells (pixels) across and down.
     pub size: [u32; 2],
     /// Per cell, a row at a time from the viewport's top left: its splat,
     /// or `u32::MAX` for none.
@@ -220,17 +220,16 @@ pub struct StampCells {
 }
 
 impl StampCells {
-    /// Viewport pixels a cell spans each way.
-    pub const CELL: f32 = 2.0;
     /// How many rings of cells around an empty one [`Self::source_at`]
-    /// looks in.
-    pub const REACH: i32 = 6;
+    /// looks in: enough to bridge a gap between splats, without reaching
+    /// across empty space.
+    pub const REACH: i32 = 2;
     /// The opacity (as seen) a source needs: the renderer's surface depth
     /// takes fragments this opaque, so faint floaters aren't copied.
     pub const MIN_ALPHA: f32 = 0.35;
 
     /// The splat a stamp copies to one seen at viewport pixel `px` minus
-    /// the offset (the source's pixel `px`): the one in the cell there,
+    /// the offset (the source's pixel `px`): the one seen there,
     /// else of the nearest ring of cells around it that holds any, the one
     /// whose cell's center is nearest `px` (the first, a row at a time,
     /// on a tie), up to [`Self::REACH`] rings out. `None` off the
@@ -239,7 +238,7 @@ impl StampCells {
     pub fn source_at(&self, px: Vec2) -> Option<u32> {
         let px = px + self.origin;
         let [w, h] = self.size.map(|s| s as i32);
-        let c = (px / Self::CELL).floor();
+        let c = px.floor();
         if !(c.x >= 0.0 && c.y >= 0.0 && c.x < w as f32 && c.y < h as f32) {
             return None;
         }
@@ -256,7 +255,7 @@ impl StampCells {
                     if (x - cx).abs().max((y - cy).abs()) != r || splat == u32::MAX {
                         continue;
                     }
-                    let center = (Vec2::new(x as f32, y as f32) + 0.5) * Self::CELL;
+                    let center = Vec2::new(x as f32, y as f32) + 0.5;
                     let d2 = center.distance_squared(px);
                     if best.is_none_or(|(b, _)| d2 < b) {
                         best = Some((d2, splat));
@@ -633,8 +632,8 @@ mod tests {
     }
 
     #[test]
-    fn a_stamp_takes_the_splat_in_its_cell_or_the_nearest_around() {
-        // 10 × 6 cells: splat 7 at cell (2, 1), splat 9 at (4, 1) and
+    fn a_stamp_takes_the_splat_seen_at_its_pixel_or_the_nearest_around() {
+        // 10 × 6 pixels: splat 7 at cell (2, 1), splat 9 at (4, 1) and
         // splat 4 at (6, 4).
         let mut splats = vec![u32::MAX; 60];
         splats[12] = 7;
@@ -645,7 +644,7 @@ mod tests {
             splats,
             ..Default::default()
         };
-        let px = |x: f32, y: f32| Vec2::new(x, y) * StampCells::CELL;
+        let px = Vec2::new;
         assert_eq!(cells.source_at(px(2.5, 1.5)), Some(7));
         assert_eq!(cells.source_at(px(6.5, 4.5)), Some(4));
         // Both in the ring around: the nearer cell center.
@@ -664,8 +663,8 @@ mod tests {
             splats: (0..20).map(|x| if x == 0 { 3 } else { u32::MAX }).collect(),
             ..Default::default()
         };
-        assert_eq!(far.source_at(px(6.5, 0.5)), Some(3));
-        assert_eq!(far.source_at(px(7.5, 0.5)), None);
+        assert_eq!(far.source_at(px(2.5, 0.5)), Some(3));
+        assert_eq!(far.source_at(px(3.5, 0.5)), None);
     }
 
     #[test]

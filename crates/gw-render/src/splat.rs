@@ -19,8 +19,8 @@ use crate::placement::{LatticePoints, LayerGpu, LayerParams, Placement, layer_ta
 use crate::radix_sort::{RadixSorter, SortBuffers};
 use crate::relight::{Relight, RelightGpu};
 use crate::selection::{
-    NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
-    SelectionBuffers, SelectionRequest, SurfaceKey,
+    NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SURFACE_IDS_FORMAT, SelectFrame,
+    SelectPipeline, SelectionBuffers, SelectionRequest, SurfaceKey,
 };
 use crate::stamp::{StampGrid, StampPipelines, StampReadback};
 use crate::target::{UNDER, ViewportTarget};
@@ -243,8 +243,10 @@ pub struct SplatRenderer {
     pipeline: wgpu::RenderPipeline,
     /// `pipeline` depth-tested against a [`ViewportTarget`]'s marks.
     marked_pipeline: wgpu::RenderPipeline,
-    /// Draws the surface image for depth-limited selection.
+    /// Draws a surface image ([`Self::paint_surface`]).
     surface_pipeline: wgpu::RenderPipeline,
+    /// Draws the selection's surface image and the splat each pixel shows.
+    surface_ids_pipeline: wgpu::RenderPipeline,
     /// Draws splats into a sky direction's depth map (contact shadows).
     occluder_pipeline: wgpu::RenderPipeline,
     /// Lists and shades splats for the contact shadows.
@@ -397,21 +399,54 @@ const MAX_LAYERS: usize = 256;
 /// A pipeline drawing the splats with `entry` (named `label`) into depth
 /// of `depth_format`, and color of `color` if any, unblended: the depth test
 /// keeps the nearest opaque-enough fragment.
+/// The pipelines keeping the nearest fragment: the surface image (the
+/// trainer's views), it with the splat at each pixel (depth-limited
+/// selection, Stamp's sources), and a sky direction's depth map of the
+/// splats (depth only).
+fn nearest_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+) -> [wgpu::RenderPipeline; 3] {
+    let surface = [SURFACE_FORMAT];
+    let surface_ids = [SURFACE_FORMAT, SURFACE_IDS_FORMAT];
+    [
+        (
+            "splat surface pipeline",
+            "fs_surface",
+            SURFACE_DEPTH_FORMAT,
+            &surface[..],
+        ),
+        (
+            "splat surface and ids pipeline",
+            "fs_surface_ids",
+            SURFACE_DEPTH_FORMAT,
+            &surface_ids,
+        ),
+        (
+            "splat sky occluder pipeline",
+            "fs_occluder",
+            OCCLUDER_FORMAT,
+            &[],
+        ),
+    ]
+    .map(|(label, entry, depth, colors)| {
+        nearest_pipeline(device, layout, shader, (label, entry), depth, colors)
+    })
+}
+
 fn nearest_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     (label, entry): (&str, &str),
     depth_format: wgpu::TextureFormat,
-    color: Option<wgpu::TextureFormat>,
+    colors: &[wgpu::TextureFormat],
 ) -> wgpu::RenderPipeline {
-    // No color target at all without color (not one left empty), as the
-    // passes drawing depth alone have no color attachment.
-    let target = color.map(wgpu::ColorTargetState::from);
-    let targets = match &target {
-        Some(_) => std::slice::from_ref(&target),
-        None => &[],
-    };
+    let targets: Vec<_> = colors
+        .iter()
+        .map(|&format| Some(wgpu::ColorTargetState::from(format)))
+        .collect();
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some(label),
         layout: Some(layout),
@@ -438,7 +473,7 @@ fn nearest_pipeline(
             module: shader,
             entry_point: Some(entry),
             compilation_options: Default::default(),
-            targets,
+            targets: &targets,
         }),
         multiview_mask: None,
         cache: None,
@@ -563,24 +598,8 @@ impl SplatRenderer {
             Some(ViewportTarget::marks_test(false)),
         );
 
-        // The surface image for depth-limited selection, and a sky
-        // direction's depth map of the splats (depth only).
-        let surface_pipeline = nearest_pipeline(
-            device,
-            &layout,
-            &shader,
-            ("splat surface pipeline", "fs_surface"),
-            SURFACE_DEPTH_FORMAT,
-            Some(SURFACE_FORMAT),
-        );
-        let occluder_pipeline = nearest_pipeline(
-            device,
-            &layout,
-            &shader,
-            ("splat sky occluder pipeline", "fs_occluder"),
-            OCCLUDER_FORMAT,
-            None,
-        );
+        let [surface_pipeline, surface_ids_pipeline, occluder_pipeline] =
+            nearest_pipelines(device, &layout, &shader);
 
         let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("splat uniforms"),
@@ -616,6 +635,7 @@ impl SplatRenderer {
             pipeline,
             marked_pipeline,
             surface_pipeline,
+            surface_ids_pipeline,
             occluder_pipeline,
             contact_shadows: contact_shadows::ContactShadowPipelines::new(device),
             bind_group_layout,
@@ -715,6 +735,17 @@ impl SplatRenderer {
             count: splats.count,
             groups,
         };
+        // What the surface image is drawn for, when a selection or a stamp
+        // needs it.
+        let generation = splats.generation;
+        let surface_key = || SurfaceKey {
+            view: frame.view,
+            proj: frame.proj,
+            place,
+            lattice,
+            layers: layers.clone(),
+            generation,
+        };
         if let Some(cursor) = frame.pick {
             if splats.count > 0 {
                 splats
@@ -761,15 +792,7 @@ impl SplatRenderer {
                 // A click takes what's seen anyway.
                 let click = matches!(request.shape, SelectionShape::Click { .. });
                 if matches!(request.depth, DepthLimit::Surface { .. }) && !click {
-                    let key = SurfaceKey {
-                        view: frame.view,
-                        proj: frame.proj,
-                        place,
-                        lattice,
-                        layers: layers.clone(),
-                        generation: splats.generation,
-                    };
-                    self.draw_surface(device, encoder, splats, &select_frame, key);
+                    self.draw_surface(device, encoder, splats, &select_frame, surface_key());
                 }
                 splats.selection.encode(
                     device,
@@ -790,7 +813,8 @@ impl SplatRenderer {
             return;
         }
         let blended = self.encode_blend(device, queue, encoder, splats, frame);
-        let stamped = self.encode_stamp(device, queue, encoder, splats, frame);
+        let surface = (&select_frame, surface_key());
+        let stamped = self.encode_stamp(device, queue, encoder, splats, frame, surface);
         // A selection made this frame changes the hits, which the colors show.
         let key = ProjectKey {
             uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
@@ -957,7 +981,7 @@ impl SplatRenderer {
     }
 
     /// Draws the surface image (see `selection.rs`) for depth-limited
-    /// selection, unless it was drawn for `key` already. Uses the uniforms
+    /// selection and Stamp's sources, with the splat each pixel shows, unless it was drawn for `key` already. Uses the uniforms
     /// [`SplatRenderer::prepare`] wrote this frame.
     fn draw_surface(
         &self,
@@ -972,22 +996,34 @@ impl SplatRenderer {
             return;
         }
         targets.surface_for = Some(key);
+        let ids = targets.ids.create_view(&Default::default());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("splat surface"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.surface,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: NO_SURFACE,
-                        g: 0.0,
-                        b: 0.0,
-                        a: 0.0,
-                    }),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
+            color_attachments: &[
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &targets.surface,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: NO_SURFACE,
+                            g: 0.0,
+                            b: 0.0,
+                            a: 0.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+                Some(wgpu::RenderPassColorAttachment {
+                    view: &ids,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        store: wgpu::StoreOp::Store,
+                    },
+                }),
+            ],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &targets.surface_depth,
                 depth_ops: Some(wgpu::Operations {
@@ -1000,7 +1036,7 @@ impl SplatRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        self.paint_surface(&mut pass, splats);
+        self.draw_nearest(&mut pass, splats, &self.surface_ids_pipeline);
     }
 
     /// Draws the nearest surface the splats show (`fs_surface`: the view
@@ -1009,7 +1045,18 @@ impl SplatRenderer {
     /// `SURFACE_DEPTH_FORMAT` depth cleared to 1. Uses the uniforms
     /// [`SplatRenderer::prepare`] wrote.
     pub(crate) fn paint_surface(&self, pass: &mut wgpu::RenderPass<'_>, splats: &GpuSplats) {
-        pass.set_pipeline(&self.surface_pipeline);
+        self.draw_nearest(pass, splats, &self.surface_pipeline);
+    }
+
+    /// Draws every splat with `pipeline`, one of the depth-tested
+    /// `nearest_pipeline`s that keep the nearest fragment.
+    fn draw_nearest(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        splats: &GpuSplats,
+        pipeline: &wgpu::RenderPipeline,
+    ) {
+        pass.set_pipeline(pipeline);
         pass.set_bind_group(0, &splats.bind_group, &[]);
         pass.set_bind_group(1, &self.no_occluder, &[]);
         pass.set_bind_group(2, &self.no_sun, &[]);

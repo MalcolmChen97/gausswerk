@@ -136,10 +136,10 @@ only.
   tool the cells those averages came from (`gw_core::paint::BlendCells`), read back from
   the GPU with its hits, so its edit needn't sum every splat again. With
   `stamp: Some(offset)`, each hit splat is previewed taking on the SH coefficients of the
-  splat seen that many pixels away on screen, of cells the renderer fills with the front-most
-  splat of the stroke's layer in each (`gw_core::paint::StampCells::source_at` says which),
-  as Paint's Stamp copies them; when the stroke ends, `Tool::receive_stamp_cells` hands the
-  tool those cells (`StampCells::origin` places the viewport in them).
+  splat seen that many pixels away on screen (the nearest fairly opaque one at that pixel, if
+  it's of the stroke's layer; `gw_core::paint::StampCells::source_at` says which), as Paint's
+  Stamp copies them; when the stroke ends, `Tool::receive_stamp_cells` hands the tool the
+  splat seen at each pixel (`StampCells::origin` places the viewport in them).
 - A tool's stroke takes the preview of each of its steps, not only its first's.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and

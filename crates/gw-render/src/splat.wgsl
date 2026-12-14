@@ -179,7 +179,8 @@ struct VsOut {
     @location(2) screen: vec2<f32>,
     // View depth of the splat's center.
     @location(3) @interpolate(flat) depth: f32,
-    // The splat's index (for the sky occluder pass's random choices).
+    // The splat's index (for the sky occluder pass's random choices and
+    // `fs_surface_ids`).
     @location(4) @interpolate(flat) id: u32,
 };
 
@@ -1033,19 +1034,50 @@ struct SurfaceOut {
     @builtin(frag_depth) order: f32,
 };
 
+// Whether the surface passes keep a fragment: at least SURFACE_ALPHA opaque.
+fn on_surface(in: VsOut) -> bool {
+    let r2 = dot(in.local, in.local);
+    return r2 <= 4.0 && exp(-r2) * in.color.a >= SURFACE_ALPHA;
+}
+
+// The depth test's key for a fragment at view depth `depth`: it only has to
+// grow with the view depth (which is negative behind the eye in orthographic
+// views), not be precise.
+fn surface_order(depth: f32) -> f32 {
+    return 0.5 + atan(depth) / 3.14159265;
+}
+
 // The surface depth pass: of the fragments at least SURFACE_ALPHA opaque, the
 // depth test keeps the nearest, whose view depth goes to the color target.
-// `order` only has to grow with the view depth (which is negative behind the
-// eye in orthographic views), not be precise.
 @fragment
 fn fs_surface(in: VsOut) -> SurfaceOut {
-    let r2 = dot(in.local, in.local);
-    if r2 > 4.0 || exp(-r2) * in.color.a < SURFACE_ALPHA {
+    if !on_surface(in) {
         discard;
     }
     var out: SurfaceOut;
     out.depth = in.depth;
-    out.order = 0.5 + atan(in.depth) / 3.14159265;
+    out.order = surface_order(in.depth);
+    return out;
+}
+
+struct SurfaceIdsOut {
+    @location(0) depth: f32,
+    // The splat, as `0xffffffff - index`: 0, the clear value, is none.
+    @location(1) id: u32,
+    @builtin(frag_depth) order: f32,
+};
+
+// `fs_surface`, and which splat the kept fragment is of: the splat each
+// pixel shows, which Stamp copies from (`stamp.wgsl`).
+@fragment
+fn fs_surface_ids(in: VsOut) -> SurfaceIdsOut {
+    if !on_surface(in) {
+        discard;
+    }
+    var out: SurfaceIdsOut;
+    out.depth = in.depth;
+    out.id = 0xffffffffu - in.id;
+    out.order = surface_order(in.depth);
     return out;
 }
 

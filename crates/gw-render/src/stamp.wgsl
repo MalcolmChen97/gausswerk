@@ -1,37 +1,34 @@
 // Stamp's preview (`stamp.rs`): where a Stamp stroke goes, each splat it
-// reaches moves toward the SH coefficients of another splat, its source,
-// seen `params.stamp.xy` pixels away on screen. The Paint tool's edit
-// copies from the same sources: the cells this fills come back to it
+// reaches moves toward the SH coefficients of another splat, its source:
+// the splat seen `params.stamp.xy` pixels away on screen. The Paint tool's
+// edit copies from the same sources: the cells this reads come back to it
 // (`gw_core::paint::StampCells`, whose `source_at` `source_at` here
-// mirrors). The viewport is cut into cells `CELL` pixels wide, each
-// holding the front-most of the centers in it of the stroke layer's splats
-// that are shown and at least `SURFACE_ALPHA` opaque: `nearest` finds its
-// depth, `owners` the splat at that depth (the lowest index on a tie).
-// Then a frame writes the colors of the splats hit since the last into
-// `hits` (`colors`), as Blend's does.
+// mirrors). A cell is a viewport pixel, holding the splat the selection's
+// surface image shows there (`fs_surface_ids` in `splat.wgsl`: of the
+// fragments at least `SURFACE_ALPHA` opaque, the nearest), copied in before
+// these passes run; `keep` empties those showing a splat of another layer
+// than the stroke's. Then a frame writes the colors of the splats hit since
+// the last into `hits` (`colors`), as Blend's does.
 //
-// `grid` holds, per cell, the front-most depth (its bits inverted, so
-// nearer is more and 0 is none), then per cell its splat (`NONE - index`,
-// so the lowest index is the most, and 0 is none), then a bit per splat
-// whose colors were written. `project.wgsl` and `paint_preview.wgsl` are
-// prepended to this file.
+// The splats' centers don't say what's seen: a large splat in front covers
+// many pixels but has its center in one, and the pixels around that one
+// would hold the centers of the splats behind it.
+//
+// `grid` holds, per cell, its splat (`NONE - index`, so 0 is none), a row
+// of `params.screen.w` cells at a time (a texture copy's rows are whole
+// multiples of 256 bytes: the cells past the viewport's width are empty),
+// then a bit per splat whose colors were written. `project.wgsl` and
+// `paint_preview.wgsl` are prepended to this file.
 
-// `StampCells::CELL` and `StampCells::REACH`.
-const CELL: f32 = 2.0;
-const REACH: i32 = 6;
-const HIDDEN: u32 = 2u;
-const DELETED: u32 = 8u;
+// `StampCells::REACH`.
+const REACH: i32 = 2;
 
 fn cell_count() -> u32 {
-    return params.screen.x * params.screen.y;
-}
-
-fn owners_at(cell: u32) -> u32 {
-    return cell_count() + cell;
+    return params.screen.w * params.screen.y;
 }
 
 fn stamped_at(word: u32) -> u32 {
-    return 2u * cell_count() + word;
+    return cell_count() + word;
 }
 
 // Where world point `p` is seen, in viewport pixels (as the Paint tool's
@@ -44,7 +41,7 @@ fn to_px(p: vec3<f32>) -> vec3<f32> {
 
 // The cell at viewport pixel `px`, or (-1, -1) off the viewport.
 fn cell_at(px: vec2<f32>) -> vec2<i32> {
-    let c = floor(px / CELL);
+    let c = floor(px);
     let size = vec2<f32>(params.screen.xy);
     if any(c < vec2<f32>(0.0)) || any(c >= size) {
         return vec2<i32>(-1);
@@ -53,70 +50,30 @@ fn cell_at(px: vec2<f32>) -> vec2<i32> {
 }
 
 fn cell_index(c: vec2<i32>) -> u32 {
-    return u32(c.y) * params.screen.x + u32(c.x);
+    return u32(c.y) * params.screen.w + u32(c.x);
 }
 
-// Splat `i`'s cell and its depth's key there, if it can be a source; x is
-// NONE if not.
-fn source_cell(i: u32) -> vec2<u32> {
-    let none = vec2<u32>(NONE, 0u);
-    let word = state[i];
-    let l = state_layer(word);
-    if (state_flags(word) & (HIDDEN | DELETED)) != 0u || (params.screen.z != NONE && l != params.screen.z) {
-        return none;
-    }
-    let layer = layer_entry(l);
-    let local = centers[i].xyz;
-    if !layer_shows(layer, local) || centers[i].w * layer.params.x < SURFACE_ALPHA {
-        return none;
-    }
-    let p = (layer.model * vec4<f32>(local, 1.0)).xyz;
-    let depth = -(params.view * vec4<f32>(p, 1.0)).z;
-    let px = to_px(p);
-    let c = cell_at(px.xy);
-    if px.z <= 0.0 || depth <= 0.0 || c.x < 0 {
-        return none;
-    }
-    return vec2<u32>(cell_index(c), ~bitcast<u32>(depth));
-}
-
-// Each cell's front-most depth.
+// Empties the cells that show a splat of another layer than the stroke's
+// (`params.screen.z`; NONE: any layer).
 @compute @workgroup_size(256)
-fn nearest(
+fn keep(
     @builtin(local_invocation_index) lid: u32,
     @builtin(workgroup_id) wg: vec3<u32>,
     @builtin(num_workgroups) groups: vec3<u32>,
 ) {
-    let i = invocation(lid, wg, groups);
-    if i >= params.splats.x {
+    let cell = invocation(lid, wg, groups);
+    if cell >= cell_count() || params.screen.z == NONE {
         return;
     }
-    let s = source_cell(i);
-    if s.x != NONE {
-        atomicMax(&grid[s.x], s.y);
-    }
-}
-
-// Each cell's splat: the one at its front-most depth.
-@compute @workgroup_size(256)
-fn owners(
-    @builtin(local_invocation_index) lid: u32,
-    @builtin(workgroup_id) wg: vec3<u32>,
-    @builtin(num_workgroups) groups: vec3<u32>,
-) {
-    let i = invocation(lid, wg, groups);
-    if i >= params.splats.x {
-        return;
-    }
-    let s = source_cell(i);
-    if s.x != NONE && atomicLoad(&grid[s.x]) == s.y {
-        atomicMax(&grid[owners_at(s.x)], NONE - i);
+    let v = atomicLoad(&grid[cell]);
+    if v != 0u && (NONE - v >= params.splats.x || state_layer(state[NONE - v]) != params.screen.z) {
+        atomicStore(&grid[cell], 0u);
     }
 }
 
 // The splat in cell (x, y), or NONE.
 fn owner(x: i32, y: i32) -> u32 {
-    let v = atomicLoad(&grid[owners_at(cell_index(vec2<i32>(x, y)))]);
+    let v = atomicLoad(&grid[cell_index(vec2<i32>(x, y))]);
     return select(NONE - v, NONE, v == 0u);
 }
 
@@ -143,7 +100,7 @@ fn source_at(px: vec2<f32>) -> u32 {
                 if splat == NONE {
                     continue;
                 }
-                let d = (vec2<f32>(f32(x), f32(y)) + 0.5) * CELL - px;
+                let d = vec2<f32>(f32(x), f32(y)) + 0.5 - px;
                 let d2 = dot(d, d);
                 if best == NONE || d2 < best_d2 {
                     best = splat;

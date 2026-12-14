@@ -957,31 +957,43 @@ fn a_blending_strokes_cells_come_back_with_its_hits() {
 fn a_stamping_strokes_cells_come_back_with_its_hits() {
     use glam::Vec2;
     use gw_core::encoding::{logit, rgb_to_sh_dc};
-    use gw_core::paint::{Paint, PaintPreview, StampCells};
+    use gw_core::paint::{Paint, PaintPreview};
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    // A splat every 0.25 over 3 × 3 world units, faint ones (which can't
-    // be sources) on every third column.
-    let n = 12;
-    let mut cloud = SplatCloud::with_capacity(n * n, 0);
-    for k in 0..n * n {
-        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
-        cloud.positions.push([at(k % n), at(k / n), -10.0]);
-        cloud.scales.push([0.1f32.ln(); 3]);
+    // Behind: small splats every 0.1 over 4 × 2.4 world units, faint ones
+    // (which can't be sources) on every third column. In front of their
+    // left part: a big one (splat 0), with their centers in its pixels.
+    let (columns, rows) = (40, 24);
+    let mut cloud = SplatCloud::with_capacity(1 + columns * rows, 0);
+    let front = [-0.4, 0.0, -2.0];
+    let mut add = |p: [f32; 3], scale: f32, alpha: f32| {
+        cloud.positions.push(p);
+        cloud.scales.push([scale.ln(); 3]);
         cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-        let alpha = if k % 3 == 0 { 0.2 } else { 0.9 };
         cloud.opacities.push(logit(alpha));
         cloud.sh_dc.push(rgb_to_sh_dc(Vec3::splat(0.5)));
+    };
+    add(front, 0.4, 0.99);
+    for k in 0..columns * rows {
+        let at = |v: usize, n: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.1;
+        let alpha = if k % 3 == 0 { 0.2 } else { 0.9 };
+        add(
+            [at(k % columns, columns), at(k / columns, rows), -4.0],
+            0.05,
+            alpha,
+        );
     }
+    let n = cloud.len();
+    let faint = |i: usize| i > 0 && (i - 1).is_multiple_of(3);
     let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
     splats.write_state(
         &queue,
-        &vec![SplatState::default(); n * n],
-        &vec![0; n * n],
-        &[0..n * n],
+        &vec![SplatState::default(); n],
+        &vec![0; n],
+        &[0..n],
     );
     let request = SelectionRequest {
         shape: gw_core::SelectionShape::Capsule {
@@ -1045,7 +1057,7 @@ fn a_stamping_strokes_cells_come_back_with_its_hits() {
     };
     assert!(done.blend.is_none());
     let cells = done.stamp.expect("the cells came back");
-    assert_eq!(cells.size, [50, 40]);
+    assert_eq!(cells.size, [100, 80]);
     // Where each splat is seen, in pixels.
     let proj = test_perspective();
     let px = |p: [f32; 3]| {
@@ -1053,22 +1065,30 @@ fn a_stamping_strokes_cells_come_back_with_its_hits() {
         let ndc = clip.truncate() / clip.w;
         Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * Vec2::from(viewport)
     };
-    // Each cell holds the opaque splat centered in it, if any is (of those
-    // at the same depth, the first); faint ones are no sources.
-    let mut expected = vec![u32::MAX; 50 * 40];
-    for (i, p) in cloud.positions.iter().enumerate() {
-        let c = (px(*p) / StampCells::CELL).floor();
-        if i % 3 != 0 && c.cmpge(Vec2::ZERO).all() && c.cmplt(Vec2::new(50.0, 40.0)).all() {
-            let cell = &mut expected[c.y as usize * 50 + c.x as usize];
-            *cell = (*cell).min(i as u32);
-        }
+    let at = |p: Vec2| cells.splats[p.y as usize * 100 + p.x as usize];
+    // Around the big splat's center, it's what's seen, though splats
+    // behind have their centers there.
+    let center = px(front);
+    let near = |i: usize| i > 0 && px(cloud.positions[i]).distance(center) < 3.0;
+    assert!((0..n).filter(|&i| near(i)).count() > 5);
+    for (x, y) in (-3..=3).flat_map(|x| (-3..=3).map(move |y| (x, y))) {
+        let p = center + Vec2::new(x as f32, y as f32);
+        assert_eq!(at(p), 0, "at {p}");
     }
-    let wrong: Vec<_> = (0..expected.len())
-        .filter(|&c| cells.splats[c] != expected[c])
-        .map(|c| (c, cells.splats[c], expected[c]))
-        .collect();
-    assert!(wrong.is_empty(), "(cell, GPU, expected): {wrong:?}");
-    assert!(expected.iter().filter(|s| **s != u32::MAX).count() > 30);
+    // Clear of it, the small splats are, the opaque ones.
+    let clear = (1..n)
+        .map(|i| px(cloud.positions[i]))
+        .filter(|p| p.x > center.x + 22.0 && p.x < 99.0);
+    for p in clear {
+        let splat = at(p) as usize;
+        assert!(splat > 0 && splat < n && !faint(splat), "at {p}: {splat}");
+    }
+    assert!(
+        cells
+            .splats
+            .iter()
+            .all(|&s| s == u32::MAX || !faint(s as usize))
+    );
     // The stroke hit something to copy to.
     assert!(done.hits.iter().any(|w| *w != 0));
 }

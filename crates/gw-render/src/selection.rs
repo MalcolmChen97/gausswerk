@@ -9,7 +9,8 @@
 //!
 //! Two viewport-sized images help: the surface (view depth of the nearest
 //! fairly opaque splat per pixel, drawn by `SplatRenderer::prepare` for the
-//! Surface depth limit) and the lasso's mask (filled on the CPU).
+//! Surface depth limit and Stamp, with the splat it is of beside it) and the
+//! lasso's mask (filled on the CPU).
 
 use gw_core::{DepthLimit, SelectionShape, rasterize_polygon};
 
@@ -97,6 +98,8 @@ const MAX_CANDIDATES: u64 = 4096;
 
 /// Format of the surface image: view depths.
 pub(crate) const SURFACE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Float;
+/// Format of the image of the splat each pixel shows (`fs_surface_ids`).
+pub(crate) const SURFACE_IDS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R32Uint;
 /// Format of the depth buffer that keeps the nearest fragment in the surface pass.
 pub(crate) const SURFACE_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// Mirrors `NO_SURFACE` in `project.wgsl`.
@@ -152,6 +155,9 @@ pub(crate) struct SelectTargets {
     pub size: [u32; 2],
     pub surface: wgpu::TextureView,
     pub surface_depth: wgpu::TextureView,
+    /// The splat each pixel of the surface shows, as `u32::MAX - index`
+    /// (0: none), drawn with it: Stamp's sources (`stamp.rs`).
+    pub ids: wgpu::Texture,
     mask: wgpu::Texture,
     bind_group: wgpu::BindGroup,
     /// The surface alone, for `brush_ends` (its derived layout has only
@@ -192,6 +198,11 @@ impl SelectTargets {
             U::RENDER_ATTACHMENT,
         )
         .create_view(&Default::default());
+        let ids = texture(
+            "selection surface ids",
+            SURFACE_IDS_FORMAT,
+            U::RENDER_ATTACHMENT | U::COPY_SRC,
+        );
         let mask = texture(
             "lasso mask",
             wgpu::TextureFormat::R8Uint,
@@ -224,6 +235,7 @@ impl SelectTargets {
             size,
             surface,
             surface_depth,
+            ids,
             mask,
             bind_group,
             ends_bind_group,
