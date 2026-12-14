@@ -308,7 +308,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
   does (the preview mixes the color seen). Blend's preview weighs splats by the opacity
   the GPU holds, which includes Mip-Splatting's 3D filter, and its edit by the stored
   opacity: on Mip scenes they differ slightly. Faces get paint at full weight, without the
-  brush's falloff.
+  brush's falloff. Stamp needs a cell per pixel in one binding, so a view past about 33M
+  pixels at WebGPU's default limits gets no Stamp (tiles of cells would lift that); no test
+  covers the refusal, which needs a device with smaller limits than the shared test one.
 
 ## Meshes
 
