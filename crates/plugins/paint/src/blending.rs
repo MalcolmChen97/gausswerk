@@ -17,7 +17,7 @@ use crate::PaintStroke;
 use crate::blend::{Blend, Blurred, cell_width};
 
 /// A splat's index and world position.
-type Placed = (u32, Vec3);
+pub(crate) type Placed = (u32, Vec3);
 
 /// A blend stroke's state.
 #[derive(Default)]
@@ -174,7 +174,7 @@ impl PaintStroke {
 
 /// The selectable splats among `hits` (a bit each), with their world
 /// positions, in index order.
-fn hit_splats(hits: &[u32], doc: &Document) -> Vec<Placed> {
+pub(crate) fn hit_splats(hits: &[u32], doc: &Document) -> Vec<Placed> {
     // Words of hits per task: enough splats to be worth a thread.
     const WORDS: usize = 1024;
     let matrices: Vec<Mat4> = (0..doc.layers().len())
@@ -251,6 +251,7 @@ mod tests {
             points: vec![Vec2::new(50.0, 20.0), Vec2::new(50.0, 80.0)],
             proj_y: 1.0,
             blending: Some(Blending::default()),
+            stamping: None,
         };
         (Document::new(cloud, "blend"), stroke)
     }

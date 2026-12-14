@@ -731,6 +731,81 @@ fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
 }
 
 #[test]
+fn paint_stamp_copies_from_its_source_and_previews_what_it_makes() {
+    let mut harness = or_skip!(harness());
+    let gray = glam::Vec3::splat(0.5);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    let at = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
+        screen_pos(harness, glam::Vec3::new(x, y, 0.0))
+    };
+    // A green stripe along the x axis, from -0.6 to 0.6.
+    let (a, b) = (at(&harness, -0.6, 0.0), at(&harness, 0.6, 0.0));
+    drag(&mut harness, a, b);
+    let stripe = grid_color(&harness, 0.0, 0.0);
+    assert_ne!(stripe, gray);
+    harness.get_by_label("Stamp").click();
+    harness.step();
+
+    // Without a source, a stroke stamps nothing.
+    let before = doc(&harness).splats().sh_dc.clone();
+    let (a, b) = (at(&harness, -0.3, 0.6), at(&harness, 0.3, 0.6));
+    drag(&mut harness, a, b);
+    settle(&mut harness);
+    assert_eq!(doc(&harness).splats().sh_dc, before);
+
+    // Ctrl + click sets it on the stripe; a stroke above the stripe then
+    // copies it, as the preview showed.
+    let source = at(&harness, -0.3, 0.0);
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    click_and_pick(&mut harness, source, Modifiers::COMMAND);
+    set_modifiers(&mut harness, Modifiers::NONE);
+    assert_eq!(doc(&harness).splats().sh_dc, before);
+    let unstamped = harness.render().expect("render");
+    press_and_move(&mut harness, a, b);
+    for _ in 0..6 {
+        harness.step();
+    }
+    assert_eq!(doc(&harness).splats().sh_dc, before, "not stamped yet");
+    let previewed = harness.render().expect("render");
+    release(&mut harness, b);
+    settle(&mut harness);
+    shot(&mut harness, "paint_stamp");
+    assert_eq!(harness.state().history.undo_name(), Some("Stamp"));
+    let mut stamped = harness.render().expect("render");
+    assert!(differing_pixels(&harness, &unstamped, &stamped) > 1000);
+    // The crosshair moves from what the stroke copied last to the source,
+    // both on the stripe: compare the stroke's side of the view.
+    let ppp = harness.ctx.pixels_per_point();
+    let (band, middle) = (a.y * ppp, (a.y + source.y) / 2.0 * ppp);
+    for (x, y, p) in stamped.enumerate_pixels_mut() {
+        if (y as f32 - middle) * (band - middle) < 0.0 {
+            *p = *previewed.get_pixel(x, y);
+        }
+    }
+    let off = differing_pixels(&harness, &previewed, &stamped);
+    assert!(off < 50, "{off} pixels differ");
+    let copied = grid_color(&harness, 0.0, 0.6);
+    assert!(copied.abs_diff_eq(stripe, 0.05), "{copied} vs {stripe}");
+    assert_eq!(grid_color(&harness, 0.0, -0.6), gray);
+    assert_eq!(grid_color(&harness, 0.9, 0.6), gray);
+
+    // Aligned, the next stroke copies from as far off as the first: past
+    // the stripe's end, gray. Not aligned, from the source: the stripe.
+    let (a, b) = (at(&harness, 0.75, 0.6), at(&harness, 0.95, 0.6));
+    drag(&mut harness, a, b);
+    settle(&mut harness);
+    assert_eq!(grid_color(&harness, 0.85, 0.6), gray);
+    harness.get_by_label("Aligned").click();
+    harness.step();
+    let (a, b) = (at(&harness, 0.75, -0.6), at(&harness, 0.95, -0.6));
+    drag(&mut harness, a, b);
+    settle(&mut harness);
+    let copied = grid_color(&harness, 0.85, -0.6);
+    assert!(copied.abs_diff_eq(stripe, 0.05), "{copied} vs {stripe}");
+}
+
+#[test]
 fn paint_previews_what_it_makes_on_relit_splats_with_sh() {
     // The grid with a view-dependent color that varies along it, relit by
     // a sun: the preview has to paint the base color the light falls on.

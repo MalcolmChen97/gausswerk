@@ -79,6 +79,13 @@ only.
   behind it), its view-dependent color too: it smooths blotches and seams. The splats just
   outside the brush count, so no edge shows where it stops. The view shows the blend as the
   stroke goes, and the stroke is one undo step. Splats only: mesh faces keep their colors.
+- **Paint: Stamp** copies colors from elsewhere in the view: Ctrl + click sets the source,
+  and a stroke takes on the colors seen as far from the brush as the source was from where
+  it started, each splat those of the splat seen there, its view-dependent color too (to
+  cover a blemish with texture from beside it). **Aligned** (on by default) keeps that
+  offset for the strokes after; off, each stroke starts copying at the source. A crosshair
+  shows the source, and what a stroke copies while it goes. The source stays put when the
+  view moves; strokes copy what's in view, from the active layer. Splats only.
 
 ### Changed
 
@@ -132,7 +139,7 @@ only.
   splat seen that many pixels away on screen, of cells the renderer fills with the front-most
   splat of the stroke's layer in each (`gw_core::paint::StampCells::source_at` says which),
   as Paint's Stamp copies them; when the stroke ends, `Tool::receive_stamp_cells` hands the
-  tool those cells.
+  tool those cells (`StampCells::origin` places the viewport in them).
 - A tool's stroke takes the preview of each of its steps, not only its first's.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and

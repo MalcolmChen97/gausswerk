@@ -303,6 +303,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
   hints read from.
 - Lattice: view-aligned cages, soft falloff into unselected neighbours (soft selection's
   field, `gw_core::soft`, as Move/Rotate/Scale use it), multithreaded apply.
+- Paint: Blend and Stamp on mesh faces (their vertex colors); a Smudge mode; Stamp from
+  another layer, and a preview of the SH flattening Paint's Remove view-dependent color
+  does (the preview mixes the color seen).
 
 ## Meshes
 

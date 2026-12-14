@@ -7,10 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
-use glam::Vec3;
+use glam::{Vec2, Vec3};
 use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
-use gw_core::paint::{self, PaintPreview};
+use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
 use gw_core::{Document, Edit, Faces, MergeKey, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
@@ -97,6 +97,10 @@ pub(super) struct PendingSelection {
     pub(super) layer: Option<usize>,
     /// Where it clicked, for a click ([`SelectionShape::Click`]).
     pub(super) click: Option<[f32; 2]>,
+    /// Where the viewport's top left is in the pixels the renderer draws
+    /// (past the viewport's edges in the Floating theme): what it reads
+    /// back in those pixels is moved by this for the tool.
+    pub(super) render_offset: Vec2,
 }
 
 /// Faces to highlight: per placed primitive, a key for their vertex
@@ -200,6 +204,9 @@ impl GausswerkApp {
                 Some(doc) if answer_to.is_none() && click.is_none() => Some(doc.active_layer()),
                 _ => None,
             };
+            let rect = self.viewport.rect;
+            let drawn = crate::viewport::drawn_rect(rect, self.viewport.render_rect());
+            let render_offset = (rect.min - drawn.min) * ctx.pixels_per_point();
             self.selecting.pending = Some(PendingSelection {
                 mode: step.mode,
                 label: step
@@ -217,6 +224,7 @@ impl GausswerkApp {
                 painted_faces: None,
                 layer,
                 click,
+                render_offset: Vec2::new(render_offset.x, render_offset.y),
             });
         }
         if let Some(pending) = &mut self.selecting.pending {
@@ -303,7 +311,10 @@ impl GausswerkApp {
                         t.receive_blend_cells(cells);
                     }
                     if let Some(cells) = stamp {
-                        t.receive_stamp_cells(cells);
+                        t.receive_stamp_cells(StampCells {
+                            origin: pending.render_offset,
+                            ..cells
+                        });
                     }
                     let faces = pending.faces.as_ref();
                     let faces = faces.map(|f| layer_face_hits(f, pending.layer));

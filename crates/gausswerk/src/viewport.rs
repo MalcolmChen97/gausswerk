@@ -199,11 +199,7 @@ pub(crate) fn viewport_shape(
     let ppp = ctx.pixels_per_point();
     let view = camera.view_matrix();
     let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
-    let render_rect = if render_rect.contains_rect(rect) {
-        render_rect
-    } else {
-        rect
-    };
+    let render_rect = drawn_rect(rect, render_rect);
     let proj = widen_projection(proj, rect, render_rect);
     let viewport_px = [render_rect.width() * ppp, render_rect.height() * ppp];
     // Pixel positions the GPU is given are the viewport's (`rect`'s): move
@@ -307,6 +303,16 @@ fn widen_projection(proj: glam::Mat4, rect: egui::Rect, render_rect: egui::Rect)
         ),
     );
     squeeze * proj
+}
+
+/// Where the view of the viewport `rect` is drawn: `render_rect` if it
+/// holds all of it, else `rect` itself.
+pub(crate) fn drawn_rect(rect: egui::Rect, render_rect: egui::Rect) -> egui::Rect {
+    if render_rect.contains_rect(rect) {
+        render_rect
+    } else {
+        rect
+    }
 }
 
 fn offset_px(p: [f32; 2], offset: [f32; 2]) -> [f32; 2] {

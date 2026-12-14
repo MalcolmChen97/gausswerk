@@ -216,7 +216,7 @@ impl ViewportArea {
 
     /// Where the view is drawn: under the whole window in the Floating
     /// theme (its slots reserved before the panels), else in its own area.
-    fn render_rect(&self) -> egui::Rect {
+    pub(super) fn render_rect(&self) -> egui::Rect {
         self.backdrop.as_ref().map_or(self.rect, |b| b.rect)
     }
 

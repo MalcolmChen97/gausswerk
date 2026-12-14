@@ -2,7 +2,8 @@
 //! e.g. leaves or roof tiles that picked up the sky's color, or blend each
 //! toward the colors around it ([`blend`]). Mesh faces get painted too,
 //! through their vertex colors. Ctrl + click picks up the average color
-//! under the brush.
+//! under the brush. Stamp copies the colors seen at an offset on screen
+//! ([`stamping`]), from a source set with Ctrl + click.
 //!
 //! The GPU finds the splats under the stroke, as for brush selection, and
 //! the app the faces it touches; when the stroke ends their hits come back
@@ -13,13 +14,13 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
-use gw_core::paint::{self, BlendCells, FacePaint, Paint, PaintMode, PaintPreview};
+use gw_core::paint::{self, BlendCells, FacePaint, Paint, PaintMode, PaintPreview, StampCells};
 use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    EditorContext, Role, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext, ToolKey, glam,
-    gw_core, icons, serde_json,
+    Answer, EditorContext, Request, RequestId, Role, SelectionStep, SharedOptions, StrokeUse, Tool,
+    ToolContext, ToolKey, glam, gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 use rayon::prelude::*;
@@ -27,9 +28,11 @@ use rayon::prelude::*;
 mod blend;
 mod blending;
 mod brush;
+mod stamping;
 
 use self::blending::Blending;
 use self::brush::SegmentGrid;
+use self::stamping::Stamping;
 
 /// The Paint plugin.
 pub struct PaintPlugin;
@@ -62,8 +65,15 @@ pub struct PaintTool {
     pub hardness: f32,
     /// With a selection, paint only inside it.
     pub only_selected: bool,
-    /// Blend each splat toward the colors around it, instead of painting.
-    pub blend: bool,
+    /// What the brush does to the colors.
+    pub effect: Effect,
+    /// Stamp: each stroke copies from the same offset as the first one
+    /// from the source, rather than from the source itself.
+    pub aligned: bool,
+    /// Where Stamp copies from.
+    source: Option<Source>,
+    /// A pick asked for and not yet answered, and what it's for.
+    asked: Option<(RequestId, Asked)>,
     stroke: Option<PaintStroke>,
     /// A finished stroke whose hits are being read back.
     finished: Option<PaintStroke>,
@@ -72,6 +82,45 @@ pub struct PaintTool {
     /// The blend stroke in progress has learnt its radius: its next step
     /// hands it to the preview.
     blend_radius_learnt: bool,
+}
+
+/// What a brush stroke does to the colors.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Effect {
+    /// Paint or tint them ([`Paint::mode`]).
+    #[default]
+    Paint,
+    /// Move each splat's toward the colors around it ([`blend`]).
+    Blend,
+    /// Copy the colors seen at an offset on screen ([`stamping`]).
+    Stamp,
+}
+
+impl Effect {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Paint => "Paint",
+            Self::Blend => "Blend",
+            Self::Stamp => "Stamp",
+        }
+    }
+}
+
+/// Where Stamp copies from: a surface point, kept in the world, so it stays
+/// put when the view moves.
+#[derive(Clone, Copy, Debug)]
+struct Source {
+    point: Vec3,
+    /// With Aligned: the surface point the first stroke from this source
+    /// started at. Strokes after copy from the offset between the two.
+    anchor: Option<Vec3>,
+}
+
+/// What a pick the tool asked for is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    Source,
+    Anchor,
 }
 
 struct PaintStroke {
@@ -90,6 +139,8 @@ struct PaintStroke {
     proj_y: f32,
     /// A blend's state, for a blend stroke.
     blending: Option<Blending>,
+    /// A stamp's state, for a stamp stroke.
+    stamping: Option<Stamping>,
 }
 
 impl Default for PaintTool {
@@ -99,7 +150,10 @@ impl Default for PaintTool {
             radius: 25.0,
             hardness: 0.5,
             only_selected: true,
-            blend: false,
+            effect: Effect::Paint,
+            aligned: true,
+            source: None,
+            asked: None,
             stroke: None,
             finished: None,
             paint_selection: false,
@@ -126,6 +180,8 @@ struct Settings {
     set_opacity: bool,
     opacity: f32,
     blend: bool,
+    stamp: bool,
+    aligned: bool,
 }
 
 impl Default for Settings {
@@ -148,7 +204,9 @@ impl From<&PaintTool> for Settings {
             flatten: p.flatten,
             set_opacity: p.set_opacity,
             opacity: p.opacity,
-            blend: tool.blend,
+            blend: tool.effect == Effect::Blend,
+            stamp: tool.effect == Effect::Stamp,
+            aligned: tool.aligned,
         }
     }
 }
@@ -181,7 +239,34 @@ impl Settings {
         p.flatten = unit(self.flatten, defaults.paint.flatten);
         p.set_opacity = self.set_opacity;
         p.opacity = unit(self.opacity, defaults.paint.opacity);
-        tool.blend = self.blend;
+        tool.effect = match (self.blend, self.stamp) {
+            (_, true) => Effect::Stamp,
+            (true, _) => Effect::Blend,
+            _ => Effect::Paint,
+        };
+        tool.aligned = self.aligned;
+    }
+}
+
+/// World position `p` in pixels of a viewport `viewport_px` big, seen
+/// through `view_proj`; `None` behind the camera.
+fn project(view_proj: Mat4, viewport_px: Vec2, p: Vec3) -> Option<Vec2> {
+    let clip = view_proj * Vec4::from((p, 1.0));
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    Some(Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * viewport_px)
+}
+
+/// A crosshair at `at`: where Stamp copies from.
+fn crosshair(painter: &egui::Painter, at: egui::Pos2) {
+    for (width, color) in [(3.0, Color32::BLACK), (1.5, Color32::WHITE)] {
+        let stroke = Stroke::new(width, color);
+        for d in [egui::vec2(1.0, 0.0), egui::vec2(0.0, 1.0)] {
+            painter.line_segment([at - d * 9.0, at - d * 3.0], stroke);
+            painter.line_segment([at + d * 3.0, at + d * 9.0], stroke);
+        }
     }
 }
 
@@ -196,6 +281,7 @@ fn to_color32(c: Vec3) -> Color32 {
 impl PaintStroke {
     fn preview(&self) -> StrokeUse {
         let blends = self.blending.is_some();
+        let stamps = self.stamping.is_some();
         StrokeUse::Tool {
             preview: (!self.sample).then_some(PaintPreview {
                 only_selected: self.masked,
@@ -203,10 +289,21 @@ impl PaintStroke {
                 falloff_span: 1.0 / self.reach(),
                 // 0 until the first hits set the radius.
                 blend: self.blending.as_ref().map(|b| b.radius().unwrap_or(0.0)),
+                stamp: self.stamping.as_ref().map(|s| s.offset),
                 ..PaintPreview::new(self.paint)
             }),
-            // Blending works on splats only.
-            faces: !blends,
+            // Blending and stamping work on splats only.
+            faces: !blends && !stamps,
+        }
+    }
+
+    /// The depth limit the stroke's steps take with `setting` the shared
+    /// one: picking up a color and stamping look at the surface, not
+    /// through it.
+    fn depth(&self, setting: DepthLimit) -> DepthLimit {
+        match setting {
+            DepthLimit::Off if self.sample || self.stamping.is_some() => DepthLimit::SURFACE,
+            depth => depth,
         }
     }
 
@@ -246,12 +343,7 @@ impl PaintStroke {
 
     /// World position `p` in viewport pixels; `None` behind the camera.
     fn to_px(&self, p: Vec3) -> Option<Vec2> {
-        let clip = self.view_proj * Vec4::from((p, 1.0));
-        if clip.w <= 0.0 {
-            return None;
-        }
-        let ndc = clip.truncate() / clip.w;
-        Some(Vec2::new(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * self.viewport_px)
+        project(self.view_proj, self.viewport_px, p)
     }
 
     /// The stroke's segments (a click is a stroke of one point).
@@ -406,6 +498,97 @@ impl Brush<'_> {
     }
 }
 
+impl PaintTool {
+    /// Draws the cursor: the brush in the paint color (light gray to blend
+    /// or stamp), with its hard core, and Stamp's crosshair.
+    fn draw_cursor(
+        &self,
+        ctx: &ToolContext<'_>,
+        pointer: Option<egui::Pos2>,
+        modifiers: egui::Modifiers,
+    ) {
+        let sampling = self.stroke.as_ref().map_or(modifiers.command, |s| s.sample);
+        let setting_source = sampling && self.effect == Effect::Stamp;
+        if let Some(pos) =
+            pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
+        {
+            let color = match self.effect != Effect::Paint && !sampling {
+                true => Color32::from_gray(220),
+                false => to_color32(self.paint.color),
+            };
+            ctx.painter()
+                .circle_stroke(pos, self.radius, Stroke::new(2.5, Color32::BLACK));
+            ctx.painter()
+                .circle_stroke(pos, self.radius, Stroke::new(1.5, color));
+            if self.hardness < 1.0 {
+                ctx.painter().circle_stroke(
+                    pos,
+                    self.radius * self.hardness,
+                    Stroke::new(1.0, color.gamma_multiply(0.6)),
+                );
+            }
+            if sampling || setting_source {
+                ctx.painter().text(
+                    pos + egui::vec2(self.radius * 0.7, -self.radius * 0.7),
+                    egui::Align2::LEFT_BOTTOM,
+                    if setting_source { "source" } else { "pick" },
+                    egui::FontId::proportional(13.0),
+                    Color32::from_gray(220),
+                );
+            }
+        }
+        let rect = ctx.response().rect;
+        let ppp = ctx.ui().ctx().pixels_per_point();
+        // Where Stamp copies from: during a stroke, what it copies under the
+        // brush's center; else the source.
+        if self.effect == Effect::Stamp {
+            let view = ctx.view();
+            let viewport_px = Vec2::new(rect.width(), rect.height()) * ppp;
+            let at = match &self.stroke {
+                Some(stroke) => stroke
+                    .stamping
+                    .as_ref()
+                    .zip(pointer)
+                    .map(|(s, pos)| pos + egui::Vec2::from((s.offset / ppp).to_array())),
+                None => self
+                    .source
+                    .and_then(|s| project(view.proj * view.view, viewport_px, s.point))
+                    .map(|px| rect.min + egui::Vec2::from((px / ppp).to_array())),
+            };
+            if let Some(at) = at {
+                crosshair(ctx.painter(), at);
+            }
+        }
+    }
+
+    /// A stamp stroke's offset from where it starts, `p`, to its source,
+    /// in viewport pixels; asks for the stroke's anchor if it's the first
+    /// from an aligned source. Says why there's none.
+    fn stamp_offset(
+        &mut self,
+        stroke: &PaintStroke,
+        p: Vec2,
+        ctx: &mut ToolContext<'_>,
+    ) -> Result<Vec2, &'static str> {
+        let source = self
+            .source
+            .ok_or("Ctrl + click where Stamp copies from first")?;
+        let from = stroke
+            .to_px(source.point)
+            .ok_or("Stamp's source is behind the view")?;
+        let anchor = source.anchor.filter(|_| self.aligned);
+        if let Some(anchor) = anchor.and_then(|a| stroke.to_px(a)) {
+            return Ok(from - anchor);
+        }
+        if self.aligned {
+            let id = RequestId::new();
+            ctx.ask(id, Request::Pick { at: p.to_array() });
+            self.asked = Some((id, Asked::Anchor));
+        }
+        Ok(from - p)
+    }
+}
+
 impl Tool for PaintTool {
     fn name(&self) -> &str {
         "Paint"
@@ -454,7 +637,10 @@ impl Tool for PaintTool {
     }
 
     fn hint(&self) -> Option<String> {
-        Some("Drag: paint · Ctrl+click: pick up the color under the brush".into())
+        Some(match self.effect {
+            Effect::Stamp => "Drag: stamp · Ctrl+click: set where it copies from".into(),
+            _ => "Drag: paint · Ctrl+click: pick up the color under the brush".into(),
+        })
     }
 
     fn keys(&self) -> Vec<ToolKey> {
@@ -466,7 +652,7 @@ impl Tool for PaintTool {
             .on_hover_text("Change the splats' color.");
         ui.add_enabled_ui(self.paint.recolor, |ui| {
             for mode in PaintMode::ALL {
-                let on = !self.blend && self.paint.mode == mode;
+                let on = self.effect == Effect::Paint && self.paint.mode == mode;
                 let hover = match mode {
                     PaintMode::Paint => "Toward the color.",
                     PaintMode::Tint => {
@@ -480,26 +666,50 @@ impl Tool for PaintTool {
                     .clicked()
                 {
                     self.paint.mode = mode;
-                    self.blend = false;
+                    self.effect = Effect::Paint;
                 }
             }
-            if ui
-                .selectable_label(self.blend, "Blend")
-                .on_hover_text(
+            let others = [
+                (
+                    Effect::Blend,
                     "Toward the colors around each splat (in 3D, within the brush radius): \
                      smooths blotches and seams.",
-                )
-                .clicked()
-            {
-                self.blend = true;
+                ),
+                (
+                    Effect::Stamp,
+                    "Copies the colors seen at the source (Ctrl + click), as far from the \
+                     brush as the source was from the first stroke: covers blemishes with \
+                     texture from elsewhere.",
+                ),
+            ];
+            for (effect, hover) in others {
+                if ui
+                    .selectable_label(self.effect == effect, effect.label())
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    self.effect = effect;
+                }
             }
-            ui.add_enabled_ui(!self.blend, |ui| {
+            ui.add_enabled_ui(self.effect == Effect::Paint, |ui| {
                 let mut rgb = self.paint.color.to_array();
                 ui.color_edit_button_rgb(&mut rgb)
                     .on_hover_text("Ctrl + click in the view picks up the color there.")
-                    .on_disabled_hover_text("Blend takes the colors around each splat.");
+                    .on_disabled_hover_text(match self.effect {
+                        Effect::Stamp => "Stamp copies the colors at its source.",
+                        _ => "Blend takes the colors around each splat.",
+                    });
                 self.paint.color = Vec3::from(rgb);
             });
+            ui.add_enabled(
+                self.effect == Effect::Stamp,
+                egui::Checkbox::new(&mut self.aligned, "Aligned"),
+            )
+            .on_hover_text(
+                "Every stroke copies from as far away as the first one from the source did. \
+                 Off: each stroke starts copying at the source.",
+            )
+            .on_disabled_hover_text("Stamp's: where its strokes copy from.");
         });
         ui.separator();
         widgets::value_field(ui, &mut self.paint.strength, 0.0..=1.0, "Strength");
@@ -510,28 +720,32 @@ impl Tool for PaintTool {
         ui.separator();
         if ui
             .add_enabled(
-                self.paint.is_active() && !self.blend,
+                self.paint.is_active() && self.effect == Effect::Paint,
                 egui::Button::new("Paint Selection"),
             )
             .on_hover_text("Paint every selected splat and mesh face at the set strength.")
-            .on_disabled_hover_text(if self.blend {
-                "Blend works with the brush: drag over the splats."
+            .on_disabled_hover_text(if self.effect != Effect::Paint {
+                format!(
+                    "{} works with the brush: drag over the splats.",
+                    self.effect.label()
+                )
             } else if self.paint.strength > 0.0 {
-                "Turn on Color, or Change opacity (more options), first."
+                "Turn on Color, or Change opacity (more options), first.".into()
             } else {
-                "Raise the strength first."
+                "Raise the strength first.".into()
             })
             .clicked()
         {
             self.paint_selection = true;
         }
         widgets::more_options(ui, |ui| {
-            let blend = self.blend;
+            let effect = self.effect;
+            let paints = effect == Effect::Paint;
             ui.add_enabled(
-                !blend,
+                paints,
                 egui::Checkbox::new(&mut self.paint.set_opacity, "Change opacity"),
             )
-            .on_disabled_hover_text("Blend changes color only.")
+            .on_disabled_hover_text(format!("{} changes color only.", effect.label()))
             .on_hover_text(
                 "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
                      splats that fade out completely are deleted. Raising opacity can turn \
@@ -539,24 +753,24 @@ impl Tool for PaintTool {
                      their material's opacity.",
             );
             ui.add_enabled(
-                self.paint.set_opacity && !blend,
+                self.paint.set_opacity && paints,
                 egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
             )
             .on_disabled_hover_text("Turn on Change opacity first.");
             ui.separator();
             let mut flatten = self.paint.flatten > 0.0;
             ui.add_enabled(
-                self.paint.recolor && !blend,
+                self.paint.recolor && paints,
                 egui::Checkbox::new(&mut flatten, "Remove view-dependent color"),
             )
             .on_hover_text(
                 "Fade the color that changes with the viewing angle (higher SH bands) as \
                  much as the base color is painted. Stray sky reflections often live there.",
             )
-            .on_disabled_hover_text(if blend {
-                "Blend blends the view-dependent color too."
-            } else {
-                "Turn on Color first."
+            .on_disabled_hover_text(match effect {
+                Effect::Blend => "Blend blends the view-dependent color too.",
+                Effect::Stamp => "Stamp copies the view-dependent color too.",
+                Effect::Paint => "Turn on Color first.",
             });
             self.paint.flatten = if flatten { 1.0 } else { 0.0 };
             ui.checkbox(&mut self.only_selected, "Only inside the selection")
@@ -609,37 +823,7 @@ impl Tool for PaintTool {
             ctx.edit("Paint Selection", edit);
         }
 
-        // The cursor: the brush in the paint color (light gray to blend),
-        // with its hard core.
-        let sampling = self.stroke.as_ref().map_or(modifiers.command, |s| s.sample);
-        if let Some(pos) =
-            pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
-        {
-            let color = match self.blend && !sampling {
-                true => Color32::from_gray(220),
-                false => to_color32(self.paint.color),
-            };
-            ctx.painter()
-                .circle_stroke(pos, self.radius, Stroke::new(2.5, Color32::BLACK));
-            ctx.painter()
-                .circle_stroke(pos, self.radius, Stroke::new(1.5, color));
-            if self.hardness < 1.0 {
-                ctx.painter().circle_stroke(
-                    pos,
-                    self.radius * self.hardness,
-                    Stroke::new(1.0, color.gamma_multiply(0.6)),
-                );
-            }
-            if sampling {
-                ctx.painter().text(
-                    pos + egui::vec2(self.radius * 0.7, -self.radius * 0.7),
-                    egui::Align2::LEFT_BOTTOM,
-                    "pick",
-                    egui::FontId::proportional(13.0),
-                    color,
-                );
-            }
-        }
+        self.draw_cursor(ctx, pointer, modifiers);
 
         let radius_px = ctx.points_to_px(self.radius);
         // (A new stroke can only start once the last one's hits were handed
@@ -655,19 +839,26 @@ impl Tool for PaintTool {
             let ppp = ctx.ui().ctx().pixels_per_point();
             let p = Vec2::from(ctx.to_viewport_px(pos));
             let sample = modifiers.command;
-            let blends = self.blend && !sample;
-            let paint = match blends {
-                // Color only; the averages hold the view-dependent color.
-                true => Paint {
+            if sample && self.effect == Effect::Stamp {
+                let id = RequestId::new();
+                ctx.ask(id, Request::Pick { at: p.to_array() });
+                self.asked = Some((id, Asked::Source));
+                return;
+            }
+            let effect = if sample { Effect::Paint } else { self.effect };
+            let paint = match effect {
+                // Color only; the averages and the sources hold the
+                // view-dependent color.
+                Effect::Blend | Effect::Stamp => Paint {
                     recolor: true,
                     set_opacity: false,
                     flatten: 0.0,
                     ..self.paint
                 },
-                false => self.paint,
+                Effect::Paint => self.paint,
             };
             let view = ctx.view();
-            let stroke = PaintStroke {
+            let mut stroke = PaintStroke {
                 sample,
                 paint,
                 hardness: self.hardness,
@@ -677,13 +868,24 @@ impl Tool for PaintTool {
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
                 points: vec![p],
                 proj_y: view.proj.y_axis.y,
-                blending: blends.then(Blending::default),
+                blending: (effect == Effect::Blend).then(Blending::default),
+                stamping: None,
             };
-            // Picking up looks at the surface, not through it.
-            let depth = match ctx.selection().depth {
-                DepthLimit::Off if sample => DepthLimit::SURFACE,
-                depth => depth,
-            };
+            if effect == Effect::Stamp {
+                match self.stamp_offset(&stroke, p, ctx) {
+                    Ok(offset) => {
+                        stroke.stamping = Some(Stamping {
+                            offset,
+                            cells: None,
+                        });
+                    }
+                    Err(why) => {
+                        ctx.say(why);
+                        return;
+                    }
+                }
+            }
+            let depth = stroke.depth(ctx.selection().depth);
             ctx.select(stroke.step(p, p, true, sample, depth));
             if sample {
                 self.finished = Some(stroke);
@@ -703,7 +905,7 @@ impl Tool for PaintTool {
         // preview blends without waiting for the pointer to move.)
         let learnt = std::mem::take(&mut self.blend_radius_learnt);
         if finish || learnt || p.distance(last) >= STEP * stroke.radius_px {
-            let depth = ctx.selection().depth;
+            let depth = stroke.depth(ctx.selection().depth);
             let step = stroke.step(last, p, false, finish, depth);
             if p != last {
                 stroke.points.push(p);
@@ -712,6 +914,31 @@ impl Tool for PaintTool {
         }
         if finish {
             self.finished = self.stroke.take();
+        }
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, ctx: &mut EditorContext<'_>) {
+        let Some((_, what)) = self.asked.filter(|(asked, _)| *asked == id) else {
+            return;
+        };
+        self.asked = None;
+        let Answer::Pick(point) = answer else {
+            return;
+        };
+        match (what, point) {
+            (Asked::Source, Some(point)) => {
+                self.source = Some(Source {
+                    point,
+                    anchor: None,
+                });
+            }
+            (Asked::Source, None) => ctx.say("Nothing there to copy from"),
+            (Asked::Anchor, Some(point)) => {
+                if let Some(source) = &mut self.source {
+                    source.anchor = Some(point);
+                }
+            }
+            (Asked::Anchor, None) => {}
         }
     }
 
@@ -733,10 +960,19 @@ impl Tool for PaintTool {
         }
     }
 
+    fn receive_stamp_cells(&mut self, cells: StampCells) {
+        if let Some(stamping) = self.finished.as_mut().and_then(|s| s.stamping.as_mut()) {
+            stamping.cells = Some(cells);
+        }
+    }
+
     fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
         let stroke = self.finished.take()?;
         if stroke.blending.is_some() {
             return stroke.blend_edit(hits, doc);
+        }
+        if stroke.stamping.is_some() {
+            return stroke.stamp_edit(hits, doc);
         }
         let brush = stroke.brush();
         let faces = brush.face_paints(faces, doc);
@@ -820,6 +1056,7 @@ mod tests {
             points: vec![Vec2::new(20.0, 50.0), Vec2::new(80.0, 50.0)],
             proj_y: 1.0,
             blending: None,
+            stamping: None,
         };
         // NDC (0, 0) is pixel (50, 50): on the stroke.
         let brush = stroke.brush();
@@ -865,6 +1102,7 @@ mod tests {
             points,
             proj_y: 1.0,
             blending: None,
+            stamping: None,
         };
         let side = 2000;
         let mut cloud = gw_core::SplatCloud::with_capacity(side * side, 0);

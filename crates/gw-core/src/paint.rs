@@ -209,6 +209,9 @@ pub struct BlendCells {
 /// that are shown and at least [`StampCells::MIN_ALPHA`] opaque.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct StampCells {
+    /// Where the viewport's top left is in the cells' pixels: the renderer
+    /// may draw past the viewport's edges (the app sets it).
+    pub origin: Vec2,
     /// Cells across and down.
     pub size: [u32; 2],
     /// Per cell, a row at a time from the viewport's top left: its splat,
@@ -234,6 +237,7 @@ impl StampCells {
     /// viewport or with none in reach. The renderer's `stamp.wgsl`
     /// mirrors this.
     pub fn source_at(&self, px: Vec2) -> Option<u32> {
+        let px = px + self.origin;
         let [w, h] = self.size.map(|s| s as i32);
         let c = (px / Self::CELL).floor();
         if !(c.x >= 0.0 && c.y >= 0.0 && c.x < w as f32 && c.y < h as f32) {
@@ -636,9 +640,10 @@ mod tests {
         splats[12] = 7;
         splats[14] = 9;
         splats[46] = 4;
-        let cells = StampCells {
+        let mut cells = StampCells {
             size: [10, 6],
             splats,
+            ..Default::default()
         };
         let px = |x: f32, y: f32| Vec2::new(x, y) * StampCells::CELL;
         assert_eq!(cells.source_at(px(2.5, 1.5)), Some(7));
@@ -651,9 +656,13 @@ mod tests {
         // Off the viewport, and out of reach.
         assert_eq!(cells.source_at(px(-0.1, 1.0)), None);
         assert_eq!(cells.source_at(px(10.0, 1.0)), None);
+        // A viewport within the cells: its pixels from its top left.
+        cells.origin = px(2.0, 1.0);
+        assert_eq!(cells.source_at(px(0.5, 0.5)), Some(7));
         let far = StampCells {
             size: [20, 1],
             splats: (0..20).map(|x| if x == 0 { 3 } else { u32::MAX }).collect(),
+            ..Default::default()
         };
         assert_eq!(far.source_at(px(6.5, 0.5)), Some(3));
         assert_eq!(far.source_at(px(7.5, 0.5)), None);

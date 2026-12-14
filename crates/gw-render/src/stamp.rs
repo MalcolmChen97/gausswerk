@@ -253,6 +253,7 @@ impl StampReadback {
         Some(Some(StampCells {
             size: self.size,
             splats,
+            ..Default::default()
         }))
     }
 }
