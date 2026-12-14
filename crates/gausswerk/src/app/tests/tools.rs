@@ -803,8 +803,9 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
 }
 
 /// Paint timing on a real scene: a slow stroke across the view as a brush
-/// selection, then as a Paint stroke, frame by frame, and the frames from
-/// its release until its edit is made.
+/// selection, then as a Paint stroke and as Blend strokes (the brush as it
+/// is, then at its biggest), frame by frame, and the frames from its
+/// release until its edit is made.
 /// `GAUSSWERK_TEST_PLY=scene.ply cargo test --release -p gausswerk -- --ignored --nocapture large_scene_paint_timing`
 #[test]
 #[ignore = "needs GAUSSWERK_TEST_PLY"]
@@ -854,4 +855,14 @@ fn large_scene_paint_timing() {
     harness.get_by_label("Paint (P)").click();
     harness.step();
     stroke(&mut harness, "paint");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.get_by_label("Blend").click();
+    harness.step();
+    stroke(&mut harness, "blend");
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    // The biggest brush ([ and ] scale it by 1.25).
+    for _ in 0..11 {
+        key(&mut harness, Key::CloseBracket, Modifiers::NONE);
+    }
+    stroke(&mut harness, "blend, biggest brush");
 }
