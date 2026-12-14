@@ -330,13 +330,14 @@ impl GausswerkApp {
             self.camera.fov_y = fov.to_radians();
         }
         ui.separator();
-        egui::ComboBox::from_label("Up axis")
-            .selected_text(self.camera.up.label())
-            .show_ui(ui, |ui| {
-                for axis in UpAxis::ALL {
-                    ui.selectable_value(&mut self.camera.up, axis, axis.label());
-                }
-            });
+        // A submenu, not a combo box: a combo box's list is a popup of its
+        // own, and clicking in it counts as a click outside the menu, which
+        // closes both before the choice lands.
+        ui.menu_button(format!("Up axis: {}", self.camera.up.label()), |ui| {
+            for axis in UpAxis::ALL {
+                ui.radio_value(&mut self.camera.up, axis, axis.label());
+            }
+        });
         ui.add(
             egui::Slider::new(&mut self.shared.view_settings.max_sh_degree, 0..=3)
                 .text("SH degree"),

@@ -485,6 +485,15 @@ fn view_menu_items_and_their_keys() {
     assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
     key(&mut harness, Key::Escape, Modifiers::NONE);
 
+    // The up axis is a submenu too, naming the current one.
+    harness.get_by_label("View").click();
+    harness.run_steps(2);
+    harness.get_by_label_contains("Up axis: −Y").click();
+    harness.run_steps(2);
+    harness.get_by_label("+Z").click();
+    harness.step();
+    assert_eq!(harness.state().camera.up, gw_render::UpAxis::PosZ);
+
     // Digits don't turn the camera while flying (right drag).
     let center = harness.state().viewport.rect.center();
     let right = |pressed| Event::PointerButton {
