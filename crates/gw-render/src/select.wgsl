@@ -40,6 +40,9 @@ struct SelectParams {
     hardness: f32,
     // Where the weights start in `hits`, in words.
     weights: u32,
+    // The fraction of `radius` the falloff spans: hits farther out get
+    // weight 0.
+    span: f32,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -471,7 +474,7 @@ fn mark_hit(i: u32, c: vec2<f32>) {
     if params.kind != 1u || params.hardness < 0.0 {
         return;
     }
-    let d = segment_dist(c, params.p0, params.p1) / max(params.radius, 1e-3);
+    let d = segment_dist(c, params.p0, params.p1) / max(params.radius * params.span, 1e-3);
     let w = u32(round(255.0 * brush_falloff(d, params.hardness)));
     let at = params.weights + i / 4u;
     let shift = (i % 4u) * 8u;

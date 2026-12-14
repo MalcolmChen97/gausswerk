@@ -819,7 +819,12 @@ impl SplatRenderer {
                 [
                     p.paint.opacity,
                     on(p.paint.set_opacity),
-                    on(p.paint.recolor),
+                    // 2: toward each splat's own color.
+                    if p.per_splat_colors {
+                        2.0
+                    } else {
+                        on(p.paint.recolor)
+                    },
                     on(p.hardness.is_some()),
                 ]
             }),

@@ -41,7 +41,8 @@ struct Uniforms {
     // Paint preview: rgb = color, a = strength.
     paint: vec4<f32>,
     // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint
-    // color, w = 1 to paint each hit splat at its brush weight (`brush_weight`).
+    // color, 2 to move it toward each splat's own (`own_color`), w = 1 to
+    // paint each hit splat at its brush weight (`brush_weight`).
     paint_opacity: vec4<f32>,
     // x: strength of the contact shadows in `contact_shade` (0 = off).
     // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
@@ -289,9 +290,19 @@ fn brush_weight(i: u32) -> f32 {
     return f32((hits[at] >> ((i % 4u) * 8u)) & 255u) / 255.0;
 }
 
+// Splat `i`'s own color for the paint stroke in progress, an SH color as
+// `eval_sh` gives it, a word per splat after the weights
+// (`SelectionBuffers::set_paint_colors`): rgb, and a = 1 if it has one.
+fn own_color(i: u32) -> vec4<f32> {
+    let n = u.prepass.z;
+    let c = hits[max((n + 31u) / 32u, 1u) + (n + 3u) / 4u + i];
+    let q = vec3<f32>(f32(c & 1023u), f32((c >> 10u) & 1023u), f32((c >> 20u) & 1023u));
+    return vec4<f32>(q / 1023.0 * 2.0 - 0.5, f32((c >> 30u) & 1u));
+}
+
 // A display color as the paint stroke in progress would leave it, at weight `w`.
 fn painted(rgb: vec3<f32>, w: f32) -> vec3<f32> {
-    if w == 0.0 || u.paint_opacity.z == 0.0 {
+    if w == 0.0 || u.paint_opacity.z != 1.0 {
         return rgb;
     }
     var goal = u.paint.rgb;
@@ -533,8 +544,17 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     // with the view direction mapped back into it.
     let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
     let dir = normalize(placed.to_local * world_dir);
+    let paint_w = paint_weight(idx, flags);
+    var sh_color = eval_sh(idx, dir);
+    if paint_w > 0.0 && u.paint_opacity.z == 2.0 {
+        // Mixed as SH colors, before the layer's adjustment and the clamp,
+        // as mixing the splat's coefficients with those of its own color
+        // would come out.
+        let own = own_color(idx);
+        sh_color = mix(sh_color, own.rgb, paint_w * own.a);
+    }
     // The layer's color adjustment is linear, so it applies before clamping.
-    var rgb = clamp(layer.color * eval_sh(idx, dir), vec3<f32>(0.0), vec3<f32>(1.0));
+    var rgb = clamp(layer.color * sh_color, vec3<f32>(0.0), vec3<f32>(1.0));
     // Occlusion (contact shadows) takes light away: a factor of linear light.
     var contact = 1.0;
     if u.sky.x > 0.0 {
@@ -562,7 +582,6 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
             rgb = min(rgb * pow(max(u.occlusion.y, 0.0), 1.0 / 2.2), vec3<f32>(1.0));
         }
     }
-    let paint_w = paint_weight(idx, flags);
     rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (s.depth < u.range.x || s.depth > u.range.y) {
         // Outside the Range selection: flat gray, cool in front of it and

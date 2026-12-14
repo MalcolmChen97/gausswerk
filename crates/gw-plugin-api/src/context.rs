@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Quat};
+use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
@@ -191,6 +191,12 @@ pub enum ToolAction {
         request: Request,
     },
     /// Draw the splats with `colors`, or as they are (`None`); see
+    /// Give splats of the paint stroke in progress colors of their own
+    /// ([`ToolContext::preview_colors`]).
+    PreviewColors {
+        splats: Vec<u32>,
+        colors: Vec<Vec3>,
+    },
     /// [`EditorContext::set_splat_colors`]. `by`: the context's asker,
     /// which tells a panel's colors (gone once it closes) from others'.
     SetSplatColors {
@@ -1007,6 +1013,21 @@ impl<'a> ToolContext<'a> {
     /// The camera's matrices.
     pub fn view(&self) -> ViewInfo {
         self.view
+    }
+
+    /// Gives splats the tool's stroke in progress hit colors of their own,
+    /// which its preview moves them toward, by their brush weight, when it
+    /// has [`gw_core::paint::PaintPreview::per_splat_colors`]: `colors[k]` for splat
+    /// `splats[k]`. Each is an SH color as the renderer evaluates it toward
+    /// the camera (`0.5 + C0 · dc` plus the higher bands), before the
+    /// layer's color adjustment, so mixing toward it shows what mixing the
+    /// splat's coefficients would. They hold until the tool's next stroke
+    /// begins; calls add to them. Ones for a stroke that has finished or
+    /// was cancelled are dropped.
+    pub fn preview_colors(&mut self, splats: Vec<u32>, colors: Vec<Vec3>) {
+        self.editor
+            .actions
+            .push(ToolAction::PreviewColors { splats, colors });
     }
 
     /// Converts a screen position to viewport pixels (origin top-left, y down),

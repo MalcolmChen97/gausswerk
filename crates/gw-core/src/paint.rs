@@ -145,6 +145,17 @@ pub struct PaintPreview {
     /// from the stroke on screen (over the brush radius). `None`: every hit
     /// splat at full weight.
     pub hardness: Option<f32>,
+    /// With a `hardness`: the fraction of the stroke's radius the falloff
+    /// spans, 1 by default. Splats hit farther out are hit all the same,
+    /// at weight 0, drawn as they are: a tool that reads the splats around
+    /// its brush (Paint's Blend averages them) reaches past it.
+    pub falloff_span: f32,
+    /// Each hit splat moves toward a color of its own instead of
+    /// `paint.color` (which isn't used, nor `paint.mode` or
+    /// `paint.recolor`): the tool gives it one as it works it out
+    /// (`ToolContext::preview_colors` in the plugin API). One without a
+    /// color yet is drawn as it is.
+    pub per_splat_colors: bool,
 }
 
 impl PaintPreview {
@@ -154,6 +165,8 @@ impl PaintPreview {
             paint,
             only_selected: false,
             hardness: None,
+            falloff_span: 1.0,
+            per_splat_colors: false,
         }
     }
 }

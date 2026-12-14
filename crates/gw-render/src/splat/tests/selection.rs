@@ -760,7 +760,10 @@ fn a_paint_stroke_weighs_its_hits_by_the_falloff() {
         finish,
         live: false,
         layer: None,
-        falloff: Some(hardness),
+        falloff: Some(crate::Falloff {
+            hardness,
+            span: 1.0,
+        }),
     };
     let mut frame = FrameParams {
         view: Mat4::IDENTITY,

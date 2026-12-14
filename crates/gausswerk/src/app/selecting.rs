@@ -14,7 +14,7 @@ use gw_core::paint::{self, PaintPreview};
 use gw_core::soft::SoftField;
 use gw_core::{Document, Edit, Faces, MergeKey, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
-use gw_render::{HighlightFaces, SelectionRequest};
+use gw_render::{Falloff, HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
 use super::{GausswerkApp, gpu_sync};
@@ -250,7 +250,12 @@ impl GausswerkApp {
                 finish: step.finish,
                 live: pending.merge.is_some(),
                 layer: pending.layer.and_then(|l| u16::try_from(l).ok()),
-                falloff: pending.paint.and_then(|p| p.hardness),
+                falloff: pending.paint.and_then(|p| {
+                    p.hardness.map(|hardness| Falloff {
+                        hardness,
+                        span: p.falloff_span,
+                    })
+                }),
             });
         }
         None
@@ -369,6 +374,24 @@ impl GausswerkApp {
         if let Some(named) = named {
             self.apply_stroke_edit(named, key);
         }
+    }
+
+    /// Gives splats of the active tool's paint stroke colors of their own
+    /// ([`gw_plugin_api::ToolContext::preview_colors`]), if its preview
+    /// shows them.
+    pub(super) fn preview_paint_colors(&mut self, splats: &[u32], colors: &[Vec3]) {
+        let shows = self.selecting.pending.as_ref().is_some_and(|p| {
+            p.tool.is_some()
+                && p.tool == self.tool.active
+                && p.paint.is_some_and(|p| p.per_splat_colors)
+        });
+        if !shows {
+            return;
+        }
+        let colors: Vec<[f32; 3]> = colors.iter().map(|c| c.to_array()).collect();
+        self.with_gpu_splats(|gpu, rs| {
+            gpu.set_paint_colors(&rs.device, &rs.queue, splats, &colors)
+        });
     }
 
     /// Drops a stroke that won't be finished ([`Selecting::drop_unfinished`]),

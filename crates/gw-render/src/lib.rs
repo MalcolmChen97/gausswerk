@@ -41,7 +41,7 @@ pub use self::scene::{
     FaceIdDraw, FaceSubset, HighlightFaces, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun,
     ToneMapping,
 };
-pub use self::selection::SelectionRequest;
+pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{
     FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer, SplitPart, UploadError,
 };

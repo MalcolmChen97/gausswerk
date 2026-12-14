@@ -80,6 +80,8 @@ struct Previews {
     colors: Option<ShaderColors>,
     /// The SH degree drawn (0 unless set).
     sh_degree: u32,
+    /// Paints `stroke`'s hits (which then aren't a selection to show).
+    paint: Option<gw_core::paint::PaintPreview>,
 }
 
 /// Side of the image [`render_image`] draws, in pixels.
@@ -117,6 +119,7 @@ fn render_image(
         rings,
         colors,
         sh_degree,
+        paint,
     } = previews;
     let format = TEST_FORMAT;
     let size = TEST_SIZE;
@@ -141,7 +144,10 @@ fn render_image(
         viewport_px: [size as f32; 2],
         max_sh_degree: sh_degree,
         mip_filter: false,
-        selection_preview: stroke.as_ref().map(|(_, mode)| *mode),
+        selection_preview: stroke
+            .as_ref()
+            .filter(|_| paint.is_none())
+            .map(|(_, mode)| *mode),
         selection: stroke.map(|(request, _)| request),
         tint_locked: true,
         layers: vec![layer],
@@ -150,7 +156,7 @@ fn render_image(
         selection_soft: None,
         pick: None,
         depth_range: None,
-        paint_preview: None,
+        paint_preview: paint,
         tint_selected: true,
         only_selected: false,
         rings,
@@ -567,6 +573,84 @@ fn plugin_colors_replace_the_drawn_color_and_keep_the_selection_tint() {
     assert!(error.contains("nope"), "{error}");
     draw(true, broken);
     assert!(renderer.take_filter_error().is_none());
+}
+
+#[test]
+fn a_paint_preview_mixes_toward_each_splats_own_color() {
+    use gw_core::paint::{Paint, PaintPreview};
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let mut cloud = SplatCloud::with_capacity(1, 0);
+    push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+    let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
+    let center = [TEST_SIZE as f32 / 2.0; 2];
+    let paint = PaintPreview {
+        hardness: Some(1.0),
+        per_splat_colors: true,
+        ..PaintPreview::new(Paint {
+            strength: 0.5,
+            ..Default::default()
+        })
+    };
+    let previews = |begin| Previews {
+        stroke: Some((
+            SelectionRequest {
+                shape: SelectionShape::Capsule {
+                    a: center,
+                    b: center,
+                    radius: 10.0,
+                },
+                whole_gaussian: false,
+                depth: DepthLimit::Off,
+                begin,
+                finish: false,
+                live: false,
+                layer: None,
+                falloff: Some(crate::Falloff {
+                    hardness: 1.0,
+                    span: 1.0,
+                }),
+            },
+            SelectionMode::Set,
+        )),
+        paint: Some(paint),
+        ..Default::default()
+    };
+    let layer = LayerParams::default;
+    // Hit, but without a color of its own yet: drawn as it is.
+    let plain = render_center_with(
+        &device,
+        &queue,
+        &renderer,
+        &mut splats,
+        layer(),
+        previews(true),
+    );
+    assert!(plain[0] > 50 && plain[0] == plain[2], "{plain:?}");
+    // Halfway (strength 0.5) toward red.
+    splats.set_paint_colors(&device, &queue, &[0], &[[1.0, 0.0, 0.0]]);
+    let mixed = render_center_with(
+        &device,
+        &queue,
+        &renderer,
+        &mut splats,
+        layer(),
+        previews(false),
+    );
+    let ratio = |c: u8, p: u8| f32::from(c) / f32::from(p);
+    assert!(
+        (ratio(mixed[0], plain[0]) - 1.5).abs() < 0.05,
+        "{mixed:?} {plain:?}"
+    );
+    assert!(
+        (ratio(mixed[1], plain[1]) - 0.5).abs() < 0.05,
+        "{mixed:?} {plain:?}"
+    );
+    assert_eq!(mixed[1], mixed[2]);
 }
 
 #[test]
