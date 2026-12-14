@@ -326,6 +326,13 @@ impl SelectionBuffers {
         count: u32,
     ) -> Self {
         // Must match `brush_weight`, `own_color` and `own_base` in splat.wgsl.
+        // The colors are made for every cloud, though only Blend and Stamp
+        // write them: made on the first such stroke, in a buffer of their
+        // own, they'd take another binding in the draw passes, and remaking
+        // this one would remake every bind group that holds it (the draw
+        // passes', the selection's, the attributes', the occluders'). They
+        // add 8 bytes a splat to the tens its own buffers take (hundreds
+        // with SH).
         let weights_at = count.div_ceil(32).max(1);
         let colors_at = weights_at + count.div_ceil(4);
         let bases_at = colors_at + count;
