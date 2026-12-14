@@ -1163,10 +1163,30 @@ impl GausswerkApp {
         // Every edit bumps the revision; some (like undoing a paste) change
         // the splat count, or only layers, without marking any splat.
         let edited = self.synced.revision != Some(doc.revision());
+        // Edits that only set splats' values (each revision since the last
+        // sync bumped the splats' too, and no state, layer or splat came or
+        // went: adding a mesh layer bumps both) leave counts and faces as
+        // they were. A live Paint stroke makes one every few frames:
+        // recounting every splat after each would cost as much as the edit.
+        let splats = (
+            doc.layers().len(),
+            doc.splats().len(),
+            doc.splats_revision(),
+        );
+        let values_only = dirty.state.is_empty()
+            && self.synced.revision.is_some_and(|r| {
+                let (layers, len, set) = self.synced.splats;
+                (layers, len) == (splats.0, splats.1)
+                    && doc.revision().checked_sub(r) == splats.2.checked_sub(set)
+            });
+        self.synced.splats = splats;
         if !edited && dirty.state.is_empty() && dirty.splats.is_empty() {
             return;
         }
-        if edited {
+        if values_only {
+            self.synced.revision = Some(doc.revision());
+        }
+        if edited && !values_only {
             self.shared.counts = doc.state_counts();
             self.shared.face_counts = doc.face_counts();
             self.synced.revision = Some(doc.revision());

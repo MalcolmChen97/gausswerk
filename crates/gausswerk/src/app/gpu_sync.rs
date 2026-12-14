@@ -16,6 +16,9 @@ pub(super) struct Synced {
     /// The document revision `shared.counts` and `meshes.drawn_faces` were
     /// taken at.
     pub(super) revision: Option<u64>,
+    /// The document's layer and splat counts and
+    /// [`gw_core::Snapshot::splats_revision`] then.
+    pub(super) splats: (usize, usize, u64),
     /// The SH degree of the splats on the GPU.
     pub(super) sh_degree: u32,
     /// What the scene holds, as last shown in the status.
