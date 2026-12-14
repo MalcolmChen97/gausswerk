@@ -730,6 +730,46 @@ fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
     assert_eq!(doc(&harness).splats().sh_dc, before);
 }
 
+/// Blend looks at the surface, as Stamp does: with the depth limit off, the
+/// grid behind the one in front keeps its colors.
+#[test]
+fn paint_blend_leaves_what_is_behind_the_surface_alone() {
+    let mut cloud = two_grids();
+    // Stripes, a splat wide, for the blend to smooth.
+    for (k, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = if k % 2 == 0 { [1.0; 3] } else { [-1.0; 3] };
+    }
+    let mut harness = or_skip!(harness_with(cloud));
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    harness.get_by_label("Blend").click();
+    harness.step();
+    assert!(matches!(
+        harness.state().shared.selection_settings.depth,
+        DepthLimit::Off
+    ));
+    let before = doc(&harness).splats().sh_dc.clone();
+    let a = screen_pos(&harness, glam::Vec3::new(-0.5, 0.1, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.5, 0.1, 0.0));
+    press_and_move(&mut harness, a, b);
+    for _ in 0..6 {
+        harness.step();
+    }
+    release(&mut harness, b);
+    settle(&mut harness);
+
+    let d = doc(&harness);
+    let changed: Vec<f32> = (0..before.len())
+        .filter(|&i| d.splats().sh_dc[i] != before[i])
+        .map(|i| d.splats().positions[i][2])
+        .collect();
+    assert!(changed.len() > 50, "{} changed", changed.len());
+    // The camera looks at the grids from +Z or -Z: the front one is nearer.
+    let eye_z = harness.state().camera.view_matrix().inverse().w_axis.z;
+    let front = if eye_z > 0.0 { 0.0 } else { -0.3 };
+    assert!(changed.iter().all(|&z| z == front), "{changed:?}");
+}
+
 #[test]
 fn paint_stamp_copies_from_its_source_and_previews_what_it_makes() {
     let mut harness = or_skip!(harness());

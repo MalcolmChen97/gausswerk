@@ -511,28 +511,6 @@ fn lasso_selects_what_it_encloses() {
     );
 }
 
-/// Two grids of overlapping splats, one 0.3 behind the other.
-fn two_grids() -> SplatCloud {
-    let n = 60;
-    let mut cloud = SplatCloud::with_capacity(2 * n * n, 0);
-    for z in [0.0, -0.3] {
-        for j in 0..n {
-            for i in 0..n {
-                let x = i as f32 / (n - 1) as f32 * 2.0 - 1.0;
-                let y = j as f32 / (n - 1) as f32 * 2.0 - 1.0;
-                cloud.positions.push([x, y, z]);
-                cloud
-                    .scales
-                    .push([0.03f32.ln(), 0.03f32.ln(), 0.003f32.ln()]);
-                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
-                cloud.opacities.push(5.0);
-                cloud.sh_dc.push([0.0; 3]);
-            }
-        }
-    }
-    cloud
-}
-
 #[test]
 fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
     let mut harness = or_skip!(harness_with(two_grids()));

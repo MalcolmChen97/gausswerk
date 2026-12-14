@@ -213,7 +213,7 @@ impl GausswerkApp {
                 tool,
                 answer_to,
                 paint,
-                live: step.live && tool.is_some(),
+                live: false,
                 amend: step.amend,
                 finished: false,
                 faces,
@@ -226,6 +226,7 @@ impl GausswerkApp {
         }
         if let Some(pending) = &mut self.selecting.pending {
             pending.finished |= step.finish;
+            pending.live = step.live && pending.tool.is_some();
             // A tool's later steps may change how its stroke is previewed
             // (a blend's radius comes once its first hits are read back).
             if !step.begin

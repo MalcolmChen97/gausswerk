@@ -572,6 +572,9 @@ impl SelectionBuffers {
         } else if request.live {
             self.live.owed = true;
             self.copy_live(encoder);
+        } else {
+            // A step that stops reading hits back drops a copy still owed.
+            self.live.owed = false;
         }
     }
 

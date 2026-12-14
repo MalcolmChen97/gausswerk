@@ -36,7 +36,8 @@ pub struct SelectionStep {
     pub amend: Option<SelectionKey>,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
     /// frames while the stroke lasts ([`crate::Tool::receive_live_hits`]),
-    /// for what it previews. Read from the stroke's first step.
+    /// for what it previews. Read at each step: a stroke stops asking once
+    /// it has what it needs (Paint's Blend, once it has its radius).
     pub live: bool,
 }
 

@@ -76,7 +76,8 @@ only.
   browser has no AV1 encoder), and the file downloads.
 - **Paint: Blend** (beside Paint and Tint) moves each splat under the brush toward the
   colors around it, in 3D within the brush radius (so a leaf doesn't take the wall's color
-  behind it), its view-dependent color too: it smooths blotches and seams. The splats just
+  behind it), its view-dependent color too: it smooths blotches and seams. With the depth
+  limit off, it works on the surface, as Stamp does: what's hidden behind keeps its colors. The splats just
   outside the brush count, so no edge shows where it stops. The view shows the blend as the
   stroke goes, and the stroke is one undo step. Splats only: mesh faces keep their colors.
 - **Paint: Stamp** copies colors from elsewhere in the view: Ctrl + click sets the source,

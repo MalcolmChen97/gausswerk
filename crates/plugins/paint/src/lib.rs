@@ -298,11 +298,13 @@ impl PaintStroke {
     }
 
     /// The depth limit the stroke's steps take with `setting` the shared
-    /// one: picking up a color and stamping look at the surface, not
-    /// through it.
+    /// one: picking up a color, blending and stamping look at the surface,
+    /// not through it (a blend through the depth would mix in the colors
+    /// of what's hidden behind).
     fn depth(&self, setting: DepthLimit) -> DepthLimit {
+        let surface = self.sample || self.blending.is_some() || self.stamping.is_some();
         match setting {
-            DepthLimit::Off if self.sample || self.stamping.is_some() => DepthLimit::SURFACE,
+            DepthLimit::Off if surface => DepthLimit::SURFACE,
             depth => depth,
         }
     }
@@ -331,8 +333,7 @@ impl PaintStroke {
             begin,
             finish,
             purpose: self.preview(),
-            // A blend's first hits set its radius.
-            live: self.blending.is_some(),
+            live: self.needs_live_hits(),
             ..SelectionStep::new(SelectionShape::Capsule {
                 a: a.to_array(),
                 b: b.to_array(),

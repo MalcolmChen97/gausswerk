@@ -35,6 +35,12 @@ impl Blending {
 }
 
 impl PaintStroke {
+    /// Whether the stroke wants its hits so far: a blend's first ones set
+    /// its radius, and it needs no more after.
+    pub(crate) fn needs_live_hits(&self) -> bool {
+        self.blending.as_ref().is_some_and(|b| b.radius.is_none())
+    }
+
     /// Sets a blend stroke's radius from its hits so far, if it has none
     /// yet and they hold a splat. Returns whether it set it.
     pub(crate) fn learn_blend_radius(&mut self, hits: &[u32], doc: &Document) -> bool {
