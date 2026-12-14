@@ -462,6 +462,8 @@ impl SplatRenderer {
             relight_list: None,
             blend: None,
             blend_cells: None,
+            stamp: None,
+            stamp_cells: None,
             finished_hits: None,
             count: 0,
             capacity,

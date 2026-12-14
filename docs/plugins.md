@@ -195,7 +195,11 @@ Read these for more:
   works the same averages out), and `falloff_span` below 1 hits the splats around the
   brush too, at weight 0, for the averages; when the stroke ends, `receive_blend_cells`
   hands over the cells those averages came from (`BlendCells`: blurred sums per cell),
-  before `receive_hits`, unless the renderer's table had no room for them all. A later
+  before `receive_hits`, unless the renderer's table had no room for them all. A
+  `PaintPreview` with `stamp` draws each hit splat taking on the colors of the splat seen
+  that offset away on screen (Paint's Stamp), from cells the renderer fills with the
+  front-most splat of the stroke's layer in each; `receive_stamp_cells` hands those
+  over (`StampCells`, whose `source_at` gives a splat's source). A later
   step's preview replaces the stroke's (Blend hands over its radius once the first hits
   are read back). A panel asks for a filter's hits instead (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a

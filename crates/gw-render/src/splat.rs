@@ -11,7 +11,7 @@ use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
 
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
-use crate::blend::{BlendFrame, BlendGrid, BlendInputs, BlendPipelines, CellsReadback};
+use crate::blend::{BlendFrame, BlendGrid, BlendPipelines, CellsReadback, PreviewInputs};
 use crate::compute::dispatch_size;
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
@@ -22,6 +22,7 @@ use crate::selection::{
     NO_SURFACE, SURFACE_DEPTH_FORMAT, SURFACE_FORMAT, SelectFrame, SelectPipeline,
     SelectionBuffers, SelectionRequest, SurfaceKey,
 };
+use crate::stamp::{StampFrame, StampGrid, StampPipelines, StampReadback};
 use crate::target::{UNDER, ViewportTarget};
 use crate::values::SplatValues;
 
@@ -37,6 +38,7 @@ mod upload;
 
 pub(crate) use self::contact_shadows::ContactShadowBatch;
 use self::layouts::{draw_layout, no_occluder, splat_layout};
+pub use self::queries::FinishedStroke;
 pub(crate) use self::sun::SUN_MAP_SIZE;
 use self::upload::StateHashes;
 pub use self::upload::UploadError;
@@ -286,6 +288,8 @@ pub struct SplatRenderer {
     filters: FilterPipelines,
     /// Blend's preview.
     blend: BlendPipelines,
+    /// Stamp's preview.
+    stamp: StampPipelines,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -363,6 +367,11 @@ pub struct GpuSplats {
     /// The table of a finished blending stroke being read back, for its
     /// hits to wait for ([`GpuSplats::poll_finished_stroke`]).
     blend_cells: Option<CellsReadback>,
+    /// Stamp's cells while a paint stroke stamps.
+    stamp: Option<StampGrid>,
+    /// The cells of a finished stamping stroke being read back, as
+    /// `blend_cells`.
+    stamp_cells: Option<StampReadback>,
     /// A finished stroke's hits, read back while its table is still being.
     finished_hits: Option<Vec<u32>>,
 }
@@ -599,6 +608,8 @@ impl SplatRenderer {
         let (no_sun, no_sun_project) =
             stand_ins.groups(device, &sun_layout, &project_pipeline, &sun_sampler);
         let (no_soft, no_soft_project) = soft::stand_ins(device, &soft_layout, &project_pipeline);
+        let blend = BlendPipelines::new(device);
+        let stamp = StampPipelines::new(device, &blend.layout);
 
         Self {
             pipeline,
@@ -630,7 +641,8 @@ impl SplatRenderer {
             pick: PickPipeline::new(device),
             attributes: AttributePipelines::new(device),
             filters: FilterPipelines::new(device),
-            blend: BlendPipelines::new(device),
+            blend,
+            stamp,
         }
     }
 
@@ -683,6 +695,9 @@ impl SplatRenderer {
             blend.start_readback();
         }
         if let Some(cells) = &mut splats.blend_cells {
+            cells.start();
+        }
+        if let Some(cells) = &mut splats.stamp_cells {
             cells.start();
         }
         if let Some(values) = &mut splats.values {
@@ -774,6 +789,7 @@ impl SplatRenderer {
             return;
         }
         let blended = self.encode_blend(device, queue, encoder, splats, frame);
+        let stamped = self.encode_stamp(device, queue, encoder, splats, frame);
         // A selection made this frame changes the hits, which the colors show.
         let key = ProjectKey {
             uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
@@ -781,7 +797,11 @@ impl SplatRenderer {
             generation: splats.generation,
             colors: frame.colors.clone(),
         };
-        if frame.selection.is_none() && !blended && splats.projected_for.as_ref() == Some(&key) {
+        if frame.selection.is_none()
+            && !blended
+            && !stamped
+            && splats.projected_for.as_ref() == Some(&key)
+        {
             return;
         }
         splats.projected_for = Some(key);
@@ -817,29 +837,11 @@ impl SplatRenderer {
             degree: frame.max_sh_degree,
             only_selected: preview.is_some_and(|p| p.only_selected),
         };
-        let selection = &splats.selection;
-        let inputs = BlendInputs {
-            layers: &splats.layers,
-            centers: &splats.centers,
-            sh: &splats.sh,
-            state: &splats.state,
-            hits: &selection.hits,
-            count: splats.count,
-            capacity: splats.capacity,
-            sh_words: splats.sh_words,
-            sh_degree: splats.sh_degree,
-            hits_at: [
-                selection.weights_at,
-                selection.colors_at,
-                selection.bases_at,
-            ],
-        };
-        // (Borrows other fields of `splats` than `inputs` does.)
-        let grid = splats
-            .blend
-            .get_or_insert_with(|| BlendGrid::first(device, &self.blend, &inputs));
+        // (Taken out while `inputs` borrows the splats' buffers.)
+        let grid = splats.blend.take();
+        let inputs = preview_inputs(splats);
+        let mut grid = grid.unwrap_or_else(|| BlendGrid::first(device, &self.blend, &inputs));
         let step = frame.selection.as_ref();
-        let begin = step.is_some_and(|s| s.begin);
         let encoded = grid.encode(
             device,
             queue,
@@ -848,10 +850,66 @@ impl SplatRenderer {
             &inputs,
             blend,
             step.is_some(),
-            begin,
+            step.is_some_and(|s| s.begin),
         );
-        if step.is_some_and(|s| s.finish) {
-            splats.blend_cells = grid.read_cells(device, encoder, &inputs);
+        let cells = step
+            .is_some_and(|s| s.finish)
+            .then(|| grid.read_cells(device, encoder, &inputs));
+        splats.blend = Some(grid);
+        if let Some(cells) = cells {
+            splats.blend_cells = cells;
+        }
+        encoded
+    }
+
+    /// Records Stamp's preview passes (`crate::stamp`) if a paint stroke
+    /// stamps, and returns whether it did. A stroke that doesn't stamp lets
+    /// go of its cells.
+    fn encode_stamp(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+    ) -> bool {
+        let preview = frame.paint_preview;
+        let Some(offset) = preview.and_then(|p| p.stamp).filter(|o| o.is_finite()) else {
+            splats.stamp = None;
+            return false;
+        };
+        let grid = splats.stamp.take().filter(|g| g.fits(frame.viewport_px));
+        let inputs = preview_inputs(splats);
+        let mut grid = grid.unwrap_or_else(|| {
+            StampGrid::new(device, &self.blend.layout, &inputs, frame.viewport_px)
+        });
+        let step = frame.selection.as_ref();
+        let stamp = StampFrame {
+            offset,
+            view: frame.view,
+            proj: frame.proj,
+            viewport_px: frame.viewport_px,
+            degree: frame.max_sh_degree,
+            only_selected: preview.is_some_and(|p| p.only_selected),
+            // A step says which layer the stroke hits; between steps, the
+            // last one's.
+            layer: step.map(|s| s.layer).or_else(|| grid.layer()).flatten(),
+        };
+        let encoded = grid.encode(
+            queue,
+            encoder,
+            &self.stamp,
+            &inputs,
+            stamp,
+            step.is_some(),
+            step.is_some_and(|s| s.begin),
+        );
+        let cells = step
+            .is_some_and(|s| s.finish)
+            .then(|| grid.read_cells(device, encoder));
+        splats.stamp = Some(grid);
+        if let Some(cells) = cells {
+            splats.stamp_cells = cells;
         }
         encoded
     }
@@ -902,8 +960,9 @@ impl SplatRenderer {
                 [
                     p.paint.opacity,
                     on(p.paint.set_opacity),
-                    // 2: toward each splat's own color (`blend.wgsl`).
-                    if p.blend.is_some() {
+                    // 2: toward each splat's own color (`blend.wgsl`,
+                    // `stamp.wgsl`).
+                    if p.blend.is_some() || p.stamp.is_some() {
                         2.0
                     } else {
                         on(p.paint.recolor)
@@ -1244,6 +1303,28 @@ fn write_layers(queue: &wgpu::Queue, splats: &GpuSplats, frame: &FrameParams) ->
         queue.write_buffer(&splats.layers, 0, bytemuck::cast_slice(&layers));
     }
     layers
+}
+
+/// The buffers the paint previews' passes read and write (`crate::blend`,
+/// `crate::stamp`).
+fn preview_inputs(splats: &GpuSplats) -> PreviewInputs<'_> {
+    let selection = &splats.selection;
+    PreviewInputs {
+        layers: &splats.layers,
+        centers: &splats.centers,
+        sh: &splats.sh,
+        state: &splats.state,
+        hits: &selection.hits,
+        count: splats.count,
+        capacity: splats.capacity,
+        sh_words: splats.sh_words,
+        sh_degree: splats.sh_degree,
+        hits_at: [
+            selection.weights_at,
+            selection.colors_at,
+            selection.bases_at,
+        ],
+    }
 }
 
 #[cfg(test)]

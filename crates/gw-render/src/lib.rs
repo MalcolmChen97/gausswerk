@@ -25,6 +25,7 @@ pub mod relight;
 pub mod scene;
 mod selection;
 pub mod splat;
+mod stamp;
 mod target;
 pub mod train;
 mod values;
@@ -44,6 +45,7 @@ pub use self::scene::{
 };
 pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{
-    FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer, SplitPart, UploadError,
+    FinishedStroke, FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer,
+    SplitPart, UploadError,
 };
 pub use self::target::{ViewportDraw, ViewportTarget};

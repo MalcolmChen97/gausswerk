@@ -14,7 +14,7 @@ use gw_core::paint::{self, PaintPreview};
 use gw_core::soft::SoftField;
 use gw_core::{Document, Edit, Faces, MergeKey, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
-use gw_render::{Falloff, HighlightFaces, SelectionRequest};
+use gw_render::{Falloff, FinishedStroke, HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
 use super::{GausswerkApp, gpu_sync};
@@ -279,7 +279,7 @@ impl GausswerkApp {
             return;
         }
         self.receive_live_hits();
-        let Some((hits, blend_cells)) = self
+        let Some(FinishedStroke { hits, blend, stamp }) = self
             .with_gpu_splats(|splats, rs| splats.poll_finished_stroke(&rs.device))
             .flatten()
         else {
@@ -299,8 +299,11 @@ impl GausswerkApp {
         let made = match pending.tool {
             Some(tool) => {
                 let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
-                    if let Some(cells) = blend_cells {
+                    if let Some(cells) = blend {
                         t.receive_blend_cells(cells);
+                    }
+                    if let Some(cells) = stamp {
+                        t.receive_stamp_cells(cells);
                     }
                     let faces = pending.faces.as_ref();
                     let faces = faces.map(|f| layer_face_hits(f, pending.layer));

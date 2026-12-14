@@ -117,8 +117,8 @@ only.
   (with `layer_looks`) gives what painting makes of one splat, as the Paint tool does.
 - **Breaking: `SelectionStep` has a new field, `live`**: build one with
   `..SelectionStep::new(shape)`, as the docs say, and it's `false`.
-- **Breaking: `gw_core::paint::PaintPreview` has new fields, `hardness`, `falloff_span` and
-  `blend`**: build one with `..PaintPreview::new(paint)`. With `Some(hardness)`,
+- **Breaking: `gw_core::paint::PaintPreview` has new fields, `hardness`, `falloff_span`,
+  `blend` and `stamp`**: build one with `..PaintPreview::new(paint)`. With `Some(hardness)`,
   a brush stroke's hit splats are previewed at the weight `paint::falloff` gives their
   center's distance from the stroke, as the Paint tool weighs them; `None` keeps every hit
   at full weight. A `falloff_span` below 1 spans the falloff over that fraction of the
@@ -127,7 +127,12 @@ only.
   average of the SH coefficients of the hit splats within about that radius in 3D, as
   Paint's Blend works it out. When the stroke ends, `Tool::receive_blend_cells` hands the
   tool the cells those averages came from (`gw_core::paint::BlendCells`), read back from
-  the GPU with its hits, so its edit needn't sum every splat again.
+  the GPU with its hits, so its edit needn't sum every splat again. With
+  `stamp: Some(offset)`, each hit splat is previewed taking on the SH coefficients of the
+  splat seen that many pixels away on screen, of cells the renderer fills with the front-most
+  splat of the stroke's layer in each (`gw_core::paint::StampCells::source_at` says which),
+  as Paint's Stamp copies them; when the stroke ends, `Tool::receive_stamp_cells` hands the
+  tool those cells.
 - A tool's stroke takes the preview of each of its steps, not only its first's.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and

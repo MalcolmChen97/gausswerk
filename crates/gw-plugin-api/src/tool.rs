@@ -2,7 +2,7 @@
 //! they show, and the roles tools and commands are grouped by.
 
 use gw_core::faces::FaceHits;
-use gw_core::paint::BlendCells;
+use gw_core::paint::{BlendCells, StampCells};
 use gw_core::{Document, Named};
 
 use crate::{
@@ -109,6 +109,12 @@ pub trait Tool {
     /// from them rather than work them out again. Not called if the
     /// renderer's table had no room for all of them.
     fn receive_blend_cells(&mut self, _cells: BlendCells) {}
+
+    /// The cells a finished stroke's Stamp preview
+    /// ([`gw_core::paint::PaintPreview::stamp`]) copied from, just before
+    /// [`Self::receive_hits`] has its hits: its edit takes each splat's
+    /// source from them ([`StampCells::source_at`]), as the preview did.
+    fn receive_stamp_cells(&mut self, _cells: StampCells) {}
 
     /// The hits so far of a live stroke this tool is making
     /// ([`crate::SelectionStep::live`]), as [`Self::receive_hits`] has

@@ -676,6 +676,105 @@ fn a_blend_preview_mixes_toward_the_colors_around() {
 }
 
 #[test]
+fn a_stamp_preview_copies_the_colors_at_its_offset() {
+    use glam::Vec2;
+    use gw_core::encoding::{logit, rgb_to_sh_dc};
+    use gw_core::paint::{Paint, PaintPreview};
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // A wall of red splats left of x = 0 and blue ones right of it, a
+    // splat every 0.25.
+    let n = 24;
+    let mut cloud = SplatCloud::with_capacity(n * n, 0);
+    for k in 0..n * n {
+        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
+        let (x, y) = (at(k % n), at(k / n));
+        cloud.positions.push([x, y, -10.0]);
+        cloud.scales.push([0.15f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(logit(0.99));
+        let red = if x < 0.0 { 1.0 } else { 0.0 };
+        cloud
+            .sh_dc
+            .push(rgb_to_sh_dc(Vec3::new(red, 0.0, 1.0 - red)));
+    }
+    let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    let states = vec![SplatState::default(); n * n];
+    splats.write_state(&queue, &states, &vec![0; n * n], &[0..n * n]);
+    // A stroke down x = -1.5 (red), half a world unit wide, copying from
+    // 3 world units to the right (blue).
+    let pixel = 2.0 * 10.0 * 0.5f32.tan() / TEST_SIZE as f32;
+    let middle = TEST_SIZE as f32 / 2.0;
+    let column = middle - 1.5 / pixel;
+    let previews = |stamp: Option<Vec2>, step: Option<bool>| Previews {
+        stroke: step.map(|begin| {
+            (
+                SelectionRequest {
+                    shape: SelectionShape::Capsule {
+                        a: [column, 4.0],
+                        b: [column, TEST_SIZE as f32 - 4.0],
+                        radius: 0.5 / pixel,
+                    },
+                    whole_gaussian: false,
+                    depth: DepthLimit::Off,
+                    begin,
+                    finish: false,
+                    live: false,
+                    layer: None,
+                    falloff: Some(crate::Falloff {
+                        hardness: 1.0,
+                        span: 1.0,
+                    }),
+                },
+                SelectionMode::Set,
+            )
+        }),
+        paint: Some(PaintPreview {
+            hardness: Some(1.0),
+            stamp,
+            ..PaintPreview::new(Paint {
+                strength: 1.0,
+                ..Default::default()
+            })
+        }),
+        ..Default::default()
+    };
+    let at = |image: &[u8], column: f32| {
+        let i = ((TEST_SIZE / 2 * TEST_SIZE + column as u32) * 4) as usize;
+        [image[i], image[i + 1], image[i + 2]]
+    };
+    let far = middle - 2.5 / pixel;
+    let mut draw = |stamp, step| {
+        let image = render_image(
+            &device,
+            &queue,
+            &renderer,
+            &mut splats,
+            LayerParams::default(),
+            previews(stamp, step),
+        );
+        (at(&image, column), at(&image, far))
+    };
+    let offset = Vec2::new(3.0 / pixel, 0.0);
+    // Copying from the red side itself changes nothing.
+    let (red, far_red) = draw(Some(Vec2::new(-0.5 / pixel, 0.0)), Some(true));
+    assert!(red[0] > 200 && red[2] < 30, "{red:?}");
+    // From the blue side: blue, in a frame with a step and in one without;
+    // splats off the stroke stay red.
+    for (step, begin) in [(Some(true), true), (None, false)] {
+        let (stamped, far) = draw(Some(offset), step);
+        assert!(stamped[2] > 200 && stamped[0] < 30, "{stamped:?} ({begin})");
+        assert_eq!(far, far_red);
+    }
+    // From off the viewport: as they are.
+    let (off, _) = draw(Some(Vec2::new(-200.0, 0.0)), Some(true));
+    assert_eq!(off, red);
+}
+
+#[test]
 fn draws_splats_and_tints_selected_ones() {
     let (Some(plain), Some(selected)) = (render_center_pixel(false), render_center_pixel(true))
     else {

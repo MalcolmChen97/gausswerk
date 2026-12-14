@@ -13,43 +13,14 @@
 // sums change (`stale`), blurs them again (`blur`), and writes the colors
 // of the splats whose cells changed into `hits` (`colors`), where the
 // render shader reads them (`own_color` and `own_base` in splat.wgsl).
-// `project.wgsl` is prepended to this file.
-
-struct BlendParams {
-    view: mat4x4<f32>,
-    proj: mat4x4<f32>,
-    eye: vec4<f32>,
-    // x: cell width, world units.
-    cell: vec4<f32>,
-    // The cell keys count from (`cell_key`).
-    origin: vec4<i32>,
-    // x: splats in the buffers; y: u32 words per splat in `sh`; z: SH
-    // coefficients per splat (the base color's, then the rest's); w: SH
-    // degree to evaluate.
-    splats: vec4<u32>,
-    // x: slots in the table (a power of two); y: unused; z: this frame's
-    // number, from 1 (`blurred_at`); w: 1 if only selected splats blend.
-    table: vec4<u32>,
-    // Where `hits`'s parts start, in words: x the weights, y the colors
-    // seen, z the base colors; w: words of hit bits.
-    hits_at: vec4<u32>,
-};
-
-@group(0) @binding(0) var<uniform> params: BlendParams;
-@group(0) @binding(1) var<storage, read> layers: array<LayerGpu>;
-@group(0) @binding(2) var<storage, read> centers: array<vec4<f32>>;
-@group(0) @binding(3) var<storage, read> sh: array<u32>;
-@group(0) @binding(4) var<storage, read> state: array<u32>;
-// The selection's hits (`SelectionBuffers::hits`): bits, weights, then the
-// colors this writes.
-@group(0) @binding(5) var<storage, read_write> hits: array<u32>;
-// The table, in parts (`HEADER` and the functions below give where):
-// header, two key words per slot, two flag words per slot (`DIRTY` |
+//
+// `grid` holds the table, in parts (`HEADER` and the functions below give
+// where): header, two key words per slot, two flag words per slot (`DIRTY` |
 // `STALE`, and the frame its blur was last worked out in), the sums per
 // slot (fixed point, `SCALE`), the blurred sums per slot (f32), then a bit
 // per splat taken in as a source, and a bit per splat whose colors were
-// written.
-@group(0) @binding(6) var<storage, read_write> grid: array<atomic<u32>>;
+// written. `project.wgsl` and `paint_preview.wgsl` are prepended to this
+// file.
 
 // Header words: [0] slots in use, [1] 1 if a cell found no slot.
 const HEADER: u32 = 16u;
@@ -62,36 +33,10 @@ const STALE: u32 = 2u;
 // Sums are i32 multiples of 1 / SCALE: atomics are integer only. A cell
 // holds up to about a million splats' worth before they overflow.
 const SCALE: f32 = 2048.0;
-// Floats a cell sums per splat at most: opacity, then 16 coefficients × 3.
-const MAX_WIDTH: u32 = 49u;
 const MAX_PROBES: u32 = 64u;
-const NONE: u32 = 0xffffffffu;
-
-// `project.wgsl`'s crop code reads crop volumes through this.
-fn layer_entry(i: u32) -> LayerGpu {
-    return layers[min(i, arrayLength(&layers) - 1u)];
-}
-
-// No moving selection or soft selection while a stroke blends.
-fn lattice_point(i: u32) -> vec3<f32> {
-    return vec3<f32>(0.0);
-}
-
-fn soft_size() -> vec3<i32> {
-    return vec3<i32>(0);
-}
-
-fn soft_level(c: vec3<i32>) -> f32 {
-    return 1.0;
-}
 
 fn slots() -> u32 {
     return params.table.x;
-}
-
-// Floats a cell sums: the opacity, then three per coefficient.
-fn width() -> u32 {
-    return 1u + 3u * params.splats.z;
 }
 
 fn keys_at(slot: u32) -> u32 {
@@ -116,16 +61,6 @@ fn seen_at(word: u32) -> u32 {
 
 fn done_at(word: u32) -> u32 {
     return seen_at(params.hits_at.w) + word;
-}
-
-fn invocation(lid: u32, wg: vec3<u32>, groups: vec3<u32>) -> u32 {
-    return (wg.y * groups.x + wg.x) * 256u + lid;
-}
-
-// Splat `i`'s center in the world.
-fn world_center(i: u32) -> vec3<f32> {
-    let layer = layer_entry(state_layer(state[i]));
-    return (layer.model * vec4<f32>(centers[i].xyz, 1.0)).xyz;
 }
 
 fn cell_of(p: vec3<f32>) -> vec3<i32> {
@@ -229,25 +164,6 @@ fn find(k: vec2<u32>) -> u32 {
         s = (s + 1u) & mask;
     }
     return NONE;
-}
-
-fn sh_half(i: u32, h: u32) -> f32 {
-    let pair = unpack2x16float(sh[i * params.splats.y + h / 2u]);
-    return select(pair.x, pair.y, (h & 1u) == 1u);
-}
-
-// Splat `i`'s brush weight (`select.wgsl`'s `mark_hit`).
-fn weight(i: u32) -> u32 {
-    return (hits[params.hits_at.x + i / 4u] >> ((i % 4u) * 8u)) & 255u;
-}
-
-// Whether the stroke changes hit splat `i`: the brush reaches it (and it's
-// selected, if only selected splats blend).
-fn is_target(i: u32) -> bool {
-    if weight(i) == 0u {
-        return false;
-    }
-    return params.table.w == 0u || (state_flags(state[i]) & 1u) != 0u;
 }
 
 // Adds summed values to a cell's sums.
@@ -435,55 +351,6 @@ fn blur(
     atomicStore(&grid[flags_at(s) + 1u], params.table.z);
 }
 
-// The color averaged coefficients `avg` give toward `dir` (unit, in the
-// splat's frame), as splat.wgsl's `eval_sh` evaluates a splat's.
-fn avg_coeff(avg: ptr<function, array<f32, 49>>, k: u32) -> vec3<f32> {
-    return vec3<f32>((*avg)[1u + 3u * k], (*avg)[2u + 3u * k], (*avg)[3u + 3u * k]);
-}
-
-fn eval_avg(avg: ptr<function, array<f32, 49>>, dir: vec3<f32>) -> vec3<f32> {
-    var color = avg_coeff(avg, 0u);
-    let coeffs = params.splats.z;
-    let degree = params.splats.w;
-    if degree < 1u || coeffs < 4u {
-        return color;
-    }
-    let x = dir.x;
-    let y = dir.y;
-    let z = dir.z;
-    let c1 = 0.4886025119029199;
-    color += c1 * (-y * avg_coeff(avg, 1u) + z * avg_coeff(avg, 2u) - x * avg_coeff(avg, 3u));
-    if degree < 2u || coeffs < 9u {
-        return color;
-    }
-    let xx = x * x;
-    let yy = y * y;
-    let zz = z * z;
-    color += 1.0925484305920792 * x * y * avg_coeff(avg, 4u)
-        - 1.0925484305920792 * y * z * avg_coeff(avg, 5u)
-        + 0.31539156525252005 * (2.0 * zz - xx - yy) * avg_coeff(avg, 6u)
-        - 1.0925484305920792 * x * z * avg_coeff(avg, 7u)
-        + 0.5462742152960396 * (xx - yy) * avg_coeff(avg, 8u);
-    if degree < 3u || coeffs < 16u {
-        return color;
-    }
-    color += -0.5900435899266435 * y * (3.0 * xx - yy) * avg_coeff(avg, 9u)
-        + 2.890611442640554 * x * y * z * avg_coeff(avg, 10u)
-        - 0.4570457994644658 * y * (4.0 * zz - xx - yy) * avg_coeff(avg, 11u)
-        + 0.3731763325901154 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy) * avg_coeff(avg, 12u)
-        - 0.4570457994644658 * x * (4.0 * zz - xx - yy) * avg_coeff(avg, 13u)
-        + 1.445305721320277 * z * (xx - yy) * avg_coeff(avg, 14u)
-        - 0.5900435899266435 * x * (xx - 3.0 * yy) * avg_coeff(avg, 15u);
-    return color;
-}
-
-// A color as splat.wgsl's `own_color` reads it: 10 bits a channel over
-// -0.5..1.5, and bit 30 set (`pack_paint_color` in selection.rs).
-fn pack_color(c: vec3<f32>) -> u32 {
-    let q = vec3<u32>(round(clamp((c + 0.5) * 0.5, vec3<f32>(0.0), vec3<f32>(1.0)) * 1023.0));
-    return q.x | (q.y << 10u) | (q.z << 20u) | (1u << 30u);
-}
-
 // The splats the brush reaches get the colors of their averages: new ones,
 // and those whose cells were blurred again this frame.
 @compute @workgroup_size(256)
@@ -549,8 +416,8 @@ fn colors(
             let layer = layer_entry(state_layer(state[i]));
             let world_dir = view_dir(params.view, params.proj, params.eye.xyz, p);
             let dir = normalize(upper3(layer.model_inv) * world_dir);
-            seen = pack_color(eval_avg(&avg, dir));
-            base_color = pack_color(avg_coeff(&avg, 0u));
+            seen = pack_color(eval_coeffs(&avg, dir));
+            base_color = pack_color(coeff(&avg, 0u));
         }
         hits[params.hits_at.y + i] = seen;
         hits[params.hits_at.z + i] = base_color;

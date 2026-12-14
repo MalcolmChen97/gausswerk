@@ -14,20 +14,58 @@ use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
 use crate::readback::Readback;
 
 /// The WGSL of the blend passes.
-pub(crate) const SOURCE: &str = concat!(include_str!("project.wgsl"), include_str!("blend.wgsl"));
+pub(crate) const SOURCE: &str = concat!(
+    include_str!("project.wgsl"),
+    include_str!("paint_preview.wgsl"),
+    include_str!("blend.wgsl")
+);
 
-/// Mirrors `BlendParams` in `blend.wgsl`.
+/// Mirrors `PreviewParams` in `paint_preview.wgsl`, which Blend's and
+/// Stamp's passes share (as they do their bind group's layout).
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
-struct BlendParams {
-    view: [[f32; 4]; 4],
-    proj: [[f32; 4]; 4],
-    eye: [f32; 4],
-    cell: [f32; 4],
-    origin: [i32; 4],
-    splats: [u32; 4],
-    table: [u32; 4],
-    hits_at: [u32; 4],
+pub(crate) struct PreviewParams {
+    pub(crate) view: [[f32; 4]; 4],
+    pub(crate) proj: [[f32; 4]; 4],
+    pub(crate) eye: [f32; 4],
+    pub(crate) cell: [f32; 4],
+    pub(crate) origin: [i32; 4],
+    pub(crate) splats: [u32; 4],
+    pub(crate) table: [u32; 4],
+    pub(crate) hits_at: [u32; 4],
+    pub(crate) stamp: [f32; 4],
+    pub(crate) screen: [u32; 4],
+}
+
+impl PreviewParams {
+    /// What both previews' passes read: the camera, the splats and where
+    /// `hits`'s parts are.
+    pub(crate) fn new(
+        inputs: &PreviewInputs<'_>,
+        view: Mat4,
+        proj: Mat4,
+        degree: u32,
+        only_selected: bool,
+    ) -> Self {
+        let [weights, colors, bases] = inputs.hits_at;
+        Self {
+            view: view.to_cols_array_2d(),
+            proj: proj.to_cols_array_2d(),
+            eye: view.inverse().w_axis.to_array(),
+            cell: [0.0; 4],
+            origin: [0; 4],
+            splats: [
+                inputs.count,
+                inputs.sh_words,
+                (inputs.sh_degree + 1).pow(2),
+                degree.min(inputs.sh_degree),
+            ],
+            table: [0, 0, 0, only_selected as u32],
+            hits_at: [weights, colors, bases, inputs.hit_words()],
+            stamp: [0.0; 4],
+            screen: [0; 4],
+        }
+    }
 }
 
 /// Words before the table's slots (`HEADER` in `blend.wgsl`).
@@ -41,7 +79,8 @@ const FIRST_BYTES: u64 = 8 << 20;
 
 /// The blend passes, made once per renderer.
 pub(crate) struct BlendPipelines {
-    layout: wgpu::BindGroupLayout,
+    /// Stamp's passes bind the same.
+    pub(crate) layout: wgpu::BindGroupLayout,
     take: wgpu::ComputePipeline,
     reach: wgpu::ComputePipeline,
     stale: wgpu::ComputePipeline,
@@ -109,8 +148,9 @@ impl BlendPipelines {
     }
 }
 
-/// The buffers the blend passes read and write, and the splats in them.
-pub(crate) struct BlendInputs<'a> {
+/// The buffers the paint previews' passes read and write, and the splats
+/// in them.
+pub(crate) struct PreviewInputs<'a> {
     pub layers: &'a wgpu::Buffer,
     pub centers: &'a wgpu::Buffer,
     pub sh: &'a wgpu::Buffer,
@@ -125,14 +165,14 @@ pub(crate) struct BlendInputs<'a> {
     pub hits_at: [u32; 3],
 }
 
-impl BlendInputs<'_> {
+impl PreviewInputs<'_> {
     /// Floats a cell sums: opacity, and three per SH coefficient.
     fn width(&self) -> u64 {
         1 + 3 * u64::from((self.sh_degree + 1).pow(2))
     }
 
     /// Words of hit bits.
-    fn hit_words(&self) -> u32 {
+    pub(crate) fn hit_words(&self) -> u32 {
         self.capacity.div_ceil(32).max(1)
     }
 
@@ -254,7 +294,7 @@ impl BlendGrid {
     fn new(
         device: &wgpu::Device,
         pipelines: &BlendPipelines,
-        inputs: &BlendInputs<'_>,
+        inputs: &PreviewInputs<'_>,
         slots: u32,
     ) -> Self {
         let max = max_binding_bytes(device);
@@ -272,7 +312,7 @@ impl BlendGrid {
         });
         let params = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("blend params"),
-            size: size_of::<BlendParams>() as u64,
+            size: size_of::<PreviewParams>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -304,7 +344,7 @@ impl BlendGrid {
     pub(crate) fn first(
         device: &wgpu::Device,
         pipelines: &BlendPipelines,
-        inputs: &BlendInputs<'_>,
+        inputs: &PreviewInputs<'_>,
     ) -> Self {
         let per_slot = inputs.bytes(1) - inputs.bytes(0);
         let slots = (FIRST_BYTES / per_slot).max(256) as u32;
@@ -331,7 +371,7 @@ impl BlendGrid {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         pipelines: &BlendPipelines,
-        inputs: &BlendInputs<'_>,
+        inputs: &PreviewInputs<'_>,
         blend: BlendFrame,
         stepped: bool,
         begin: bool,
@@ -360,21 +400,17 @@ impl BlendGrid {
         let origin = self.filled_for.map_or(origin, |(_, o)| o);
         // Never 0: a cell's frame number is 0 until it's blurred.
         self.frame = self.frame.wrapping_add(1).max(1);
-        let [weights, colors, bases] = inputs.hits_at;
-        let params = BlendParams {
-            view: blend.view.to_cols_array_2d(),
-            proj: blend.proj.to_cols_array_2d(),
-            eye: eye.extend(1.0).to_array(),
+        let params = PreviewParams {
             cell: [cell, 0.0, 0.0, 0.0],
             origin: origin.extend(0).to_array(),
-            splats: [
-                inputs.count,
-                inputs.sh_words,
-                (inputs.sh_degree + 1).pow(2),
-                blend.degree.min(inputs.sh_degree),
-            ],
             table: [self.slots, 0, self.frame, blend.only_selected as u32],
-            hits_at: [weights, colors, bases, inputs.hit_words()],
+            ..PreviewParams::new(
+                inputs,
+                blend.view,
+                blend.proj,
+                blend.degree,
+                blend.only_selected,
+            )
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
         let words = dispatch_size(inputs.hit_words().div_ceil(256));
@@ -408,7 +444,7 @@ impl BlendGrid {
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        inputs: &BlendInputs<'_>,
+        inputs: &PreviewInputs<'_>,
     ) -> Option<CellsReadback> {
         let (blend, origin) = self.filled_for?;
         let slots = u64::from(self.slots);
