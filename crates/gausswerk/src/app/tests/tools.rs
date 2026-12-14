@@ -524,6 +524,21 @@ fn grid_point(x: f32, y: f32) -> glam::Vec3 {
     glam::Vec3::new(snap(x), snap(y), 0.0)
 }
 
+/// Viewport pixels that differ by more than a few levels between `a` and
+/// `b`, two renders of `harness`.
+fn differing_pixels(
+    harness: &Harness<'_, GausswerkApp>,
+    a: &image::RgbaImage,
+    b: &image::RgbaImage,
+) -> usize {
+    let in_view = view_pixel(harness);
+    (a.enumerate_pixels().zip(b.pixels()))
+        .filter(|&((x, y, p), q)| {
+            in_view(x, y) && p.0.iter().zip(q.0).any(|(&u, v)| u.abs_diff(v) > 3)
+        })
+        .count()
+}
+
 /// Viewport pixels clearly greener than they are red.
 fn green_pixels(harness: &mut Harness<'_, GausswerkApp>) -> usize {
     let image = harness.render().expect("render");
@@ -554,10 +569,15 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     }
     assert!(green_pixels(&mut harness) > 100);
     assert_eq!(grid_color(&harness, 0.0, 0.0), gray, "not painted yet");
+    let previewed = harness.render().expect("render");
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_1_stroke");
     assert_eq!(harness.state().history.undo_name(), Some("Paint"));
+    // The preview showed what the stroke made, its soft edge included.
+    let painted = harness.render().expect("render");
+    let off = differing_pixels(&harness, &previewed, &painted);
+    assert!(off < 50, "{off} pixels differ");
 
     // On the stroke: at full brush weight; far off it: untouched.
     let center = grid_color(&harness, 0.0, 0.0);
@@ -659,9 +679,13 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     press_and_move(&mut harness, a, b);
     let fading = lit_pixels(&mut harness);
     assert!(fading < shown - 100, "{fading} of {shown}");
+    let previewed = harness.render().expect("render");
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_2_fade");
+    let faded = harness.render().expect("render");
+    let off = differing_pixels(&harness, &previewed, &faded);
+    assert!(off < 50, "{off} pixels differ");
     assert_eq!(harness.state().history.undo_name(), Some("Fade"));
     let opacity = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
         let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;

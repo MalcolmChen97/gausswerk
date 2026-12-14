@@ -820,7 +820,7 @@ impl SplatRenderer {
                     p.paint.opacity,
                     on(p.paint.set_opacity),
                     on(p.paint.recolor),
-                    0.0,
+                    on(p.hardness.is_some()),
                 ]
             }),
             sky: [splats.contact_strength, 0.0, 0.0, 0.0],

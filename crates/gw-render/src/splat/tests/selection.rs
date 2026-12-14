@@ -31,6 +31,7 @@ fn select(
         finish: true,
         live: false,
         layer: None,
+        falloff: None,
     };
     select_request(
         device, queue, renderer, splats, proj, request, mip_filter, false,
@@ -279,6 +280,7 @@ fn depth_limits_keep_selections_off_what_is_behind() {
             finish: true,
             live: false,
             layer: None,
+            falloff: None,
         };
         let proj = test_perspective();
         select_request(
@@ -384,6 +386,7 @@ fn surface_brush_over_a_hole_selects_around_it() {
             finish: true,
             live: false,
             layer: None,
+            falloff: None,
         };
         select_request(
             &device,
@@ -535,6 +538,7 @@ fn rings_make_faint_splats_selectable_to_their_edge() {
             finish: true,
             live: false,
             layer: None,
+            falloff: None,
         };
         let proj = test_perspective();
         let hits = select_request(
@@ -583,6 +587,7 @@ fn a_click_selects_the_splat_seen_or_the_one_behind() {
             finish: true,
             live: false,
             layer: None,
+            falloff: None,
         };
         let proj = test_perspective();
         select_request(
@@ -626,6 +631,7 @@ fn a_click_selects_the_splat_seen_or_the_one_behind() {
         finish: true,
         live: false,
         layer: None,
+        falloff: None,
     };
     let proj = test_perspective();
     let hits = select_request(
@@ -670,6 +676,7 @@ fn a_live_stroke_reads_its_hits_back_as_it_goes() {
         finish,
         live: true,
         layer: None,
+        falloff: None,
     };
     let mut frame = FrameParams {
         view: Mat4::IDENTITY,
@@ -725,4 +732,97 @@ fn a_live_stroke_reads_its_hits_back_as_it_goes() {
     send(&mut splats, step(75.0, false, true), 2);
     assert_eq!(splats.poll_live_selection(&device), None);
     assert_eq!(splats.poll_selection(&device).map(hit), Some(vec![0, 1]));
+}
+
+/// A paint stroke's capsules weigh the splats they hit by the brush falloff
+/// at their center's distance from the stroke, the highest over its steps.
+#[test]
+fn a_paint_stroke_weighs_its_hits_by_the_falloff() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    // Below pixel (50, 50) by 0, 1.9, .., 9.5 pixels, and one at (60, 54).
+    let mut cloud = SplatCloud::with_capacity(7, 0);
+    for k in 0..6 {
+        push_gray_splat(&mut cloud, [0.0, -0.38 * k as f32, -10.0]);
+    }
+    push_gray_splat(&mut cloud, [2.0, -0.8, -10.0]);
+    let renderer = SplatRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    splats.write_state(&queue, &[SplatState::default(); 7], &[0; 7], &[0..7]);
+    let (radius, hardness) = (10.0, 0.5);
+    let step = |a: [f32; 2], b: [f32; 2], begin, finish| SelectionRequest {
+        shape: SelectionShape::Capsule { a, b, radius },
+        whole_gaussian: false,
+        depth: DepthLimit::Off,
+        begin,
+        finish,
+        live: false,
+        layer: None,
+        falloff: Some(hardness),
+    };
+    let mut frame = FrameParams {
+        view: Mat4::IDENTITY,
+        proj: test_perspective(),
+        viewport_px: [100.0, 100.0],
+        max_sh_degree: 0,
+        mip_filter: false,
+        selection: None,
+        selection_preview: None,
+        tint_locked: true,
+        layers: vec![LayerParams::default()],
+        selection_transform: None,
+        selection_lattice: None,
+        selection_soft: None,
+        pick: None,
+        depth_range: None,
+        paint_preview: None,
+        tint_selected: true,
+        only_selected: false,
+        rings: false,
+        mesh_occlusion: false,
+        exposure: 1.0,
+        relight: None,
+        split_plane: None,
+        colors: None,
+    };
+    // The nearer step to (60, 54) first: the farther one mustn't lower
+    // the weight it gave.
+    let steps = [
+        step([50.0, 50.0], [70.0, 50.0], true, false),
+        step([30.0, 50.0], [55.0, 50.0], false, true),
+    ];
+    for request in steps {
+        frame.selection = Some(request);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.prepare(&device, &queue, &mut encoder, &mut splats, &frame);
+        queue.submit([encoder.finish()]);
+    }
+
+    let hits = &splats.selection.hits;
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: hits.size(),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&Default::default());
+    encoder.copy_buffer_to_buffer(hits, 0, &readback, 0, hits.size());
+    queue.submit([encoder.finish()]);
+    readback.map_async(wgpu::MapMode::Read, .., |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    let words: Vec<u32> = bytemuck::cast_slice(&readback.get_mapped_range(..).unwrap()).to_vec();
+    assert_eq!(words[0], 0b111_1111, "all hit");
+    let at = splats.capacity.div_ceil(32).max(1) as usize;
+    let weight = |i: usize| (words[at + i / 4] >> (i % 4 * 8) & 255) as f32 / 255.0;
+    for k in 0..6 {
+        let expected = gw_core::paint::falloff(1.9 * k as f32 / radius, hardness);
+        let w = weight(k);
+        assert!(
+            (w - expected).abs() < 1.5 / 255.0,
+            "{k}: {w}, not {expected}"
+        );
+    }
+    assert_eq!(weight(6), 1.0);
 }

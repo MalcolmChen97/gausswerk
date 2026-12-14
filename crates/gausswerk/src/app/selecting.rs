@@ -249,6 +249,7 @@ impl GausswerkApp {
                 finish: step.finish,
                 live: pending.merge.is_some(),
                 layer: pending.layer.and_then(|l| u16::try_from(l).ok()),
+                falloff: pending.paint.and_then(|p| p.hardness),
             });
         }
         None

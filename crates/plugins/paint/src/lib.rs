@@ -172,8 +172,9 @@ impl PaintStroke {
     fn preview(&self) -> StrokeUse {
         StrokeUse::Tool {
             preview: (!self.sample).then_some(PaintPreview {
-                paint: self.paint,
                 only_selected: self.masked,
+                hardness: Some(self.hardness),
+                ..PaintPreview::new(self.paint)
             }),
             faces: true,
         }

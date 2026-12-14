@@ -185,8 +185,8 @@ Some conventions every tool keeps:
 Read these for more:
 
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
-  its hits for `receive_hits` instead of selecting them, previewed meanwhile
-  (`crates/plugins/paint`, `crates/plugins/similar`); it returns the edit to make, if any
+  its hits for `receive_hits` instead of selecting them, previewed meanwhile (a
+  `PaintPreview` with a `hardness` draws them by the brush falloff) (`crates/plugins/paint`, `crates/plugins/similar`); it returns the edit to make, if any
   (`Named::new(name, edit, doc)`). With `live: true` on its steps, the tool gets the
   hits so far every few frames while the stroke goes on, in `receive_live_hits`, to edit
   as the pointer moves: those edits and the last one undo as one step, and cancelling the

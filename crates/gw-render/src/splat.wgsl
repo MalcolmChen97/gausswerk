@@ -40,7 +40,8 @@ struct Uniforms {
     range: vec4<f32>,
     // Paint preview: rgb = color, a = strength.
     paint: vec4<f32>,
-    // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint color.
+    // Paint preview: x = target opacity, y = 1 to paint opacity, z = 1 to paint
+    // color, w = 1 to paint each hit splat at its brush weight (`brush_weight`).
     paint_opacity: vec4<f32>,
     // x: strength of the contact shadows in `contact_shade` (0 = off).
     // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
@@ -265,8 +266,9 @@ fn tint(base: vec3<f32>, color: vec3<f32>) -> vec3<f32> {
     return luma + (t - luma) * ((1.0 - luma) / max(m - luma, 1e-6));
 }
 
-// How strongly the paint stroke in progress paints splat `i`: its strength
-// if the splat was hit (and may be painted), else 0.
+// How strongly the paint stroke in progress paints splat `i`: its strength,
+// times its brush weight if the stroke has a falloff, if the splat was hit
+// (and may be painted), else 0.
 fn paint_weight(i: u32, flags: u32) -> f32 {
     if u.selection.z == 0u || (flags & (HIDDEN | LOCKED)) != 0u || !is_hit(i) {
         return 0.0;
@@ -274,7 +276,17 @@ fn paint_weight(i: u32, flags: u32) -> f32 {
     if (u.selection.w & 2u) != 0u && (flags & SELECTED) == 0u {
         return 0.0;
     }
-    return u.paint.a;
+    if u.paint_opacity.w == 0.0 {
+        return u.paint.a;
+    }
+    return u.paint.a * brush_weight(i);
+}
+
+// Splat `i`'s brush weight, a byte per splat after the hit bits, which are
+// sized for the buffers' capacity (`select.wgsl`'s `mark_hit`).
+fn brush_weight(i: u32) -> f32 {
+    let at = max((u.prepass.z + 31u) / 32u, 1u) + i / 4u;
+    return f32((hits[at] >> ((i % 4u) * 8u)) & 255u) / 255.0;
 }
 
 // A display color as the paint stroke in progress would leave it, at weight `w`.

@@ -614,6 +614,7 @@ fn subtract_and_intersect_strokes_show_what_they_would_drop() {
             finish: false,
             live: false,
             layer: None,
+            falloff: None,
         };
         Some((request, mode))
     };

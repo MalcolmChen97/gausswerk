@@ -39,6 +39,11 @@ pub struct SelectionRequest {
     /// Only splats of this layer are hit (the active one, where the selection
     /// lies); `None`: any layer's.
     pub layer: Option<u16>,
+    /// For a paint stroke's preview: a capsule also gives each splat it hits
+    /// a weight, the brush falloff of this hardness at its center's distance
+    /// from the segment ([`gw_core::paint::falloff`]), the highest of the
+    /// stroke's steps. The render shader reads it ([`SelectionBuffers::hits`]).
+    pub falloff: Option<f32>,
 }
 
 /// Mirrors `SelectParams` in `select.wgsl`.
@@ -64,7 +69,10 @@ struct SelectParams {
     behind: u32,
     // `u32::MAX`: any layer.
     layer: u32,
-    _pad: [u32; 2],
+    // The falloff's hardness, or < 0 to weigh no hits.
+    hardness: f32,
+    // Where the weights start in `hits`, in words.
+    weights: u32,
     place: Placement,
     lattice: LatticePoints,
 }
@@ -212,8 +220,12 @@ impl SelectTargets {
 
 /// Per-cloud selection buffers.
 pub(crate) struct SelectionBuffers {
-    /// Bitset of hit splats; also read by the render shader for the live preview.
+    /// Bitset of hit splats, then a byte per splat: its brush weight
+    /// ([`SelectionRequest::falloff`]), 0 if not weighed. The render shader
+    /// reads both for the live preview; only the bits are read back.
     pub hits: wgpu::Buffer,
+    /// Where the weights start in `hits`, in words.
+    weights_at: u32,
     params: wgpu::Buffer,
     /// A click's candidates (`candidates` in `select.wgsl`).
     candidates: wgpu::Buffer,
@@ -280,10 +292,11 @@ impl SelectionBuffers {
         layers: &wgpu::Buffer,
         count: u32,
     ) -> Self {
-        let size = u64::from(count.div_ceil(32).max(1)) * 4;
+        let weights_at = count.div_ceil(32).max(1);
+        let size = u64::from(weights_at) * 4;
         let hits = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("selection hits"),
-            size,
+            size: size + u64::from(count.div_ceil(4)) * 4,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -340,6 +353,7 @@ impl SelectionBuffers {
         });
         Self {
             hits,
+            weights_at,
             params,
             candidates,
             bind_group,
@@ -450,7 +464,8 @@ impl SelectionBuffers {
                 _ => 0,
             },
             layer: request.layer.map_or(u32::MAX, u32::from),
-            _pad: [0; 2],
+            hardness: request.falloff.unwrap_or(-1.0),
+            weights: self.weights_at,
             place: frame.place,
             lattice: *frame.lattice,
         };

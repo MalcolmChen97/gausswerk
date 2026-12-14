@@ -77,6 +77,9 @@ only.
 
 ### Changed
 
+- **Paint's preview shows the brush's soft edge**: while a stroke is drawn, each splat it
+  hits is shown painted as the finished stroke leaves it, by the brush's falloff, rather
+  than at full strength.
 - Placement's fields for a selection apply when a field's edit ends, each edit one undo
   step, as the layer's do: there's no Apply button, and the gizmo moves with the selection.
 - A splat or mesh file opened as a new scene starts looking as captured: it takes the last
@@ -103,6 +106,10 @@ only.
   (with `layer_looks`) gives what painting makes of one splat, as the Paint tool does.
 - **Breaking: `SelectionStep` has a new field, `live`**: build one with
   `..SelectionStep::new(shape)`, as the docs say, and it's `false`.
+- **Breaking: `gw_core::paint::PaintPreview` has a new field, `hardness`**: build one with
+  `..PaintPreview::new(paint)`. With `Some(hardness)`, a brush stroke's hit splats are
+  previewed at the weight `paint::falloff` gives their center's distance from the stroke,
+  as the Paint tool weighs them; `None` keeps every hit at full weight.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and
   `format_for` are `gw_plugin_kit::formats`'s: change the `use` paths.

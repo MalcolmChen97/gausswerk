@@ -134,12 +134,28 @@ impl Paint {
 }
 
 /// How the renderer shows a paint stroke in progress: the splats it hit so
-/// far, drawn painted (at full brush weight).
+/// far, drawn painted. Build one with `..PaintPreview::new(paint)`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PaintPreview {
     pub paint: Paint,
     /// Only selected splats get paint.
     pub only_selected: bool,
+    /// The brush's [`falloff`] hardness: each splat a brush stroke hit is
+    /// drawn painted at the weight the falloff gives its center's distance
+    /// from the stroke on screen (over the brush radius). `None`: every hit
+    /// splat at full weight.
+    pub hardness: Option<f32>,
+}
+
+impl PaintPreview {
+    /// `paint` on every hit splat, at full weight.
+    pub fn new(paint: Paint) -> Self {
+        Self {
+            paint,
+            only_selected: false,
+            hardness: None,
+        }
+    }
 }
 
 /// `color`'s hue and saturation at `base`'s luma, desaturated as needed to

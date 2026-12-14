@@ -482,6 +482,7 @@ pub(crate) mod tests {
             finish: true,
             live: false,
             layer,
+            falloff: None,
         });
         for _ in 0..2 {
             let mut encoder = device.create_command_encoder(&Default::default());

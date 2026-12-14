@@ -35,9 +35,11 @@ struct SelectParams {
     behind: u32,
     // Only splats of this layer are hit; ANY_LAYER: any layer's.
     layer: u32,
-    // (Scalars: a vec3 would be aligned to 16 bytes.)
-    _pad1: u32,
-    _pad2: u32,
+    // A paint stroke's brush falloff hardness, to weigh capsule hits by
+    // (`mark_hit`); < 0: they aren't weighed.
+    hardness: f32,
+    // Where the weights start in `hits`, in words.
+    weights: u32,
     place: Placement,
     lattice: array<vec4<f32>, 256>,
 };
@@ -46,6 +48,8 @@ struct SelectParams {
 @group(0) @binding(1) var<storage, read> centers: array<vec4<f32>>;
 @group(0) @binding(2) var<storage, read> covs: array<f32>;
 @group(0) @binding(3) var<storage, read> state: array<u32>;
+// The hit bits, then from word `params.weights` a byte per splat: its brush
+// weight (0-255).
 @group(0) @binding(4) var<storage, read_write> hits: array<atomic<u32>>;
 @group(0) @binding(5) var<storage, read> layers: array<LayerGpu>;
 // A click's candidates: [0] how many were found (may exceed the room), then
@@ -388,7 +392,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
             reach = sqrt(m2 * max_eigen_bound(placed.cov));
         }
         if in_ball(cam, reach) {
-            atomicOr(&hits[i / 32u], 1u << (i % 32u));
+            mark_hit(i, c);
         }
         return;
     }
@@ -441,7 +445,48 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
         }
     }
     if hit {
-        atomicOr(&hits[i / 32u], 1u << (i % 32u));
+        mark_hit(i, c);
+    }
+}
+
+// Brush falloff (gw_core::paint::falloff): 1 within `hardness` of the radius,
+// easing to 0 at `d` = 1 (`d` = distance from the stroke / radius).
+fn brush_falloff(d: f32, hardness: f32) -> f32 {
+    let h = clamp(hardness, 0.0, 1.0);
+    if d <= h {
+        return 1.0;
+    }
+    if d >= 1.0 {
+        return 0.0;
+    }
+    let t = (d - h) / (1.0 - h);
+    return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
+// Marks splat `i`, centered at pixel `c`, hit. A paint stroke's capsule also
+// raises its weight to the falloff at its center's distance from the segment:
+// over a stroke's steps, the nearest segment's, as the Paint tool weighs it.
+fn mark_hit(i: u32, c: vec2<f32>) {
+    atomicOr(&hits[i / 32u], 1u << (i % 32u));
+    if params.kind != 1u || params.hardness < 0.0 {
+        return;
+    }
+    let d = segment_dist(c, params.p0, params.p1) / max(params.radius, 1e-3);
+    let w = u32(round(255.0 * brush_falloff(d, params.hardness)));
+    let at = params.weights + i / 4u;
+    let shift = (i % 4u) * 8u;
+    // Four splats share a word, so the byte is swapped in with a
+    // compare-exchange, retried while another splat's write gets in between.
+    var old = atomicLoad(&hits[at]);
+    loop {
+        if ((old >> shift) & 255u) >= w {
+            break;
+        }
+        let swap = atomicCompareExchangeWeak(&hits[at], old, (old & ~(255u << shift)) | (w << shift));
+        if swap.exchanged {
+            break;
+        }
+        old = swap.old_value;
     }
 }
 

@@ -254,8 +254,10 @@ fn paint_preview(paint: &HitPaint) -> Result<PaintPreview, String> {
         return Err("a paint with a number that isn't one".into());
     }
     let unit = |v: f32| v.clamp(0.0, 1.0);
+    // The WIT's paint has no falloff: hits are drawn at full weight.
     Ok(PaintPreview {
-        paint: Paint {
+        only_selected: paint.only_selected,
+        ..PaintPreview::new(Paint {
             recolor: color.is_some(),
             color: Vec3::from_array(color.unwrap_or_default().map(unit)),
             mode: if paint.tint {
@@ -267,8 +269,7 @@ fn paint_preview(paint: &HitPaint) -> Result<PaintPreview, String> {
             flatten: unit(paint.flatten),
             set_opacity: paint.opacity.is_some(),
             opacity: unit(paint.opacity.unwrap_or(0.0)),
-        },
-        only_selected: paint.only_selected,
+        })
     })
 }
 
