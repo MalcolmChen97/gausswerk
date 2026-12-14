@@ -82,10 +82,9 @@ pub struct PaintTool {
     /// The blend stroke in progress has learnt its radius: its next step
     /// hands it to the preview.
     blend_radius_learnt: bool,
-    /// The last Stamp stroke got no cells to copy from (the view has more
-    /// pixels than the GPU holds cells for), so it changed nothing: the
-    /// next update says so.
-    stamp_missed: bool,
+    /// Why the last Stamp stroke changed nothing, for the next update to
+    /// say ([`stamping::NoStamp::message`]).
+    stamp_notice: Option<&'static str>,
 }
 
 /// What a brush stroke does to the colors.
@@ -162,7 +161,7 @@ impl Default for PaintTool {
             finished: None,
             paint_selection: false,
             blend_radius_learnt: false,
-            stamp_missed: false,
+            stamp_notice: None,
         }
     }
 }
@@ -350,6 +349,11 @@ impl PaintStroke {
     /// World position `p` in viewport pixels; `None` behind the camera.
     fn to_px(&self, p: Vec3) -> Option<Vec2> {
         project(self.view_proj, self.viewport_px, p)
+    }
+
+    /// Whether viewport pixel `px` is in the viewport.
+    fn in_view(&self, px: Vec2) -> bool {
+        px.cmpge(Vec2::ZERO).all() && px.cmplt(self.viewport_px).all()
     }
 
     /// The stroke's segments (a click is a stroke of one point).
@@ -569,7 +573,9 @@ impl PaintTool {
 
     /// A stamp stroke's offset from where it starts, `p`, to its source,
     /// in viewport pixels; asks for the stroke's anchor if it's the first
-    /// from an aligned source. Says why there's none.
+    /// from an aligned source. Says why there's none: Stamp copies only
+    /// what the view shows, so a stroke that would start copying from
+    /// outside it is refused rather than left to change nothing.
     fn stamp_offset(
         &mut self,
         stroke: &PaintStroke,
@@ -584,18 +590,24 @@ impl PaintTool {
             .ok_or("Stamp's source is behind the view")?;
         // An anchor behind the view is kept rather than asked for again,
         // which would lose the offset the aligned strokes share.
-        if let Some(anchor) = source.anchor.filter(|_| self.aligned) {
-            let anchor = stroke
-                .to_px(anchor)
-                .ok_or("Where Stamp's aligned strokes started is behind the view")?;
-            return Ok(from - anchor);
+        let anchor = source.anchor.filter(|_| self.aligned);
+        let offset = match anchor {
+            Some(anchor) => {
+                from - stroke
+                    .to_px(anchor)
+                    .ok_or("Where Stamp's aligned strokes started is behind the view")?
+            }
+            None => from - p,
+        };
+        if !stroke.in_view(p + offset) {
+            return Err("Where Stamp would copy from is outside the view");
         }
-        if self.aligned {
+        if self.aligned && anchor.is_none() {
             let id = RequestId::new();
             ctx.ask(id, Request::Pick { at: p.to_array() });
             self.asked = Some((id, Asked::Anchor));
         }
-        Ok(from - p)
+        Ok(offset)
     }
 }
 
@@ -789,8 +801,8 @@ impl Tool for PaintTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
-        if std::mem::take(&mut self.stamp_missed) {
-            ctx.say("Stamp copied nothing: the view is too large for the GPU's cells.");
+        if let Some(message) = self.stamp_notice.take() {
+            ctx.say(message);
         }
         let (pointer, primary_pressed, primary_down, modifiers, smaller, larger) =
             ctx.ui().input(|i| {
@@ -980,9 +992,14 @@ impl Tool for PaintTool {
         if stroke.blending.is_some() {
             return stroke.blend_edit(hits, doc);
         }
-        if let Some(stamping) = &stroke.stamping {
-            self.stamp_missed = stamping.cells.is_none();
-            return stroke.stamp_edit(hits, doc);
+        if stroke.stamping.is_some() {
+            return match stroke.stamp_edit(hits, doc) {
+                Ok(named) => Some(named),
+                Err(why) => {
+                    self.stamp_notice = why.message();
+                    None
+                }
+            };
         }
         let brush = stroke.brush();
         let faces = brush.face_paints(faces, doc);

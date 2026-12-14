@@ -17,6 +17,32 @@ use rayon::prelude::*;
 use crate::PaintStroke;
 use crate::blending::hit_splats;
 
+/// Why a finished stamp stroke makes no edit.
+#[derive(Debug, PartialEq)]
+pub(crate) enum NoStamp {
+    /// The renderer had no cells for it
+    /// ([`gw_plugin_api::Tool::receive_stamp_cells`]).
+    NoCells,
+    /// Where it copies from was outside the view for every splat the brush
+    /// reached: the cells hold only what the view shows.
+    OffView,
+    /// Nothing to change.
+    Nothing,
+}
+
+impl NoStamp {
+    /// What Paint says about it, if anything.
+    pub(crate) fn message(&self) -> Option<&'static str> {
+        match self {
+            Self::NoCells => {
+                Some("Stamp copied nothing: the view is too large for the GPU's cells.")
+            }
+            Self::OffView => Some("Stamp copied nothing: where it copies from left the view."),
+            Self::Nothing => None,
+        }
+    }
+}
+
 /// A stamp stroke's state.
 pub(crate) struct Stamping {
     /// From a splat to its source on screen, viewport pixels.
@@ -28,30 +54,38 @@ pub(crate) struct Stamping {
 impl PaintStroke {
     /// The edit a finished stamp stroke makes, with all its hits: each
     /// splat the brush reached that has a source moves toward the source's
-    /// SH coefficients by its brush weight times the strength. `None`
-    /// without the cells or with nothing to change.
-    pub(crate) fn stamp_edit(mut self, hits: &[u32], doc: &Document) -> Option<Named> {
-        let stamping = self.stamping.as_mut()?;
-        let (offset, cells) = (stamping.offset, stamping.cells.take()?);
+    /// SH coefficients by its brush weight times the strength.
+    pub(crate) fn stamp_edit(mut self, hits: &[u32], doc: &Document) -> Result<Named, NoStamp> {
+        let stamping = self.stamping.as_mut().ok_or(NoStamp::Nothing)?;
+        let offset = stamping.offset;
+        let cells = stamping.cells.take().ok_or(NoStamp::NoCells)?;
         let cloud = doc.splats();
         let n = cloud.sh_rest_count;
         let brush = self.brush();
         let strength = self.paint.strength;
-        // Each splat that moves: its index, its source's and how far.
-        let moved: Vec<(usize, usize, f32)> = hit_splats(hits, doc)
+        // Each splat the brush reaches: its index, where it copies from
+        // and how far it moves.
+        let reached: Vec<(usize, Vec2, f32)> = hit_splats(hits, doc)
             .par_iter()
             .filter(|&&(i, _)| self.may_change(i as usize, doc))
             .filter_map(|&(i, p)| {
                 let t = (brush.weight(p) * strength).clamp(0.0, 1.0);
-                if t <= 0.0 {
-                    return None;
-                }
-                let source = cells.source_at(self.to_px(p)? + offset)? as usize;
-                (source < cloud.len()).then_some((i as usize, source, t))
+                (t > 0.0).then_some((i as usize, self.to_px(p)? + offset, t))
+            })
+            .collect();
+        if !reached.is_empty() && !reached.par_iter().any(|&(_, at, _)| self.in_view(at)) {
+            return Err(NoStamp::OffView);
+        }
+        // Each splat that moves: its index, its source's and how far.
+        let moved: Vec<(usize, usize, f32)> = reached
+            .par_iter()
+            .filter_map(|&(i, at, t)| {
+                let source = cells.source_at(at)? as usize;
+                (source < cloud.len()).then_some((i, source, t))
             })
             .collect();
         if moved.is_empty() {
-            return None;
+            return Err(NoStamp::Nothing);
         }
         let indices: Vec<u32> = moved.iter().map(|&(i, ..)| i as u32).collect();
         let dc: Vec<[f32; 3]> = moved
@@ -78,7 +112,7 @@ impl PaintStroke {
                 ..Default::default()
             },
         };
-        Some(Named::new("Stamp", edit, doc))
+        Ok(Named::new("Stamp", edit, doc))
     }
 }
 
@@ -181,12 +215,12 @@ mod tests {
             );
         }
 
-        // From off the viewport: nothing to copy. Without the cells:
-        // nothing to edit.
+        // From off the viewport: nothing to copy, and Paint says why.
+        // Without the cells: nothing to edit.
         let (doc, mut stroke) = scene(Vec2::new(-80.0, 0.0));
         stroke.stamping.as_mut().unwrap().cells = Some(cells);
-        assert!(stroke.stamp_edit(&hits, &doc).is_none());
+        assert_eq!(stroke.stamp_edit(&hits, &doc).err(), Some(NoStamp::OffView));
         let (doc, stroke) = scene(Vec2::new(50.0, 0.0));
-        assert!(stroke.stamp_edit(&hits, &doc).is_none());
+        assert_eq!(stroke.stamp_edit(&hits, &doc).err(), Some(NoStamp::NoCells));
     }
 }

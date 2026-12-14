@@ -730,6 +730,42 @@ fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
     assert_eq!(doc(&harness).splats().sh_dc, before);
 }
 
+/// Stamp copies only what the view shows: a stroke that would start copying
+/// from outside it is refused, with why.
+#[test]
+fn paint_stamp_refuses_a_source_outside_the_view() {
+    let mut harness = or_skip!(harness());
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    harness.get_by_label("Stamp").click();
+    harness.step();
+    let source = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    set_modifiers(&mut harness, Modifiers::COMMAND);
+    click_and_pick(&mut harness, source, Modifiers::COMMAND);
+    set_modifiers(&mut harness, Modifiers::NONE);
+
+    // Closer in on the far side: the source is off the view, in front.
+    let camera = &mut harness.state_mut().camera;
+    camera.target = glam::Vec3::new(0.6, 0.0, 0.0);
+    camera.distance *= 0.4;
+    harness.step();
+    let rect = harness.state().viewport.rect;
+    let source = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    assert!(!rect.contains(source), "{source:?} in {rect:?}");
+    let before = doc(&harness).splats().sh_dc.clone();
+    let (a, b) = (
+        screen_pos(&harness, glam::Vec3::new(0.55, 0.0, 0.0)),
+        screen_pos(&harness, glam::Vec3::new(0.65, 0.0, 0.0)),
+    );
+    drag(&mut harness, a, b);
+    settle(&mut harness);
+    assert_eq!(doc(&harness).splats().sh_dc, before);
+    assert_eq!(
+        harness.state().toasts.status,
+        "Where Stamp would copy from is outside the view"
+    );
+}
+
 /// Blend looks at the surface, as Stamp does: with the depth limit off, the
 /// grid behind the one in front keeps its colors.
 #[test]

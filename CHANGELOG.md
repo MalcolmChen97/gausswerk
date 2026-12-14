@@ -86,7 +86,9 @@ only.
   cover a blemish with texture from beside it). **Aligned** (on by default) keeps that
   offset for the strokes after; off, each stroke starts copying at the source. A crosshair
   shows the source, and what a stroke copies while it goes. The source stays put when the
-  view moves; strokes copy what's in view, from the active layer. Splats only.
+  view moves; strokes copy what's in view, from the active layer: a stroke that would start
+  copying from outside the view is refused, and one whose source leaves it says why it
+  copied nothing. Splats only.
 
 ### Changed
 
