@@ -82,6 +82,10 @@ pub struct PaintTool {
     /// The blend stroke in progress has learnt its radius: its next step
     /// hands it to the preview.
     blend_radius_learnt: bool,
+    /// The last Stamp stroke got no cells to copy from (the view has more
+    /// pixels than the GPU holds cells for), so it changed nothing: the
+    /// next update says so.
+    stamp_missed: bool,
 }
 
 /// What a brush stroke does to the colors.
@@ -158,6 +162,7 @@ impl Default for PaintTool {
             finished: None,
             paint_selection: false,
             blend_radius_learnt: false,
+            stamp_missed: false,
         }
     }
 }
@@ -780,6 +785,9 @@ impl Tool for PaintTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        if std::mem::take(&mut self.stamp_missed) {
+            ctx.say("Stamp copied nothing: the view is too large for the GPU's cells.");
+        }
         let (pointer, primary_pressed, primary_down, modifiers, smaller, larger) =
             ctx.ui().input(|i| {
                 (
@@ -968,7 +976,8 @@ impl Tool for PaintTool {
         if stroke.blending.is_some() {
             return stroke.blend_edit(hits, doc);
         }
-        if stroke.stamping.is_some() {
+        if let Some(stamping) = &stroke.stamping {
+            self.stamp_missed = stamping.cells.is_none();
             return stroke.stamp_edit(hits, doc);
         }
         let brush = stroke.brush();

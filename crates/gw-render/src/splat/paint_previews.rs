@@ -58,7 +58,8 @@ impl SplatRenderer {
 
     /// Records Stamp's preview passes (`crate::stamp`) if a paint stroke
     /// stamps, and returns whether it did. A stroke that doesn't stamp lets
-    /// go of its cells. Stamp copies from the splats the selection's surface
+    /// go of its cells; one whose cells don't fit ([`StampGrid::new`]) has
+    /// no preview, and no cells for its edit. Stamp copies from the splats the selection's surface
     /// image shows, drawn here for `surface` if it isn't yet.
     pub(super) fn encode_stamp(
         &self,
@@ -83,8 +84,10 @@ impl SplatRenderer {
             .clone();
         let grid = splats.stamp.take().filter(|g| g.fits(size));
         let inputs = preview_inputs(splats);
-        let mut grid =
-            grid.unwrap_or_else(|| StampGrid::new(device, &self.blend.layout, &inputs, size));
+        let made = || StampGrid::new(device, &self.blend.layout, &inputs, size);
+        let Some(mut grid) = grid.or_else(made) else {
+            return false;
+        };
         let step = frame.selection.as_ref();
         let stamp = StampFrame {
             offset,

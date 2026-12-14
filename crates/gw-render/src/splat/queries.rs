@@ -86,7 +86,8 @@ pub struct FinishedStroke {
     /// came from: `None` if the table had no room for all of them.
     pub blend: Option<BlendCells>,
     /// For a stroke whose preview stamped
-    /// ([`gw_core::paint::PaintPreview::stamp`]), the cells it copied from.
+    /// ([`gw_core::paint::PaintPreview::stamp`]), the cells it copied from:
+    /// `None` if the renderer had no room for a cell per pixel.
     pub stamp: Option<StampCells>,
 }
 

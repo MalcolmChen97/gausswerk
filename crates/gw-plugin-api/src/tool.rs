@@ -114,6 +114,8 @@ pub trait Tool {
     /// ([`gw_core::paint::PaintPreview::stamp`]) copied from, just before
     /// [`Self::receive_hits`] has its hits: its edit takes each splat's
     /// source from them ([`StampCells::source_at`]), as the preview did.
+    /// Not called if the renderer had no room for a cell per pixel of the
+    /// view, which leaves the stroke without a preview too.
     fn receive_stamp_cells(&mut self, _cells: StampCells) {}
 
     /// The hits so far of a live stroke this tool is making

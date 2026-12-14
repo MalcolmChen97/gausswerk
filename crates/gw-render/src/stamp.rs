@@ -11,7 +11,7 @@ use glam::{Mat4, Vec2};
 use gw_core::paint::StampCells;
 
 use crate::blend::{PreviewInputs, PreviewParams};
-use crate::compute::{buffer_entry, dispatch_size};
+use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
 use crate::readback::{Readback, padded_row};
 
 /// The WGSL of the stamp passes.
@@ -91,18 +91,25 @@ pub(crate) struct StampGrid {
 }
 
 impl StampGrid {
-    /// Cells for `inputs` across a surface image `size` big.
+    /// Cells for `inputs` across a surface image `size` big; `None` if
+    /// they don't fit in one binding, a word per pixel (with WebGPU's
+    /// default limits, a render area past about 33M pixels).
     pub(crate) fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
         inputs: &PreviewInputs<'_>,
         size: [u32; 2],
-    ) -> Self {
+    ) -> Option<Self> {
         let stride = padded_row(size[0], 4) / 4;
         let cells = u64::from(stride) * u64::from(size[1]);
+        let bytes = (cells + u64::from(inputs.hit_words())) * 4;
+        if bytes > max_binding_bytes(device) {
+            log::warn!("no stamp preview: {size:?} cells don't fit in a binding");
+            return None;
+        }
         let grid = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("stamp cells"),
-            size: (2 * cells + u64::from(inputs.hit_words())) * 4,
+            size: bytes,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -127,14 +134,14 @@ impl StampGrid {
                 buffer_entry(6, &grid),
             ],
         });
-        Self {
+        Some(Self {
             grid,
             size,
             stride,
             params,
             bind_group,
             filled_for: None,
-        }
+        })
     }
 
     /// Whether the cells are for a surface image `size` big.
