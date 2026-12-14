@@ -389,6 +389,7 @@ impl SplatRenderer {
                 range: [0.0; 4],
                 paint: [0.0; 4],
                 paint_opacity: [0.0; 4],
+                paint_rest: [0.0; 4],
                 sky: [0.0, 1.0 / view.far, group, view.seed as f32],
                 prepass: [0; 4],
                 split: [0.0; 4],

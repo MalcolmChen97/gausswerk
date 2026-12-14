@@ -731,6 +731,50 @@ fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
 }
 
 #[test]
+fn paint_previews_what_it_makes_on_relit_splats_with_sh() {
+    // The grid with a view-dependent color that varies along it, relit by
+    // a sun: the preview has to paint the base color the light falls on.
+    let mut cloud = grid_cloud();
+    cloud.sh_rest_count = 9;
+    cloud.sh_rest = (0..cloud.len())
+        .flat_map(|i| {
+            let t = (i % 7) as f32 / 7.0;
+            [0.3 * t, -0.2, 0.1, 0.0, 0.2 * t, -0.1, 0.15, 0.0, -0.2 * t]
+        })
+        .collect();
+    let mut harness = or_skip!(harness_with(cloud));
+    light(harness.state_mut(), |lighting| {
+        lighting.relight = true;
+        lighting.sun = true;
+        lighting.sun_elevation = 30.0;
+    });
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    // Paint is the mode the tool starts in.
+    for (mode, y) in [("Paint", 0.0), ("Tint", 0.5)] {
+        if mode != "Paint" {
+            harness.get_by_label(mode).click();
+            harness.step();
+        }
+        let a = screen_pos(&harness, glam::Vec3::new(-0.6, y, 0.0));
+        let b = screen_pos(&harness, glam::Vec3::new(0.6, y, 0.0));
+        let before = harness.render().expect("render");
+        press_and_move(&mut harness, a, b);
+        for _ in 0..4 {
+            harness.step();
+        }
+        let previewed = harness.render().expect("render");
+        release(&mut harness, b);
+        settle(&mut harness);
+        let painted = harness.render().expect("render");
+        let changed = differing_pixels(&harness, &before, &painted);
+        assert!(changed > 1000, "{mode}: {changed} pixels painted");
+        let off = differing_pixels(&harness, &previewed, &painted);
+        assert!(off < 50, "{mode}: {off} pixels differ");
+    }
+}
+
+#[test]
 fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let mut harness = or_skip!(harness());
     let gray = glam::Vec3::splat(0.5);

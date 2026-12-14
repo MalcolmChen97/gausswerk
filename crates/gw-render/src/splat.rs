@@ -221,6 +221,8 @@ struct Uniforms {
     paint: [f32; 4],
     // Paint preview: target opacity, 1 = paint opacity, 1 = paint color, unused.
     paint_opacity: [f32; 4],
+    // Paint preview: flatten, unused.
+    paint_rest: [f32; 4],
     // Contact shadow strength; depth-map units per world unit (occluder pass).
     sky: [f32; 4],
     // `cs_project`: splat count, workgroups per row of its dispatch.
@@ -828,6 +830,9 @@ impl SplatRenderer {
                     on(p.hardness.is_some()),
                 ]
             }),
+            paint_rest: frame
+                .paint_preview
+                .map_or([0.0; 4], |p| [p.paint.flatten, 0.0, 0.0, 0.0]),
             sky: [splats.contact_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
             split: frame.split_plane.map_or([0.0; 4], |plane| {

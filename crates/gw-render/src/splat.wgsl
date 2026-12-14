@@ -44,6 +44,9 @@ struct Uniforms {
     // color, 2 to move it toward each splat's own (`own_color`), w = 1 to
     // paint each hit splat at its brush weight (`brush_weight`).
     paint_opacity: vec4<f32>,
+    // Paint preview: x = how much of the view-dependent color a fully
+    // painted splat loses (`Paint::flatten`).
+    paint_rest: vec4<f32>,
     // x: strength of the contact shadows in `contact_shade` (0 = off).
     // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
     //    which casting layers it draws (1 = captured, 2 = added, 3 = all: the
@@ -300,16 +303,36 @@ fn own_color(i: u32) -> vec4<f32> {
     return vec4<f32>(q / 1023.0 * 2.0 - 0.5, f32((c >> 30u) & 1u));
 }
 
-// A display color as the paint stroke in progress would leave it, at weight `w`.
-fn painted(rgb: vec3<f32>, w: f32) -> vec3<f32> {
-    if w == 0.0 || u.paint_opacity.z != 1.0 {
-        return rgb;
+// A splat's color in two parts, as the layer shows it before clamping:
+// `base` from SH coefficient 0 and `rest` the view-dependent part seen.
+// Relighting lights the base alone.
+struct Colors {
+    base: vec3<f32>,
+    rest: vec3<f32>,
+};
+
+// Splat `i`'s colors as the paint stroke in progress would leave them, at
+// weight `w`: the stroke's edit (gw_core's `Paint::paint_splat`) on the
+// coefficients, so relighting and shading see the painted base.
+fn painted(i: u32, c: Colors, w: f32, layer_color: mat3x3<f32>) -> Colors {
+    if w == 0.0 {
+        return c;
     }
-    var goal = u.paint.rgb;
-    if u.selection.z == 2u {
-        goal = tint(rgb, goal);
+    var out = c;
+    if u.paint_opacity.z == 1.0 {
+        var goal = u.paint.rgb;
+        if u.selection.z == 2u {
+            goal = tint(c.base, goal);
+        }
+        out.base = mix(c.base, goal, w);
+        out.rest = c.rest * (1.0 - clamp(w * u.paint_rest.x, 0.0, 1.0));
+    } else if u.paint_opacity.z == 2.0 {
+        // Toward the splat's own color, as an SH color seen from here.
+        let own = own_color(i);
+        let seen = c.base + c.rest;
+        out.rest = mix(seen, layer_color * own.rgb, w * own.a) - c.base;
     }
-    return mix(rgb, goal, w);
+    return out;
 }
 
 // An opacity (as seen) as the paint stroke in progress would leave it.
@@ -545,16 +568,12 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     let world_dir = view_dir(u.view, u.proj, u.eye.xyz, placed.center);
     let dir = normalize(placed.to_local * world_dir);
     let paint_w = paint_weight(idx, flags);
-    var sh_color = eval_sh(idx, dir);
-    if paint_w > 0.0 && u.paint_opacity.z == 2.0 {
-        // Mixed as SH colors, before the layer's adjustment and the clamp,
-        // as mixing the splat's coefficients with those of its own color
-        // would come out.
-        let own = own_color(idx);
-        sh_color = mix(sh_color, own.rgb, paint_w * own.a);
-    }
-    // The layer's color adjustment is linear, so it applies before clamping.
-    var rgb = clamp(layer.color * sh_color, vec3<f32>(0.0), vec3<f32>(1.0));
+    // The layer's color adjustment is linear, so it applies before painting
+    // and clamping.
+    let base = layer.color * sh_coeff(idx * u.flags.z, 0u);
+    var colors = Colors(base, layer.color * eval_sh(idx, dir) - base);
+    colors = painted(idx, colors, paint_w, layer.color);
+    var rgb = clamp(colors.base + colors.rest, vec3<f32>(0.0), vec3<f32>(1.0));
     // Occlusion (contact shadows) takes light away: a factor of linear light.
     var contact = 1.0;
     if u.sky.x > 0.0 {
@@ -566,7 +585,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         // them (`display_color`: exposure, tone mapping, sRGB). Only the
         // diffuse (base) color takes the new light; the view-dependent rest
         // stays as captured.
-        let base = srgb_to_linear(clamp(layer.color * sh_coeff(idx * u.flags.z, 0u), vec3<f32>(0.0), vec3<f32>(1.0)));
+        let base = srgb_to_linear(clamp(colors.base, vec3<f32>(0.0), vec3<f32>(1.0)));
         let seen = srgb_to_linear(rgb);
         let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
         let linear = max(base * gain + seen - base, vec3<f32>(0.0)) * contact;
@@ -582,7 +601,6 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
             rgb = min(rgb * pow(max(u.occlusion.y, 0.0), 1.0 / 2.2), vec3<f32>(1.0));
         }
     }
-    rgb = painted(rgb, paint_w);
     if u.range.z != 0.0 && (s.depth < u.range.x || s.depth > u.range.y) {
         // Outside the Range selection: flat gray, cool in front of it and
         // warm beyond it. Before the selection tint, which stays visible.

@@ -88,7 +88,9 @@ only.
   only too.
 - **Paint's preview shows the brush's soft edge**: while a stroke is drawn, each splat it
   hits is shown painted as the finished stroke leaves it, by the brush's falloff, rather
-  than at full strength.
+  than at full strength. On relit layers, under contact shadows and at another exposure it
+  shows the painted colors lit and shaded, as the finished stroke does, and with SH its
+  view-dependent color fading as Flatten has it.
 - Placement's fields for a selection apply when a field's edit ends, each edit one undo
   step, as the layer's do: there's no Apply button, and the gizmo moves with the selection.
 - A splat or mesh file opened as a new scene starts looking as captured: it takes the last
