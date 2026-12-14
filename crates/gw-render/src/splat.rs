@@ -396,9 +396,6 @@ struct ProjectKey {
 /// 64 KiB).
 const MAX_LAYERS: usize = 256;
 
-/// A pipeline drawing the splats with `entry` (named `label`) into depth
-/// of `depth_format`, and color of `color` if any, unblended: the depth test
-/// keeps the nearest opaque-enough fragment.
 /// The pipelines keeping the nearest fragment: the surface image (the
 /// trainer's views), it with the splat at each pixel (depth-limited
 /// selection, Stamp's sources), and a sky direction's depth map of the
@@ -435,6 +432,9 @@ fn nearest_pipelines(
     })
 }
 
+/// A pipeline drawing the splats with `entry` (named `label`) into depth
+/// of `depth_format` and into targets of `colors`, unblended: the depth
+/// test keeps the nearest opaque-enough fragment.
 fn nearest_pipeline(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
@@ -813,7 +813,7 @@ impl SplatRenderer {
             return;
         }
         let blended = self.encode_blend(device, queue, encoder, splats, frame);
-        let surface = (&select_frame, surface_key());
+        let surface = (&select_frame, surface_key);
         let stamped = self.encode_stamp(device, queue, encoder, splats, frame, surface);
         // A selection made this frame changes the hits, which the colors show.
         let key = ProjectKey {
@@ -981,7 +981,8 @@ impl SplatRenderer {
     }
 
     /// Draws the surface image (see `selection.rs`) for depth-limited
-    /// selection and Stamp's sources, with the splat each pixel shows, unless it was drawn for `key` already. Uses the uniforms
+    /// selection and Stamp's sources, with the splat each pixel shows,
+    /// unless it was drawn for `key` already. Uses the uniforms
     /// [`SplatRenderer::prepare`] wrote this frame.
     fn draw_surface(
         &self,

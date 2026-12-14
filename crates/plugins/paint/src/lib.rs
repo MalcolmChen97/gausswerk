@@ -582,8 +582,12 @@ impl PaintTool {
         let from = stroke
             .to_px(source.point)
             .ok_or("Stamp's source is behind the view")?;
-        let anchor = source.anchor.filter(|_| self.aligned);
-        if let Some(anchor) = anchor.and_then(|a| stroke.to_px(a)) {
+        // An anchor behind the view is kept rather than asked for again,
+        // which would lose the offset the aligned strokes share.
+        if let Some(anchor) = source.anchor.filter(|_| self.aligned) {
+            let anchor = stroke
+                .to_px(anchor)
+                .ok_or("Where Stamp's aligned strokes started is behind the view")?;
             return Ok(from - anchor);
         }
         if self.aligned {

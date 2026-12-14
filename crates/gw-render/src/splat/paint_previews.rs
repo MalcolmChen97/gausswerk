@@ -60,7 +60,8 @@ impl SplatRenderer {
     /// stamps, and returns whether it did. A stroke that doesn't stamp lets
     /// go of its cells; one whose cells don't fit ([`StampGrid::new`]) has
     /// no preview, and no cells for its edit. Stamp copies from the splats the selection's surface
-    /// image shows, drawn here for `surface` if it isn't yet.
+    /// image shows, drawn here for `surface`'s key if it isn't yet (made
+    /// only then: it copies the layer table).
     pub(super) fn encode_stamp(
         &self,
         device: &wgpu::Device,
@@ -68,7 +69,7 @@ impl SplatRenderer {
         encoder: &mut wgpu::CommandEncoder,
         splats: &mut GpuSplats,
         frame: &FrameParams,
-        (select_frame, surface): (&SelectFrame<'_>, SurfaceKey),
+        (select_frame, surface): (&SelectFrame<'_>, impl FnOnce() -> SurfaceKey),
     ) -> bool {
         let preview = frame.paint_preview;
         let Some(offset) = preview.and_then(|p| p.stamp).filter(|o| o.is_finite()) else {
@@ -76,7 +77,7 @@ impl SplatRenderer {
             return false;
         };
         let size = select_frame.size();
-        self.draw_surface(device, encoder, splats, select_frame, surface);
+        self.draw_surface(device, encoder, splats, select_frame, surface());
         let ids = splats
             .selection
             .targets(device, &self.select, size)
