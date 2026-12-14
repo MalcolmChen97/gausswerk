@@ -120,17 +120,10 @@ pub trait Tool {
     /// ([`crate::SelectionStep::live`]), as [`Self::receive_hits`] has
     /// them: every few frames while it lasts, each read back a frame or two
     /// behind the pointer, each holding all of the stroke's hits up to then.
-    /// Returns the edit to make now, if any, made against `doc`; it joins
-    /// the stroke's undo step. Not called once the stroke has finished:
-    /// [`Self::receive_hits`] has the last hits.
-    fn receive_live_hits(
-        &mut self,
-        _hits: &[u32],
-        _faces: &FaceHits,
-        _doc: &Document,
-    ) -> Option<Named> {
-        None
-    }
+    /// It can't edit then: what it shows meanwhile goes in its preview, and
+    /// its edit comes from [`Self::receive_hits`], which has the last
+    /// hits once the stroke has finished (this isn't called then).
+    fn receive_live_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) {}
 
     /// The answer to what the tool asked with `id` ([`EditorContext::ask`]),
     /// while it's still the active tool (one that comes after is dropped).

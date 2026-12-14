@@ -12,7 +12,7 @@ use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
-use gw_core::{Document, Edit, Faces, MergeKey, SelectionMode, SelectionShape, Splats};
+use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
 use gw_render::{Falloff, FinishedStroke, HighlightFaces, SelectionRequest};
 
@@ -55,15 +55,12 @@ impl Selecting {
 
     /// Drops a stroke that won't be finished (its tool went, or Escape
     /// cancelled it), which would keep the selection busy for good. A
-    /// finished one is still read back and applied. Returns the key of a
-    /// live stroke dropped, whose edits so far are to be undone.
-    #[must_use = "a live stroke's edits are to be undone"]
-    pub(super) fn drop_unfinished(&mut self) -> Option<MergeKey> {
+    /// finished one is still read back and applied.
+    pub(super) fn drop_unfinished(&mut self) {
         if self.pending.as_ref().is_some_and(|p| !p.finished) {
+            self.pending = None;
             self.unsent = None;
-            return self.pending.take().and_then(|p| p.merge);
         }
-        None
     }
 }
 
@@ -78,9 +75,9 @@ pub(super) struct PendingSelection {
     pub(super) tool: Option<usize>,
     /// Shown on the hit splats meanwhile.
     pub(super) paint: Option<PaintPreview>,
-    /// A live stroke's ([`SelectionStep::live`]): the key its tool's
-    /// edits join one undo step with.
-    pub(super) merge: Option<MergeKey>,
+    /// Its tool gets its hits so far while it goes on
+    /// ([`SelectionStep::live`]).
+    pub(super) live: bool,
     pub(super) amend: Option<SelectionKey>,
     /// Its last step was sent: the hits are being read back.
     pub(super) finished: bool,
@@ -216,7 +213,7 @@ impl GausswerkApp {
                 tool,
                 answer_to,
                 paint,
-                merge: (step.live && tool.is_some()).then(MergeKey::new),
+                live: step.live && tool.is_some(),
                 amend: step.amend,
                 finished: false,
                 faces,
@@ -267,7 +264,7 @@ impl GausswerkApp {
                 depth: step.depth,
                 begin: step.begin,
                 finish: step.finish,
-                live: pending.merge.is_some(),
+                live: pending.live,
                 layer: pending.layer.and_then(|l| u16::try_from(l).ok()),
                 falloff: pending.paint.and_then(|p| {
                     p.hardness.map(|hardness| Falloff {
@@ -320,10 +317,7 @@ impl GausswerkApp {
                     let faces = faces.map(|f| layer_face_hits(f, pending.layer));
                     t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
                 });
-                named.is_some_and(|named| match pending.merge {
-                    Some(key) => self.apply_stroke_edit(named, key),
-                    None => self.edit_if_free(named),
-                })
+                named.is_some_and(|named| self.edit_if_free(named))
             }
             None => {
                 let mode = pending.mode;
@@ -373,14 +367,14 @@ impl GausswerkApp {
     }
 
     /// Hands a live stroke's hits so far to its tool, once they've been
-    /// read back, and makes the edit it returns.
+    /// read back.
     fn receive_live_hits(&mut self) {
         let live = self
             .selecting
             .pending
             .as_ref()
-            .and_then(|p| p.tool.zip(p.merge));
-        let Some((tool, key)) = live else {
+            .and_then(|p| p.tool.filter(|_| p.live));
+        let Some(tool) = live else {
             return;
         };
         let Some(hits) = self
@@ -394,26 +388,8 @@ impl GausswerkApp {
         };
         let faces = pending.faces.as_ref();
         let faces = faces.map(|f| layer_face_hits(f, pending.layer));
-        let named = self
-            .registry
-            .tools_mut()
-            .get_mut(tool)
-            .and_then(|t| t.receive_live_hits(&hits, &faces.unwrap_or_default(), doc));
-        if let Some(named) = named {
-            self.apply_stroke_edit(named, key);
-        }
-    }
-
-    /// Drops a stroke that won't be finished ([`Selecting::drop_unfinished`]),
-    /// and undoes what a live one edited so far.
-    pub(super) fn drop_unfinished_stroke(&mut self) {
-        let Some(key) = self.selecting.drop_unfinished() else {
-            return;
-        };
-        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-            && self.history.last_is(key)
-        {
-            super::undo_in(&mut self.history, doc, &mut self.events);
+        if let Some(t) = self.registry.tools_mut().get_mut(tool) {
+            t.receive_live_hits(&hits, &faces.unwrap_or_default(), doc);
         }
     }
 

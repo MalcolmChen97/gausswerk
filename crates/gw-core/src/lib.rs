@@ -52,7 +52,7 @@ pub mod views;
 
 pub use self::cloud::{SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub(crate) use self::command::Command;
-pub use self::command::{History, MergeKey, StepId};
+pub use self::command::{History, StepId};
 pub use self::dirty::{Dirty, DirtyChunks};
 pub use self::document::{
     AddedLayer, Document, DocumentParts, InvalidDocument, SelectionStats, Snapshot, SplatsEdit,

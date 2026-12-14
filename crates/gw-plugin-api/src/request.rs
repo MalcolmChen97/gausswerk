@@ -36,9 +36,7 @@ pub struct SelectionStep {
     pub amend: Option<SelectionKey>,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
     /// frames while the stroke lasts ([`crate::Tool::receive_live_hits`]),
-    /// so that it can edit as it goes. The edits it makes then, and the one
-    /// it makes from the stroke's hits at its end, undo as one step;
-    /// cancelling the stroke undoes them. Read from the stroke's first step.
+    /// for what it previews. Read from the stroke's first step.
     pub live: bool,
 }
 

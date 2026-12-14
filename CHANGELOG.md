@@ -116,11 +116,9 @@ only.
 ### Plugin API
 
 - **Live strokes**: a stroke with `SelectionStep::live` hands its tool the hits so far
-  every few frames while it goes on (`Tool::receive_live_hits`), so the tool can edit as
-  the pointer moves. Those edits and the one made from the stroke's last hits are one undo
-  step, and cancelling the stroke undoes them. `gw_core::History::apply_merged` joins
-  edits made with the same `MergeKey` into one step that way, keeping splats whose values
-  are set again and again once. `gw_core::paint::Paint::paint_splat`
+  every few frames while it goes on (`Tool::receive_live_hits`), for what the tool
+  previews (Paint's Blend takes its radius from them); its edit still comes from the
+  stroke's last hits. `gw_core::paint::Paint::paint_splat`
   (with `layer_looks`) gives what painting makes of one splat, as the Paint tool does.
 - **Breaking: `SelectionStep` has a new field, `live`**: build one with
   `..SelectionStep::new(shape)`, as the docs say, and it's `false`.

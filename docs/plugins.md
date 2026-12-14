@@ -188,9 +188,8 @@ Read these for more:
   its hits (in the active layer, as a selection's) for `receive_hits` instead of selecting them, previewed meanwhile (a
   `PaintPreview` with a `hardness` draws them by the brush falloff) (`crates/plugins/paint`, `crates/plugins/similar`); it returns the edit to make, if any
   (`Named::new(name, edit, doc)`). With `live: true` on its steps, the tool gets the
-  hits so far every few frames while the stroke goes on, in `receive_live_hits`, to edit
-  as the pointer moves: those edits and the last one undo as one step, and cancelling the
-  stroke undoes them. A `PaintPreview` with `blend` draws each hit splat moving toward the
+  hits so far every few frames while the stroke goes on, in `receive_live_hits`, for what
+  it previews (its edit still comes from `receive_hits`). A `PaintPreview` with `blend` draws each hit splat moving toward the
   average of the hit splats around it in 3D, over that radius (Paint's Blend, whose edit
   works the same averages out), and `falloff_span` below 1 hits the splats around the
   brush too, at weight 0, for the averages; when the stroke ends, `receive_blend_cells`

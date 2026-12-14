@@ -942,16 +942,12 @@ impl Tool for PaintTool {
         }
     }
 
-    fn receive_live_hits(
-        &mut self,
-        hits: &[u32],
-        _faces: &FaceHits,
-        doc: &Document,
-    ) -> Option<Named> {
-        if self.stroke.as_mut()?.learn_blend_radius(hits, doc) {
+    fn receive_live_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) {
+        if let Some(stroke) = &mut self.stroke
+            && stroke.learn_blend_radius(hits, doc)
+        {
             self.blend_radius_learnt = true;
         }
-        None
     }
 
     fn receive_blend_cells(&mut self, cells: BlendCells) {
