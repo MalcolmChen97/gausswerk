@@ -305,7 +305,10 @@ the blending of the fragments in front, at low ones taking in the triangles.
   field, `gw_core::soft`, as Move/Rotate/Scale use it), multithreaded apply.
 - Paint: Blend and Stamp on mesh faces (their vertex colors); a Smudge mode; Stamp from
   another layer, and a preview of the SH flattening Paint's Remove view-dependent color
-  does (the preview mixes the color seen).
+  does (the preview mixes the color seen). Blend's preview weighs splats by the opacity
+  the GPU holds, which includes Mip-Splatting's 3D filter, and its edit by the stored
+  opacity: on Mip scenes they differ slightly. Faces get paint at full weight, without the
+  brush's falloff.
 
 ## Meshes
 
