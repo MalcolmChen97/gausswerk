@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
 use glam::Vec3;
-use gw_core::faces::{self, FaceFlag, FaceStroke, PlacedPrimitive};
+use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview};
 use gw_core::soft::SoftField;
@@ -90,9 +90,10 @@ pub(super) struct PendingSelection {
     pub(super) face_preview: Option<FacePreview>,
     /// The faces as its paint would leave them so far ([`Self::paint`]).
     pub(super) painted_faces: Option<Arc<DrawnParts>>,
-    /// The layer it selects in, the active one (the GPU hits no other's
-    /// splats); `None` for a click, which hits any layer's (see
-    /// [`clicked_layer`]), and for hits a tool or a plugin takes.
+    /// The layer it hits in, the active one (the GPU hits no other's
+    /// splats, and other layers' faces are left out); `None` for a click,
+    /// which hits any layer's (see [`clicked_layer`]), and for hits a
+    /// plugin asks for.
     pub(super) layer: Option<usize>,
     /// Where it clicked, for a click ([`SelectionShape::Click`]).
     pub(super) click: Option<[f32; 2]>,
@@ -193,10 +194,10 @@ impl GausswerkApp {
                 SelectionShape::Click { at, .. } => Some(at),
                 _ => None,
             };
-            let layer = match (&self.document, &step.purpose) {
-                (Some(doc), StrokeUse::Select) if answer_to.is_none() && click.is_none() => {
-                    Some(doc.active_layer())
-                }
+            // Selections and tools' strokes (a brush painting) work in the
+            // active layer, as commands do.
+            let layer = match &self.document {
+                Some(doc) if answer_to.is_none() && click.is_none() => Some(doc.active_layer()),
                 _ => None,
             };
             self.selecting.pending = Some(PendingSelection {
@@ -235,7 +236,7 @@ impl GausswerkApp {
                     pending.face_preview = Some(preview);
                 }
                 if let Some(paint) = &pending.paint {
-                    let hits = faces.hits();
+                    let hits = layer_face_hits(faces, pending.layer);
                     let paints = paint::stroke_face_paints(doc, &hits, paint.only_selected);
                     let parts = paint::preview_paint(doc, &paint.paint, &paints);
                     pending.painted_faces = Some(Arc::new(DrawnParts::new(parts)));
@@ -282,7 +283,8 @@ impl GausswerkApp {
         let made = match pending.tool {
             Some(tool) => {
                 let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
-                    let faces = pending.faces.as_ref().map(FaceStroke::hits);
+                    let faces = pending.faces.as_ref();
+                    let faces = faces.map(|f| layer_face_hits(f, pending.layer));
                     t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
                 });
                 named.is_some_and(|named| match pending.merge {
@@ -357,7 +359,8 @@ impl GausswerkApp {
         let (Some(pending), Some(doc)) = (&self.selecting.pending, &self.document) else {
             return;
         };
-        let faces = pending.faces.as_ref().map(FaceStroke::hits);
+        let faces = pending.faces.as_ref();
+        let faces = faces.map(|f| layer_face_hits(f, pending.layer));
         let named = self
             .registry
             .tools_mut()
@@ -422,6 +425,15 @@ pub(super) fn highlight_faces(
     } else {
         HighlightFaces::Indices(faces::marked_indices(primitive, words).into())
     }
+}
+
+/// The faces `stroke` hit so far, in `layer` only if given.
+fn layer_face_hits(stroke: &FaceStroke, layer: Option<usize>) -> FaceHits {
+    let mut hits = stroke.hits();
+    if let Some(layer) = layer {
+        hits.retain(|key, _| key.layer == layer);
+    }
+    hits
 }
 
 /// The layer of what a click at `at` (viewport pixels) sees: of the splat

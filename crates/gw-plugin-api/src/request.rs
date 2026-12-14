@@ -88,7 +88,8 @@ pub enum StrokeUse {
     /// Handed to the tool that made the stroke ([`crate::Tool::receive_hits`]).
     /// Meanwhile the hit splats are drawn painted with `preview`, if given.
     /// With `faces`, the mesh faces the stroke touches anywhere are handed
-    /// over too (hidden and locked ones aren't).
+    /// over too (hidden and locked ones aren't). As a selection, it hits
+    /// the active layer only, unless it's a click.
     Tool {
         preview: Option<PaintPreview>,
         faces: bool,

@@ -648,6 +648,35 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
 }
 
 #[test]
+fn paint_changes_the_active_layer_only() {
+    let mut harness = or_skip!(harness());
+    make_edit(&mut harness, "Duplicate", Edit::DuplicateLayer { layer: 0 });
+    harness.state_mut().set_active_layer(0);
+    harness.run_steps(2);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    let painted_in = |harness: &Harness<'_, GausswerkApp>, layer: usize| {
+        let doc = doc(harness);
+        let dc = &doc.splats().sh_dc;
+        dc.iter()
+            .zip(doc.layer_of())
+            .filter(|&(dc, &l)| usize::from(l) == layer && *dc != [0.0; 3])
+            .count()
+    };
+    // The copy lies on the original: a stroke over both paints the active one.
+    let a = screen_pos(&harness, glam::Vec3::new(-0.6, 0.0, 0.0));
+    let b = screen_pos(&harness, glam::Vec3::new(0.6, 0.0, 0.0));
+    drag(&mut harness, a, b);
+    assert!(painted_in(&harness, 0) > 100);
+    assert_eq!(painted_in(&harness, 1), 0);
+
+    harness.state_mut().set_active_layer(1);
+    harness.run_steps(2);
+    drag(&mut harness, a, b);
+    assert!(painted_in(&harness, 1) > 100);
+}
+
+#[test]
 fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let mut harness = or_skip!(harness());
     let gray = glam::Vec3::splat(0.5);

@@ -77,6 +77,10 @@ only.
 
 ### Changed
 
+- **Paint changes the active layer only**, as selecting does: a stroke over another
+  layer leaves it alone, and Ctrl+click picks up a color from the active layer. Other tools'
+  strokes (Similar's sample, Separate's, sandboxed plugins' brushes) hit the active layer
+  only too.
 - **Paint's preview shows the brush's soft edge**: while a stroke is drawn, each splat it
   hits is shown painted as the finished stroke leaves it, by the brush's falloff, rather
   than at full strength.

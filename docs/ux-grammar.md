@@ -124,8 +124,8 @@ sections all about it.
 
 - **Layers are where you work.** One layer is active, highlighted in the outliner: its sections
   are in the context area, and what adds parts adds them to it.
-- **The selection lies in the active layer:** its splats, or its faces. Selection tools and the
-  Edit menu's selection items work there only. Making another layer active clears the selection,
+- **The selection lies in the active layer:** its splats, or its faces. Selection tools, the
+  Edit menu's selection items and brushes that change splats or faces work there only. Making another layer active clears the selection,
   as an undo step of its own.
 - **A click selects what it sees,** the nearest splat or face under the pointer. A plain click on
   another layer's makes that layer active and selects there; a click that adds or takes away
