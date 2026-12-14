@@ -314,7 +314,7 @@ fn take(
 }
 
 // The lower of the eight cells a splat at `p` reads, and where it is
-// between them (`Blend::value` in the plugin).
+// between them (`Blurred::average` in the plugin).
 fn corner_base(p: vec3<f32>) -> vec3<f32> {
     return floor(p / params.cell.x - 0.5);
 }

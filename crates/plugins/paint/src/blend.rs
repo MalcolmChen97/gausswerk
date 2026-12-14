@@ -9,12 +9,6 @@
 //! nearest its center, weighed by how near (trilinear interpolation). So
 //! its average changes smoothly as it moves, and reaches about the blend
 //! radius around it.
-//!
-//! A stroke hands its splats over as its hits come in: sources (every
-//! splat around the brush, which only feed the averages) and targets (the
-//! splats the brush changes). The averages near new sources change, so
-//! [`Blend::update`] works out again the values of the targets near them,
-//! and keeps every target's last values for the stroke's edit.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
@@ -70,7 +64,7 @@ impl Hasher for CellHasher {
 pub(crate) type CellMap<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
 type CellSet = HashSet<IVec3, BuildHasherDefault<CellHasher>>;
 
-/// What a stroke blends: sums per cell, and the splats it changes.
+/// The sums of a stroke's splats per cell.
 pub(crate) struct Blend {
     /// Cell width, world units.
     cell: f32,
@@ -79,66 +73,22 @@ pub(crate) struct Blend {
     /// Per cell: the summed opacity, then the opacity-weighted sums of the
     /// base color's three coefficients and of the rest.
     sums: CellMap<IVec3, Box<[f32]>>,
-    /// `sums` blurred over the cells around each, worked out as needed;
-    /// dropped where new sources change them.
-    blurred: CellMap<IVec3, Box<[f32]>>,
-    /// The cells whose sums changed since [`Self::update`].
-    dirty: CellSet,
-    /// The splats it changes (index and world position), by slot.
-    targets: Vec<(u32, Vec3)>,
-    /// Each slot's values: the SH coefficients its average gives it
-    /// (`Self::stride` floats: the base color's three, then the rest, laid
-    /// out as `SplatCloud::sh_rest`), NaN while it has none.
-    values: Vec<f32>,
-    /// The slots of the targets in each cell.
-    slots: CellMap<IVec3, Vec<u32>>,
-    /// Cells whose targets need their values worked out (again): new
-    /// targets, or new sources near them.
-    pending: CellSet,
-    /// The blur's cell offsets and weights.
-    kernel: Vec<(IVec3, f32)>,
 }
 
 impl Blend {
     /// For averages over `radius` (world units) of splats with `rest` SH
     /// floats after the base color.
     pub(crate) fn new(radius: f32, rest: usize) -> Self {
-        let reach = BLUR.floor() as i32;
-        let side = 2 * reach + 1;
-        let kernel = (0..side * side * side)
-            .map(|k| IVec3::new(k % side, (k / side) % side, k / (side * side)) - reach)
-            .filter_map(|o| {
-                let d2 = o.length_squared() as f32 / (BLUR * BLUR);
-                (d2 < 1.0).then_some((o, (1.0 - d2) * (1.0 - d2)))
-            })
-            .collect();
         Self {
             cell: radius / CELLS_PER_RADIUS,
             rest,
             sums: CellMap::default(),
-            blurred: CellMap::default(),
-            dirty: CellSet::default(),
-            targets: Vec::new(),
-            values: Vec::new(),
-            slots: CellMap::default(),
-            pending: CellSet::default(),
-            kernel,
         }
     }
 
     /// Floats in a cell's sums: the opacity, then a splat's values.
     fn width(&self) -> usize {
-        1 + self.stride()
-    }
-
-    /// The floats per target in [`Self::values`]: the base color's three
-    /// SH coefficients, then the rest.
-    pub(crate) fn stride(&self) -> usize {
-        3 + self.rest
-    }
-
-    fn cell_of(&self, p: Vec3) -> IVec3 {
-        (p / self.cell).floor().as_ivec3()
+        4 + self.rest
     }
 
     /// Adds splats to the averages: `splats` are indices into `cloud` and
@@ -146,6 +96,7 @@ impl Blend {
     pub(crate) fn add_sources(&mut self, cloud: &SplatCloud, splats: &[(u32, Vec3)]) {
         let width = self.width();
         let n = self.rest;
+        let cell = self.cell;
         // Each run of splats in the same cell summed first, in parallel,
         // then added to the cell's sums once. Splats come in index order,
         // which the app keeps spatial (Morton order): runs are long.
@@ -154,7 +105,7 @@ impl Blend {
             .map(|chunk| {
                 let (mut keys, mut sums) = (Vec::new(), Vec::new());
                 for &(i, p) in chunk {
-                    let key = self.cell_of(p);
+                    let key = cell_of(p, cell);
                     if keys.last() != Some(&key) {
                         keys.push(key);
                         sums.resize(sums.len() + width, 0.0);
@@ -183,174 +134,131 @@ impl Blend {
                 for (s, r) in cell.iter_mut().zip(run) {
                     *s += r;
                 }
-                self.dirty.insert(key);
             }
         }
     }
 
-    /// Adds splats the stroke changes (each once).
-    pub(crate) fn add_targets(&mut self, splats: &[(u32, Vec3)]) {
-        let keys: Vec<IVec3> = splats.par_iter().map(|&(_, p)| self.cell_of(p)).collect();
-        let mut k = 0;
-        while k < keys.len() {
-            // A run in the same cell at a time.
-            let key = keys[k];
-            let end = keys[k..]
-                .iter()
-                .position(|&c| c != key)
-                .map_or(keys.len(), |e| k + e);
-            let first = self.targets.len() as u32;
-            self.slots
-                .entry(key)
-                .or_default()
-                .extend(first..first + (end - k) as u32);
-            self.targets.extend_from_slice(&splats[k..end]);
-            self.pending.insert(key);
-            k = end;
-        }
-        self.values
-            .resize(self.targets.len() * self.stride(), f32::NAN);
-    }
-
-    /// Works out the values of targets added, and again those of targets
-    /// near sources added, about `budget` of them (whole cells' worth, at
-    /// least one); the rest wait for the next call. Returns their slots.
-    pub(crate) fn update(&mut self, budget: usize) -> Vec<u32> {
-        let mut stale = CellSet::default();
-        for &cell in &self.dirty {
-            for &(o, _) in &self.kernel {
-                stale.insert(cell + o);
-            }
-        }
-        self.dirty.clear();
-        for cell in &stale {
-            self.blurred.remove(cell);
-        }
-        // A target reads the cells next to its own (`Self::value`).
-        for &cell in &stale {
-            for o in neighbours() {
-                let near = cell + o;
-                if self.slots.contains_key(&near) {
-                    self.pending.insert(near);
+    /// The sums blurred over the cells around each, for the cells splats at
+    /// `points` read.
+    pub(crate) fn blurred_for(&self, points: &[Vec3]) -> Blurred {
+        let kernel = kernel();
+        let cell = self.cell;
+        let wanted: CellSet = points
+            .par_chunks(4096)
+            .fold(CellSet::default, |mut wanted, chunk| {
+                let mut last = None;
+                for &p in chunk {
+                    let base = corner_base(p, cell);
+                    if last != Some(base) {
+                        last = Some(base);
+                        wanted.extend(corners().map(|o| base + o));
+                    }
                 }
-            }
-        }
-        let mut cells = Vec::new();
-        let mut taken = 0;
-        for &cell in &self.pending {
-            if taken >= budget {
-                break;
-            }
-            taken += self.slots[&cell].len();
-            cells.push(cell);
-        }
-        for cell in &cells {
-            self.pending.remove(cell);
-        }
-        // The blurred cells they read, all at once.
-        let mut wanted = CellSet::default();
-        for &cell in &cells {
-            for o in neighbours() {
-                if !self.blurred.contains_key(&(cell + o)) {
-                    wanted.insert(cell + o);
-                }
-            }
-        }
+                wanted
+            })
+            .reduce(CellSet::default, |mut a, b| {
+                a.extend(b);
+                a
+            });
         let wanted: Vec<IVec3> = wanted.into_iter().collect();
-        let blurred: Vec<_> = wanted.par_iter().map(|&cell| self.blur(cell)).collect();
-        self.blurred.extend(wanted.into_iter().zip(blurred));
-        // The 27 blurred cells around each cell looked up once, then its
-        // targets (in chunks, for cells holding many).
-        let this = &*self;
-        let around: Vec<[Option<&[f32]>; 27]> = cells
+        let width = self.width();
+        let values: Vec<f32> = wanted
             .par_iter()
-            .map(|cell| {
-                let mut around = [None; 27];
-                for (a, o) in around.iter_mut().zip(neighbours()) {
-                    *a = this.blurred.get(&(*cell + o)).map(|b| &b[..]);
+            .flat_map_iter(|&c| {
+                let mut out = vec![0.0; width];
+                for &(o, w) in &kernel {
+                    if let Some(sums) = self.sums.get(&(c + o)) {
+                        for (a, s) in out.iter_mut().zip(sums) {
+                            *a += w * s;
+                        }
+                    }
                 }
-                around
+                out
             })
             .collect();
-        let work: Vec<(usize, u32)> = cells
+        Blurred::new(cell, width, &wanted, values)
+    }
+}
+
+/// Blurred sums per cell, which a splat's average comes from.
+pub(crate) struct Blurred {
+    /// Cell width, world units.
+    cell: f32,
+    /// Floats per cell: the opacity, then a splat's values.
+    width: usize,
+    /// Where each cell's floats start in `values`.
+    at: CellMap<IVec3, usize>,
+    values: Vec<f32>,
+}
+
+impl Blurred {
+    /// For cells `cells` of `cell` world units, whose blurred sums are
+    /// `values`, `width` floats each, in the same order.
+    pub(crate) fn new(cell: f32, width: usize, cells: &[IVec3], values: Vec<f32>) -> Self {
+        let at = cells
             .iter()
             .enumerate()
-            .flat_map(|(k, cell)| this.slots[cell].iter().map(move |&slot| (k, slot)))
+            .map(|(k, &c)| (c, k * width))
             .collect();
+        Self {
+            cell,
+            width,
+            at,
+            values,
+        }
+    }
+
+    /// Floats per average: the base color's three SH coefficients, then
+    /// the rest.
+    pub(crate) fn stride(&self) -> usize {
+        self.width - 1
+    }
+
+    /// The averages at `points`, [`Self::stride`] floats each, laid out
+    /// as `SplatCloud::sh_rest`: NaN where nothing is around.
+    pub(crate) fn averages(&self, points: &[Vec3]) -> Vec<f32> {
         let stride = self.stride();
-        let values: Vec<Vec<f32>> = work
-            .par_chunks(1024)
-            .map(|chunk| {
-                let mut values = vec![f32::NAN; chunk.len() * stride];
-                for (&(k, slot), out) in chunk.iter().zip(values.chunks_mut(stride)) {
-                    let p = this.targets[slot as usize].1;
-                    this.value(cells[k], &around[k], p, out);
+        let mut out = vec![f32::NAN; points.len() * stride];
+        out.par_chunks_mut(1024 * stride)
+            .zip(points.par_chunks(1024))
+            .for_each(|(out, points)| {
+                // Points in a row often read the same cells (Morton order).
+                let mut last: Option<(IVec3, [Option<&[f32]>; 8])> = None;
+                for (out, &p) in out.chunks_mut(stride).zip(points) {
+                    let base = corner_base(p, self.cell);
+                    let around = match last {
+                        Some((b, around)) if b == base => around,
+                        _ => {
+                            let mut around = [None; 8];
+                            for (a, o) in around.iter_mut().zip(corners()) {
+                                *a = self
+                                    .at
+                                    .get(&(base + o))
+                                    .map(|&k| &self.values[k..k + self.width]);
+                            }
+                            last = Some((base, around));
+                            around
+                        }
+                    };
+                    self.average(p, base, &around, out);
                 }
-                values
-            })
-            .collect();
-        drop(around);
-        for (&(_, slot), v) in work
-            .iter()
-            .zip(values.iter().flat_map(|v| v.chunks(stride)))
-        {
-            let at = slot as usize * stride;
-            self.values[at..at + stride].copy_from_slice(v);
-        }
-        work.into_iter().map(|(_, slot)| slot).collect()
-    }
-
-    /// The target in `slot`: its index and world position.
-    pub(crate) fn target(&self, slot: u32) -> (u32, Vec3) {
-        self.targets[slot as usize]
-    }
-
-    /// Every target, by slot.
-    pub(crate) fn targets(&self) -> &[(u32, Vec3)] {
-        &self.targets
-    }
-
-    /// The values of the target in `slot` as [`Self::update`] last worked
-    /// them out; `None` if it has nothing around it.
-    pub(crate) fn values(&self, slot: u32) -> Option<&[f32]> {
-        let at = slot as usize * self.stride();
-        let v = &self.values[at..at + self.stride()];
-        (!v[0].is_nan()).then_some(v)
-    }
-
-    /// The sums around `cell`, blurred.
-    fn blur(&self, cell: IVec3) -> Box<[f32]> {
-        let mut out = vec![0.0; self.width()].into_boxed_slice();
-        for &(o, w) in &self.kernel {
-            if let Some(sums) = self.sums.get(&(cell + o)) {
-                for (a, s) in out.iter_mut().zip(sums) {
-                    *a += w * s;
-                }
-            }
-        }
+            });
         out
     }
 
-    /// Writes the average at `p` (in `cell`) into `out`, from the blurred
-    /// cells `around` it (in [`neighbours`]' order); leaves `out` as it
-    /// is if there's nothing around.
-    fn value(&self, cell: IVec3, around: &[Option<&[f32]>], p: Vec3, out: &mut [f32]) {
-        // Between the cells whose centers are nearest: the lower corner
-        // `base` is the cell itself or the one before, per axis.
-        let q = p / self.cell - 0.5;
-        let base = q.floor();
-        let f = q - base;
-        let base = base.as_ivec3() - cell + 1;
+    /// Writes the average at `p` into `out`, from the cells `around` it
+    /// (the corners from `base`, in [`corners`]' order); leaves `out` as
+    /// it is if there's nothing around.
+    fn average(&self, p: Vec3, base: IVec3, around: &[Option<&[f32]>; 8], out: &mut [f32]) {
+        let f = p / self.cell - 0.5 - base.as_vec3();
         let mut sum = [0.0; 1 + 3 + 45];
-        let sum = &mut sum[..self.width()];
-        for o in corners() {
+        let sum = &mut sum[..self.width];
+        for (o, cell) in corners().zip(around) {
+            let Some(b) = cell else { continue };
             let t = Vec3::select(o.cmpeq(IVec3::ONE), f, 1.0 - f);
             let w = t.x * t.y * t.z;
-            let c = (base + o).clamp(IVec3::ZERO, IVec3::splat(2));
-            if let Some(b) = around[(c.x + 3 * c.y + 9 * c.z) as usize] {
-                for (a, s) in sum.iter_mut().zip(b) {
-                    *a += w * s;
-                }
+            for (a, s) in sum.iter_mut().zip(*b) {
+                *a += w * s;
             }
         }
         if sum[0] > 1e-6 {
@@ -361,14 +269,32 @@ impl Blend {
     }
 }
 
+fn cell_of(p: Vec3, cell: f32) -> IVec3 {
+    (p / cell).floor().as_ivec3()
+}
+
+/// The lowest of the eight cells whose centers are nearest `p`: per
+/// axis, the cell `p` is in or the one before.
+fn corner_base(p: Vec3, cell: f32) -> IVec3 {
+    (p / cell - 0.5).floor().as_ivec3()
+}
+
+/// The blur's cell offsets and weights.
+fn kernel() -> Vec<(IVec3, f32)> {
+    let reach = BLUR.floor() as i32;
+    let side = 2 * reach + 1;
+    (0..side * side * side)
+        .map(|k| IVec3::new(k % side, (k / side) % side, k / (side * side)) - reach)
+        .filter_map(|o| {
+            let d2 = o.length_squared() as f32 / (BLUR * BLUR);
+            (d2 < 1.0).then_some((o, (1.0 - d2) * (1.0 - d2)))
+        })
+        .collect()
+}
+
 /// The eight corners of a cell, as offsets.
 fn corners() -> impl Iterator<Item = IVec3> {
     (0..8).map(|k| IVec3::new(k & 1, (k >> 1) & 1, (k >> 2) & 1))
-}
-
-/// A cell's 27 neighbours, itself included, x fastest.
-fn neighbours() -> impl Iterator<Item = IVec3> {
-    (0..27).map(|k| IVec3::new(k % 3 - 1, (k / 3) % 3 - 1, k / 9 - 1))
 }
 
 #[cfg(test)]
@@ -412,18 +338,14 @@ mod tests {
         cloud(&points, 9)
     }
 
-    fn red(values: &[f32]) -> f32 {
-        sh_dc_to_rgb([values[0], values[1], values[2]]).x
-    }
-
-    /// Probes at `xs` along the x axis, as targets, and their values.
-    fn probe(blend: &mut Blend, xs: &[f32]) -> Vec<Option<Vec<f32>>> {
-        let first = blend.targets().len() as u32;
-        let points: Vec<(u32, Vec3)> = xs.iter().map(|&x| (0, Vec3::new(x, 0.0, 0.0))).collect();
-        blend.add_targets(&points);
-        blend.update(usize::MAX);
-        (first..first + xs.len() as u32)
-            .map(|slot| blend.values(slot).map(<[f32]>::to_vec))
+    /// The averages at `xs` along the x axis, `None` where there's none.
+    fn probe(blend: &Blend, xs: &[f32]) -> Vec<Option<Vec<f32>>> {
+        let points: Vec<Vec3> = xs.iter().map(|&x| Vec3::new(x, 0.0, 0.0)).collect();
+        let blurred = blend.blurred_for(&points);
+        blurred
+            .averages(&points)
+            .chunks(blurred.stride())
+            .map(|v| (!v[0].is_nan()).then(|| v.to_vec()))
             .collect()
     }
 
@@ -432,8 +354,12 @@ mod tests {
         let cloud = two_walls();
         let mut blend = Blend::new(0.4, 9);
         blend.add_sources(&cloud, &splats(&cloud));
-        let values = probe(&mut blend, &[-0.9, -0.2, -0.05, 0.05, 0.2, 0.9]);
-        let reds: Vec<f32> = values.iter().map(|v| red(v.as_ref().unwrap())).collect();
+        let values = probe(&blend, &[-0.9, -0.2, -0.05, 0.05, 0.2, 0.9, 5.0]);
+        let red = |v: &Option<Vec<f32>>| {
+            let v = v.as_ref().unwrap();
+            sh_dc_to_rgb([v[0], v[1], v[2]]).x
+        };
+        let reds: Vec<f32> = values[..6].iter().map(red).collect();
         // Far from the seam, as it was; across it, falling from red to blue.
         assert!(
             (reds[0] - 1.0).abs() < 1e-3 && reds[5].abs() < 1e-3,
@@ -445,30 +371,28 @@ mod tests {
         let rest = &values[2].as_ref().unwrap()[3..];
         assert!(rest.iter().all(|r| (r - 0.1).abs() < 1e-5), "{rest:?}");
         // Nothing around: no average.
-        assert!(probe(&mut blend, &[5.0])[0].is_none());
+        assert!(values[6].is_none());
     }
 
     #[test]
-    fn sources_come_in_pieces_and_the_targets_near_them_change() {
+    fn sources_added_in_pieces_sum_as_all_at_once() {
         let cloud = two_walls();
         let all = splats(&cloud);
         let (left, right): (Vec<_>, Vec<_>) = all.iter().partition(|(_, p)| p.x < 0.0);
-
-        let mut blend = Blend::new(0.4, 9);
-        blend.add_sources(&cloud, &left);
-        let near_seam = (0, Vec3::new(-0.05, 0.0, 0.0));
-        let far_left = (1, Vec3::new(-0.9, 0.0, 0.0));
-        blend.add_targets(&[near_seam, far_left]);
-        let mut updated = blend.update(usize::MAX);
-        updated.sort();
-        assert_eq!(updated, [0, 1]);
-        assert!(blend.update(usize::MAX).is_empty());
-        // The right wall comes in: only the target near it changes...
-        blend.add_sources(&cloud, &right);
-        assert_eq!(blend.update(usize::MAX), [0]);
-        // ...to what it would be had all come in at once.
+        let mut pieces = Blend::new(0.4, 9);
+        pieces.add_sources(&cloud, &left);
+        pieces.add_sources(&cloud, &right);
         let mut at_once = Blend::new(0.4, 9);
         at_once.add_sources(&cloud, &all);
-        assert_eq!(probe(&mut at_once, &[-0.05])[0].as_deref(), blend.values(0));
+        let xs = [-0.3, -0.05, 0.1];
+        let (a, b) = (probe(&pieces, &xs), probe(&at_once, &xs));
+        for (a, b) in a
+            .iter()
+            .flatten()
+            .flatten()
+            .zip(b.iter().flatten().flatten())
+        {
+            assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+        }
     }
 }

@@ -97,44 +97,49 @@ impl PaintStroke {
         let n = cloud.sh_rest_count;
         let sources = hit_splats(hits, doc);
         let brush = self.brush();
-        let targets: Vec<Placed> = sources
+        let strength = self.paint.strength;
+        // The splats the brush reaches, and how far each moves.
+        let (targets, amounts): (Vec<Placed>, Vec<f32>) = sources
             .par_iter()
-            .filter(|&&(i, p)| self.may_change(i as usize, doc) && brush.weight(p) > 0.0)
-            .copied()
-            .collect();
+            .filter(|&&(i, _)| self.may_change(i as usize, doc))
+            .filter_map(|&(i, p)| {
+                let t = (brush.weight(p) * strength).clamp(0.0, 1.0);
+                (t > 0.0).then_some(((i, p), t))
+            })
+            .unzip();
         let mut blend = Blend::new(radius, n);
         blend.add_sources(cloud, &sources);
-        blend.add_targets(&targets);
-        blend.update(usize::MAX);
-        let strength = self.paint.strength;
-        let blended: Vec<(u32, [f32; 3], Vec<f32>)> = (0..blend.targets().len() as u32)
+        let points: Vec<Vec3> = targets.par_iter().map(|&(_, p)| p).collect();
+        let blurred = blend.blurred_for(&points);
+        let averages = blurred.averages(&points);
+        let stride = blurred.stride();
+        // Those with an average (all but splats with nothing around).
+        let moved: Vec<usize> = (0..targets.len())
             .into_par_iter()
-            .filter_map(|slot| {
-                let (i, p) = blend.target(slot);
-                let t = (brush.weight(p) * strength).clamp(0.0, 1.0);
-                let value = blend.values(slot).filter(|_| t > 0.0)?;
-                let k = i as usize;
-                let own = Vec3::from(cloud.sh_dc[k]);
-                let dc = own.lerp(Vec3::new(value[0], value[1], value[2]), t);
-                let own_rest = &cloud.sh_rest[k * n..(k + 1) * n];
-                let rest = own_rest
-                    .iter()
-                    .zip(&value[3..])
-                    .map(|(a, b)| a + (b - a) * t);
-                Some((i, dc.to_array(), rest.collect()))
-            })
+            .filter(|&k| !averages[k * stride].is_nan())
             .collect();
-        if blended.is_empty() {
+        if moved.is_empty() {
             return None;
         }
-        let mut indices = Vec::with_capacity(blended.len());
-        let mut dc = Vec::with_capacity(blended.len());
-        let mut rest = Vec::with_capacity(blended.len() * n);
-        for (i, d, r) in blended {
-            indices.push(i);
-            dc.push(d);
-            rest.extend(r);
-        }
+        let indices: Vec<u32> = moved.par_iter().map(|&k| targets[k].0).collect();
+        let dc: Vec<[f32; 3]> = moved
+            .par_iter()
+            .map(|&k| {
+                let own = Vec3::from(cloud.sh_dc[targets[k].0 as usize]);
+                let average = Vec3::from_slice(&averages[k * stride..]);
+                own.lerp(average, amounts[k]).to_array()
+            })
+            .collect();
+        let rest: Vec<f32> = moved
+            .par_iter()
+            .flat_map_iter(|&k| {
+                let i = targets[k].0 as usize;
+                let own = &cloud.sh_rest[i * n..(i + 1) * n];
+                let average = &averages[k * stride + 3..(k + 1) * stride];
+                let t = amounts[k];
+                own.iter().zip(average).map(move |(a, b)| a + (b - a) * t)
+            })
+            .collect();
         let edit = Edit::SetSplats {
             splats: indices,
             values: SplatValues {
