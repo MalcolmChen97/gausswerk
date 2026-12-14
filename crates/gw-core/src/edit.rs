@@ -1961,6 +1961,16 @@ mod tests {
         };
         assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(true));
         assert_eq!(apply(h, &mut doc, "Select All", all()), Ok(false));
+        // Splats' values set to what they are, in a document with SH.
+        assert!(doc.splats().sh_rest_count > 0);
+        let same = Edit::SetSplats {
+            splats: vec![0, 1],
+            values: SplatValues {
+                opacities: Some(doc.splats().opacities[..2].to_vec()),
+                ..SplatValues::default()
+            },
+        };
+        assert_eq!(apply(h, &mut doc, "Set", same), Ok(false));
         assert_eq!(h.done_names().count(), 1);
     }
 

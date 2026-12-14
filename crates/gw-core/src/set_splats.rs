@@ -84,7 +84,13 @@ impl SetSplats {
                 .as_ref()
                 .is_none_or(|_| values.sh_rest_count == n);
         let (indices, after) = if in_order {
-            (splats.to_vec(), values)
+            // The document's SH layout, which `before` has, so that equal
+            // values compare equal when `sh_rest` isn't set.
+            let after = SplatValues {
+                sh_rest_count: n,
+                ..values
+            };
+            (splats.to_vec(), after)
         } else {
             // Each splat with where its values are, the last of those for
             // a splat named twice.
