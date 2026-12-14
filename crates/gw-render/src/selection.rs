@@ -237,17 +237,16 @@ pub(crate) struct SelectionBuffers {
     /// Bitset of hit splats, then a byte per splat: its brush weight
     /// ([`SelectionRequest::falloff`]), 0 if not weighed. The render shader
     /// reads both for the live preview; only the bits are read back. After
-    /// the weights, from word `colors_at`, a word per splat: its color of
-    /// its own ([`Self::set_paint_colors`]).
+    /// the weights, from word `colors_at`, a word per splat: the color a
+    /// blend stroke moves it toward, as seen, then from `bases_at` its
+    /// base color (`blend.wgsl`).
     pub hits: wgpu::Buffer,
     /// Where the weights start in `hits`, in words.
-    weights_at: u32,
-    /// Where the colors start in `hits`, in words.
-    colors_at: u32,
-    /// Splats `hits` has room for.
-    capacity: u32,
-    /// Writes the colors, made when first needed.
-    color_writer: Option<ColorWriter>,
+    pub weights_at: u32,
+    /// Where the colors seen start in `hits`, in words.
+    pub colors_at: u32,
+    /// Where the base colors start in `hits`, in words.
+    pub bases_at: u32,
     params: wgpu::Buffer,
     /// A click's candidates (`candidates` in `select.wgsl`).
     candidates: wgpu::Buffer,
@@ -314,13 +313,14 @@ impl SelectionBuffers {
         layers: &wgpu::Buffer,
         count: u32,
     ) -> Self {
-        // Must match `brush_weight` and `own_color` in splat.wgsl.
+        // Must match `brush_weight`, `own_color` and `own_base` in splat.wgsl.
         let weights_at = count.div_ceil(32).max(1);
         let colors_at = weights_at + count.div_ceil(4);
+        let bases_at = colors_at + count;
         let size = u64::from(weights_at) * 4;
         let hits = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("selection hits"),
-            size: (u64::from(colors_at) + u64::from(count)) * 4,
+            size: (u64::from(bases_at) + u64::from(count)) * 4,
             usage: wgpu::BufferUsages::STORAGE
                 | wgpu::BufferUsages::COPY_SRC
                 | wgpu::BufferUsages::COPY_DST,
@@ -379,8 +379,7 @@ impl SelectionBuffers {
             hits,
             weights_at,
             colors_at,
-            capacity: count,
-            color_writer: None,
+            bases_at,
             params,
             candidates,
             bind_group,
@@ -574,50 +573,6 @@ impl SelectionBuffers {
         Some(bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))
     }
 
-    /// Gives hit splats colors of their own, for a paint stroke's preview
-    /// with [`gw_core::paint::PaintPreview::per_splat_colors`]: `colors[k]`
-    /// for splat `splats[k]`, an SH color as the shader evaluates it
-    /// (before the layer's adjustment). Submitted at once, so it must come
-    /// after the stroke's first step (which clears them) was submitted.
-    pub(crate) fn set_paint_colors(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        splats: &[u32],
-        colors: &[[f32; 3]],
-    ) {
-        let pairs: Vec<u32> = splats
-            .iter()
-            .zip(colors)
-            .flat_map(|(&i, &c)| [i, pack_paint_color(c)])
-            .collect();
-        if pairs.is_empty() {
-            return;
-        }
-        let bytes = (pairs.len() * 4) as u64;
-        let writer = match self.color_writer.take() {
-            Some(w) if w.pairs.size() >= bytes => w,
-            old => ColorWriter::new(device, old.map(|w| w.pipeline), &self.hits, bytes),
-        };
-        let count = (pairs.len() / 2) as u32;
-        let params = [count, self.colors_at, self.capacity, 0];
-        queue.write_buffer(&writer.params, 0, bytemuck::cast_slice(&params));
-        queue.write_buffer(&writer.pairs, 0, bytemuck::cast_slice(&pairs));
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("paint colors"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&writer.pipeline);
-            pass.set_bind_group(0, &writer.bind_group, &[]);
-            let (x, y) = crate::compute::dispatch_size(count.div_ceil(256));
-            pass.dispatch_workgroups(x, y, 1);
-        }
-        queue.submit([encoder.finish()]);
-        self.color_writer = Some(writer);
-    }
-
     /// Returns the hits so far of the live stroke in progress, when a copy
     /// of them has been read back; a copy of a stroke that has finished, or
     /// was followed by another, is dropped.
@@ -626,77 +581,6 @@ impl SelectionBuffers {
         let live = &self.live;
         (live.reading == live.stroke && !live.finished)
             .then(|| bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))
-    }
-}
-
-/// A paint color as `own_color` in splat.wgsl reads it: 10 bits a
-/// channel over -0.5..1.5 (SH colors stray a little out of 0..1), and bit
-/// 30 set, which tells it from a splat without one (0).
-fn pack_paint_color(c: [f32; 3]) -> u32 {
-    let q = |v: f32| (((v + 0.5) * 0.5).clamp(0.0, 1.0) * 1023.0).round() as u32;
-    q(c[0]) | q(c[1]) << 10 | q(c[2]) << 20 | 1 << 30
-}
-
-/// The pass that writes paint colors into `hits` (`paint_colors.wgsl`),
-/// with room for as many as `pairs` holds.
-struct ColorWriter {
-    pipeline: wgpu::ComputePipeline,
-    params: wgpu::Buffer,
-    /// Each color's splat index and packed color.
-    pairs: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
-}
-
-pub(crate) const COLORS_SOURCE: &str = include_str!("paint_colors.wgsl");
-
-impl ColorWriter {
-    /// Room for `bytes` of pairs at least; `pipeline`: a writer's from
-    /// before, to keep.
-    fn new(
-        device: &wgpu::Device,
-        pipeline: Option<wgpu::ComputePipeline>,
-        hits: &wgpu::Buffer,
-        bytes: u64,
-    ) -> Self {
-        let pipeline = pipeline.unwrap_or_else(|| {
-            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("paint_colors.wgsl"),
-                source: wgpu::ShaderSource::Wgsl(COLORS_SOURCE.into()),
-            });
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-                label: Some("paint colors"),
-                layout: None,
-                module: &module,
-                entry_point: Some("main"),
-                compilation_options: Default::default(),
-                cache: None,
-            })
-        });
-        let params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("paint color params"),
-            size: 16,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        // Grown in powers of two, so a stroke's colors coming in batches
-        // of every size don't make a new buffer each time.
-        let pairs = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("paint color pairs"),
-            size: bytes.next_power_of_two().max(4096),
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("paint colors"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &crate::compute::buffer_entries(&[(0, &params), (1, &pairs), (2, hits)]),
-        });
-        Self {
-            pipeline,
-            params,
-            pairs,
-            bind_group,
-        }
     }
 }
 

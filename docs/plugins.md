@@ -190,10 +190,11 @@ Read these for more:
   (`Named::new(name, edit, doc)`). With `live: true` on its steps, the tool gets the
   hits so far every few frames while the stroke goes on, in `receive_live_hits`, to edit
   as the pointer moves: those edits and the last one undo as one step, and cancelling the
-  stroke undoes them. A tool that works out a color per splat (Paint's Blend) previews it
-  instead: a `PaintPreview` with `per_splat_colors` moves each hit splat toward the color
-  `ToolContext::preview_colors` gives it, and `falloff_span` below 1 hits the splats
-  around the brush too, at weight 0, for the tool to read. A panel asks for a filter's hits instead (`Request::Hits`, below).
+  stroke undoes them. A `PaintPreview` with `blend` draws each hit splat moving toward the
+  average of the hit splats around it in 3D, over that radius (Paint's Blend, whose edit
+  works the same averages out), and `falloff_span` below 1 hits the splats around the
+  brush too, at weight 0, for the averages. A later step's preview replaces the stroke's
+  (Blend hands over its radius once the first hits are read back). A panel asks for a filter's hits instead (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar).

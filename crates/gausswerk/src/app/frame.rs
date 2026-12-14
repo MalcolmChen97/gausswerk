@@ -127,9 +127,6 @@ impl GausswerkApp {
                         previews.selection = Some(step);
                     }
                 }
-                ToolAction::PreviewColors { splats, colors } => {
-                    self.preview_paint_colors(&splats, &colors);
-                }
                 ToolAction::SetSplatColors { colors, by } => {
                     self.shared.splat_colors_panel = match by {
                         Some(Asker::Panel(i)) if colors.is_some() => Some(i),

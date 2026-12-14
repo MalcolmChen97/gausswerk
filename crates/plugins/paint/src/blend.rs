@@ -21,7 +21,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use glam::{IVec3, Vec3};
 use gw_core::SplatCloud;
-use gw_core::encoding::{SH_C0, sigmoid};
+use gw_core::encoding::sigmoid;
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
 
@@ -371,52 +371,6 @@ fn neighbours() -> impl Iterator<Item = IVec3> {
     (0..27).map(|k| IVec3::new(k % 3 - 1, (k / 3) % 3 - 1, k / 9 - 1))
 }
 
-/// The color SH coefficients give toward the unit direction `d` (from the
-/// camera, in the splat's frame), as the renderer evaluates it: `0.5 + C0 ·
-/// dc`, plus the bands up to `degree` that `rest` (laid out as
-/// `SplatCloud::sh_rest`) holds.
-pub(crate) fn sh_color(dc: [f32; 3], rest: &[f32], d: Vec3, degree: u32) -> Vec3 {
-    let mut color = Vec3::splat(0.5) + Vec3::from(dc) * SH_C0;
-    let per_channel = rest.len() / 3;
-    let bands = match per_channel {
-        15.. => 3,
-        8.. => 2,
-        3.. => 1,
-        _ => 0,
-    };
-    let count = match degree.min(bands) {
-        0 => return color,
-        1 => 3,
-        2 => 8,
-        _ => 15,
-    };
-    let (x, y, z) = (d.x, d.y, d.z);
-    let (xx, yy, zz) = (x * x, y * y, z * z);
-    let c1 = 0.488_602_5;
-    let basis = [
-        -c1 * y,
-        c1 * z,
-        -c1 * x,
-        1.092_548_4 * x * y,
-        -1.092_548_4 * y * z,
-        0.315_391_57 * (2.0 * zz - xx - yy),
-        -1.092_548_4 * x * z,
-        0.546_274_2 * (xx - yy),
-        -0.590_043_6 * y * (3.0 * xx - yy),
-        2.890_611_4 * x * y * z,
-        -0.457_045_8 * y * (4.0 * zz - xx - yy),
-        0.373_176_33 * z * (2.0 * zz - 3.0 * xx - 3.0 * yy),
-        -0.457_045_8 * x * (4.0 * zz - xx - yy),
-        1.445_305_7 * z * (xx - yy),
-        -0.590_043_6 * x * (xx - 3.0 * yy),
-    ];
-    for (k, b) in basis.iter().take(count).enumerate() {
-        let coeff = Vec3::new(rest[k], rest[per_channel + k], rest[2 * per_channel + k]);
-        color += *b * coeff;
-    }
-    color
-}
-
 #[cfg(test)]
 mod tests {
     use gw_core::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb};
@@ -516,18 +470,5 @@ mod tests {
         let mut at_once = Blend::new(0.4, 9);
         at_once.add_sources(&cloud, &all);
         assert_eq!(probe(&mut at_once, &[-0.05])[0].as_deref(), blend.values(0));
-    }
-
-    #[test]
-    fn sh_color_matches_the_base_color_and_its_bands() {
-        let dc = rgb_to_sh_dc(Vec3::new(0.2, 0.4, 0.6));
-        let none = sh_color(dc, &[], Vec3::Z, 3);
-        assert!(none.abs_diff_eq(Vec3::new(0.2, 0.4, 0.6), 1e-6));
-        // Band 1's third coefficient goes with -x: red only, looking along -x.
-        let mut rest = vec![0.0; 45];
-        rest[2] = 1.0;
-        let c = sh_color(dc, &rest, -Vec3::X, 3);
-        assert!((c.x - 0.2 - 0.488_602_5).abs() < 1e-5 && (c.y - 0.4).abs() < 1e-6);
-        assert_eq!(sh_color(dc, &rest, -Vec3::X, 0), none);
     }
 }

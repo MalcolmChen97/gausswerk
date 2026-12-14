@@ -10,6 +10,7 @@
 #![warn(clippy::excessive_nesting)]
 
 mod attributes;
+mod blend;
 pub mod camera;
 mod compute;
 mod filter;

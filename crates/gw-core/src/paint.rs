@@ -150,12 +150,13 @@ pub struct PaintPreview {
     /// at weight 0, drawn as they are: a tool that reads the splats around
     /// its brush (Paint's Blend averages them) reaches past it.
     pub falloff_span: f32,
-    /// Each hit splat moves toward a color of its own instead of
-    /// `paint.color` (which isn't used, nor `paint.mode` or
-    /// `paint.recolor`): the tool gives it one as it works it out
-    /// (`ToolContext::preview_colors` in the plugin API). One without a
-    /// color yet is drawn as it is.
-    pub per_splat_colors: bool,
+    /// Blend instead of paint: each hit splat with a weight moves toward
+    /// the opacity-weighted average of the SH coefficients of the hit
+    /// splats around it in 3D, over about this radius (world units), as
+    /// the Paint tool's Blend works it out (`paint.color`, `paint.mode`
+    /// and `paint.recolor` aren't used). 0: the radius isn't known yet,
+    /// and the hit splats are drawn as they are.
+    pub blend: Option<f32>,
 }
 
 impl PaintPreview {
@@ -166,7 +167,7 @@ impl PaintPreview {
             only_selected: false,
             hardness: None,
             falloff_span: 1.0,
-            per_splat_colors: false,
+            blend: None,
         }
     }
 }

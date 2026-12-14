@@ -460,6 +460,7 @@ impl SplatRenderer {
             relight_group: None,
             soft: None,
             relight_list: None,
+            blend: None,
             count: 0,
             capacity,
             sh_rest_count,
@@ -509,6 +510,7 @@ impl GpuSplats {
         self.soft = None;
         self.relight_list = None;
         self.values = None;
+        self.blend = None;
     }
 
     fn set_count(&mut self, count: u32) {

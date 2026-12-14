@@ -69,31 +69,9 @@ pub struct PaintTool {
     finished: Option<PaintStroke>,
     /// "Paint Selection" was clicked.
     paint_selection: bool,
-}
-
-/// The camera a stroke was made with, for what blending works out.
-#[derive(Clone, Copy)]
-struct StrokeCamera {
-    /// `proj`'s y scale, for the size of a pixel at a depth.
-    proj_y: f32,
-    eye: Vec3,
-    /// An orthographic camera's view direction: every splat is seen along it.
-    forward: Option<Vec3>,
-    /// The SH degree the view draws.
-    sh_degree: u32,
-}
-
-impl StrokeCamera {
-    fn new(view: Mat4, proj: Mat4, sh_degree: u32) -> Self {
-        // The view matrix's third row is the camera's Z axis in the world.
-        let back = Vec3::new(view.x_axis.z, view.y_axis.z, view.z_axis.z);
-        Self {
-            proj_y: proj.y_axis.y,
-            eye: view.inverse().w_axis.truncate(),
-            forward: (proj.z_axis.w == 0.0).then_some(-back),
-            sh_degree,
-        }
-    }
+    /// The blend stroke in progress has learnt its radius: its next step
+    /// hands it to the preview.
+    blend_radius_learnt: bool,
 }
 
 struct PaintStroke {
@@ -108,7 +86,8 @@ struct PaintStroke {
     viewport_px: Vec2,
     /// The stroke's points in viewport pixels.
     points: Vec<Vec2>,
-    camera: StrokeCamera,
+    /// The projection's y scale, for the size of a pixel at a depth.
+    proj_y: f32,
     /// A blend's state, for a blend stroke.
     blending: Option<Blending>,
 }
@@ -124,6 +103,7 @@ impl Default for PaintTool {
             stroke: None,
             finished: None,
             paint_selection: false,
+            blend_radius_learnt: false,
         }
     }
 }
@@ -221,7 +201,8 @@ impl PaintStroke {
                 only_selected: self.masked,
                 hardness: Some(self.hardness),
                 falloff_span: 1.0 / self.reach(),
-                per_splat_colors: blends,
+                // 0 until the first hits set the radius.
+                blend: self.blending.as_ref().map(|b| b.radius().unwrap_or(0.0)),
                 ..PaintPreview::new(self.paint)
             }),
             // Blending works on splats only.
@@ -253,7 +234,7 @@ impl PaintStroke {
             begin,
             finish,
             purpose: self.preview(),
-            // A blend works its averages out as the hits come in.
+            // A blend's first hits set its radius.
             live: self.blending.is_some(),
             ..SelectionStep::new(SelectionShape::Capsule {
                 a: a.to_array(),
@@ -422,19 +403,6 @@ impl Brush<'_> {
             });
         }
         out
-    }
-}
-
-impl PaintTool {
-    /// Takes a frame's share of a blend stroke's hits in, and shows the
-    /// colors they blend to.
-    fn preview_blend(&mut self, ctx: &mut ToolContext<'_>) {
-        if let Some(stroke) = &mut self.stroke {
-            let (splats, colors) = stroke.blend_step(ctx.document());
-            if !splats.is_empty() {
-                ctx.preview_colors(splats, colors);
-            }
-        }
     }
 }
 
@@ -615,7 +583,6 @@ impl Tool for PaintTool {
             self.radius = (self.radius * 1.25).min(300.0);
         }
         let can_edit = ctx.can_edit();
-        self.preview_blend(ctx);
 
         if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target().is_selection() {
             let doc = ctx.document();
@@ -709,7 +676,7 @@ impl Tool for PaintTool {
                 view_proj: view.proj * view.view,
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
                 points: vec![p],
-                camera: StrokeCamera::new(view.view, view.proj, ctx.view_settings().max_sh_degree),
+                proj_y: view.proj.y_axis.y,
                 blending: blends.then(Blending::default),
             };
             // Picking up looks at the surface, not through it.
@@ -732,7 +699,10 @@ impl Tool for PaintTool {
         let last = *stroke.points.last().expect("a stroke has a point");
         let p = pointer.map_or(last, |pos| Vec2::from(ctx.to_viewport_px(pos)));
         let finish = !primary_down;
-        if finish || p.distance(last) >= STEP * stroke.radius_px {
+        // (A step where the pointer is, once a blend's radius came, so the
+        // preview blends without waiting for the pointer to move.)
+        let learnt = std::mem::take(&mut self.blend_radius_learnt);
+        if finish || learnt || p.distance(last) >= STEP * stroke.radius_px {
             let depth = ctx.selection().depth;
             let step = stroke.step(last, p, false, finish, depth);
             if p != last {
@@ -749,14 +719,16 @@ impl Tool for PaintTool {
         &mut self,
         hits: &[u32],
         _faces: &FaceHits,
-        _doc: &Document,
+        doc: &Document,
     ) -> Option<Named> {
-        self.stroke.as_mut()?.blend_hits(hits);
+        if self.stroke.as_mut()?.learn_blend_radius(hits, doc) {
+            self.blend_radius_learnt = true;
+        }
         None
     }
 
     fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
-        let mut stroke = self.finished.take()?;
+        let stroke = self.finished.take()?;
         if stroke.blending.is_some() {
             return stroke.blend_edit(hits, doc);
         }
@@ -840,7 +812,7 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(100.0, 100.0),
             points: vec![Vec2::new(20.0, 50.0), Vec2::new(80.0, 50.0)],
-            camera: StrokeCamera::new(Mat4::IDENTITY, Mat4::IDENTITY, 0),
+            proj_y: 1.0,
             blending: None,
         };
         // NDC (0, 0) is pixel (50, 50): on the stroke.
@@ -885,7 +857,7 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(w, h),
             points,
-            camera: StrokeCamera::new(Mat4::IDENTITY, Mat4::IDENTITY, 0),
+            proj_y: 1.0,
             blending: None,
         };
         let side = 2000;

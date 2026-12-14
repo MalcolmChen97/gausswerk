@@ -751,7 +751,7 @@ fn paint_previews_what_it_makes_on_relit_splats_with_sh() {
     harness.get_by_label("Paint (P)").click();
     harness.step();
     // Paint is the mode the tool starts in.
-    for (mode, y) in [("Paint", 0.0), ("Tint", 0.5)] {
+    for (mode, y) in [("Paint", 0.0), ("Tint", 0.5), ("Blend", 0.25)] {
         if mode != "Paint" {
             harness.get_by_label(mode).click();
             harness.step();

@@ -118,15 +118,15 @@ only.
 - **Breaking: `SelectionStep` has a new field, `live`**: build one with
   `..SelectionStep::new(shape)`, as the docs say, and it's `false`.
 - **Breaking: `gw_core::paint::PaintPreview` has new fields, `hardness`, `falloff_span` and
-  `per_splat_colors`**: build one with `..PaintPreview::new(paint)`. With `Some(hardness)`,
+  `blend`**: build one with `..PaintPreview::new(paint)`. With `Some(hardness)`,
   a brush stroke's hit splats are previewed at the weight `paint::falloff` gives their
   center's distance from the stroke, as the Paint tool weighs them; `None` keeps every hit
   at full weight. A `falloff_span` below 1 spans the falloff over that fraction of the
   stroke's radius, so the splats around the brush are hit too, at weight 0. With
-  `per_splat_colors`, each hit splat is previewed moving toward a color of its own, which
-  the tool gives it with `ToolContext::preview_colors` as it works it out (from live hits).
-- **Breaking: `ToolAction` has a new kind, `PreviewColors`** (what
-  `ToolContext::preview_colors` asks for): a `match` on it needs an arm for it.
+  `blend: Some(radius)`, each hit splat is previewed moving toward the opacity-weighted
+  average of the SH coefficients of the hit splats within about that radius in 3D, as
+  Paint's Blend works it out.
+- A tool's stroke takes the preview of each of its steps, not only its first's.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and
   `format_for` are `gw_plugin_kit::formats`'s: change the `use` paths.

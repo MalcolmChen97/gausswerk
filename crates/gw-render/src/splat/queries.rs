@@ -89,25 +89,6 @@ impl GpuSplats {
         self.selection.poll_live(device)
     }
 
-    /// Gives the splats a paint stroke hit colors of their own, which its
-    /// preview mixes toward when it has
-    /// [`gw_core::paint::PaintPreview::per_splat_colors`]: `colors[k]` for
-    /// splat `splats[k]`, an SH color as the shader evaluates it (toward the
-    /// camera, before the layer's color adjustment). Until the stroke's
-    /// next one begins; call after its first step was drawn.
-    pub fn set_paint_colors(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        splats: &[u32],
-        colors: &[[f32; 3]],
-    ) {
-        self.selection
-            .set_paint_colors(device, queue, splats, colors);
-        // Shaded again: the projection is kept while nothing it reads changes.
-        self.projected_for = None;
-    }
-
     /// Once a pick ([`super::FrameParams::pick`]) has been read back: the view-space
     /// depth of what's seen at that pixel, or `Some(None)` if nothing solid is
     /// there. Call every frame.

@@ -221,6 +221,17 @@ impl GausswerkApp {
         }
         if let Some(pending) = &mut self.selecting.pending {
             pending.finished |= step.finish;
+            // A tool's later steps may change how its stroke is previewed
+            // (a blend's radius comes once its first hits are read back).
+            if !step.begin
+                && pending.tool.is_some()
+                && let StrokeUse::Tool {
+                    preview: Some(preview),
+                    ..
+                } = &step.purpose
+            {
+                pending.paint = Some(*preview);
+            }
             if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
                 if faces.needs_seen(&step.shape, step.depth)
                     && let Some(seen) =
@@ -374,24 +385,6 @@ impl GausswerkApp {
         if let Some(named) = named {
             self.apply_stroke_edit(named, key);
         }
-    }
-
-    /// Gives splats of the active tool's paint stroke colors of their own
-    /// ([`gw_plugin_api::ToolContext::preview_colors`]), if its preview
-    /// shows them.
-    pub(super) fn preview_paint_colors(&mut self, splats: &[u32], colors: &[Vec3]) {
-        let shows = self.selecting.pending.as_ref().is_some_and(|p| {
-            p.tool.is_some()
-                && p.tool == self.tool.active
-                && p.paint.is_some_and(|p| p.per_splat_colors)
-        });
-        if !shows {
-            return;
-        }
-        let colors: Vec<[f32; 3]> = colors.iter().map(|c| c.to_array()).collect();
-        self.with_gpu_splats(|gpu, rs| {
-            gpu.set_paint_colors(&rs.device, &rs.queue, splats, &colors)
-        });
     }
 
     /// Drops a stroke that won't be finished ([`Selecting::drop_unfinished`]),

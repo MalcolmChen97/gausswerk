@@ -11,6 +11,7 @@ use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
 
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
+use crate::blend::{BlendFrame, BlendGrid, BlendInputs, BlendPipelines};
 use crate::compute::dispatch_size;
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
@@ -283,6 +284,8 @@ pub struct SplatRenderer {
     attributes: AttributePipelines,
     /// Plugins' WGSL filters.
     filters: FilterPipelines,
+    /// Blend's preview.
+    blend: BlendPipelines,
 }
 
 /// A splat cloud uploaded to the GPU, plus what's needed to keep it sorted.
@@ -355,6 +358,8 @@ pub struct GpuSplats {
     soft: Option<soft::SplatSoft>,
     /// The splats relighting's maps draw, made on first use.
     relight_list: Option<sky_light::RelightList>,
+    /// Blend's preview table while a paint stroke blends.
+    blend: Option<BlendGrid>,
 }
 
 /// Everything a frame's shading of the splats depends on: when the next
@@ -620,6 +625,7 @@ impl SplatRenderer {
             pick: PickPipeline::new(device),
             attributes: AttributePipelines::new(device),
             filters: FilterPipelines::new(device),
+            blend: BlendPipelines::new(device),
         }
     }
 
@@ -668,6 +674,9 @@ impl SplatRenderer {
         splats.selection.copy_live(encoder);
         splats.pick.start_readback();
         splats.attributes.start_readback();
+        if let Some(blend) = &mut splats.blend {
+            blend.start_readback();
+        }
         if let Some(values) = &mut splats.values {
             values.start_readback();
         }
@@ -756,6 +765,7 @@ impl SplatRenderer {
         if splats.count == 0 {
             return;
         }
+        let blended = self.encode_blend(device, queue, encoder, splats, frame);
         // A selection made this frame changes the hits, which the colors show.
         let key = ProjectKey {
             uniforms: bytemuck::bytes_of(&uniforms).to_vec(),
@@ -763,7 +773,7 @@ impl SplatRenderer {
             generation: splats.generation,
             colors: frame.colors.clone(),
         };
-        if frame.selection.is_none() && splats.projected_for.as_ref() == Some(&key) {
+        if frame.selection.is_none() && !blended && splats.projected_for.as_ref() == Some(&key) {
             return;
         }
         splats.projected_for = Some(key);
@@ -773,6 +783,65 @@ impl SplatRenderer {
         self.encode_list(encoder, splats, groups);
         between(encoder);
         self.sorter.encode(encoder, &splats.sort);
+    }
+
+    /// Records Blend's preview passes (`crate::blend`) if a paint stroke
+    /// blends, and returns whether it did. A stroke that doesn't blend
+    /// lets go of the table.
+    fn encode_blend(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        splats: &mut GpuSplats,
+        frame: &FrameParams,
+    ) -> bool {
+        let preview = frame.paint_preview;
+        let radius = preview.and_then(|p| p.blend);
+        let Some(radius) = radius.filter(|r| r.is_finite() && *r > 0.0) else {
+            splats.blend = None;
+            return false;
+        };
+        let blend = BlendFrame {
+            radius,
+            view: frame.view,
+            proj: frame.proj,
+            degree: frame.max_sh_degree,
+            only_selected: preview.is_some_and(|p| p.only_selected),
+        };
+        let selection = &splats.selection;
+        let inputs = BlendInputs {
+            layers: &splats.layers,
+            centers: &splats.centers,
+            sh: &splats.sh,
+            state: &splats.state,
+            hits: &selection.hits,
+            count: splats.count,
+            capacity: splats.capacity,
+            sh_words: splats.sh_words,
+            sh_degree: splats.sh_degree,
+            hits_at: [
+                selection.weights_at,
+                selection.colors_at,
+                selection.bases_at,
+            ],
+        };
+        // (Borrows other fields of `splats` than `inputs` does.)
+        let grid = splats
+            .blend
+            .get_or_insert_with(|| BlendGrid::first(device, &self.blend, &inputs));
+        let step = frame.selection.as_ref();
+        let begin = step.is_some_and(|s| s.begin);
+        grid.encode(
+            device,
+            queue,
+            encoder,
+            &self.blend,
+            &inputs,
+            blend,
+            step.is_some(),
+            begin,
+        )
     }
 
     /// The frame's uniforms, for `frame` of `splats`: `groups` are the
@@ -821,8 +890,8 @@ impl SplatRenderer {
                 [
                     p.paint.opacity,
                     on(p.paint.set_opacity),
-                    // 2: toward each splat's own color.
-                    if p.per_splat_colors {
+                    // 2: toward each splat's own color (`blend.wgsl`).
+                    if p.blend.is_some() {
                         2.0
                     } else {
                         on(p.paint.recolor)

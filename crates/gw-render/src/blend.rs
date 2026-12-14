@@ -1,0 +1,324 @@
+//! Blend's preview on the GPU (`blend.wgsl`, which says how it works): a
+//! paint stroke with [`PaintPreview::blend`] draws each splat it reaches
+//! moving toward the average of the splats around it, as the Paint tool's
+//! edit will leave it. The averages live in a hash table of cells filled
+//! as the stroke's hits come in, a frame's new hits at a time.
+//!
+//! [`PaintPreview::blend`]: gw_core::paint::PaintPreview::blend
+
+use glam::{IVec3, Mat4};
+
+use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
+use crate::readback::Readback;
+
+/// The WGSL of the blend passes.
+pub(crate) const SOURCE: &str = concat!(include_str!("project.wgsl"), include_str!("blend.wgsl"));
+
+/// Mirrors `BlendParams` in `blend.wgsl`.
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct BlendParams {
+    view: [[f32; 4]; 4],
+    proj: [[f32; 4]; 4],
+    eye: [f32; 4],
+    cell: [f32; 4],
+    origin: [i32; 4],
+    splats: [u32; 4],
+    table: [u32; 4],
+    hits_at: [u32; 4],
+}
+
+/// Words before the table's slots (`HEADER` in `blend.wgsl`).
+const HEADER_WORDS: u64 = 16;
+
+/// Cells across the blend radius (`CELLS_PER_RADIUS` in the Paint plugin).
+const CELLS_PER_RADIUS: f32 = 4.0;
+
+/// The size a new table aims at; it grows (×4) when it's half full.
+const FIRST_BYTES: u64 = 8 << 20;
+
+/// The blend passes, made once per renderer.
+pub(crate) struct BlendPipelines {
+    layout: wgpu::BindGroupLayout,
+    take: wgpu::ComputePipeline,
+    reach: wgpu::ComputePipeline,
+    stale: wgpu::ComputePipeline,
+    blur: wgpu::ComputePipeline,
+    colors: wgpu::ComputePipeline,
+}
+
+impl BlendPipelines {
+    pub(crate) fn new(device: &wgpu::Device) -> Self {
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("blend.wgsl"),
+            source: wgpu::ShaderSource::Wgsl(SOURCE.into()),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty,
+            count: None,
+        };
+        let storage = |read_only| wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Storage { read_only },
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let uniform = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("blend"),
+            entries: &[
+                entry(0, uniform),
+                entry(1, storage(true)),
+                entry(2, storage(true)),
+                entry(3, storage(true)),
+                entry(4, storage(true)),
+                entry(5, storage(false)),
+                entry(6, storage(false)),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("blend"),
+            bind_group_layouts: &[Some(&layout)],
+            immediate_size: 0,
+        });
+        let pass = |entry_point| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry_point),
+                layout: Some(&pipeline_layout),
+                module: &module,
+                entry_point: Some(entry_point),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        Self {
+            take: pass("take"),
+            reach: pass("reach"),
+            stale: pass("stale"),
+            blur: pass("blur"),
+            colors: pass("colors"),
+            layout,
+        }
+    }
+}
+
+/// The buffers the blend passes read and write, and the splats in them.
+pub(crate) struct BlendInputs<'a> {
+    pub layers: &'a wgpu::Buffer,
+    pub centers: &'a wgpu::Buffer,
+    pub sh: &'a wgpu::Buffer,
+    pub state: &'a wgpu::Buffer,
+    pub hits: &'a wgpu::Buffer,
+    pub count: u32,
+    /// Splats the buffers have room for.
+    pub capacity: u32,
+    pub sh_words: u32,
+    pub sh_degree: u32,
+    /// Where `hits`'s weights, colors seen and base colors start, in words.
+    pub hits_at: [u32; 3],
+}
+
+impl BlendInputs<'_> {
+    /// Floats a cell sums: opacity, and three per SH coefficient.
+    fn width(&self) -> u64 {
+        1 + 3 * u64::from((self.sh_degree + 1).pow(2))
+    }
+
+    /// Words of hit bits.
+    fn hit_words(&self) -> u32 {
+        self.capacity.div_ceil(32).max(1)
+    }
+
+    /// The table's size in bytes with `slots` slots.
+    fn bytes(&self, slots: u32) -> u64 {
+        let per_slot = 4 + 2 * self.width();
+        (HEADER_WORDS + per_slot * u64::from(slots) + 2 * u64::from(self.hit_words())) * 4
+    }
+}
+
+/// What a frame blends: a stroke's blend radius, and what the colors seen
+/// depend on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct BlendFrame {
+    /// World units.
+    pub radius: f32,
+    pub view: Mat4,
+    pub proj: Mat4,
+    /// The SH degree drawn.
+    pub degree: u32,
+    pub only_selected: bool,
+}
+
+/// A stroke's blend table (`grid` in `blend.wgsl`).
+pub(crate) struct BlendGrid {
+    grid: wgpu::Buffer,
+    slots: u32,
+    params: wgpu::Buffer,
+    bind_group: wgpu::BindGroup,
+    /// The header (slots in use, full), read back to tell when to grow.
+    readback: Readback,
+    /// What the table holds averages for; `None` until filled.
+    filled_for: Option<(BlendFrame, IVec3)>,
+    /// This frame's number, which marks the cells blurred in it.
+    frame: u32,
+}
+
+impl BlendGrid {
+    /// A table for `inputs` with `slots` slots (a power of two), or fewer
+    /// if that much doesn't fit in a binding.
+    fn new(
+        device: &wgpu::Device,
+        pipelines: &BlendPipelines,
+        inputs: &BlendInputs<'_>,
+        slots: u32,
+    ) -> Self {
+        let max = max_binding_bytes(device);
+        let mut slots = slots.max(256);
+        while slots > 256 && inputs.bytes(slots) > max {
+            slots /= 2;
+        }
+        let grid = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blend table"),
+            size: inputs.bytes(slots),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_SRC
+                | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let params = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("blend params"),
+            size: size_of::<BlendParams>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("blend"),
+            layout: &pipelines.layout,
+            entries: &[
+                buffer_entry(0, &params),
+                buffer_entry(1, inputs.layers),
+                buffer_entry(2, inputs.centers),
+                buffer_entry(3, inputs.sh),
+                buffer_entry(4, inputs.state),
+                buffer_entry(5, inputs.hits),
+                buffer_entry(6, &grid),
+            ],
+        });
+        Self {
+            grid,
+            slots,
+            params,
+            bind_group,
+            readback: Readback::new(device, "blend table header", HEADER_WORDS * 4),
+            filled_for: None,
+            frame: 0,
+        }
+    }
+
+    /// A first table for `inputs`.
+    pub(crate) fn first(
+        device: &wgpu::Device,
+        pipelines: &BlendPipelines,
+        inputs: &BlendInputs<'_>,
+    ) -> Self {
+        let per_slot = inputs.bytes(1) - inputs.bytes(0);
+        let slots = (FIRST_BYTES / per_slot).max(256) as u32;
+        Self::new(device, pipelines, inputs, 1 << slots.ilog2())
+    }
+
+    /// Starts reading the header back, if last frame copied it.
+    pub(crate) fn start_readback(&mut self) {
+        self.readback.start();
+    }
+
+    /// Records this frame's blend passes, if there's anything to do: on a
+    /// frame that took a stroke's step (`stepped`), or that starts the
+    /// table over (a new stroke, `begin`, or another radius or view).
+    /// Returns whether it recorded them. May replace `self` with a bigger
+    /// table, which starts over.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the GPU handles, the splats' buffers and the frame's blend"
+    )]
+    pub(crate) fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        pipelines: &BlendPipelines,
+        inputs: &BlendInputs<'_>,
+        blend: BlendFrame,
+        stepped: bool,
+        begin: bool,
+    ) -> bool {
+        if let Some(header) = self.readback.poll(device) {
+            let words: &[u32] = &bytemuck::pod_collect_to_vec::<u8, u32>(&header);
+            let (used, full) = (words[0], words[1] != 0);
+            if (full || used > self.slots / 2)
+                && inputs.bytes(self.slots * 4) <= max_binding_bytes(device)
+            {
+                *self = Self::new(device, pipelines, inputs, self.slots * 4);
+            }
+        }
+        let cell = blend.radius / CELLS_PER_RADIUS;
+        // Keys count cells from the camera's, so they reach far enough.
+        let eye = blend.view.inverse().w_axis.truncate();
+        let origin = (eye / cell).floor().as_ivec3();
+        let starts_over = begin || self.filled_for.is_none_or(|(f, _)| f != blend);
+        if !starts_over && !stepped {
+            return false;
+        }
+        if starts_over {
+            encoder.clear_buffer(&self.grid, 0, None);
+            self.filled_for = Some((blend, origin));
+        }
+        let origin = self.filled_for.map_or(origin, |(_, o)| o);
+        // Never 0: a cell's frame number is 0 until it's blurred.
+        self.frame = self.frame.wrapping_add(1).max(1);
+        let [weights, colors, bases] = inputs.hits_at;
+        let params = BlendParams {
+            view: blend.view.to_cols_array_2d(),
+            proj: blend.proj.to_cols_array_2d(),
+            eye: eye.extend(1.0).to_array(),
+            cell: [cell, 0.0, 0.0, 0.0],
+            origin: origin.extend(0).to_array(),
+            splats: [
+                inputs.count,
+                inputs.sh_words,
+                (inputs.sh_degree + 1).pow(2),
+                blend.degree.min(inputs.sh_degree),
+            ],
+            table: [self.slots, 0, self.frame, blend.only_selected as u32],
+            hits_at: [weights, colors, bases, inputs.hit_words()],
+        };
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+        let words = dispatch_size(inputs.hit_words().div_ceil(256));
+        let slots = dispatch_size(self.slots.div_ceil(256));
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("blend"),
+                timestamp_writes: None,
+            });
+            pass.set_bind_group(0, &self.bind_group, &[]);
+            for (pipeline, (x, y)) in [
+                (&pipelines.take, words),
+                (&pipelines.reach, words),
+                (&pipelines.stale, slots),
+                (&pipelines.blur, slots),
+                (&pipelines.colors, words),
+            ] {
+                pass.set_pipeline(pipeline);
+                pass.dispatch_workgroups(x, y, 1);
+            }
+        }
+        if !self.readback.busy() {
+            self.readback.copy(encoder, &self.grid);
+        }
+        true
+    }
+}

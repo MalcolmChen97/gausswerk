@@ -576,34 +576,46 @@ fn plugin_colors_replace_the_drawn_color_and_keep_the_selection_tint() {
 }
 
 #[test]
-fn a_paint_preview_mixes_toward_each_splats_own_color() {
+fn a_blend_preview_mixes_toward_the_colors_around() {
+    use gw_core::encoding::{logit, rgb_to_sh_dc};
     use gw_core::paint::{Paint, PaintPreview};
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
-    let mut cloud = SplatCloud::with_capacity(1, 0);
-    push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+    // A wall of red splats meeting a wall of blue ones down the middle of
+    // the view, a splat every 0.25.
+    let n = 24;
+    let mut cloud = SplatCloud::with_capacity(n * n, 0);
+    for k in 0..n * n {
+        let at = |v: usize| (v as f32 - (n - 1) as f32 / 2.0) * 0.25;
+        let (x, y) = (at(k % n), at(k / n));
+        cloud.positions.push([x, y, -10.0]);
+        cloud.scales.push([0.15f32.ln(); 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(logit(0.99));
+        let red = if x < 0.0 { 1.0 } else { 0.0 };
+        cloud
+            .sh_dc
+            .push(rgb_to_sh_dc(Vec3::new(red, 0.0, 1.0 - red)));
+    }
     let renderer = SplatRenderer::new(&device, TEST_FORMAT);
     let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
-    splats.write_state(&queue, &[SplatState::default()], &[0], &[0..1]);
-    let center = [TEST_SIZE as f32 / 2.0; 2];
-    let paint = PaintPreview {
-        hardness: Some(1.0),
-        per_splat_colors: true,
-        ..PaintPreview::new(Paint {
-            strength: 0.5,
-            ..Default::default()
-        })
-    };
-    let previews = |begin: Option<bool>| Previews {
-        stroke: begin.map(|begin| {
+    let states = vec![SplatState::default(); n * n];
+    splats.write_state(&queue, &states, &vec![0; n * n], &[0..n * n]);
+    // A stroke down the seam, blending over 1 world unit (about 6 px),
+    // with a capsule twice as wide to take in the splats around it.
+    let middle = TEST_SIZE as f32 / 2.0;
+    let pixel = 2.0 * 10.0 * 0.5f32.tan() / TEST_SIZE as f32;
+    let radius_px = 1.0 / pixel;
+    let previews = |blend: Option<f32>, step: Option<bool>| Previews {
+        stroke: step.map(|begin| {
             (
                 SelectionRequest {
                     shape: SelectionShape::Capsule {
-                        a: center,
-                        b: center,
-                        radius: 10.0,
+                        a: [middle, 4.0],
+                        b: [middle, TEST_SIZE as f32 - 4.0],
+                        radius: 2.0 * radius_px,
                     },
                     whole_gaussian: false,
                     depth: DepthLimit::Off,
@@ -613,47 +625,54 @@ fn a_paint_preview_mixes_toward_each_splats_own_color() {
                     layer: None,
                     falloff: Some(crate::Falloff {
                         hardness: 1.0,
-                        span: 1.0,
+                        span: 0.5,
                     }),
                 },
                 SelectionMode::Set,
             )
         }),
-        paint: Some(paint),
+        paint: Some(PaintPreview {
+            hardness: Some(1.0),
+            falloff_span: 0.5,
+            blend,
+            ..PaintPreview::new(Paint {
+                strength: 1.0,
+                ..Default::default()
+            })
+        }),
         ..Default::default()
     };
-    let layer = LayerParams::default;
-    // Hit, but without a color of its own yet: drawn as it is.
-    let plain = render_center_with(
-        &device,
-        &queue,
-        &renderer,
-        &mut splats,
-        layer(),
-        previews(Some(true)),
-    );
-    assert!(plain[0] > 50 && plain[0] == plain[2], "{plain:?}");
-    // Halfway (strength 0.5) toward red, in a frame without a step of the
-    // stroke: colors come in as the tool works them out.
-    splats.set_paint_colors(&device, &queue, &[0], &[[1.0, 0.0, 0.0]]);
-    let mixed = render_center_with(
-        &device,
-        &queue,
-        &renderer,
-        &mut splats,
-        layer(),
-        previews(None),
-    );
-    let ratio = |c: u8, p: u8| f32::from(c) / f32::from(p);
-    assert!(
-        (ratio(mixed[0], plain[0]) - 1.5).abs() < 0.05,
-        "{mixed:?} {plain:?}"
-    );
-    assert!(
-        (ratio(mixed[1], plain[1]) - 0.5).abs() < 0.05,
-        "{mixed:?} {plain:?}"
-    );
-    assert_eq!(mixed[1], mixed[2]);
+    let at = |image: &[u8], column: f32| {
+        let i = ((TEST_SIZE / 2 * TEST_SIZE + column as u32) * 4) as usize;
+        [image[i], image[i + 1], image[i + 2]]
+    };
+    // Left of the seam, between splats the plugin's averages make about
+    // 3 % and 30 % blue, and far left of the stroke.
+    let (near, far) = (middle - 0.25 / pixel, middle - 2.5 / pixel);
+    let mut draw = |blend, step| {
+        let image = render_image(
+            &device,
+            &queue,
+            &renderer,
+            &mut splats,
+            LayerParams::default(),
+            previews(blend, step),
+        );
+        (at(&image, near), at(&image, far))
+    };
+    // The radius not known yet: drawn as they are.
+    let (red, far_red) = draw(Some(0.0), Some(true));
+    assert!(red[0] > 2 * red[2], "{red:?}");
+    // Known: the splats near the seam take some of the blue across it, in
+    // a frame with a step and in one without; those far off don't.
+    for step in [Some(false), None] {
+        let (mixed, far) = draw(Some(1.0), step);
+        assert!(
+            mixed[2] > red[2] + 10 && mixed[0] < red[0] - 10,
+            "{mixed:?} vs {red:?}"
+        );
+        assert_eq!(far, far_red);
+    }
 }
 
 #[test]

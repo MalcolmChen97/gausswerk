@@ -293,14 +293,25 @@ fn brush_weight(i: u32) -> f32 {
     return f32((hits[at] >> ((i % 4u) * 8u)) & 255u) / 255.0;
 }
 
-// Splat `i`'s own color for the paint stroke in progress, an SH color as
-// `eval_sh` gives it, a word per splat after the weights
-// (`SelectionBuffers::set_paint_colors`): rgb, and a = 1 if it has one.
-fn own_color(i: u32) -> vec4<f32> {
-    let n = u.prepass.z;
-    let c = hits[max((n + 31u) / 32u, 1u) + (n + 3u) / 4u + i];
+// A color `blend.wgsl` wrote: 10 bits a channel over -0.5..1.5 (SH colors
+// stray a little out of 0..1), and a = 1 if there is one.
+fn unpack_own(c: u32) -> vec4<f32> {
     let q = vec3<f32>(f32(c & 1023u), f32((c >> 10u) & 1023u), f32((c >> 20u) & 1023u));
     return vec4<f32>(q / 1023.0 * 2.0 - 0.5, f32((c >> 30u) & 1u));
+}
+
+// Splat `i`'s own color for a blend stroke in progress (`blend.wgsl`), an
+// SH color as `eval_sh` gives it, a word per splat after the weights.
+fn own_color(i: u32) -> vec4<f32> {
+    let n = u.prepass.z;
+    return unpack_own(hits[max((n + 31u) / 32u, 1u) + (n + 3u) / 4u + i]);
+}
+
+// Splat `i`'s own base color (from SH coefficient 0) for a blend stroke in
+// progress, a word per splat after the colors.
+fn own_base(i: u32) -> vec3<f32> {
+    let n = u.prepass.z;
+    return unpack_own(hits[max((n + 31u) / 32u, 1u) + (n + 3u) / 4u + n + i]).rgb;
 }
 
 // A splat's color in two parts, as the layer shows it before clamping:
@@ -327,10 +338,13 @@ fn painted(i: u32, c: Colors, w: f32, layer_color: mat3x3<f32>) -> Colors {
         out.base = mix(c.base, goal, w);
         out.rest = c.rest * (1.0 - clamp(w * u.paint_rest.x, 0.0, 1.0));
     } else if u.paint_opacity.z == 2.0 {
-        // Toward the splat's own color, as an SH color seen from here.
+        // Toward the splat's own colors: its coefficients move toward
+        // those that give them.
         let own = own_color(i);
-        let seen = c.base + c.rest;
-        out.rest = mix(seen, layer_color * own.rgb, w * own.a) - c.base;
+        let own_base = own_base(i);
+        let t = w * own.a;
+        out.base = mix(c.base, layer_color * own_base, t);
+        out.rest = mix(c.rest, layer_color * (own.rgb - own_base), t);
     }
     return out;
 }
