@@ -2,6 +2,7 @@
 //! they show, and the roles tools and commands are grouped by.
 
 use gw_core::faces::FaceHits;
+use gw_core::paint::BlendCells;
 use gw_core::{Document, Named};
 
 use crate::{
@@ -101,6 +102,13 @@ pub trait Tool {
     fn receive_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) -> Option<Named> {
         None
     }
+
+    /// The cells the averages of a finished stroke's Blend preview
+    /// ([`gw_core::paint::PaintPreview::blend`]) came from, just before
+    /// [`Self::receive_hits`] has its hits: its edit can take the averages
+    /// from them rather than work them out again. Not called if the
+    /// renderer's table had no room for all of them.
+    fn receive_blend_cells(&mut self, _cells: BlendCells) {}
 
     /// The hits so far of a live stroke this tool is making
     /// ([`crate::SelectionStep::live`]), as [`Self::receive_hits`] has

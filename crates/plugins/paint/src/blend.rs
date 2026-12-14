@@ -80,7 +80,7 @@ impl Blend {
     /// floats after the base color.
     pub(crate) fn new(radius: f32, rest: usize) -> Self {
         Self {
-            cell: radius / CELLS_PER_RADIUS,
+            cell: cell_width(radius),
             rest,
             sums: CellMap::default(),
         }
@@ -267,6 +267,12 @@ impl Blurred {
             }
         }
     }
+}
+
+/// The cell width for averages over `radius`, world units (the
+/// renderer's preview uses the same).
+pub(crate) fn cell_width(radius: f32) -> f32 {
+    radius / CELLS_PER_RADIUS
 }
 
 fn cell_of(p: Vec3, cell: f32) -> IVec3 {

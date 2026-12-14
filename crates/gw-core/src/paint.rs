@@ -8,7 +8,7 @@
 //! out (a soft eraser) or make them more opaque. Mesh faces are painted
 //! through their vertex colors ([`paint_faces`]).
 
-use glam::{Mat3, Vec3};
+use glam::{IVec3, Mat3, Vec3};
 
 use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
 use crate::{Command, Document, SplatState, SplatsEdit};
@@ -170,6 +170,27 @@ impl PaintPreview {
             blend: None,
         }
     }
+}
+
+/// The averages a Blend preview ([`PaintPreview::blend`]) drew from, as the
+/// renderer reads them back when the stroke ends: the cells of a grid
+/// `cell` world units wide (a quarter of the blend radius) that it filled,
+/// each with the opacity-weighted sums of the splats' SH coefficients
+/// around it, blurred over the cells around it, as the Paint tool's Blend
+/// works them out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BlendCells {
+    /// World units.
+    pub cell: f32,
+    /// SH floats per splat after the base color the sums hold
+    /// (`SplatCloud::sh_rest_count`): those the GPU holds.
+    pub sh_rest_count: usize,
+    /// Each cell: its world position divided by `cell`, floored.
+    pub cells: Vec<IVec3>,
+    /// Per cell, `4 + sh_rest_count` floats: the summed opacity, then the
+    /// sums of the base color's three coefficients and of the rest, laid
+    /// out as `SplatCloud::sh_rest`.
+    pub sums: Vec<f32>,
 }
 
 /// `color`'s hue and saturation at `base`'s luma, desaturated as needed to

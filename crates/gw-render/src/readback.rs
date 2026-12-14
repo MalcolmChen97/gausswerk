@@ -100,6 +100,20 @@ impl Readback {
         self.state = State::Copied;
     }
 
+    /// Records copying `size` bytes of `src` from `from` to `to` in the
+    /// staging buffer: a readback of several parts calls it for each.
+    pub(crate) fn copy_part(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::Buffer,
+        from: u64,
+        to: u64,
+        size: u64,
+    ) {
+        encoder.copy_buffer_to_buffer(src, from, &self.staging, to, size);
+        self.state = State::Copied;
+    }
+
     /// Records copying one 4-byte texel of `texture` at `[x, y]` (mip 0) to
     /// the start of the staging buffer.
     pub(crate) fn copy_texel(

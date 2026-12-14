@@ -8,12 +8,13 @@
 //! [`PaintPreview::blend`]: gw_core::paint::PaintPreview::blend
 
 use glam::{Mat4, Vec3, Vec4};
+use gw_core::paint::BlendCells;
 use gw_core::{Document, Edit, Named, SplatValues};
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
 
 use crate::PaintStroke;
-use crate::blend::Blend;
+use crate::blend::{Blend, Blurred, cell_width};
 
 /// A splat's index and world position.
 type Placed = (u32, Vec3);
@@ -23,6 +24,8 @@ type Placed = (u32, Vec3);
 pub(crate) struct Blending {
     /// The blend radius, world units, once the first hits set it.
     radius: Option<f32>,
+    /// The cells the preview's averages came from, once the stroke ended.
+    pub(crate) cells: Option<BlendCells>,
 }
 
 impl Blending {
@@ -87,12 +90,11 @@ impl PaintStroke {
     /// The edit a finished blend stroke makes, with all its hits: each
     /// splat the brush reached moves toward its average by its brush
     /// weight times the strength.
-    pub(crate) fn blend_edit(&self, hits: &[u32], doc: &Document) -> Option<Named> {
-        let blending = self.blending.as_ref()?;
+    pub(crate) fn blend_edit(mut self, hits: &[u32], doc: &Document) -> Option<Named> {
+        let blending = self.blending.as_mut()?;
+        let (radius, cells) = (blending.radius, blending.cells.take());
         // A stroke that ended before its radius came takes it from all its hits.
-        let radius = blending
-            .radius
-            .or_else(|| self.blend_radius_from(hits, doc))?;
+        let radius = radius.or_else(|| self.blend_radius_from(hits, doc))?;
         let cloud = doc.splats();
         let n = cloud.sh_rest_count;
         let sources = hit_splats(hits, doc);
@@ -107,10 +109,19 @@ impl PaintStroke {
                 (t > 0.0).then_some(((i, p), t))
             })
             .unzip();
-        let mut blend = Blend::new(radius, n);
-        blend.add_sources(cloud, &sources);
         let points: Vec<Vec3> = targets.par_iter().map(|&(_, p)| p).collect();
-        let blurred = blend.blurred_for(&points);
+        // The preview's cells if they're for these averages, which spares
+        // summing every splat again (they differ from the CPU's by rounding:
+        // the GPU holds SH coefficients as halves).
+        let cells = cells.filter(|c| c.cell == cell_width(radius) && c.sh_rest_count == n);
+        let blurred = match cells {
+            Some(c) => Blurred::new(c.cell, 4 + n, &c.cells, c.sums),
+            None => {
+                let mut blend = Blend::new(radius, n);
+                blend.add_sources(cloud, &sources);
+                blend.blurred_for(&points)
+            }
+        };
         let averages = blurred.averages(&points);
         let stride = blurred.stride();
         // Those with an average (all but splats with nothing around).

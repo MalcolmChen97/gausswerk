@@ -13,7 +13,7 @@
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
-use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview};
+use gw_core::paint::{self, BlendCells, FacePaint, Paint, PaintMode, PaintPreview};
 use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
@@ -725,6 +725,12 @@ impl Tool for PaintTool {
             self.blend_radius_learnt = true;
         }
         None
+    }
+
+    fn receive_blend_cells(&mut self, cells: BlendCells) {
+        if let Some(blending) = self.finished.as_mut().and_then(|s| s.blending.as_mut()) {
+            blending.cells = Some(cells);
+        }
     }
 
     fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {

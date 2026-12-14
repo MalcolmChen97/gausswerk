@@ -279,8 +279,8 @@ impl GausswerkApp {
             return;
         }
         self.receive_live_hits();
-        let Some(hits) = self
-            .with_gpu_splats(|splats, rs| splats.poll_selection(&rs.device))
+        let Some((hits, blend_cells)) = self
+            .with_gpu_splats(|splats, rs| splats.poll_finished_stroke(&rs.device))
             .flatten()
         else {
             return;
@@ -299,6 +299,9 @@ impl GausswerkApp {
         let made = match pending.tool {
             Some(tool) => {
                 let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
+                    if let Some(cells) = blend_cells {
+                        t.receive_blend_cells(cells);
+                    }
                     let faces = pending.faces.as_ref();
                     let faces = faces.map(|f| layer_face_hits(f, pending.layer));
                     t.receive_hits(&hits, &faces.unwrap_or_default(), doc)

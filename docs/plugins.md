@@ -193,8 +193,11 @@ Read these for more:
   stroke undoes them. A `PaintPreview` with `blend` draws each hit splat moving toward the
   average of the hit splats around it in 3D, over that radius (Paint's Blend, whose edit
   works the same averages out), and `falloff_span` below 1 hits the splats around the
-  brush too, at weight 0, for the averages. A later step's preview replaces the stroke's
-  (Blend hands over its radius once the first hits are read back). A panel asks for a filter's hits instead (`Request::Hits`, below).
+  brush too, at weight 0, for the averages; when the stroke ends, `receive_blend_cells`
+  hands over the cells those averages came from (`BlendCells`: blurred sums per cell),
+  before `receive_hits`, unless the renderer's table had no room for them all. A later
+  step's preview replaces the stroke's (Blend hands over its radius once the first hits
+  are read back). A panel asks for a filter's hits instead (`Request::Hits`, below).
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `SelectionKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar).

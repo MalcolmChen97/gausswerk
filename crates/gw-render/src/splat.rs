@@ -11,7 +11,7 @@ use gw_core::soft::SoftField;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderColors};
 
 use crate::attributes::{AttributeBuffers, AttributePipelines, SplatLayout};
-use crate::blend::{BlendFrame, BlendGrid, BlendInputs, BlendPipelines};
+use crate::blend::{BlendFrame, BlendGrid, BlendInputs, BlendPipelines, CellsReadback};
 use crate::compute::dispatch_size;
 use crate::filter::{ColorDraw, FilterInputs, FilterPipelines};
 use crate::pick::{PickBuffers, PickPipeline};
@@ -360,6 +360,11 @@ pub struct GpuSplats {
     relight_list: Option<sky_light::RelightList>,
     /// Blend's preview table while a paint stroke blends.
     blend: Option<BlendGrid>,
+    /// The table of a finished blending stroke being read back, for its
+    /// hits to wait for ([`GpuSplats::poll_finished_stroke`]).
+    blend_cells: Option<CellsReadback>,
+    /// A finished stroke's hits, read back while its table is still being.
+    finished_hits: Option<Vec<u32>>,
 }
 
 /// Everything a frame's shading of the splats depends on: when the next
@@ -677,6 +682,9 @@ impl SplatRenderer {
         if let Some(blend) = &mut splats.blend {
             blend.start_readback();
         }
+        if let Some(cells) = &mut splats.blend_cells {
+            cells.start();
+        }
         if let Some(values) = &mut splats.values {
             values.start_readback();
         }
@@ -832,7 +840,7 @@ impl SplatRenderer {
             .get_or_insert_with(|| BlendGrid::first(device, &self.blend, &inputs));
         let step = frame.selection.as_ref();
         let begin = step.is_some_and(|s| s.begin);
-        grid.encode(
+        let encoded = grid.encode(
             device,
             queue,
             encoder,
@@ -841,7 +849,11 @@ impl SplatRenderer {
             blend,
             step.is_some(),
             begin,
-        )
+        );
+        if step.is_some_and(|s| s.finish) {
+            splats.blend_cells = grid.read_cells(device, encoder, &inputs);
+        }
+        encoded
     }
 
     /// The frame's uniforms, for `frame` of `splats`: `groups` are the

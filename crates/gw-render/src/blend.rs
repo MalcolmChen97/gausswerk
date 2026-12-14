@@ -7,6 +7,8 @@
 //! [`PaintPreview::blend`]: gw_core::paint::PaintPreview::blend
 
 use glam::{IVec3, Mat4};
+use gw_core::encoding::SH_C0;
+use gw_core::paint::BlendCells;
 
 use crate::compute::{buffer_entry, dispatch_size, max_binding_bytes};
 use crate::readback::Readback;
@@ -168,6 +170,84 @@ pub(crate) struct BlendGrid {
     frame: u32,
 }
 
+/// A finished stroke's table being read back: its header, keys and
+/// blurred sums ([`BlendGrid::read_cells`]).
+pub(crate) struct CellsReadback {
+    readback: Readback,
+    slots: u32,
+    /// SH coefficients a cell sums, three floats each.
+    coeffs: u32,
+    origin: IVec3,
+    cell: f32,
+}
+
+impl CellsReadback {
+    /// Starts mapping, if last frame copied.
+    pub(crate) fn start(&mut self) {
+        self.readback.start();
+    }
+
+    /// Once read back: the cells, or `None` if the table had no room for
+    /// all of them (or the readback failed). `None` while it's under way.
+    pub(crate) fn poll(&mut self, device: &wgpu::Device) -> Option<Option<BlendCells>> {
+        match self.readback.poll(device) {
+            Some(bytes) => Some(self.cells(&bytemuck::pod_collect_to_vec::<u8, u32>(&bytes))),
+            None => (!self.readback.busy()).then_some(None),
+        }
+    }
+
+    /// The cells in `words` (header, keys, blurred sums), with their sums
+    /// as `SplatCloud` holds coefficients: the base color's as SH, the rest
+    /// a channel at a time (the GPU's three floats per coefficient).
+    fn cells(&self, words: &[u32]) -> Option<BlendCells> {
+        let header = HEADER_WORDS as usize;
+        if words[1] != 0 {
+            return None;
+        }
+        let slots = self.slots as usize;
+        let coeffs = self.coeffs as usize;
+        let width = 1 + 3 * coeffs;
+        let (keys, blurred) = words[header..].split_at(2 * slots);
+        let rest = 3 * (coeffs - 1);
+        let mut out = BlendCells {
+            cell: self.cell,
+            sh_rest_count: rest,
+            ..Default::default()
+        };
+        for (key, sums) in keys
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .zip(blurred.chunks_exact(width))
+        {
+            if key[0] == 0 {
+                continue;
+            }
+            out.cells.push(key_cell(key[0], key[1]) + self.origin);
+            let sums: Vec<f32> = sums.iter().map(|&w| f32::from_bits(w)).collect();
+            // The GPU holds coefficient 0 as the base color (`upload.rs`).
+            let alpha = sums[0];
+            out.sums.push(alpha);
+            out.sums
+                .extend(sums[1..4].iter().map(|c| (c - 0.5 * alpha) / SH_C0));
+            for channel in 0..3 {
+                out.sums
+                    .extend((1..coeffs).map(|k| sums[1 + 3 * k + channel]));
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The cell a key (`cell_key` in `blend.wgsl`) stands for, from the origin.
+fn key_cell(a: u32, b: u32) -> IVec3 {
+    let (a, b) = (a & 0x7fff_ffff, b & 0x7fff_ffff);
+    let x = (b & 0x1f_ffff) as i32 - (1 << 20);
+    let y = ((b >> 21) | ((a & 1023) << 10)) as i32 - (1 << 19);
+    let z = (a >> 10) as i32 - (1 << 20);
+    IVec3::new(x, y, z)
+}
+
 impl BlendGrid {
     /// A table for `inputs` with `slots` slots (a power of two), or fewer
     /// if that much doesn't fit in a binding.
@@ -320,5 +400,31 @@ impl BlendGrid {
             self.readback.copy(encoder, &self.grid);
         }
         true
+    }
+
+    /// Records reading back the table as the passes this frame left it: a
+    /// finished stroke's, which its edit takes the averages from.
+    pub(crate) fn read_cells(
+        &self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        inputs: &BlendInputs<'_>,
+    ) -> Option<CellsReadback> {
+        let (blend, origin) = self.filled_for?;
+        let slots = u64::from(self.slots);
+        let width = inputs.width();
+        let keys = (HEADER_WORDS + 2 * slots) * 4;
+        let sums = width * slots * 4;
+        let mut readback = Readback::new(device, "blend cells readback", keys + sums);
+        readback.copy_part(encoder, &self.grid, 0, 0, keys);
+        let blurred = (HEADER_WORDS + (4 + width) * slots) * 4;
+        readback.copy_part(encoder, &self.grid, blurred, keys, sums);
+        Some(CellsReadback {
+            readback,
+            slots: self.slots,
+            coeffs: (inputs.sh_degree + 1).pow(2),
+            origin,
+            cell: blend.radius / CELLS_PER_RADIUS,
+        })
     }
 }

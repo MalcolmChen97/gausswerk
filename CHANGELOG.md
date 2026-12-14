@@ -125,7 +125,9 @@ only.
   stroke's radius, so the splats around the brush are hit too, at weight 0. With
   `blend: Some(radius)`, each hit splat is previewed moving toward the opacity-weighted
   average of the SH coefficients of the hit splats within about that radius in 3D, as
-  Paint's Blend works it out.
+  Paint's Blend works it out. When the stroke ends, `Tool::receive_blend_cells` hands the
+  tool the cells those averages came from (`gw_core::paint::BlendCells`), read back from
+  the GPU with its hits, so its edit needn't sum every splat again.
 - A tool's stroke takes the preview of each of its steps, not only its first's.
 - `widgets::xyz_buttons`: a line of X, Y and Z buttons lined up with `xyz_line`'s fields.
 - **Breaking: file-format dispatch moved to the kit**: `FileFormats`, `Reader` and

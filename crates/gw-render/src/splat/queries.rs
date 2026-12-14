@@ -3,6 +3,7 @@
 
 use gw_core::ShaderValues;
 use gw_core::attributes::{HistogramRequest, Histograms};
+use gw_core::paint::BlendCells;
 
 use super::{GpuSplats, SplatRenderer};
 use crate::filter::{self, FilterInputs};
@@ -79,7 +80,29 @@ impl GpuSplats {
     /// The hit bitset of the last finished selection, once it has been read
     /// back (usually a frame or two after it finished). Call every frame.
     pub fn poll_selection(&mut self, device: &wgpu::Device) -> Option<Vec<u32>> {
-        self.selection.poll(device)
+        self.poll_finished_stroke(device).map(|(hits, _)| hits)
+    }
+
+    /// [`Self::poll_selection`], and for a stroke whose preview blended
+    /// ([`gw_core::paint::PaintPreview::blend`]) the cells its averages
+    /// came from, read back with its hits: `None` if the table had no room
+    /// for all of them. Call every frame.
+    pub fn poll_finished_stroke(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Option<(Vec<u32>, Option<BlendCells>)> {
+        if self.finished_hits.is_none() {
+            self.finished_hits = Some(self.selection.poll(device)?);
+        }
+        let cells = match &mut self.blend_cells {
+            Some(readback) => {
+                let cells = readback.poll(device)?;
+                self.blend_cells = None;
+                cells
+            }
+            None => None,
+        };
+        Some((self.finished_hits.take()?, cells))
     }
 
     /// The hits so far of the live stroke in progress
