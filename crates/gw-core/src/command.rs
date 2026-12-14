@@ -330,7 +330,10 @@ impl Merged {
             }
         };
         let last = self.parts.last_mut();
-        match last.and_then(|p| (&mut **p as &mut dyn Any).downcast_mut::<SetSplatsRun>()) {
+        match last
+            .and_then(|p| (&mut **p as &mut dyn Any).downcast_mut::<SetSplatsRun>())
+            .filter(|run| run.takes(&set))
+        {
             Some(run) => run.absorb(*set),
             None => self.parts.push(Box::new(SetSplatsRun::new(*set))),
         }
@@ -486,6 +489,38 @@ mod tests {
             .downcast_mut::<SetSplatsRun>()
             .unwrap();
         assert_eq!(run.len(), 3);
+    }
+
+    #[test]
+    fn merged_edits_of_other_values_undo_each_kind() {
+        let mut doc = Document::new(cloud(3), "a");
+        let original = doc.splats().clone();
+        let mut h = History::default();
+        let key = MergeKey::new();
+        set_opacity(&mut h, &mut doc, &[0, 1], 1.0, key);
+        // Colors and the rest of the same splats and another, out of order.
+        let edit = Edit::SetSplats {
+            splats: vec![2, 1],
+            values: crate::SplatValues {
+                sh_dc: Some(vec![[0.5; 3], [0.25; 3]]),
+                sh_rest: Some(vec![0.3; 48]),
+                sh_rest_count: 24,
+                ..Default::default()
+            },
+        };
+        let named = Named::new("Brush", edit, &doc);
+        assert_eq!(h.apply_merged(&mut doc, named, key), Ok(true));
+        set_opacity(&mut h, &mut doc, &[1, 2], 2.0, key);
+        let finished = doc.splats().clone();
+        assert_eq!(finished.opacities, [1.0, 2.0, 2.0]);
+        assert_eq!(finished.sh_dc[1], [0.25; 3]);
+        // Cut to the document's nine.
+        assert_eq!(&finished.sh_rest[9..18], &[0.3; 9]);
+
+        assert!(h.undo(&mut doc));
+        assert_eq!(*doc.splats(), original);
+        assert!(h.redo(&mut doc));
+        assert_eq!(*doc.splats(), finished);
     }
 
     #[test]
