@@ -74,6 +74,11 @@ only.
   scene and encoded as it comes, so a long video needs no more memory than a short one.
   In the web app the browser's own encoder makes it (WebCodecs: AV1, or H.264 where the
   browser has no AV1 encoder), and the file downloads.
+- **Paint: Blend** (beside Paint and Tint) moves each splat under the brush toward the
+  colors around it, in 3D within the brush radius (so a leaf doesn't take the wall's color
+  behind it), its view-dependent color too: it smooths blotches and seams. The splats just
+  outside the brush count, so no edge shows where it stops. The view shows the blend as the
+  stroke goes, and the stroke is one undo step. Splats only: mesh faces keep their colors.
 
 ### Changed
 

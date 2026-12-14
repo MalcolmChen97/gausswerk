@@ -677,6 +677,60 @@ fn paint_changes_the_active_layer_only() {
 }
 
 #[test]
+fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
+    let mut harness = or_skip!(harness());
+    let gray = glam::Vec3::splat(0.5);
+    harness.get_by_label("Paint (P)").click();
+    harness.step();
+    // A green stripe along the x axis, with a soft edge.
+    let at = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
+        screen_pos(harness, glam::Vec3::new(x, y, 0.0))
+    };
+    let (a, b) = (at(&harness, -0.6, 0.0), at(&harness, 0.6, 0.0));
+    drag(&mut harness, a, b);
+    let stripe = grid_color(&harness, 0.0, 0.0);
+    assert_ne!(stripe, gray);
+    let before = doc(&harness).splats().sh_dc.clone();
+
+    // Blend along its edge: the preview shows the blend as it goes.
+    harness.get_by_label("Blend").click();
+    harness.step();
+    let (a, b) = (at(&harness, -0.4, 0.12), at(&harness, 0.4, 0.12));
+    press_and_move(&mut harness, a, b);
+    for _ in 0..6 {
+        harness.step();
+    }
+    assert_eq!(doc(&harness).splats().sh_dc, before, "not blended yet");
+    let previewed = harness.render().expect("render");
+    release(&mut harness, b);
+    settle(&mut harness);
+    shot(&mut harness, "paint_blend");
+    assert_eq!(harness.state().history.undo_name(), Some("Blend"));
+    let blended = harness.render().expect("render");
+    let off = differing_pixels(&harness, &previewed, &blended);
+    assert!(off < 50, "{off} pixels differ");
+
+    // The edge's splats took colors from either side, and no others: each
+    // stays between the stripe's color and the gray.
+    let after = &doc(&harness).splats().sh_dc;
+    let rgb = |dc: [f32; 3]| gw_core::encoding::sh_dc_to_rgb(dc);
+    let (lo, hi) = (stripe.min(gray) - 1e-3, stripe.max(gray) + 1e-3);
+    let changed: Vec<usize> = (0..after.len())
+        .filter(|&i| after[i] != before[i])
+        .collect();
+    assert!(changed.len() > 50, "{} changed", changed.len());
+    for &i in &changed {
+        let c = rgb(after[i]);
+        assert!(c.cmpge(lo).all() && c.cmple(hi).all(), "{c}");
+    }
+    // Far from the stroke, as it was.
+    assert_eq!(grid_color(&harness, 0.0, 0.8), gray);
+    assert_eq!(grid_color(&harness, 0.0, 0.0), stripe);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    assert_eq!(doc(&harness).splats().sh_dc, before);
+}
+
+#[test]
 fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let mut harness = or_skip!(harness());
     let gray = glam::Vec3::splat(0.5);

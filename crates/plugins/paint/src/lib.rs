@@ -1,17 +1,22 @@
 //! Color touch-ups with a brush: paint splats toward a color (or tint them),
-//! e.g. leaves or roof tiles that picked up the sky's color. Mesh faces get
-//! painted too, through their vertex colors. Ctrl + click picks up the
-//! average color under the brush.
+//! e.g. leaves or roof tiles that picked up the sky's color, or blend each
+//! toward the colors around it ([`blend`]). Mesh faces get painted too,
+//! through their vertex colors. Ctrl + click picks up the average color
+//! under the brush.
 //!
 //! The GPU finds the splats under the stroke, as for brush selection, and
 //! the app the faces it touches; when the stroke ends their hits come back
 //! to [`Tool::receive_hits`], which weighs each splat (and face corner) by
-//! the brush falloff and makes one undoable edit.
+//! the brush falloff and makes one undoable edit. A blend works out each
+//! splat's average as the hits come in, during the stroke
+//! ([`Tool::receive_live_hits`]), for the preview to show.
 
-use glam::{Mat4, Vec2, Vec3, Vec4};
+use std::collections::{HashMap, HashSet};
+
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
 use gw_core::paint::{self, FacePaint, Paint, PaintMode, PaintPreview};
-use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
+use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape, SplatValues};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
@@ -21,8 +26,10 @@ use gw_plugin_api::{
 use gw_plugin_kit::widgets;
 use rayon::prelude::*;
 
+mod blend;
 mod brush;
 
+use self::blend::Blend;
 use self::brush::SegmentGrid;
 
 /// The Paint plugin.
@@ -43,6 +50,11 @@ impl gw_plugin_api::Plugin for PaintPlugin {
 /// (every hit splat against every segment) cheap.
 const STEP: f32 = 0.2;
 
+/// A blend stroke's capsule reaches this many brush radii: the splats just
+/// outside the brush feed the averages too, so none of the splats it
+/// changes has neighbours left out (and no seam shows at its edge).
+const BLEND_REACH: f32 = 2.0;
+
 pub struct PaintTool {
     pub paint: Paint,
     /// Brush radius in points.
@@ -51,11 +63,41 @@ pub struct PaintTool {
     pub hardness: f32,
     /// With a selection, paint only inside it.
     pub only_selected: bool,
+    /// Blend each splat toward the colors around it, instead of painting.
+    pub blend: bool,
     stroke: Option<PaintStroke>,
     /// A finished stroke whose hits are being read back.
     finished: Option<PaintStroke>,
     /// "Paint Selection" was clicked.
     paint_selection: bool,
+    /// Blended colors worked out for the preview, to hand to the app
+    /// ([`ToolContext::preview_colors`]).
+    colors: (Vec<u32>, Vec<Vec3>),
+}
+
+/// The camera a stroke was made with, for what blending works out.
+#[derive(Clone, Copy)]
+struct StrokeCamera {
+    /// `proj`'s y scale, for the size of a pixel at a depth.
+    proj_y: f32,
+    eye: Vec3,
+    /// An orthographic camera's view direction: every splat is seen along it.
+    forward: Option<Vec3>,
+    /// The SH degree the view draws.
+    sh_degree: u32,
+}
+
+impl StrokeCamera {
+    fn new(view: Mat4, proj: Mat4, sh_degree: u32) -> Self {
+        // The view matrix's third row is the camera's Z axis in the world.
+        let back = Vec3::new(view.x_axis.z, view.y_axis.z, view.z_axis.z);
+        Self {
+            proj_y: proj.y_axis.y,
+            eye: view.inverse().w_axis.truncate(),
+            forward: (proj.z_axis.w == 0.0).then_some(-back),
+            sh_degree,
+        }
+    }
 }
 
 struct PaintStroke {
@@ -70,6 +112,24 @@ struct PaintStroke {
     viewport_px: Vec2,
     /// The stroke's points in viewport pixels.
     points: Vec<Vec2>,
+    camera: StrokeCamera,
+    /// A blend's state, for a blend stroke.
+    blending: Option<Blending>,
+}
+
+/// A blend stroke's state as its hits come in.
+#[derive(Default)]
+struct Blending {
+    /// Made at the first hits, which set the blend radius.
+    blend: Option<Blend>,
+    /// The splats taken in so far, a bit each.
+    seen: Vec<u32>,
+    /// Splats taken in that the brush hasn't reached (only its reach
+    /// around it has), filed by where they are on screen, in squares as
+    /// wide as the brush radius: the stroke going on may reach them.
+    waiting: HashMap<(i32, i32), Vec<(u32, Vec3)>>,
+    /// The stroke's segments the waiting splats were measured against.
+    segments: usize,
 }
 
 impl Default for PaintTool {
@@ -79,9 +139,11 @@ impl Default for PaintTool {
             radius: 25.0,
             hardness: 0.5,
             only_selected: true,
+            blend: false,
             stroke: None,
             finished: None,
             paint_selection: false,
+            colors: (Vec::new(), Vec::new()),
         }
     }
 }
@@ -103,6 +165,7 @@ struct Settings {
     flatten: f32,
     set_opacity: bool,
     opacity: f32,
+    blend: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +188,7 @@ impl From<&PaintTool> for Settings {
             flatten: p.flatten,
             set_opacity: p.set_opacity,
             opacity: p.opacity,
+            blend: tool.blend,
         }
     }
 }
@@ -157,6 +221,7 @@ impl Settings {
         p.flatten = unit(self.flatten, defaults.paint.flatten);
         p.set_opacity = self.set_opacity;
         p.opacity = unit(self.opacity, defaults.paint.opacity);
+        tool.blend = self.blend;
     }
 }
 
@@ -170,13 +235,26 @@ fn to_color32(c: Vec3) -> Color32 {
 
 impl PaintStroke {
     fn preview(&self) -> StrokeUse {
+        let blends = self.blending.is_some();
         StrokeUse::Tool {
             preview: (!self.sample).then_some(PaintPreview {
                 only_selected: self.masked,
                 hardness: Some(self.hardness),
+                falloff_span: 1.0 / self.reach(),
+                per_splat_colors: blends,
                 ..PaintPreview::new(self.paint)
             }),
-            faces: true,
+            // Blending works on splats only.
+            faces: !blends,
+        }
+    }
+
+    /// How many brush radii the stroke's capsule reaches.
+    fn reach(&self) -> f32 {
+        if self.blending.is_some() {
+            BLEND_REACH
+        } else {
+            1.0
         }
     }
 
@@ -195,10 +273,12 @@ impl PaintStroke {
             begin,
             finish,
             purpose: self.preview(),
+            // A blend works its averages out as the hits come in.
+            live: self.blending.is_some(),
             ..SelectionStep::new(SelectionShape::Capsule {
                 a: a.to_array(),
                 b: b.to_array(),
-                radius: self.radius_px,
+                radius: self.radius_px * self.reach(),
             })
         }
     }
@@ -226,6 +306,212 @@ impl PaintStroke {
             stroke: self,
             grid: SegmentGrid::new(self.segments().collect(), self.radius_px),
         }
+    }
+
+    /// Whether the stroke may change splat `i`, one it hit: selectable,
+    /// and selected if it's masked.
+    fn may_change(&self, i: usize, doc: &Document) -> bool {
+        doc.is_selectable(i) && (!self.masked || doc.states()[i].is_selected())
+    }
+
+    /// The blend radius, world units: the brush radius at the middle pixel
+    /// size (the median) of `splats`'.
+    fn blend_radius(&self, splats: &[(u32, Vec3)]) -> f32 {
+        let mut sizes: Vec<f32> = splats
+            .iter()
+            .map(|&(_, p)| self.pixel_size(p))
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .collect();
+        let middle = sizes.len() / 2;
+        let size = match sizes.is_empty() {
+            true => 1.0,
+            false => *sizes.select_nth_unstable_by(middle, f32::total_cmp).1,
+        };
+        (size * self.radius_px).max(1e-6)
+    }
+
+    /// World units a pixel spans at world position `p`.
+    fn pixel_size(&self, p: Vec3) -> f32 {
+        // Clip-space w is the depth for a perspective camera, 1 for an
+        // orthographic one.
+        let w = (self.view_proj * Vec4::from((p, 1.0))).w;
+        2.0 * w / (self.viewport_px.y * self.camera.proj_y).max(1e-6)
+    }
+
+    /// Takes in a blend stroke's hits so far, and returns the blended
+    /// colors of the splats whose average changed, for the preview.
+    fn blend_hits(&mut self, hits: &[u32], doc: &Document) -> (Vec<u32>, Vec<Vec3>) {
+        let Some(mut blending) = self.blending.take() else {
+            return Default::default();
+        };
+        let changed = blending.take_in(self, hits, doc);
+        let colors = match &mut blending.blend {
+            Some(blend) => self.preview_colors(blend, &changed, doc),
+            None => Default::default(),
+        };
+        self.blending = Some(blending);
+        colors
+    }
+
+    /// The colors `splats` (targets of `blend`) are blended toward, as
+    /// the renderer evaluates SH colors toward the camera.
+    fn preview_colors(
+        &self,
+        blend: &mut Blend,
+        splats: &[(u32, Vec3)],
+        doc: &Document,
+    ) -> (Vec<u32>, Vec<Vec3>) {
+        let values = blend.values(splats);
+        // SH coefficients are in the layer's frame.
+        let to_local: Vec<Mat3> = (0..doc.layers().len())
+            .map(|l| Mat3::from_mat4(doc.layer_matrix(l)).inverse())
+            .collect();
+        let camera = self.camera;
+        let (mut indices, mut colors) = (Vec::new(), Vec::new());
+        for (&(i, p), value) in splats.iter().zip(&values) {
+            let Some(value) = value else {
+                continue;
+            };
+            let toward = camera.forward.unwrap_or_else(|| p - camera.eye);
+            let local = to_local[doc.layer_of()[i as usize] as usize] * toward;
+            let dc = [value[0], value[1], value[2]];
+            let color =
+                blend::sh_color(dc, &value[3..], local.normalize_or_zero(), camera.sh_degree);
+            indices.push(i);
+            colors.push(color);
+        }
+        (indices, colors)
+    }
+
+    /// The edit a finished blend stroke makes, with its last hits.
+    fn blend_edit(&mut self, hits: &[u32], doc: &Document) -> Option<Named> {
+        let mut blending = self.blending.take()?;
+        blending.take_in(self, hits, doc);
+        let mut blend = blending.blend?;
+        let targets = blend.targets();
+        let values = blend.values(&targets);
+        let brush = self.brush();
+        let cloud = doc.splats();
+        let n = cloud.sh_rest_count;
+        let stride = blend.stride();
+        let (mut indices, mut dc, mut rest) = (Vec::new(), Vec::new(), Vec::new());
+        for (&(i, p), value) in targets.iter().zip(&values) {
+            let t = (brush.weight(p) * self.paint.strength).clamp(0.0, 1.0);
+            let Some(value) = value.as_ref().filter(|_| t > 0.0) else {
+                continue;
+            };
+            debug_assert_eq!(value.len(), stride);
+            let i = i as usize;
+            let own = Vec3::from(cloud.sh_dc[i]);
+            dc.push(
+                own.lerp(Vec3::new(value[0], value[1], value[2]), t)
+                    .to_array(),
+            );
+            let own_rest = &cloud.sh_rest[i * n..(i + 1) * n];
+            rest.extend(
+                own_rest
+                    .iter()
+                    .zip(&value[3..])
+                    .map(|(a, b)| a + (b - a) * t),
+            );
+            indices.push(i as u32);
+        }
+        if indices.is_empty() {
+            return None;
+        }
+        let edit = Edit::SetSplats {
+            splats: indices,
+            values: SplatValues {
+                sh_dc: Some(dc),
+                sh_rest: (n > 0).then_some(rest),
+                sh_rest_count: n,
+                ..Default::default()
+            },
+        };
+        Some(Named::new("Blend", edit, doc))
+    }
+}
+
+impl Blending {
+    /// Takes in a blend stroke's hits so far: the splats new among them
+    /// feed the averages, and those the brush reaches (now, or as the
+    /// stroke goes on) are blended. Returns the splats to blend whose
+    /// average changed.
+    fn take_in(&mut self, stroke: &PaintStroke, hits: &[u32], doc: &Document) -> Vec<(u32, Vec3)> {
+        let matrices: Vec<Mat4> = (0..doc.layers().len())
+            .map(|l| doc.layer_matrix(l))
+            .collect();
+        let count = doc.states().len();
+        if self.seen.len() < hits.len() {
+            self.seen.resize(hits.len(), 0);
+        }
+        let mut new = Vec::new();
+        for (k, (&word, seen)) in hits.iter().zip(&mut self.seen).enumerate() {
+            let mut bits = word & !*seen;
+            *seen |= word;
+            while bits != 0 {
+                let i = k * 32 + bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                if i < count && doc.is_selectable(i) {
+                    let m = &matrices[doc.layer_of()[i] as usize];
+                    let p = m.transform_point3(doc.splats().positions[i].into());
+                    new.push((i as u32, p));
+                }
+            }
+        }
+        let brush = stroke.brush();
+        let mut targets = Vec::new();
+        let mut waiting = Vec::new();
+        for &(i, p) in &new {
+            if !stroke.may_change(i as usize, doc) {
+                continue;
+            }
+            if brush.weight(p) > 0.0 {
+                targets.push((i, p));
+            } else {
+                waiting.push((i, p));
+            }
+        }
+        if self.blend.is_none() && !new.is_empty() {
+            let radius = stroke.blend_radius(if targets.is_empty() { &new } else { &targets });
+            self.blend = Some(Blend::new(radius, doc.splats().sh_rest_count));
+        }
+        let Some(blend) = &mut self.blend else {
+            return Vec::new();
+        };
+        blend.add_sources(doc.splats(), &new);
+        let side = stroke.radius_px.max(1.0);
+        let cell = |px: Vec2| ((px.x / side).floor() as i32, (px.y / side).floor() as i32);
+        for (i, p) in waiting {
+            if let Some(px) = stroke.to_px(p) {
+                self.waiting.entry(cell(px)).or_default().push((i, p));
+            }
+        }
+        // The waiting splats the stroke's new segments may reach.
+        let segments: Vec<(Vec2, Vec2)> = stroke.segments().collect();
+        let mut cells = HashSet::new();
+        for &(a, b) in segments.get(self.segments..).unwrap_or_default() {
+            let (lo, hi) = (cell(a.min(b) - side), cell(a.max(b) + side));
+            for x in lo.0..=hi.0 {
+                for y in lo.1..=hi.1 {
+                    cells.insert((x, y));
+                }
+            }
+        }
+        self.segments = segments.len();
+        for cell in cells {
+            if let Some(list) = self.waiting.get_mut(&cell) {
+                list.retain(|&(i, p)| {
+                    let reached = brush.weight(p) > 0.0;
+                    if reached {
+                        targets.push((i, p));
+                    }
+                    !reached
+                });
+            }
+        }
+        blend.add_targets(&targets);
+        blend.take_changed()
     }
 }
 
@@ -419,19 +705,40 @@ impl Tool for PaintTool {
             .on_hover_text("Change the splats' color.");
         ui.add_enabled_ui(self.paint.recolor, |ui| {
             for mode in PaintMode::ALL {
-                ui.selectable_value(&mut self.paint.mode, mode, mode.label())
-                    .on_hover_text(match mode {
-                        PaintMode::Paint => "Toward the color.",
-                        PaintMode::Tint => {
-                            "Toward its hue and saturation, keeping each splat's brightness \
-                             (shading and texture stay)."
-                        }
-                    });
+                let on = !self.blend && self.paint.mode == mode;
+                let hover = match mode {
+                    PaintMode::Paint => "Toward the color.",
+                    PaintMode::Tint => {
+                        "Toward its hue and saturation, keeping each splat's brightness \
+                         (shading and texture stay)."
+                    }
+                };
+                if ui
+                    .selectable_label(on, mode.label())
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    self.paint.mode = mode;
+                    self.blend = false;
+                }
             }
-            let mut rgb = self.paint.color.to_array();
-            ui.color_edit_button_rgb(&mut rgb)
-                .on_hover_text("Ctrl + click in the view picks up the color there.");
-            self.paint.color = Vec3::from(rgb);
+            if ui
+                .selectable_label(self.blend, "Blend")
+                .on_hover_text(
+                    "Toward the colors around each splat (in 3D, within the brush radius): \
+                     smooths blotches and seams.",
+                )
+                .clicked()
+            {
+                self.blend = true;
+            }
+            ui.add_enabled_ui(!self.blend, |ui| {
+                let mut rgb = self.paint.color.to_array();
+                ui.color_edit_button_rgb(&mut rgb)
+                    .on_hover_text("Ctrl + click in the view picks up the color there.")
+                    .on_disabled_hover_text("Blend takes the colors around each splat.");
+                self.paint.color = Vec3::from(rgb);
+            });
         });
         ui.separator();
         widgets::value_field(ui, &mut self.paint.strength, 0.0..=1.0, "Strength");
@@ -441,9 +748,14 @@ impl Tool for PaintTool {
             .on_hover_text("How much of the brush paints at full strength before fading out.");
         ui.separator();
         if ui
-            .add_enabled(self.paint.is_active(), egui::Button::new("Paint Selection"))
+            .add_enabled(
+                self.paint.is_active() && !self.blend,
+                egui::Button::new("Paint Selection"),
+            )
             .on_hover_text("Paint every selected splat and mesh face at the set strength.")
-            .on_disabled_hover_text(if self.paint.strength > 0.0 {
+            .on_disabled_hover_text(if self.blend {
+                "Blend works with the brush: drag over the splats."
+            } else if self.paint.strength > 0.0 {
                 "Turn on Color, or Change opacity (more options), first."
             } else {
                 "Raise the strength first."
@@ -453,29 +765,38 @@ impl Tool for PaintTool {
             self.paint_selection = true;
         }
         widgets::more_options(ui, |ui| {
-            ui.checkbox(&mut self.paint.set_opacity, "Change opacity")
-                .on_hover_text(
-                    "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
+            let blend = self.blend;
+            ui.add_enabled(
+                !blend,
+                egui::Checkbox::new(&mut self.paint.set_opacity, "Change opacity"),
+            )
+            .on_disabled_hover_text("Blend changes color only.")
+            .on_hover_text(
+                "Move splats' opacity toward a target. At 0 the brush is a soft eraser: \
                      splats that fade out completely are deleted. Raising opacity can turn \
                      soft, translucent splats into visible blobs. Splats only: mesh faces keep \
                      their material's opacity.",
-                );
+            );
             ui.add_enabled(
-                self.paint.set_opacity,
+                self.paint.set_opacity && !blend,
                 egui::Slider::new(&mut self.paint.opacity, 0.0..=1.0).text("Target opacity"),
             )
             .on_disabled_hover_text("Turn on Change opacity first.");
             ui.separator();
             let mut flatten = self.paint.flatten > 0.0;
             ui.add_enabled(
-                self.paint.recolor,
+                self.paint.recolor && !blend,
                 egui::Checkbox::new(&mut flatten, "Remove view-dependent color"),
             )
             .on_hover_text(
                 "Fade the color that changes with the viewing angle (higher SH bands) as \
                  much as the base color is painted. Stray sky reflections often live there.",
             )
-            .on_disabled_hover_text("Turn on Color first.");
+            .on_disabled_hover_text(if blend {
+                "Blend blends the view-dependent color too."
+            } else {
+                "Turn on Color first."
+            });
             self.paint.flatten = if flatten { 1.0 } else { 0.0 };
             ui.checkbox(&mut self.only_selected, "Only inside the selection")
                 .on_hover_text("With a selection, paint only selected splats.");
@@ -501,6 +822,10 @@ impl Tool for PaintTool {
             self.radius = (self.radius * 1.25).min(300.0);
         }
         let can_edit = ctx.can_edit();
+        let (splats, colors) = std::mem::take(&mut self.colors);
+        if !splats.is_empty() {
+            ctx.preview_colors(splats, colors);
+        }
 
         if std::mem::take(&mut self.paint_selection) && can_edit && ctx.target().is_selection() {
             let doc = ctx.document();
@@ -527,12 +852,16 @@ impl Tool for PaintTool {
             ctx.edit("Paint Selection", edit);
         }
 
-        // The cursor: the brush in the paint color, with its hard core.
+        // The cursor: the brush in the paint color (light gray to blend),
+        // with its hard core.
         let sampling = self.stroke.as_ref().map_or(modifiers.command, |s| s.sample);
         if let Some(pos) =
             pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
         {
-            let color = to_color32(self.paint.color);
+            let color = match self.blend && !sampling {
+                true => Color32::from_gray(220),
+                false => to_color32(self.paint.color),
+            };
             ctx.painter()
                 .circle_stroke(pos, self.radius, Stroke::new(2.5, Color32::BLACK));
             ctx.painter()
@@ -569,15 +898,29 @@ impl Tool for PaintTool {
             let ppp = ctx.ui().ctx().pixels_per_point();
             let p = Vec2::from(ctx.to_viewport_px(pos));
             let sample = modifiers.command;
+            let blends = self.blend && !sample;
+            let paint = match blends {
+                // Color only; the averages hold the view-dependent color.
+                true => Paint {
+                    recolor: true,
+                    set_opacity: false,
+                    flatten: 0.0,
+                    ..self.paint
+                },
+                false => self.paint,
+            };
+            let view = ctx.view();
             let stroke = PaintStroke {
                 sample,
-                paint: self.paint,
+                paint,
                 hardness: self.hardness,
                 masked: self.only_selected && ctx.target().is_selection() && !sample,
                 radius_px,
-                view_proj: ctx.view().proj * ctx.view().view,
+                view_proj: view.proj * view.view,
                 viewport_px: Vec2::new(rect.width(), rect.height()) * ppp,
                 points: vec![p],
+                camera: StrokeCamera::new(view.view, view.proj, ctx.view_settings().max_sh_degree),
+                blending: blends.then(Blending::default),
             };
             // Picking up looks at the surface, not through it.
             let depth = match ctx.selection().depth {
@@ -612,8 +955,24 @@ impl Tool for PaintTool {
         }
     }
 
+    fn receive_live_hits(
+        &mut self,
+        hits: &[u32],
+        _faces: &FaceHits,
+        doc: &Document,
+    ) -> Option<Named> {
+        let (splats, colors) = self.stroke.as_mut()?.blend_hits(hits, doc);
+        self.colors.0.extend(splats);
+        self.colors.1.extend(colors);
+        None
+    }
+
     fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
-        let stroke = self.finished.take()?;
+        let mut stroke = self.finished.take()?;
+        self.colors = Default::default();
+        if stroke.blending.is_some() {
+            return stroke.blend_edit(hits, doc);
+        }
         let brush = stroke.brush();
         let faces = brush.face_paints(faces, doc);
         let (indices, weights) = brush.weigh_hits(hits, doc);
@@ -652,6 +1011,7 @@ impl Tool for PaintTool {
         // A finished stroke still gets its hits: the app hands them over
         // even after switching tools.
         self.stroke = None;
+        self.colors = Default::default();
     }
 }
 
@@ -694,6 +1054,8 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(100.0, 100.0),
             points: vec![Vec2::new(20.0, 50.0), Vec2::new(80.0, 50.0)],
+            camera: StrokeCamera::new(Mat4::IDENTITY, Mat4::IDENTITY, 0),
+            blending: None,
         };
         // NDC (0, 0) is pixel (50, 50): on the stroke.
         let brush = stroke.brush();
@@ -737,6 +1099,8 @@ mod tests {
             view_proj: Mat4::IDENTITY,
             viewport_px: Vec2::new(w, h),
             points,
+            camera: StrokeCamera::new(Mat4::IDENTITY, Mat4::IDENTITY, 0),
+            blending: None,
         };
         let side = 2000;
         let mut cloud = gw_core::SplatCloud::with_capacity(side * side, 0);
