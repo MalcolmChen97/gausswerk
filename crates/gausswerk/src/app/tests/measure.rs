@@ -36,21 +36,20 @@ fn level_scene_turns_a_tilted_floor_level_and_undo_restores_it() {
     };
     assert!(spread(&harness) > 0.3);
 
-    open_panel(&mut harness, "Placement");
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    scroll_into_view(&mut harness, |h| h.get_by_label("Level Scene"));
+    pick_tool(&mut harness, "Level");
+    scroll_into_view(&mut harness, |h| h.get_by_label("Floor at height 0"));
     harness.get_by_label("Floor at height 0").click();
     harness.step();
-    harness.get_by_label("Level Scene").click();
+    harness.step();
+    harness.get_by_label("The selection: turns by 10.00°");
+    key(&mut harness, Key::Enter, Modifiers::NONE);
     harness.step();
     harness.step();
     assert!(spread(&harness) < 1e-3, "{}", spread(&harness));
     let t = doc(&harness).layers()[0].transform;
     assert!(t.translation.y.abs() < 1e-4, "{}", t.translation);
-    harness.get_by_label("Turned by 10.00°");
-    // With the patch still selected, the layer's own transform shows too.
-    harness.get_by_label_contains("Layer “test”: position");
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();

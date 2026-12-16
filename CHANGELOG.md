@@ -93,6 +93,10 @@ only.
 
 ### Changed
 
+- **Level from a selection is the Level tool's**: with nothing clicked, a flat selection is
+  the floor it levels (its result line says so), with the tool's Floor at height 0. The
+  Placement section no longer has Level Scene, nor lines repeating the selection's count, the
+  layer's transform or the pivot.
 - **Paint changes the active layer only**, as selecting does: a stroke over another
   layer leaves it alone, and Ctrl+click picks up a color from the active layer. Other tools'
   strokes (Similar's sample, Separate's, sandboxed plugins' brushes) hit the active layer

@@ -5,11 +5,12 @@
 //! Its Wall mode then sets the heading: it turns the scene about up only, so
 //! a clicked wall (one click, two points along it or three on it) faces
 //! along a horizontal axis.
-//! Level Scene in the Placement section does the same from a selected patch.
+//! With nothing clicked, a flat selection is the floor: select a patch of
+//! it, then level.
 
 use glam::Vec3;
 use gw_core::Edit;
-use gw_core::scene_setup::{SceneMove, floor_up, horizontal_axes, nearest_axis};
+use gw_core::scene_setup::{SceneMove, flat_normal, floor_up, horizontal_axes, nearest_axis};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
@@ -36,6 +37,36 @@ impl gw_plugin_api::Plugin for LevelPlugin {
 const LINE: Color32 = Color32::from_rgb(120, 220, 255);
 
 const NOT_A_WALL: &str = "Not a wall: too near level";
+
+const NOT_FLAT: &str = "The selection isn't flat: click the floor, or select a patch of it";
+
+/// What the selection offers as the floor when no points are clicked.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum SelectedFloor {
+    #[default]
+    Nothing,
+    NotFlat,
+    /// A flat patch: its center and normal (either side).
+    Flat {
+        point: Vec3,
+        normal: Vec3,
+    },
+}
+
+impl SelectedFloor {
+    fn of(doc: &gw_core::Document) -> Self {
+        let Some(stats) = doc.selection_stats() else {
+            return Self::Nothing;
+        };
+        match flat_normal(stats.covariance) {
+            Some(normal) => Self::Flat {
+                point: stats.mean,
+                normal,
+            },
+            None => Self::NotFlat,
+        }
+    }
+}
 
 /// What the clicked points are on.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,19 +101,33 @@ pub struct LevelTool {
     toward: Option<Vec3>,
     /// The scene's up, for the options panel (which has no context).
     up: Vec3,
+    /// Where the camera is, for which side of a selected floor is up.
+    eye: Vec3,
+    /// The selection as the floor, and the document revision it is of:
+    /// summing the selection takes too long to do every frame.
+    selected: Option<(u64, SelectedFloor)>,
 }
 
 impl LevelTool {
     fn plan(&self, up: Vec3) -> Result<Plan, &'static str> {
         match self.mode {
             Mode::Floor => {
-                let plane = plane_of(&self.points)?;
-                let eye =
-                    self.points.iter().map(|p| p.eye).sum::<Vec3>() / self.points.len() as f32;
-                let normal = floor_up(plane.normal, plane.point, eye, up);
+                let (point, normal, eye) = match self.selected_floor() {
+                    SelectedFloor::Flat { point, normal } if self.points.is_empty() => {
+                        (point, normal, self.eye)
+                    }
+                    SelectedFloor::NotFlat if self.points.is_empty() => return Err(NOT_FLAT),
+                    _ => {
+                        let plane = plane_of(&self.points)?;
+                        let n = self.points.len() as f32;
+                        let eye = self.points.iter().map(|p| p.eye).sum::<Vec3>() / n;
+                        (plane.point, plane.normal, eye)
+                    }
+                };
+                let normal = floor_up(normal, point, eye, up);
                 Ok(Plan {
-                    scene_move: SceneMove::level(normal, plane.point, up, self.floor_at_zero),
-                    at: plane.point,
+                    scene_move: SceneMove::level(normal, point, up, self.floor_at_zero),
+                    at: point,
                     wall: None,
                 })
             }
@@ -101,6 +146,17 @@ impl LevelTool {
                 })
             }
         }
+    }
+
+    fn selected_floor(&self) -> SelectedFloor {
+        self.selected.map(|(_, floor)| floor).unwrap_or_default()
+    }
+
+    /// Whether the floor is the selection rather than clicked points.
+    fn levels_selection(&self) -> bool {
+        self.mode == Mode::Floor
+            && self.points.is_empty()
+            && matches!(self.selected_floor(), SelectedFloor::Flat { .. })
     }
 
     /// Levels the scene (or aligns its heading) from the points, saying
@@ -285,7 +341,9 @@ impl Tool for LevelTool {
     fn hint(&self) -> Option<String> {
         Some(
             match self.mode {
-                Mode::Floor => "Click: mark the floor (one point, or three or more)",
+                Mode::Floor => {
+                    "Click: mark the floor (one point, or three or more), or select a patch of it"
+                }
                 Mode::Wall => "Click: mark the wall (one point, two along it, or three or more)",
             }
             .to_owned(),
@@ -320,7 +378,7 @@ impl Tool for LevelTool {
         match self.mode {
             Mode::Floor => {
                 ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
-                    .on_hover_text("Also move the scene so the points are at height 0.");
+                    .on_hover_text("Also move the scene so the floor is at height 0.");
             }
             Mode::Wall => {
                 let toward = self.toward.filter(|t| t.dot(up).abs() < 0.5);
@@ -350,9 +408,14 @@ impl Tool for LevelTool {
             ),
         };
         let plan = self.plan(self.up);
+        let from = if self.levels_selection() {
+            "The selection: turns"
+        } else {
+            "Turns"
+        };
         let outcome = plan.as_ref().map_or_else(
             |_| String::new(),
-            |plan| format!("Turns by {:.2}°", plan.scene_move.angle_degrees()),
+            |plan| format!("{from} by {:.2}°", plan.scene_move.angle_degrees()),
         );
         Some(CommandAction {
             hint: hint.into(),
@@ -373,6 +436,11 @@ impl Tool for LevelTool {
             self.points.push(point);
         }
         self.up = ctx.camera().up_frame * Vec3::Y;
+        self.eye = ctx.camera().eye;
+        let revision = ctx.document().revision();
+        if self.selected.is_none_or(|(r, _)| r != revision) {
+            self.selected = Some((revision, SelectedFloor::of(ctx.document())));
+        }
         self.draw(ctx, self.up);
     }
 

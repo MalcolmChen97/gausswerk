@@ -14,7 +14,6 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
-use gw_core::scene_setup::{SceneMove, flat_normal, floor_up};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -380,10 +379,6 @@ pub struct TransformPanel {
     cloud_edit: Option<(Trs, TrsFields)>,
     /// Pending relative transform for the selection.
     relative: TrsFields,
-    /// Level Scene also puts the selected floor at height 0.
-    floor_at_zero: bool,
-    /// What Level Scene did, for the selection of this many splats.
-    level_note: Option<(usize, String)>,
 }
 
 impl TransformPanel {
@@ -393,8 +388,6 @@ impl TransformPanel {
             node_edit: None,
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
-            floor_at_zero: false,
-            level_note: None,
         }
     }
 }
@@ -481,31 +474,6 @@ impl TransformPanel {
         }
     }
 
-    /// Level Scene: turns every layer so the selection (a patch of floor)
-    /// lies square to the scene's up axis.
-    fn level_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, selected: usize) {
-        ui.separator();
-        ui.horizontal(|ui| {
-            let clicked = ui
-                .button("Level Scene")
-                .on_hover_text(
-                    "Turn every layer so the selected flat patch (e.g. a floor) is level",
-                )
-                .clicked();
-            ui.checkbox(&mut self.floor_at_zero, "Floor at height 0")
-                .on_hover_text("Also move the scene so the selection is at height 0.");
-            if clicked {
-                let note = self.level(ctx);
-                self.level_note = Some((selected, note));
-            }
-        });
-        if let Some((count, note)) = &mut self.level_note
-            && *count == selected
-        {
-            ui.label(egui::RichText::new(note.as_str()).small().weak());
-        }
-    }
-
     /// The active node's transform relative to its parent: fields that the
     /// gizmo tools drive while they drag it; and where their gizmo sits on it.
     fn node_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, active: node::NodeRef) {
@@ -584,27 +552,6 @@ impl TransformPanel {
             }
         }
     }
-
-    /// Levels the scene to the selection; returns what happened.
-    fn level(&mut self, ctx: &mut EditorContext<'_>) -> String {
-        let Some(stats) = ctx.document().selection_stats() else {
-            return "Nothing selected".into();
-        };
-        let Some(normal) = flat_normal(stats.covariance) else {
-            return "The selection isn't flat: select a patch of floor".into();
-        };
-        let camera = ctx.camera();
-        let up = camera.up_frame * Vec3::Y;
-        let normal = floor_up(normal, stats.mean, camera.eye, up);
-        let levelling = SceneMove::level(normal, stats.mean, up, self.floor_at_zero);
-        let angle = levelling.angle_degrees();
-        if angle < 1e-3 && levelling.translation.length() < 1e-6 {
-            return "Already level".into();
-        }
-        let scene_move = levelling;
-        ctx.edit("Level Scene", Edit::MoveScene { scene_move });
-        format!("Turned by {angle:.2}°")
-    }
 }
 
 /// The Mirror row: X, Y and Z buttons that mirror `what` ("the selection
@@ -645,29 +592,6 @@ fn set_layer_transform(ctx: &mut EditorContext<'_>, name: &str, transform: Trs) 
     ctx.edit(name, Edit::ChangeLayer { layer, change });
 }
 
-/// The active layer's own transform, read only: with splats selected the
-/// fields are relative to the selection, and edits of the whole scene (Level
-/// Scene, Set length) change the layers' transforms.
-fn layer_summary(ui: &mut egui::Ui, doc: &gw_core::Document) {
-    let layer = &doc.layers()[doc.active_layer()];
-    let f = TrsFields::from_trs(layer.transform);
-    let (t, r, s) = (f.translation, f.rotation_deg, f.scale);
-    let scale = if s.x == s.y && s.y == s.z {
-        format!("{:.3}", s.x)
-    } else {
-        format!("{:.3}, {:.3}, {:.3}", s.x, s.y, s.z)
-    };
-    ui.label(
-        egui::RichText::new(format!(
-            "Layer “{}”: position {:.3}, {:.3}, {:.3} · rotation {:.1}°, {:.1}°, {:.1}° · \
-             scale {scale}",
-            layer.name, t.x, t.y, t.z, r.x, r.y, r.z
-        ))
-        .small()
-        .weak(),
-    );
-}
-
 impl Panel for TransformPanel {
     fn title(&self) -> &str {
         "Placement"
@@ -689,7 +613,6 @@ impl Panel for TransformPanel {
             "rotation",
             "scale",
             "pivot",
-            "level scene",
         ]
     }
 
@@ -784,25 +707,11 @@ impl Panel for TransformPanel {
             self.relative = TrsFields::IDENTITY;
             self.cloud_ui(ui, ctx);
         } else {
-            ui.label(egui::RichText::new(format!("{} selected", target.describe())).strong());
-            ui.label(
-                egui::RichText::new("Changes apply to the selection, around its center.")
-                    .small()
-                    .weak(),
-            );
             self.cloud_edit = None;
             if widgets::orientation_row(ui, ctx.transform_mut(), true) {
                 ctx.set_local_axes(None);
             }
             self.selection_ui(ui, ctx, target);
-            layer_summary(ui, ctx.document());
-            self.level_ui(ui, ctx, target.selected);
         }
-        let p = target.pivot;
-        ui.label(
-            egui::RichText::new(format!("Pivot: {:.3}, {:.3}, {:.3}", p.x, p.y, p.z))
-                .small()
-                .weak(),
-        );
     }
 }
