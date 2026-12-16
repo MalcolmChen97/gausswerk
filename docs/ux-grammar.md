@@ -301,7 +301,8 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
    open command. Red: destructive or failed. A dot on a row: not at its defaults; ↺ at a value's end: not at its default. The preview has
    a look of its own. None of these is decoration.
 8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
-   never a sentence and never on two lines. Every icon has a tooltip, one card, that starts with
+   never a sentence and never on two lines. Options to pick one of sit side by side on one
+   track, so they read as one control. Every icon has a tooltip, one card, that starts with
    its name and key and then says what it does. Values are shown as values, never described in
    prose. Names and labels have no full stop; descriptions (what something does, why it's
    disabled) are sentences that end with one.

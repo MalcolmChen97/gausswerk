@@ -691,46 +691,48 @@ impl Tool for PaintTool {
         ui.checkbox(&mut self.paint.recolor, "Color")
             .on_hover_text("Change the splats' color.");
         ui.add_enabled_ui(self.paint.recolor, |ui| {
-            for mode in PaintMode::ALL {
-                let on = self.effect == Effect::Paint && self.paint.mode == mode;
-                let hover = match mode {
-                    PaintMode::Paint => "Toward the color.",
-                    PaintMode::Tint => {
-                        "Toward its hue and saturation, keeping each splat's brightness \
+            widgets::choice(ui, |ui| {
+                for mode in PaintMode::ALL {
+                    let on = self.effect == Effect::Paint && self.paint.mode == mode;
+                    let hover = match mode {
+                        PaintMode::Paint => "Toward the color.",
+                        PaintMode::Tint => {
+                            "Toward its hue and saturation, keeping each splat's brightness \
                          (shading and texture stay)."
+                        }
+                    };
+                    if ui
+                        .selectable_label(on, mode.label())
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        self.paint.mode = mode;
+                        self.effect = Effect::Paint;
                     }
-                };
-                if ui
-                    .selectable_label(on, mode.label())
-                    .on_hover_text(hover)
-                    .clicked()
-                {
-                    self.paint.mode = mode;
-                    self.effect = Effect::Paint;
                 }
-            }
-            let others = [
-                (
-                    Effect::Blend,
-                    "Toward the colors around each splat (in 3D, within the brush radius): \
+                let others = [
+                    (
+                        Effect::Blend,
+                        "Toward the colors around each splat (in 3D, within the brush radius): \
                      smooths blotches and seams.",
-                ),
-                (
-                    Effect::Stamp,
-                    "Copies the colors seen at the source (Ctrl + click), as far from the \
+                    ),
+                    (
+                        Effect::Stamp,
+                        "Copies the colors seen at the source (Ctrl + click), as far from the \
                      brush as the source was from the first stroke: covers blemishes with \
                      texture from elsewhere.",
-                ),
-            ];
-            for (effect, hover) in others {
-                if ui
-                    .selectable_label(self.effect == effect, effect.label())
-                    .on_hover_text(hover)
-                    .clicked()
-                {
-                    self.effect = effect;
+                    ),
+                ];
+                for (effect, hover) in others {
+                    if ui
+                        .selectable_label(self.effect == effect, effect.label())
+                        .on_hover_text(hover)
+                        .clicked()
+                    {
+                        self.effect = effect;
+                    }
                 }
-            }
+            });
             ui.add_enabled_ui(self.effect == Effect::Paint, |ui| {
                 let mut rgb = self.paint.color.to_array();
                 ui.color_edit_button_rgb(&mut rgb)

@@ -10,8 +10,10 @@ use gw_core::color::srgb_to_linear;
 use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, LayerChange, NewLayer, Trs};
-use gw_plugin_api::{CommandAction, EditorContext, Panel, PanelKind, Role, egui, glam, gw_core};
-use gw_plugin_kit::widgets::{self, checkbox_line, labeled_line, value_line};
+use gw_plugin_api::{
+    CommandAction, EditorContext, Panel, PanelKind, Role, egui, glam, gw_core, icons,
+};
+use gw_plugin_kit::widgets::{self, checkbox_line, choice, icon_value, labeled_line, value_line};
 
 /// The Primitives plugin.
 pub struct PrimitivesPlugin;
@@ -69,6 +71,16 @@ impl Kind {
             Self::Box => "Box",
             Self::Sphere => "Sphere",
             Self::Cylinder => "Cylinder",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Plane => icons::SQUARE,
+            Self::Disc => icons::CIRCLE,
+            Self::Box => icons::CUBE,
+            Self::Sphere => icons::SPHERE,
+            Self::Cylinder => icons::CYLINDER,
         }
     }
 }
@@ -204,6 +216,41 @@ impl PrimitivesPanel {
             Kind::Sphere => Vec3::splat(e.max_element()),
             Kind::Cylinder => Vec3::new(e.x.max(e.z), e.y, e.x.max(e.z)),
         };
+    }
+
+    /// The Make and Shape lines: what it makes.
+    fn what_lines(&mut self, ui: &mut egui::Ui) {
+        let d = Self::default();
+        value_line(
+            ui,
+            "Make",
+            (&mut self.output, &d.output),
+            "Splats",
+            |ui, v| {
+                choice(ui, |ui| {
+                    ui.selectable_value(v, Output::Splats, "Splats")
+                        .on_hover_text("Flat splats on the surface, for patching holes.")
+                        | ui.selectable_value(v, Output::Mesh, "Mesh").on_hover_text(
+                            "Triangles, for stand-ins such as blockers over windows.",
+                        )
+                })
+            },
+        );
+        value_line(
+            ui,
+            "Shape",
+            (&mut self.kind, &d.kind),
+            d.kind.label(),
+            |ui, v| {
+                choice(ui, |ui| {
+                    Kind::ALL
+                        .into_iter()
+                        .map(|kind| icon_value(ui, v, kind, kind.icon(), kind.label()))
+                        .reduce(|a, b| a | b)
+                        .expect("a kind")
+                })
+            },
+        );
     }
 
     fn size_fields(&mut self, ui: &mut egui::Ui, enabled: bool) {
@@ -420,35 +467,8 @@ impl Panel for PrimitivesPanel {
         let has_selection = ctx.target().is_selection();
         let d = Self::default();
 
-        value_line(
-            ui,
-            "Make",
-            (&mut self.output, &d.output),
-            "Splats",
-            |ui, v| {
-                ui.selectable_value(v, Output::Splats, "Splats")
-                    .on_hover_text("Flat splats on the surface, for patching holes.")
-                    | ui.selectable_value(v, Output::Mesh, "Mesh")
-                        .on_hover_text("Triangles, for stand-ins such as blockers over windows.")
-            },
-        );
+        self.what_lines(ui);
         let mesh = self.output == Output::Mesh;
-        value_line(
-            ui,
-            "Shape",
-            (&mut self.kind, &d.kind),
-            d.kind.label(),
-            |ui, v| {
-                ui.horizontal_wrapped(|ui| {
-                    Kind::ALL
-                        .into_iter()
-                        .map(|kind| ui.selectable_value(v, kind, kind.label()))
-                        .reduce(|a, b| a | b)
-                        .expect("a kind")
-                })
-                .inner
-            },
-        );
         ui.separator();
 
         checkbox_line(
@@ -513,7 +533,7 @@ impl Panel for PrimitivesPanel {
             (&mut shown, &color_default),
             color_text,
             |ui, v| {
-                ui.horizontal_wrapped(|ui| {
+                choice(ui, |ui| {
                     let mut r = ui.selectable_value(v, ColorMode::Solid, "Solid")
                         | ui.selectable_value(v, ColorMode::Average, "Average")
                             .on_hover_text("The average color of the selected splats and faces.");
@@ -527,7 +547,6 @@ impl Panel for PrimitivesPanel {
                     }
                     r
                 })
-                .inner
             },
         );
         if shown != before {

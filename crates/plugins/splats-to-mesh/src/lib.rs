@@ -14,7 +14,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::{
-    self, PanelJob, checkbox_line, format_count, labeled_line, value_line,
+    self, PanelJob, checkbox_line, choice, format_count, labeled_line, value_line,
 };
 
 /// The Splats to Mesh plugin.
@@ -463,14 +463,16 @@ impl MeshPanel {
             (&mut self.subject, &d.subject),
             d.subject.label(),
             |ui, v| {
-                Subject::ALL
-                    .into_iter()
-                    .map(|subject| {
-                        ui.selectable_value(v, subject, subject.label())
-                            .on_hover_text(subject.hint())
-                    })
-                    .reduce(|a, b| a | b)
-                    .expect("a subject")
+                choice(ui, |ui| {
+                    Subject::ALL
+                        .into_iter()
+                        .map(|subject| {
+                            ui.selectable_value(v, subject, subject.label())
+                                .on_hover_text(subject.hint())
+                        })
+                        .reduce(|a, b| a | b)
+                        .expect("a subject")
+                })
             },
         );
         checkbox_line(
@@ -543,13 +545,7 @@ impl MeshPanel {
             (&mut self.by_size, &d.by_size),
             "By count",
             |ui, v| {
-                let choice = ui.selectable_value(v, false, "By count").on_hover_text(
-                    "A number of cells along the longest side of what's meshed: \
-                 smaller parts get finer cells.",
-                ) | ui.selectable_value(v, true, "By size").on_hover_text(
-                    "Cells of a set size in scene units: the same detail whatever is \
-                 meshed, so parts of a scene meshed one by one match.",
-                );
+                let picked = count_or_size(ui, v, CELLS_BY);
                 // The last mesh's cell size, to mesh another part with the
                 // same detail: an icon, as a number on the line takes the
                 // room of the value column's sliders.
@@ -572,7 +568,7 @@ impl MeshPanel {
                         ))
                         .clicked();
                 }
-                choice
+                picked
             },
         );
         if self.by_size {
@@ -623,15 +619,7 @@ impl MeshPanel {
             "Simplify",
             (&mut self.simplify_by_size, &d.simplify_by_size),
             "In cells",
-            |ui, v| {
-                ui.selectable_value(v, false, "In cells").on_hover_text(
-                    "In cells: finer cells keep more triangles everywhere, flat \
-                     areas too.",
-                ) | ui.selectable_value(v, true, "By size").on_hover_text(
-                    "In scene units: finer cells keep more triangles only where \
-                     they show more shape, such as thin bars, not on flat areas.",
-                )
-            },
+            |ui, v| count_or_size(ui, v, SIMPLIFY_BY),
         );
         let hint = "Merges triangles where that moves the surface less than this, \
                     so flat areas get large triangles. Edges and corners keep \
@@ -745,13 +733,7 @@ impl MeshPanel {
             "Close openings",
             (&mut self.openings_by_size, &d.openings_by_size),
             "By count",
-            |ui, v| {
-                ui.selectable_value(v, false, "By count")
-                    .on_hover_text("In cells: finer cells close narrower openings.")
-                    | ui.selectable_value(v, true, "By size").on_hover_text(
-                        "In scene units: the same openings close whatever the cells.",
-                    )
-            },
+            |ui, v| count_or_size(ui, v, OPENINGS_BY),
         );
         let hint = "Openings into a closed-off space, such as the gaps around a \
                     house's windows, stay closed up to about twice this wide, so \
@@ -922,4 +904,57 @@ fn has_priors(doc: &Document, layer: usize) -> bool {
         .get(layer)
         .and_then(|l| l.capture.as_ref())
         .is_some_and(|c| c.anchored_views() > 0)
+}
+
+/// The cells line's ways to give its length, for [`count_or_size`].
+const CELLS_BY: [(&str, &str); 2] = [
+    (
+        "By count",
+        "A number of cells along the longest side of what's meshed: \
+                             smaller parts get finer cells.",
+    ),
+    (
+        "By size",
+        "Cells of a set size in scene units: the same detail whatever is \
+                             meshed, so parts of a scene meshed one by one match.",
+    ),
+];
+
+/// The simplify line's ways to give its length, for [`count_or_size`].
+const SIMPLIFY_BY: [(&str, &str); 2] = [
+    (
+        "In cells",
+        "In cells: finer cells keep more triangles everywhere, flat \
+                             areas too.",
+    ),
+    (
+        "By size",
+        "In scene units: finer cells keep more triangles only where \
+                             they show more shape, such as thin bars, not on flat areas.",
+    ),
+];
+
+/// The openings line's ways to give its length, for [`count_or_size`].
+const OPENINGS_BY: [(&str, &str); 2] = [
+    ("By count", "In cells: finer cells close narrower openings."),
+    (
+        "By size",
+        "In scene units: the same openings close whatever the cells.",
+    ),
+];
+
+/// How a length is given: in cells (`false`) or in scene units (`true`),
+/// each option's word and tooltip.
+fn count_or_size(
+    ui: &mut egui::Ui,
+    by_size: &mut bool,
+    options: [(&str, &str); 2],
+) -> egui::Response {
+    let [(cells, cells_hint), (size, size_hint)] = options;
+    choice(ui, |ui| {
+        ui.selectable_value(by_size, false, cells)
+            .on_hover_text(cells_hint)
+            | ui.selectable_value(by_size, true, size)
+                .on_hover_text(size_hint)
+    })
 }

@@ -93,6 +93,10 @@ only.
 
 ### Changed
 
+- **Choices look like one control**: options to pick one of (the selection tools' modes and
+  Depth, Placement's Axes, Decimate's Keep, Primitives' and Splats to Mesh's choices, and
+  others) sit side by side on one track. Primitives' shapes are icons, so they fit on one
+  line, and Placement's Edit axes button reads Edit (D is in its tooltip).
 - **Level from a selection is the Level tool's**: with nothing clicked, a flat selection is
   the floor it levels (its result line says so), with the tool's Floor at height 0. The
   Placement section no longer has Level Scene, nor lines repeating the selection's count, the
@@ -123,6 +127,8 @@ only.
 
 ### Plugin API
 
+- **`widgets::choice`** draws options to pick one of (`selectable_value`s or `icon_value`s)
+  side by side on one track, so they read as one control.
 - **Live strokes**: a stroke with `SelectionStep::live` hands its tool the hits so far
   every few frames while it goes on (`Tool::receive_live_hits`), for what the tool
   previews (Paint's Blend takes its radius from them); its edit still comes from the

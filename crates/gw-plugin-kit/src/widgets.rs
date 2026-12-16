@@ -177,6 +177,36 @@ pub fn icon_toggle_default(
     })
 }
 
+/// Options to pick one of, side by side on one track, so they read as one
+/// control rather than loose words: `add_options` adds them
+/// (`ui.selectable_value`s or [`icon_value`]s) and its result is
+/// returned. The track is drawn behind them, not around: a frame with a
+/// margin would make the line taller than a lone button's.
+pub fn choice<R>(ui: &mut Ui, add_options: impl FnOnce(&mut Ui) -> R) -> R {
+    let track = ui.painter().add(egui::Shape::Noop);
+    let add = |ui: &mut Ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        add_options(ui)
+    };
+    // In a row already, a scope keeps its alignment: a row of its own
+    // would centre the options on its own height, off the row's labels.
+    let inner = if ui.layout().is_horizontal() {
+        ui.scope(add)
+    } else {
+        ui.horizontal(add)
+    };
+    let visuals = ui.visuals();
+    let shape = egui::epaint::RectShape::new(
+        inner.response.rect,
+        visuals.widgets.inactive.corner_radius,
+        visuals.extreme_bg_color,
+        visuals.widgets.noninteractive.bg_stroke,
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().set(track, shape);
+    inner.inner
+}
+
 /// Like [`icon_toggle_help`], with `value` set to `option` when clicked.
 pub fn icon_value<T: PartialEq>(
     ui: &mut Ui,
@@ -262,34 +292,36 @@ pub fn advanced<R>(
 /// mode was changed.
 pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool) -> bool {
     use gw_core::SelectionMode as M;
-    let mut changed = false;
-    for option in M::ALL {
-        let (icon, what, key) = match option {
-            M::Set => (icons::SQUARE, "Replaces the selection.", ""),
-            M::Add => (
-                icons::UNITE_SQUARE,
-                "Adds to the selection.",
-                " Hold Shift.",
-            ),
-            M::Subtract => (
-                icons::SUBTRACT_SQUARE,
-                "Takes away from the selection.",
-                " Hold Ctrl.",
-            ),
-            M::Intersect => (
-                icons::INTERSECT_SQUARE,
-                "Keeps only what is selected already.",
-                " Hold Shift+Ctrl.",
-            ),
-        };
-        let tip = if keys {
-            format!("{what}{key}")
-        } else {
-            what.to_owned()
-        };
-        changed |= icon_value_help(ui, mode, option, icon, option.label(), &tip).changed();
-    }
-    changed
+    choice(ui, |ui| {
+        let mut changed = false;
+        for option in M::ALL {
+            let (icon, what, key) = match option {
+                M::Set => (icons::SQUARE, "Replaces the selection.", ""),
+                M::Add => (
+                    icons::UNITE_SQUARE,
+                    "Adds to the selection.",
+                    " Hold Shift.",
+                ),
+                M::Subtract => (
+                    icons::SUBTRACT_SQUARE,
+                    "Takes away from the selection.",
+                    " Hold Ctrl.",
+                ),
+                M::Intersect => (
+                    icons::INTERSECT_SQUARE,
+                    "Keeps only what is selected already.",
+                    " Hold Shift+Ctrl.",
+                ),
+            };
+            let tip = if keys {
+                format!("{what}{key}")
+            } else {
+                what.to_owned()
+            };
+            changed |= icon_value_help(ui, mode, option, icon, option.label(), &tip).changed();
+        }
+        changed
+    })
 }
 
 /// A panel's background job and the message about how the last one went:
@@ -421,13 +453,15 @@ pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_select
     let mut auto = false;
     ui.horizontal_wrapped(|ui| {
         ui.label("Axes");
-        for o in Orientation::ALL {
-            ui.selectable_value(&mut settings.orientation, o, o.label())
-                .on_hover_text(o.description());
-        }
+        choice(ui, |ui| {
+            for o in Orientation::ALL {
+                ui.selectable_value(&mut settings.orientation, o, o.label())
+                    .on_hover_text(o.description());
+            }
+        });
         ui.add_enabled_ui(has_selection, |ui| {
             let edit = ui
-                .toggle_value(&mut settings.edit_axes, "Edit (D)")
+                .toggle_value(&mut settings.edit_axes, "Edit")
                 .on_hover_text(
                     "Turn the selection's local axes with a gizmo, without moving it. \
                      Hold D to edit briefly; Ctrl snaps to 15°.",

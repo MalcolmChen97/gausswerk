@@ -496,12 +496,14 @@ impl TransformPanel {
         ui.horizontal(|ui| {
             ui.label("Pivot");
             let mut pivot = self.shared.pivot.get();
-            ui.selectable_value(&mut pivot, node::Pivot::Center, "Center")
-                .on_hover_text("The gizmo at the middle of the node and the nodes under it.");
-            ui.selectable_value(&mut pivot, node::Pivot::Origin, "Origin")
-                .on_hover_text(
-                    "The gizmo at the node's origin, which its file turns and scales it around",
-                );
+            widgets::choice(ui, |ui| {
+                ui.selectable_value(&mut pivot, node::Pivot::Center, "Center")
+                    .on_hover_text("The gizmo at the middle of the node and the nodes under it.");
+                ui.selectable_value(&mut pivot, node::Pivot::Origin, "Origin")
+                    .on_hover_text(
+                        "The gizmo at the node's origin, which its file turns and scales it around",
+                    );
+            });
             self.shared.pivot.set(pivot);
         });
     }

@@ -117,18 +117,20 @@ fn choice<T: Copy + PartialEq>(
     options: &[(&str, T, &str)],
 ) -> Option<T> {
     widgets::labeled_line(ui, label, |ui| {
-        let mut picked = None;
-        for &(text, value, hint) in options {
-            if ui
-                .selectable_label(current == value, text)
-                .on_hover_text(hint)
-                .clicked()
-                && current != value
-            {
-                picked = Some(value);
+        widgets::choice(ui, |ui| {
+            let mut picked = None;
+            for &(text, value, hint) in options {
+                if ui
+                    .selectable_label(current == value, text)
+                    .on_hover_text(hint)
+                    .clicked()
+                    && current != value
+                {
+                    picked = Some(value);
+                }
             }
-        }
-        picked
+            picked
+        })
     })
 }
 

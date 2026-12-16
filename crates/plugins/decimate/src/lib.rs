@@ -13,7 +13,7 @@ use gw_plugin_api::{
     SplatRefine, egui, gw_core,
 };
 use gw_plugin_kit::views::RefineSettings;
-use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
+use gw_plugin_kit::widgets::{self, PanelJob, choice, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_splat_layer};
 
 use self::refine::LayerInfo;
@@ -306,10 +306,12 @@ impl DecimatePanel {
             (&mut self.by_count, &d.by_count),
             "Percent",
             |ui, v| {
-                ui.selectable_value(v, false, "Percent")
-                    .on_hover_text("A share of the splats decimated.")
-                    | ui.selectable_value(v, true, "Count")
-                        .on_hover_text("At most this many splats.")
+                choice(ui, |ui| {
+                    ui.selectable_value(v, false, "Percent")
+                        .on_hover_text("A share of the splats decimated.")
+                        | ui.selectable_value(v, true, "Count")
+                            .on_hover_text("At most this many splats.")
+                })
             },
         );
         if self.by_count {

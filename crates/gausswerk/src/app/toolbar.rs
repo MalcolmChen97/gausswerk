@@ -573,25 +573,7 @@ fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
             far: distance,
         },
     ];
-    for option in options {
-        let current = depth.label() == option.label();
-        let hover = match option {
-            DepthLimit::Off => "Select through the whole depth.",
-            DepthLimit::Surface { .. } => {
-                "Only select what's on or in front of the surface you see, not what's \
-                 behind it. The brush becomes a ball rolling over the surface."
-            }
-            DepthLimit::Range { .. } => "Only select splats within a distance range.",
-        };
-        if ui
-            .selectable_label(current, option.label())
-            .on_hover_text(hover)
-            .clicked()
-            && !current
-        {
-            *depth = option;
-        }
-    }
+    widgets::choice(ui, |ui| depth_options(ui, depth, options));
     match depth {
         DepthLimit::Off => {}
         DepthLimit::Surface { tolerance } => {
@@ -630,6 +612,29 @@ fn depth_limit_ui(ui: &mut egui::Ui, depth: &mut DepthLimit, distance: f32) {
             {
                 *far = distance.max(*near);
             }
+        }
+    }
+}
+
+/// The depth limit's options, for [`depth_limit_ui`]'s choice.
+fn depth_options(ui: &mut egui::Ui, depth: &mut DepthLimit, options: [DepthLimit; 3]) {
+    for option in options {
+        let current = depth.label() == option.label();
+        let hover = match option {
+            DepthLimit::Off => "Select through the whole depth.",
+            DepthLimit::Surface { .. } => {
+                "Only select what's on or in front of the surface you see, not what's \
+                 behind it. The brush becomes a ball rolling over the surface."
+            }
+            DepthLimit::Range { .. } => "Only select splats within a distance range.",
+        };
+        if ui
+            .selectable_label(current, option.label())
+            .on_hover_text(hover)
+            .clicked()
+            && !current
+        {
+            *depth = option;
         }
     }
 }

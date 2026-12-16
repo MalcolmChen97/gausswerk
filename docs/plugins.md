@@ -253,7 +253,8 @@ and is a command's button on the commands rail.
   which sets it back), and `widgets::xyz_line` under `widgets::xyz_header` for X, Y and Z
   (with a default, ↺ too; its `XyzEdit` says whether a field changed, is being edited or was
   reset); `widgets::checkbox_line` for a checkbox, whose ↺ it names for the checkbox;
-  `widgets::labeled_line` lines up what has no default (a readout). A command's
+  `widgets::labeled_line` lines up what has no default (a readout). Options to pick one of
+  go in `widgets::choice`, which draws them as one control. A command's
   settings are laid out the same way, against the command's defaults (its `Default`); a
   value the panel holds to the scene (a count to the splats there are) has its default held
   the same way, or ↺ could never go. `Panel::handles` gives the object handles in the viewport, what's

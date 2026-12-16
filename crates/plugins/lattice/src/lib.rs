@@ -23,7 +23,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
-use gw_plugin_kit::widgets::{self, value_line};
+use gw_plugin_kit::widgets::{self, choice, value_line};
 
 /// The Lattice plugin.
 pub struct LatticePlugin;
@@ -579,26 +579,28 @@ impl Tool for LatticeTool {
             (&mut self.interpolation, &d.interpolation),
             d.interpolation.label(),
             |ui, v| {
-                let mut response = None::<egui::Response>;
-                for interpolation in Interpolation::ALL {
-                    let tip = match interpolation {
-                        Interpolation::Smooth => {
-                            "Every point pulls on the whole lattice, bending it smoothly."
-                        }
-                        Interpolation::Linear => {
-                            "Each point only moves the cells next to it; cell borders \
+                choice(ui, |ui| {
+                    let mut response = None::<egui::Response>;
+                    for interpolation in Interpolation::ALL {
+                        let tip = match interpolation {
+                            Interpolation::Smooth => {
+                                "Every point pulls on the whole lattice, bending it smoothly."
+                            }
+                            Interpolation::Linear => {
+                                "Each point only moves the cells next to it; cell borders \
                              can show as creases."
-                        }
-                    };
-                    let button = ui
-                        .selectable_value(v, interpolation, interpolation.label())
-                        .on_hover_text(tip);
-                    response = Some(match response {
-                        Some(r) => r | button,
-                        None => button,
-                    });
-                }
-                response.expect("an interpolation")
+                            }
+                        };
+                        let button = ui
+                            .selectable_value(v, interpolation, interpolation.label())
+                            .on_hover_text(tip);
+                        response = Some(match response {
+                            Some(r) => r | button,
+                            None => button,
+                        });
+                    }
+                    response.expect("an interpolation")
+                })
             },
         );
     }
