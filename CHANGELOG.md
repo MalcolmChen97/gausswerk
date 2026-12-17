@@ -93,6 +93,8 @@ only.
 
 ### Changed
 
+- **The Floating theme's top bar** runs along the window's top edge, from side to side,
+  rather than floating a gap below it.
 - **Choices look like one control**: options to pick one of (the selection tools' modes and
   Depth, Placement's Axes, Decimate's Keep, Primitives' and Splats to Mesh's choices, and
   others) sit side by side on one track. Primitives' shapes are icons, so they fit on one

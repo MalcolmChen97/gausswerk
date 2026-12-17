@@ -791,11 +791,10 @@ impl GausswerkApp {
         }
     }
 
-    /// The top bar, the column and the viewport, the bar framed by
-    /// `menu_margin` in the Floating theme.
-    fn panels_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, menu_margin: egui::Margin) {
+    /// The top bar, the column and the viewport.
+    fn panels_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut menu = egui::Panel::top("menu");
-        if let Some(frame) = self.theme.bar_frame(ui.style(), menu_margin) {
+        if let Some(frame) = self.theme.bar_frame(ui.style()) {
             menu = menu.frame(frame);
         }
         menu.show(ui, |ui| self.menu_bar(ui, ctx));
@@ -1454,13 +1453,6 @@ impl eframe::App for GausswerkApp {
 
         // Before any panel, so they draw over it.
         self.viewport.reserve_backdrop(ui, self.theme.floating());
-        let gap = Theme::floating_gap();
-        let side = |top, bottom| egui::Margin {
-            left: gap,
-            right: gap,
-            top,
-            bottom,
-        };
 
         if self.panels_hidden {
             // The viewport alone, to the window's edges: what floats over it
@@ -1469,7 +1461,7 @@ impl eframe::App for GausswerkApp {
                 .frame(egui::Frame::NONE)
                 .show(ui, |ui| self.viewport_ui(ui));
         } else {
-            self.panels_ui(ui, &ctx, side(gap, 0));
+            self.panels_ui(ui, &ctx);
         }
 
         self.page_window_ui(&ctx);

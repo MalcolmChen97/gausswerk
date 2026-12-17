@@ -57,7 +57,8 @@ impl Theme {
     }
 
     /// Whether the viewport is drawn under the whole window, the top bar
-    /// and the column being see-through cards over it. The
+    /// (a strip across the window's top) and the column (a card) being
+    /// see-through over it. The
     /// part of the viewport no panel covers stays the viewport for the
     /// camera, tools and picking.
     pub(crate) fn floating(self) -> bool {
@@ -151,16 +152,15 @@ impl Theme {
             .corner_radius(CornerRadius::same(radius))
     }
 
-    /// The frame of a bar over the viewport (the top bar, the tool
-    /// options): in the Floating theme a card `outer` away from
-    /// what's around it, else `None` (the panel's own frame).
-    pub(crate) fn bar_frame(self, style: &egui::Style, outer: Margin) -> Option<egui::Frame> {
+    /// The top bar's frame: in the Floating theme a see-through strip
+    /// against the window's top and sides, its content a gap in from them as
+    /// the column's card is (a card a gap below the window's top would leave
+    /// a sliver of scene above it), else `None` (the panel's own frame).
+    pub(crate) fn bar_frame(self, style: &egui::Style) -> Option<egui::Frame> {
         self.floating().then(|| {
             egui::Frame::new()
                 .fill(style.visuals.panel_fill)
-                .corner_radius(CornerRadius::same(CARD_RADIUS))
-                .inner_margin(Margin::symmetric(8, 3))
-                .outer_margin(outer)
+                .inner_margin(Margin::symmetric(FLOATING_GAP, 4))
         })
     }
 

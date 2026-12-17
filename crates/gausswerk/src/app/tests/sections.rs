@@ -82,7 +82,8 @@ fn properties_are_rows_of_the_active_layers_sections() {
 
 /// What floats over the viewport keeps one gap from its edges, and the
 /// viewport reaches the window's edges and the column's card: the bars sit
-/// as far from the top bar and the window's edge as the column does.
+/// as far from the top bar and the window's edge as the column does. The
+/// top bar runs along the window's top, its menus a gap in from its side.
 #[test]
 fn the_bars_keep_the_columns_gap() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
@@ -97,6 +98,9 @@ fn the_bars_keep_the_columns_gap() {
     assert!((area(&harness, "rail").left() - view.left() - gap).abs() < 0.5);
     assert!((area(&harness, "tool options").top() - view.top() - gap).abs() < 0.5);
     assert!((view.right() - area(&harness, "view bar").right() - gap).abs() < 0.5);
+    let file = harness.get_by_label("File").rect();
+    assert!((file.left() - screen.left() - gap).abs() < 0.5, "{file:?}");
+    assert!(file.top() - screen.top() < gap, "{file:?}");
 }
 
 /// The column's context area shows the sections until a page or a command
