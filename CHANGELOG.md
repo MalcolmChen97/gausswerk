@@ -8,6 +8,8 @@ only.
 
 ## Unreleased
 
+## 0.8.0
+
 ### Added
 
 - **Splats to Mesh: Fill what no camera saw** (with a capture's views, on by default): space none of the
