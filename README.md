@@ -1,7 +1,7 @@
 # Gausswerk
 
 A modular toolbox for viewing, cleaning up and editing Gaussian splats, with ordinary
-meshes alongside them. Runs on Windows and Linux, and in the browser.
+meshes alongside them. Runs on Windows, macOS (Apple silicon) and Linux, and in the browser.
 
 <p align="center"><img src="docs/media/demo.webp" alt="Isolating a backpack from a splat scan in Gausswerk (4× speed)" width="784"></p>
 
@@ -46,10 +46,14 @@ Each [release](https://github.com/Mistale/gausswerk/releases) has:
 | Package | Contents |
 |---|---|
 | `gausswerk-vX.Y.Z-windows-x64.zip` | `gausswerk.exe` (the app) and `gwcli.exe`. |
+| `gausswerk-vX.Y.Z-macos-arm64.zip` | `Gausswerk.app` and `gwcli`, for Macs with Apple silicon (M1 and later). |
 | `gausswerk-vX.Y.Z-linux-x64.tar.gz` | `gausswerk` and `gwcli`. |
 | `gausswerk-vX.Y.Z-web.zip` | The web app, to put on any static web server. |
 
-There's nothing to install: unpack the archive and run the app. The web app needs a browser
+There's nothing to install: unpack the archive and run the app. The macOS app isn't signed
+by an Apple developer account, so macOS stops it the first time: open it once, then in
+System Settings → Privacy & Security choose Open Anyway (on macOS 14 and earlier,
+Control-click the app and choose Open). The web app needs a browser
 with WebGPU. It uses several threads when the server sends the cross-origin isolation
 headers (`Cross-Origin-Opener-Policy: same-origin`,
 `Cross-Origin-Embedder-Policy: require-corp`). Without them it switches to a slower

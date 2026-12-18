@@ -392,9 +392,7 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 - macOS: sign with a Developer ID and notarize (Apple's developer program, its
   certificate and an app password as the release workflow's secrets), so the app opens
   without Open Anyway. Intel Macs, as a universal binary (`lipo` of an `x86_64` build
-  beside the `aarch64` one), if anyone asks for them. The macOS build isn't in CI, and
-  the release workflow builds it only when run by hand, attached to a release after:
-  once it has been tried on a Mac, build it on tags too.
+  beside the `aarch64` one), if anyone asks for them.
 
 ## Code health
 
