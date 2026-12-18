@@ -145,7 +145,7 @@ cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # 
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
-git tag vX.Y.Z && git push origin main vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section: release.yml checks the tag, builds the Windows, macOS, Linux and web packages and attaches them to the release
+git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section; tag only once CI passed on that commit, as release.yml doesn't wait for it: release.yml checks the tag, builds the Windows, macOS, Linux and web packages and attaches them to the release
 ```
 
 ## Environment
