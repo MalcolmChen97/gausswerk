@@ -1516,7 +1516,7 @@ Apache License
 Apache License 2.0
 
 Used by:
-  ab_glyph 0.2.32
+  ab_glyph 0.2.33
   ab_glyph_rasterizer 0.1.10
   accesskit_winit 0.32.2
   constant_time_eq 0.6.1
