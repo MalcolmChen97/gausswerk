@@ -98,13 +98,9 @@ means, and a preview left open when its tool is left.
 ### Widgets and marks first
 
 `widget-kind`, `mark`, `response`, `tool-info` and `menu-item` can't grow, and growing
-them a copy at a time repeats 0.1's `panels2`. Before any new widget or mark, for 0.3,
-choose between:
-
-- a `custom(tuple<string, list<u8>>)` case: a kind's name and encoded fields, drawn if
-  the host knows the name, a placeholder if not (a format to check by hand);
-- views built by calls into the host (a `view-builder` lent to `view`, a method per
-  widget kind), additive but a call per widget; it suits marks too.
+them a copy at a time repeats 0.1's `panels2`. `wit-0.3.md` proposes the reshape
+(builders lent to the calls that draw, handles with setters), to settle before any new
+widget or mark.
 
 ## What to add
 
@@ -212,4 +208,4 @@ choose between:
 4. Mesh layers and faces: the most plugins for one seam.
 5. A tool's lifecycle, for the Ctrl+Z trap.
 
-Before any widget or mark: the decision above.
+Before any widget or mark: `wit-0.3.md`.
