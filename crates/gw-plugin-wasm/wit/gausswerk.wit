@@ -301,6 +301,10 @@ interface registry {
         // Greys it out while off (it's on at first), with `why` in its
         // tooltip.
         set-enabled: func(on: bool, why: option<string>);
+        // Greys it out also while no splat is selected, with `why` in its
+        // tooltip: the app checks that itself, without calling the plugin.
+        // None (as at first) turns that off.
+        set-needs-selection: func(why: option<string>);
         // A check mark next to it, on or off, for an item that turns
         // something on and off; none (as at first) for one that doesn't.
         set-checked: func(checked: option<bool>);

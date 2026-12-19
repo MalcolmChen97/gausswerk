@@ -42,6 +42,8 @@ pub(crate) struct MenuLook {
     pub enabled: bool,
     /// Why it's off, for its tooltip.
     pub why: Option<String>,
+    /// Why it's off while no splat is selected, if it needs a selection.
+    pub needs_selection: Option<String>,
     pub checked: Option<bool>,
 }
 
@@ -434,6 +436,7 @@ impl HostRegistrar for State {
                 hint: None,
                 enabled: true,
                 why: None,
+                needs_selection: None,
                 checked: None,
             },
         });
@@ -549,6 +552,15 @@ impl HostMenuItem for State {
     ) -> engine::Result<()> {
         self.registry
             .menu_item(&item, |look| (look.enabled, look.why) = (on, why))
+    }
+
+    fn set_needs_selection(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        why: Option<String>,
+    ) -> engine::Result<()> {
+        self.registry
+            .menu_item(&item, |look| look.needs_selection = why)
     }
 
     fn set_checked(

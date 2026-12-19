@@ -118,6 +118,15 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     undo(done, &mut doc);
     assert_eq!(doc.state_counts().deleted, 0);
 
+    // Greyed out until something is selected, with why.
+    assert!(run_in_app(&mut registry, "Grey Out Selection", &doc).is_none());
+    let grey = registry
+        .menu_items_mut()
+        .iter()
+        .find(|m| m.name() == "Grey Out Selection")
+        .expect("the item");
+    assert_eq!(grey.disabled_hint(), Some("Select some splats first."));
+
     // Splat 1 is white, 2 grey; both selected.
     doc.set_sh_rest_count(9);
     doc.edit_splats(&[1]).splats.sh_rest_of(1).fill(0.5);

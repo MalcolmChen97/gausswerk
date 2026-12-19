@@ -125,6 +125,7 @@ mod widget;
 #[cfg(wire)]
 mod wire;
 
+use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -425,6 +426,7 @@ impl Plugin for WasmPlugin {
                 spec: item.clone(),
                 index,
                 seen: 0,
+                nothing_selected: Cell::new(false),
                 instance: Rc::clone(&self.instance),
             });
         }
@@ -496,6 +498,10 @@ struct WasmMenuItem {
     index: usize,
     /// The plugin's [`Instance::looks_changed`] when it last took its look.
     seen: u64,
+    /// Nothing was selected when `enabled` last looked, for
+    /// `disabled_hint`, which isn't given the context. A `Cell` because
+    /// `enabled` only gets `&self`.
+    nothing_selected: Cell<bool>,
     instance: Rc<Instance>,
 }
 
@@ -529,11 +535,22 @@ impl MenuItem for WasmMenuItem {
     }
 
     fn disabled_hint(&self) -> Option<&str> {
-        self.instance.broken().or(self.spec.look.why.as_deref())
+        let look = &self.spec.look;
+        let why = if !look.enabled {
+            look.why.as_deref()
+        } else if self.nothing_selected.get() {
+            look.needs_selection.as_deref()
+        } else {
+            None
+        };
+        self.instance.broken().or(why)
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && self.spec.look.enabled && self.instance.broken().is_none()
+        let nothing_selected = ctx.counts().selected == 0;
+        self.nothing_selected.set(nothing_selected);
+        let waits = self.spec.look.needs_selection.is_some() && nothing_selected;
+        ctx.can_edit() && self.spec.look.enabled && !waits && self.instance.broken().is_none()
     }
 
     /// Takes what the plugin's calls changed of it since the last frame.

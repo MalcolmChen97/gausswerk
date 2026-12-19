@@ -198,7 +198,8 @@ fn with_busy_context<R>(
         target,
         camera,
         actions,
-    );
+    )
+    .with_counts(doc.state_counts(), doc.face_counts());
     f(ctx)
 }
 

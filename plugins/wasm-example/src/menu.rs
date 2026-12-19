@@ -5,7 +5,8 @@
 //! checked while it's on). The list of every menu item, and which module
 //! runs each, is here too, with the handles kept to change two of them
 //! later: Color by Opacity's check, and Show Hidden Layers, greyed out
-//! while there's nothing for it to show.
+//! while there's nothing for it to show. Grey Out Selection is greyed out
+//! while nothing is selected, which the app checks without asking.
 
 use std::sync::Mutex;
 
@@ -228,6 +229,7 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_checked(Some(false));
                 *BY_OPACITY_ITEM.lock().unwrap() = Some(item);
             }
+            "grey" => item.set_needs_selection(Some("Select some splats first.")),
             "show-hidden" => {
                 item.set_enabled(false, Some(NOTHING_HIDDEN));
                 *SHOW_HIDDEN_ITEM.lock().unwrap() = Some(item);
