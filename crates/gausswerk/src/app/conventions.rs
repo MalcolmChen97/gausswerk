@@ -849,7 +849,7 @@ fn every_edit_has_its_wit_function() {
     const VIEWS: &str = "plugins can't read the saved views and camera paths yet \
         (`sandboxed-plugin-gaps.md`, output)";
     const BY_NAME: &str = "settings set by name, a part at a time \
-        (`sandboxed-plugin-gaps.md`, \"Reshape before adding\")";
+        (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")";
     // A kind, and its `editing` function or what it waits for.
     type Kind = (&'static str, Result<&'static str, &'static str>);
     let kinds: [(&str, &[Kind]); 3] = [

@@ -14,7 +14,7 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 - Create's commands named by what they make first ("Mesh from Splats", "Splats from Mesh"), and
   Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
 - Sandboxed panels as commands (dialogs) with a role of their own: they're pages today, so
-  only a sandboxed tool picks its role (`roles`).
+  only sandboxed tools and menu items pick their role (`set-role`).
 - Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),
   and Details under warnings and errors for what the headline leaves out (an error's code, the
   file's path).
@@ -103,6 +103,9 @@ Docs: `docs/plugins.md`.
   - The engine adds to every visitor's bundle: a second bundle fetched with the first
     plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
+  - A one-file starter plugin on the SDK for authors to copy (a menu item, a panel and a
+    tool, each the least it can be), beside `plugins/wasm-example`, which shows everything
+    and is too big to start from.
   - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
     `--disable all`, using the host's `log`, as `console` makes jco import an
     interface of its own) but carry a JavaScript engine of over 10 MB, slow to load
@@ -110,9 +113,6 @@ Docs: `docs/plugins.md`.
     can't give a lent handle back (their `drop` refuses a borrowed one), so every call
     that's lent the document traps. Look again as componentize-qjs matures, and add an
     example then.
-- Sandboxed tools' keys say nothing of what they do (`tool-info.keys` is names only), so
-  they show in the Controls window but not the instruction line: descriptions would need a
-  `tool-info2` (`docs/design/sandboxed-plugin-gaps.md`, "What to add").
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
 - Sandboxed plugins have no views job (`run_view_job`). A job

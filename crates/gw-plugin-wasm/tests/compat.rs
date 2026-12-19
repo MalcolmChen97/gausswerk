@@ -22,7 +22,14 @@
 //! (`plugins/wasm-go/build.sh`) is kept as `go-<version>.wasm` only when it
 //! starts using a newer contract: its build is big, and CI has no Go.
 //! `plugins/sdk`'s version follows the file's. A minor bump refuses every
-//! older guest, so it's rare, gathering what it fixes first.
+//! older guest, so the file is shaped never to need one (its header's
+//! rules). If one comes anyway, the host keeps the previous minor version
+//! loading for a stated time (one app release, say, written in
+//! `docs/plugins.md`'s Versions): a second set of bindings, glue from each
+//! changed interface to the current code, and that version's fixtures here.
+//! The component model treats 0.x minor and 1.x major versions alike, so a
+//! 1.0 is only a signal to authors: the host can link the same code under
+//! both names.
 
 use std::path::{Path, PathBuf};
 

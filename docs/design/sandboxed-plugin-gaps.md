@@ -1,42 +1,42 @@
 # Design note: what sandboxed plugins can't do yet
 
 What stops each built-in plugin from being written as a sandboxed one against contract
-0.2.3. How sandboxed plugins work is in `gw-plugin-wasm`'s crate docs.
+0.3.0. How sandboxed plugins work is in `gw-plugin-wasm`'s crate docs.
 
 ## The finding
 
-None of the plugins in `crates/plugins/` can be written against the WIT with the same
-behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+None of the plugins in `crates/plugins/` but measure can be written against the WIT with
+the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions.rs` lists with what they wait for.
 
-Two more hold for every plugin: `gw-plugin-kit` is on egui, so what it gives
-(`fit_surface`, `PlanePicker`, `format_length`) needs copies in the SDK; and no
-record or variant can grow within 0.2 (`layer-info`, `tool-info`, `menu-item`,
-`widget-kind`, `stroke`).
+One more holds for every plugin: `gw-plugin-kit` is on egui, so what it gives
+(`fit_surface`, `PlanePicker`, `format_length`) needs copies in the SDK. What 0.3 hands
+over and takes back is resources with methods and names checked when called (the WIT
+file's header has the rules), so most of what follows can come within 0.3.
 
 ## Plugin by plugin
 
-Rated by the hardest gap: **additive** (within 0.2, as the WIT file's header says),
+Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header says),
 **design** (a new concept in the contract) or **hard** (at odds with the sandbox).
 
 | Plugin | What stops it | Rating |
 |---|---|---|
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
-| view-menu | View settings (Mip filter, rings); checked state; shortcuts; the Standard Views submenu | additive |
+| view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
 | crop | Reading and setting a layer's crop, previewed while dragged | additive |
 | transform | Live preview; the transform target (pivot, axes, selected faces); soft selection and the shared orientation; the up axis | additive |
 | fill | Layers' color adjustment; the transform target's axes; `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
-| edit-menu | Shortcuts, enabled state, selection bar buttons; mesh faces | design |
+| edit-menu | Menu items' shortcuts and selection bar buttons; mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
-| align | Preview of the fit; hiding layers while isolated; undo and Escape inside the tool | design |
-| level | The up axis; the surface fit on meshes; undo and Escape inside the tool | design |
-| measure | Undo and Escape inside the tool | design |
-| lattice | The preview; applying on a tool switch (`take_pending`); undo and redo inside the tool | design |
+| align | Preview of the fit; hiding layers while isolated | design |
+| level | The up axis; the surface fit on meshes | design |
+| measure | Nothing found: its undo, Escape and Apply inside the tool are 0.3's `set-takes` (the example's Tape Measure) | none |
+| lattice | The preview | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
@@ -53,22 +53,19 @@ Rated by the hardest gap: **additive** (within 0.2, as the WIT file's header say
 
 Within a minor version an import can't be taken back, so it freezes its types, its
 behaviour (a change comes as an option the guest asks for) and the host code behind it.
-Before adding a seam:
+Beyond the WIT file's rules for shapes (resources with methods, names for what grows,
+the plugin calling in rather than returning records), before adding a seam:
 
 1. **Hand out effects, not the app's parameters:** colors as shown
    (`document.shown-colors`), not a `ColorAdjust` record; the transform target, not
    `TransformSettings`.
-2. **Resources with methods, not records:** a method can be added, a field can't.
-3. **Names for what will grow:** settings (`"lighting.sun-azimuth"`), shortcuts, a tool's
-   shared options, crop shapes, as tools' keys already are. Checked when called, not
-   linked; a name the app dropped answers nothing.
-4. **Primitives and a way to group them**, not a function per feature: Level Scene, Set
+2. **Names for what will grow:** settings (`"lighting.sun-azimuth"`), shortcuts, a tool's
+   shared options, crop shapes, as tools' keys and roles already are. A name the app
+   dropped answers nothing.
+3. **Primitives and a way to group them**, not a function per feature: Level Scene, Set
    length, a paste or applying a crop are a few primitive edits in one step
    (`open-step`).
-5. **What the host needs within a frame, the plugin tells it by calling in**
-   (`menu-control.set-enabled(id, on, why)`), since imports grow and exported records
-   don't.
-6. **Two users first:** the bake, the refine, captures in the document and the project
+4. **Two users first:** the bake, the refine, captures in the document and the project
    format have one each.
 
 ### A step that stays open
@@ -77,7 +74,7 @@ Before adding a seam:
 is dropped or its call returns. Previews, amended selections and edits made on leaving a
 tool are the same step kept open past its call: refilled at each round of a drag while
 the host shows it, then closed or cancelled. Kept open is a choice the guest makes when
-it opens one (a new function, as a step closing with its call is fixed within 0.2):
+it opens one (a new function, as a step closing with its call is fixed within 0.3):
 
 ```wit
 // In `editing`: a step shown as a preview until it's closed or cancelled,
@@ -93,14 +90,7 @@ resource step {
 The host shows what it can preview cheaply that way (a layer's transform or settings, a
 crop, the selection) and applies and undoes the rest, which copies what it changes: fine
 for a few hundred splats, not a lattice over a million. Open: what a job's preview
-means, and a preview left open when its tool is left.
-
-### Widgets and marks first
-
-`widget-kind`, `mark`, `response`, `tool-info` and `menu-item` can't grow, and growing
-them a copy at a time repeats 0.1's `panels2`. `wit-0.3.md` proposes the reshape
-(builders lent to the calls that draw, handles with setters), to settle before any new
-widget or mark.
+means, and a preview left open when its tool is left (`tools.deactivate` can close it).
 
 ## What to add
 
@@ -110,32 +100,29 @@ widget or mark.
    node's visibility and transform; then faces, hit by strokes and picks, selected,
    tinted in a preview. Design. Users: layers, outer-shell, primitives, mesh-to-splats,
    splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard, level and measure.
-2. **A tool's lifecycle:** undo, redo and Escape inside the tool, and leaving it with a
-   step open, through one export given the kind by name and answering whether it was
-   used. Design. Without it, Ctrl+Z in a sandboxed align, level, measure or lattice would
-   undo the document's last edit. Users: align, level, measure, lattice, layers.
-3. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
-4. **What the app knows, as resources:** the camera's focus (panels and menu items get
-   none) and the transform target (pivot, axes, what's selected, faces). Additive.
+2. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
+3. **What the app knows, as resources:** the camera's focus (on `camera`; panels'
+   `view` and menu items get none), a layer's crop and color as shown (on `layer`), and
+   the transform target (pivot, axes, what's selected, faces). Additive.
    Users: transform, align, level, measure, lattice, primitives, fill, similar,
    attributes, decimate, lighting.
-5. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
-6. **Formats found by content:** a `sniff` export (PLY splats or meshes, SOG's zip).
-   Additive.
-7. **GPU views** of the splats from given cameras, color or depth, as a job
+4. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
+5. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
+   (PLY splats or meshes, SOG's zip). Additive.
+6. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`). Design. Users: lighting, capture, splats-to-mesh.
-8. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+7. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog; a splat format's neighbouring files (`read-with`, e.g. SOG's `meta.json`).
    Design. Users: capture, lighting, splats-to-mesh, formats.
-9. **Tools' options and keys by name:** the shared options a tool takes (`selects` is all
-   or nothing), the depth limit and the splat behind on a repeated click, a `set-option`
-   that answers and can edit, a letter shared by several tools, and what each key does
-   for the instruction line (a `tool-info2`). Additive. Users: select, similar, paint,
-   transform, lattice, align.
-10. **More from tools:** a pick's normal and what it hit; the gizmo's snapping, dragged
-    handle, several targets and the shared Global / Local setting. Additive.
+8. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
+   nothing), the depth limit and the splat behind on a repeated click, a `set-option`
+   that answers and can edit, and a letter shared by several tools. Additive. Users:
+   select, similar, paint, transform, lattice, align.
+9. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
+   snapping, dragged handle, several targets and the shared Global / Local setting;
+   pressure, tilt and scroll on `input-event`. Additive.
 
-### Reshape before adding
+### Settle the shape first
 
 1. **View settings** by name, as the lighting's are (`document.setting`,
    `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
@@ -146,16 +133,16 @@ widget or mark.
 4. **Previews and amended selections** through a step kept open, not a `preview-*`
    function or flag each. Users: transform, align, crop, layers, similar, attributes,
    lighting.
-5. **Menu items and panels:** shortcuts as names, state by calling in, submenus, groups,
-   selection bar buttons, clipboard commands; panels' dialog and Properties placement,
-   their selection bar buttons (`Panel::selection_bar`), icon, keywords, and modifier
-   keys in events. Users: edit-menu, view-menu, clipboard, attributes, layers, every
-   dialog.
-6. **Overlays:** text anchored in the scene, lines over the cloud, 2D overlays for panels;
-   anchored marks need no call when the camera moves. Waits for the marks decision.
-7. **Richer UI:** grids, lists and trees with drag and drop, context menus, images that
-   hear clicks (and a guest-held image that doesn't cross with every view), slider
-   formatters. Waits for the widgets decision.
+5. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
+   selection bar buttons, clipboard commands, a plugin's own submenu
+   (`registrar.add-submenu`, whose id then works in menu paths); panels' dialog and
+   Properties placement, their selection bar buttons (`Panel::selection_bar`), icon,
+   keywords, and modifier keys in events. Users: edit-menu, view-menu, clipboard,
+   attributes, layers, every dialog.
+6. **Marks:** text anchored in the scene and lines over the cloud, as `painter` methods;
+   anchored marks need no call when the camera moves.
+7. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
+   menus, images that hear clicks, slider formatters.
 
 ### Wait for a second user
 
@@ -180,8 +167,8 @@ widget or mark.
 ## Hard gaps
 
 1. **Heavy CPU work in a guest:** no threads (slower by about the core count), data
-   copied in, 4 GB of memory, a format's whole file at once. Host functions for heavy
-   ops and streaming readers help; none fixes it.
+   copied in, 4 GB of memory. Host functions for heavy ops help (formats already read
+   their file a piece at a time); none fixes it.
 2. **GPU-sized work** (the bake, training): host services, never guest code.
 3. **Every edit kind needs a host wrapper.** `set-splats` is the escape for splat data
    and `set-setting` for the lighting; nothing like them exists for layers or meshes.
@@ -203,9 +190,6 @@ widget or mark.
    leaving, most of layers.
 2. The camera's focus, the transform target and colors as shown: fill, primitives, paint,
    similar and the rest of transform.
-3. View settings by name, as the lighting's are, and menu state by calling in:
-   view-menu, edit-menu for splats.
+3. View settings by name, as the lighting's are, and menu items' shortcuts: view-menu,
+   edit-menu for splats.
 4. Mesh layers and faces: the most plugins for one seam.
-5. A tool's lifecycle, for the Ctrl+Z trap.
-
-Before any widget or mark: `wit-0.3.md`.
