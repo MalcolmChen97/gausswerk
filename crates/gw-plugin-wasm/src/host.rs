@@ -520,10 +520,7 @@ impl HostLayer for State {
     }
 
     fn kind_name(&mut self, layer: Resource<LentLayer>) -> engine::Result<String> {
-        let name = with_layer(
-            &layer,
-            |_, facts, _| if facts.meshes { "meshes" } else { "splats" },
-        )?;
+        let name = with_layer(&layer, |_, facts, _| layer_kind_name(facts.meshes))?;
         Ok(name.into())
     }
 
@@ -869,4 +866,24 @@ fn states_of(bits: u8) -> States {
         }
     }
     flags
+}
+
+/// The name of what a layer holds (`layer.kind-name`).
+fn layer_kind_name(meshes: bool) -> &'static str {
+    match meshes {
+        true => "meshes",
+        false => "splats",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_layer_kinds_are_names_txt_s() {
+        let named: std::collections::BTreeSet<_> = [true, false]
+            .map(super::layer_kind_name)
+            .into_iter()
+            .collect();
+        assert_eq!(named, crate::names::set("layer-kind"));
+    }
 }

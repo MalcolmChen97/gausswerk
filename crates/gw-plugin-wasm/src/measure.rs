@@ -143,6 +143,39 @@ mod tests {
     }
 
     #[test]
+    fn the_kinds_are_names_txt_s() {
+        let points = [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 1.0)];
+        let listed = crate::names::set("measurement");
+        for kind in &listed {
+            assert!(from_wit(wit(kind, &points)).is_ok(), "{kind}");
+        }
+        let given: std::collections::BTreeSet<String> = [
+            MeasureKind::Distance {
+                points: vec![Vec3::ZERO, Vec3::X],
+            },
+            MeasureKind::FromPlane {
+                point: Vec3::ZERO,
+                normal: Vec3::Y,
+                targets: vec![Vec3::X],
+            },
+        ]
+        .into_iter()
+        .map(|kind| {
+            let m = Measurement {
+                name: String::new(),
+                visible: true,
+                kind,
+            };
+            to_wit(&m).kind
+        })
+        .collect();
+        assert!(
+            given.iter().all(|kind| listed.contains(kind.as_str())),
+            "{given:?}"
+        );
+    }
+
+    #[test]
     fn a_plane_s_direction_is_made_unit_length() {
         let m = from_wit(wit(
             "from-plane",

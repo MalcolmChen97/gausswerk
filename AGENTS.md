@@ -103,7 +103,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
   the change: `tests/compat.rs` checks it against `wit-released/`; its
-  module doc has the steps at a release.
+  module doc has the steps at a release. The names the sets named by strings take
+  (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which only grows
+  within the minor version and bumps the patch version as the WIT file does
+  (`src/names.rs` checks it, and each set's module checks the host against it).
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 

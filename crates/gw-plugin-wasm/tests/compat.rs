@@ -15,10 +15,13 @@
 //! on its own, so a new one isn't asked of old guests: only those the old
 //! world has are checked.
 //!
-//! At a release, if the file changed: bump its version (patch for an
-//! additive change, minor for a breaking one), copy it to
-//! `wit-released/<version>.wit`, and keep the example and the minimal
-//! guest built for it as `tests/fixtures/*-<version>.wasm`. The Go guest
+//! At a release, if the file or `wit/names.txt` (the names of the sets it
+//! names by strings) changed: bump its version (patch for an additive
+//! change, minor for a breaking one), copy it to
+//! `wit-released/<version>.wit` and the names to
+//! `wit-released/names-<version>.txt` (`src/names.rs` checks they only
+//! grow), and keep the example and the minimal guest built for it as
+//! `tests/fixtures/*-<version>.wasm`. The Go guest
 //! (`plugins/wasm-go/build.sh`) is kept as `go-<version>.wasm` only when it
 //! starts using a newer contract: its build is big, and CI has no Go.
 //! `plugins/sdk`'s version follows the file's. A minor bump refuses every

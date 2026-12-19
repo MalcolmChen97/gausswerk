@@ -44,6 +44,26 @@ pub(crate) struct Labeled {
 #[cfg(wire)]
 mod wire_impls;
 
+/// The paint modes by name (see `paint.set-mode` in the WIT file).
+const PAINT_MODES: [(&str, PaintMode); 2] =
+    [("paint", PaintMode::Paint), ("tint", PaintMode::Tint)];
+
+/// The paint mode named `name`, for `paint` and `hit-preview`, or why
+/// there's none.
+pub(crate) fn paint_mode_named(name: &str) -> Result<PaintMode, String> {
+    PAINT_MODES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, mode)| mode)
+        .ok_or_else(|| format!("no paint mode `{name}`"))
+}
+
+/// How `deform` bends a lattice, by name.
+const INTERPOLATIONS: [(&str, Interpolation); 2] = [
+    ("smooth", Interpolation::Smooth),
+    ("linear", Interpolation::Linear),
+];
+
 /// The host's side of a `step` handle: which step it opened. Public
 /// because the bindings name it in their public types.
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
@@ -645,11 +665,11 @@ impl Host for State {
             if !points.len().is_multiple_of(3) || !points.iter().all(|v| v.is_finite()) {
                 return Err("`points` needs x, y and z, finite, per point".into());
             }
-            let interpolation = match interpolation.as_str() {
-                "smooth" => Interpolation::Smooth,
-                "linear" => Interpolation::Linear,
-                other => return Err(format!("no interpolation `{other}`")),
-            };
+            let interpolation = INTERPOLATIONS
+                .iter()
+                .find(|(name, _)| *name == interpolation)
+                .map(|&(_, i)| i)
+                .ok_or_else(|| format!("no interpolation `{interpolation}`"))?;
             let lattice = Lattice::from_parts(
                 floats::<3>("origin", &origin)?.into(),
                 rotation_from(&rotation)?,
@@ -791,12 +811,7 @@ impl HostPaint for State {
         mode: String,
     ) -> engine::Result<Result<(), String>> {
         let settings = self.table.get_mut(&paint)?;
-        settings.0.mode = match mode.as_str() {
-            "paint" => PaintMode::Paint,
-            "tint" => PaintMode::Tint,
-            other => return Ok(Err(format!("no paint mode `{other}`"))),
-        };
-        Ok(Ok(()))
+        Ok(paint_mode_named(&mode).map(|mode| settings.0.mode = mode))
     }
 
     fn set_strength(
@@ -1155,6 +1170,28 @@ mod tests {
     use gw_plugin_api::gw_core::{Document, SplatState, assert_edit_undoes};
 
     use super::*;
+
+    #[test]
+    fn the_paint_modes_and_interpolations_are_names_txt_s() {
+        let of = |table: &[&'static str]| {
+            table
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        assert_eq!(
+            of(&PAINT_MODES.map(|(n, _)| n)),
+            crate::names::set("paint-mode")
+        );
+        assert_eq!(
+            of(&INTERPOLATIONS.map(|(n, _)| n)),
+            crate::names::set("interpolation")
+        );
+        assert_eq!(
+            paint_mode_named("smudge"),
+            Err("no paint mode `smudge`".into())
+        );
+    }
 
     fn splats(n: usize) -> Splats {
         Splats {

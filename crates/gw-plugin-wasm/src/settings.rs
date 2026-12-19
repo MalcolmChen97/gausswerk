@@ -171,6 +171,19 @@ mod tests {
     }
 
     #[test]
+    fn the_settings_and_tone_mappings_are_names_txt_s() {
+        use std::collections::BTreeSet;
+        let listed: BTreeSet<String> = listed().into_iter().map(|(name, _)| name).collect();
+        let names: BTreeSet<String> = crate::names::set("setting")
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(listed, names);
+        let tone_mappings: BTreeSet<&str> = TONE_MAPPINGS.into_iter().collect();
+        assert_eq!(tone_mappings, crate::names::set("tone-mapping"));
+    }
+
+    #[test]
     fn each_setting_is_set_to_what_it_reads() {
         assert_eq!(TONE_MAPPINGS.len(), ToneMapping::ALL.len());
         let mut lighting = LightingSettings::default();

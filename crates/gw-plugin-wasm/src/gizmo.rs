@@ -81,16 +81,21 @@ pub(crate) fn check(transform: &GizmoTransform) -> Result<Spec, String> {
     })
 }
 
-/// The handles named `names` (see `gizmo.set-handles` in the WIT file).
+/// The gizmo's handles by name (see `gizmo.set-handles` in the WIT file).
+const HANDLES: [(&str, GizmoModeKind); 3] = [
+    ("translate", GizmoModeKind::Translate),
+    ("rotate", GizmoModeKind::Rotate),
+    ("scale", GizmoModeKind::Scale),
+];
+
+/// The handles named `names`.
 fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
     let mut modes = EnumSet::new();
     for name in names {
-        let kind = match name.as_str() {
-            "translate" => GizmoModeKind::Translate,
-            "rotate" => GizmoModeKind::Rotate,
-            "scale" => GizmoModeKind::Scale,
-            other => return Err(format!("no gizmo handles {other:?}")),
-        };
+        let &(_, kind) = HANDLES
+            .iter()
+            .find(|(n, _)| n == name)
+            .ok_or_else(|| format!("no gizmo handles {name:?}"))?;
         modes |= GizmoMode::all_from_kind(kind);
     }
     match modes.is_empty() {
@@ -347,6 +352,12 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_handles_are_names_txt_s() {
+        let named: std::collections::BTreeSet<_> = HANDLES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(named, crate::names::set("gizmo-handle"));
+    }
 
     fn gizmo(
         translation: (f32, f32, f32),

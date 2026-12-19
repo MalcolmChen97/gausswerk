@@ -352,17 +352,7 @@ impl HostInputEvent for State {
     }
 
     fn kind_name(&mut self, _: Resource<LentInput>) -> engine::Result<String> {
-        Ok(match self.view.input()?.kind {
-            InputKind::Hover => "hover",
-            InputKind::Press => "press",
-            InputKind::Drag => "drag",
-            InputKind::Release => "release",
-            InputKind::Leave => "leave",
-            InputKind::KeyDown => "key-down",
-            InputKind::KeyUp => "key-up",
-            InputKind::Other => "other",
-        }
-        .into())
+        Ok(input_kind_name(self.view.input()?.kind).into())
     }
 
     fn position(&mut self, _: Resource<LentInput>) -> engine::Result<Option<Pixel>> {
@@ -551,3 +541,35 @@ impl HostMark for State {
 
 // `viewport` has only resources, but every imported interface gets a trait.
 impl Host for State {}
+
+/// The name of input kind `kind` (`input-event.kind-name`).
+fn input_kind_name(kind: InputKind) -> &'static str {
+    match kind {
+        InputKind::Hover => "hover",
+        InputKind::Press => "press",
+        InputKind::Drag => "drag",
+        InputKind::Release => "release",
+        InputKind::Leave => "leave",
+        InputKind::KeyDown => "key-down",
+        InputKind::KeyUp => "key-up",
+        // Never sent: a kind newer than the enum's cases is `other` with
+        // its own name.
+        InputKind::Other => "other",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_input_kinds_are_names_txt_s() {
+        use InputKind::*;
+        let named: std::collections::BTreeSet<_> =
+            [Hover, Press, Drag, Release, Leave, KeyDown, KeyUp]
+                .into_iter()
+                .map(input_kind_name)
+                .collect();
+        assert_eq!(named, crate::names::set("input"));
+    }
+}

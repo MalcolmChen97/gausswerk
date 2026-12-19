@@ -134,21 +134,25 @@ pub(crate) fn live_layer(layer: u32) -> engine::Result<Result<usize, String>> {
     })
 }
 
-/// The camera move `name` names (see `move-camera` in the WIT file).
+/// The camera moves by name (see `move-camera` in the WIT file).
+const CAMERA_MOVES: [(&str, CameraMove); 9] = [
+    ("frame-scene", CameraMove::FrameScene),
+    ("frame-selection", CameraMove::FrameSelection),
+    ("toggle-projection", CameraMove::ToggleProjection),
+    ("look-front", CameraMove::Look(StandardView::Front)),
+    ("look-back", CameraMove::Look(StandardView::Back)),
+    ("look-left", CameraMove::Look(StandardView::Left)),
+    ("look-right", CameraMove::Look(StandardView::Right)),
+    ("look-top", CameraMove::Look(StandardView::Top)),
+    ("look-bottom", CameraMove::Look(StandardView::Bottom)),
+];
+
+/// The camera move `name` names.
 fn camera_move_named(name: &str) -> Option<CameraMove> {
-    let side = |side| Some(CameraMove::Look(side));
-    match name {
-        "frame-scene" => Some(CameraMove::FrameScene),
-        "frame-selection" => Some(CameraMove::FrameSelection),
-        "toggle-projection" => Some(CameraMove::ToggleProjection),
-        "look-front" => side(StandardView::Front),
-        "look-back" => side(StandardView::Back),
-        "look-left" => side(StandardView::Left),
-        "look-right" => side(StandardView::Right),
-        "look-top" => side(StandardView::Top),
-        "look-bottom" => side(StandardView::Bottom),
-        _ => None,
-    }
+    CAMERA_MOVES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, camera_move)| camera_move)
 }
 
 /// Calls `f` with requests allowed. They're kept in the store for
@@ -190,22 +194,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_camera_move_the_wit_file_names_is_one() {
-        let wit = include_str!("../wit/gausswerk.wit");
-        let start = wit.find("move-camera: func").expect("move-camera");
-        let comment = &wit[wit[..start]
-            .rfind("// Moves the camera")
-            .expect("its comment")..start];
-        let named: Vec<&str> = comment
-            .split('`')
-            .skip(1)
-            .step_by(2)
-            .filter(|name| name.contains('-'))
-            .collect();
-        assert_eq!(named.len(), 9, "{named:?}");
-        for name in named {
-            assert!(camera_move_named(name).is_some(), "{name}");
-        }
+    fn the_camera_moves_are_names_txt_s() {
+        let named: std::collections::BTreeSet<_> = CAMERA_MOVES.iter().map(|(n, _)| *n).collect();
+        assert_eq!(named, crate::names::set("camera-move"));
         assert_eq!(camera_move_named("spin"), None);
     }
 }

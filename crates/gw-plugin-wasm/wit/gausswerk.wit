@@ -32,6 +32,7 @@
 //   method per fact.
 // - Sets that grow are names, checked when called (an unknown one fails, so
 //   a typo shows): menus, panel categories, roles, icons, keys, commands.
+//   `names.txt`, beside this file, lists each set's names.
 //   Enums are for closed sets; one the host hands over that may still grow
 //   has an `other` case and a method naming the kind.
 //

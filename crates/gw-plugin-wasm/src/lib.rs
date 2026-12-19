@@ -110,6 +110,8 @@ mod measure;
 )]
 mod memory;
 mod mesh;
+#[cfg(test)]
+mod names;
 mod panel;
 mod registry;
 mod requests;

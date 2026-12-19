@@ -84,10 +84,10 @@ impl Command {
         }
     }
 
+    const ALL: [Self; 4] = [Self::Undo, Self::Redo, Self::Cancel, Self::Apply];
+
     fn named(name: &str) -> Option<Self> {
-        [Self::Undo, Self::Redo, Self::Cancel, Self::Apply]
-            .into_iter()
-            .find(|c| c.name() == name)
+        Self::ALL.into_iter().find(|c| c.name() == name)
     }
 }
 
@@ -329,17 +329,19 @@ const MESH: u32 = 1 << 16;
 /// in a path, and the name the app shows.
 const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
 
+/// The app's menus a menu item can be in, by name.
+const MENUS: [(&str, Menu); 3] = [
+    ("file", Menu::File),
+    ("edit", Menu::Edit),
+    ("view", Menu::View),
+];
+
 /// The menu and submenu `path` names ("view/standard-views").
 fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
     let (menu_name, rest) = path
         .split_once('/')
         .map_or((path, None), |(m, r)| (m, Some(r)));
-    let menu = match menu_name {
-        "file" => Menu::File,
-        "edit" => Menu::Edit,
-        "view" => Menu::View,
-        _ => return None,
-    };
+    let &(_, menu) = MENUS.iter().find(|(name, _)| *name == menu_name)?;
     let Some(rest) = rest else {
         return Some((menu, None));
     };
@@ -349,31 +351,41 @@ fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
         .map(|(_, _, shown)| (menu, Some(*shown)))
 }
 
-/// The app's role named `name` (see `tool.set-role` in the WIT file).
+/// The app's roles by name (see `tool.set-role` in the WIT file).
+const ROLES: [(&str, Role); 8] = [
+    ("select", Role::Select),
+    ("transform", Role::Transform),
+    ("clean-up", Role::CleanUp),
+    ("color", Role::Color),
+    ("measure", Role::Measure),
+    ("create", Role::Create),
+    ("output", Role::Output),
+    ("more", Role::More),
+];
+
+/// The app's role named `name`.
 pub(crate) fn role_named(name: &str) -> Option<Role> {
-    Some(match name {
-        "select" => Role::Select,
-        "transform" => Role::Transform,
-        "clean-up" => Role::CleanUp,
-        "color" => Role::Color,
-        "measure" => Role::Measure,
-        "create" => Role::Create,
-        "output" => Role::Output,
-        "more" => Role::More,
-        _ => return None,
-    })
+    ROLES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, role)| role)
 }
 
+/// The panel categories by name (see `panel.set-category`).
+const CATEGORIES: [(&str, Category); 6] = [
+    ("scene", Category::Scene),
+    ("edit", Category::Edit),
+    ("setup", Category::Setup),
+    ("generate", Category::Generate),
+    ("process", Category::Process),
+    ("other", Category::Other),
+];
+
 fn category_named(name: &str) -> Option<Category> {
-    Some(match name {
-        "scene" => Category::Scene,
-        "edit" => Category::Edit,
-        "setup" => Category::Setup,
-        "generate" => Category::Generate,
-        "process" => Category::Process,
-        "other" => Category::Other,
-        _ => return None,
-    })
+    CATEGORIES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .map(|&(_, category)| category)
 }
 
 /// A format's spec, checked.
@@ -799,7 +811,10 @@ impl Host for State {}
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::*;
+    use crate::names;
 
     #[test]
     fn menus_are_found_by_path() {
@@ -814,19 +829,21 @@ mod tests {
     }
 
     #[test]
-    fn every_role_the_wit_file_names_is_one() {
-        for role in [
-            "select",
-            "transform",
-            "clean-up",
-            "color",
-            "measure",
-            "create",
-            "output",
-            "more",
-        ] {
-            assert!(role_named(role).is_some(), "{role}");
-        }
+    fn the_names_are_names_txt_s() {
+        let submenus = SUBMENUS
+            .iter()
+            .map(|(menu, name, _)| format!("{menu}/{name}"));
+        let menus: BTreeSet<String> = MENUS
+            .iter()
+            .map(|(n, _)| n.to_string())
+            .chain(submenus)
+            .collect();
+        let listed: BTreeSet<String> = names::set("menu").into_iter().map(String::from).collect();
+        assert_eq!(menus, listed);
+        let of = |table: &[&'static str]| table.iter().copied().collect::<BTreeSet<_>>();
+        assert_eq!(of(&ROLES.map(|(n, _)| n)), names::set("role"));
+        assert_eq!(of(&CATEGORIES.map(|(n, _)| n)), names::set("category"));
+        assert_eq!(of(&Command::ALL.map(Command::name)), names::set("command"));
         assert_eq!(role_named("paint"), None);
     }
 }

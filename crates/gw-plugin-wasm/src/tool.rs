@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
-use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
+use gw_plugin_api::gw_core::paint::{Paint, PaintPreview};
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
 use gw_plugin_api::{
     Answer, EditorContext, RequestId, Role, SelectionSettings, SelectionStep, SharedOptions,
@@ -398,12 +398,7 @@ impl tool_control::HostHitPreview for State {
         mode: String,
     ) -> engine::Result<Result<(), String>> {
         let paint = &mut self.tool.preview()?.paint;
-        paint.mode = match mode.as_str() {
-            "paint" => PaintMode::Paint,
-            "tint" => PaintMode::Tint,
-            other => return Ok(Err(format!("no paint mode `{other}`"))),
-        };
-        Ok(Ok(()))
+        Ok(crate::edit::paint_mode_named(&mode).map(|mode| paint.mode = mode))
     }
 
     fn set_strength(
@@ -1321,6 +1316,22 @@ mod tests {
         assert_eq!(letter_key("XY"), None);
         assert_eq!(letter_key("1"), None);
         assert_eq!(letter_key(""), None);
+    }
+
+    #[test]
+    fn the_icons_and_keys_are_names_txt_s() {
+        use std::collections::BTreeSet;
+        let icons: BTreeSet<String> = icons::ICONS
+            .iter()
+            .map(|(name, _)| name.to_lowercase().replace('_', "-"))
+            .collect();
+        let listed: BTreeSet<String> = crate::names::set("icon")
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(icons, listed);
+        let keys: BTreeSet<&str> = KEYS.iter().map(|(name, _)| *name).collect();
+        assert_eq!(keys, crate::names::set("key"));
     }
 
     #[test]

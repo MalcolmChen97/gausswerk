@@ -43,6 +43,10 @@ only.
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its
   own axes (`set-y-up(false)`).
+- **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
+  panel categories, roles, icons, keys, commands, paint modes, camera moves, gizmo handles,
+  settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
+  a set only grows: a name a plugin uses stays.
 
 ## 0.8.0
 

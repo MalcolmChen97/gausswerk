@@ -1223,3 +1223,32 @@ pub(crate) fn wait<T>(pending: Pending<Result<T, CallError>>) -> Result<T, CallE
 
 pub(crate) const NO_PANELS: &str = "only panels' plugins have panels";
 pub(crate) const NO_TOOLS: &str = "only tools' plugins have tools";
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use gw_plugin_api::AppEvent as E;
+
+    #[test]
+    fn the_app_events_kinds_are_names_txt_s() {
+        let events = [
+            E::Opened { name: "a".into() },
+            E::Closed,
+            E::Edited { name: "a".into() },
+            E::Undone { name: "a".into() },
+            E::Redone { name: "a".into() },
+            E::Saved { path: "a".into() },
+            E::ToolChanged { tool: None },
+        ];
+        let kinds: BTreeSet<String> = events
+            .iter()
+            .map(|e| super::app_event(e).expect("a kind the WIT names").0)
+            .collect();
+        let listed: BTreeSet<String> = crate::names::set("event")
+            .into_iter()
+            .map(String::from)
+            .collect();
+        assert_eq!(kinds, listed);
+    }
+}
