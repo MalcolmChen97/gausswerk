@@ -39,7 +39,8 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let info = registry.plugins().next().unwrap();
     assert!(info.formats.contains(&"STL (ASCII)"));
     let stl = mesh_format(&registry, "STL (ASCII)");
-    assert!(stl.can_read() && stl.can_write() && stl.writes_y_up());
+    // STL says nothing of which way is up: written in the scene's axes.
+    assert!(stl.can_read() && stl.can_write() && !stl.writes_y_up());
 
     // A triangle shown by two nodes, the second one moved, under the first.
     let material = Material {

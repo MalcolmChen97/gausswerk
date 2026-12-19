@@ -224,6 +224,25 @@ pub struct Shader {
     pub params: Vec<(f32, f32, f32, f32)>,
 }
 
+/// What a call made directly on a [`WasmPlugin`] asked for: the actions,
+/// and the edits (selections among them) with their labels, as the app
+/// would make them.
+#[derive(Debug)]
+pub struct Ran {
+    pub actions: Vec<Action>,
+    pub edits: Vec<(String, gw_plugin_api::gw_core::Edit)>,
+}
+
+impl From<answer::Reply> for Ran {
+    fn from(reply: answer::Reply) -> Self {
+        let edits = reply.edits.into_iter().map(|e| (e.label, e.edit));
+        Self {
+            actions: reply.actions,
+            edits: edits.collect(),
+        }
+    }
+}
+
 /// What a call asked for that needs the app's editor context, done once
 /// its edits are made: GPU work, and the message it said in passing.
 #[derive(Clone, Debug, PartialEq)]
@@ -331,11 +350,11 @@ impl WasmPlugin {
     /// edits and job it asks for are dropped: its menu items make them).
     /// Waits for the answer, unlike the app's calls: for tests and tools
     /// that drive a plugin.
-    pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
+    pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Ran, CallError> {
         let (deliver, pending) = answer::pending();
         self.instance.run_menu_item(id, deliver);
         self.instance.send(Some(doc));
-        Ok(wait(pending)?.actions)
+        Ok(Ran::from(wait::<answer::Reply>(pending)?))
     }
 
     /// Its panels' ids and titles.
@@ -379,17 +398,12 @@ impl WasmPlugin {
 
     /// Tells panel `panel` what the user did, for the actions it returns
     /// (the edits and job it asks for are dropped: its panel makes them).
-    pub fn update(
-        &self,
-        panel: &str,
-        event: &Event,
-        doc: &Document,
-    ) -> Result<Vec<Action>, CallError> {
+    pub fn update(&self, panel: &str, event: &Event, doc: &Document) -> Result<Ran, CallError> {
         self.has_panel(panel)?;
         let (deliver, pending) = answer::pending();
         self.instance.update(panel, event, deliver);
         self.instance.send(Some(doc));
-        Ok(wait(pending)?.actions)
+        Ok(Ran::from(wait::<answer::Reply>(pending)?))
     }
 
     /// Why it was switched off, if it was.

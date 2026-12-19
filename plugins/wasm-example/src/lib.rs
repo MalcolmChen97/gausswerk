@@ -1,22 +1,22 @@
 //! A sandboxed Gausswerk plugin: a WebAssembly component built with the
 //! `gausswerk-plugin` crate (`plugins/sdk`), loaded at run time from the
 //! plugins folder. It can only read the document it's lent and ask the app
-//! for actions and edits. Between them its modules call every function of
+//! for edits and what the app shows. Between them its modules call every function of
 //! the WIT file, each in a feature someone might want:
 //!
 //! | Module | What it adds | What it shows |
 //! |---|---|---|
-//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items, one on the rail too (`menu-item-roles`), selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
+//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting`), measurements, edits as one undo step (`open-step`) |
-//! | `opacity_filter.rs` | the Opacity Filter panel | widgets as data (a slider, a plot, an image), an overlay, a GPU preview, settings kept between sessions |
+//! | `opacity_filter.rs` | the Opacity Filter panel | widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
-//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail (`roles`), keeping a measurement (`add-measurement`) |
-//! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`tool-marks`), `move-selection` |
-//! | `points.rs` | point lists (.xyz) | a splat format, anti-aliasing |
-//! | `meshes.rs` | ASCII STL, mesh lists | mesh formats, files fetched from the list's folder, materials and textures |
+//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
+//! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
+//! | `points.rs` | point lists (.xyz) | a splat format read as a stream, anti-aliasing |
+//! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
 //! Build it with
@@ -24,12 +24,15 @@
 //! copy `target/wasm32-wasip2/release/gw_wasm_example.wasm` into a plugins
 //! folder (see `docs/plugins.md`, "Sandboxed plugins").
 
-// The generated bindings, by the paths the modules use: `exports::..` for
-// what the plugin provides, `gausswerk::plugin::..` for what the app does.
-use gausswerk_plugin::bindings::{exports, gausswerk};
-use gausswerk_plugin::job_control::{JobOptions, Progress};
+// The generated bindings of what the app does, by the path the modules
+// use (`gausswerk::plugin::..`).
+use gausswerk_plugin::bindings::gausswerk;
+use gausswerk_plugin::files::Resolver;
+use gausswerk_plugin::job_control::Progress;
+use gausswerk_plugin::mesh_io::{MeshBuilder, MeshScene};
 use gausswerk_plugin::prelude::*;
-use gausswerk_plugin::{formats, mesh_io, splat_io, tool_control};
+use gausswerk_plugin::splat_io::{Cloud, CloudBuilder, Output, Source};
+use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 
 mod box_select;
 mod brightness;
@@ -43,9 +46,6 @@ mod opacity_filter;
 mod points;
 mod scene;
 mod tools;
-
-/// A job whose copy of the document needn't have the higher SH.
-const PLAIN: JobOptions = JobOptions { sh_rest: false };
 
 /// The 0th spherical harmonic: base color = 0.5 + C0 · DC.
 const SH_C0: f32 = 0.282_094_8;
@@ -64,6 +64,16 @@ fn color(i: u32) -> vec4<f32> {
 }
 ";
 
+/// The panels the `misbehave` feature adds, for the host's tests.
+const MISBEHAVING: [&str; 6] = [
+    "widgets",
+    "bad-image",
+    "bad-plot",
+    "views",
+    "slow",
+    "unclosed",
+];
+
 struct Example;
 
 impl Plugin for Example {
@@ -71,64 +81,61 @@ impl Plugin for Example {
         "WebAssembly Example".into()
     }
 
-    fn menu_items() -> Vec<MenuItem> {
-        menu::items()
+    fn register(app: &Registrar) -> Result<(), String> {
+        menu::register(app)?;
+        let edit = |id, title| app.add_panel(id, title).map(drop);
+        edit("filter", "Opacity Filter")?;
+        edit("isolated", "Isolated Splats")?;
+        edit("brightness", "Brightness")?;
+        app.add_panel("layers", "Layers (Example)")?
+            .set_category("scene")?;
+        if cfg!(feature = "misbehave") {
+            misbehave::register(app)?;
+        }
+        tools::register(app)?;
+        points::register(app)?;
+        meshes::register(app)
     }
 
-    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+    fn run_menu_item(id: String, doc: &Document) -> Result<(), String> {
         menu::run(id, doc)
     }
 
-    fn panels() -> Vec<PanelInfo> {
-        let panel = |id, title| PanelInfo::new(id, title, Category::Edit);
-        let mut panels = vec![
-            panel("filter", "Opacity Filter"),
-            panel("isolated", "Isolated Splats"),
-            panel("brightness", "Brightness"),
-            PanelInfo::new("layers", "Layers (Example)", Category::Scene),
-        ];
-        if cfg!(feature = "misbehave") {
-            panels.extend([
-                panel("widgets", "New Widgets"),
-                panel("bad-image", "Bad Image"),
-                panel("bad-plot", "Bad Plot"),
-                panel("views", "Views"),
-                panel("slow", "Slow View"),
-                panel("unclosed", "Unclosed Row"),
-            ]);
-        }
-        panels
-    }
-
-    fn view(panel: String, doc: &Document) -> Vec<Widget> {
+    fn view(panel: String, ui: &Ui, doc: &Document) -> Result<(), String> {
         match panel.as_str() {
-            "filter" => opacity_filter::view(doc),
-            "isolated" => isolated::view(),
-            "brightness" => brightness::view(),
-            "layers" => layers::view(doc),
-            "widgets" | "bad-image" | "bad-plot" | "views" | "slow" | "unclosed"
-                if cfg!(feature = "misbehave") =>
-            {
-                misbehave::view(&panel)
+            "filter" => opacity_filter::view(ui, doc),
+            "isolated" => isolated::view(ui),
+            "brightness" => brightness::view(ui),
+            "layers" => layers::view(ui, doc),
+            name if cfg!(feature = "misbehave") && MISBEHAVING.contains(&name) => {
+                misbehave::view(&panel, ui)
             }
-            _ => Vec::new(),
+            _ => Err(format!("no panel {panel}")),
         }
     }
 
-    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+    fn update(panel: String, event: &Event, doc: &Document) -> Result<(), String> {
         match panel.as_str() {
             "filter" => opacity_filter::update(event, doc),
             "isolated" => isolated::update(event),
             "brightness" => brightness::update(event),
             "layers" => layers::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
-            "views" if cfg!(feature = "misbehave") => Ok(Vec::new()),
+            "views" if cfg!(feature = "misbehave") => Ok(()),
             _ => Err(format!("no panel {panel}")),
         }
     }
 
-    fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
-        opacity_filter::overlay(&panel, doc)
+    fn overlay(
+        panel: String,
+        camera: &Camera,
+        painter: &Painter,
+        doc: &Document,
+    ) -> Result<(), String> {
+        match panel.as_str() {
+            "filter" => opacity_filter::overlay(camera, painter, doc),
+            _ => Ok(()),
+        }
     }
 
     fn save_settings(panel: String) -> Option<String> {
@@ -143,56 +150,44 @@ impl Plugin for Example {
 
     // The tools, formats and jobs are in their modules.
 
-    fn tools() -> Vec<ToolInfo> {
-        tools::tools()
+    fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<(), String> {
+        tools::input(tool, input, doc)
     }
 
-    fn input(tool: String, pointer: Pointer, doc: &Document) -> Result<Response, String> {
-        tools::input(tool, pointer, doc)
-    }
-
-    fn key(tool: String, event: KeyEvent, doc: &Document) -> Result<Response, String> {
-        tools::key(tool, event, doc)
-    }
-
-    fn picked(tool: String, pick: SurfacePick, doc: &Document) -> Result<Response, String> {
+    fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result<(), String> {
         tools::picked(tool, pick, doc)
     }
 
-    fn gizmo_moved(
-        tool: String,
-        transform: tool_control::GizmoTransform,
-        done: bool,
-        doc: &Document,
-    ) -> Result<Response, String> {
-        tools::gizmo_moved(tool, transform, done, doc)
+    fn gizmo_moved(tool: String, drag: &GizmoDrag, doc: &Document) -> Result<(), String> {
+        tools::gizmo_moved(tool, drag, doc)
     }
 
-    fn marks(tool: String, camera: Camera, _doc: &Document) -> Result<Option<Vec<Mark>>, String> {
-        tools::tool_marks(tool, camera)
-    }
-
-    fn tool_roles() -> Vec<(String, Role)> {
-        tools::roles()
-    }
-
-    fn menu_item_roles() -> Vec<MenuItemRole> {
-        menu::roles()
-    }
-
-    fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {
+    fn hits(tool: String, hits: &StrokeHits, doc: &Document) -> Result<(), String> {
         tools::hits(tool, hits, doc)
     }
 
-    fn deactivate(tool: String) {
-        tools::deactivate(tool)
+    fn command(tool: String, name: String, doc: &Document) -> Result<(), String> {
+        tools::command(tool, name, doc)
     }
 
-    fn options(tool: String) -> Vec<Widget> {
-        tools::options(tool)
+    fn marks(
+        tool: String,
+        camera: &Camera,
+        painter: &Painter,
+        _doc: &Document,
+    ) -> Result<(), String> {
+        tools::marks(tool, camera, painter)
     }
 
-    fn set_option(tool: String, event: Event) {
+    fn deactivate(tool: String, doc: &Document) -> Result<(), String> {
+        tools::deactivate(tool, doc)
+    }
+
+    fn options(tool: String, ui: &Ui, _doc: &Document) -> Result<(), String> {
+        tools::options(tool, ui)
+    }
+
+    fn set_option(tool: String, event: &Event, _doc: &Document) -> Result<(), String> {
         tools::set_option(tool, event)
     }
 
@@ -204,40 +199,24 @@ impl Plugin for Example {
         tools::load_tool_settings(tool, saved)
     }
 
-    fn formats() -> Vec<formats::FormatInfo> {
-        points::formats()
+    fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
+        points::read(format, file, out)
     }
 
-    fn read(format: String, data: Vec<u8>, out: &splat_io::CloudBuilder) -> Result<(), String> {
-        points::read(format, data, out)
-    }
-
-    fn write(
-        format: String,
-        cloud: &splat_io::Cloud,
-        out: &splat_io::Output,
-    ) -> Result<(), String> {
+    fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
         points::write(format, cloud, out)
-    }
-
-    fn mesh_formats() -> Vec<formats::MeshFormatInfo> {
-        meshes::mesh_formats()
     }
 
     fn read_mesh(
         format: String,
-        data: Vec<u8>,
-        out: &mesh_io::MeshBuilder,
-        files: &gausswerk_plugin::files::Resolver,
+        file: &Source,
+        out: &MeshBuilder,
+        files: &Resolver,
     ) -> Result<(), String> {
-        meshes::read_mesh(format, data, out, files)
+        meshes::read_mesh(format, file, out, files)
     }
 
-    fn write_mesh(
-        format: String,
-        scene: &mesh_io::MeshScene,
-        out: &splat_io::Output,
-    ) -> Result<(), String> {
+    fn write_mesh(format: String, scene: &MeshScene, out: &Output) -> Result<(), String> {
         meshes::write_mesh(format, scene, out)
     }
 
@@ -246,46 +225,32 @@ impl Plugin for Example {
         input: Vec<u8>,
         doc: &Document,
         progress: &Progress,
-    ) -> Result<Vec<Action>, String> {
+    ) -> Result<(), String> {
         // Each in a fresh instance on a worker thread: nothing set in the
         // plugin's statics elsewhere is seen.
         match job.as_str() {
             "isolated" => isolated::run_job(input, doc, progress),
             "soften" => edits::soften(doc),
-            "describe" => Ok(scene::describe(doc)),
+            "describe" => scene::describe(doc),
             "brightest" => menu::select_brightest(doc, progress),
             "endless" | "gpu" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
             _ => Err(format!("no job {job}")),
         }
     }
 
-    fn on_events(events: Vec<AppEvent>) {
-        opacity_filter::hear(&events);
-        scene::hear(events);
+    fn on_event(event: &AppEvent) -> Result<(), String> {
+        let happened = event.happened();
+        opacity_filter::hear(&happened);
+        menu::hear(&happened);
+        scene::hear(happened);
+        Ok(())
     }
 
-    fn answered(id: u64, _doc: &Document) -> Result<Vec<Action>, String> {
+    fn answered(id: u64, _doc: &Document) -> Result<(), String> {
         (isolated::answered(id))
             .or_else(|| box_select::answered(id))
             .or_else(|| misbehave::answered(id))
             .unwrap_or_else(|| brightness::answered(id))
-    }
-}
-
-fn widget(id: &str, label: &str, kind: WidgetKind) -> Widget {
-    Widget {
-        id: id.into(),
-        label: label.into(),
-        hint: None,
-        enabled: true,
-        kind,
-    }
-}
-
-fn hint(widget: Widget, hint: &str) -> Widget {
-    Widget {
-        hint: Some(hint.into()),
-        ..widget
     }
 }
 

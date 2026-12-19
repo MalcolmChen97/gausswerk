@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use gw_plugin_api::gw_core::{Document, SplatCloud, SplatState};
+use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, SplatCloud, SplatState, Splats};
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Right, Value, WasmPlugin, WidgetKind,
 };
@@ -18,6 +18,22 @@ const SPLATS: usize = 3000;
 /// built for 0.2.2 loads in every later 0.2.
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go-0.2.2.wasm")
+}
+
+/// The splats `edits` select: one selection, by its indices.
+fn selected(edits: &[(String, Edit)]) -> Vec<u32> {
+    match edits {
+        [
+            (
+                _,
+                Edit::Select {
+                    splats: Splats::Indices(indices),
+                    mode: SelectionMode::Set,
+                },
+            ),
+        ] => indices.to_vec(),
+        _ => panic!("one selection, not {} edits", edits.len()),
+    }
 }
 
 fn load() -> WasmPlugin {
@@ -62,12 +78,12 @@ fn a_go_plugin_loads_with_its_manifest_and_only_reads() {
 #[test]
 fn a_go_plugins_menu_item_selects_the_faint_splats() {
     let plugin = load();
-    let actions = plugin.run_menu_item("faint", &document()).unwrap();
-    let [Action::Status(status), Action::Select((indices, _, _))] = &actions[..] else {
-        panic!("a status and a selection, not {actions:?}");
+    let ran = plugin.run_menu_item("faint", &document()).unwrap();
+    let [Action::Status(status)] = &ran.actions[..] else {
+        panic!("a status, not {:?}", ran.actions);
     };
     assert_eq!(status, &format!("{} faint splats", faint().len()));
-    assert_eq!(indices, &faint());
+    assert_eq!(selected(&ran.edits), faint());
     // An error comes back as one, and the plugin carries on.
     let Err(CallError::Plugin(why)) = plugin.run_menu_item("nope", &document()) else {
         panic!("an error from the plugin");
@@ -113,11 +129,9 @@ fn a_go_plugins_panel_counts_and_greys_its_count_out_after_an_edit() {
     plugin.update("faint", &slide(true), &doc).unwrap();
     assert_eq!(count(&doc), (format!("{} splats", SPLATS - 2), true));
 
-    let actions = plugin.update("faint", &click("select"), &doc).unwrap();
-    assert!(matches!(
-        &actions[..],
-        [Action::Status(_), Action::Select(_)]
-    ));
+    let ran = plugin.update("faint", &click("select"), &doc).unwrap();
+    assert!(matches!(&ran.actions[..], [Action::Status(_)]));
+    assert_eq!(selected(&ran.edits).len(), SPLATS - 2);
     let Err(CallError::Plugin(why)) = plugin.update("faint", &click("nope"), &doc) else {
         panic!("an error from the plugin");
     };

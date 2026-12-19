@@ -17,48 +17,49 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-use crate::exports::gausswerk::plugin::formats::MeshFormatInfo;
+use gausswerk_plugin::prelude::*;
+
 use crate::gausswerk::plugin::files::Resolver;
-use crate::gausswerk::plugin::host::log;
 use crate::gausswerk::plugin::mesh_io::{
     AlphaMode, Material, MeshBuilder, MeshScene, Node, Texture, TextureRef, Vertices, Wrap,
 };
-use crate::gausswerk::plugin::splat_io::Output;
+use crate::gausswerk::plugin::splat_io::{Output, Source};
 
 /// Triangles sent to or read from the host per call.
 const TRIANGLES: u32 = 1 << 15;
 
-pub(crate) fn mesh_formats() -> Vec<MeshFormatInfo> {
-    let info = |id: &str, name: &str, magic: &[u8], can_write| MeshFormatInfo {
-        id: id.into(),
-        name: name.into(),
-        extensions: vec![id.into()],
-        magic: magic.to_vec(),
-        can_read: true,
-        can_write,
-        writes_y_up: true,
-    };
-    let mut formats = vec![
-        // Text STL files start with "solid", but so do some binary
-        // ones: by extension only.
-        info("stl", "STL (ASCII)", b"", true),
-        info("gwlist", "Mesh list (.gwlist)", b"gwlist", false),
-    ];
+pub(crate) fn register(app: &Registrar) -> Result<(), String> {
+    let stl = app.add_mesh_format("stl", "STL (ASCII)", &["stl".into()], true, true)?;
+    // Binary STL files may start with "solid" too: read as text, they fail
+    // with a message saying binary STL isn't read.
+    stl.set_magic(b"solid");
+    // STL says nothing of which way is up (printers' files are Z up): the
+    // scene is written with its own axes.
+    stl.set_y_up(false)?;
+    let list = app.add_mesh_format(
+        "gwlist",
+        "Mesh list (.gwlist)",
+        &["gwlist".into()],
+        true,
+        false,
+    )?;
+    list.set_magic(b"gwlist");
     if cfg!(feature = "misbehave") {
-        formats.push(MeshFormatInfo {
-            extensions: vec!["misbehave-mesh".into()],
-            ..info("misbehave", "Misbehaving mesh", b"misbehave-mesh:", false)
-        });
+        let extensions = ["misbehave-mesh".into()];
+        let misbehaving =
+            app.add_mesh_format("misbehave", "Misbehaving mesh", &extensions, true, false)?;
+        misbehaving.set_magic(b"misbehave-mesh:");
     }
-    formats
+    Ok(())
 }
 
 pub(crate) fn read_mesh(
     format: String,
-    data: Vec<u8>,
+    file: &Source,
     out: &MeshBuilder,
     files: &Resolver,
 ) -> Result<(), String> {
+    let data = Reader::read_all(file)?;
     match format.as_str() {
         "stl" => {
             let mesh = out.add_mesh(&stl_name(&data))?;

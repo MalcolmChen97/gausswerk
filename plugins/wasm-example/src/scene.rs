@@ -15,8 +15,10 @@ use gausswerk_plugin::editing::{
     add_measurement, change_measurement, commit_transform, move_scene, open_step,
     remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
-use gausswerk_plugin::host::{LayerKind, Measurement, SettingValue, SplatState};
+use gausswerk_plugin::host::{Measurement, SettingValue, SplatState};
 use gausswerk_plugin::prelude::*;
+
+use crate::menu;
 
 /// Where Hide Other Layers keeps the layers it hid: their indices, by
 /// commas.
@@ -27,27 +29,25 @@ static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// A low, warm sun that casts shadows: the settings with one label in a
 /// row are one undo step.
-pub(crate) fn golden_hour() -> Result<Vec<Action>, String> {
+pub(crate) fn golden_hour() -> Result<(), String> {
     let label = "Golden Hour";
     set_setting("lighting.sun", &SettingValue::Flag(true), label)?;
     set_setting("lighting.sun-elevation", &SettingValue::Number(8.0), label)?;
     let warm = SettingValue::Color((1.0, 0.55, 0.25));
     set_setting("lighting.sun-color", &warm, label)?;
     set_setting("lighting.shadows", &SettingValue::Flag(true), label)?;
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Scales the scene to meters once its units are known (measured): a move
 /// of the scene and its units as one undo step, as the app's Set length
 /// makes them.
-pub(crate) fn scale_to_meters(doc: &Document) -> Result<Vec<Action>, String> {
+pub(crate) fn scale_to_meters(doc: &Document) -> Result<(), String> {
     let Some(per_meter) = doc.units_per_meter() else {
         return Err("the scene's units aren't known: measure a known length first".into());
     };
     if per_meter == 1.0 {
-        return Ok(vec![Action::Status(
-            "The scene is in meters already".into(),
-        )]);
+        return app_control::status("The scene is in meters already");
     }
     // Bound to a name: `let _ = ..` would drop the handle, and close the
     // step, at once. Dropping it closes the step, as the call's end would.
@@ -55,14 +55,14 @@ pub(crate) fn scale_to_meters(doc: &Document) -> Result<Vec<Action>, String> {
     move_scene(&[1.0, 0.0, 0.0, 0.0], 1.0 / per_meter, &[0.0; 3], "Scale")?;
     set_units(Some(1.0), "Units")?;
     drop(step);
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// For the host's tests: reads the exposure and the measurements, keeps a
 /// distance and a height, renames the first and removes the second, and
 /// brightens by a stop. Then asks for a setting the app hasn't, which
 /// fails: its error is the status, with what was read.
-pub(crate) fn light_and_measure(doc: &Document) -> Result<Vec<Action>, String> {
+pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
     let Some(SettingValue::Number(exposure)) = doc.setting("lighting.exposure") else {
         return Err("no exposure".into());
     };
@@ -93,40 +93,42 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<Vec<Action>, String> {
         "Brighter",
     )?;
     let failed = set_setting("lighting.fog", &SettingValue::Flag(true), "Fog").unwrap_err();
-    Ok(vec![Action::Status(format!(
-        "exposure {exposure}, {kept} kept; {failed}"
-    ))])
+    app_control::status(&format!("exposure {exposure}, {kept} kept; {failed}"))
 }
 
 /// Hides each shown layer but the active one, and keeps which.
-pub(crate) fn hide_others(doc: &Document) -> Result<Vec<Action>, String> {
+pub(crate) fn hide_others(doc: &Document) -> Result<(), String> {
     let label = "Hide Other Layers";
     let active = doc.active_layer();
     let mut hidden = Vec::new();
-    for (i, layer) in doc.layers().iter().enumerate() {
-        let i = i as u32;
-        if i != active && layer.visible && !layer.removed {
+    for i in 0..doc.layer_count() {
+        let Some(layer) = doc.layer(i) else {
+            continue;
+        };
+        if i != active && layer.visible() && !layer.removed() {
             set_layer_visible(i, false, label)?;
             hidden.push(i.to_string());
         }
     }
     if hidden.is_empty() {
         notify(Notice::Info, "No other layer is shown")?;
-        return Ok(Vec::new());
+        return Ok(());
     }
     set_plugin_data(HIDDEN, None, Some(&hidden.join(",")), label)?;
     notify(Notice::Done, &format!("Hid {} layers", hidden.len()))?;
-    Ok(Vec::new())
+    menu::can_show_hidden(true);
+    Ok(())
 }
 
 /// Shows the layers Hide Other Layers hid, and frames the scene.
-pub(crate) fn show_hidden(doc: &Document) -> Result<Vec<Action>, String> {
+pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
     let label = "Show Hidden Layers";
     let Some(hidden) = doc.plugin_data(HIDDEN, None) else {
         notify(Notice::Info, "Hide Other Layers hid nothing")?;
-        return Ok(Vec::new());
+        menu::can_show_hidden(false);
+        return Ok(());
     };
-    let count = doc.layers().len() as u32;
+    let count = doc.layer_count();
     let layers = hidden.split(',').filter_map(|i| i.parse::<u32>().ok());
     for layer in layers.filter(|&l| l < count) {
         set_layer_visible(layer, true, label)?;
@@ -134,13 +136,14 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<Vec<Action>, String> {
     set_plugin_data(HIDDEN, None, None, label)?;
     move_camera("frame-scene")?;
     notify(Notice::Done, "Showed the hidden layers")?;
-    Ok(Vec::new())
+    menu::can_show_hidden(false);
+    Ok(())
 }
 
 /// Asks the app for one of each request: the first layer, Box Select, a
 /// camera move, a move of what's selected by (1, 0, 0) and a notice; and
 /// says why a camera move it doesn't know fails.
-pub(crate) fn ask_app() -> Result<Vec<Action>, String> {
+pub(crate) fn ask_app() -> Result<(), String> {
     set_active_layer(0)?;
     set_tool(Some("Box Select"))?;
     move_camera("frame-selection")?;
@@ -152,27 +155,29 @@ pub(crate) fn ask_app() -> Result<Vec<Action>, String> {
     commit_transform(&delta, "Move Right")?;
     notify(Notice::Info, "Asked the app")?;
     let spin = move_camera("spin").err().unwrap_or_default();
-    Ok(vec![Action::Status(spin)])
+    app_control::status(&spin)
 }
 
-/// Keeps what `events` say happened, the last 20.
-pub(crate) fn hear(events: Vec<AppEvent>) {
+/// Keeps what happened, the last 20 events.
+pub(crate) fn hear(happened: Happened) {
     let mut heard = HEARD.lock().unwrap();
-    heard.extend(events.iter().map(|e| format!("{:?}", e.happened())));
+    heard.push(format!("{happened:?}"));
     let over = heard.len().saturating_sub(20);
     heard.drain(..over);
 }
 
 /// The events heard, by "; ".
-pub(crate) fn heard() -> Vec<Action> {
-    vec![Action::Status(HEARD.lock().unwrap().join("; "))]
+pub(crate) fn heard() -> Result<(), String> {
+    app_control::status(&HEARD.lock().unwrap().join("; "))
 }
 
 /// The layers (each with its kind, splat count and whether it's shown),
 /// the active one and where its origin is, the splats hidden, locked and
 /// deleted, and the scene's scale.
-pub(crate) fn describe(doc: &Document) -> Vec<Action> {
-    let layers = doc.layers();
+pub(crate) fn describe(doc: &Document) -> Result<(), String> {
+    let layers: Vec<Layer> = (0..doc.layer_count())
+        .filter_map(|i| doc.layer(i))
+        .collect();
     let mut counts = vec![0u32; layers.len()];
     let (mut hidden, mut locked, mut deleted) = (0, 0, 0);
     for (start, count) in chunks(doc.splat_count()) {
@@ -190,27 +195,28 @@ pub(crate) fn describe(doc: &Document) -> Vec<Action> {
     let listed: Vec<String> = layers
         .iter()
         .zip(&counts)
-        .filter(|(l, _)| !l.removed)
+        .filter(|(l, _)| !l.removed())
         .map(|(l, n)| {
-            let what = match l.kind {
+            let what = match l.kind() {
                 LayerKind::Splats => format!("{n} splats"),
                 LayerKind::Meshes => "meshes".into(),
+                LayerKind::Other => l.kind_name(),
             };
-            let shown = if l.visible { "" } else { ", hidden" };
-            format!("{} ({what}{shown})", l.name)
+            let shown = if l.visible() { "" } else { ", hidden" };
+            format!("{} ({what}{shown})", l.name())
         })
         .collect();
     let active = match layers.get(doc.active_layer() as usize) {
         // The translation is the matrix's last column.
-        Some(l) => format!("{} at {:?}", l.name, &l.transform[12..15]),
+        Some(l) => format!("{} at {:?}", l.name(), &l.transform()[12..15]),
         None => "none".into(),
     };
     let scale = match doc.units_per_meter() {
         Some(units) => format!("{units} units a meter"),
         None => "scale unknown".into(),
     };
-    vec![Action::Status(format!(
+    app_control::status(&format!(
         "{}; active: {active}; {hidden} hidden, {locked} locked, {deleted} deleted; {scale}",
         listed.join(", ")
-    ))]
+    ))
 }

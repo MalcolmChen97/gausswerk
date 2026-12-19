@@ -1,155 +1,145 @@
-//! Viewport tools: the app sends each what the pointer does (`input`), and
-//! it answers with a stroke for the GPU to find splats with, and marks to
-//! draw. The Erase Brush has its strokes' hits handed back (`hits`) and
-//! deletes them, showing them red while it's dragged (`preview-hits`);
-//! Band Select has the app select what its box covers. The Erase Brush's
-//! options are kept between sessions (`tool-settings`), and [ and ] change
-//! its size (`tool-keys`). The Tape Measure asks the GPU for the surface
-//! under the pointer (`pick-surface`, answered in `picked`) and measures
-//! between two clicks; Enter keeps the measurement in the scene
-//! (`add-measurement`). Box Select 3D is in `box_select.rs`; its calls are
+//! Viewport tools: the app sends each what the pointer and its keys do
+//! (`input`), and it asks for strokes for the GPU to find splats with, and
+//! draws its marks when the app asks (`marks`, asked again after a call
+//! that calls `redraw`). The Erase Brush has its strokes' hits handed back
+//! (`hits`) and deletes them, showing them red while it's dragged (a
+//! stroke's `preview`); Band Select has the app select what its box
+//! covers. The Erase Brush's options are kept between sessions, and [ and ]
+//! change its size (`add-key`). The Tape Measure asks the GPU for the
+//! surface under the pointer (`pick-surface`, answered in `picked`) and
+//! measures along the points clicked, with each part's length beside it;
+//! it takes the app's undo, redo, Escape and Enter while it has points
+//! (`set-takes`, answered in `command`): Ctrl+Z takes the last point back,
+//! Escape drops them, and Enter or its Apply button keeps the path in the
+//! scene (`add-measurement`), as does picking another tool
+//! (`deactivate`). Box Select 3D is in `box_select.rs`; its calls are
 //! passed on from here.
 
 use std::sync::Mutex;
 
-use crate::exports::gausswerk::plugin::panels::{Event, Slider, Value, Widget, WidgetKind};
-use crate::exports::gausswerk::plugin::roles::Role;
-use crate::exports::gausswerk::plugin::tools::KeyEvent;
-use crate::exports::gausswerk::plugin::tools::SurfacePick;
-use crate::exports::gausswerk::plugin::tools::{
-    Camera, Circle, Mark, Path, Pointer, PointerKind, Response, ScreenShape, Stroke, StrokeUse,
-    ToolGroup, ToolInfo,
-};
+use gausswerk_plugin::prelude::*;
+
+use crate::box_select;
 use crate::gausswerk::plugin::editing::{StateChange, add_measurement, change_states};
-use crate::gausswerk::plugin::host::{Measurement, log};
+use crate::gausswerk::plugin::host::Measurement;
 use crate::gausswerk::plugin::tool_control::{
-    Gizmo, GizmoModes, GizmoOrientation, GizmoTransform, HitPaint, hide_gizmo, pick_surface,
-    preview_hits, show_gizmo,
+    GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfacePick, hide_gizmo, pick_surface,
+    redraw, show_gizmo, stroke,
 };
-use crate::gausswerk::plugin::types::{Action, Line, Marker, Rgba, SelectionMode};
-use crate::{Document, box_select, thousands, widget};
+use crate::thousands;
 
-const YELLOW: (f32, f32, f32, f32) = (1.0, 0.8, 0.1, 1.0);
+const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
 
-/// The Erase Brush: its options, and where the pointer was at the last
-/// step of the stroke under way.
+/// The Erase Brush: its options, where the pointer is, and where it was at
+/// the last step of the stroke under way.
 struct Brush {
     /// The radius, in points.
     size: f64,
     hide: bool,
-    last: Option<(f32, f32)>,
+    /// Where its circle is drawn: none while the pointer is elsewhere.
+    at: Option<Pixel>,
+    last: Option<Pixel>,
+    /// The viewport's pixels per point, which size the circle in pixels.
+    pixels_per_point: f32,
 }
 
 static BRUSH: Mutex<Brush> = Mutex::new(Brush {
     size: 20.0,
     hide: false,
+    at: None,
     last: None,
+    pixels_per_point: 1.0,
 });
 
-/// Where Band Select's drag started (y), and the mode it started with.
-static BAND: Mutex<Option<(f32, SelectionMode)>> = Mutex::new(None);
+/// Band Select: where its drag started (y) with the mode it started with,
+/// where the pointer is, and the viewport's width.
+struct Band {
+    start: Option<(f32, SelectionMode)>,
+    at: Option<Pixel>,
+    width: f32,
+}
 
-type Point = (f32, f32, f32);
+static BAND: Mutex<Band> = Mutex::new(Band {
+    start: None,
+    at: None,
+    width: 0.0,
+});
 
-/// The Tape Measure: the points clicked, and the surface under the
-/// pointer.
+/// The Tape Measure: the points clicked, those Ctrl+Z took back (for
+/// Ctrl+Y), and the surface under the pointer.
 struct Tape {
-    /// None, the first end, or both.
-    ends: Vec<Point>,
+    points: Vec<Point>,
+    taken_back: Vec<Point>,
     hover: Option<Point>,
-    /// How the scene was seen at the last pointer event, to put the
-    /// distance's label in the view.
-    camera: Option<Camera>,
 }
 
 static TAPE: Mutex<Tape> = Mutex::new(Tape {
-    ends: Vec::new(),
+    points: Vec::new(),
+    taken_back: Vec::new(),
     hover: None,
-    camera: None,
 });
+
+/// The Tape Measure's handle, kept to say which of the app's commands it
+/// takes as its points come and go.
+static TAPE_TOOL: Mutex<Option<Tool>> = Mutex::new(None);
 
 /// The Tape Measure's tags for its picks: which one an answer is for.
 const HOVER: u32 = 0;
 const CLICK: u32 = 1;
 
-pub(crate) fn tools() -> Vec<ToolInfo> {
-    let mut tools = vec![
-        ToolInfo {
-            id: "erase".into(),
-            name: "Erase Brush".into(),
-            group: ToolGroup::Paint,
-            icon: Some("eraser".into()),
-            hint: Some("Drag: delete the splats (or hide them) · [ / ]: brush size".into()),
-            shortcut: Some("x".into()),
-            selects: false,
-            keys: Vec::new(),
-        },
-        ToolInfo {
-            id: "band".into(),
-            name: "Band Select".into(),
-            group: ToolGroup::Select,
-            icon: Some("rows".into()),
-            hint: Some("Drag up or down: select a band across the view".into()),
-            shortcut: None,
-            selects: true,
-            keys: Vec::new(),
-        },
-        ToolInfo {
-            id: "tape".into(),
-            // Not "Measure": the app's own tool has that name.
-            name: "Tape Measure".into(),
-            group: ToolGroup::Other,
-            icon: Some("ruler".into()),
-            hint: Some("Click two points: measure between them · Enter: keep it".into()),
-            shortcut: None,
-            selects: false,
-            keys: Vec::new(),
-        },
-        box_select::info(),
-    ];
+/// Adds the tools, and the Mark Test with the `misbehave` feature.
+pub(crate) fn register(app: &Registrar) -> Result<(), String> {
+    let erase = app.add_tool("erase", "Erase Brush")?;
+    // On the rail with cleaning up, though it paints.
+    erase.set_role("clean-up")?;
+    erase.set_icon("eraser")?;
+    erase.set_hint("Drag: delete the splats (or hide them)");
+    erase.set_shortcut("x")?;
+    erase.add_key("[", "smaller")?;
+    erase.add_key("]", "larger")?;
+
+    let band = app.add_tool("band", "Band Select")?;
+    band.set_role("select")?;
+    band.set_icon("rows")?;
+    band.set_hint("Drag up or down: select a band across the view");
+    band.set_selects(true);
+
+    // Not "Measure": the app's own tool has that name.
+    let tape = app.add_tool("tape", "Tape Measure")?;
+    tape.set_role("measure")?;
+    tape.set_icon("ruler")?;
+    tape.set_hint("Click: add a point to the path");
+    *TAPE_TOOL.lock().unwrap() = Some(tape);
+
+    box_select::register(app)?;
     if cfg!(feature = "misbehave") {
-        tools.push(ToolInfo {
-            id: "marks".into(),
-            name: "Mark Test".into(),
-            group: ToolGroup::Other,
-            icon: None,
-            hint: None,
-            // Box Select's.
-            shortcut: Some("Q".into()),
-            selects: false,
-            keys: Vec::new(),
-        });
+        register_mark_test(app)?;
     }
-    for tool in &mut tools {
-        tool.keys = keys(&tool.id);
-    }
-    tools
+    Ok(())
 }
 
-pub(crate) fn input(tool: String, pointer: Pointer, _doc: &Document) -> Result<Response, String> {
+pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<(), String> {
     match tool.as_str() {
-        "erase" => Ok(erase(&pointer)),
-        "band" => Ok(band(&pointer)),
-        "tape" => tape(pointer),
-        box_select::ID => box_select::input(pointer),
-        "marks" => marks(&pointer),
+        "erase" => erase(input),
+        "band" => band(input),
+        "tape" => tape(input),
+        box_select::ID => box_select::input(input, doc),
+        "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
     }
 }
 
-pub(crate) fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<Action>, String> {
-    // GPU work, done after the hits' edits.
+pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(), String> {
+    let hits = gausswerk_plugin::read_stroke_hits(hits);
     if tool == "marks" && cfg!(feature = "misbehave") {
         // Not in `hits`: there's no pointer to pick under.
         let refused = pick_surface((0.0, 0.0), 0).err().unwrap_or_default();
-        return Ok(vec![
-            Action::SetSplatColors(None),
-            crate::menu::select_above(0.5, "Select Brighter than Grey"),
-            Action::Status(format!("{} hits ({refused})", hits.len())),
-        ]);
+        app_control::clear_splat_colors()?;
+        crate::menu::select_above(0.5, "Select Brighter than Grey")?;
+        return app_control::status(&format!("{} hits ({refused})", hits.len()));
     }
     if tool != "erase" || hits.is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
     }
     let hide = BRUSH.lock().unwrap().hide;
     let (change, done) = match hide {
@@ -158,56 +148,98 @@ pub(crate) fn hits(tool: String, hits: Vec<u32>, _doc: &Document) -> Result<Vec<
     };
     change_states(&hits, change, "Erase")?;
     let n = thousands(hits.len() as u32);
-    Ok(vec![Action::Status(format!("{n} splats {done}"))])
+    app_control::status(&format!("{n} splats {done}"))
 }
 
-pub(crate) fn deactivate(tool: String) {
+pub(crate) fn command(tool: String, name: String, _doc: &Document) -> Result<(), String> {
+    if tool != "tape" {
+        return Err(format!("{tool} takes no {name}"));
+    }
+    let mut tape = TAPE.lock().unwrap();
+    match name.as_str() {
+        "undo" => {
+            let point = tape.points.pop().ok_or("no point to take back")?;
+            tape.taken_back.push(point);
+        }
+        "redo" => {
+            let point = tape.taken_back.pop().ok_or("no point to put back")?;
+            tape.points.push(point);
+        }
+        "cancel" => {
+            tape.points.clear();
+            tape.taken_back.clear();
+        }
+        "apply" => {
+            keep(&tape.points)?;
+            tape.points.clear();
+            tape.taken_back.clear();
+        }
+        _ => return Err(format!("the Tape Measure takes no {name}")),
+    }
+    takes(&tape)?;
+    redraw()
+}
+
+/// Another tool was picked: the Tape Measure keeps its path, as Enter
+/// would.
+pub(crate) fn deactivate(tool: String, _doc: &Document) -> Result<(), String> {
     match tool.as_str() {
-        "erase" => BRUSH.lock().unwrap().last = None,
-        "band" => *BAND.lock().unwrap() = None,
+        "erase" => {
+            let mut brush = BRUSH.lock().unwrap();
+            brush.last = None;
+            brush.at = None;
+        }
+        "band" => {
+            let mut band = BAND.lock().unwrap();
+            band.start = None;
+            band.at = None;
+        }
         "tape" => {
             let mut tape = TAPE.lock().unwrap();
-            tape.ends.clear();
+            if tape.points.len() >= 2 {
+                keep(&tape.points)?;
+            }
+            tape.points.clear();
+            tape.taken_back.clear();
             tape.hover = None;
+            takes(&tape)?;
         }
         box_select::ID => box_select::deactivate(),
         _ => {}
     }
+    Ok(())
 }
 
-pub(crate) fn options(tool: String) -> Vec<Widget> {
+pub(crate) fn options(tool: String, ui: &Ui) -> Result<(), String> {
     if tool == box_select::ID {
-        return box_select::options();
+        return box_select::options(ui);
     }
     if tool != "erase" {
-        return Vec::new();
+        return Ok(());
     }
     let brush = BRUSH.lock().unwrap();
-    vec![
-        widget(
-            "size",
-            "Size",
-            WidgetKind::Slider(Slider {
-                value: brush.size,
-                min: 2.0,
-                max: 200.0,
-                logarithmic: true,
-            }),
-        ),
-        widget("hide", "Hide instead", WidgetKind::Checkbox(brush.hide)),
-    ]
+    let size = ui.slider("size", "Size", brush.size, 2.0, 200.0);
+    size.set_logarithmic(true)?;
+    size.set_decimals(0)?;
+    size.set_suffix(" pt")?;
+    ui.checkbox("hide", "Hide instead", brush.hide);
+    Ok(())
 }
 
-pub(crate) fn set_option(tool: String, event: Event) {
+pub(crate) fn set_option(tool: String, event: &Event) -> Result<(), String> {
     if tool == box_select::ID {
         return box_select::set_option(event);
     }
     let mut brush = BRUSH.lock().unwrap();
-    match (tool.as_str(), event.id.as_str(), event.value) {
-        ("erase", "size", Value::Number(size)) => brush.size = size.clamp(2.0, 200.0),
-        ("erase", "hide", Value::Toggled(on)) => brush.hide = on,
-        _ => {}
+    match (tool.as_str(), event.id().as_str()) {
+        ("erase", "size") => {
+            let size = event.number().ok_or("not a number")?;
+            brush.size = size.clamp(2.0, 200.0);
+        }
+        ("erase", "hide") => brush.hide = event.on().ok_or("not a toggle")?,
+        (_, id) => return Err(format!("no option {id}")),
     }
+    Ok(())
 }
 
 // As the Opacity Filter's: a line of numbers, a version first.
@@ -241,39 +273,7 @@ pub(crate) fn load_tool_settings(tool: String, saved: String) {
     }
 }
 
-/// The keys of its own tool `tool` hears.
-fn keys(tool: &str) -> Vec<String> {
-    let keys: &[&str] = match tool {
-        "erase" => &["[", "]"],
-        "tape" => &["enter"],
-        box_select::ID => &[
-            "enter",
-            "c",
-            "delete",
-            "arrow-left",
-            "arrow-right",
-            "arrow-up",
-            "arrow-down",
-        ],
-        // For the host's tests: one of the app's keys, one of its
-        // shortcut letters, and keys a tool can't have.
-        "marks" if cfg!(feature = "misbehave") => &["delete", "H", "escape", "d", "f5"],
-        _ => &[],
-    };
-    keys.iter().map(|&k| k.into()).collect()
-}
-
-pub(crate) fn key(tool: String, event: KeyEvent, doc: &Document) -> Result<Response, String> {
-    match tool.as_str() {
-        "erase" => Ok(erase_key(&event)),
-        "tape" => tape_key(&event),
-        box_select::ID => box_select::key(event, doc),
-        "marks" => marks_key(&event),
-        _ => Err(format!("no tool {tool}")),
-    }
-}
-
-pub(crate) fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result<Response, String> {
+pub(crate) fn picked(tool: String, pick: &SurfacePick, _doc: &Document) -> Result<(), String> {
     if tool == box_select::ID {
         return box_select::picked(pick);
     }
@@ -281,205 +281,174 @@ pub(crate) fn picked(tool: String, pick: SurfacePick, _doc: &Document) -> Result
         return Err(format!("no picks for {tool}"));
     }
     let mut tape = TAPE.lock().unwrap();
-    let mut actions = Vec::new();
-    match (pick.tag, pick.point) {
+    match (pick.tag(), pick.point()) {
         (HOVER, point) => tape.hover = point,
         (CLICK, Some(point)) => {
-            // A third click starts again.
-            if tape.ends.len() == 2 {
-                tape.ends.clear();
-            }
-            tape.ends.push(point);
-            if let [a, b] = tape.ends[..] {
-                let d = distance(a, b);
-                actions.push(Action::Status(format!("Distance: {d:.3}")));
+            tape.points.push(point);
+            tape.taken_back.clear();
+            takes(&tape)?;
+            if tape.points.len() >= 2 {
+                app_control::status(&format!("Length: {:.3}", length(&tape.points)))?;
             }
         }
-        (CLICK, None) => actions.push(Action::Status("Nothing solid there".into())),
+        (CLICK, None) => app_control::status("Nothing solid there")?,
         (tag, _) => return Err(format!("no pick tagged {tag}")),
     }
-    Ok(Response {
-        actions,
-        stroke: None,
-        marks: tape_marks(&tape),
-    })
+    redraw()
 }
 
-/// The tools whose role on the app's rail isn't their group's: the eraser
-/// is for cleaning up, though it paints, and the tape for measuring.
-pub(crate) fn roles() -> Vec<(String, Role)> {
-    vec![
-        ("erase".into(), Role::CleanUp),
-        ("tape".into(), Role::Measure),
-    ]
-}
-
-/// Tool `tool`'s marks, asked for outside its calls: Box Select 3D's,
-/// whose count is heard in `answered`; the others keep theirs.
-pub(crate) fn tool_marks(tool: String, camera: Camera) -> Result<Option<Vec<Mark>>, String> {
-    Ok(match tool.as_str() {
-        box_select::ID => box_select::marks(camera),
-        _ => None,
-    })
-}
-
-pub(crate) fn gizmo_moved(
-    tool: String,
-    transform: GizmoTransform,
-    done: bool,
-    _doc: &Document,
-) -> Result<Response, String> {
+pub(crate) fn gizmo_moved(tool: String, drag: &GizmoDrag, _doc: &Document) -> Result<(), String> {
     match tool.as_str() {
-        box_select::ID => Ok(box_select::gizmo_moved(transform, done)),
-        "marks" => marks_gizmo(done),
+        box_select::ID => box_select::gizmo_moved(drag),
+        "marks" => mark_test_gizmo(drag.done()),
         _ => Err(format!("no gizmo for {tool}")),
     }
 }
 
-/// A line in the scene, `width` points wide.
-pub(crate) fn scene_line(a: Point, b: Point, width: f32, color: Rgba) -> Mark {
-    Mark::SceneLine(Line { a, b, width, color })
+/// Draws tool `tool`'s marks from what its calls left.
+pub(crate) fn marks(tool: String, camera: &Camera, painter: &Painter) -> Result<(), String> {
+    match tool.as_str() {
+        "erase" => {
+            let brush = BRUSH.lock().unwrap();
+            if let Some(at) = brush.at {
+                circle(painter, at, brush.radius())?;
+            }
+            Ok(())
+        }
+        "band" => band_marks(&BAND.lock().unwrap(), painter),
+        "tape" => tape_marks(&TAPE.lock().unwrap(), camera, painter),
+        box_select::ID => box_select::marks(camera, painter),
+        "marks" => mark_test_marks(painter),
+        _ => Ok(()),
+    }
 }
 
-/// A dot in the scene, `radius` points across.
-pub(crate) fn scene_marker(center: Point, radius: f32, color: Rgba) -> Mark {
-    Mark::SceneMarker(Marker {
-        center,
-        radius,
-        color,
-    })
+/// A line in the scene, `width` points wide.
+pub(crate) fn scene_line(
+    painter: &Painter,
+    a: Point,
+    b: Point,
+    width: f32,
+    color: Rgba,
+) -> Result<(), String> {
+    let line = painter.scene_line(a, b);
+    line.set_width(width)?;
+    line.set_color(color);
+    Ok(())
 }
 
 /// A circle in pixels, outlined.
-fn circle(center: (f32, f32), radius: f32) -> Mark {
-    Mark::Circle(Circle {
-        center,
-        radius,
-        line_width: 1.5,
-        color: YELLOW,
-        fill: None,
-    })
+fn circle(painter: &Painter, center: Pixel, radius: f32) -> Result<(), String> {
+    let circle = painter.circle(center, radius);
+    circle.set_color(YELLOW);
+    circle.set_width(1.5)
 }
 
-/// A capsule step of a stroke whose hits come back to `hits`.
-fn brush_step(a: (f32, f32), b: (f32, f32), radius: f32, begin: bool, finish: bool) -> Stroke {
-    Stroke {
-        shape: ScreenShape::Capsule((a, b, radius)),
-        mode: SelectionMode::Set,
-        begin,
-        finish,
-        purpose: StrokeUse::Tool,
+impl Brush {
+    /// The radius in pixels.
+    fn radius(&self) -> f32 {
+        self.size as f32 * self.pixels_per_point
     }
 }
 
 /// The Erase Brush: a circle follows the pointer, and a drag sends a
-/// capsule from the last position to this one at every move.
-fn erase(pointer: &Pointer) -> Response {
+/// capsule from the last position to this one at every move; [ and ]
+/// shrink and grow it, as they do the app's brushes.
+fn erase(input: &InputEvent) -> Result<(), String> {
     let mut brush = BRUSH.lock().unwrap();
-    let at = pointer.position;
-    let radius = brush.size as f32 * pointer.camera.pixels_per_point;
-    if pointer.kind == PointerKind::Press {
-        // What the stroke hits shows red until it's let go, and erased.
-        let red = HitPaint {
-            color: Some((1.0, 0.15, 0.1)),
-            tint: false,
-            strength: 0.8,
-            flatten: 1.0,
-            opacity: None,
-            only_selected: false,
-        };
-        if let Err(e) = preview_hits(red) {
-            log(&format!("no preview: {e}"));
+    brush.pixels_per_point = input.camera().pixels_per_point();
+    let kind = input.kind();
+    if kind == InputKind::KeyDown {
+        match input.key().as_deref() {
+            Some("[") => brush.size = (brush.size / 1.25).max(2.0),
+            Some("]") => brush.size = (brush.size * 1.25).min(200.0),
+            _ => {}
         }
     }
-    let stroke = match pointer.kind {
-        PointerKind::Press => Some(brush_step(at, at, radius, true, false)),
-        PointerKind::Drag => brush
-            .last
-            .map(|last| brush_step(last, at, radius, false, false)),
-        PointerKind::Release => brush
-            .last
-            .map(|last| brush_step(last, at, radius, false, true)),
-        PointerKind::Hover | PointerKind::Leave => None,
+    let at = input.position();
+    brush.at = if kind == InputKind::Leave {
+        None
+    } else {
+        at.or(brush.at)
     };
-    brush.last = match pointer.kind {
-        PointerKind::Press | PointerKind::Drag => Some(at),
-        _ => None,
+    let (Some(at), radius) = (at, brush.radius()) else {
+        return redraw();
     };
-    let marks = match pointer.kind {
-        PointerKind::Leave => Vec::new(),
-        _ => vec![circle(at, radius)],
-    };
-    Response {
-        actions: Vec::new(),
-        stroke,
-        marks,
-    }
-}
-
-/// The Erase Brush's keys: [ and ] shrink and grow it, as they do the
-/// app's brushes, and its circle shows the new size at once.
-fn erase_key(event: &KeyEvent) -> Response {
-    let mut brush = BRUSH.lock().unwrap();
-    match (event.pressed, event.key.as_str()) {
-        (true, "[") => brush.size = (brush.size / 1.25).max(2.0),
-        (true, "]") => brush.size = (brush.size * 1.25).min(200.0),
+    match (kind, brush.last) {
+        (InputKind::Press, _) => {
+            let step = stroke(&ScreenShape::Capsule((at, at, radius)), SelectionMode::Set)?;
+            step.begin();
+            step.for_tool();
+            // What the stroke hits shows red until it's let go, and erased.
+            let red = step.preview()?;
+            red.set_color(Some((1.0, 0.15, 0.1)))?;
+        }
+        (InputKind::Drag, Some(last)) => {
+            stroke(
+                &ScreenShape::Capsule((last, at, radius)),
+                SelectionMode::Set,
+            )?;
+        }
+        (InputKind::Release, Some(last)) => {
+            let step = stroke(
+                &ScreenShape::Capsule((last, at, radius)),
+                SelectionMode::Set,
+            )?;
+            step.finish();
+        }
         _ => {}
     }
-    let radius = brush.size as f32 * event.camera.pixels_per_point;
-    Response {
-        actions: Vec::new(),
-        stroke: None,
-        marks: event
-            .position
-            .map(|at| circle(at, radius))
-            .into_iter()
-            .collect(),
-    }
+    brush.last = matches!(kind, InputKind::Press | InputKind::Drag).then_some(at);
+    redraw()
 }
 
 /// Band Select: a box across the whole view, from where the drag started
 /// to the pointer, selected again at every move as the app's Box Select
 /// does.
-fn band(pointer: &Pointer) -> Response {
+fn band(input: &InputEvent) -> Result<(), String> {
     let mut band = BAND.lock().unwrap();
-    let (x, y) = pointer.position;
-    let width = pointer.camera.size.0;
-    let line = |y: f32| {
-        Mark::Path(Path {
-            points: vec![(0.0, y), (width, y)],
-            closed: false,
-            line_width: 1.0,
-            color: YELLOW,
-            fill: None,
-        })
+    band.width = input.camera().size().0;
+    let kind = input.kind();
+    band.at = match kind {
+        InputKind::Leave => None,
+        _ => input.position().or(band.at),
     };
-    if pointer.kind == PointerKind::Press {
-        *band = Some((y, pointer.mode));
-    }
-    let Some((top, mode)) = *band else {
-        let marks = match pointer.kind {
-            PointerKind::Leave => Vec::new(),
-            _ => vec![line(y)],
-        };
-        return Response {
-            actions: Vec::new(),
-            stroke: None,
-            marks,
-        };
+    let Some((_, y)) = band.at else {
+        return redraw();
     };
-    let finish = pointer.kind == PointerKind::Release;
-    if finish || pointer.kind == PointerKind::Leave {
-        *band = None;
+    if kind == InputKind::Press {
+        band.start = Some((y, input.mode()));
     }
-    let corners = [(0.0, top), (width, top), (width, y), (0.0, y)];
-    let mut marks = vec![Mark::Path(Path {
-        points: corners.to_vec(),
-        closed: true,
-        line_width: 1.0,
-        color: YELLOW,
-        fill: Some((1.0, 0.8, 0.1, 0.08)),
-    })];
+    // Nothing for a press: a band of no height.
+    if let (Some((top, mode)), InputKind::Drag | InputKind::Release) = (band.start, kind) {
+        let step = stroke(&ScreenShape::Rect(((0.0, top), (band.width, y))), mode)?;
+        step.begin();
+        if kind == InputKind::Release {
+            step.finish();
+        }
+    }
+    if matches!(kind, InputKind::Release | InputKind::Leave) {
+        band.start = None;
+    }
+    redraw()
+}
+
+/// A line across the view at the pointer, or the band being dragged with
+/// its mode beside the pointer.
+fn band_marks(band: &Band, painter: &Painter) -> Result<(), String> {
+    let Some((x, y)) = band.at else {
+        return Ok(());
+    };
+    let Some((top, mode)) = band.start else {
+        painter
+            .path(&[(0.0, y), (band.width, y)], false)
+            .set_color(YELLOW);
+        return Ok(());
+    };
+    let corners = [(0.0, top), (band.width, top), (band.width, y), (0.0, y)];
+    let rect = painter.path(&corners, true);
+    rect.set_color(YELLOW);
+    rect.set_fill((1.0, 0.8, 0.1, 0.08))?;
     let badge = match mode {
         SelectionMode::Set => None,
         SelectionMode::Add => Some("Add"),
@@ -487,92 +456,111 @@ fn band(pointer: &Pointer) -> Response {
         SelectionMode::Intersect => Some("Intersect"),
     };
     if let Some(badge) = badge {
-        marks.push(Mark::Text(((x + 12.0, y + 12.0), badge.into(), YELLOW)));
+        painter.text((x + 12.0, y + 12.0), badge).set_color(YELLOW);
     }
-    Response {
-        actions: Vec::new(),
-        // Nothing for a press: a band of no height.
-        stroke: (pointer.kind != PointerKind::Press).then_some(Stroke {
-            shape: ScreenShape::Rect(((0.0, top), (width, y))),
-            mode,
-            begin: true,
-            finish,
-            purpose: StrokeUse::Select,
-        }),
-        marks,
-    }
+    Ok(())
 }
 
 /// The Tape Measure: the surface under the pointer is picked at every
 /// move (the app answers for where it is now, a frame or more later), and
 /// at a press; `picked` gets the answers.
-fn tape(pointer: Pointer) -> Result<Response, String> {
-    let mut tape = TAPE.lock().unwrap();
-    match pointer.kind {
-        PointerKind::Hover | PointerKind::Drag => pick_surface(pointer.position, HOVER)?,
-        PointerKind::Press => pick_surface(pointer.position, CLICK)?,
-        PointerKind::Release => {}
-        PointerKind::Leave => tape.hover = None,
+fn tape(input: &InputEvent) -> Result<(), String> {
+    let position = input.position();
+    match (input.kind(), position) {
+        (InputKind::Hover | InputKind::Drag, Some(at)) => pick_surface(at, HOVER),
+        (InputKind::Press, Some(at)) => pick_surface(at, CLICK),
+        (InputKind::Leave, _) => {
+            TAPE.lock().unwrap().hover = None;
+            redraw()
+        }
+        _ => Ok(()),
     }
-    tape.camera = Some(pointer.camera);
-    Ok(Response {
-        actions: Vec::new(),
-        stroke: None,
-        marks: tape_marks(&tape),
-    })
 }
 
-/// Enter keeps the tape in the scene, as the app's Measure tool keeps
-/// what it measured: listed under Measurements and saved with the project.
-fn tape_key(event: &KeyEvent) -> Result<Response, String> {
-    let tape = TAPE.lock().unwrap();
-    let mut actions = Vec::new();
-    if event.pressed && !event.repeat {
-        let [a, b] = tape.ends[..] else {
-            return Err("click two points to measure first".into());
-        };
-        let tape = Measurement {
-            name: format!("Tape {:.3}", distance(a, b)),
-            visible: true,
-            kind: "distance".into(),
-            points: vec![a, b],
-        };
-        add_measurement(&tape, "Keep Measurement")?;
-        actions.push(Action::Status("Kept under Measurements".into()));
-    }
-    Ok(Response {
-        actions,
-        stroke: None,
-        marks: tape_marks(&tape),
-    })
-}
-
-/// The ends as dots, the tape between them with its length, and the
-/// surface under the pointer (a tape to it from a lone first end).
-fn tape_marks(tape: &Tape) -> Vec<Mark> {
-    let mut marks: Vec<Mark> = tape
-        .ends
-        .iter()
-        .map(|&p| scene_marker(p, 5.0, YELLOW))
-        .collect();
-    let faint = (1.0, 0.8, 0.1, 0.6);
-    let line = match (&tape.ends[..], tape.hover) {
-        (&[a, b], _) => Some((a, b, 2.0, YELLOW)),
-        (&[a], Some(b)) => Some((a, b, 1.0, faint)),
-        _ => None,
+/// Says which of the app's commands the Tape Measure takes now, each with
+/// what it does: undo while it has a point to take back, redo while one
+/// was taken back, Escape while it has points, Enter and Apply from two.
+/// Without points, the keys are the app's again.
+fn takes(tape: &Tape) -> Result<(), String> {
+    let tool = TAPE_TOOL.lock().unwrap();
+    let Some(tool) = &*tool else {
+        return Ok(());
     };
-    if let Some((a, b, width, color)) = line {
-        marks.push(scene_line(a, b, width, color));
-        let middle = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0);
-        if let Some((x, y)) = tape.camera.as_ref().and_then(|c| to_pixel(c, middle)) {
-            let label = format!("{:.3}", distance(a, b));
-            marks.push(Mark::Text(((x + 8.0, y + 8.0), label, color)));
+    let some = !tape.points.is_empty();
+    tool.set_takes("undo", some.then_some("last point"))?;
+    tool.set_takes(
+        "redo",
+        (!tape.taken_back.is_empty()).then_some("point back"),
+    )?;
+    tool.set_takes("cancel", some.then_some("clear the path"))?;
+    tool.set_takes("apply", (tape.points.len() >= 2).then_some("Keep"))
+}
+
+/// Keeps the path in the scene, as the app's Measure tool keeps what it
+/// measured: listed under Measurements and saved with the project.
+fn keep(points: &[Point]) -> Result<(), String> {
+    if points.len() < 2 {
+        return Err("click two points to measure first".into());
+    }
+    let path = Measurement {
+        name: format!("Tape {:.3}", length(points)),
+        visible: true,
+        kind: "distance".into(),
+        points: points.to_vec(),
+    };
+    add_measurement(&path, "Keep Measurement")?;
+    app_control::status("Kept under Measurements")
+}
+
+/// The points as dots, the path between them with each part's length by
+/// its middle and the whole length by the last point, and the surface
+/// under the pointer (a faint line to it from the last point).
+fn tape_marks(tape: &Tape, camera: &Camera, painter: &Painter) -> Result<(), String> {
+    let faint = (1.0, 0.8, 0.1, 0.6);
+    for &p in &tape.points {
+        painter.scene_marker(p, 5.0).set_color(YELLOW);
+    }
+    let label = |at: Point, text: &str, color: Rgba| {
+        if let Some((x, y)) = to_pixel(camera, at) {
+            painter.text((x + 8.0, y + 8.0), text).set_color(color);
+        }
+    };
+    for pair in tape.points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        scene_line(painter, a, b, 2.0, YELLOW)?;
+        label(middle(a, b), &format!("{:.3}", distance(a, b)), YELLOW);
+    }
+    if let [_, _, _, ..] = tape.points[..] {
+        let last = tape.points[tape.points.len() - 1];
+        if let Some((x, y)) = to_pixel(camera, last) {
+            let total = format!("total {:.3}", length(&tape.points));
+            painter.text((x + 8.0, y - 22.0), &total).set_color(YELLOW);
         }
     }
-    if let Some(p) = tape.hover {
-        marks.push(scene_marker(p, 3.0, (1.0, 1.0, 1.0, 0.8)));
+    if let (Some(&last), Some(hover)) = (tape.points.last(), tape.hover) {
+        scene_line(painter, last, hover, 1.0, faint)?;
+        label(
+            middle(last, hover),
+            &format!("{:.3}", distance(last, hover)),
+            faint,
+        );
     }
-    marks
+    if let Some(p) = tape.hover {
+        painter.scene_marker(p, 3.0).set_color((1.0, 1.0, 1.0, 0.8));
+    }
+    Ok(())
+}
+
+fn middle(a: Point, b: Point) -> Point {
+    ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0, (a.2 + b.2) / 2.0)
+}
+
+/// The path's length, part by part.
+fn length(points: &[Point]) -> f32 {
+    points
+        .windows(2)
+        .map(|pair| distance(pair[0], pair[1]))
+        .sum()
 }
 
 pub(crate) fn distance(a: Point, b: Point) -> f32 {
@@ -580,33 +568,17 @@ pub(crate) fn distance(a: Point, b: Point) -> f32 {
     (d.0 * d.0 + d.1 * d.1 + d.2 * d.2).sqrt()
 }
 
-/// Where `camera` sees point `p`, in viewport pixels; `None` behind it.
-pub(crate) fn to_pixel(camera: &Camera, (x, y, z): Point) -> Option<(f32, f32)> {
-    // Column by column: element (row, col) is at `col * 4 + row`.
-    let times = |m: &[f32], v: [f32; 4]| -> [f32; 4] {
-        std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * v[col]).sum())
-    };
-    let clip = times(&camera.proj, times(&camera.view, [x, y, z, 1.0]));
-    if clip[3] <= 0.0 {
-        return None;
-    }
-    let (w, h) = camera.size;
-    let ndc = (clip[0] / clip[3], clip[1] / clip[3]);
-    Some(((ndc.0 + 1.0) / 2.0 * w, (1.0 - ndc.1) / 2.0 * h))
-}
+// The Mark Test, for the host's tests (the `misbehave` feature).
 
-/// For the host's tests: says which key went down or up, and deletes
-/// splat 2 on Delete.
-fn marks_key(event: &KeyEvent) -> Result<Response, String> {
-    if event.key == "delete" && event.pressed {
-        change_states(&[2], StateChange::Delete, "Delete")?;
-    }
-    let way = if event.pressed { "down" } else { "up" };
-    Ok(Response {
-        actions: vec![Action::Status(format!("{} {way}", event.key))],
-        stroke: None,
-        marks: Vec::new(),
-    })
+/// What the Mark Test's last pointer event left for `marks` to draw.
+static MARK_TEST: Mutex<Option<MarkTest>> = Mutex::new(None);
+
+#[derive(Clone, Copy)]
+enum MarkTest {
+    /// After a press: a mark of each kind.
+    Every(Pixel),
+    /// After a drag: a mark that isn't a number, which the app turns away.
+    NotANumber,
 }
 
 /// The Mark Test's gizmo: at the origin, unturned, unscaled.
@@ -616,114 +588,123 @@ const UNMOVED: GizmoTransform = GizmoTransform {
     scale: (1.0, 1.0, 1.0),
 };
 
-/// For the host's tests: a press draws one mark of each kind and shows a
-/// gizmo at the origin; a drag asks to delete splat 1 but answers with a
-/// mark that isn't a number, so nothing it asked for may be done; a
-/// release fails. A hover asks for gizmos that can't be shown.
-fn marks(pointer: &Pointer) -> Result<Response, String> {
-    if pointer.kind == PointerKind::Press {
-        show_gizmo(Gizmo {
-            transform: UNMOVED,
-            modes: GizmoModes::TRANSLATE,
-            orientation: GizmoOrientation::Global,
-        })?;
+/// Adds the Mark Test, asking on the way for a shortcut the app has (Box
+/// Select's) and keys a tool can't have, which fail, as the log says: a
+/// plugin that `?`s them isn't loaded.
+fn register_mark_test(app: &Registrar) -> Result<(), String> {
+    let test = app.add_tool("marks", "Mark Test")?;
+    let mut refused = vec![test.set_shortcut("q").err().unwrap_or_default()];
+    for key in ["delete", "h", "escape", "d", "f5"] {
+        refused.push(test.add_key(key, "").err().unwrap_or_default());
     }
-    let marks = match pointer.kind {
-        PointerKind::Press => vec![
-            Mark::Path(Path {
-                points: vec![(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)],
-                closed: true,
-                line_width: 1.0,
-                color: YELLOW,
-                fill: Some(YELLOW),
-            }),
-            circle(pointer.position, 5.0),
-            Mark::Text(((20.0, 20.0), "text".into(), YELLOW)),
-            scene_line((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW),
-            scene_marker((0.0, 1.0, 0.0), 4.0, YELLOW),
-        ],
-        PointerKind::Drag => {
-            change_states(&[1], StateChange::Delete, "Delete")?;
-            vec![circle((f32::NAN, 0.0), 5.0)]
+    log(&format!("Mark Test: {}", refused.join("; ")));
+    Ok(())
+}
+
+/// For the host's tests: a press asks for a mark of each kind and shows a
+/// gizmo at the origin, asking for handles it can't have too; a drag
+/// deletes splat 1 and asks for a mark that isn't a number; a release
+/// fails, so its edit isn't made. A hover asks for previews and gizmos
+/// that can't be shown. Delete deletes splat 2;
+/// each key says whether it went down or up.
+fn mark_test(input: &InputEvent) -> Result<(), String> {
+    let kind = input.kind();
+    if let (InputKind::KeyDown | InputKind::KeyUp, Some(key)) = (kind, input.key()) {
+        if key == "delete" && kind == InputKind::KeyDown {
+            change_states(&[2], StateChange::Delete, "Delete")?;
         }
-        PointerKind::Release => return Err("released".into()),
-        PointerKind::Hover | PointerKind::Leave => Vec::new(),
-    };
-    // A paint that isn't a number is refused, and the call carries on.
-    let bad = HitPaint {
-        color: None,
-        tint: false,
-        strength: f32::NAN,
-        flatten: 0.0,
-        opacity: None,
-        only_selected: false,
-    };
-    let mut refused = vec![preview_hits(bad).err().unwrap_or_default()];
-    // So are gizmos that can't be shown, each with its reason.
-    if pointer.kind == PointerKind::Hover {
-        let bad = [
-            (
+        let way = if kind == InputKind::KeyDown {
+            "down"
+        } else {
+            "up"
+        };
+        return app_control::status(&format!("{key} {way}"));
+    }
+    let mut refused = Vec::new();
+    match kind {
+        InputKind::Press => {
+            // Handles it can't have are refused, and leave those it has.
+            let gizmo = show_gizmo(UNMOVED)?;
+            gizmo.set_handles(&["translate".to_string()])?;
+            refused.push(gizmo.set_handles(&[]).err().unwrap_or_default());
+            let spin = gizmo.set_handles(&["spin".to_string()]);
+            refused.push(spin.err().unwrap_or_default());
+            *MARK_TEST.lock().unwrap() =
+                Some(MarkTest::Every(input.position().unwrap_or_default()));
+        }
+        InputKind::Drag => {
+            change_states(&[1], StateChange::Delete, "Delete")?;
+            *MARK_TEST.lock().unwrap() = Some(MarkTest::NotANumber);
+        }
+        InputKind::Release => {
+            *MARK_TEST.lock().unwrap() = None;
+            change_states(&[3], StateChange::Delete, "Delete")?;
+            return Err("released".into());
+        }
+        InputKind::Hover => {
+            // A preview outside a stroke's first step, and one that isn't a
+            // number, are refused; the call carries on.
+            let step = stroke(&ScreenShape::Click((0.0, 0.0)), SelectionMode::Set)?;
+            refused.push(step.preview().err().unwrap_or_default());
+            step.begin();
+            step.for_tool();
+            let preview = step.preview()?;
+            refused.push(preview.set_strength(f32::NAN).err().unwrap_or_default());
+            // So are gizmos that can't be shown, each with its reason.
+            let bad = [
                 GizmoTransform {
                     translation: (f32::NAN, 0.0, 0.0),
                     ..UNMOVED
                 },
-                GizmoModes::TRANSLATE,
-            ),
-            (
                 GizmoTransform {
                     rotation: (0.0, 0.0, 0.0, 0.0),
                     ..UNMOVED
                 },
-                GizmoModes::ROTATE,
-            ),
-            (
                 GizmoTransform {
                     scale: (1.0, 0.0, 1.0),
                     ..UNMOVED
                 },
-                GizmoModes::SCALE,
-            ),
-            (UNMOVED, GizmoModes::empty()),
-        ];
-        for (transform, modes) in bad {
-            let gizmo = Gizmo {
-                transform,
-                modes,
-                orientation: GizmoOrientation::Global,
-            };
-            refused.push(show_gizmo(gizmo).err().unwrap_or_default());
+            ];
+            for transform in bad {
+                refused.push(show_gizmo(transform).err().unwrap_or_default());
+            }
         }
+        _ => {}
     }
-    Ok(Response {
-        actions: vec![Action::Status(format!(
-            "{:?}; {}",
-            pointer.kind,
-            refused.join("; ")
-        ))],
-        stroke: None,
-        marks,
-    })
+    redraw()?;
+    app_control::status(&format!("{kind:?}; {}", refused.join("; ")))
+}
+
+/// The Mark Test's marks, as its last pointer event left them.
+fn mark_test_marks(painter: &Painter) -> Result<(), String> {
+    match *MARK_TEST.lock().unwrap() {
+        Some(MarkTest::Every(at)) => {
+            let path = painter.path(&[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0)], true);
+            path.set_color(YELLOW);
+            path.set_fill(YELLOW)?;
+            circle(painter, at, 5.0)?;
+            painter.text((20.0, 20.0), "text").set_color(YELLOW);
+            scene_line(painter, (0.0, 0.0, 0.0), (1.0, 0.0, 0.0), 2.0, YELLOW)?;
+            painter.scene_marker((0.0, 1.0, 0.0), 4.0).set_color(YELLOW);
+        }
+        Some(MarkTest::NotANumber) => {
+            painter.circle((f32::NAN, 0.0), 5.0);
+        }
+        None => painter.keep(),
+    }
+    Ok(())
 }
 
 /// For the host's tests: the Mark Test's gizmo can't be shown again or
 /// hidden while it's dragged, which it says; once let go it hides it.
-fn marks_gizmo(done: bool) -> Result<Response, String> {
+fn mark_test_gizmo(done: bool) -> Result<(), String> {
     let status = if done {
         hide_gizmo()?;
         "let go".to_owned()
     } else {
-        let gizmo = Gizmo {
-            transform: UNMOVED,
-            modes: GizmoModes::ROTATE,
-            orientation: GizmoOrientation::Local,
-        };
-        let shown = show_gizmo(gizmo).err().unwrap_or_default();
+        let shown = show_gizmo(UNMOVED).err().unwrap_or_default();
         let hidden = hide_gizmo().err().unwrap_or_default();
         format!("dragged; {shown}; {hidden}")
     };
-    Ok(Response {
-        actions: vec![Action::Status(status)],
-        stroke: None,
-        marks: Vec::new(),
-    })
+    app_control::status(&status)
 }

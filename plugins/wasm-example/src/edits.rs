@@ -1,30 +1,28 @@
 //! Menu items that edit the splats themselves, through the `editing`
 //! interface: each call asks for edits, which the app makes (with undo)
-//! once the call returns, before the actions it returns.
+//! once the call returns, in the order asked.
+
+use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{
-    Paint, SplatSet, StateChange, add_layer, change_set_states, change_states, deform,
-    duplicate_layer, merge_splats, move_scene, open_step, paint_splats, reduce_sh, select_set,
-    set_layer_name, set_layer_relit, set_layer_transform, set_splats, set_units,
+    Paint, StateChange, add_layer, change_set_states, change_states, deform, duplicate_layer,
+    merge_splats, move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_relit,
+    set_layer_transform, set_splats, set_units,
 };
 use crate::gausswerk::plugin::splat_io::Splats;
-use crate::gausswerk::plugin::types::{Action, SelectionMode};
 use crate::menu::faint;
-use crate::{Document, chunks, thousands};
+use crate::thousands;
 
-pub fn delete_faint(doc: &Document) -> Result<Vec<Action>, String> {
+pub fn delete_faint(doc: &Document) -> Result<(), String> {
     let faint = faint(doc);
     let n = faint.len() as u32;
     change_states(&faint, StateChange::Delete, "Delete Faint Splats")?;
-    Ok(vec![Action::Status(format!(
-        "{} faint splats deleted",
-        thousands(n)
-    ))])
+    app_control::status(&format!("{} faint splats deleted", thousands(n)))
 }
 
 /// Sets the selected splats' base color to mid grey (a DC coefficient of
 /// 0), and their view-dependent color to none.
-pub fn grey_out(doc: &Document) -> Result<Vec<Action>, String> {
+pub fn grey_out(doc: &Document) -> Result<(), String> {
     let selected = selected(doc)?;
     let n = selected.len();
     let values = Splats {
@@ -33,13 +31,13 @@ pub fn grey_out(doc: &Document) -> Result<Vec<Action>, String> {
         ..nothing()
     };
     set_splats(&selected, &values, "Grey Out Selection")?;
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Halves the selected splats' higher SH coefficients, so their color
 /// changes half as much with the view. Run as a job (which has to ask for
 /// them) or straight from a menu item.
-pub fn soften(doc: &Document) -> Result<Vec<Action>, String> {
+pub fn soften(doc: &Document) -> Result<(), String> {
     let sh = doc.sh_rest_count() as usize;
     if sh == 0 {
         return Err("the splats have no view-dependent color".into());
@@ -62,10 +60,10 @@ pub fn soften(doc: &Document) -> Result<Vec<Action>, String> {
         ..nothing()
     };
     set_splats(&selected, &values, "Soften View-Dependent Color")?;
-    Ok(vec![Action::Status(format!(
+    app_control::status(&format!(
         "{} splats softened",
         thousands(selected.len() as u32)
-    ))])
+    ))
 }
 
 /// The selected splats, or an error if there are none.
@@ -83,7 +81,7 @@ fn selected(doc: &Document) -> Result<Vec<u32>, String> {
 
 /// Three rows of splats from the origin along x, y and z, in red, green
 /// and blue, as a new layer.
-pub fn add_axes() -> Result<Vec<Action>, String> {
+pub fn add_axes() -> Result<(), String> {
     const PER_AXIS: usize = 20;
     let mut splats = nothing();
     for axis in 0..3 {
@@ -103,39 +101,32 @@ pub fn add_axes() -> Result<Vec<Action>, String> {
         }
     }
     add_layer("Axes", &splats, false, "Add Axis Splats")?;
-    Ok(vec![Action::Status(format!(
-        "{} splats added",
-        3 * PER_AXIS
-    ))])
+    app_control::status(&format!("{} splats added", 3 * PER_AXIS))
 }
 
 /// Asks for an edit whose lists don't agree: it fails, and so does the
 /// call (with `?`).
-pub fn bad_edit() -> Result<Vec<Action>, String> {
+pub fn bad_edit() -> Result<(), String> {
     let values = Splats {
         opacities: vec![0.0; 2],
         ..nothing()
     };
     set_splats(&[1, 2, 3], &values, "Bad Edit")?;
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Deletes splats 3 and 4, then adds 3, 4 and 5 to the selection: the
 /// selection is made after the delete, so only 5 is selected.
-pub fn delete_then_select() -> Result<Vec<Action>, String> {
+pub fn delete_then_select() -> Result<(), String> {
     change_states(&[3, 4], StateChange::Delete, "Delete Two")?;
-    Ok(vec![Action::Select((
-        vec![3, 4, 5],
-        SelectionMode::Add,
-        "Select Three".into(),
-    ))])
+    selecting::select(&[3, 4, 5], SelectionMode::Add, "Select Three")
 }
 
 /// Renames layer 0, moves it, relights it and copies it, keeps none of
 /// its higher SH, doubles the scene and says it's in meters: edits of
 /// whole layers and of the scene, each its own undo step. Then asks to
 /// rename a layer that isn't there, which fails: its error is the status.
-pub fn layer_edits() -> Result<Vec<Action>, String> {
+pub fn layer_edits() -> Result<(), String> {
     set_layer_name(0, "Renamed", "Rename Layer")?;
     set_layer_transform(
         0,
@@ -150,14 +141,14 @@ pub fn layer_edits() -> Result<Vec<Action>, String> {
     move_scene(&[1.0, 0.0, 0.0, 0.0], 2.0, &[0.0; 3], "Double the Scene")?;
     set_units(Some(1.0), "Set Units")?;
     let failed = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
-    Ok(vec![Action::Status(failed)])
+    app_control::status(&failed)
 }
 
 /// Hides splat 1 and locks splat 2 in a step, which makes them one undo
 /// step; deletes splat 3 in another and cancels it. Opening a step inside
 /// a step fails, and so does cancelling one that's closed: their errors
 /// are the status.
-pub fn step_edits() -> Result<Vec<Action>, String> {
+pub fn step_edits() -> Result<(), String> {
     let grouped = open_step("Hide and Lock")?;
     change_states(&[1], StateChange::Hide, "Hide")?;
     change_states(&[2], StateChange::Lock, "Lock")?;
@@ -167,11 +158,11 @@ pub fn step_edits() -> Result<Vec<Action>, String> {
     change_states(&[3], StateChange::Delete, "Delete")?;
     cancelled.cancel()?;
     let closed = cancelled.cancel().unwrap_err();
-    Ok(vec![Action::Status(format!("{nested}; {closed}"))])
+    app_control::status(&format!("{nested}; {closed}"))
 }
 
 /// Merges splats 1 and 2 into one between them, which splat 1 becomes.
-pub fn merge_two(doc: &Document) -> Result<Vec<Action>, String> {
+pub fn merge_two(doc: &Document) -> Result<(), String> {
     let p = doc.positions(1, 2);
     let mid = [0, 1, 2].map(|k| (p[k] + p[3 + k]) / 2.0);
     let merged = Splats {
@@ -183,7 +174,7 @@ pub fn merge_two(doc: &Document) -> Result<Vec<Action>, String> {
         sh_rest: Vec::new(),
     };
     merge_splats(&[1, 2], &[2], &[1.0, 1.0], &merged, "Merge Two")?;
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Selects every splat, paints splats 1 and 2 red (2 half as much), lifts
@@ -191,8 +182,8 @@ pub fn merge_two(doc: &Document) -> Result<Vec<Action>, String> {
 /// out of the selection and locks what isn't selected: each its own undo
 /// step. Asks for a paint mode that isn't there on the way, which fails:
 /// its error is the status.
-pub fn paint_and_bend(doc: &Document) -> Result<Vec<Action>, String> {
-    select_set(&SplatSet::All, SelectionMode::Set, "Select All")?;
+pub fn paint_and_bend(doc: &Document) -> Result<(), String> {
+    selecting::select_set(&SplatSet::All, SelectionMode::Set, "Select All")?;
     let paint = Paint::new();
     paint.set_color(Some((1.0, 0.0, 0.0)))?;
     paint.set_strength(1.0)?;
@@ -223,13 +214,13 @@ pub fn paint_and_bend(doc: &Document) -> Result<Vec<Action>, String> {
     let still = [1.0, 0.0, 0.0, 0.0];
     deform(&min, &still, &size, &[2, 2, 2], &points, "linear", "Lift")?;
 
-    select_set(
+    selecting::select_set(
         &SplatSet::Mask(vec![0b10]),
         SelectionMode::Subtract,
         "Deselect One",
     )?;
     change_set_states(&SplatSet::Unselected, StateChange::Lock, "Lock the Rest")?;
-    Ok(vec![Action::Status(failed)])
+    app_control::status(&failed)
 }
 
 /// No splats: every list empty, so `set-splats` keeps every value.

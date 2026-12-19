@@ -1555,10 +1555,14 @@ interface events {
     on-event: func(event: borrow<app-event>) -> result<_, string>;
 }
 
-// The smallest plugin: menu items.
+// The smallest plugin: menu items, which may select splats and tell the
+// user what they did (`selecting`, `app-control`: no right beyond the
+// scene's).
 world plugin {
     import host;
     import registry;
+    import selecting;
+    import app-control;
     export about;
     export menus;
 }
@@ -1570,10 +1574,8 @@ world plugin {
 world full-plugin {
     include plugin;
     import editing;
-    import selecting;
     import job-control;
     import tool-control;
-    import app-control;
     import requests;
     import widgets;
     import viewport;

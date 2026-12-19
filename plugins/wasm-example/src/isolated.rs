@@ -6,7 +6,7 @@
 //!    asks for a job (`start-job`), which the app runs on a worker thread,
 //!    in a fresh instance of this plugin, with its progress shown and a
 //!    button to cancel it. The panel asks to hear when it ends
-//!    (`ask-job-ended`).
+//!    (`job.ask-ended`).
 //! 2. The job's instance is gone by then, so it hands back what it found,
 //!    the splats' indices (`hand-back`), which `answered` reads with how
 //!    the job ended (`job-ended`, `job-result`).
@@ -21,15 +21,13 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
+use gausswerk_plugin::prelude::*;
+
 use crate::brightness::LUMINANCE;
-use crate::exports::gausswerk::plugin::panels::{
-    Event, Number, Plot, Series, Value, Widget, WidgetKind,
-};
-use crate::gausswerk::plugin::editing::{SplatSet, StateChange, change_set_states, select_set};
+use crate::gausswerk::plugin::editing::{StateChange, change_set_states};
 use crate::gausswerk::plugin::job_control::{Progress, hand_back, start_job};
-use crate::gausswerk::plugin::requests::{JobEnd, ask_job_ended, ask_values, job_ended};
-use crate::gausswerk::plugin::types::{Action, SelectionMode, Shader};
-use crate::{Document, chunks, hint, read_job_result, read_values, thousands, widget};
+use crate::gausswerk::plugin::requests::{JobEnd, ask_values, job_ended};
+use crate::thousands;
 
 /// The bars of the brightness plot, over 0 to 1.
 const BARS: usize = 10;
@@ -60,35 +58,17 @@ static ISOLATED: Mutex<Isolated> = Mutex::new(Isolated {
     note: String::new(),
 });
 
-pub fn view() -> Vec<Widget> {
+pub fn view(ui: &Ui) -> Result<(), String> {
     let state = ISOLATED.lock().unwrap();
     let distance = state.distance;
-    let mut widgets = vec![
-        widget(
-            "about",
-            "Finds splats with no other within the distance, in the background.",
-            WidgetKind::Text,
-        ),
-        // A number rather than a slider: a scene's size can be anything.
-        widget(
-            "distance",
-            "Distance",
-            WidgetKind::Number(Number {
-                value: distance,
-                min: Some(0.001),
-                max: Some(1000.0),
-                // A hundredth of the distance per point dragged, whatever
-                // its size.
-                speed: distance / 100.0,
-                decimals: None,
-                suffix: String::new(),
-            }),
-        ),
-        hint(
-            widget("find", "Find Isolated", WidgetKind::Button),
-            "Only visible splats count as neighbours",
-        ),
-    ];
+    ui.text("Finds splats with no other within the distance, in the background.");
+    // A number rather than a slider: a scene's size can be anything.
+    let number = ui.number("distance", "Distance", distance);
+    number.set_range(Some(0.001), Some(1000.0))?;
+    // A hundredth of the distance per point dragged, whatever its size.
+    number.set_speed(distance / 100.0)?;
+    let find = ui.button("find", "Find Isolated");
+    find.set_hint("Only visible splats count as neighbours.");
     let shown = if state.finding.is_some() {
         "Looking...".to_owned()
     } else if !state.note.is_empty() {
@@ -103,47 +83,35 @@ pub fn view() -> Vec<Widget> {
     };
     let looked = state.finding.is_some() || state.bars.is_some() || state.measuring.is_some();
     if looked || !state.note.is_empty() {
-        widgets.push(widget("shown", &shown, WidgetKind::Text));
+        ui.text(&shown);
     }
     if let Some(bars) = state.bars.filter(|_| state.finding.is_none()) {
-        widgets.push(plot(&bars));
+        plot(ui, &bars)?;
     }
     if state.finding.is_none() && !state.found.is_empty() {
-        widgets.extend([
-            widget("row", "", WidgetKind::Row),
-            widget("select-found", "Select Them", WidgetKind::Button),
-            widget("delete-found", "Delete Them", WidgetKind::Button),
-            widget("end", "", WidgetKind::End),
-        ]);
+        ui.begin_row();
+        ui.button("select-found", "Select Them");
+        ui.button("delete-found", "Delete Them");
+        ui.end();
     }
-    widgets
+    Ok(())
 }
 
 /// How many of the found splats are how bright, as a line over the bars'
 /// middles.
-fn plot(bars: &[u32; BARS]) -> Widget {
-    let points = (bars.iter().enumerate())
+fn plot(ui: &Ui, bars: &[u32; BARS]) -> Result<(), String> {
+    let points: Vec<(f64, f64)> = (bars.iter().enumerate())
         .map(|(k, &n)| ((k as f64 + 0.5) / BARS as f64, f64::from(n)))
         .collect();
-    widget(
-        "brightness",
-        "Their brightness",
-        WidgetKind::Plot(Plot {
-            series: vec![Series {
-                name: "Splats".into(),
-                color: (1.0, 0.8, 0.1),
-                points,
-            }],
-            x_label: "Brightness".into(),
-            y_label: "Splats".into(),
-            height: 80.0,
-        }),
-    )
+    let plot = ui.plot("brightness", "Their brightness");
+    plot.add_series("Splats", &points, Some((1.0, 0.8, 0.1)))?;
+    plot.set_axes("Brightness", "Splats")?;
+    plot.set_height(80.0)
 }
 
 /// The end of the job the panel started, or the brightness it asked for
 /// then, if `id` is one of them.
-pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
+pub fn answered(id: u64) -> Option<Result<(), String>> {
     let mut state = ISOLATED.lock().unwrap();
     if state.finding == Some(id) {
         state.finding = None;
@@ -157,28 +125,24 @@ pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
 }
 
 /// Reads what the job found, and asks the GPU how bright it is.
-fn job_done(state: &mut Isolated, id: u64) -> Result<Vec<Action>, String> {
+fn job_done(state: &mut Isolated, id: u64) -> Result<(), String> {
     match job_ended(id)? {
         JobEnd::Done(_) => {
             let bytes = read_job_result(id)?;
             let (indices, _) = bytes.as_chunks::<4>();
             state.found = indices.iter().map(|&b| u32::from_le_bytes(b)).collect();
             if !state.found.is_empty() {
-                let shader = Shader {
-                    source: LUMINANCE.into(),
-                    params: Vec::new(),
-                };
-                state.measuring = Some(ask_values(&shader)?);
+                state.measuring = Some(ask_values(&Shader::new(LUMINANCE))?);
             }
         }
         JobEnd::Failed(why) => state.note = format!("Failed: {why}"),
         JobEnd::Cancelled => state.note = "Cancelled.".into(),
     }
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// Counts the found splats by brightness, from every splat's.
-fn measured(state: &mut Isolated, id: u64) -> Result<Vec<Action>, String> {
+fn measured(state: &mut Isolated, id: u64) -> Result<(), String> {
     let values = read_values(id)?;
     let mut bars = [0; BARS];
     // NaN for a splat that can't be selected now: left out.
@@ -188,24 +152,22 @@ fn measured(state: &mut Isolated, id: u64) -> Result<Vec<Action>, String> {
         }
     }
     state.bars = Some(bars);
-    Ok(Vec::new())
+    Ok(())
 }
 
-pub fn update(event: Event) -> Result<Vec<Action>, String> {
+pub fn update(event: &Event) -> Result<(), String> {
     let mut state = ISOLATED.lock().unwrap();
-    match (event.id.as_str(), event.value) {
-        ("distance", Value::Number(d)) => state.distance = d.clamp(0.001, 1000.0),
-        ("find", Value::Clicked) => {
+    match event.id().as_str() {
+        "distance" => {
+            let d = event.number().ok_or("not a number")?;
+            state.distance = d.clamp(0.001, 1000.0);
+        }
+        "find" => {
             let distance = state.distance as f32;
-            start_job(
-                "Find Isolated Splats",
-                "isolated",
-                &distance.to_le_bytes(),
-                crate::PLAIN,
-            )?;
+            let job = start_job("Find Isolated Splats", "isolated", &distance.to_le_bytes())?;
             // Heard in `answered`, whichever instance ran the job.
             *state = Isolated {
-                finding: Some(ask_job_ended()?),
+                finding: Some(job.ask_ended()?),
                 measuring: None,
                 found: Vec::new(),
                 bars: None,
@@ -213,22 +175,22 @@ pub fn update(event: Event) -> Result<Vec<Action>, String> {
                 ..*state
             };
         }
-        ("select-found", Value::Clicked) => {
-            select_set(
+        "select-found" => {
+            selecting::select_set(
                 &mask(&state.found),
                 SelectionMode::Set,
                 "Select Isolated Splats",
             )?;
         }
-        ("delete-found", Value::Clicked) => {
+        "delete-found" => {
             let found = mask(&state.found);
             change_set_states(&found, StateChange::Delete, "Delete Isolated Splats")?;
             state.found.clear();
             state.bars = None;
         }
-        (id, _) => return Err(format!("no widget {id}")),
+        id => return Err(format!("no widget {id}")),
     }
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// `indices` as a mask: bit `i % 32` of word `i / 32` for splat `i`.
@@ -242,18 +204,14 @@ fn mask(indices: &[u32]) -> SplatSet {
 }
 
 /// The job: finds the isolated splats, and hands them back.
-pub(crate) fn run_job(
-    input: Vec<u8>,
-    doc: &Document,
-    progress: &Progress,
-) -> Result<Vec<Action>, String> {
+pub(crate) fn run_job(input: Vec<u8>, doc: &Document, progress: &Progress) -> Result<(), String> {
     let distance = input.try_into().map_err(|_| "no distance given")?;
     let isolated = isolated(f32::from_le_bytes(distance), doc, progress);
     // For the panel, once the job's done: this instance is gone by then.
     let bytes: Vec<u8> = isolated.iter().flat_map(|i| i.to_le_bytes()).collect();
     hand_back(&bytes)?;
     let n = thousands(isolated.len() as u32);
-    Ok(vec![Action::Status(format!("{n} isolated splats found"))])
+    app_control::status(&format!("{n} isolated splats found"))
 }
 
 /// The selectable splats with no other within `distance`. Puts every

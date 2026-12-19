@@ -1,21 +1,18 @@
 //! Panels for the host's tests (feature `misbehave`): one with each of the
-//! newer widgets, which says what it last heard from them; two whose image
-//! and plot the host has to turn away; one that counts how often it's
-//! viewed, one whose view never ends and one whose row isn't closed. And
-//! jobs: one that never ends, one whose edit comes before its GPU work.
+//! newer widgets, which says what it last heard from them; two whose
+//! picture and plot the host has to turn away; one that counts how often
+//! it's viewed, one whose view never ends and one whose row isn't closed.
+//! And jobs: one that never ends, one whose edit comes before its GPU work.
 
 use std::sync::Mutex;
-
-use crate::exports::gausswerk::plugin::panels::{
-    Event, Image, Number, Plot, Series, TextArea, Value, Widget, WidgetKind,
-};
 use std::sync::atomic::{AtomicU32, Ordering};
+
+use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{hand_back, start_job};
-use crate::gausswerk::plugin::requests::{ask_hits, ask_job_ended};
-use crate::gausswerk::plugin::types::{Action, Shader};
-use crate::{PLAIN, read_hits, widget};
+use crate::gausswerk::plugin::requests::{ask_hits, job_ended};
+use crate::read_hits;
 
 /// How often the Views panel was asked for its widgets.
 static VIEWS: AtomicU32 = AtomicU32::new(0);
@@ -23,8 +20,23 @@ static VIEWS: AtomicU32 = AtomicU32::new(0);
 /// The id of the count Count Brighter than Grey asked for last.
 static COUNTING: Mutex<Option<u64>> = Mutex::new(None);
 
+/// The panels for the host's tests.
+pub(crate) fn register(app: &Registrar) -> Result<(), String> {
+    for (id, title) in crate::MISBEHAVING.iter().zip([
+        "New Widgets",
+        "Bad Image",
+        "Bad Plot",
+        "Views",
+        "Slow View",
+        "Unclosed Row",
+    ]) {
+        app.add_panel(id, title)?;
+    }
+    Ok(())
+}
+
 /// Jobs for the host's tests.
-pub(crate) fn run_job(job: &str) -> Result<Vec<Action>, String> {
+pub(crate) fn run_job(job: &str) -> Result<(), String> {
     match job {
         // Never checks whether it was cancelled: the host stops it.
         "endless" => loop {
@@ -33,14 +45,9 @@ pub(crate) fn run_job(job: &str) -> Result<Vec<Action>, String> {
         // The GPU work is done after the edit, in order.
         "gpu" => {
             change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
-            Ok(vec![
-                Action::SetSplatColors(Some(Shader {
-                    source: crate::BY_OPACITY.into(),
-                    params: Vec::new(),
-                })),
-                crate::menu::select_above(0.5, "Select Brighter than Grey"),
-                Action::Status("GPU work asked for".into()),
-            ])
+            app_control::show_splat_colors(&Shader::new(crate::BY_OPACITY))?;
+            crate::menu::select_above(0.5, "Select Brighter than Grey")?;
+            app_control::status("GPU work asked for")
         }
         _ => Err(format!("no job {job}")),
     }
@@ -48,176 +55,151 @@ pub(crate) fn run_job(job: &str) -> Result<Vec<Action>, String> {
 
 /// A menu item's GPU work: it gets no answers, so the frame hook asks for
 /// it, and the answer comes to `answered` all the same.
-pub fn count_brighter() -> Result<Vec<Action>, String> {
-    let grey = Shader {
-        source: crate::BRIGHTER.into(),
-        params: vec![(0.5, 0.0, 0.0, 0.0)],
-    };
+pub fn count_brighter() -> Result<(), String> {
+    let grey = Shader::new(crate::BRIGHTER);
+    grey.set_params(&[(0.5, 0.0, 0.0, 0.0)])?;
     *COUNTING.lock().unwrap() = Some(ask_hits(&grey)?);
-    Ok(Vec::new())
+    Ok(())
 }
 
 /// The count, if `id` is the one asked for last.
-pub fn answered(id: u64) -> Option<Result<Vec<Action>, String>> {
+pub fn answered(id: u64) -> Option<Result<(), String>> {
     let mut counting = COUNTING.lock().unwrap();
     if *counting != Some(id) {
         return None;
     }
     *counting = None;
-    Some(read_hits(id).map(|hits| {
-        let n = hits.len();
-        vec![Action::Status(format!("{n} splats brighter than grey"))]
-    }))
+    Some(
+        read_hits(id).and_then(|hits| {
+            app_control::status(&format!("{} splats brighter than grey", hits.len()))
+        }),
+    )
 }
 
 /// The New Widgets panel's state.
 struct Widgets {
     amount: f64,
+    steps: f64,
     notes: String,
     /// Which way round the checkerboard is.
     flipped: bool,
+    /// The checkerboard both ways round, made once each and kept.
+    checkers: [Option<Picture>; 2],
     /// What the panel last heard.
     last: String,
 }
 
 static WIDGETS: Mutex<Widgets> = Mutex::new(Widgets {
     amount: 2.5,
+    steps: 0.5,
     notes: String::new(),
     flipped: false,
+    checkers: [None, None],
     last: String::new(),
 });
 
 /// A 4 by 4 checkerboard of red and clear pixels.
-fn checkerboard(flipped: bool) -> Image {
-    let pixels = (0..16)
+fn checkerboard(flipped: bool) -> Vec<u8> {
+    (0..16)
         .flat_map(|k| {
             let on = (k % 4 + k / 4) % 2 == flipped as usize;
             if on { [255, 0, 0, 255] } else { [0, 0, 0, 0] }
         })
-        .collect();
-    Image {
-        width: 4,
-        height: 4,
-        pixels,
-        size: (32.0, 32.0),
-    }
+        .collect()
 }
 
-fn plot(points: Vec<(f64, f64)>) -> Plot {
-    Plot {
-        series: vec![Series {
-            name: "Squares".into(),
-            color: (0.2, 0.8, 0.3),
-            points,
-        }],
-        x_label: "x".into(),
-        y_label: "x²".into(),
-        height: 80.0,
-    }
+/// A plot of `points`.
+fn plot(ui: &Ui, id: &str, label: &str, points: &[(f64, f64)]) -> Result<(), String> {
+    let plot = ui.plot(id, label);
+    plot.add_series("Squares", points, Some((0.2, 0.8, 0.3)))?;
+    plot.set_axes("x", "x²")?;
+    plot.set_height(80.0)
 }
 
-pub fn view(panel: &str) -> Vec<Widget> {
-    let w = WIDGETS.lock().unwrap();
+pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
+    let mut w = WIDGETS.lock().unwrap();
     match panel {
         // How often the host asks: it should keep the last view until
         // something changes. And a job and an edit asked for at the wrong
-        // time, a job's end with no job and a result outside a job.
+        // time, a job's end that was never asked for and a result outside
+        // a job.
         "views" => {
             let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
-            let job = start_job("Job", "endless", &[], PLAIN)
-                .err()
-                .unwrap_or_default();
+            let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
             let edit = change_states(&[1], StateChange::Delete, "Delete")
                 .err()
                 .unwrap_or_default();
-            let ended = ask_job_ended().err().unwrap_or_default();
+            let ended = job_ended(12345).err().unwrap_or_default();
             let handed = hand_back(&[1]).err().unwrap_or_default();
-            vec![
-                widget("count", &format!("Viewed {n} times"), WidgetKind::Text),
-                widget("again", "Again", WidgetKind::Button),
-                widget("job", &job, WidgetKind::Text),
-                widget("edit", &edit, WidgetKind::Text),
-                widget("ended", &ended, WidgetKind::Text),
-                widget("handed", &handed, WidgetKind::Text),
-            ]
+            ui.text(&format!("Viewed {n} times"));
+            ui.button("again", "Again");
+            for refused in [job, edit, ended, handed] {
+                ui.text(&refused);
+            }
         }
         "slow" => loop {
             std::hint::black_box(());
         },
-        "unclosed" => vec![widget("row", "", WidgetKind::Row)],
-        "widgets" => vec![
-            widget(
-                "amount",
-                "Amount",
-                WidgetKind::Number(Number {
-                    value: w.amount,
-                    min: Some(0.0),
-                    max: Some(10.0),
-                    speed: 0.1,
-                    decimals: Some(2),
-                    suffix: " m".into(),
-                }),
-            ),
-            widget(
-                "notes",
-                "Notes",
-                WidgetKind::TextArea(TextArea {
-                    text: w.notes.clone(),
-                    rows: 3,
-                }),
-            ),
-            widget(
-                "checker",
-                "Checkerboard",
-                WidgetKind::Image(checkerboard(w.flipped)),
-            ),
-            widget("again", "Again", WidgetKind::Button),
-            widget("flip", "Flip", WidgetKind::Button),
-            widget(
-                "curve",
-                "Curve",
-                WidgetKind::Plot(plot((0..5).map(|x| (x as f64, (x * x) as f64)).collect())),
-            ),
-            widget("progress", "", WidgetKind::Progress(0.25)),
-            widget("last", &w.last, WidgetKind::Text),
-        ],
+        "unclosed" => ui.begin_row(),
+        "widgets" => {
+            let amount = ui.number("amount", "Amount", w.amount);
+            amount.set_range(Some(0.0), Some(10.0))?;
+            amount.set_speed(0.1)?;
+            amount.set_decimals(2)?;
+            amount.set_suffix(" m")?;
+            let steps = ui.slider("steps", "Steps", w.steps, 0.0, 1.0);
+            steps.set_step(0.25)?;
+            steps.set_decimals(2)?;
+            ui.text_input("notes", "Notes", &w.notes).set_rows(3)?;
+            let flipped = w.flipped as usize;
+            if w.checkers[flipped].is_none() {
+                w.checkers[flipped] = Some(make_picture(4, 4, &checkerboard(w.flipped))?);
+            }
+            if let Some(checker) = &w.checkers[flipped] {
+                ui.image("checker", "Checkerboard", checker, 32.0, 32.0);
+            }
+            ui.button("again", "Again");
+            ui.button("flip", "Flip");
+            let squares: Vec<_> = (0..5).map(|x| (x as f64, (x * x) as f64)).collect();
+            plot(ui, "curve", "Curve", &squares)?;
+            ui.progress(0.25, "");
+            ui.text(&w.last);
+        }
         // 3 bytes for 4 pixels.
-        "bad-image" => vec![widget(
-            "image",
-            "",
-            WidgetKind::Image(Image {
-                pixels: vec![0; 3],
-                ..checkerboard(false)
-            }),
-        )],
-        "bad-plot" => vec![widget(
-            "plot",
-            "",
-            WidgetKind::Plot(plot(vec![(0.0, 0.0), (1.0, f64::NAN)])),
-        )],
-        _ => Vec::new(),
+        "bad-image" => {
+            let picture = make_picture(4, 4, &[0; 3])?;
+            ui.image("image", "", &picture, 32.0, 32.0);
+        }
+        "bad-plot" => plot(ui, "plot", "", &[(0.0, 0.0), (1.0, f64::NAN)])?,
+        _ => return Err(format!("no panel {panel}")),
     }
+    Ok(())
 }
 
-pub fn update(event: Event) -> Result<Vec<Action>, String> {
+pub fn update(event: &Event) -> Result<(), String> {
     let mut w = WIDGETS.lock().unwrap();
-    let done = if event.done { "done" } else { "not done" };
-    w.last = match (event.id.as_str(), event.value) {
-        ("amount", Value::Number(v)) => {
+    let done = if event.done() { "done" } else { "not done" };
+    let id = event.id();
+    w.last = match (id.as_str(), event.number(), event.text()) {
+        ("amount", Some(v), _) => {
             w.amount = v;
             format!("amount {v}, {done}")
         }
-        ("notes", Value::Text(text)) => {
-            let last = format!("notes {:?}, {done}", text);
+        ("steps", Some(v), _) => {
+            w.steps = v;
+            format!("steps {v}, {done}")
+        }
+        ("notes", _, Some(text)) => {
+            let last = format!("notes {text:?}, {done}");
             w.notes = text;
             last
         }
-        ("again", Value::Clicked) => "again".into(),
-        ("flip", Value::Clicked) => {
+        ("again", ..) => "again".into(),
+        ("flip", ..) => {
             w.flipped = !w.flipped;
             "flipped".into()
         }
-        (id, _) => return Err(format!("no widget {id}")),
+        _ => return Err(format!("no widget {id}")),
     };
-    Ok(Vec::new())
+    Ok(())
 }

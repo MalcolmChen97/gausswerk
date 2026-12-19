@@ -298,23 +298,21 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
         return;
     };
     let widgets = plugin.view("views", &document()).unwrap();
-    let label = |id: &str| &widgets.iter().find(|w| w.id == id).unwrap().label;
+    // After the count: the refusals, as texts.
+    let texts: Vec<&str> = (widgets.iter())
+        .filter(|w| matches!(w.kind, WidgetKind::Text))
+        .map(|w| w.label.as_str())
+        .collect();
     assert_eq!(
-        label("job"),
-        "jobs can only be started from `run-menu-item`, `update`, `answered` and a tool's \
-         `input`, `key`, `picked` or `gizmo-moved`"
-    );
-    assert_eq!(
-        label("edit"),
-        "edits can only be made during `run-menu-item`, `update`, `answered`, a tool's `input`, \
-         `key`, `picked` or `gizmo-moved`, `hits` and `run-job`"
-    );
-    assert_eq!(
-        label("ended"),
-        "no job was started in this call (`start-job` first)"
-    );
-    assert_eq!(
-        label("handed"),
-        "results can only be handed back during `run-job`"
+        texts[1..],
+        [
+            "jobs can only be started from `run-menu-item`, `update`, `answered` and a tool's \
+             `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`",
+            "edits can only be made during `run-menu-item`, `update`, `answered`, a tool's \
+             `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`, \
+             `hits` and `run-job`",
+            "no answer to request 12345 in this call",
+            "results can only be handed back during `run-job`",
+        ]
     );
 }

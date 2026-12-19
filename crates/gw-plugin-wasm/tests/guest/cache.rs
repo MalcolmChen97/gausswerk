@@ -41,10 +41,11 @@ fn compiled_plugins_are_cached_between_runs() {
         written
     );
     let doc = document();
-    let selected = |plugin: &WasmPlugin| match &plugin.run_menu_item("faint", &doc).unwrap()[..] {
-        [_, Action::Select((indices, _, _))] => indices.len(),
-        actions => panic!("a status and a selection, not {actions:?}"),
-    };
+    let selected =
+        |plugin: &WasmPlugin| match &plugin.run_menu_item("faint", &doc).unwrap().actions[..] {
+            [Action::Status(status)] => status.clone(),
+            actions => panic!("a status, not {actions:?}"),
+        };
     assert_eq!(selected(&second), selected(&first));
     // Without a cache, it's compiled each time.
     let host = PluginHost::new(limits()).unwrap();

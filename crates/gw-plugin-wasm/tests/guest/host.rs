@@ -38,7 +38,10 @@ fn a_plugin_reads_layers_states_and_the_scale() {
         return;
     };
     let doc = layered_document();
-    let actions = plugin.run_menu_item("describe", &doc).expect("it runs");
+    let actions = plugin
+        .run_menu_item("describe", &doc)
+        .expect("it runs")
+        .actions;
     let [Action::Status(status)] = &actions[..] else {
         panic!("a status, not {actions:?}");
     };
@@ -176,23 +179,25 @@ fn a_plugin_reads_the_document_in_chunks_and_asks_for_a_selection() {
     let Some(plugin) = load(limits()) else {
         return;
     };
-    let doc = document();
-    let actions = plugin.run_menu_item("faint", &doc).expect("it runs");
-    let [Action::Status(status), Action::Select((indices, _, label))] = &actions[..] else {
-        panic!("a status and a selection, not {actions:?}");
+    let mut doc = document();
+    let actions = plugin
+        .run_menu_item("faint", &doc)
+        .expect("it runs")
+        .actions;
+    let [Action::Status(status)] = &actions[..] else {
+        panic!("a status, not {actions:?}");
     };
     // Past the plugin's 65536-splat chunks; the hidden splat 0 is left out.
-    let expected: Vec<u32> = (3..SPLATS as u32).step_by(3).collect();
-    assert_eq!(indices, &expected);
-    assert_eq!(status, &format!("{} faint splats", expected.len()));
-    assert_eq!(label, "Select Faint Splats");
-    let mut doc = doc;
-    let select = gw_plugin_api::gw_core::Edit::Select {
-        splats: gw_plugin_api::gw_core::Splats::Indices(indices.clone()),
-        mode: SelectionMode::Set,
-    };
-    make(Named::new(label.clone(), select, &doc), &mut doc);
-    assert_eq!(doc.selected_count(), expected.len());
+    let expected = SPLATS / 3 - 1;
+    assert_eq!(status, &format!("{expected} faint splats"));
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).expect("it runs");
+    let select = the_edit(actions);
+    assert_eq!(select.name, "Select Faint Splats");
+    make(select, &mut doc);
+    assert_eq!(doc.selected_count(), expected);
+    assert!(doc.is_selected(3) && !doc.is_selected(0) && !doc.is_selected(4));
 }
 
 #[test]
@@ -201,8 +206,11 @@ fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
         return;
     };
     let doc = document();
-    let actions = plugin.run_menu_item("brighter", &doc).expect("it runs");
-    let [Action::SelectByFilter((shader, _, _))] = &actions[..] else {
+    let actions = plugin
+        .run_menu_item("brighter", &doc)
+        .expect("it runs")
+        .actions;
+    let [Action::SelectByFilter(shader, _, _)] = &actions[..] else {
         panic!("a GPU selection, not {actions:?}");
     };
     assert!(shader.source.contains("fn keep"));
@@ -211,7 +219,10 @@ fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
     assert!(average > 0.5 && average < 0.51, "{average}");
 
     // On, then off again: the plugin remembers between calls.
-    let colors = |plugin: &WasmPlugin| match &plugin.run_menu_item("by-opacity", &doc).unwrap()[..]
+    let colors = |plugin: &WasmPlugin| match &plugin
+        .run_menu_item("by-opacity", &doc)
+        .unwrap()
+        .actions[..]
     {
         [Action::SetSplatColors(shader)] => shader.is_some(),
         other => panic!("splat colors, not {other:?}"),

@@ -87,12 +87,17 @@ fn a_plugin_with_only_menus_has_nothing_else() {
     // It only reads: the right every plugin has.
     let plugin = host.load(&minimal()).unwrap();
     assert_eq!(plugin.rights(), &BTreeSet::from([Right::Scene]));
-    let actions = plugin.run_menu_item("faint", &document()).unwrap();
-    let [Action::Status(_), Action::Select((indices, _, _))] = &actions[..] else {
-        panic!("a status and a selection, not {actions:?}");
-    };
-    let expected: Vec<u32> = (3..SPLATS as u32).step_by(3).collect();
-    assert_eq!(indices, &expected);
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).expect("it runs");
+    assert!(
+        actions
+            .iter()
+            .any(|a| matches!(a, ToolAction::Say(s) if s.contains("faint")))
+    );
+    make(the_edit(actions), &mut doc);
+    assert_eq!(doc.selected_count(), SPLATS / 3 - 1);
 }
 
 #[test]
@@ -110,7 +115,7 @@ fn a_plugin_built_for_the_first_contract_is_turned_away_with_why() {
         message,
         format!(
             "built for version 0.1.0 of the plugin contract, but this app runs plugins built \
-             for 0.2 (up to {})",
+             for 0.3 (up to {})",
             gw_plugin_wasm::WIT_VERSION
         )
     );

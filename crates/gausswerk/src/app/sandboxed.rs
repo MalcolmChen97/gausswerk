@@ -1465,7 +1465,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&other);
         std::fs::create_dir_all(&other).unwrap();
         let minimal = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../gw-plugin-wasm/tests/fixtures/minimal-0.2.0.wasm");
+            .join("../gw-plugin-wasm/tests/fixtures/minimal-0.3.0.wasm");
         std::fs::copy(minimal, other.join("example.wasm")).unwrap();
         let why = error(&mut plugins, &mut approvals, &other.join("example.wasm"));
         assert!(

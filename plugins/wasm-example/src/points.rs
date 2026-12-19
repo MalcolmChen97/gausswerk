@@ -3,17 +3,20 @@
 //! write them. Each point becomes a small round splat. A `# antialiased`
 //! line says the scene was trained with anti-aliasing, as a PLY's comment
 //! does: read, the viewport turns its filter on (`set-antialiased`), and
-//! it's written when the filter is on (`antialiased`).
+//! it's written when the filter is on (`antialiased`). It's read as a
+//! stream, a line at a time (a `Reader` over the file's `source`).
 //!
 //! The app reads and writes files on a worker thread, each in a fresh
 //! instance of this plugin, so nothing here may rely on state kept from
 //! other calls (the Opacity Filter's settings aren't there).
 
 use std::fmt::Write;
+use std::io::BufRead;
 
-use crate::exports::gausswerk::plugin::formats::FormatInfo;
-use crate::gausswerk::plugin::splat_io::{Cloud, CloudBuilder, Output, Splats};
-use crate::{CHUNK, SH_C0, chunks};
+use gausswerk_plugin::prelude::*;
+
+use crate::gausswerk::plugin::splat_io::{Cloud, CloudBuilder, Output, Source, Splats};
+use crate::{CHUNK, SH_C0};
 
 /// The splats' radius: points have no size.
 const RADIUS: f32 = 0.01;
@@ -24,33 +27,21 @@ const ANTIALIASED: &str = "# antialiased";
 /// The splats' opacity, before the sigmoid: about 95%.
 const OPAQUE: f32 = 3.0;
 
-pub(crate) fn formats() -> Vec<FormatInfo> {
-    let mut formats = vec![FormatInfo {
-        id: "xyz".into(),
-        name: "Point list (.xyz)".into(),
-        extensions: vec!["xyz".into()],
-        // Text: nothing to recognize it by.
-        magic: Vec::new(),
-        can_read: true,
-        can_write: true,
-    }];
+pub(crate) fn register(app: &Registrar) -> Result<(), String> {
+    // Text: no first bytes to recognize it by, so it goes by extension.
+    app.add_format("xyz", "Point list (.xyz)", &["xyz".into()], true, true)?;
     if cfg!(feature = "misbehave") {
-        formats.push(FormatInfo {
-            id: "misbehave".into(),
-            name: "Misbehaving".into(),
-            extensions: vec!["misbehave".into()],
-            magic: b"misbehave:".to_vec(),
-            can_read: true,
-            can_write: false,
-        });
+        let extensions = ["misbehave".into()];
+        let misbehaving = app.add_format("misbehave", "Misbehaving", &extensions, true, false)?;
+        misbehaving.set_magic(b"misbehave:");
     }
-    formats
+    Ok(())
 }
 
-pub(crate) fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
+pub(crate) fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
     match format.as_str() {
-        "xyz" => read_points(&data, out),
-        "misbehave" if cfg!(feature = "misbehave") => misbehave(&data, out),
+        "xyz" => read_points(file, out),
+        "misbehave" if cfg!(feature = "misbehave") => misbehave(&Reader::read_all(file)?, out),
         _ => Err(format!("no format {format}")),
     }
 }
@@ -83,12 +74,13 @@ fn push(splats: &mut Splats, position: [f32; 3], rgb: [f32; 3]) {
     splats.colors.extend(rgb.map(|c| (c / 255.0 - 0.5) / SH_C0));
 }
 
-/// Parses the file a line at a time, handing the host a chunk of splats at
-/// a time: the cloud is held by the host, not here.
-fn read_points(data: &[u8], out: &CloudBuilder) -> Result<(), String> {
-    let text = std::str::from_utf8(data).map_err(|_| "not a text file".to_string())?;
+/// Parses the file a line at a time as it's read, handing the host a chunk
+/// of splats at a time: neither the file nor the cloud is held here.
+fn read_points(file: &Source, out: &CloudBuilder) -> Result<(), String> {
+    let lines = std::io::BufReader::new(Reader::new(file)).lines();
     let mut splats = no_splats();
-    for (n, line) in text.lines().enumerate() {
+    for (n, line) in lines.enumerate() {
+        let line = line.map_err(|e| format!("line {}: {e}", n + 1))?;
         let line = line.trim();
         if line == ANTIALIASED {
             out.set_antialiased(true);
@@ -131,7 +123,7 @@ fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
         out.write(format!("{ANTIALIASED}\n").as_bytes())?;
     }
     let mut text = String::new();
-    for (start, count) in chunks(cloud.splat_count()) {
+    for (start, count) in gausswerk_plugin::chunks(cloud.splat_count()) {
         let splats = cloud.splats(start, count);
         text.clear();
         let positions = splats.positions.as_chunks::<3>().0;

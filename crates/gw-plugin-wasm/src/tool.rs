@@ -559,6 +559,12 @@ pub(crate) struct WasmTool {
     drag_cancelled: bool,
     /// What the tool draws, from its last `marks`.
     marks: Vec<Mark>,
+    /// Whether the stroke under way is the tool's (`for-tool` on its first
+    /// step), which its later steps are too.
+    stroke_for_tool: bool,
+    /// How the viewport saw the scene last frame: the camera of the marks
+    /// a call that asks for a redraw gets with its answer.
+    camera: Option<Camera>,
     /// The document's revision and the plugin's changes when its marks
     /// were last asked for: none since it was picked, or since it asked
     /// for a redraw.
@@ -605,6 +611,8 @@ impl WasmTool {
             held: None,
             drag_cancelled: false,
             marks: Vec::new(),
+            camera: None,
+            stroke_for_tool: false,
             marks_asked: None,
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
@@ -728,7 +736,7 @@ impl WasmTool {
     /// frame leaves it; its answer is done with the others.
     fn send_command(&mut self, command: Command) {
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_command(&self.spec, command, dragged);
+        let answer = (self.instance).ask_command(&self.spec, command, self.camera.clone(), dragged);
         self.answers.push_back(answer);
     }
 
@@ -736,7 +744,8 @@ impl WasmTool {
     /// and does what it answers.
     fn send_pick(&mut self, ctx: &mut ToolContext<'_>, request: PickRequest, point: Option<Vec3>) {
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_picked(&self.spec.id, (request, point), dragged);
+        let answer =
+            (self.instance).ask_picked(&self.spec.id, (request, point), Some(camera(ctx)), dragged);
         self.take_answers(ctx, answer);
     }
 
@@ -750,7 +759,12 @@ impl WasmTool {
             return;
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_gizmo_moved(&self.spec.id, (transform, done), dragged);
+        let answer = (self.instance).ask_gizmo_moved(
+            &self.spec.id,
+            (transform, done),
+            Some(camera(ctx)),
+            dragged,
+        );
         self.take_answers(ctx, answer);
     }
 
@@ -847,7 +861,13 @@ impl WasmTool {
         // answers whether or not the tool is still active.
         (self.instance).keep_asks(&self.spec.name, &mut reply);
         self.instance.finish(reply, ctx);
-        if let Some(stroke) = asked.stroke {
+        if let Some(mut stroke) = asked.stroke {
+            // The step that begins a stroke decides for all of it whether
+            // its hits are the tool's.
+            match stroke.begin {
+                true => self.stroke_for_tool = stroke.for_tool,
+                false => stroke.for_tool = self.stroke_for_tool,
+            }
             let settings = if self.selects() {
                 *ctx.selection()
             } else {
@@ -931,7 +951,8 @@ impl Tool for WasmTool {
         }
         for event in events {
             let dragged = self.gizmo_dragged();
-            let answer = (self.instance).ask_set_option(&self.spec.id, event, dragged);
+            let answer =
+                (self.instance).ask_set_option(&self.spec.id, event, self.camera.clone(), dragged);
             self.answers.push_back(answer);
         }
     }
@@ -1029,6 +1050,7 @@ impl Tool for WasmTool {
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        self.camera = Some(camera(ctx));
         self.drag_cancelled = false;
         // Those that came since the last frame, before what's sent now.
         self.do_answers(ctx);

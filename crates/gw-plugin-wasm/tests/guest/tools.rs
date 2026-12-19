@@ -536,17 +536,19 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status().unwrap();
     assert!(status.contains("Hover"), "{status}");
-    // It asked for a paint that isn't a number, which was refused.
-    assert!(
-        status.contains("a paint with a number that isn't one"),
-        "{status}"
-    );
+    // It asked for a preview outside a stroke's first step, and a paint
+    // that isn't a number, which were refused.
+    for why in [
+        "only the step that begins a stroke for the tool is previewed",
+        "a strength of NaN",
+    ] {
+        assert!(status.contains(why), "{why} in {status}");
+    }
     // So were gizmos that can't be shown, each with its reason.
     for why in [
         "a gizmo with a number that isn't one",
         "a gizmo with a zero rotation",
         "a gizmo scaled to zero",
-        "a gizmo with no modes",
     ] {
         assert!(status.contains(why), "{why} in {status}");
     }
@@ -555,6 +557,10 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status().unwrap();
     assert!(status.contains("Press"), "{status}");
+    // Handles the gizmo can't have, refused with why.
+    for why in ["a gizmo with no handles", "no gizmo handles \"spin\""] {
+        assert!(status.contains(why), "{why} in {status}");
+    }
     let scene = &harness.state().scene;
     assert_eq!((scene.lines.len(), scene.markers.len()), (1, 1));
     assert_eq!(yellow_circles(&harness), [(a, 5.0)]);
@@ -611,8 +617,8 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     // It asked for a pick too, which `hits` can't.
     assert_eq!(
         status,
-        "2 hits (picks, previews and gizmos can only be asked for during a tool's `input`, \
-         `key`, `picked` or `gizmo-moved`)"
+        "2 hits (picks, strokes, gizmos and redraws can only be asked for during a tool's \
+         `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`)"
     );
 }
 
@@ -678,7 +684,24 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     assert_eq!(click(&mut harness, a, Some(Vec3::X)), None);
     assert_eq!(harness.state().scene.markers.len(), 1);
     let status = click(&mut harness, b, Some(Vec3::new(4.0, 0.0, 0.0)));
-    assert_eq!(status.as_deref(), Some("Distance: 3.000"));
+    assert_eq!(status.as_deref(), Some("Length: 3.000"));
+    let scene = &harness.state().scene;
+    assert_eq!((scene.lines.len(), scene.markers.len()), (1, 2));
+    // Its length by the line.
+    assert!(
+        texts(&harness).contains(&"3.000".to_owned()),
+        "{:?}",
+        texts(&harness)
+    );
+
+    // Ctrl+Z takes the last point back and Ctrl+Y puts it back: the
+    // tool's own while it has points (`set-takes`).
+    assert!(harness.state_mut().tool().undo(), "the tool's");
+    step_answered(&mut harness);
+    let scene = &harness.state().scene;
+    assert_eq!((scene.lines.len(), scene.markers.len()), (0, 1));
+    assert!(harness.state_mut().tool().redo(), "the tool's");
+    step_answered(&mut harness);
     let scene = &harness.state().scene;
     assert_eq!((scene.lines.len(), scene.markers.len()), (1, 2));
 
@@ -1046,10 +1069,7 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
     // Let go, it hides it, and the tool hears the pointer again.
     let statuses = release(&mut harness, grab + egui::vec2(30.0, 0.0));
     assert_eq!(statuses[0], "let go");
-    assert!(
-        statuses[1].starts_with("PointerKind::Hover"),
-        "{statuses:?}"
-    );
+    assert!(statuses[1].starts_with("InputKind::Hover"), "{statuses:?}");
     assert_eq!(gizmo_bounds(&harness), None);
 }
 

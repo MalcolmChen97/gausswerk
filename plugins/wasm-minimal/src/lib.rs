@@ -1,10 +1,10 @@
 //! The smallest sandboxed Gausswerk plugin: one menu item (Edit -> Select
 //! Faint Splats), built with wit-bindgen straight from the app's WIT file
-//! rather than with the `gausswerk-plugin` crate. It exports only what the
-//! `plugin` world has (`about` and `menus`), so the host's tests load it as
-//! a plugin without panels, tools, formats or jobs, and its build for each
-//! release of the contract is kept as a test fixture
-//! (`crates/gw-plugin-wasm/tests/fixtures/minimal-<version>.wasm`).
+//! rather than with the `gausswerk-plugin` crate. It uses only what the
+//! `plugin` world has (`about` and `menus`; selections and the status
+//! line), so the host's tests load it as a plugin without panels, tools,
+//! formats or jobs, and its build for each release of the contract is kept
+//! as a test fixture (`crates/gw-plugin-wasm/tests/fixtures/minimal-<version>.wasm`).
 //!
 //! Build it with `cargo build --release --target wasm32-wasip2` (in this
 //! folder).
@@ -14,10 +14,11 @@ wit_bindgen::generate!({
     world: "plugin",
 });
 
-use exports::gausswerk::plugin::about;
-use exports::gausswerk::plugin::menus::{self, Menu, MenuItem};
+use exports::gausswerk::plugin::{about, menus};
 use gausswerk::plugin::host::Document;
-use gausswerk::plugin::types::{Action, SelectionMode};
+use gausswerk::plugin::registry::Registrar;
+use gausswerk::plugin::types::SelectionMode;
+use gausswerk::plugin::{app_control, selecting};
 
 struct Minimal;
 
@@ -25,19 +26,17 @@ impl about::Guest for Minimal {
     fn name() -> String {
         "Minimal Example".into()
     }
+
+    fn register(app: &Registrar) -> Result<(), String> {
+        // The handle isn't kept: the item stays as registered.
+        let item = app.add_menu_item("faint", "Select Faint Splats", "edit")?;
+        item.set_hint("Selects splats less than 10% opaque.");
+        Ok(())
+    }
 }
 
 impl menus::Guest for Minimal {
-    fn menu_items() -> Vec<MenuItem> {
-        vec![MenuItem {
-            id: "faint".into(),
-            label: "Select Faint Splats".into(),
-            menu: Menu::Edit,
-            hint: Some("Selects splats less than 10% opaque.".into()),
-        }]
-    }
-
-    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+    fn run_menu_item(id: String, doc: &Document) -> Result<(), String> {
         if id != "faint" {
             return Err(format!("no menu item {id}"));
         }
@@ -56,10 +55,8 @@ impl menus::Guest for Minimal {
                 }
             }
         }
-        Ok(vec![
-            Action::Status(format!("{} faint splats", faint.len())),
-            Action::Select((faint, SelectionMode::Set, "Select Faint Splats".into())),
-        ])
+        app_control::status(&format!("{} faint splats", faint.len()))?;
+        selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
     }
 }
 

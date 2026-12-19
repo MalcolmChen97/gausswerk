@@ -690,13 +690,19 @@ impl Instance {
         started
     }
 
-    /// Makes a tool's call (`call`: `input`, `picked`, `gizmo-moved`,
-    /// `command` or `set-option`), lending what `lend` puts in the
-    /// store, with the store told whether its gizmo is being `dragged`.
-    /// One that fails is dropped whole, with all it asked for; a
-    /// `one_step` one's edits are one undo step named `name`.
+    /// Makes tool `tool`'s call (`call`: `input`, `picked`,
+    /// `gizmo-moved`, `command` or `set-option`), lending what `lend`
+    /// puts in the store, with the store told whether its gizmo is being
+    /// `dragged`. One that fails is dropped whole, with all it asked for; a
+    /// `one_step` one's edits are one undo step named `name`. One that asks
+    /// for a redraw has its marks, as `camera` sees the scene, asked for
+    /// at once, in the same turn, so they're drawn with what it did rather
+    /// than a frame later (a brush's circle would trail the pointer); if
+    /// they fail, so does the call.
     fn ask_tool(
         &self,
+        tool: String,
+        camera: Option<Camera>,
         dragged: bool,
         one_step: Option<String>,
         lend: impl FnOnce(&mut State) + Send + 'static,
@@ -709,24 +715,33 @@ impl Instance {
             let response = lending(store, lend, |store| {
                 allowing_tool(store, |store| call(store, tools, doc))
             })?;
-            Ok(match response {
-                Ok(()) => {
-                    let asked = crate::tool::take(store);
-                    let mut reply = Reply::take(crate::host::base()?, store);
-                    if let Some(name) = one_step {
-                        reply.one_step(&name);
+            if let Err(e) = response {
+                discard(store);
+                return Ok(Err(e));
+            }
+            let mut asked = crate::tool::take(store);
+            let mut marks = None;
+            if asked.redraw
+                && let Some(camera) = camera
+            {
+                asked.redraw = false;
+                match marks_of(store, tools, &tool, camera, Resource::new_borrow(0))? {
+                    Ok(drawn) => marks = drawn,
+                    Err(e) => {
+                        discard(store);
+                        return Ok(Err(e));
                     }
-                    Ok(crate::tool::ToolReply {
-                        marks: None,
-                        asked,
-                        reply,
-                    })
                 }
-                Err(e) => {
-                    discard(store);
-                    Err(e)
-                }
-            })
+            }
+            let mut reply = Reply::take(crate::host::base()?, store);
+            if let Some(name) = one_step {
+                reply.one_step(&name);
+            }
+            Ok(Ok(crate::tool::ToolReply {
+                marks,
+                asked,
+                reply,
+            }))
         };
         self.ask_tool_call(self.ticks, f)
     }
@@ -766,16 +781,7 @@ impl Instance {
         let f = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
-            let marks = lending(
-                store,
-                |state| state.view.camera = Some(camera),
-                |store| {
-                    painting(store, |store| {
-                        let (camera, painter) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                        crate::engine::now(tools.call_marks(store, &tool, camera, painter, doc))
-                    })
-                },
-            )?;
+            let marks = marks_of(store, tools, &tool, camera, doc)?;
             Ok(marks.map(|marks| crate::tool::ToolReply {
                 marks,
                 asked: crate::tool::Asked::default(),
@@ -799,11 +805,14 @@ impl Instance {
         ) {
             self.changed();
         }
-        let tool = tool.to_owned();
+        let (tool, camera) = (tool.to_owned(), input.camera.clone());
+        let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_input(store, &tool, Resource::new_borrow(0), doc))
+            crate::engine::now(tools.call_input(store, &id, Resource::new_borrow(0), doc))
         };
         self.ask_tool(
+            tool,
+            Some(camera),
             dragged,
             None,
             move |state| state.view.input = Some(input),
@@ -818,13 +827,17 @@ impl Instance {
         &self,
         tool: &str,
         pick: (crate::tool::PickRequest, Option<Vec3>),
+        camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
         let tool = tool.to_owned();
+        let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_picked(store, &tool, Resource::new_borrow(0), doc))
+            crate::engine::now(tools.call_picked(store, &id, Resource::new_borrow(0), doc))
         };
         self.ask_tool(
+            tool,
+            camera,
             dragged,
             None,
             move |state| state.tool.pick = Some(pick),
@@ -839,16 +852,20 @@ impl Instance {
         &self,
         tool: &str,
         drag: (Trs, bool),
+        camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
         if drag.1 {
             self.changed();
         }
         let tool = tool.to_owned();
+        let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_gizmo_moved(store, &tool, Resource::new_borrow(0), doc))
+            crate::engine::now(tools.call_gizmo_moved(store, &id, Resource::new_borrow(0), doc))
         };
         self.ask_tool(
+            tool,
+            camera,
             dragged,
             None,
             move |state| state.tool.drag = Some(drag),
@@ -862,14 +879,17 @@ impl Instance {
         &self,
         spec: &ToolSpec,
         command: Command,
+        camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
         self.changed();
-        let tool = spec.id.clone();
+        let id = spec.id.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_command(store, &tool, command.name(), doc))
+            crate::engine::now(tools.call_command(store, &id, command.name(), doc))
         };
-        self.ask_tool(dragged, Some(spec.name.clone()), |_| {}, Box::new(call))
+        let name = Some(spec.name.clone());
+        let call = Box::new(call);
+        self.ask_tool(spec.id.clone(), camera, dragged, name, |_| {}, call)
     }
 
     /// What tool `tool` does about a change to one of its options: a
@@ -878,14 +898,18 @@ impl Instance {
         &self,
         tool: &str,
         event: Event,
+        camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
         self.changed();
         let tool = tool.to_owned();
+        let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_set_option(store, &tool, Resource::new_borrow(0), doc))
+            crate::engine::now(tools.call_set_option(store, &id, Resource::new_borrow(0), doc))
         };
         self.ask_tool(
+            tool,
+            camera,
             dragged,
             None,
             move |state| state.ui.lend(Some(event)),
@@ -1145,6 +1169,28 @@ fn lending<R>(
     state.ui.lend(None);
     state.event = None;
     result
+}
+
+/// Tool `tool`'s marks, as `camera` sees the scene (`tools.marks`):
+/// none to keep those drawn. Outside [`allowing`]: nothing can be asked
+/// of the app.
+fn marks_of(
+    store: &mut Store<State>,
+    tools: &tools::Guest,
+    tool: &str,
+    camera: Camera,
+    doc: Resource<LentDocument>,
+) -> crate::engine::Result<Result<Option<Vec<crate::viewport::Mark>>, String>> {
+    lending(
+        store,
+        |state| state.view.camera = Some(camera),
+        |store| {
+            painting(store, |store| {
+                let (camera, painter) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                crate::engine::now(tools.call_marks(store, tool, camera, painter, doc))
+            })
+        },
+    )
 }
 
 /// Calls `f` with a painter lent, and takes the marks it drew (none: keep

@@ -1,7 +1,7 @@
 [package]
 name = "gw-wasm-minimal"
 description = "The smallest sandboxed Gausswerk plugin: a menu item, with wit-bindgen and the app's WIT file alone"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 

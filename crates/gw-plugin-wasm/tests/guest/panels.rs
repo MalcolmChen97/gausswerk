@@ -17,7 +17,7 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     harness.get_by_label("49,999 of 149,999 splats below");
     // Where they are, as an image the plugin made.
     harness.get_by_label("Where the splats below are");
-    assert_eq!(textures(&harness, "Opacity Filter/map").len(), 1);
+    assert_eq!(textures(&harness, "Opacity Filter").len(), 1);
 
     harness.get_by_label("Select").click();
     harness.run();
@@ -35,6 +35,12 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     assert_eq!(colors.params[0][0], 0.1);
 }
 
+/// Whether `widget` is the Opacity Filter's count.
+fn is_count(widget: &Widget) -> bool {
+    matches!(widget.kind, WidgetKind::Text)
+        && (widget.label.ends_with("splats below") || widget.label == "Not counted")
+}
+
 #[test]
 fn a_slider_previews_while_dragged_and_counts_when_let_go() {
     let Some(plugin) = load(limits()) else {
@@ -49,7 +55,7 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
     let count = |plugin: &WasmPlugin| {
         let widgets = plugin.view("filter", &doc).unwrap();
         check(&widgets).unwrap();
-        let count = widgets.into_iter().find(|w| w.id == "count").unwrap();
+        let count = widgets.into_iter().find(is_count).unwrap();
         (count.label, count.enabled)
     };
     assert_eq!(count(&plugin).0, "49,999 of 149,999 splats below");
@@ -61,7 +67,10 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
     };
     plugin.update("filter", &show, &doc).unwrap();
     // Recolored as the slider moves; the count waits (greyed out).
-    let actions = plugin.update("filter", &drag(0.001, false), &doc).unwrap();
+    let actions = plugin
+        .update("filter", &drag(0.001, false), &doc)
+        .unwrap()
+        .actions;
     assert!(matches!(&actions[..], [Action::SetSplatColors(Some(_))]));
     assert_eq!(
         count(&plugin),
@@ -147,6 +156,9 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
                 min,
                 max,
                 logarithmic: false,
+                step: None,
+                decimals: None,
+                suffix: String::new(),
             }),
         )
     };
@@ -208,8 +220,10 @@ fn a_panel_leaves_slow_work_for_update() {
         let widgets = plugin.view("filter", &doc).unwrap();
         widgets.into_iter().map(|w| (w.id, w.label)).collect()
     };
+    // The count is a text, which has no id.
+    let count = |label: &str| (String::new(), label.to_owned());
     let before = ids(&plugin);
-    assert!(before.contains(&("count".into(), "Not counted".into())));
+    assert!(before.contains(&count("Not counted")));
     assert!(before.iter().any(|(id, _)| id == "recount"));
     let click = Event {
         id: "recount".into(),
@@ -218,7 +232,7 @@ fn a_panel_leaves_slow_work_for_update() {
     };
     plugin.update("filter", &click, &doc).unwrap();
     let after = ids(&plugin);
-    assert!(after.contains(&("count".into(), "2,000,001 of 2,000,001 splats below".into())));
+    assert!(after.contains(&count("2,000,001 of 2,000,001 splats below")));
     assert!(!after.iter().any(|(id, _)| id == "recount"));
 }
 
@@ -305,7 +319,13 @@ fn a_panels_view_and_events_go_by_its_id() {
         value: Value::Clicked,
         done: true,
     };
-    assert!(plugin.update("views", &again, &doc).unwrap().is_empty());
+    assert!(
+        plugin
+            .update("views", &again, &doc)
+            .unwrap()
+            .actions
+            .is_empty()
+    );
     // A panel it doesn't have isn't asked about.
     let Err(CallError::Plugin(e)) = plugin.view("nothing", &doc) else {
         panic!("no panel");
@@ -313,12 +333,15 @@ fn a_panels_view_and_events_go_by_its_id() {
     assert_eq!(e, "no panel nothing");
 }
 
-/// The ids of the textures named `name` (a panel's title, `/`, an image's
-/// id).
-fn textures<S>(harness: &Harness<'_, S>, name: &str) -> Vec<egui::TextureId> {
+/// The ids of the textures of panel `panel`'s pictures (named by its title,
+/// `/`, the picture's number).
+fn textures<S>(harness: &Harness<'_, S>, panel: &str) -> Vec<egui::TextureId> {
     let manager = harness.ctx.tex_manager();
     let manager = manager.read();
-    let named = manager.allocated().filter(|(_, meta)| meta.name == name);
+    let prefix = format!("{panel}/");
+    let named = manager
+        .allocated()
+        .filter(|(_, meta)| meta.name.starts_with(&prefix));
     named.map(|(id, _)| *id).collect()
 }
 
@@ -331,7 +354,7 @@ fn new_widgets_are_drawn_and_send_events() {
     harness.run();
     harness.get_by_label("Checkerboard");
     harness.get_by_label("Curve");
-    assert_eq!(textures(&harness, "New Widgets/checker").len(), 1);
+    assert_eq!(textures(&harness, "New Widgets").len(), 1);
     // The curve, in its color: one path through its five points.
     let green = egui::Color32::from_rgb(51, 204, 77);
     let curves = harness.output().shapes.iter().filter(|clipped| {
@@ -343,7 +366,11 @@ fn new_widgets_are_drawn_and_send_events() {
     assert_eq!(progress.accesskit_node().numeric_value(), Some(25.0));
 
     // A number dragged: events while it moves, a last one when let go.
-    let number = harness.get_by_role(egui::accesskit::Role::SpinButton);
+    // The first of the number and the stepped slider.
+    let number = harness
+        .get_all_by_role(egui::accesskit::Role::SpinButton)
+        .next()
+        .unwrap();
     let from = number.rect().center();
     harness.drag_at(from);
     harness.run();
@@ -380,17 +407,17 @@ fn an_image_is_uploaded_again_only_when_it_changes() {
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));
     harness.run();
-    let first = textures(&harness, "New Widgets/checker");
+    let first = textures(&harness, "New Widgets");
     // Asked for again, with the same pixels: the same texture.
     harness.get_by_label("Again").click();
     harness.run();
     harness.get_by_label("again");
-    assert_eq!(textures(&harness, "New Widgets/checker"), first);
+    assert_eq!(textures(&harness, "New Widgets"), first);
     // Other pixels: a new texture, and the old one gone.
     harness.get_by_label("Flip").click();
     harness.run();
     harness.get_by_label("flipped");
-    let flipped = textures(&harness, "New Widgets/checker");
+    let flipped = textures(&harness, "New Widgets");
     assert_eq!(flipped.len(), 1);
     assert_ne!(flipped, first);
 }
@@ -408,23 +435,28 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
         widget(WidgetKind::Image(Image {
             width: side,
             height: side,
-            pixels: vec![0; bytes],
+            pixels: vec![0; bytes].into(),
+            picture: 0,
             size: (10.0, 10.0),
         }))
     };
     assert!(check(&[image(2, 16)]).is_ok());
     assert_eq!(
         check(&[image(2, 15)]),
-        Err("image w: 15 bytes for 2×2 pixels (16 expected)".into())
+        Err("image w: not as many pixels as it says".into())
     );
     let side = gw_plugin_wasm::MAX_IMAGE_SIDE;
     assert!(check(&[image(side + 1, 0)]).is_err(), "too large a side");
     assert!(check(&[image(0, 0)]).is_err(), "no pixels");
     // Each one fits, but not all of them together.
     let large: Vec<_> = (0..5)
-        .map(|k| Widget {
-            id: k.to_string(),
-            ..image(side, (side * side * 4) as usize)
+        .map(|k| {
+            let mut widget = image(side, (side * side * 4) as usize);
+            widget.id = k.to_string();
+            if let WidgetKind::Image(image) = &mut widget.kind {
+                image.picture = k;
+            }
+            widget
         })
         .collect();
     assert!(check(&large[..4]).is_ok());
@@ -453,6 +485,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
             min,
             max,
             speed,
+            step: None,
             decimals: None,
             suffix: String::new(),
         }))
@@ -478,7 +511,8 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
     };
     let mut bad_image = harness(App::new(plugin, "Bad Image"));
     bad_image.run();
-    bad_image.get_by_label("image image: 3 bytes for 4×4 pixels (64 expected)");
+    // Refused as it's made (`make-picture`).
+    bad_image.get_by_label_contains("3 bytes for 4×4 pixels (64 expected)");
     let mut bad_plot = harness(App::new(load(limits()).unwrap(), "Bad Plot"));
     bad_plot.run();
     bad_plot.get_by_label("plot plot: a number that isn't one");

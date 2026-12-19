@@ -217,8 +217,11 @@ fn an_answer_for_a_closed_document_is_dropped() {
     registry.register(plugin);
     let (old, new) = (document(), document());
     let mut actions = Vec::new();
+    // Sent at the end of its frame, on the document open then; answered
+    // once another one is open.
     with_context(&old, &mut actions, |mut ctx| {
-        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx);
+        frame_hooks_alone(&mut registry, &mut ctx);
     });
     for _ in 0..2 {
         with_context(&new, &mut actions, |mut ctx| {

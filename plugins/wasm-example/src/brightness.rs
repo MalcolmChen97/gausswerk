@@ -6,12 +6,10 @@
 
 use std::sync::Mutex;
 
+use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::requests::{ask_hits, ask_values};
-use gausswerk_plugin::{read_hits, read_values};
 
-use crate::exports::gausswerk::plugin::panels::{Event, Value, Widget, WidgetKind};
-use crate::gausswerk::plugin::types::{Action, Shader};
-use crate::{BRIGHTER, thousands, widget};
+use crate::{BRIGHTER, thousands};
 
 /// Each splat's brightness, its base color's luminance.
 pub(crate) const LUMINANCE: &str = "
@@ -34,49 +32,36 @@ static BRIGHTNESS: Mutex<Brightness> = Mutex::new(Brightness {
     shown: String::new(),
 });
 
-pub fn view() -> Vec<Widget> {
+pub fn view(ui: &Ui) -> Result<(), String> {
     let state = BRIGHTNESS.lock().unwrap();
     let waiting = state.counting.is_some() || state.measuring.is_some();
-    vec![
-        widget("row", "", WidgetKind::Row),
-        widget("count", "Count", WidgetKind::Button),
-        widget("measure", "Measure", WidgetKind::Button),
-        widget("", "", WidgetKind::End),
-        widget(
-            "shown",
-            if waiting {
-                "Working on it..."
-            } else {
-                &state.shown
-            },
-            WidgetKind::Text,
-        ),
-    ]
+    ui.begin_row();
+    ui.button("count", "Count");
+    ui.button("measure", "Measure");
+    ui.end();
+    ui.text(if waiting {
+        "Working on it..."
+    } else {
+        &state.shown
+    });
+    Ok(())
 }
 
-pub fn update(event: Event) -> Result<Vec<Action>, String> {
+pub fn update(event: &Event) -> Result<(), String> {
     let mut state = BRIGHTNESS.lock().unwrap();
-    match (event.id.as_str(), event.value) {
-        ("count", Value::Clicked) => {
-            let filter = Shader {
-                source: BRIGHTER.into(),
-                params: vec![(0.5, 0.0, 0.0, 0.0)],
-            };
+    match event.id().as_str() {
+        "count" => {
+            let filter = Shader::new(BRIGHTER);
+            filter.set_params(&[(0.5, 0.0, 0.0, 0.0)])?;
             state.counting = Some(ask_hits(&filter)?);
         }
-        ("measure", Value::Clicked) => {
-            let shader = Shader {
-                source: LUMINANCE.into(),
-                params: Vec::new(),
-            };
-            state.measuring = Some(ask_values(&shader)?);
-        }
-        (id, _) => return Err(format!("no widget {id}")),
+        "measure" => state.measuring = Some(ask_values(&Shader::new(LUMINANCE))?),
+        id => return Err(format!("no widget {id}")),
     }
-    Ok(Vec::new())
+    Ok(())
 }
 
-pub fn answered(id: u64) -> Result<Vec<Action>, String> {
+pub fn answered(id: u64) -> Result<(), String> {
     let mut state = BRIGHTNESS.lock().unwrap();
     if state.counting == Some(id) {
         state.counting = None;
@@ -99,5 +84,5 @@ pub fn answered(id: u64) -> Result<Vec<Action>, String> {
         };
     }
     // Another id was asked for before a newer request replaced it.
-    Ok(Vec::new())
+    Ok(())
 }

@@ -1,16 +1,17 @@
-//! The Opacity Filter panel: a panel's widgets as data. A slider (whose
-//! events say when it's let go, so the count waits for that), a choice, a
-//! checkbox and a color, a histogram (`plot`) and a map seen from above
-//! (`image`) that the panel works out from the document, a box drawn in
-//! the scene around what it finds (`overlay`), a preview drawn on the GPU
-//! (`set-splat-colors`) and settings the app keeps between sessions.
+//! The Opacity Filter panel: a panel's widgets, drawn with the `ui` its
+//! view is lent. A slider (whose events say when it's let go, so the count
+//! waits for that), a choice, a checkbox and a color, a histogram (`plot`)
+//! and a map seen from above (a `picture`, made once per count and kept)
+//! that the panel works out from the document, a box drawn in the scene
+//! around what it finds with its count beside it on the screen
+//! (`overlay`), a preview drawn on the GPU (`show-splat-colors`) and
+//! settings the app keeps between sessions.
 
 use std::sync::Mutex;
 
-use gausswerk_plugin::Happened;
 use gausswerk_plugin::prelude::*;
 
-use crate::{CHUNK, box_edges, chunks, hint, thousands, widget};
+use crate::{CHUNK, box_edges, chunks, thousands};
 
 const BELOW: &str = "
 fn color(i: u32) -> vec4<f32> {
@@ -79,11 +80,13 @@ struct Count {
     /// How many selectable splats fall in each of the histogram's bars.
     histogram: [u32; BARS],
     /// The splats below seen from above (x and z in the box), `MAP` by
-    /// `MAP` RGBA pixels: brighter where more of them are.
-    map: Vec<u8>,
+    /// `MAP` pixels, brighter where more of them are: made when counted
+    /// and kept in the app, so a view only names it. None when no splat
+    /// is below.
+    map: Option<Picture>,
 }
 
-pub fn view(doc: &Document) -> Vec<Widget> {
+pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     let mut filter = FILTER.lock().unwrap();
     let (revision, threshold) = (doc.revision(), filter.threshold);
     let mut fresh = filter
@@ -94,7 +97,7 @@ pub fn view(doc: &Document) -> Vec<Widget> {
     // million splats: here only for smaller clouds, else in `update` when
     // the slider is let go or Count is clicked (5 s).
     if !fresh && !filter.dragging && doc.splat_count() <= COUNT_IN_VIEW {
-        filter.count = Some(count_below(doc, threshold, revision));
+        filter.count = Some(count_below(doc, threshold, revision)?);
         fresh = true;
     }
     let count = filter.count.as_ref().map_or("Not counted".into(), |c| {
@@ -104,188 +107,138 @@ pub fn view(doc: &Document) -> Vec<Widget> {
             thousands(c.selectable)
         )
     });
-    let mut widgets = vec![
-        hint(
-            widget(
-                "threshold",
-                "Opacity",
-                WidgetKind::Slider(Slider {
-                    value: filter.threshold,
-                    min: 0.001,
-                    max: 1.0,
-                    logarithmic: true,
-                }),
-            ),
-            "Splats less opaque than this count",
-        ),
-        widget("count-row", "", WidgetKind::Row),
-        Widget {
-            // Greyed out while it's out of date.
-            enabled: fresh,
-            ..widget("count", &count, WidgetKind::Text)
-        },
-    ];
+    let slider = ui.slider("threshold", "Opacity", filter.threshold, 0.001, 1.0);
+    slider.set_logarithmic(true)?;
+    slider.set_decimals(3)?;
+    slider.set_hint("Splats less opaque than this count.");
+    ui.begin_row();
+    // Greyed out while it's out of date.
+    ui.text(&count).set_enabled(fresh);
     if !fresh && !filter.dragging {
-        widgets.push(widget("recount", "Count", WidgetKind::Button));
+        ui.button("recount", "Count");
     }
-    widgets.extend([
-        widget("", "", WidgetKind::End),
-        widget("row", "", WidgetKind::Row),
-        widget(
-            "mode",
-            "",
-            WidgetKind::Choice(Choice {
-                options: MODES.iter().map(|(name, _)| name.to_string()).collect(),
-                selected: filter.mode,
-            }),
-        ),
-        hint(
-            widget("select", "Select", WidgetKind::Button),
-            "Selects the splats below, combined with the selection as the mode says",
-        ),
-        widget("", "", WidgetKind::End),
-        widget("preview-group", "Preview", WidgetKind::Collapsing(true)),
-        hint(
-            widget("preview", "Show", WidgetKind::Checkbox(filter.preview)),
-            "Draws the splats below in the color, while the slider moves",
-        ),
-        widget("color", "Color", WidgetKind::Color(filter.color)),
-        widget("", "", WidgetKind::End),
-    ]);
+    ui.end();
+    ui.begin_row();
+    let modes: Vec<String> = MODES.iter().map(|(name, _)| name.to_string()).collect();
+    ui.choice("mode", "", &modes, filter.mode);
+    let select = ui.button("select", "Select");
+    select.set_hint("Selects the splats below, combined with the selection as the mode says.");
+    ui.end();
+    ui.begin_collapsing("preview-group", "Preview", true);
+    let show = ui.checkbox("preview", "Show", filter.preview);
+    show.set_hint("Draws the splats below in the color, while the slider moves.");
+    ui.color("color", "Color", filter.color);
+    ui.end();
     // From the last count, kept until the next one: greyed out while it's
     // out of date rather than dropped, so they don't come and go as the
     // document changes (a cloud too large to count in `view` waits for
     // Count, and the count waits while the slider is dragged). The
-    // histogram doesn't depend on the threshold, the map does. Sent again
-    // with every view; the app uploads the map only when it changes.
+    // histogram doesn't depend on the threshold, the map does.
     if let Some(c) = &filter.count {
-        widgets.push(Widget {
-            enabled: c.revision == revision,
-            ..hint(
-                histogram(&c.histogram, filter.threshold),
-                "How many splats are how opaque, and the threshold",
-            )
-        });
-        // None when no splat is below.
-        if !c.map.is_empty() {
-            let map = Image {
-                width: MAP as u32,
-                height: MAP as u32,
-                pixels: c.map.clone(),
-                size: (96.0, 96.0),
-            };
-            widgets.push(Widget {
-                enabled: fresh,
-                ..hint(
-                    widget("map", "Where the splats below are", WidgetKind::Image(map)),
-                    "The splats below seen from above, in the box around them",
-                )
-            });
+        let plot = histogram(ui, &c.histogram, filter.threshold)?;
+        plot.set_enabled(c.revision == revision);
+        plot.set_hint("How many splats are how opaque, and the threshold.");
+        if let Some(picture) = &c.map {
+            let map = ui.image("map", "Where the splats below are", picture, 96.0, 96.0);
+            map.set_enabled(fresh);
+            map.set_hint("The splats below seen from above, in the box around them.");
         }
     }
-    widgets
+    Ok(())
 }
 
 /// The histogram's bars as a stepped line, and the threshold as an
 /// upright one, over log10 opacity.
-fn histogram(bars: &[u32; BARS], threshold: f64) -> Widget {
+fn histogram(ui: &Ui, bars: &[u32; BARS], threshold: f64) -> Result<Widget, String> {
     let x = |k: usize| -3.0 + 3.0 * k as f64 / BARS as f64;
-    let steps = bars.iter().enumerate().flat_map(|(k, &n)| {
-        let n = f64::from(n);
-        [(x(k), n), (x(k + 1), n)]
-    });
+    let steps: Vec<(f64, f64)> = (bars.iter().enumerate())
+        .flat_map(|(k, &n)| {
+            let n = f64::from(n);
+            [(x(k), n), (x(k + 1), n)]
+        })
+        .collect();
     let top = bars.iter().copied().max().unwrap_or(0).max(1);
     let at = threshold.log10();
-    let plot = Plot {
-        series: vec![
-            Series {
-                name: "Splats".into(),
-                color: (0.55, 0.7, 1.0),
-                points: steps.collect(),
-            },
-            Series {
-                name: "Threshold".into(),
-                color: (1.0, 0.6, 0.2),
-                points: vec![(at, 0.0), (at, f64::from(top))],
-            },
-        ],
-        x_label: "log10 opacity".into(),
-        y_label: "splats".into(),
-        height: 100.0,
-    };
-    widget("histogram", "", WidgetKind::Plot(plot))
+    let plot = ui.plot("histogram", "");
+    plot.add_series("Splats", &steps, Some((0.55, 0.7, 1.0)))?;
+    let line = [(at, 0.0), (at, f64::from(top))];
+    plot.add_series("Threshold", &line, Some((1.0, 0.6, 0.2)))?;
+    plot.set_axes("log10 opacity", "splats")?;
+    plot.set_height(100.0)?;
+    Ok(plot)
 }
 
-pub fn update(event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let mut filter = FILTER.lock().unwrap();
-    let preview_changed = match (event.id.as_str(), event.value) {
-        ("threshold", Value::Number(v)) => {
+    let id = event.id();
+    let preview_changed = match id.as_str() {
+        "threshold" => {
+            let v = event.number().ok_or("not a number")?;
             filter.threshold = v.clamp(0.001, 1.0);
-            filter.dragging = !event.done;
-            if event.done {
-                filter.count = Some(count_below(doc, filter.threshold, doc.revision()));
+            filter.dragging = !event.done();
+            if event.done() {
+                filter.count = Some(count_below(doc, filter.threshold, doc.revision())?);
             }
             true
         }
-        ("recount", Value::Clicked) => {
-            filter.count = Some(count_below(doc, filter.threshold, doc.revision()));
+        "recount" => {
+            filter.count = Some(count_below(doc, filter.threshold, doc.revision())?);
             false
         }
-        ("mode", Value::Picked(k)) => {
+        "mode" => {
+            let k = event.picked().ok_or("not a pick")?;
             filter.mode = k.min(MODES.len() as u32 - 1);
             false
         }
-        ("preview", Value::Toggled(on)) => {
-            filter.preview = on;
+        "preview" => {
+            filter.preview = event.on().ok_or("not a toggle")?;
             // Off draws the splats as they are again.
-            return Ok(vec![Action::SetSplatColors(filter.preview_colors())]);
+            return filter.show_preview();
         }
-        ("color", Value::Color(color)) => {
-            filter.color = color;
+        "color" => {
+            filter.color = event.color().ok_or("not a color")?;
             true
         }
-        ("select", Value::Clicked) => return Ok(filter.select(doc)),
-        (id, _) => return Err(format!("no widget {id}")),
+        "select" => return filter.select(doc),
+        _ => return Err(format!("no widget {id}")),
     };
     // Recolored on every event, even mid-drag: cheap, since the GPU
     // does it.
-    Ok(match filter.preview_colors() {
-        Some(colors) if preview_changed => vec![Action::SetSplatColors(Some(colors))],
-        _ => Vec::new(),
-    })
+    if preview_changed && filter.preview {
+        filter.show_preview()?;
+    }
+    Ok(())
 }
 
 /// While previewing, a box around the splats below, in the preview's
-/// color. It comes from the last count, so it shows only while that's up
-/// to date.
-pub fn overlay(panel: &str, doc: &Document) -> Vec<Shape> {
+/// color, and how many they are beside its top corner on the screen. It
+/// comes from the last count, so it shows only while that's up to date.
+pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(), String> {
     let filter = FILTER.lock().unwrap();
     let Some(count) = &filter.count else {
-        return Vec::new();
+        return Ok(());
     };
     let fresh = count.revision == doc.revision() && count.threshold == filter.threshold;
-    let (Some((lo, hi)), true) = (count.bounds, panel == "filter" && filter.preview && fresh)
-    else {
-        return Vec::new();
+    let (Some((lo, hi)), true) = (count.bounds, filter.preview && fresh) else {
+        return Ok(());
     };
     let (r, g, b) = filter.color;
-    box_edges(lo, hi)
-        .map(|(from, to)| {
-            Shape::Line(Line {
-                a: from,
-                b: to,
-                width: 2.0,
-                color: (r, g, b, 1.0),
-            })
-        })
-        .collect()
+    for (from, to) in box_edges(lo, hi) {
+        let edge = painter.scene_line(from, to);
+        edge.set_width(2.0)?;
+        edge.set_color((r, g, b, 1.0));
+    }
+    if let Some((x, y)) = to_pixel(camera, (hi[0], hi[1], hi[2])) {
+        let label = painter.text((x + 6.0, y - 18.0), &thousands(count.below));
+        label.set_color((r, g, b, 1.0));
+    }
+    Ok(())
 }
 
 /// Forgets the last count once another scene is opened or the scene is
 /// closed: what's shown greyed out is this scene as it was, never another.
-pub fn hear(events: &[AppEvent]) {
-    let gone = |e: &AppEvent| matches!(e.happened(), Happened::Opened(_) | Happened::Closed);
-    if events.iter().any(gone) {
+pub fn hear(happened: &Happened) {
+    if matches!(happened, Happened::Opened(_) | Happened::Closed) {
         FILTER.lock().unwrap().count = None;
     }
 }
@@ -315,24 +268,25 @@ pub fn load(saved: &str) {
 }
 
 impl Filter {
-    /// The preview's colors, if it's on.
-    fn preview_colors(&self) -> Option<Shader> {
+    /// Draws the splats below in the preview's color while it's on, or
+    /// as they are when it's off.
+    fn show_preview(&self) -> Result<(), String> {
+        if !self.preview {
+            return app_control::clear_splat_colors();
+        }
         let (r, g, b) = self.color;
-        self.preview.then(|| Shader {
-            source: BELOW.into(),
-            params: vec![(self.threshold as f32, 0.0, 0.0, 0.0), (r, g, b, 1.0)],
-        })
+        let shader = Shader::new(BELOW);
+        shader.set_params(&[(self.threshold as f32, 0.0, 0.0, 0.0), (r, g, b, 1.0)])?;
+        app_control::show_splat_colors(&shader)
     }
 
     /// One undoable selection of the splats below.
-    fn select(&self, doc: &Document) -> Vec<Action> {
+    fn select(&self, doc: &Document) -> Result<(), String> {
         let mut below = Vec::new();
         for_each_below(doc, self.threshold, |i| below.push(i));
         let (_, mode) = MODES[self.mode as usize];
-        vec![
-            Action::Status(format!("{} splats below", thousands(below.len() as u32))),
-            Action::Select((below, mode, "Select by Opacity".into())),
-        ]
+        app_control::status(&format!("{} splats below", thousands(below.len() as u32)))?;
+        selecting::select(&below, mode, "Select by Opacity")
     }
 }
 
@@ -368,7 +322,7 @@ fn for_each_below(doc: &Document, threshold: f64, mut f: impl FnMut(u32)) {
     });
 }
 
-fn count_below(doc: &Document, threshold: f64, revision: u64) -> Count {
+fn count_below(doc: &Document, threshold: f64, revision: u64) -> Result<Count, String> {
     // The bars' edges as stored opacities, so finding a splat's bar is a
     // few comparisons.
     let edges: Vec<f32> = (1..BARS)
@@ -397,15 +351,19 @@ fn count_below(doc: &Document, threshold: f64, revision: u64) -> Count {
             sample.push(p);
         }
     });
-    Count {
+    let map = match bounds {
+        Some(b) => Some(make_picture(MAP as u32, MAP as u32, &map(&sample, b))?),
+        None => None,
+    };
+    Ok(Count {
         revision,
         threshold,
         below: below.len() as u32,
         selectable,
         histogram,
-        map: bounds.map_or_else(Vec::new, |b| map(&sample, b)),
+        map,
         bounds,
-    }
+    })
 }
 
 /// `positions` seen from above: how many fall on each pixel of a `MAP` by

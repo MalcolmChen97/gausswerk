@@ -115,6 +115,17 @@ fn document() -> Document {
     doc
 }
 
+/// The one edit among `actions`.
+fn the_edit(actions: Vec<ToolAction>) -> Named {
+    let mut edits = actions.into_iter().filter_map(|a| match a {
+        ToolAction::Edit(named) => Some(named),
+        _ => None,
+    });
+    let edit = edits.next().expect("an edit");
+    assert!(edits.next().is_none(), "one edit");
+    edit
+}
+
 /// Makes the edits among `actions` on `doc`, as the app would.
 fn make_edits(actions: &mut Vec<ToolAction>, doc: &mut Document) {
     for action in std::mem::take(actions) {
@@ -195,6 +206,10 @@ fn with_busy_context<R>(
 /// frame hooks, which make its edits), for the actions it leaves.
 fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Vec<ToolAction>> {
     let mut actions = Vec::new();
+    // As every frame does: the items take what the plugin changed.
+    for item in registry.menu_items_mut() {
+        item.refresh();
+    }
     let item = registry
         .menu_items_mut()
         .iter_mut()
@@ -344,10 +359,10 @@ fn harness(app: App) -> Harness<'static, App> {
     Harness::new_ui_state(|ui, app: &mut App| app.draw(ui), app)
 }
 
-/// The minimal guest (`plugins/wasm-minimal`) as built for 0.2.0: only
-/// `about` and `menus`.
+/// The minimal guest (`plugins/wasm-minimal`) as built for 0.3.0: a menu
+/// item, which selects.
 fn minimal() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal-0.2.0.wasm")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/minimal-0.3.0.wasm")
 }
 
 /// The job a menu item or panel asked the app for, if any.

@@ -825,16 +825,16 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
     click_and_pick(&mut harness, a, Modifiers::NONE);
     click_and_pick(&mut harness, b, Modifiers::NONE);
     for _ in 0..200 {
-        if harness.state().toasts.status.starts_with("Distance") {
+        if harness.state().toasts.status.starts_with("Length") {
             break;
         }
         harness.step();
     }
     let status = harness.state().toasts.status.clone();
     let distance: f32 = status
-        .strip_prefix("Distance: ")
+        .strip_prefix("Length: ")
         .and_then(|d| d.parse().ok())
-        .unwrap_or_else(|| panic!("a distance, not {status:?}"));
+        .unwrap_or_else(|| panic!("a length, not {status:?}"));
     assert!((distance - 0.5).abs() < 0.02, "{distance}");
 
     // The paint shown on the hits: red, where the grid is grey.

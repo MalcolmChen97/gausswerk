@@ -17,31 +17,38 @@
 //!         "Hello".into()
 //!     }
 //!
-//!     fn menu_items() -> Vec<MenuItem> {
-//!         vec![MenuItem::new("hello", "Say Hello", Menu::Edit)]
+//!     fn register(app: &Registrar) -> Result<(), String> {
+//!         app.add_menu_item("hello", "Say Hello", "edit")?;
+//!         Ok(())
 //!     }
 //!
-//!     fn run_menu_item(_id: String, doc: &Document) -> Result<Vec<Action>, String> {
+//!     fn run_menu_item(_id: String, doc: &Document) -> Result<(), String> {
 //!         let n = doc.splat_count();
-//!         Ok(vec![Action::Status(format!("Hello, {n} splats"))])
+//!         app_control::status(&format!("Hello, {n} splats"))
 //!     }
 //! }
 //!
 //! gausswerk_plugin::export!(Hello);
 //! ```
 //!
-//! Every method but [`Plugin::name`] has a default that adds nothing (no
-//! menu items, panels, tools, formats or jobs), so a plugin implements
-//! only what it uses. The component exports every interface of the
-//! `full-plugin` world, but imports only the functions it calls: what the
-//! app shows as its rights (see `docs/plugins.md`, "Rights").
+//! [`Plugin::register`] adds the plugin's menu items, panels, tools and
+//! formats, once, when it loads. Each `add_` returns a handle: dropped, the
+//! item stays as registered; kept (in a static), it changes the item in the
+//! plugin's later calls (`set_enabled`, `set_checked`, a tool's
+//! `set_takes`). Every other method has a default that does nothing, so a
+//! plugin implements only what it uses. The component exports every
+//! interface of the `full-plugin` world, but imports only the functions
+//! it calls: what the app shows as its rights (see `docs/plugins.md`,
+//! "Rights").
 //!
 //! The functions a plugin calls into the app (reading the document it's
-//! lent, [`editing`] the splats, starting a job with [`job_control`],
-//! [`tool_control`] for tools, [`app_control`] for notices, tools, layers and
-//! the camera, [`requests`] for GPU work and a job's end) are the generated ones, documented in the
-//! WIT file. The helpers here ([`chunks`], the constructors on [`Widget`],
-//! [`MenuItem`] and the rest) are plain Rust on top of them.
+//! lent, [`editing`] the splats, [`selecting`] them, starting a job with
+//! [`job_control`], [`tool_control`] for tools, [`app_control`] for
+//! notices, colors, tools, layers and the camera, [`requests`] for GPU
+//! work, [`widgets`] and [`viewport`] for what panels and tools show)
+//! are the generated ones, documented in the WIT file. The helpers here
+//! ([`chunks`], [`Reader`], [`to_pixel`] and the rest) are plain Rust on
+//! top of them.
 
 /// The generated bindings: `gausswerk::plugin::*` for what the app
 /// provides (imports), `exports::gausswerk::plugin::*` for what a plugin
@@ -57,45 +64,36 @@ pub mod bindings {
     });
 }
 
-pub use bindings::exports::gausswerk::plugin::{
-    answering, events, formats, jobs, menus, panels, roles, tool_marks, tools,
-};
 pub use bindings::gausswerk::plugin::{
-    app_control, editing, files, host, job_control, mesh_io, requests, splat_io, tool_control,
-    types,
+    app_control, editing, files, host, job_control, mesh_io, registry, requests, selecting,
+    splat_io, tool_control, types, viewport, widgets,
 };
 
-/// What most plugins use: the [`Plugin`] trait, the document, actions and
-/// the types of menus, panels and tools.
+/// What most plugins use: the [`Plugin`] trait, the document, the
+/// registry's handles, widgets, the viewport's camera, input and painter,
+/// and the helpers.
 pub mod prelude {
-    pub use crate::Plugin;
-    pub use crate::events::AppEvent;
-    pub use crate::host::{Document, log};
-    pub use crate::menus::{Menu, MenuItem};
-    pub use crate::panels::{
-        Category, Choice, Event, Image, Number, PanelInfo, Plot, Series, Shape, Slider, TextArea,
-        Value, Widget, WidgetKind,
+    pub use crate::host::{AppEvent, Document, Layer, LayerKind, log};
+    pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
+    pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
+    pub use crate::viewport::{Camera, InputEvent, InputKind, Mark, Painter};
+    pub use crate::widgets::{Event, Picture, Ui, Widget, make_picture};
+    pub use crate::{
+        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, read_hits, read_job_result,
+        read_values, selecting, to_pixel,
     };
-    pub use crate::roles::{MenuItemRole, Role};
-    pub use crate::tools::{
-        Camera, Circle, KeyEvent, Mark, Modifiers, Path, Pointer, PointerKind, Response,
-        ScreenShape, Stroke, StrokeUse, SurfacePick, ToolGroup, ToolInfo,
-    };
-    pub use crate::types::{Action, Line, Marker, SelectionMode, Shader};
-    pub use crate::{CHUNK, Happened, chunks, read_hits, read_job_result, read_values};
 }
 
-use events::AppEvent;
-use formats::{FormatInfo, MeshFormatInfo};
-use host::Document;
+use files::Resolver;
+use host::{AppEvent, Document};
 use job_control::Progress;
-use menus::{Menu, MenuItem};
 use mesh_io::{MeshBuilder, MeshScene};
-use panels::{Category, Event, PanelInfo, Shape, Widget, WidgetKind};
-use splat_io::{Cloud, CloudBuilder, Output};
-use tool_control::GizmoTransform;
-use tools::{Camera, KeyEvent, Mark, Pointer, Response, SurfacePick, ToolGroup, ToolInfo};
-use types::Action;
+use registry::Registrar;
+use splat_io::{Cloud, CloudBuilder, Output, Source};
+use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
+use types::{Pixel, Point};
+use viewport::{Camera, InputEvent, Painter};
+use widgets::{Event, Ui};
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
 /// WIT file's exported functions (see there for when each is called, and
@@ -108,43 +106,46 @@ pub trait Plugin {
     /// Shown in Help -> Plugins.
     fn name() -> String;
 
-    // `menus`.
-
-    /// The plugin's menu items, asked once, when it loads.
-    fn menu_items() -> Vec<MenuItem> {
-        Vec::new()
+    /// Adds the plugin's menu items, panels, tools and formats, once, when
+    /// it loads. An error refuses the plugin, with the error as the reason.
+    fn register(app: &Registrar) -> Result<(), String> {
+        let _ = app;
+        Ok(())
     }
 
+    // `menus`.
+
     /// Menu item `id` was clicked.
-    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+    fn run_menu_item(id: String, doc: &Document) -> Result<(), String> {
         let _ = doc;
         Err(format!("no menu item {id}"))
     }
 
     // `panels`.
 
-    /// The plugin's panels, asked once, when it loads.
-    fn panels() -> Vec<PanelInfo> {
-        Vec::new()
-    }
-
-    /// Panel `panel`'s widgets now. Keep it quick: it runs while the app
+    /// Draws panel `panel` with `ui`. Keep it quick: it runs while the app
     /// draws a frame.
-    fn view(panel: String, doc: &Document) -> Vec<Widget> {
-        let _ = (panel, doc);
-        Vec::new()
+    fn view(panel: String, ui: &Ui, doc: &Document) -> Result<(), String> {
+        let _ = (ui, doc);
+        Err(format!("no panel {panel}"))
     }
 
     /// The user changed or clicked one of panel `panel`'s widgets.
-    fn update(panel: String, event: Event, doc: &Document) -> Result<Vec<Action>, String> {
+    fn update(panel: String, event: &Event, doc: &Document) -> Result<(), String> {
         let _ = (event, doc);
         Err(format!("no panel {panel}"))
     }
 
-    /// What panel `panel` draws in the scene.
-    fn overlay(panel: String, doc: &Document) -> Vec<Shape> {
-        let _ = (panel, doc);
-        Vec::new()
+    /// Draws panel `panel`'s marks over the viewport with `painter`, as
+    /// `camera` sees the scene: none by default.
+    fn overlay(
+        panel: String,
+        camera: &Camera,
+        painter: &Painter,
+        doc: &Document,
+    ) -> Result<(), String> {
+        let _ = (panel, camera, painter, doc);
+        Ok(())
     }
 
     /// Panel `panel`'s settings to keep between sessions, if any.
@@ -160,60 +161,70 @@ pub trait Plugin {
 
     // `tools`.
 
-    /// The plugin's tools, asked once, when it loads.
-    fn tools() -> Vec<ToolInfo> {
-        Vec::new()
-    }
-
-    /// What the pointer did while tool `tool` is active.
-    fn input(tool: String, pointer: Pointer, doc: &Document) -> Result<Response, String> {
-        let _ = (pointer, doc);
+    /// What the pointer or one of its keys did while tool `tool` is
+    /// active.
+    fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<(), String> {
+        let _ = (input, doc);
         Err(format!("no tool {tool}"))
     }
 
-    /// One of tool `tool`'s keys went down or up.
-    fn key(tool: String, event: KeyEvent, doc: &Document) -> Result<Response, String> {
-        let _ = (event, doc);
-        Err(format!("no keys for {tool}"))
-    }
-
     /// The surface point tool `tool` asked for.
-    fn picked(tool: String, pick: SurfacePick, doc: &Document) -> Result<Response, String> {
+    fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result<(), String> {
         let _ = (pick, doc);
         Err(format!("no picks for {tool}"))
     }
 
-    /// The user dragged tool `tool`'s gizmo to `transform`.
-    fn gizmo_moved(
-        tool: String,
-        transform: GizmoTransform,
-        done: bool,
-        doc: &Document,
-    ) -> Result<Response, String> {
-        let _ = (transform, done, doc);
+    /// The user dragged tool `tool`'s gizmo.
+    fn gizmo_moved(tool: String, drag: &GizmoDrag, doc: &Document) -> Result<(), String> {
+        let _ = (drag, doc);
         Err(format!("no gizmo for {tool}"))
     }
 
-    /// The splats a stroke of tool `tool` hit.
-    fn hits(tool: String, hits: Vec<u32>, doc: &Document) -> Result<Vec<Action>, String> {
+    /// The splats a stroke of tool `tool` hit, read with [`read_stroke_hits`].
+    fn hits(tool: String, hits: &StrokeHits, doc: &Document) -> Result<(), String> {
         let _ = (hits, doc);
         Err(format!("no hits for {tool}"))
     }
 
-    /// Another tool was picked.
-    fn deactivate(tool: String) {
-        let _ = tool;
+    /// A command tool `tool` takes (`set_takes`): "undo", "redo", "cancel"
+    /// or "apply". Its edits are one undo step, named after the tool.
+    fn command(tool: String, name: String, doc: &Document) -> Result<(), String> {
+        let _ = doc;
+        Err(format!("{tool} takes no {name}"))
     }
 
-    /// Tool `tool`'s options.
-    fn options(tool: String) -> Vec<Widget> {
-        let _ = tool;
-        Vec::new()
+    /// Draws tool `tool`'s marks with `painter`, as `camera` sees the
+    /// scene. Asked when it's picked, after its calls that asked
+    /// (`tool_control::redraw`), and while it's active after the document
+    /// or the plugin changed; [`Painter::keep`] keeps those drawn.
+    fn marks(
+        tool: String,
+        camera: &Camera,
+        painter: &Painter,
+        doc: &Document,
+    ) -> Result<(), String> {
+        let _ = (tool, camera, doc);
+        painter.keep();
+        Ok(())
+    }
+
+    /// Another tool was picked: what tool `tool` holds may land as an
+    /// edit now, one undo step named after it.
+    fn deactivate(tool: String, doc: &Document) -> Result<(), String> {
+        let _ = (tool, doc);
+        Ok(())
+    }
+
+    /// Draws tool `tool`'s options with `ui`.
+    fn options(tool: String, ui: &Ui, doc: &Document) -> Result<(), String> {
+        let _ = (tool, ui, doc);
+        Ok(())
     }
 
     /// The user changed one of tool `tool`'s options.
-    fn set_option(tool: String, event: Event) {
-        let _ = (tool, event);
+    fn set_option(tool: String, event: &Event, doc: &Document) -> Result<(), String> {
+        let _ = (event, doc);
+        Err(format!("no options for {tool}"))
     }
 
     /// Tool `tool`'s settings to keep between sessions, if any.
@@ -227,45 +238,13 @@ pub trait Plugin {
         let _ = (tool, saved);
     }
 
-    /// The marks tool `tool` draws now, as `camera` sees the scene, in
-    /// place of its last response's; `None` keeps those. Asked when it's
-    /// picked, and while it's active after the document or the plugin
-    /// changed, such as after [`Plugin::answered`]: what it shows can
-    /// change then without a call of its own.
-    fn marks(tool: String, camera: Camera, doc: &Document) -> Result<Option<Vec<Mark>>, String> {
-        let _ = (tool, camera, doc);
-        Ok(None)
-    }
-
-    // `roles`.
-
-    /// The tools' roles on the app's tools rail, by tool id, where the
-    /// user's task isn't the one their `ToolGroup` gives: an eraser is
-    /// `Role::CleanUp`, though it paints. Asked once, when the plugin loads.
-    fn tool_roles() -> Vec<(String, roles::Role)> {
-        Vec::new()
-    }
-
-    /// The menu items on the app's tools rail too, each in its role's
-    /// group after the tools: an action that is a step of the role's task
-    /// done in one click, as the example's Delete Faint Splats is in Clean
-    /// up. A click runs it as its menu entry does. Asked once, when the
-    /// plugin loads.
-    fn menu_item_roles() -> Vec<roles::MenuItemRole> {
-        Vec::new()
-    }
-
     // `formats`. Called in a fresh instance on a worker thread: statics
     // set elsewhere aren't seen.
 
-    /// The plugin's splat formats, asked once, when it loads.
-    fn formats() -> Vec<FormatInfo> {
-        Vec::new()
-    }
-
-    /// Reads a file of splat format `format` into `out`.
-    fn read(format: String, data: Vec<u8>, out: &CloudBuilder) -> Result<(), String> {
-        let _ = (data, out);
+    /// Reads `file` (a [`Reader`] reads it as a stream) of splat format
+    /// `format` into `out`.
+    fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
+        let _ = (file, out);
         Err(format!("no format {format}"))
     }
 
@@ -275,19 +254,15 @@ pub trait Plugin {
         Err(format!("no format {format}"))
     }
 
-    /// The plugin's mesh formats, asked once, when it loads.
-    fn mesh_formats() -> Vec<MeshFormatInfo> {
-        Vec::new()
-    }
-
-    /// Reads a file of mesh format `format` into `out`.
+    /// Reads `file` of mesh format `format` into `out`, fetching the files
+    /// it names with `files`.
     fn read_mesh(
         format: String,
-        data: Vec<u8>,
+        file: &Source,
         out: &MeshBuilder,
-        files: &files::Resolver,
+        files: &Resolver,
     ) -> Result<(), String> {
-        let _ = (data, out, files);
+        let _ = (file, out, files);
         Err(format!("no mesh format {format}"))
     }
 
@@ -299,34 +274,36 @@ pub trait Plugin {
 
     // `jobs`. Called in a fresh instance on a worker thread.
 
-    /// Runs job `job`, which a call asked for with `start-job`.
+    /// Runs job `job`, which a call started with `job_control::start_job`.
     fn run_job(
         job: String,
         input: Vec<u8>,
         doc: &Document,
         progress: &Progress,
-    ) -> Result<Vec<Action>, String> {
+    ) -> Result<(), String> {
         let _ = (input, doc, progress);
         Err(format!("no job {job}"))
     }
 
     // `events`.
 
-    /// What happened in the app since the last call, whether or not the
-    /// plugin's panels are shown or its tools active ([`AppEvent::happened`]
-    /// says what each is). Nothing can be asked of the app here: note what's
-    /// needed and act on it in the next call that can.
-    fn on_events(events: Vec<AppEvent>) {
-        let _ = events;
+    /// Something happened in the app ([`AppEvent::happened`] says what),
+    /// whether or not the plugin's panels are shown or its tools active.
+    /// Nothing can be asked of the app here but changes through kept
+    /// handles: note what's needed and act on it in the next call that can.
+    fn on_event(event: &AppEvent) -> Result<(), String> {
+        let _ = event;
+        Ok(())
     }
 
     // `answering`.
 
-    /// The app answered request `id`: GPU work the plugin asked for with [`requests::ask_hits`] or [`requests::ask_values`],
-    /// read with [`read_hits`] or [`read_values`], or the end of a job
-    /// asked for with [`requests::ask_job_ended`], read with
+    /// The app answered request `id`: GPU work the plugin asked for with
+    /// [`requests::ask_hits`] or [`requests::ask_values`], read with
+    /// [`read_hits`] or [`read_values`], or the end of a job asked for
+    /// with [`job_control::Job::ask_ended`], read with
     /// [`requests::job_ended`] and [`read_job_result`] (only here).
-    fn answered(id: u64, doc: &Document) -> Result<Vec<Action>, String> {
+    fn answered(id: u64, doc: &Document) -> Result<(), String> {
         let _ = doc;
         Err(format!("no request {id}"))
     }
@@ -346,11 +323,21 @@ pub fn read_values(id: u64) -> Result<Vec<f32>, String> {
 }
 
 /// What the job whose end is request `id` (from
-/// [`requests::ask_job_ended`]) handed back with
+/// [`job_control::Job::ask_ended`]) handed back with
 /// [`job_control::hand_back`], read in chunks of [`CHUNK`], during
 /// [`Plugin::answered`] for it. Empty if it handed back nothing.
 pub fn read_job_result(id: u64) -> Result<Vec<u8>, String> {
     read_all(|start| requests::job_result(id, start, CHUNK))
+}
+
+/// The splats a stroke hit, in chunks of [`CHUNK`], during
+/// [`Plugin::hits`].
+pub fn read_stroke_hits(hits: &StrokeHits) -> Vec<u32> {
+    let mut all = Vec::with_capacity(hits.count() as usize);
+    for (start, count) in chunks(hits.count()) {
+        all.extend(hits.indices(start, count));
+    }
+    all
 }
 
 /// Every chunk `read` gives from 0 on, until one comes short.
@@ -366,8 +353,60 @@ fn read_all<T>(read: impl Fn(u32) -> Result<Vec<T>, String>) -> Result<Vec<T>, S
     }
 }
 
+/// A file a format reads, as a stream: wrap it in a
+/// [`std::io::BufReader`] to read it by lines.
+pub struct Reader<'a> {
+    source: &'a Source,
+    offset: u64,
+}
+
+impl<'a> Reader<'a> {
+    /// `source` from its start.
+    pub fn new(source: &'a Source) -> Self {
+        Self { source, offset: 0 }
+    }
+
+    /// The whole file.
+    pub fn read_all(source: &Source) -> Result<Vec<u8>, String> {
+        let mut bytes = Vec::with_capacity(source.size() as usize);
+        std::io::Read::read_to_end(&mut Reader::new(source), &mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
+}
+
+impl std::io::Read for Reader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        // The app hands out at most 64 MiB at once.
+        let length = buf.len().min(64 << 20) as u32;
+        let bytes = self
+            .source
+            .read(self.offset, length)
+            .map_err(std::io::Error::other)?;
+        buf[..bytes.len()].copy_from_slice(&bytes);
+        self.offset += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+}
+
+/// Where `camera` sees `point`, in viewport pixels from its top-left
+/// corner (the painter's); `None` behind it.
+pub fn to_pixel(camera: &Camera, (x, y, z): Point) -> Option<Pixel> {
+    // Column by column: element (row, col) is at `col * 4 + row`.
+    let times = |m: &[f32], v: [f32; 4]| -> [f32; 4] {
+        std::array::from_fn(|row| (0..4).map(|col| m[col * 4 + row] * v[col]).sum())
+    };
+    let clip = times(&camera.projection(), times(&camera.view(), [x, y, z, 1.0]));
+    if clip[3] <= 0.0 {
+        return None;
+    }
+    let (w, h) = camera.size();
+    let ndc = (clip[0] / clip[3], clip[1] / clip[3]);
+    Some(((ndc.0 + 1.0) / 2.0 * w, (1.0 - ndc.1) / 2.0 * h))
+}
+
 /// What an [`AppEvent`] says happened, by its `kind` (see the WIT file's
-/// `events` interface). The app may tell of kinds this version of the SDK
+/// `app-event`). The app may tell of kinds this version of the SDK
 /// doesn't know: those are [`Happened::Other`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Happened {
@@ -394,16 +433,17 @@ pub enum Happened {
 impl AppEvent {
     /// What it says happened.
     pub fn happened(&self) -> Happened {
-        let name = || self.name.clone().unwrap_or_default();
-        match self.kind.as_str() {
-            "opened" => Happened::Opened(name()),
+        let name = self.name();
+        let named = || name.clone().unwrap_or_default();
+        match self.kind().as_str() {
+            "opened" => Happened::Opened(named()),
             "closed" => Happened::Closed,
-            "edited" => Happened::Edited(name()),
-            "undone" => Happened::Undone(name()),
-            "redone" => Happened::Redone(name()),
-            "saved" => Happened::Saved(name()),
-            "tool-changed" => Happened::ToolChanged(self.name.clone()),
-            _ => Happened::Other(self.kind.clone(), self.name.clone()),
+            "edited" => Happened::Edited(named()),
+            "undone" => Happened::Undone(named()),
+            "redone" => Happened::Redone(named()),
+            "saved" => Happened::Saved(named()),
+            "tool-changed" => Happened::ToolChanged(name),
+            kind => Happened::Other(kind.into(), name),
         }
     }
 }
@@ -454,168 +494,123 @@ macro_rules! export {
         // plugin's.
         const _: () = {
             use $crate::bindings::exports::gausswerk::plugin as e;
-            use $crate::{
-                files, formats, host, job_control, mesh_io, roles, splat_io, tool_control, tools,
-            };
+            use $crate::host::{AppEvent, Document};
+            use $crate::splat_io::{Cloud, CloudBuilder, Output, Source};
+            use $crate::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
+            use $crate::viewport::{Camera, InputEvent, Painter};
+            use $crate::widgets::{Event, Ui};
+            use $crate::{Plugin, files, job_control, mesh_io, registry};
 
             /// What wit-bindgen's export macro is handed: each interface's
             /// `Guest` trait, implemented by calling `$plugin`'s methods.
             struct Exports;
 
+            type P = $plugin;
+
             impl e::about::Guest for Exports {
                 fn name() -> String {
-                    <$plugin as $crate::Plugin>::name()
+                    <P as Plugin>::name()
+                }
+                fn register(app: &registry::Registrar) -> Result<(), String> {
+                    <P as Plugin>::register(app)
                 }
             }
 
             impl e::menus::Guest for Exports {
-                fn menu_items() -> Vec<$crate::menus::MenuItem> {
-                    <$plugin as $crate::Plugin>::menu_items()
-                }
-                fn run_menu_item(
-                    id: String,
-                    doc: &host::Document,
-                ) -> Result<Vec<$crate::types::Action>, String> {
-                    <$plugin as $crate::Plugin>::run_menu_item(id, doc)
+                fn run_menu_item(id: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::run_menu_item(id, doc)
                 }
             }
 
             impl e::panels::Guest for Exports {
-                fn panels() -> Vec<e::panels::PanelInfo> {
-                    <$plugin as $crate::Plugin>::panels()
+                fn view(panel: String, ui: &Ui, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::view(panel, ui, doc)
                 }
-                fn view(panel: String, doc: &host::Document) -> Vec<e::panels::Widget> {
-                    <$plugin as $crate::Plugin>::view(panel, doc)
+                fn update(panel: String, event: &Event, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::update(panel, event, doc)
                 }
-                fn update(
+                fn overlay(
                     panel: String,
-                    event: e::panels::Event,
-                    doc: &host::Document,
-                ) -> Result<Vec<$crate::types::Action>, String> {
-                    <$plugin as $crate::Plugin>::update(panel, event, doc)
-                }
-                fn overlay(panel: String, doc: &host::Document) -> Vec<e::panels::Shape> {
-                    <$plugin as $crate::Plugin>::overlay(panel, doc)
+                    camera: &Camera,
+                    painter: &Painter,
+                    doc: &Document,
+                ) -> Result<(), String> {
+                    <P as Plugin>::overlay(panel, camera, painter, doc)
                 }
                 fn save_settings(panel: String) -> Option<String> {
-                    <$plugin as $crate::Plugin>::save_settings(panel)
+                    <P as Plugin>::save_settings(panel)
                 }
                 fn load_settings(panel: String, saved: String) {
-                    <$plugin as $crate::Plugin>::load_settings(panel, saved)
+                    <P as Plugin>::load_settings(panel, saved)
                 }
             }
 
             impl e::tools::Guest for Exports {
-                fn tools() -> Vec<tools::ToolInfo> {
-                    <$plugin as $crate::Plugin>::tools()
+                fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::input(tool, input, doc)
                 }
-                fn input(
-                    tool: String,
-                    pointer: tools::Pointer,
-                    doc: &host::Document,
-                ) -> Result<tools::Response, String> {
-                    <$plugin as $crate::Plugin>::input(tool, pointer, doc)
-                }
-                fn key(
-                    tool: String,
-                    event: tools::KeyEvent,
-                    doc: &host::Document,
-                ) -> Result<tools::Response, String> {
-                    <$plugin as $crate::Plugin>::key(tool, event, doc)
-                }
-                fn picked(
-                    tool: String,
-                    pick: tools::SurfacePick,
-                    doc: &host::Document,
-                ) -> Result<tools::Response, String> {
-                    <$plugin as $crate::Plugin>::picked(tool, pick, doc)
+                fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::picked(tool, pick, doc)
                 }
                 fn gizmo_moved(
                     tool: String,
-                    transform: tool_control::GizmoTransform,
-                    done: bool,
-                    doc: &host::Document,
-                ) -> Result<tools::Response, String> {
-                    <$plugin as $crate::Plugin>::gizmo_moved(tool, transform, done, doc)
+                    drag: &GizmoDrag,
+                    doc: &Document,
+                ) -> Result<(), String> {
+                    <P as Plugin>::gizmo_moved(tool, drag, doc)
                 }
-                fn hits(
-                    tool: String,
-                    hits: Vec<u32>,
-                    doc: &host::Document,
-                ) -> Result<Vec<$crate::types::Action>, String> {
-                    <$plugin as $crate::Plugin>::hits(tool, hits, doc)
+                fn hits(tool: String, hits: &StrokeHits, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::hits(tool, hits, doc)
                 }
-                fn deactivate(tool: String) {
-                    <$plugin as $crate::Plugin>::deactivate(tool)
+                fn command(tool: String, name: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::command(tool, name, doc)
                 }
-                fn options(tool: String) -> Vec<e::panels::Widget> {
-                    <$plugin as $crate::Plugin>::options(tool)
-                }
-                fn set_option(tool: String, event: e::panels::Event) {
-                    <$plugin as $crate::Plugin>::set_option(tool, event)
-                }
-                fn save_tool_settings(tool: String) -> Option<String> {
-                    <$plugin as $crate::Plugin>::save_tool_settings(tool)
-                }
-                fn load_tool_settings(tool: String, saved: String) {
-                    <$plugin as $crate::Plugin>::load_tool_settings(tool, saved)
-                }
-            }
-
-            impl e::roles::Guest for Exports {
-                fn tool_roles() -> Vec<(String, roles::Role)> {
-                    <$plugin as $crate::Plugin>::tool_roles()
-                }
-                fn menu_item_roles() -> Vec<roles::MenuItemRole> {
-                    <$plugin as $crate::Plugin>::menu_item_roles()
-                }
-            }
-
-            impl e::tool_marks::Guest for Exports {
                 fn marks(
                     tool: String,
-                    camera: tools::Camera,
-                    doc: &host::Document,
-                ) -> Result<Option<Vec<tools::Mark>>, String> {
-                    <$plugin as $crate::Plugin>::marks(tool, camera, doc)
+                    camera: &Camera,
+                    painter: &Painter,
+                    doc: &Document,
+                ) -> Result<(), String> {
+                    <P as Plugin>::marks(tool, camera, painter, doc)
+                }
+                fn deactivate(tool: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::deactivate(tool, doc)
+                }
+                fn options(tool: String, ui: &Ui, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::options(tool, ui, doc)
+                }
+                fn set_option(tool: String, event: &Event, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::set_option(tool, event, doc)
+                }
+                fn save_tool_settings(tool: String) -> Option<String> {
+                    <P as Plugin>::save_tool_settings(tool)
+                }
+                fn load_tool_settings(tool: String, saved: String) {
+                    <P as Plugin>::load_tool_settings(tool, saved)
                 }
             }
 
             impl e::formats::Guest for Exports {
-                fn formats() -> Vec<formats::FormatInfo> {
-                    <$plugin as $crate::Plugin>::formats()
+                fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
+                    <P as Plugin>::read(format, file, out)
                 }
-                fn read(
-                    format: String,
-                    data: Vec<u8>,
-                    out: &splat_io::CloudBuilder,
-                ) -> Result<(), String> {
-                    <$plugin as $crate::Plugin>::read(format, data, out)
-                }
-                fn write(
-                    format: String,
-                    cloud: &splat_io::Cloud,
-                    out: &splat_io::Output,
-                ) -> Result<(), String> {
-                    <$plugin as $crate::Plugin>::write(format, cloud, out)
-                }
-                fn mesh_formats() -> Vec<formats::MeshFormatInfo> {
-                    <$plugin as $crate::Plugin>::mesh_formats()
+                fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
+                    <P as Plugin>::write(format, cloud, out)
                 }
                 fn read_mesh(
                     format: String,
-                    data: Vec<u8>,
+                    file: &Source,
                     out: &mesh_io::MeshBuilder,
                     files: &files::Resolver,
                 ) -> Result<(), String> {
-                    <$plugin as $crate::Plugin>::read_mesh(format, data, out, files)
+                    <P as Plugin>::read_mesh(format, file, out, files)
                 }
                 fn write_mesh(
                     format: String,
                     scene: &mesh_io::MeshScene,
-                    out: &splat_io::Output,
+                    out: &Output,
                 ) -> Result<(), String> {
-                    <$plugin as $crate::Plugin>::write_mesh(format, scene, out)
+                    <P as Plugin>::write_mesh(format, scene, out)
                 }
             }
 
@@ -623,30 +618,27 @@ macro_rules! export {
                 fn run_job(
                     job: String,
                     input: Vec<u8>,
-                    doc: &host::Document,
+                    doc: &Document,
                     progress: &job_control::Progress,
-                ) -> Result<Vec<$crate::types::Action>, String> {
-                    <$plugin as $crate::Plugin>::run_job(job, input, doc, progress)
+                ) -> Result<(), String> {
+                    <P as Plugin>::run_job(job, input, doc, progress)
                 }
             }
 
             impl e::events::Guest for Exports {
-                fn on_events(events: Vec<$crate::events::AppEvent>) {
-                    <$plugin as $crate::Plugin>::on_events(events)
+                fn on_event(event: &AppEvent) -> Result<(), String> {
+                    <P as Plugin>::on_event(event)
                 }
             }
 
             impl e::answering::Guest for Exports {
-                fn answered(
-                    id: u64,
-                    doc: &host::Document,
-                ) -> Result<Vec<$crate::types::Action>, String> {
-                    <$plugin as $crate::Plugin>::answered(id, doc)
+                fn answered(id: u64, doc: &Document) -> Result<(), String> {
+            <P as Plugin>::answered(id, doc)
                 }
             }
 
             $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
-};
+        };
     };
 }
 
@@ -660,124 +652,4 @@ pub fn chunks(n: u32) -> impl Iterator<Item = (u32, u32)> {
     (0..n)
         .step_by(CHUNK as usize)
         .map(move |s| (s, CHUNK.min(n - s)))
-}
-
-impl MenuItem {
-    /// A menu item without a tooltip.
-    pub fn new(id: &str, label: &str, menu: Menu) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            menu,
-            hint: None,
-        }
-    }
-
-    /// With tooltip `hint`: a sentence, with its full stop.
-    pub fn hint(self, hint: &str) -> Self {
-        Self {
-            hint: Some(hint.into()),
-            ..self
-        }
-    }
-}
-
-impl roles::MenuItemRole {
-    /// Menu item `id` on the rail in `role`'s group, with no icon (a
-    /// puzzle piece).
-    pub fn new(id: &str, role: roles::Role) -> Self {
-        Self {
-            id: id.into(),
-            role,
-            icon: None,
-        }
-    }
-
-    /// With Phosphor icon `icon` (phosphoricons.com), e.g. "broom".
-    pub fn icon(self, icon: &str) -> Self {
-        Self {
-            icon: Some(icon.into()),
-            ..self
-        }
-    }
-}
-
-impl PanelInfo {
-    pub fn new(id: &str, title: &str, category: Category) -> Self {
-        Self {
-            id: id.into(),
-            title: title.into(),
-            category,
-        }
-    }
-}
-
-impl Widget {
-    /// An enabled widget without a tooltip.
-    pub fn new(id: &str, label: &str, kind: WidgetKind) -> Self {
-        Self {
-            id: id.into(),
-            label: label.into(),
-            hint: None,
-            enabled: true,
-            kind,
-        }
-    }
-
-    /// With tooltip `hint`: a sentence, with its full stop.
-    pub fn hint(self, hint: &str) -> Self {
-        Self {
-            hint: Some(hint.into()),
-            ..self
-        }
-    }
-
-    /// Greyed out unless `enabled`.
-    pub fn enabled(self, enabled: bool) -> Self {
-        Self { enabled, ..self }
-    }
-
-    /// Closes the last `row` or `collapsing` (its id and label aren't
-    /// used).
-    pub fn end() -> Self {
-        Self::new("", "", WidgetKind::End)
-    }
-}
-
-impl ToolInfo {
-    /// A tool in `group`, with no icon (a puzzle piece), hint, shortcut or
-    /// keys, that doesn't use the shared selection options.
-    pub fn new(id: &str, name: &str, group: ToolGroup) -> Self {
-        Self {
-            id: id.into(),
-            name: name.into(),
-            group,
-            icon: None,
-            hint: None,
-            shortcut: None,
-            selects: false,
-            keys: Vec::new(),
-        }
-    }
-}
-
-/// No actions, stroke or marks: a response that draws nothing.
-impl Default for Response {
-    fn default() -> Self {
-        Self {
-            actions: Vec::new(),
-            stroke: None,
-            marks: Vec::new(),
-        }
-    }
-}
-
-impl Response {
-    /// Only these actions.
-    pub fn actions(actions: Vec<Action>) -> Self {
-        Self {
-            actions,
-            ..Self::default()
-        }
-    }
 }
