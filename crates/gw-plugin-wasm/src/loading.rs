@@ -646,15 +646,15 @@ impl Prepared {
 }
 
 /// The contract version in an import's or export's name, as
-/// `gausswerk:plugin/host@0.2.0` has it; `None` for other packages' (WASI).
+/// `gausswerk:plugin/host@0.3.0` has it; `None` for other packages' (WASI).
 pub(crate) fn contract_version(name: &str) -> Option<&str> {
     let (_, version) = name.strip_prefix(crate::rights::PACKAGE)?.split_once('@')?;
     Some(version)
 }
 
 /// Whether a guest built for contract `version` can run in this host: the
-/// same minor version (0.2), and a patch version no later than the host's.
-/// (A later 0.2 guest may use what this host doesn't have yet, which
+/// same minor version (0.3), and a patch version no later than the host's.
+/// (A later 0.3 guest may use what this host doesn't have yet, which
 /// linking would refuse, with a less clear message.)
 pub(crate) fn compatible(version: &str) -> bool {
     let parts = |v: &str| -> Option<(u32, u32, u32)> {

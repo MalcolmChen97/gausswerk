@@ -208,9 +208,9 @@ mod tests {
         );
         let tools = "gausswerk:plugin/tool-control@0.3.0";
         assert_eq!(rights(tools, &["pick-surface"]), BTreeSet::from(SCENE));
-        let app = "gausswerk:plugin/app-control@0.2.1";
+        let app = "gausswerk:plugin/app-control@0.3.0";
         assert_eq!(rights(app, &["move-camera"]), BTreeSet::from(SCENE));
-        let editing = "gausswerk:plugin/editing@0.2.1";
+        let editing = "gausswerk:plugin/editing@0.3.0";
         let functions = ["set-layer-visible", "commit-transform", "set-plugin-data"];
         for function in functions {
             assert_eq!(

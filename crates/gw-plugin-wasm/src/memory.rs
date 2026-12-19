@@ -205,7 +205,7 @@ mod tests {
 
     #[test]
     fn every_memory_a_component_defines_gets_the_limit_as_its_maximum() {
-        for name in ["example-0.2.0.wasm", "minimal-0.2.0.wasm"] {
+        for name in ["example-0.3.0.wasm", "minimal-0.3.0.wasm"] {
             let component = fixture(name);
             let before = limits(&component);
             assert!(!before.is_empty(), "{name} defines a memory");
@@ -228,7 +228,7 @@ mod tests {
 
     #[test]
     fn a_memory_that_starts_over_the_limit_or_a_broken_binary_is_refused() {
-        let component = fixture("minimal-0.2.0.wasm");
+        let component = fixture("minimal-0.3.0.wasm");
         let why = limit_memories(&component, 64 << 10).unwrap_err();
         assert!(
             why.contains("from the start, over its limit of 0 MB"),

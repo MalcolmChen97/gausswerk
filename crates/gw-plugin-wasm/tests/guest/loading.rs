@@ -102,7 +102,7 @@ fn a_plugin_with_only_menus_has_nothing_else() {
 
 #[test]
 fn a_plugin_built_for_the_first_contract_is_turned_away_with_why() {
-    // The example as built for 0.1.0, which 0.2 hosts don't run.
+    // The example as built for 0.1.0, which 0.3 hosts don't run.
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/example-0.1.0.wasm");
     let host = PluginHost::new(limits()).unwrap();
     let Err(e) = host.prepare(&fixture) else {
