@@ -410,6 +410,7 @@ impl Plugin for WasmPlugin {
             registry.register_menu_item(WasmMenuItem {
                 spec: item.clone(),
                 index,
+                seen: 0,
                 instance: Rc::clone(&self.instance),
             });
         }
@@ -479,6 +480,8 @@ struct WasmMenuItem {
     spec: registry::MenuItemSpec,
     /// Its number among the plugin's menu items, which finds its look.
     index: usize,
+    /// The plugin's [`Instance::looks_changed`] when it last took its look.
+    seen: u64,
     instance: Rc<Instance>,
 }
 
@@ -521,7 +524,7 @@ impl MenuItem for WasmMenuItem {
 
     /// Takes what the plugin's calls changed of it since the last frame.
     fn refresh(&mut self) {
-        if let Some(look) = self.instance.menu_look(self.index) {
+        if let Some(look) = self.instance.menu_look(self.index, &mut self.seen) {
             self.spec.look = look;
         }
     }

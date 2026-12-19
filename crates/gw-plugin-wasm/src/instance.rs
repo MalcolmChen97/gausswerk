@@ -262,6 +262,9 @@ pub(crate) struct Instance {
     /// and where they come in.
     pub(crate) change_sender: mpsc::Sender<Vec<Change>>,
     pub(crate) change_receiver: mpsc::Receiver<Vec<Change>>,
+    /// How many times changes came in: an item that saw this many since
+    /// its last look has the latest.
+    pub(crate) looks_changed: Cell<u64>,
     /// The requests its calls made (menu items', panels', tools' and
     /// `answered`), for the frame hook to ask the app for, with whose they
     /// are (to tag a failure) and the ids the plugin was given. Through the
@@ -442,24 +445,31 @@ impl Instance {
             for change in changes {
                 looks.apply(change);
             }
+            self.looks_changed.set(self.looks_changed.get() + 1);
         }
     }
 
-    /// Menu item `index`'s look as the plugin's calls left it.
-    pub(crate) fn menu_look(&self, index: usize) -> Option<MenuLook> {
+    /// Menu item `index`'s look as the plugin's calls left it, if changes
+    /// came in since `seen` said, which is brought up to date: an item
+    /// asks every frame, and its look almost never changes.
+    pub(crate) fn menu_look(&self, index: usize, seen: &mut u64) -> Option<MenuLook> {
         self.take_changes();
+        let changed = self.looks_changed.get();
+        if changed == *seen {
+            return None;
+        }
+        *seen = changed;
         self.looks.borrow().menu_items.get(index).cloned()
     }
 
-    /// Tool `index`'s look as the plugin's calls left it.
-    pub(crate) fn tool_look(&self, index: usize) -> ToolLook {
+    /// `f` of tool `index`'s look as the plugin's calls left it.
+    pub(crate) fn with_tool_look<R>(&self, index: usize, f: impl FnOnce(&ToolLook) -> R) -> R {
         self.take_changes();
-        self.looks
-            .borrow()
-            .tools
-            .get(index)
-            .cloned()
-            .unwrap_or_default()
+        let looks = self.looks.borrow();
+        match looks.tools.get(index) {
+            Some(look) => f(look),
+            None => f(&ToolLook::default()),
+        }
     }
 
     /// Makes a call that may edit (`f`, a menu item, a panel's event, an

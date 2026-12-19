@@ -538,7 +538,7 @@ pub(crate) fn take(store: &mut Store<State>) -> Asked {
 pub(crate) struct WasmTool {
     spec: ToolSpec,
     /// Its number among the plugin's tools, which finds its look
-    /// ([`Instance::tool_look`]).
+    /// ([`Instance::with_tool_look`]).
     index: usize,
     /// Its key, if no one else has it.
     shortcut: Option<egui::Key>,
@@ -617,14 +617,19 @@ impl WasmTool {
         }
     }
 
-    /// What the plugin's calls have set of it so far.
-    fn look(&self) -> ToolLook {
-        self.instance.tool_look(self.index)
+    /// `f` of what the plugin's calls have set of it so far.
+    fn look<R>(&self, f: impl FnOnce(&ToolLook) -> R) -> R {
+        self.instance.with_tool_look(self.index, f)
+    }
+
+    /// Whether it selects, with the shared selection options.
+    fn selects(&self) -> bool {
+        self.look(|look| look.selects)
     }
 
     /// The label it takes `command` with, if it takes it now.
     fn takes(&self, command: Command) -> Option<String> {
-        self.look().takes.get(&command).cloned()
+        self.look(|look| look.takes.get(&command).cloned())
     }
 
     /// Its gizmo is being dragged: the pointer is the gizmo's.
@@ -843,7 +848,7 @@ impl WasmTool {
         (self.instance).keep_asks(&self.spec.name, &mut reply);
         self.instance.finish(reply, ctx);
         if let Some(stroke) = asked.stroke {
-            let settings = if self.look().selects {
+            let settings = if self.selects() {
                 *ctx.selection()
             } else {
                 SelectionSettings::default()
@@ -878,12 +883,12 @@ impl Tool for WasmTool {
     fn hint(&self) -> Option<String> {
         match self.instance.broken() {
             Some(why) => Some(format!("The plugin stopped ({why})")),
-            None => self.look().hint,
+            None => self.look(|look| look.hint.clone()),
         }
     }
 
     fn shared_options(&self) -> SharedOptions {
-        if self.look().selects {
+        if self.selects() {
             SharedOptions::SELECTION
         } else {
             SharedOptions::NONE
@@ -947,7 +952,8 @@ impl Tool for WasmTool {
             .iter()
             .map(|(key, _, does)| ToolKey::new(*key, does.as_str()).claimed())
             .collect();
-        for (command, label) in self.look().takes {
+        let takes = self.look(|look| look.takes.clone());
+        for (command, label) in takes {
             keys.push(match command {
                 Command::Undo => ToolKey::undo(label),
                 Command::Redo => ToolKey::shortcut(

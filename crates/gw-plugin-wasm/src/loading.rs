@@ -620,6 +620,7 @@ impl Prepared {
                 looks: RefCell::new(crate::registry::Looks::of(&registered)),
                 change_sender,
                 change_receiver,
+                looks_changed: Cell::new(0),
                 calls,
                 outbox,
                 template: Arc::clone(&template),
