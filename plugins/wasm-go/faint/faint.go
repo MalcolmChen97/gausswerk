@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"math"
 
-	witTypes "go.bytecodealliance.org/pkg/wit/types"
+	app "wit_component/gausswerk_plugin_app_control"
 	host "wit_component/gausswerk_plugin_host"
+	selecting "wit_component/gausswerk_plugin_selecting"
 	types "wit_component/gausswerk_plugin_types"
+	"wit_component/reply"
 )
 
 // Splats are read a chunk at a time, so a large cloud isn't copied at once.
@@ -35,16 +37,12 @@ func Splats(doc *host.Document, threshold float64) []uint32 {
 	return found
 }
 
-// Select selects the splats less opaque than threshold, saying how many.
-func Select(doc *host.Document, threshold float64) []types.Action {
+// Select selects the splats less opaque than threshold, saying how many. The
+// app makes the selection, an undo step, once the call returns.
+func Select(doc *host.Document, threshold float64) reply.Result {
 	found := Splats(doc, threshold)
-	selection := witTypes.Tuple3[[]uint32, types.SelectionMode, string]{
-		F0: found,
-		F1: types.SelectionMode_Set,
-		F2: "Select Faint Splats",
-	}
-	return []types.Action{
-		types.MakeActionStatus(fmt.Sprintf("%d faint splats", len(found))),
-		types.MakeActionSelect(selection),
-	}
+	return reply.First(
+		app.Status(fmt.Sprintf("%d faint splats", len(found))),
+		selecting.Select(found, types.SelectionMode_Set, "Select Faint Splats"),
+	)
 }

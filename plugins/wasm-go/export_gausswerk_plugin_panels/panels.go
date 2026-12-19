@@ -10,7 +10,8 @@ import (
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 	"wit_component/faint"
 	host "wit_component/gausswerk_plugin_host"
-	panels "wit_component/gausswerk_plugin_panels"
+	viewport "wit_component/gausswerk_plugin_viewport"
+	widgets "wit_component/gausswerk_plugin_widgets"
 	"wit_component/reply"
 )
 
@@ -29,61 +30,67 @@ type count struct {
 	splats   int
 }
 
-// Panels lists the plugin's panels; asked once, when it loads.
-func Panels() []panels.PanelInfo {
-	return []panels.PanelInfo{{Id: "faint", Title: "Faint Splats (Go)", Category: panels.Category_Edit}}
-}
-
-// View is the panel's widgets now. It runs while the app draws a frame, so
-// it only shows what Update worked out: counting a large cloud here could
+// View draws the panel's widgets on ui. It runs while the app draws a frame,
+// so it only shows what Update worked out: counting a large cloud here could
 // run over the short time limit view calls have.
-func View(panel string, doc *host.Document) []panels.Widget {
-	defer doc.Drop() // see RunMenuItem in export_gausswerk_plugin_menus
+func View(panel string, ui *widgets.Ui, doc *host.Document) reply.Result {
+	defer ui.Drop() // see Register in export_gausswerk_plugin_about
+	defer doc.Drop()
 	label, current := "Not counted yet", false
 	if counted != nil {
 		label = fmt.Sprintf("%d splats", counted.splats)
 		current = counted.revision == doc.Revision()
 	}
-	slider := panels.Slider{Value: threshold, Min: 0, Max: 1}
-	return []panels.Widget{
-		widget("threshold", "Opacity below", panels.MakeWidgetKindSlider(slider)),
-		// Greyed out once the document has changed since the count.
-		withEnabled(widget("count", label, panels.MakeWidgetKindText()), current),
-		widget("row", "", panels.MakeWidgetKindRow()),
-		widget("recount", "Count", panels.MakeWidgetKindButton()),
-		widget("select", "Select", panels.MakeWidgetKindButton()),
-		widget("end", "", panels.MakeWidgetKindEnd()),
+	// Each widget call returns a handle that changes the widget's other
+	// settings during this call; Go drops it by hand, like what's lent.
+	slider := ui.Slider("threshold", "Opacity below", threshold, 0, 1)
+	defer slider.Drop()
+	if r := slider.SetDecimals(2); r.IsErr() {
+		return r
 	}
+	text := ui.Text(label)
+	defer text.Drop()
+	// Greyed out once the document has changed since the count.
+	text.SetEnabled(current)
+	ui.BeginRow()
+	ui.Button("recount", "Count").Drop()
+	ui.Button("select", "Select").Drop()
+	ui.End()
+	return reply.Ok()
 }
 
 // Update handles what the user did to a widget.
-func Update(panel string, event panels.Event, doc *host.Document) reply.Actions {
+func Update(panel string, event *widgets.Event, doc *host.Document) reply.Result {
+	defer event.Drop()
 	defer doc.Drop()
-	switch {
-	case event.Id == "threshold" && event.Value.Tag() == panels.Value_Number:
-		threshold = event.Value.Number()
+	switch id := event.Id(); {
+	case id == "threshold" && event.Number().IsSome():
+		threshold = event.Number().Some()
 		// Counted once the slider is let go, not on every step of a drag.
-		if event.Done {
+		if event.Done() {
 			recount(doc)
 		}
 		return reply.Ok()
-	case event.Id == "recount":
+	case id == "recount":
 		recount(doc)
 		return reply.Ok()
-	case event.Id == "select":
-		return reply.Ok(faint.Select(doc, threshold)...)
+	case id == "select":
+		return faint.Select(doc, threshold)
+	default:
+		return reply.Err("no widget %s", id)
 	}
-	return reply.Err("no widget %s", event.Id)
 }
 
 func recount(doc *host.Document) {
 	counted = &count{revision: doc.Revision(), splats: len(faint.Splats(doc, threshold))}
 }
 
-// Overlay is what the panel draws in the scene: nothing.
-func Overlay(panel string, doc *host.Document) []panels.Shape {
-	defer doc.Drop()
-	return nil
+// Overlay is what the panel draws in the viewport: nothing.
+func Overlay(panel string, camera *viewport.Camera, painter *viewport.Painter, doc *host.Document) reply.Result {
+	camera.Drop()
+	painter.Drop()
+	doc.Drop()
+	return reply.Ok()
 }
 
 // The settings kept between sessions, as JSON.
@@ -110,13 +117,4 @@ func LoadSettings(panel string, saved string) {
 		return
 	}
 	threshold = s.Threshold
-}
-
-func widget(id, label string, kind panels.WidgetKind) panels.Widget {
-	return panels.Widget{Id: id, Label: label, Hint: witTypes.None[string](), Enabled: true, Kind: kind}
-}
-
-func withEnabled(w panels.Widget, enabled bool) panels.Widget {
-	w.Enabled = enabled
-	return w
 }

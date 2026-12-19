@@ -1,8 +1,8 @@
 //! The Go example (`plugins/wasm-go`), built by its `build.sh` and kept as
-//! `tests/fixtures/go-0.2.2.wasm`, so the host's tests cover a plugin from
+//! `tests/fixtures/go-0.3.0.wasm`, so the host's tests cover a plugin from
 //! another language's toolchain without needing Go. Its runtime imports more
 //! of WASI than Rust's std does (the filesystem, and secure random numbers as
-//! it starts), and its bindings give the lent document back by hand.
+//! it starts), and its bindings give what the host lends back by hand.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -15,9 +15,9 @@ use gw_plugin_wasm::{
 const SPLATS: usize = 3000;
 
 /// Rebuilt only when the example starts using a newer contract: a plugin
-/// built for 0.2.2 loads in every later 0.2.
+/// built for 0.3.0 loads in every later 0.3.
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go-0.2.2.wasm")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/go-0.3.0.wasm")
 }
 
 /// The splats `edits` select: one selection, by its indices.
@@ -102,8 +102,11 @@ fn a_go_plugins_panel_counts_and_greys_its_count_out_after_an_edit() {
     let mut doc = document();
     let count = |doc: &Document| {
         let widgets = plugin.view("faint", doc).unwrap();
-        let count = widgets.into_iter().find(|w| w.id == "count").unwrap();
-        assert!(matches!(count.kind, WidgetKind::Text));
+        // The panel's one text, which has no id.
+        let count = widgets
+            .into_iter()
+            .find(|w| matches!(w.kind, WidgetKind::Text))
+            .unwrap();
         (count.label, count.enabled)
     };
     assert_eq!(count(&doc), ("Not counted yet".into(), false));
