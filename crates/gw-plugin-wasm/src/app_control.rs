@@ -9,9 +9,9 @@ use gw_plugin_api::glam::Mat4;
 use gw_plugin_api::{CameraMove, EditorContext, Notice, StandardView};
 
 use crate::bindings::gausswerk::plugin::app_control::{Host, Notice as WitNotice};
-use crate::engine;
-use crate::engine::Store;
+use crate::engine::{Resource, Store};
 use crate::host::{State, with_document};
+use crate::{Action, Shader, engine};
 
 /// The most one call may ask for.
 const MAX_REQUESTS: usize = 64;
@@ -69,6 +69,29 @@ impl Host for State {
             WitNotice::Error => Notice::Error,
         };
         Ok(self.app.push(Request::Notify(notice, message)))
+    }
+
+    fn status(&mut self, message: String) -> engine::Result<Result<(), String>> {
+        if message.chars().count() > MAX_NOTICE {
+            return Ok(Err(format!("a message over {MAX_NOTICE} characters")));
+        }
+        let bytes = message.len();
+        Ok(self.edit.push_action(Action::Status(message), bytes))
+    }
+
+    fn show_splat_colors(
+        &mut self,
+        shader: Resource<Shader>,
+    ) -> engine::Result<Result<(), String>> {
+        let shader = self.table.get(&shader)?.clone();
+        let bytes = shader.source.len();
+        Ok(self
+            .edit
+            .push_action(Action::SetSplatColors(Some(shader)), bytes))
+    }
+
+    fn clear_splat_colors(&mut self) -> engine::Result<Result<(), String>> {
+        Ok(self.edit.push_action(Action::SetSplatColors(None), 0))
     }
 
     fn set_tool(&mut self, name: Option<String>) -> engine::Result<Result<(), String>> {

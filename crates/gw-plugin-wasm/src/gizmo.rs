@@ -14,7 +14,20 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_kit::gizmo::{self, row_matrix};
 
-use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoModes, GizmoTransform};
+use crate::bindings::gausswerk::plugin::tool_control::{
+    GizmoOrientation as WitOrientation, GizmoTransform, HostGizmo, HostGizmoDrag,
+};
+use crate::engine::{self, Resource, format_err};
+use crate::host::State;
+
+/// The host's side of a `gizmo` handle: the gizmo the running call asked
+/// to show.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct GizmoHandle;
+
+/// The host's side of a `gizmo-drag` handle (`ToolState::drag`).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentDrag;
 
 /// The smallest scale a gizmo may have along an axis: a flattened
 /// transform can't be dragged back out.
@@ -36,9 +49,10 @@ pub(crate) enum Request {
     Hide,
 }
 
-/// `gizmo` as the host shows it; an error for one it can't.
-pub(crate) fn check(gizmo: &tool_control::Gizmo) -> Result<Spec, String> {
-    let transform = trs(&gizmo.transform);
+/// A gizmo at `transform` as the host shows it, with its first handles
+/// (`translate`, global); an error for one it can't show.
+pub(crate) fn check(transform: &GizmoTransform) -> Result<Spec, String> {
+    let transform = trs(transform);
     let Trs {
         translation,
         rotation,
@@ -56,31 +70,93 @@ pub(crate) fn check(gizmo: &tool_control::Gizmo) -> Result<Spec, String> {
     if scale.abs().min_element() < MIN_SCALE {
         return Err("a gizmo scaled to zero".into());
     }
-    let mut modes = EnumSet::new();
-    for (flag, kind) in [
-        (GizmoModes::TRANSLATE, GizmoModeKind::Translate),
-        (GizmoModes::ROTATE, GizmoModeKind::Rotate),
-        (GizmoModes::SCALE, GizmoModeKind::Scale),
-    ] {
-        if gizmo.modes.contains(flag) {
-            modes |= GizmoMode::all_from_kind(kind);
-        }
-    }
-    if modes.is_empty() {
-        return Err("a gizmo with no modes".into());
-    }
     Ok(Spec {
         transform: Trs {
             translation,
             rotation: rotation / length,
             scale,
         },
-        modes,
-        orientation: match gizmo.orientation {
-            tool_control::GizmoOrientation::Local => GizmoOrientation::Local,
-            tool_control::GizmoOrientation::Global => GizmoOrientation::Global,
-        },
+        modes: GizmoMode::all_from_kind(GizmoModeKind::Translate),
+        orientation: GizmoOrientation::Global,
     })
+}
+
+/// The handles named `names` (see `gizmo.set-handles` in the WIT file).
+fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
+    let mut modes = EnumSet::new();
+    for name in names {
+        let kind = match name.as_str() {
+            "translate" => GizmoModeKind::Translate,
+            "rotate" => GizmoModeKind::Rotate,
+            "scale" => GizmoModeKind::Scale,
+            other => return Err(format!("no gizmo handles {other:?}")),
+        };
+        modes |= GizmoMode::all_from_kind(kind);
+    }
+    match modes.is_empty() {
+        true => Err("a gizmo with no handles".into()),
+        false => Ok(modes),
+    }
+}
+
+/// The gizmo the running call asked to show.
+fn asked(state: &mut State) -> engine::Result<Result<&mut Spec, String>> {
+    let asked = state.tool.asked_gizmo()?;
+    Ok(match asked {
+        Some(Request::Show(spec)) => Ok(spec),
+        _ => Err("the gizmo was hidden since".into()),
+    })
+}
+
+impl HostGizmo for State {
+    fn set_handles(
+        &mut self,
+        _: Resource<GizmoHandle>,
+        names: Vec<String>,
+    ) -> engine::Result<Result<(), String>> {
+        let modes = modes_named(&names);
+        Ok(asked(self)?.and_then(|spec| modes.map(|modes| spec.modes = modes)))
+    }
+
+    fn set_orientation(
+        &mut self,
+        _: Resource<GizmoHandle>,
+        orientation: WitOrientation,
+    ) -> engine::Result<()> {
+        if let Ok(spec) = asked(self)? {
+            spec.orientation = match orientation {
+                WitOrientation::Local => GizmoOrientation::Local,
+                WitOrientation::Global => GizmoOrientation::Global,
+            };
+        }
+        Ok(())
+    }
+
+    fn drop(&mut self, _: Resource<GizmoHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostGizmoDrag for State {
+    fn transform(&mut self, _: Resource<LentDrag>) -> engine::Result<GizmoTransform> {
+        Ok(plugin_transform(&lent_drag(self)?.0))
+    }
+
+    fn done(&mut self, _: Resource<LentDrag>) -> engine::Result<bool> {
+        Ok(lent_drag(self)?.1)
+    }
+
+    fn drop(&mut self, _: Resource<LentDrag>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+fn lent_drag(state: &State) -> engine::Result<&(Trs, bool)> {
+    state
+        .tool
+        .drag
+        .as_ref()
+        .ok_or_else(|| format_err!("a `gizmo-drag` is only lent during `gizmo-moved`"))
 }
 
 /// A transform from the WIT file (rotation w, x, y, z), as it came.
@@ -276,85 +352,58 @@ mod tests {
         translation: (f32, f32, f32),
         rotation: (f32, f32, f32, f32),
         scale: (f32, f32, f32),
-        modes: GizmoModes,
-    ) -> tool_control::Gizmo {
-        tool_control::Gizmo {
-            transform: GizmoTransform {
-                translation,
-                rotation,
-                scale,
-            },
-            modes,
-            orientation: tool_control::GizmoOrientation::Local,
+    ) -> GizmoTransform {
+        GizmoTransform {
+            translation,
+            rotation,
+            scale,
         }
     }
 
     #[test]
     fn a_gizmo_is_checked_and_its_rotation_normalized() {
-        let ok = gizmo(
-            (1.0, 2.0, 3.0),
-            (2.0, 0.0, 0.0, 0.0),
-            (1.0, -2.0, 0.5),
-            GizmoModes::TRANSLATE | GizmoModes::SCALE,
-        );
+        let ok = gizmo((1.0, 2.0, 3.0), (2.0, 0.0, 0.0, 0.0), (1.0, -2.0, 0.5));
         let spec = check(&ok).unwrap();
         assert_eq!(spec.transform.rotation, Quat::IDENTITY);
         assert_eq!(spec.transform.scale, Vec3::new(1.0, -2.0, 0.5));
         assert!(spec.modes.contains(GizmoMode::TranslateX));
-        assert!(spec.modes.contains(GizmoMode::ScaleUniform));
         assert!(!spec.modes.contains(GizmoMode::RotateX));
         // w, x, y, z: a half turn around x.
-        let turned = gizmo(
-            (0.0, 0.0, 0.0),
-            (0.0, 1.0, 0.0, 0.0),
-            (1.0, 1.0, 1.0),
-            ok.modes,
-        );
+        let turned = gizmo((0.0, 0.0, 0.0), (0.0, 1.0, 0.0, 0.0), (1.0, 1.0, 1.0));
         let rotation = check(&turned).unwrap().transform.rotation;
         assert_eq!(rotation, Quat::from_xyzw(1.0, 0.0, 0.0, 0.0));
 
-        let one = (1.0, 1.0, 1.0);
+        let (zero, one) = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0));
         let cases = [
             (
-                gizmo((f32::NAN, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), one, ok.modes),
+                gizmo((f32::NAN, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), one),
                 "isn't one",
             ),
             (
-                gizmo(
-                    (0.0, 0.0, 0.0),
-                    (f32::INFINITY, 0.0, 0.0, 0.0),
-                    one,
-                    ok.modes,
-                ),
+                gizmo(zero, (f32::INFINITY, 0.0, 0.0, 0.0), one),
                 "isn't one",
             ),
+            (gizmo(zero, (0.0, 0.0, 0.0, 0.0), one), "zero rotation"),
             (
-                gizmo((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0), one, ok.modes),
-                "zero rotation",
-            ),
-            (
-                gizmo(
-                    (0.0, 0.0, 0.0),
-                    (1.0, 0.0, 0.0, 0.0),
-                    (1.0, 0.0, 1.0),
-                    ok.modes,
-                ),
+                gizmo(zero, (1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 1.0)),
                 "scaled to zero",
-            ),
-            (
-                gizmo(
-                    (0.0, 0.0, 0.0),
-                    (1.0, 0.0, 0.0, 0.0),
-                    one,
-                    GizmoModes::empty(),
-                ),
-                "no modes",
             ),
         ];
         for (bad, why) in cases {
             let e = check(&bad).unwrap_err();
             assert!(e.contains(why), "{e}");
         }
+    }
+
+    #[test]
+    fn handles_are_named() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let modes = modes_named(&names(&["translate", "scale"])).unwrap();
+        assert!(modes.contains(GizmoMode::TranslateX));
+        assert!(modes.contains(GizmoMode::ScaleUniform));
+        assert!(!modes.contains(GizmoMode::RotateX));
+        assert!(modes_named(&[]).unwrap_err().contains("no handles"));
+        assert!(modes_named(&names(&["spin"])).is_err());
     }
 
     #[test]

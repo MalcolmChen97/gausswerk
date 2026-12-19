@@ -1,0 +1,820 @@
+//! What a plugin adds to the app (the `registry` interface): registered
+//! once, in `about.register`, through the handles it returns, which the
+//! plugin may keep to change what it added in later calls.
+//!
+//! During `register` the store collects what's added ([`Registered`]),
+//! checking each name as it's given. Afterwards a handle's changes are
+//! kept in the store ([`Change`]), taken with each call's answer, and
+//! sent to the UI's side through a channel (never a lock the UI would wait
+//! on), where the menu items and tools read them ([`Looks`]). What the app
+//! fixes when the plugin is registered (a tool's role, icon, shortcut and
+//! keys, a panel's category, a format's magic bytes) can only be set during
+//! `register`.
+
+use std::collections::BTreeMap;
+
+use gw_plugin_api::{Menu, Role, egui};
+
+use crate::bindings::gausswerk::plugin::registry::{
+    Host, HostFormat, HostMenuItem, HostPanel, HostRegistrar, HostTool,
+};
+use crate::engine::{self, Resource, format_err};
+use crate::host::State;
+
+/// A menu item the plugin added.
+#[derive(Clone, Debug)]
+pub(crate) struct MenuItemSpec {
+    pub id: String,
+    pub menu: Menu,
+    /// The app's submenu of `menu` it's in, by the name the app shows.
+    pub submenu: Option<&'static str>,
+    /// Its role and icon on the tools rail, if it's there too.
+    pub rail: Option<Role>,
+    pub icon: &'static str,
+    pub look: MenuLook,
+}
+
+/// What a menu item's handle can change after `register`.
+#[derive(Clone, Debug)]
+pub(crate) struct MenuLook {
+    pub label: String,
+    pub hint: Option<String>,
+    pub enabled: bool,
+    /// Why it's off, for its tooltip.
+    pub why: Option<String>,
+    pub checked: Option<bool>,
+}
+
+/// What a panel is for, which gives it its icon.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Category {
+    Scene,
+    Edit,
+    Setup,
+    Generate,
+    Process,
+    Other,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PanelSpec {
+    pub id: String,
+    pub title: String,
+    pub category: Category,
+}
+
+/// A command a tool can take in place of the app (`tool.set-takes`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Command {
+    Undo,
+    Redo,
+    Cancel,
+    Apply,
+}
+
+impl Command {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Undo => "undo",
+            Self::Redo => "redo",
+            Self::Cancel => "cancel",
+            Self::Apply => "apply",
+        }
+    }
+
+    fn named(name: &str) -> Option<Self> {
+        [Self::Undo, Self::Redo, Self::Cancel, Self::Apply]
+            .into_iter()
+            .find(|c| c.name() == name)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ToolSpec {
+    pub id: String,
+    pub name: String,
+    pub role: Role,
+    pub icon: &'static str,
+    pub shortcut: Option<egui::Key>,
+    /// The keys it hears while active: the key, its name, and what it
+    /// does in the instructions (empty: nothing shown).
+    pub keys: Vec<(egui::Key, &'static str, String)>,
+    pub look: ToolLook,
+}
+
+/// What a tool's handle can change after `register`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ToolLook {
+    pub hint: Option<String>,
+    /// Shows the shared selection options with it.
+    pub selects: bool,
+    /// The commands it takes, with their labels.
+    pub takes: BTreeMap<Command, String>,
+}
+
+/// A file format the plugin added.
+#[derive(Clone, Debug)]
+pub(crate) struct FormatSpec {
+    pub id: String,
+    pub name: String,
+    pub extensions: Vec<String>,
+    pub magic: Vec<u8>,
+    pub reads: bool,
+    pub writes: bool,
+    /// For a mesh format: written Y up.
+    pub y_up: bool,
+}
+
+/// What a plugin registered.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Registered {
+    pub menu_items: Vec<MenuItemSpec>,
+    pub panels: Vec<PanelSpec>,
+    pub tools: Vec<ToolSpec>,
+    pub formats: Vec<FormatSpec>,
+    pub mesh_formats: Vec<FormatSpec>,
+}
+
+/// A change made through a kept handle after `register`: to menu item or
+/// tool number so-and-so.
+#[derive(Clone, Debug)]
+pub(crate) enum Change {
+    MenuItem(usize, MenuLook),
+    Tool(usize, ToolLook),
+}
+
+/// The looks of a plugin's menu items and tools as its calls have changed
+/// them, on the UI's side.
+#[derive(Default)]
+pub(crate) struct Looks {
+    pub menu_items: Vec<MenuLook>,
+    pub tools: Vec<ToolLook>,
+}
+
+impl Looks {
+    pub(crate) fn of(registered: &Registered) -> Self {
+        Self {
+            menu_items: registered
+                .menu_items
+                .iter()
+                .map(|m| m.look.clone())
+                .collect(),
+            tools: registered.tools.iter().map(|t| t.look.clone()).collect(),
+        }
+    }
+
+    pub(crate) fn apply(&mut self, change: Change) {
+        match change {
+            Change::MenuItem(i, look) => {
+                if let Some(kept) = self.menu_items.get_mut(i) {
+                    *kept = look;
+                }
+            }
+            Change::Tool(i, look) => {
+                if let Some(kept) = self.tools.get_mut(i) {
+                    *kept = look;
+                }
+            }
+        }
+    }
+}
+
+/// A store's part in registering.
+#[derive(Default)]
+pub(crate) struct Registering {
+    /// `register` is running.
+    open: bool,
+    registered: Registered,
+    /// The menu items' and tools' looks as the plugin's calls left them.
+    menu_looks: Vec<MenuLook>,
+    tool_looks: Vec<ToolLook>,
+    /// Changes made since they were last taken.
+    changes: Vec<Change>,
+}
+
+impl Registering {
+    /// Starts `register`.
+    pub(crate) fn begin(&mut self) {
+        self.open = true;
+        self.registered = Registered::default();
+    }
+
+    /// Ends `register` and takes what it registered.
+    pub(crate) fn end(&mut self) -> Registered {
+        self.open = false;
+        self.menu_looks = self
+            .registered
+            .menu_items
+            .iter()
+            .map(|m| m.look.clone())
+            .collect();
+        self.tool_looks = self
+            .registered
+            .tools
+            .iter()
+            .map(|t| t.look.clone())
+            .collect();
+        self.changes.clear();
+        std::mem::take(&mut self.registered)
+    }
+
+    /// The changes made through handles since the last time.
+    pub(crate) fn take_changes(&mut self) -> Vec<Change> {
+        std::mem::take(&mut self.changes)
+    }
+
+    fn check_open(&self) -> engine::Result<()> {
+        match self.open {
+            true => Ok(()),
+            false => Err(format_err!("a `registrar` is only lent during `register`")),
+        }
+    }
+
+    /// Changes menu item `handle`'s look with `change`.
+    fn menu_item(
+        &mut self,
+        handle: &Resource<MenuItemHandle>,
+        change: impl FnOnce(&mut MenuLook),
+    ) -> engine::Result<()> {
+        let i = handle.rep() as usize;
+        if self.open {
+            let item = self
+                .registered
+                .menu_items
+                .get_mut(i)
+                .ok_or_else(|| format_err!("no menu item {i}"))?;
+            change(&mut item.look);
+            return Ok(());
+        }
+        let look = self
+            .menu_looks
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no menu item {i}"))?;
+        change(look);
+        self.changes.push(Change::MenuItem(i, look.clone()));
+        Ok(())
+    }
+
+    /// Changes tool `handle`'s look with `change`.
+    fn tool_look<R>(
+        &mut self,
+        handle: &Resource<ToolHandle>,
+        change: impl FnOnce(&mut ToolLook) -> R,
+    ) -> engine::Result<R> {
+        let i = handle.rep() as usize;
+        if self.open {
+            let tool = self
+                .registered
+                .tools
+                .get_mut(i)
+                .ok_or_else(|| format_err!("no tool {i}"))?;
+            return Ok(change(&mut tool.look));
+        }
+        let look = self
+            .tool_looks
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no tool {i}"))?;
+        let r = change(look);
+        self.changes.push(Change::Tool(i, look.clone()));
+        Ok(r)
+    }
+
+    /// Tool `handle`'s spec, during `register` only.
+    fn tool_spec(
+        &mut self,
+        handle: &Resource<ToolHandle>,
+    ) -> engine::Result<Result<&mut ToolSpec, String>> {
+        if !self.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let i = handle.rep() as usize;
+        Ok(Ok(self
+            .registered
+            .tools
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no tool {i}"))?))
+    }
+}
+
+const ONLY_IN_REGISTER: &str = "only during `register`: the app sets it once, as the plugin loads";
+
+/// The host's side of a `registrar` handle: plugins only get the borrowed
+/// one lent to `register`.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct Registrar;
+
+/// The host's side of a `menu-item` handle: its menu item's number.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct MenuItemHandle;
+
+/// The host's side of a `panel` handle: its panel's number.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct PanelHandle;
+
+/// The host's side of a `tool` handle: its tool's number.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct ToolHandle;
+
+/// The host's side of a `format` handle: its format's number, among the
+/// mesh formats past [`MESH`].
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct FormatHandle;
+
+/// Mesh formats' handles count from here.
+const MESH: u32 = 1 << 16;
+
+/// The app's submenus a menu item can be in: the menu, the submenu's name
+/// in a path, and the name the app shows.
+const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
+
+/// The menu and submenu `path` names ("view/standard-views").
+fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
+    let (menu_name, rest) = path
+        .split_once('/')
+        .map_or((path, None), |(m, r)| (m, Some(r)));
+    let menu = match menu_name {
+        "file" => Menu::File,
+        "edit" => Menu::Edit,
+        "view" => Menu::View,
+        _ => return None,
+    };
+    let Some(rest) = rest else {
+        return Some((menu, None));
+    };
+    SUBMENUS
+        .iter()
+        .find(|(m, name, _)| *m == menu_name && *name == rest)
+        .map(|(_, _, shown)| (menu, Some(*shown)))
+}
+
+/// The app's role named `name` (see `tool.set-role` in the WIT file).
+pub(crate) fn role_named(name: &str) -> Option<Role> {
+    Some(match name {
+        "select" => Role::Select,
+        "transform" => Role::Transform,
+        "clean-up" => Role::CleanUp,
+        "color" => Role::Color,
+        "measure" => Role::Measure,
+        "create" => Role::Create,
+        "output" => Role::Output,
+        "more" => Role::More,
+        _ => return None,
+    })
+}
+
+fn category_named(name: &str) -> Option<Category> {
+    Some(match name {
+        "scene" => Category::Scene,
+        "edit" => Category::Edit,
+        "setup" => Category::Setup,
+        "generate" => Category::Generate,
+        "process" => Category::Process,
+        "other" => Category::Other,
+        _ => return None,
+    })
+}
+
+/// A format's spec, checked.
+fn format_spec(
+    id: String,
+    name: String,
+    extensions: Vec<String>,
+    reads: bool,
+    writes: bool,
+) -> Result<FormatSpec, String> {
+    if extensions.is_empty() {
+        return Err(format!("format {id}: no extensions"));
+    }
+    if let Some(bad) = extensions
+        .iter()
+        .find(|e| e.is_empty() || e.starts_with('.') || e.chars().any(char::is_uppercase))
+    {
+        return Err(format!(
+            "format {id}: extension {bad:?} (lower case, without the dot)"
+        ));
+    }
+    if !reads && !writes {
+        return Err(format!("format {id}: neither reads nor writes"));
+    }
+    Ok(FormatSpec {
+        id,
+        name,
+        extensions,
+        magic: Vec::new(),
+        reads,
+        writes,
+        y_up: true,
+    })
+}
+
+impl HostRegistrar for State {
+    fn add_menu_item(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        label: String,
+        menu: String,
+    ) -> engine::Result<Result<Resource<MenuItemHandle>, String>> {
+        self.registry.check_open()?;
+        let items = &mut self.registry.registered.menu_items;
+        if items.iter().any(|m| m.id == id) {
+            return Ok(Err(format!("two menu items named {id}")));
+        }
+        let Some((menu, submenu)) = menu_at(&menu) else {
+            return Ok(Err(format!("no menu {menu:?}")));
+        };
+        items.push(MenuItemSpec {
+            id,
+            menu,
+            submenu,
+            rail: None,
+            icon: gw_plugin_api::icons::PUZZLE_PIECE,
+            look: MenuLook {
+                label,
+                hint: None,
+                enabled: true,
+                why: None,
+                checked: None,
+            },
+        });
+        Ok(Ok(Resource::new_own(items.len() as u32 - 1)))
+    }
+
+    fn add_panel(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        title: String,
+    ) -> engine::Result<Result<Resource<PanelHandle>, String>> {
+        self.registry.check_open()?;
+        let panels = &mut self.registry.registered.panels;
+        if panels.iter().any(|p| p.id == id) {
+            return Ok(Err(format!("two panels named {id}")));
+        }
+        panels.push(PanelSpec {
+            id,
+            title,
+            category: Category::Other,
+        });
+        Ok(Ok(Resource::new_own(panels.len() as u32 - 1)))
+    }
+
+    fn add_tool(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        name: String,
+    ) -> engine::Result<Result<Resource<ToolHandle>, String>> {
+        self.registry.check_open()?;
+        let tools = &mut self.registry.registered.tools;
+        if tools.iter().any(|t| t.id == id) {
+            return Ok(Err(format!("two tools named {id}")));
+        }
+        tools.push(ToolSpec {
+            id,
+            name,
+            role: Role::More,
+            icon: gw_plugin_api::icons::PUZZLE_PIECE,
+            shortcut: None,
+            keys: Vec::new(),
+            look: ToolLook::default(),
+        });
+        Ok(Ok(Resource::new_own(tools.len() as u32 - 1)))
+    }
+
+    fn add_format(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        name: String,
+        extensions: Vec<String>,
+        reads: bool,
+        writes: bool,
+    ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
+        self.registry.check_open()?;
+        let formats = &mut self.registry.registered.formats;
+        if formats.iter().any(|f| f.id == id) {
+            return Ok(Err(format!("two splat formats named {id}")));
+        }
+        Ok(
+            format_spec(id, name, extensions, reads, writes).map(|spec| {
+                formats.push(spec);
+                Resource::new_own(formats.len() as u32 - 1)
+            }),
+        )
+    }
+
+    fn add_mesh_format(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        name: String,
+        extensions: Vec<String>,
+        reads: bool,
+        writes: bool,
+    ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
+        self.registry.check_open()?;
+        let formats = &mut self.registry.registered.mesh_formats;
+        if formats.iter().any(|f| f.id == id) {
+            return Ok(Err(format!("two mesh formats named {id}")));
+        }
+        Ok(
+            format_spec(id, name, extensions, reads, writes).map(|spec| {
+                formats.push(spec);
+                Resource::new_own(MESH + formats.len() as u32 - 1)
+            }),
+        )
+    }
+
+    fn drop(&mut self, _: Resource<Registrar>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostMenuItem for State {
+    fn set_label(&mut self, item: Resource<MenuItemHandle>, label: String) -> engine::Result<()> {
+        self.registry.menu_item(&item, |look| look.label = label)
+    }
+
+    fn set_hint(&mut self, item: Resource<MenuItemHandle>, hint: String) -> engine::Result<()> {
+        self.registry
+            .menu_item(&item, |look| look.hint = Some(hint))
+    }
+
+    fn set_enabled(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        on: bool,
+        why: Option<String>,
+    ) -> engine::Result<()> {
+        self.registry
+            .menu_item(&item, |look| (look.enabled, look.why) = (on, why))
+    }
+
+    fn set_checked(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        checked: Option<bool>,
+    ) -> engine::Result<()> {
+        self.registry
+            .menu_item(&item, |look| look.checked = checked)
+    }
+
+    fn set_role(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        role: String,
+    ) -> engine::Result<Result<(), String>> {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let Some(role) = role_named(&role) else {
+            return Ok(Err(format!("no role {role:?}")));
+        };
+        let i = item.rep() as usize;
+        let item = self
+            .registry
+            .registered
+            .menu_items
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no menu item {i}"))?;
+        item.rail = Some(role);
+        Ok(Ok(()))
+    }
+
+    fn set_icon(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        icon: String,
+    ) -> engine::Result<Result<(), String>> {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let Some(icon) = crate::tool::icon_named(&icon) else {
+            return Ok(Err(format!("no icon {icon:?}")));
+        };
+        let i = item.rep() as usize;
+        let item = self
+            .registry
+            .registered
+            .menu_items
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no menu item {i}"))?;
+        item.icon = icon;
+        Ok(Ok(()))
+    }
+
+    fn drop(&mut self, _: Resource<MenuItemHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostPanel for State {
+    fn set_category(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        category: String,
+    ) -> engine::Result<Result<(), String>> {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let Some(category) = category_named(&category) else {
+            return Ok(Err(format!("no panel category {category:?}")));
+        };
+        let i = panel.rep() as usize;
+        let panel = self
+            .registry
+            .registered
+            .panels
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no panel {i}"))?;
+        panel.category = category;
+        Ok(Ok(()))
+    }
+
+    fn drop(&mut self, _: Resource<PanelHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostTool for State {
+    fn set_role(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        role: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(role) = role_named(&role) else {
+            return Ok(Err(format!("no role {role:?}")));
+        };
+        Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.role = role))
+    }
+
+    fn set_icon(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        icon: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(icon) = crate::tool::icon_named(&icon) else {
+            return Ok(Err(format!("no icon {icon:?}")));
+        };
+        Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.icon = icon))
+    }
+
+    fn set_hint(&mut self, tool: Resource<ToolHandle>, hint: String) -> engine::Result<()> {
+        self.registry
+            .tool_look(&tool, |look| look.hint = Some(hint))
+    }
+
+    fn set_shortcut(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        key: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(letter) = crate::tool::letter_key(&key).filter(|_| key.len() == 1 && key != "d")
+        else {
+            return Ok(Err(format!(
+                "no shortcut {key:?} (a letter, a to z, but d)"
+            )));
+        };
+        let i = tool.rep() as usize;
+        let taken = self
+            .registry
+            .registered
+            .tools
+            .iter()
+            .enumerate()
+            .any(|(j, t)| j != i && t.shortcut == Some(letter));
+        if taken {
+            return Ok(Err(format!("another of the plugin's tools has {key:?}")));
+        }
+        Ok(self
+            .registry
+            .tool_spec(&tool)?
+            .map(|spec| spec.shortcut = Some(letter)))
+    }
+
+    fn set_selects(&mut self, tool: Resource<ToolHandle>, on: bool) -> engine::Result<()> {
+        self.registry.tool_look(&tool, |look| look.selects = on)
+    }
+
+    fn add_key(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        key: String,
+        does: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some((egui_key, name)) = crate::tool::tool_key(&key) else {
+            return Ok(Err(format!("no key {key:?} for tools")));
+        };
+        Ok(self.registry.tool_spec(&tool)?.map(|spec| {
+            spec.keys.retain(|(k, ..)| *k != egui_key);
+            spec.keys.push((egui_key, name, does));
+        }))
+    }
+
+    fn set_takes(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        name: String,
+        label: Option<String>,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(command) = Command::named(&name) else {
+            return Ok(Err(format!("no command {name:?}")));
+        };
+        self.registry.tool_look(&tool, |look| {
+            match label {
+                Some(label) => look.takes.insert(command, label),
+                None => look.takes.remove(&command),
+            };
+        })?;
+        Ok(Ok(()))
+    }
+
+    fn drop(&mut self, _: Resource<ToolHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostFormat for State {
+    fn set_magic(&mut self, format: Resource<FormatHandle>, bytes: Vec<u8>) -> engine::Result<()> {
+        if !self.registry.open {
+            log::warn!(
+                "[{}] a format's magic bytes can only be set during `register`",
+                self.name
+            );
+            return Ok(());
+        }
+        let spec = format_of(&mut self.registry.registered, &format)?;
+        spec.magic = bytes;
+        Ok(())
+    }
+
+    fn set_y_up(
+        &mut self,
+        format: Resource<FormatHandle>,
+        on: bool,
+    ) -> engine::Result<Result<(), String>> {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        if format.rep() < MESH {
+            return Ok(Err("only mesh formats are written Y up".into()));
+        }
+        format_of(&mut self.registry.registered, &format)?.y_up = on;
+        Ok(Ok(()))
+    }
+
+    fn drop(&mut self, _: Resource<FormatHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+/// The format `handle` names.
+fn format_of<'a>(
+    registered: &'a mut Registered,
+    handle: &Resource<FormatHandle>,
+) -> engine::Result<&'a mut FormatSpec> {
+    let rep = handle.rep();
+    let found = match rep.checked_sub(MESH) {
+        Some(i) => registered.mesh_formats.get_mut(i as usize),
+        None => registered.formats.get_mut(rep as usize),
+    };
+    found.ok_or_else(|| format_err!("no format {rep}"))
+}
+
+// `registry` has only resources, but every imported interface gets a trait.
+impl Host for State {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menus_are_found_by_path() {
+        assert_eq!(menu_at("file"), Some((Menu::File, None)));
+        assert_eq!(
+            menu_at("view/standard-views"),
+            Some((Menu::View, Some("Standard Views")))
+        );
+        assert_eq!(menu_at("splats"), None);
+        assert_eq!(menu_at("edit/standard-views"), None);
+        assert_eq!(menu_at("view/"), None);
+    }
+
+    #[test]
+    fn every_role_the_wit_file_names_is_one() {
+        for role in [
+            "select",
+            "transform",
+            "clean-up",
+            "color",
+            "measure",
+            "create",
+            "output",
+            "more",
+        ] {
+            assert!(role_named(role).is_some(), "{role}");
+        }
+        assert_eq!(role_named("paint"), None);
+    }
+}

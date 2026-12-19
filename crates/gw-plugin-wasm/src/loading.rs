@@ -19,7 +19,7 @@ use crate::TICK;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, events, formats, menus, panels, roles, tool_marks, tools,
+    about, answering, events, formats, menus, panels, tools,
 };
 #[cfg(wcmp)]
 use crate::calls::CallMarks;
@@ -302,7 +302,7 @@ impl PluginHost {
         if let Some(version) = versions.find(|v| !compatible(v)) {
             crate::engine::bail!(
                 "built for version {version} of the plugin contract, but this app runs \
-                 plugins built for 0.2 (up to {WIT_VERSION})"
+                 plugins built for 0.3 (up to {WIT_VERSION})"
             );
         }
         let rights = crate::rights::rights_of(imports);
@@ -570,59 +570,30 @@ impl Prepared {
         let menus = export!(menus);
         let panels = export!(panels);
         let tools = export!(tools);
-        let formats = export!(formats);
         let events = export!(events);
         let hears_events = events.is_some();
         let answering = export!(answering);
         let takes_answers = answering.is_some();
-        let tool_marks = export!(tool_marks);
-        let redraws_marks = tool_marks.is_some();
-        // Asked once, here, so not kept.
-        let roles = export!(roles);
         store.data_mut().requests.answering = takes_answers;
-        // What the plugin adds, through one of its exports; nothing
-        // without it.
-        macro_rules! ask {
-            ($guest:expr, $call:ident) => {
-                match &$guest {
-                    Some(guest) => {
-                        deadline(&mut store, ticks.0);
-                        crate::engine::now(guest.$call(&mut store))?
-                    }
-                    None => Vec::new(),
-                }
-            };
-        }
         deadline(&mut store, ticks.0);
         let name = crate::engine::now(about.call_name(&mut store))?;
-        let menu_items = ask!(menus, call_menu_items);
-        let panel_infos = ask!(panels, call_panels);
-        let tool_infos = ask!(tools, call_tools);
-        let tool_roles = ask!(roles, call_tool_roles)
-            .into_iter()
-            .map(|(tool, role)| (tool, crate::tool::role(role)))
-            .collect();
-        let menu_item_roles = ask!(roles, call_menu_item_roles)
-            .into_iter()
-            .map(|r| {
-                (
-                    r.id,
-                    (
-                        crate::tool::role(r.role),
-                        crate::tool::icon(r.icon.as_deref()),
-                    ),
-                )
-            })
-            .collect();
-        let (format_infos, mesh_format_infos) = (
-            ask!(formats, call_formats),
-            ask!(formats, call_mesh_formats),
+        // What it adds, through the registrar lent to `register`.
+        store.data_mut().registry.begin();
+        deadline(&mut store, ticks.0);
+        let registering = crate::engine::now(
+            about.call_register(&mut store, crate::engine::Resource::new_borrow(0)),
         );
-        let owners = panel_infos
+        let registered = store.data_mut().registry.end();
+        if let Err(why) = registering? {
+            crate::engine::bail!("its `register` failed: {why}");
+        }
+        let owners = registered
+            .panels
             .iter()
             .map(|p| Owner::Panel(p.id.clone()))
-            .chain(tool_infos.iter().map(|t| Owner::Tool(t.id.clone())))
+            .chain(registered.tools.iter().map(|t| Owner::Tool(t.id.clone())))
             .collect();
+        let (change_sender, change_receiver) = std::sync::mpsc::channel();
         // From here on, its calls are made on its own thread.
         #[cfg(wcmp)]
         drop(marked);
@@ -633,7 +604,6 @@ impl Prepared {
             tools,
             events,
             answering,
-            tool_marks,
             #[cfg(wcmp)]
             marking,
         };
@@ -646,14 +616,10 @@ impl Prepared {
             cached,
             rights,
             manifest,
-            menu_items,
-            panels: panel_infos,
-            formats: format_infos,
-            mesh_formats: mesh_format_infos,
-            tools: tool_infos,
-            tool_roles,
-            menu_item_roles,
             instance: Rc::new(Instance {
+                looks: RefCell::new(crate::registry::Looks::of(&registered)),
+                change_sender,
+                change_receiver,
                 calls,
                 outbox,
                 template: Arc::clone(&template),
@@ -667,13 +633,13 @@ impl Prepared {
                 saved: RefCell::default(),
                 hears_events,
                 takes_answers,
-                redraws_marks,
                 hook_asks: RefCell::default(),
                 watching: RefCell::default(),
                 after_jobs: crate::job::AfterJobs::new(),
                 panel_titles: RefCell::default(),
                 panel_colors: RefCell::default(),
             }),
+            registered,
         })
     }
 }
@@ -706,21 +672,18 @@ mod tests {
 
     #[test]
     fn guests_of_this_minor_version_and_no_later_patch_are_run() {
-        assert_eq!(WIT_VERSION, "0.2.3", "update these cases with the version");
-        assert!(compatible("0.2.0"));
-        assert!(compatible("0.2.1"));
-        assert!(compatible("0.2.2"));
-        assert!(compatible("0.2.3"));
+        assert_eq!(WIT_VERSION, "0.3.0", "update these cases with the version");
+        assert!(compatible("0.3.0"));
         // A guest built for a later host may use what this one lacks.
-        assert!(!compatible("0.2.4"));
-        assert!(!compatible("0.1.14"));
-        assert!(!compatible("0.3.0"));
-        assert!(!compatible("1.2.0"));
-        assert!(!compatible("0.2"));
-        assert!(!compatible("0.2.0-rc1"));
+        assert!(!compatible("0.3.1"));
+        assert!(!compatible("0.2.3"));
+        assert!(!compatible("0.4.0"));
+        assert!(!compatible("1.3.0"));
+        assert!(!compatible("0.3"));
+        assert!(!compatible("0.3.0-rc1"));
         assert_eq!(
-            contract_version("gausswerk:plugin/host@0.2.0"),
-            Some("0.2.0")
+            contract_version("gausswerk:plugin/host@0.3.0"),
+            Some("0.3.0")
         );
         assert_eq!(contract_version("wasi:cli/stderr@0.2.6"), None);
         assert_eq!(contract_version("gausswerk:plugin/host"), None);

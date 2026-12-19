@@ -2,24 +2,19 @@
 //! `wit/gausswerk.wit`. A plugin
 //! describes its widgets as data (`view`); [`WasmPanel`] checks them, draws
 //! them with egui (see `widget.rs`) and sends what the user did back as
-//! events (`update`), then asks for the widgets again. Its shapes in the
-//! scene (`overlay`) are data too.
+//! events (`update`), then asks for the widgets again. Its marks in the
+//! viewport (`overlay`) are data too.
 
 use std::rc::Rc;
 
-use gw_plugin_api::egui::{self, Color32};
-use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, icons};
+use gw_plugin_api::{EditorContext, OverlayContext, Panel, egui, icons};
 
 use crate::answer::Asking;
-use crate::bindings::exports::gausswerk::plugin::panels::{Category, PanelInfo, Shape, Widget};
-use crate::bindings::gausswerk::plugin::types::{Line, Marker};
-use crate::widget::{Images, check, draw};
+use crate::registry::{Category, PanelSpec};
+use crate::viewport::{Mark, camera_of, draw_marks};
+use crate::widget::{Images, Widget, draw};
 use crate::{CallError, Instance, Owner, host};
-
-/// The most shapes a panel's overlay may have; with more it draws none.
-pub(crate) const MAX_SHAPES: usize = 10_000;
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
 /// ones aren't kept.
@@ -53,10 +48,11 @@ pub(crate) struct WasmPanel {
     asking_view: Asking<Key, Result<Vec<Widget>, CallError>>,
     /// The view's images on the GPU.
     images: Images,
-    /// What the last `overlay` gave, checked: empty if it couldn't be
+    /// What the last `overlay` drew, checked: empty if it couldn't be
     /// drawn.
-    overlay: Vec<Shape>,
-    asking_overlay: Asking<Key, Result<Vec<Shape>, CallError>>,
+    overlay: Vec<Mark>,
+    /// `overlay`'s answer: none keeps the marks drawn.
+    asking_overlay: Asking<Key, Result<Option<Vec<Mark>>, CallError>>,
     /// The colors the plugin's calls for the panel set last: the app
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
@@ -66,7 +62,7 @@ pub(crate) struct WasmPanel {
 impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
-    pub(crate) fn new(info: &PanelInfo, title: String, instance: Rc<Instance>) -> Self {
+    pub(crate) fn new(info: &PanelSpec, title: String, instance: Rc<Instance>) -> Self {
         // A sandboxed panel is a page (`PanelKind::Page`, the default), so
         // it has no role on the rails.
         let icon = match info.category {
@@ -139,10 +135,7 @@ impl WasmPanel {
         let Some(answer) = self.asking_view.answer() else {
             return;
         };
-        self.view = match answer {
-            Ok(widgets) => check(&widgets).map(|()| widgets),
-            Err(e) => Err(e.to_string()),
-        };
+        self.view = answer.map_err(|e| e.to_string());
         match &mut self.view {
             Ok(widgets) => self.images.update(ui.ctx(), &self.title, widgets),
             Err(_) => self.images = Images::default(),
@@ -186,8 +179,7 @@ impl Panel for WasmPanel {
         // Their edits are made by the plugin's frame hook, later in the
         // frame.
         for event in &events {
-            self.instance
-                .ask_update(&self.title, &self.id, event, ctx.document());
+            self.instance.ask_update(&self.title, &self.id, event);
         }
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
@@ -198,34 +190,21 @@ impl Panel for WasmPanel {
             return;
         }
         let key = self.key(ctx.document());
-        let ask = || self.instance.ask_overlay(&self.id);
+        let ppp = ctx.painter().ctx().pixels_per_point();
+        let camera = camera_of(ctx.view(), ctx.rect(), ppp);
+        let ask = || self.instance.ask_overlay(&self.id, camera);
         self.asking_overlay.ask_for(key, ask);
-        if let Some(answer) = self.asking_overlay.answer() {
-            self.overlay = match answer {
-                Ok(shapes) => match check_shapes(&shapes) {
-                    Ok(()) => shapes,
-                    Err(e) => {
-                        log::warn!("{}: overlay not drawn: {e}", self.title);
-                        Vec::new()
-                    }
-                },
-                // Trapped: the panel says so.
-                Err(_) => Vec::new(),
-            };
-        }
-        for shape in &self.overlay {
-            match *shape {
-                Shape::Line(line) => {
-                    let stroke = (line.width, color32(line.color));
-                    ctx.scene().line(point(line.a), point(line.b), stroke);
-                }
-                Shape::Marker(marker) => {
-                    let center = point(marker.center);
-                    ctx.scene()
-                        .marker(center, marker.radius, color32(marker.color));
-                }
+        match self.asking_overlay.answer() {
+            Some(Ok(Some(marks))) => self.overlay = marks,
+            Some(Ok(None)) | None => {}
+            Some(Err(CallError::Plugin(e))) => {
+                log::warn!("{}: overlay not drawn: {e}", self.title);
+                self.overlay.clear();
             }
+            // Trapped: the panel says so.
+            Some(Err(CallError::Trapped(_))) => self.overlay.clear(),
         }
+        draw_marks(&self.overlay, ctx.painter(), ctx.scene(), ctx.rect());
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -238,48 +217,5 @@ impl Panel for WasmPanel {
     fn load_settings(&mut self, saved: &str) {
         // A trap is logged, and switches the plugin off.
         self.instance.load_settings(&self.id, saved);
-    }
-}
-
-/// An sRGB-encoded color from a plugin, 0 to 1.
-pub(crate) fn color32((r, g, b, a): (f32, f32, f32, f32)) -> Color32 {
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
-}
-
-/// A point in the scene from a plugin.
-pub(crate) fn point((x, y, z): (f32, f32, f32)) -> Vec3 {
-    Vec3::new(x, y, z)
-}
-
-/// A size in points a plugin gave: 0 to 100.
-fn size(s: f32) -> bool {
-    (0.0..=100.0).contains(&s)
-}
-
-/// Whether `line`'s ends are numbers and its width in range.
-pub(crate) fn line_ok(line: &Line) -> bool {
-    point(line.a).is_finite() && point(line.b).is_finite() && size(line.width)
-}
-
-/// Whether `marker`'s center is a number and its radius in range.
-pub(crate) fn marker_ok(marker: &Marker) -> bool {
-    point(marker.center).is_finite() && size(marker.radius)
-}
-
-/// Whether `shapes` can be drawn: not too many, numbers finite, sizes from
-/// 0 to 100 points.
-pub(crate) fn check_shapes(shapes: &[Shape]) -> Result<(), String> {
-    if shapes.len() > MAX_SHAPES {
-        return Err(format!("more than {MAX_SHAPES} shapes"));
-    }
-    let ok = shapes.iter().all(|shape| match shape {
-        Shape::Line(line) => line_ok(line),
-        Shape::Marker(marker) => marker_ok(marker),
-    });
-    if ok {
-        Ok(())
-    } else {
-        Err("a shape with a position that isn't a number, or a size out of range".into())
     }
 }

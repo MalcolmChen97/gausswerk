@@ -10,17 +10,16 @@
 //! plugin's `answered` with the answer lent to the store for the call
 //! ([`answering`]).
 //!
-//! A job's end (`ask-job-ended`) goes with the job the call started, and
+//! A job's end (`job.ask-ended`) goes with the job the call started, and
 //! the frame hook asks for it once the job has: every job is the
 //! plugin's, whoever started it, so its answer comes to the hook too.
 use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{JobOutcome, Request, Values};
 
 use crate::bindings::gausswerk::plugin::requests::{Host, JobEnd};
-use crate::bindings::gausswerk::plugin::types::Shader;
-use crate::engine;
-use crate::engine::Store;
+use crate::engine::{Resource, Store};
 use crate::host::{State, span};
+use crate::{Shader, engine};
 
 /// The most requests one call may make.
 const MAX_ASKS: usize = 16;
@@ -93,7 +92,7 @@ impl RequestState {
     }
 
     /// The id the next request gets.
-    fn new_id(&mut self) -> u64 {
+    pub(crate) fn new_id(&mut self) -> u64 {
         self.next += 1;
         self.next
     }
@@ -108,15 +107,15 @@ impl RequestState {
 }
 
 impl Host for State {
-    fn ask_hits(&mut self, filter: Shader) -> engine::Result<Result<u64, String>> {
-        let (source, params) = crate::shader_parts(filter);
+    fn ask_hits(&mut self, filter: Resource<Shader>) -> engine::Result<Result<u64, String>> {
+        let (source, params) = crate::shader_parts(self.table.get(&filter)?.clone());
         Ok(self
             .requests
             .push(Request::Hits(ShaderFilter { source, params })))
     }
 
-    fn ask_values(&mut self, shader: Shader) -> engine::Result<Result<u64, String>> {
-        let (source, params) = crate::shader_parts(shader);
+    fn ask_values(&mut self, shader: Resource<Shader>) -> engine::Result<Result<u64, String>> {
+        let (source, params) = crate::shader_parts(self.table.get(&shader)?.clone());
         Ok(self
             .requests
             .push(Request::Values(ShaderValues { source, params })))
@@ -149,23 +148,6 @@ impl Host for State {
             Ok(other) => Err(other.not_for(id, "values")),
             Err(e) => Err(e),
         })
-    }
-
-    fn ask_job_ended(&mut self) -> engine::Result<Result<u64, String>> {
-        if !self.requests.answering {
-            return Ok(Err("the plugin doesn't export `answering`".into()));
-        }
-        let Some(job) = self.job.started() else {
-            return Ok(Err(
-                "no job was started in this call (`start-job` first)".into()
-            ));
-        };
-        if job.ended.is_some() {
-            return Ok(Err("its end was asked for already".into()));
-        }
-        let id = self.requests.new_id();
-        job.ended = Some(id);
-        Ok(Ok(id))
     }
 
     fn job_ended(&mut self, id: u64) -> engine::Result<Result<JobEnd, String>> {

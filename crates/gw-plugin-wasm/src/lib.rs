@@ -111,6 +111,7 @@ mod measure;
 mod memory;
 mod mesh;
 mod panel;
+mod registry;
 mod requests;
 mod rights;
 mod settings;
@@ -118,6 +119,7 @@ mod settings;
 mod side;
 mod stderr;
 mod tool;
+mod viewport;
 mod wasi;
 mod widget;
 #[cfg(wire)]
@@ -133,13 +135,7 @@ use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter
 use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
 
 use self::answer::WasmFrameHook;
-use self::bindings::exports::gausswerk::plugin::menus::{self, MenuItem as PluginMenuItem};
-pub use self::bindings::exports::gausswerk::plugin::panels::{
-    Choice, Event, Image, Number, Plot, Series, Shape, Slider, TextArea, Value, Widget, WidgetKind,
-};
-use self::bindings::exports::gausswerk::plugin::{formats, panels, tools};
 use self::bindings::gausswerk::plugin::types;
-pub use self::bindings::gausswerk::plugin::types::{Action, Line, Marker, Shader};
 #[cfg(wcmp)]
 pub use self::calls::CallMarks;
 pub use self::calls::wait_for_calls;
@@ -152,12 +148,18 @@ use self::instance::{Instance, Owner, Running, Template, wait};
 pub use self::loading::{Limits, PluginHost, Prepared};
 pub use self::manifest::Manifest;
 pub use self::rights::{INTERFACES, Right};
-pub use self::widget::{MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, check};
+pub use self::viewport::{
+    Camera, Circle, InputEvent, Line, Mark, Marker, Path as PathMark, Pixel, Point, Rgba,
+};
+pub use self::widget::{
+    Choice, Event, Image, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Number, Plot, Rgb, Series,
+    Slider, TextArea, Value, Widget, WidgetKind, check,
+};
 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built
-/// for it or an earlier 0.2 version load; others (0.1, a later 0.2, 0.3)
+/// for it or an earlier 0.3 version load; others (0.1, 0.2, a later 0.3)
 /// are refused with a message saying so.
-pub const WIT_VERSION: &str = "0.2.3";
+pub const WIT_VERSION: &str = "0.3.0";
 
 mod bindings {
     // Generates Rust types for the WIT records and variants, a `Host` trait
@@ -175,7 +177,31 @@ mod bindings {
         imports: { default: trappable },
         // The host's types behind the resources it lends.
         with: {
+            "gausswerk:plugin/types.shader": crate::Shader,
             "gausswerk:plugin/host.document": crate::host::LentDocument,
+            "gausswerk:plugin/host.layer": crate::host::LentLayer,
+            "gausswerk:plugin/host.app-event": crate::host::LentAppEvent,
+            "gausswerk:plugin/registry.registrar": crate::registry::Registrar,
+            "gausswerk:plugin/registry.menu-item": crate::registry::MenuItemHandle,
+            "gausswerk:plugin/registry.panel": crate::registry::PanelHandle,
+            "gausswerk:plugin/registry.tool": crate::registry::ToolHandle,
+            "gausswerk:plugin/registry.format": crate::registry::FormatHandle,
+            "gausswerk:plugin/widgets.ui": crate::widget::LentUi,
+            "gausswerk:plugin/widgets.widget": crate::widget::WidgetHandle,
+            "gausswerk:plugin/widgets.picture": crate::widget::Picture,
+            "gausswerk:plugin/widgets.event": crate::widget::LentEvent,
+            "gausswerk:plugin/viewport.camera": crate::viewport::LentCamera,
+            "gausswerk:plugin/viewport.input-event": crate::viewport::LentInput,
+            "gausswerk:plugin/viewport.painter": crate::viewport::LentPainter,
+            "gausswerk:plugin/viewport.mark": crate::viewport::MarkHandle,
+            "gausswerk:plugin/splat-io.source": crate::format::LentSource,
+            "gausswerk:plugin/job-control.job": crate::job::AskedJob,
+            "gausswerk:plugin/tool-control.surface-pick": crate::tool::LentPick,
+            "gausswerk:plugin/tool-control.stroke-step": crate::tool::StrokeStep,
+            "gausswerk:plugin/tool-control.hit-preview": crate::tool::HitPreview,
+            "gausswerk:plugin/tool-control.stroke-hits": crate::tool::LentHits,
+            "gausswerk:plugin/tool-control.gizmo": crate::gizmo::GizmoHandle,
+            "gausswerk:plugin/tool-control.gizmo-drag": crate::gizmo::LentDrag,
             "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
             "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
             "gausswerk:plugin/splat-io.output": crate::format::Output,
@@ -188,6 +214,56 @@ mod bindings {
         },
     });
 }
+
+/// Per-splat WGSL a plugin hands the host (the `shader` resource): copied
+/// when it's handed over.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Shader {
+    pub source: String,
+    /// Up to [`ShaderFilter::MAX_PARAMS`].
+    pub params: Vec<(f32, f32, f32, f32)>,
+}
+
+/// What a call asked for that needs the app's editor context, done once
+/// its edits are made: GPU work, and the message it said in passing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Action {
+    SelectByFilter(Shader, SelectionMode, String),
+    /// None draws the splats as they are again.
+    SetSplatColors(Option<Shader>),
+    Status(String),
+}
+
+impl types::HostShader for State {
+    fn new(&mut self, source: String) -> engine::Result<engine::Resource<Shader>> {
+        let shader = Shader {
+            source,
+            params: Vec::new(),
+        };
+        Ok(self.table.push(shader)?)
+    }
+
+    fn set_params(
+        &mut self,
+        shader: engine::Resource<Shader>,
+        params: Vec<(f32, f32, f32, f32)>,
+    ) -> engine::Result<Result<(), String>> {
+        if params.len() > ShaderFilter::MAX_PARAMS {
+            let max = ShaderFilter::MAX_PARAMS;
+            return Ok(Err(format!("{} params (at most {max})", params.len())));
+        }
+        self.table.get_mut(&shader)?.params = params;
+        Ok(Ok(()))
+    }
+
+    fn drop(&mut self, shader: engine::Resource<Shader>) -> engine::Result<()> {
+        self.table.delete(shader)?;
+        Ok(())
+    }
+}
+
+// `types` has only a resource, but every imported interface gets a trait.
+impl types::Host for State {}
 
 /// How often the engine's clock ticks: the time limits' granularity.
 const TICK: Duration = Duration::from_millis(10);
@@ -224,17 +300,9 @@ pub struct WasmPlugin {
     cached: bool,
     rights: BTreeSet<Right>,
     manifest: Option<Manifest>,
-    menu_items: Vec<PluginMenuItem>,
-    panels: Vec<panels::PanelInfo>,
-    formats: Vec<formats::FormatInfo>,
-    mesh_formats: Vec<formats::MeshFormatInfo>,
-    tools: Vec<tools::ToolInfo>,
-    /// The tools' roles the plugin gives (`roles`), by tool id.
-    tool_roles: std::collections::HashMap<String, gw_plugin_api::Role>,
-    /// The menu items on the tools rail too (`roles`), by menu item id:
-    /// their roles and icons.
-    menu_item_roles: std::collections::HashMap<String, (gw_plugin_api::Role, &'static str)>,
     instance: Rc<Instance>,
+    /// What it registered.
+    registered: registry::Registered,
 }
 
 impl WasmPlugin {
@@ -265,28 +333,29 @@ impl WasmPlugin {
     /// that drive a plugin.
     pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Vec<Action>, CallError> {
         let (deliver, pending) = answer::pending();
-        self.instance.run_menu_item(id, doc, deliver);
+        self.instance.run_menu_item(id, deliver);
         self.instance.send(Some(doc));
         Ok(wait(pending)?.actions)
     }
 
     /// Its panels' ids and titles.
     pub fn panels(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.panels
+        self.registered
+            .panels
             .iter()
             .map(|p| (p.id.as_str(), p.title.as_str()))
     }
 
     /// An error if the plugin has no panel `panel`.
     fn has_panel(&self, panel: &str) -> Result<(), CallError> {
-        match self.panels.iter().any(|p| p.id == panel) {
+        match self.registered.panels.iter().any(|p| p.id == panel) {
             true => Ok(()),
             false => Err(CallError::Plugin(format!("no panel {panel}"))),
         }
     }
 
-    /// Panel `panel`'s widgets for `doc`, as the plugin gave them (not
-    /// [`check`]ed).
+    /// Panel `panel`'s widgets for `doc`, as the plugin drew them,
+    /// [`check`]ed.
     pub fn view(&self, panel: &str, doc: &Document) -> Result<Vec<Widget>, CallError> {
         self.has_panel(panel)?;
         let pending = self.instance.ask_view(panel);
@@ -294,10 +363,16 @@ impl WasmPlugin {
         wait(pending)
     }
 
-    /// Panel `panel`'s shapes in the scene, as the plugin gave them.
-    pub fn overlay(&self, panel: &str, doc: &Document) -> Result<Vec<Shape>, CallError> {
+    /// Panel `panel`'s marks in the viewport as `camera` sees the scene,
+    /// as the plugin drew them (none: it keeps those drawn).
+    pub fn overlay(
+        &self,
+        panel: &str,
+        camera: Camera,
+        doc: &Document,
+    ) -> Result<Option<Vec<Mark>>, CallError> {
         self.has_panel(panel)?;
-        let pending = self.instance.ask_overlay(panel);
+        let pending = self.instance.ask_overlay(panel, camera);
         self.instance.send(Some(doc));
         wait(pending)
     }
@@ -312,7 +387,7 @@ impl WasmPlugin {
     ) -> Result<Vec<Action>, CallError> {
         self.has_panel(panel)?;
         let (deliver, pending) = answer::pending();
-        self.instance.update(panel, event, doc, deliver);
+        self.instance.update(panel, event, deliver);
         self.instance.send(Some(doc));
         Ok(wait(pending)?.actions)
     }
@@ -330,14 +405,15 @@ impl Plugin for WasmPlugin {
 
     fn register(&self, registry: &mut Registry) {
         registry.register_frame_hook(WasmFrameHook::new(Rc::clone(&self.instance)));
-        for item in &self.menu_items {
+        let registered = &self.registered;
+        for (index, item) in registered.menu_items.iter().enumerate() {
             registry.register_menu_item(WasmMenuItem {
-                item: item.clone(),
-                rail: self.menu_item_roles.get(&item.id).copied(),
+                spec: item.clone(),
+                index,
                 instance: Rc::clone(&self.instance),
             });
         }
-        for info in &self.panels {
+        for info in &registered.panels {
             // The app tells panels apart by title, so one already taken
             // (by the app or another plugin) gets the plugin's name.
             let taken = |registry: &mut Registry, title: &str| {
@@ -356,36 +432,23 @@ impl Plugin for WasmPlugin {
             let panel = panel::WasmPanel::new(info, title, instance);
             registry.register_panel(panel);
         }
-        for info in &self.tools {
-            let key = info.shortcut.as_deref().and_then(tool::letter_key);
-            let shortcut = key.filter(|&key| !taken(registry, key));
-            if key.is_some() && shortcut.is_none() {
-                log::warn!("{}: the shortcut of {} is taken", self.name, info.name);
+        for (index, spec) in registered.tools.iter().enumerate() {
+            let shortcut = spec.shortcut.filter(|&key| !taken(registry, key));
+            if spec.shortcut.is_some() && shortcut.is_none() {
+                log::warn!("{}: the shortcut of {} is taken", self.name, spec.name);
             }
-            let keys = info
-                .keys
-                .iter()
-                .filter_map(|name| {
-                    let key = tool::tool_key(name);
-                    if key.is_none() {
-                        log::warn!("{}: {} can't have the key {name:?}", self.name, info.name);
-                    }
-                    key
-                })
-                .collect();
             let instance = Rc::clone(&self.instance);
-            let role = self.tool_roles.get(&info.id).copied();
-            let tool = tool::WasmTool::new(info.clone(), role, shortcut, keys, instance);
+            let tool = tool::WasmTool::new(spec.clone(), index, shortcut, instance);
             registry.register_tool(tool);
         }
-        for info in &self.formats {
+        for info in &registered.formats {
             if let Some(format) =
                 format::WasmFormat::new(info.clone(), Arc::clone(&self.instance.template))
             {
                 registry.register_format(format);
             }
         }
-        for info in &self.mesh_formats {
+        for info in &registered.mesh_formats {
             if let Some(format) =
                 mesh::WasmMeshFormat::new(info.clone(), Arc::clone(&self.instance.template))
             {
@@ -413,52 +476,60 @@ fn taken(registry: &mut Registry, key: egui::Key) -> bool {
 
 /// One of a component's menu items.
 struct WasmMenuItem {
-    item: PluginMenuItem,
-    /// Its role and icon on the tools rail, if it's there too.
-    rail: Option<(gw_plugin_api::Role, &'static str)>,
+    spec: registry::MenuItemSpec,
+    /// Its number among the plugin's menu items, which finds its look.
+    index: usize,
     instance: Rc<Instance>,
 }
 
 impl MenuItem for WasmMenuItem {
     fn name(&self) -> &str {
-        &self.item.label
+        &self.spec.look.label
     }
 
     fn menu(&self) -> Menu {
-        match self.item.menu {
-            menus::Menu::File => Menu::File,
-            menus::Menu::Edit => Menu::Edit,
-            menus::Menu::View => Menu::View,
-            // The app has no Splats menu: its items go in the Edit menu.
-            menus::Menu::Splats => Menu::Edit,
-        }
+        self.spec.menu
+    }
+
+    fn submenu(&self) -> Option<&str> {
+        self.spec.submenu
+    }
+
+    fn checked(&self, _ctx: &EditorContext<'_>) -> Option<bool> {
+        self.spec.look.checked
     }
 
     fn role(&self) -> Option<gw_plugin_api::Role> {
-        self.rail.map(|(role, _)| role)
+        self.spec.rail
     }
 
     fn icon(&self) -> &str {
-        self.rail
-            .map_or(gw_plugin_api::icons::PUZZLE_PIECE, |(_, icon)| icon)
+        self.spec.icon
     }
 
     fn hint(&self) -> Option<&str> {
-        self.item.hint.as_deref()
+        self.spec.look.hint.as_deref()
     }
 
     fn disabled_hint(&self) -> Option<&str> {
-        self.instance.broken()
+        self.instance.broken().or(self.spec.look.why.as_deref())
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && self.instance.broken().is_none()
+        ctx.can_edit() && self.spec.look.enabled && self.instance.broken().is_none()
+    }
+
+    /// Takes what the plugin's calls changed of it since the last frame.
+    fn refresh(&mut self) {
+        if let Some(look) = self.instance.menu_look(self.index) {
+            self.spec.look = look;
+        }
     }
 
     /// Its edits are made by the plugin's frame hook, later in the frame.
-    fn run(&mut self, ctx: &mut EditorContext<'_>) {
+    fn run(&mut self, _ctx: &mut EditorContext<'_>) {
         self.instance
-            .ask_menu_item(&self.item.label, &self.item.id, ctx.document());
+            .ask_menu_item(&self.spec.look.label, &self.spec.id);
     }
 }
 
@@ -474,7 +545,7 @@ pub(crate) use asking_calls;
 /// The calls [`allowing_tool`] wraps, as the errors name them.
 macro_rules! tool_calls {
     () => {
-        "a tool's `input`, `key`, `picked` or `gizmo-moved`"
+        "a tool's `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`"
     };
 }
 pub(crate) use tool_calls;
@@ -507,12 +578,12 @@ fn allowing_tool<R>(
 /// is made (see `edit::Outcome`). Other actions are left to the caller.
 fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
     match action {
-        Action::SelectByFilter((shader, mode, label)) => {
+        Action::SelectByFilter(shader, mode, label) => {
             let (source, params) = shader_parts(shader);
-            ctx.select_by_filter(ShaderFilter { source, params }, mode.into(), label);
+            ctx.select_by_filter(ShaderFilter { source, params }, mode, label);
         }
         Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
-        Action::Select(_) | Action::Status(_) => {}
+        Action::Status(_) => {}
     }
 }
 

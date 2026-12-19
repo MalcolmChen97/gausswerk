@@ -13,7 +13,7 @@ use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
-use crate::bindings::gausswerk::plugin::job_control::{Host, HostProgress, JobOptions};
+use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{Resource, Store, format_err};
 use crate::host::State;
@@ -23,6 +23,11 @@ use crate::{Action, Template, engine, host};
 /// lent to `run-job`.
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentProgress;
+
+/// The host's side of a `job` handle: the job the running call asked for
+/// (`JobState::started`).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct AskedJob;
 
 /// What a finished job hands back once its edit is made, for the plugin's
 /// frame hook: its GPU work (`select-by-filter`, `set-splat-colors`), to do
@@ -126,11 +131,6 @@ impl JobState {
         }
     }
 
-    /// The job the running call started, if any.
-    pub(crate) fn started(&mut self) -> Option<&mut JobRequest> {
-        self.request.as_mut()
-    }
-
     /// Whether `document.sh-rest` reads the coefficients: always but in a
     /// job that didn't ask for them. (The contract gives such a job a
     /// document without them; its snapshot has them, so they're hidden.)
@@ -145,8 +145,7 @@ impl Host for State {
         name: String,
         job: String,
         input: Vec<u8>,
-        options: JobOptions,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> engine::Result<Result<Resource<AskedJob>, String>> {
         let state = &mut self.job;
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
@@ -165,10 +164,10 @@ impl Host for State {
                 name,
                 job,
                 input,
-                sh_rest: options.sh_rest,
+                sh_rest: false,
                 ended: None,
             });
-            Ok(())
+            Ok(Resource::new_own(0))
         })
     }
 
@@ -180,6 +179,45 @@ impl Host for State {
             state.handed = result;
             Ok(())
         })
+    }
+}
+
+impl State {
+    /// The job the running call asked for.
+    fn asked_job(&mut self) -> engine::Result<&mut JobRequest> {
+        if !self.job.open {
+            return Err(format_err!(
+                "a `job` is only valid during the call that asked for it"
+            ));
+        }
+        self.job
+            .request
+            .as_mut()
+            .ok_or_else(|| format_err!("no job was asked for in this call"))
+    }
+}
+
+impl HostJob for State {
+    fn set_sh_rest(&mut self, _: Resource<AskedJob>, on: bool) -> engine::Result<()> {
+        self.asked_job()?.sh_rest = on;
+        Ok(())
+    }
+
+    fn ask_ended(&mut self, _: Resource<AskedJob>) -> engine::Result<Result<u64, String>> {
+        if !self.requests.answering {
+            return Ok(Err("the plugin doesn't export `answering`".into()));
+        }
+        let ended = self.asked_job()?.ended;
+        if ended.is_some() {
+            return Ok(Err("its end was asked for already".into()));
+        }
+        let id = self.requests.new_id();
+        self.asked_job()?.ended = Some(id);
+        Ok(Ok(id))
+    }
+
+    fn drop(&mut self, _: Resource<AskedJob>) -> engine::Result<()> {
+        Ok(())
     }
 }
 
@@ -241,12 +279,12 @@ pub(crate) fn run_on(
             engine::now(guest.call_run_job(store, job, input, doc_handle, progress_handle))
         })
     };
-    let actions = match doc {
+    let ran = match doc {
         crate::call::JobDoc::Shared(doc) => host::DOCUMENT.set(doc, run),
         #[cfg(wire)]
         crate::call::JobDoc::Copied(doc) => host::COPIED.set(doc, run),
     }?;
-    Ok(actions.map(|actions| (actions, edit::take(store), handed(store))))
+    Ok(ran.map(|()| (edit::take_actions(store), edit::take(store), handed(store))))
 }
 
 /// The result a job handed back, taken.
@@ -313,7 +351,7 @@ impl Template {
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
             Err(why) => Err(JobError::Failed(why)),
-            Ok(asked) => Ok(output(&name, asked, &doc, ended, after)),
+            Ok(asked) => Ok(output(&name, asked, ended, after)),
         }
     }
 
@@ -358,7 +396,13 @@ impl Template {
                     )
                 })
             })?;
-            Ok(actions.map(|actions| (actions, edit::take(&mut store), handed(&mut store))))
+            Ok(actions.map(|()| {
+                (
+                    edit::take_actions(&mut store),
+                    edit::take(&mut store),
+                    handed(&mut store),
+                )
+            }))
         };
         match run() {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
@@ -368,7 +412,7 @@ impl Template {
                 Err(JobError::Failed(format!("the plugin stopped: {why}")))
             }
             Ok(Err(message)) => Err(JobError::Failed(message)),
-            Ok(Ok(asked)) => Ok(output(&request.name, asked, &doc, request.ended, after)),
+            Ok(Ok(asked)) => Ok(output(&request.name, asked, request.ended, after)),
         }
     }
 }
@@ -376,17 +420,15 @@ impl Template {
 /// What a finished job comes to: its edits and selections as one undoable
 /// edit, then its GPU work in the order asked and its result, handed back
 /// to `after` once the edit is made, and its last status as the message.
-/// `doc` is the snapshot it ran on, the same as the app's document when
-/// the job's output is applied. `ended`: the id of its end, if the plugin
-/// asked to hear it, without which the result is dropped.
+/// `ended`: the id of its end, if the plugin asked to hear it, without
+/// which the result is dropped.
 fn output(
     name: &str,
     (actions, edits, result): Asked,
-    doc: &Snapshot,
     ended: Option<u64>,
     after: mpsc::Sender<Ended>,
 ) -> JobOutput {
-    let outcome = edit::outcome(name, actions, edits, doc);
+    let outcome = edit::outcome(name, actions, edits);
     let output = JobOutput {
         edit: outcome.edit.map(|Labeled { label, edit }| (label, edit)),
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),

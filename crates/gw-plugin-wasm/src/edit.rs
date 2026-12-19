@@ -20,20 +20,19 @@ use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
-    Edit, LayerChange, NewLayer, SelectionMode, Snapshot, SplatCloud, SplatValues, Splats as Which,
+    Edit, LayerChange, NewLayer, SelectionMode, SplatCloud, SplatValues, Splats as Which,
     StateChange as Change, Trs,
 };
 
-use crate::bindings::gausswerk::plugin::editing::{
-    Host, HostPaint, HostStep, SplatSet, StateChange,
-};
+use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, HostStep, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
+use crate::bindings::gausswerk::plugin::selecting;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
-use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
+use crate::bindings::gausswerk::plugin::types::{SelectionMode as WitMode, SplatSet};
 use crate::engine::{Resource, Store};
 use crate::format::too_large;
 use crate::host::{State, with_document};
-use crate::{Action, engine};
+use crate::{Action, Shader, engine};
 
 /// An edit a call asked for, with its undo step's name.
 #[derive(Debug, PartialEq)]
@@ -64,6 +63,9 @@ pub(crate) struct EditState {
     /// A call that may edit is running.
     open: bool,
     edits: Vec<Labeled>,
+    /// The GPU work and status asked for, in order: done once the edits
+    /// are made.
+    actions: Vec<Action>,
     step: Option<OpenStep>,
     /// Steps opened so far, which numbers the next.
     steps: u64,
@@ -80,6 +82,7 @@ impl EditState {
         Self {
             open: false,
             edits: Vec::new(),
+            actions: Vec::new(),
             step: None,
             steps: 0,
             added: 0,
@@ -103,6 +106,17 @@ impl EditState {
             self.added += cloud.len();
         }
         self.edits.push(Labeled { label, edit });
+        Ok(())
+    }
+
+    /// Keeps `action`, which holds `bytes`.
+    pub(crate) fn push_action(&mut self, action: Action, bytes: usize) -> Result<(), String> {
+        self.check_open()?;
+        if self.held + bytes > self.room {
+            return Err(too_large(self.room));
+        }
+        self.held += bytes;
+        self.actions.push(action);
         Ok(())
     }
 
@@ -654,6 +668,33 @@ impl Host for State {
         Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
     }
 
+    fn change_set_states(
+        &mut self,
+        splats: SplatSet,
+        change: StateChange,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let bytes = set_size(&splats) + label.len();
+        let edit = self.which(splats)?.map(|splats| Edit::SetStates {
+            splats,
+            change: change.into(),
+        });
+        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
+    }
+}
+
+impl selecting::Host for State {
+    fn select(
+        &mut self,
+        indices: Vec<u32>,
+        mode: WitMode,
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let bytes = 4 * indices.len() + label.len();
+        let edit = select(indices, mode.into(), label, self.edit.splats()?);
+        Ok(self.edit.push(edit.label, edit.edit, bytes))
+    }
+
     fn select_set(
         &mut self,
         splats: SplatSet,
@@ -668,18 +709,16 @@ impl Host for State {
         Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
     }
 
-    fn change_set_states(
+    fn select_by_filter(
         &mut self,
-        splats: SplatSet,
-        change: StateChange,
+        filter: Resource<Shader>,
+        mode: WitMode,
         label: String,
     ) -> engine::Result<Result<(), String>> {
-        let bytes = set_size(&splats) + label.len();
-        let edit = self.which(splats)?.map(|splats| Edit::SetStates {
-            splats,
-            change: change.into(),
-        });
-        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
+        let shader = self.table.get(&filter)?.clone();
+        let bytes = shader.source.len() + label.len();
+        let action = Action::SelectByFilter(shader, mode.into(), label);
+        Ok(self.edit.push_action(action, bytes))
     }
 }
 
@@ -1011,6 +1050,7 @@ pub(crate) fn allowing<R>(
     let state = &mut store.data_mut().edit;
     state.open = true;
     state.edits.clear();
+    state.actions.clear();
     state.step = None;
     state.held = 0;
     state.added = 0;
@@ -1021,8 +1061,14 @@ pub(crate) fn allowing<R>(
     state.open = false;
     if !matches!(result, Ok(Ok(_))) {
         state.edits.clear();
+        state.actions.clear();
     }
     result
+}
+
+/// The GPU work and status the last call asked for.
+pub(crate) fn take_actions(store: &mut Store<State>) -> Vec<Action> {
+    std::mem::take(&mut store.data_mut().edit.actions)
 }
 
 /// The edits the last call asked for.
@@ -1069,9 +1115,8 @@ pub(crate) fn select(indices: Vec<u32>, mode: SelectionMode, label: String, len:
     Labeled { label, edit }
 }
 
-/// What a finished job or a tool's hits come to: `edits`, then the
-/// selections among `actions`, as one undoable edit, and the GPU work to
-/// do after it.
+/// What a finished job or a tool's hits come to: `edits` as one undoable
+/// edit, and the GPU work to do after it.
 pub(crate) struct Outcome {
     /// Named by its one part's label, or else by the call.
     pub edit: Option<Labeled>,
@@ -1085,25 +1130,13 @@ pub(crate) struct Outcome {
 }
 
 /// The [`Outcome`] of `edits` and `actions` asked for by a call named
-/// `name`, for `doc`.
-pub(crate) fn outcome(
-    name: &str,
-    actions: Vec<Action>,
-    mut edits: Vec<Labeled>,
-    doc: &Snapshot,
-) -> Outcome {
-    let len = doc.splats().len() + added(&edits);
+/// `name`.
+pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>) -> Outcome {
     let (mut gpu, mut status) = (Vec::new(), None);
     for action in actions {
         match action {
-            Action::Select((indices, mode, label)) => {
-                edits.push(select(indices, mode.into(), label, len));
-            }
             Action::Status(message) => status = Some(message),
-            // `@` names the whole action the pattern matched.
-            gpu_work @ (Action::SelectByFilter(_) | Action::SetSplatColors(_)) => {
-                gpu.push(gpu_work)
-            }
+            gpu_work => gpu.push(gpu_work),
         }
     }
     let edit = match edits.len() {
@@ -1119,7 +1152,7 @@ pub(crate) fn outcome(
 
 #[cfg(test)]
 mod tests {
-    use gw_plugin_api::gw_core::{Document, History, Named, SplatState, assert_edit_undoes};
+    use gw_plugin_api::gw_core::{Document, SplatState, assert_edit_undoes};
 
     use super::*;
 
@@ -1218,8 +1251,7 @@ mod tests {
     }
 
     #[test]
-    fn a_calls_edits_and_selections_are_one_step_named_by_its_one_part_or_the_call() {
-        let doc = document(4);
+    fn a_calls_edits_are_one_step_named_by_its_one_edit_or_the_call() {
         let hide = || {
             labeled(
                 "Hide",
@@ -1229,36 +1261,22 @@ mod tests {
                 },
             )
         };
-        let one = outcome("Tool", Vec::new(), vec![hide()], &doc);
+        let select = || {
+            labeled(
+                "Select",
+                Edit::Select {
+                    splats: Which::Indices(vec![0, 1, 3]),
+                    mode: SelectionMode::Add,
+                },
+            )
+        };
+        let one = outcome("Tool", Vec::new(), vec![hide()]);
         assert_eq!(one.edit, Some(hide()));
-        let select = Action::Select((
-            vec![0, 1, 3, 99],
-            crate::bindings::gausswerk::plugin::types::SelectionMode::Add,
-            "Select".into(),
-        ));
-        let both = outcome("Tool", vec![select], vec![hide()], &doc)
+        let both = outcome("Tool", Vec::new(), vec![hide(), select()])
             .edit
             .unwrap();
         assert_eq!(both.label, "Tool");
-        let Edit::Batch(parts) = &both.edit else {
-            panic!("{both:?}");
-        };
-        assert_eq!(
-            parts[1],
-            Edit::Select {
-                splats: Which::Indices(vec![0, 1, 3]),
-                mode: SelectionMode::Add,
-            },
-            "after the hide, past the end left out"
-        );
-
-        // Made as a compiled-in plugin's: the selection leaves out the
-        // splat hidden before it.
-        let mut doc = doc;
-        let named = Named::new(both.label, both.edit, &doc);
-        assert_eq!(History::default().apply(&mut doc, named), Ok(true));
-        let selected: Vec<bool> = doc.states().iter().map(|s| s.is_selected()).collect();
-        assert_eq!(selected, [false, true, false, true]);
+        assert_eq!(both.edit, Edit::Batch(vec![hide().edit, select().edit]));
     }
 
     /// Each kind of edit `editing` makes crosses to a worker apart and back

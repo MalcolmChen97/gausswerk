@@ -124,6 +124,13 @@ pub trait MenuItem {
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
 
+    /// Called at the start of every frame, before anything asks for its
+    /// name or state: for an item whose [`Self::name`] and [`Self::hint`]
+    /// follow what can't be read through `&self`, such as a sandboxed
+    /// plugin's, whose changes come from another thread. Nothing by
+    /// default.
+    fn refresh(&mut self) {}
+
     /// Called at the start of a frame with what happened since the last
     /// call (see [`AppEvent`]), whether or not the item is in a menu that is open. There's no
     /// document to edit here (after [`AppEvent::Closed`] there's none at

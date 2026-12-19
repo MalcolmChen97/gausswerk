@@ -9,12 +9,12 @@ use std::sync::Arc;
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::{SplatFile, SplatFormat};
 
-use crate::bindings::exports::gausswerk::plugin::formats::FormatInfo;
 use crate::bindings::gausswerk::plugin::splat_io::{
-    Host, HostCloud, HostCloudBuilder, HostOutput, Splats,
+    Host, HostCloud, HostCloudBuilder, HostOutput, HostSource, Splats,
 };
 use crate::engine::{Resource, format_err};
 use crate::host::{State, span};
+use crate::registry::FormatSpec;
 use crate::{Template, engine};
 
 // The cloud being written, lent to the call like the document (see
@@ -29,6 +29,59 @@ pub struct Building;
 pub struct Writing;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Output;
+
+/// The host's side of a `source` handle: plugins only get the borrowed one
+/// lent to a format's read, which names [`State::source`].
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentSource;
+
+/// The file a format's read is lent.
+pub(crate) struct Source {
+    /// Without its folder; empty when the app doesn't say.
+    pub name: String,
+    pub data: Arc<Vec<u8>>,
+}
+
+/// The most bytes one `source.read` hands over.
+const MAX_READ: u32 = 64 << 20;
+
+impl HostSource for State {
+    fn name(&mut self, _: Resource<LentSource>) -> engine::Result<String> {
+        Ok(lent_source(self)?.name.clone())
+    }
+
+    fn size(&mut self, _: Resource<LentSource>) -> engine::Result<u64> {
+        Ok(lent_source(self)?.data.len() as u64)
+    }
+
+    fn read(
+        &mut self,
+        _: Resource<LentSource>,
+        offset: u64,
+        length: u32,
+    ) -> engine::Result<Result<Vec<u8>, String>> {
+        if length > MAX_READ {
+            return Ok(Err(format!("{length} bytes at once (at most {MAX_READ})")));
+        }
+        let data = &lent_source(self)?.data;
+        let start = usize::try_from(offset)
+            .unwrap_or(usize::MAX)
+            .min(data.len());
+        let end = start.saturating_add(length as usize).min(data.len());
+        Ok(Ok(data[start..end].to_vec()))
+    }
+
+    fn drop(&mut self, _: Resource<LentSource>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+fn lent_source(state: &State) -> engine::Result<&Source> {
+    state
+        .source
+        .as_ref()
+        .ok_or_else(|| format_err!("a `source` is only lent during a format's read"))
+}
 
 /// Values per splat besides the higher SH coefficients: position, scale,
 /// rotation, opacity and DC color.
@@ -192,7 +245,7 @@ impl HostOutput for State {
 
 /// One of a plugin's formats, registered like the app's own.
 pub(crate) struct WasmFormat {
-    info: FormatInfo,
+    info: FormatSpec,
     /// `info.extensions` as the trait hands them out (`&[&str]`). Leaked: a
     /// format lives as long as the app, and `&str`s borrowed from `info`
     /// would make the struct borrow from itself, which safe Rust can't
@@ -204,9 +257,9 @@ pub(crate) struct WasmFormat {
 impl WasmFormat {
     /// `None` (and a log line) if the format can't be used: it reads and
     /// writes nothing, or has no extension to save with.
-    pub(crate) fn new(info: FormatInfo, template: Arc<Template>) -> Option<Self> {
+    pub(crate) fn new(info: FormatSpec, template: Arc<Template>) -> Option<Self> {
         let extensions = extensions(&info.extensions);
-        if extensions.is_empty() || !(info.can_read || info.can_write) {
+        if extensions.is_empty() || !(info.reads || info.writes) {
             log::warn!(
                 "{}: format {} has no extension, or reads and writes nothing",
                 template.name,
@@ -247,11 +300,11 @@ impl SplatFormat for WasmFormat {
     }
 
     fn can_read(&self) -> bool {
-        self.info.can_read
+        self.info.reads
     }
 
     fn can_write(&self) -> bool {
-        self.info.can_write
+        self.info.writes
     }
 
     /// Copies `data`: the app calls [`Self::read_shared`].
@@ -275,7 +328,12 @@ impl SplatFormat for WasmFormat {
         let file = FileState::new(self.template.limits.host_memory);
         let id = self.info.id.clone();
         let file = self.template.file_call(file, move |guest, store| {
-            engine::now(guest.call_read(store, &id, &data, Resource::new_borrow(0)))
+            store.data_mut().source = Some(Source {
+                name: String::new(),
+                data,
+            });
+            let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
+            engine::now(guest.call_read(store, &id, source, out))
         })?;
         Ok(SplatFile {
             cloud: file
@@ -341,11 +399,18 @@ pub(crate) fn read_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
     id: &str,
-    data: &[u8],
+    data: &Arc<Vec<u8>>,
     room: usize,
 ) -> engine::Result<Result<SplatFile, String>> {
     store.data_mut().file = FileState::new(room);
-    let result = engine::now(guest.call_read(store, id, data, Resource::new_borrow(0)))?;
+    store.data_mut().source = Some(Source {
+        name: String::new(),
+        data: Arc::clone(data),
+    });
+    let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let result = engine::now(guest.call_read(store, id, source, out));
+    store.data_mut().source = None;
+    let result = result?;
     let file = std::mem::take(&mut store.data_mut().file);
     Ok(result.map(|()| SplatFile {
         cloud: file

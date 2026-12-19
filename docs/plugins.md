@@ -312,6 +312,9 @@ say what it waits for ("Select some splats first."). `run` runs it. Besides plai
 - **On/off settings**: `checked` draws a checkbox (`crates/plugins/view-menu`).
 - **Submenus**: `submenu()`, such as View → Standard Views.
 - **More keys**: `alt_shortcuts`, for other platforms' habits (Backspace for Delete).
+- **A name that changes**: `name` and `hint` are read through `&self`; `refresh(&mut self)`,
+  called at the start of every frame, is where an item takes a new one from somewhere
+  `&self` can't read (a channel, say).
 - **Selection bar**: `selection_bar()` gives it a button (an icon, maybe a label) in the bar
   at the bottom of the viewport while anything is selected, and the viewport's right-click
   menu lists it (Hide, Delete and Frame Selection are, from `crates/plugins/edit-menu` and

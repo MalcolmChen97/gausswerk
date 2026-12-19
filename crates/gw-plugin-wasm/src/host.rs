@@ -5,15 +5,14 @@ use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
-use gw_plugin_api::gw_core::{LayerContent, Snapshot, SplatCloud, SplatState};
+use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
 use crate::bindings::gausswerk::plugin::host::{
-    Host, HostDocument, LayerInfo, LayerKind, Measurement as WitMeasurement, SettingValue,
-    SplatState as States,
+    Host, HostAppEvent, HostDocument, HostLayer, LayerKind, Measurement as WitMeasurement,
+    SettingValue, SplatState as States,
 };
-use crate::bindings::gausswerk::plugin::types;
 use crate::edit::EditState;
 use crate::engine;
 use crate::engine::{Resource, ResourceTable, format_err};
@@ -463,6 +462,107 @@ pub(crate) struct State {
     /// The GPU work a panel's call asked for, and the answer lent to
     /// `answered` (see `requests.rs`).
     pub requests: crate::requests::RequestState,
+    /// What `register` adds, and the changes made through its handles
+    /// since (see `registry.rs`).
+    pub registry: crate::registry::Registering,
+    /// The widgets a view draws, the event lent, the pictures kept (see
+    /// `widget.rs`).
+    pub ui: crate::widget::Building,
+    /// The camera, input and painter lent (see `viewport.rs`).
+    pub view: crate::viewport::Lent,
+    /// The file a format's read is lent (see `format.rs`).
+    pub source: Option<crate::format::Source>,
+    /// The app event lent to `on-event`.
+    pub event: Option<(String, Option<String>)>,
+}
+
+/// The host's side of a `layer` handle: its layer's index in the lent
+/// document, valid as long as the document is.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentLayer;
+
+/// The host's side of an `app-event` handle: plugins only get the borrowed
+/// one lent to `on-event`, which names [`State::event`].
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentAppEvent;
+
+impl State {
+    fn app_event(&self) -> engine::Result<&(String, Option<String>)> {
+        self.event
+            .as_ref()
+            .ok_or_else(|| format_err!("an `app-event` is only lent during `on-event`"))
+    }
+}
+
+/// `f` with layer `layer`'s facts and index in the lent document.
+fn with_layer<R>(
+    layer: &Resource<LentLayer>,
+    f: impl FnOnce(&dyn Doc, LayerFacts, usize) -> R,
+) -> engine::Result<R> {
+    let i = layer.rep() as usize;
+    with_document(|doc| {
+        let facts = doc.layer_facts().into_iter().nth(i);
+        facts.map(|facts| f(doc, facts, i))
+    })?
+    .ok_or_else(|| format_err!("no layer {i}"))
+}
+
+impl HostLayer for State {
+    fn name(&mut self, layer: Resource<LentLayer>) -> engine::Result<String> {
+        with_layer(&layer, |_, facts, _| facts.name)
+    }
+
+    fn kind(&mut self, layer: Resource<LentLayer>) -> engine::Result<LayerKind> {
+        with_layer(&layer, |_, facts, _| match facts.meshes {
+            true => LayerKind::Meshes,
+            false => LayerKind::Splats,
+        })
+    }
+
+    fn kind_name(&mut self, layer: Resource<LentLayer>) -> engine::Result<String> {
+        let name = with_layer(
+            &layer,
+            |_, facts, _| if facts.meshes { "meshes" } else { "splats" },
+        )?;
+        Ok(name.into())
+    }
+
+    fn visible(&mut self, layer: Resource<LentLayer>) -> engine::Result<bool> {
+        with_layer(&layer, |_, facts, _| facts.visible)
+    }
+
+    fn removed(&mut self, layer: Resource<LentLayer>) -> engine::Result<bool> {
+        with_layer(&layer, |_, facts, _| facts.removed)
+    }
+
+    fn transform(&mut self, layer: Resource<LentLayer>) -> engine::Result<Vec<f32>> {
+        with_layer(&layer, |doc, _, i| {
+            doc.layer_matrix(i).to_cols_array().to_vec()
+        })
+    }
+
+    fn cropped(&mut self, layer: Resource<LentLayer>) -> engine::Result<bool> {
+        with_layer(&layer, |_, facts, _| facts.cropped)
+    }
+
+    // A layer handle names a layer of the lent document: nothing to free.
+    fn drop(&mut self, _: Resource<LentLayer>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostAppEvent for State {
+    fn kind(&mut self, _: Resource<LentAppEvent>) -> engine::Result<String> {
+        Ok(self.app_event()?.0.clone())
+    }
+
+    fn name(&mut self, _: Resource<LentAppEvent>) -> engine::Result<Option<String>> {
+        Ok(self.app_event()?.1.clone())
+    }
+
+    fn drop(&mut self, _: Resource<LentAppEvent>) -> engine::Result<()> {
+        Ok(())
+    }
 }
 
 /// `f` with the lent document, or a trap if there is none (a handle used
@@ -478,6 +578,14 @@ pub(crate) fn with_document<R>(f: impl FnOnce(&dyn Doc) -> R) -> engine::Result<
     Err(format_err!("the document is only lent during a call"))
 }
 
+/// The lent document as it is, which the call's edits are made against.
+pub(crate) fn base() -> engine::Result<Base> {
+    if DOCUMENT.is_set() {
+        return Ok(DOCUMENT.with(Base::of));
+    }
+    Err(format_err!("the document is only lent during a call"))
+}
+
 /// One number for a state of the document: its id (a small counter, one
 /// per document opened) in the top bits, so it also changes with the file.
 pub(crate) fn revision(doc: &Snapshot) -> u64 {
@@ -489,9 +597,6 @@ pub(crate) fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize>
     let start = (start as usize).min(len);
     start..start.saturating_add(count as usize).min(len)
 }
-
-// `types` has no functions, but every imported interface gets a trait.
-impl types::Host for State {}
 
 impl Host for State {
     fn log(&mut self, message: String) -> engine::Result<()> {
@@ -660,23 +765,17 @@ impl HostDocument for State {
         })
     }
 
-    fn layers(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<LayerInfo>> {
+    fn layer_count(&mut self, _: Resource<LentDocument>) -> engine::Result<u32> {
+        with_document(|doc| doc.layer_facts().len() as u32)
+    }
+
+    fn layer(
+        &mut self,
+        _: Resource<LentDocument>,
+        index: u32,
+    ) -> engine::Result<Option<Resource<LentLayer>>> {
         with_document(|doc| {
-            doc.layer_facts()
-                .into_iter()
-                .enumerate()
-                .map(|(i, l)| LayerInfo {
-                    name: l.name,
-                    kind: if l.meshes {
-                        LayerKind::Meshes
-                    } else {
-                        LayerKind::Splats
-                    },
-                    visible: l.visible,
-                    removed: l.removed,
-                    transform: doc.layer_matrix(i).to_cols_array().to_vec(),
-                })
-                .collect()
+            (index < doc.layer_facts().len() as u32).then(|| Resource::new_own(index))
         })
     }
 
@@ -686,13 +785,6 @@ impl HostDocument for State {
 
     fn layer_order(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<u32>> {
         with_document(|doc| doc.layer_order())
-    }
-
-    fn layer_cropped(&mut self, _: Resource<LentDocument>, layer: u32) -> engine::Result<bool> {
-        with_document(|doc| {
-            let facts = doc.layer_facts();
-            facts.get(layer as usize).is_some_and(|l| l.cropped)
-        })
     }
 
     fn layer_of(

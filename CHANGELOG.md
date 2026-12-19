@@ -8,6 +8,11 @@ only.
 
 ## Unreleased
 
+### Plugin API
+
+- `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
+  new name or hint from what `&self` can't read.
+
 ## 0.8.0
 
 ### Added

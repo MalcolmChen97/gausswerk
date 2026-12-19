@@ -261,7 +261,10 @@ interface host {
 // stays when the handle is dropped, and a plugin that keeps the handle can
 // change the item in its later calls. A change made through a handle is
 // taken with the answer of the call it was made in, so it shows once that
-// call has returned.
+// call has returned. What places an item (a role, icon, shortcut, key or
+// category, a format's magic bytes and axes) is set during `register`
+// only: later, those setters fail, and `set-magic` is ignored, with a
+// line in the app's log.
 interface registry {
     resource registrar {
         // A menu item, named `label`, in `menu`: "file", "edit" or "view", or
@@ -313,7 +316,6 @@ interface registry {
     }
 
     resource panel {
-        set-title: func(title: string);
         // What the panel is for, which gives it its icon: "scene", "edit",
         // "setup", "generate", "process" or "other" (as at first). Fails for
         // a category the app doesn't have.
@@ -681,7 +683,8 @@ interface splat-io {
     // The file being read, splat or mesh, read a piece at a time, so the
     // plugin needn't hold it all.
     resource source {
-        // Its name, without its folder: "scan.xyz".
+        // Its name, without its folder: "scan.xyz"; empty if the app doesn't
+        // say.
         name: func() -> string;
         // Its size in bytes.
         size: func() -> u64;

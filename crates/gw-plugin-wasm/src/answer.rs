@@ -28,12 +28,11 @@ use std::sync::mpsc;
 use gw_plugin_api::gw_core::{Base, Document, Named};
 use gw_plugin_api::{EditorContext, FrameHook, Request, RequestId, egui};
 
-use crate::bindings::gausswerk::plugin::types::Action;
 use crate::engine::Store;
 use crate::host::State;
 use crate::job::JobRequest;
 use crate::requests::Answered;
-use crate::{CallError, Instance, app_control, apply_gpu, edit, job};
+use crate::{Action, CallError, Instance, app_control, apply_gpu, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
 /// the host while it ran.
@@ -50,16 +49,30 @@ pub(crate) struct Reply {
 }
 
 impl Reply {
-    /// `actions`, with the edits and job the call that returned them asked
-    /// for, taken out of `store`, so the next call starts with none.
-    pub(crate) fn take(actions: Vec<Action>, base: Base, store: &mut Store<State>) -> Self {
+    /// What the call made on `base` asked for, taken out of `store`, so the
+    /// next call starts with none.
+    pub(crate) fn take(base: Base, store: &mut Store<State>) -> Self {
         Self {
-            actions,
+            actions: edit::take_actions(store),
             edits: edit::take(store),
             job: job::take(store),
             requests: app_control::take(store),
             asks: crate::requests::take(store),
             base,
+        }
+    }
+
+    /// Makes its edits one undo step named `name` (or the one edit's own,
+    /// if there's one).
+    pub(crate) fn one_step(&mut self, name: &str) {
+        if self.edits.len() > 1 {
+            let edits = std::mem::take(&mut self.edits);
+            self.edits.push(edit::Labeled {
+                label: name.into(),
+                edit: gw_plugin_api::gw_core::Edit::Batch(
+                    edits.into_iter().map(|e| e.edit).collect(),
+                ),
+            });
         }
     }
 
@@ -306,7 +319,7 @@ impl FrameHook for WasmFrameHook {
                         base,
                         ..
                     } = reply;
-                    let done = edit::outcome(&answer.from, actions, edits, doc);
+                    let done = edit::outcome(&answer.from, actions, edits);
                     if let Some(edit::Labeled { label, edit }) = done.edit {
                         ctx.edit_named(Named {
                             name: label,
@@ -365,7 +378,7 @@ impl FrameHook for WasmFrameHook {
             None => Answered::of(answer),
         };
         if let Some(answered) = answered {
-            (self.instance).ask_answered(&from, asked, answered, ctx.document());
+            (self.instance).ask_answered(&from, asked, answered);
         }
     }
 

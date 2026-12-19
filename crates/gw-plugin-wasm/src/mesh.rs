@@ -17,7 +17,6 @@ use gw_plugin_api::gw_core::mesh::{
 };
 use gw_plugin_api::{MeshFormat, Resolver};
 
-use crate::bindings::exports::gausswerk::plugin::formats::MeshFormatInfo;
 use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
@@ -732,7 +731,7 @@ impl HostMeshScene for State {
 
 /// One of a plugin's mesh formats, registered like the app's own.
 pub(crate) struct WasmMeshFormat {
-    info: MeshFormatInfo,
+    info: crate::registry::FormatSpec,
     /// `info.extensions`, as the trait hands them out (see `WasmFormat`).
     extensions: Vec<&'static str>,
     template: Arc<Template>,
@@ -741,9 +740,9 @@ pub(crate) struct WasmMeshFormat {
 impl WasmMeshFormat {
     /// `None` (and a log line) if the format can't be used: it reads and
     /// writes nothing, or has no extension to save with.
-    pub(crate) fn new(info: MeshFormatInfo, template: Arc<Template>) -> Option<Self> {
+    pub(crate) fn new(info: crate::registry::FormatSpec, template: Arc<Template>) -> Option<Self> {
         let extensions = crate::format::extensions(&info.extensions);
-        if extensions.is_empty() || !(info.can_read || info.can_write) {
+        if extensions.is_empty() || !(info.reads || info.writes) {
             log::warn!(
                 "{}: mesh format {} has no extension, or reads and writes nothing",
                 template.name,
@@ -773,15 +772,15 @@ impl MeshFormat for WasmMeshFormat {
     }
 
     fn can_read(&self) -> bool {
-        self.info.can_read
+        self.info.reads
     }
 
     fn can_write(&self) -> bool {
-        self.info.can_write
+        self.info.writes
     }
 
     fn writes_y_up(&self) -> bool {
-        self.info.writes_y_up
+        self.info.y_up
     }
 
     /// Without the file's path, there are no files to fetch. Copies `data`:
@@ -821,14 +820,17 @@ impl MeshFormat for WasmMeshFormat {
         let room = self.template.limits.host_memory;
         let files = Files::new(path, room);
         let id = self.info.id.clone();
+        let name = file_name(path);
         let state = self.template.mesh_call(
             move |state| {
                 state.mesh = MeshState::building(room);
                 state.files = files;
+                state.source = Some(crate::format::Source { name, data });
             },
             move |guest, store| {
-                let (out, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                engine::now(guest.call_read_mesh(store, &id, &data, out, files))
+                let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                let files = Resource::new_borrow(0);
+                engine::now(guest.call_read_mesh(store, &id, source, out, files))
             },
             |state| std::mem::take(&mut state.mesh),
         )?;
@@ -868,6 +870,13 @@ impl MeshFormat for WasmMeshFormat {
     }
 }
 
+/// `path`'s file name, as `source.name` gives it; empty without one.
+fn file_name(path: Option<&Path>) -> String {
+    let name = path.and_then(Path::file_name);
+    name.map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
 /// Reads the mesh file `data` (at `path`, if known: the files it refers to
 /// are fetched from its folder) with format `id` of `guest`, holding up to
 /// `room` bytes of it in the host.
@@ -877,14 +886,21 @@ pub(crate) fn read_mesh_with(
     store: &mut engine::Store<State>,
     id: &str,
     path: Option<&Path>,
-    data: &[u8],
+    data: &Arc<Vec<u8>>,
     room: usize,
 ) -> engine::Result<Result<MeshScene, String>> {
     let state = store.data_mut();
     state.mesh = MeshState::building(room);
     state.files = Files::new(path, room);
-    let (out, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
-    let result = engine::now(guest.call_read_mesh(store, id, data, out, files))?;
+    state.source = Some(crate::format::Source {
+        name: file_name(path),
+        data: Arc::clone(data),
+    });
+    let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let files = Resource::new_borrow(0);
+    let result = engine::now(guest.call_read_mesh(store, id, source, out, files));
+    store.data_mut().source = None;
+    let result = result?;
     let mesh = std::mem::take(&mut store.data_mut().mesh);
     Ok(result.map(|()| mesh.finish()))
 }

@@ -1436,6 +1436,9 @@ impl eframe::App for GausswerkApp {
         // After what this frame opened or edited so far, before the tools
         // and panels run.
         self.deliver_events(&ctx);
+        for item in self.registry.menu_items_mut() {
+            item.refresh();
+        }
         // After the sync, which shows the scene summary when splats change.
         if let Some(end) = job_message {
             self.report_job(end);

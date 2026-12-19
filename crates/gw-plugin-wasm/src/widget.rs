@@ -1,32 +1,798 @@
-//! A sandboxed plugin's widgets, as data: checked ([`check`]) and drawn
-//! ([`draw`]) for panels and tools' options alike.
+//! A sandboxed plugin's widgets, as data: built through the `ui` a view
+//! is lent ([`Building`]), checked ([`check`]) and drawn ([`draw`]) for
+//! panels and tools' options alike.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::sync::Arc;
 
-use gw_plugin_api::egui::{self, Pos2, Rect, Vec2};
-
-use crate::bindings::exports::gausswerk::plugin::panels::{
-    Event, Number, Plot, Value, Widget, WidgetKind,
+use crate::bindings::gausswerk::plugin::widgets::{
+    Host, HostEvent, HostPicture, HostUi, HostWidget,
 };
+use crate::engine::{self, Resource, format_err};
+use crate::host::State;
+
+mod draw;
+
+pub(crate) use self::draw::{Images, draw};
+
+/// sRGB-encoded red, green and blue, 0 to 1.
+pub type Rgb = (f32, f32, f32);
+
+/// One widget a view drew, as the host keeps it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Widget {
+    /// Names it in events; empty for widgets that send none.
+    pub id: String,
+    pub label: String,
+    pub hint: Option<String>,
+    pub enabled: bool,
+    pub kind: WidgetKind,
+}
+
+/// What a widget is, with what it shows.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WidgetKind {
+    Heading,
+    Text,
+    Separator,
+    Button,
+    Checkbox(bool),
+    Slider(Slider),
+    Number(Number),
+    TextInput(String),
+    TextArea(TextArea),
+    Choice(Choice),
+    Color(Rgb),
+    Image(Image),
+    Plot(Plot),
+    Progress(f32),
+    Row,
+    /// Open at first.
+    Collapsing(bool),
+    End,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slider {
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub logarithmic: bool,
+    pub step: Option<f64>,
+    pub decimals: Option<u32>,
+    pub suffix: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Number {
+    pub value: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub speed: f64,
+    pub step: Option<f64>,
+    pub decimals: Option<u32>,
+    pub suffix: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextArea {
+    pub text: String,
+    pub rows: u32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub options: Vec<String>,
+    pub selected: u32,
+}
+
+/// A picture the plugin made (`make-picture`), shown at `size` points.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Image {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Arc<[u8]>,
+    /// Which of the plugin's pictures it is: the same one has the same
+    /// pixels, so its texture is kept.
+    pub picture: u64,
+    pub size: (f32, f32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Series {
+    pub name: String,
+    pub color: Rgb,
+    pub points: Vec<(f64, f64)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plot {
+    pub series: Vec<Series>,
+    pub x_label: String,
+    pub y_label: String,
+    pub height: f32,
+}
+
+/// What the user did to a widget, sent to the plugin as an `event`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub id: String,
+    pub value: Value,
+    /// The user let go or left the field.
+    pub done: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    Clicked,
+    Toggled(bool),
+    Number(f64),
+    Text(String),
+    Picked(u32),
+    Color(Rgb),
+}
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
 /// down): the panel shows an error instead.
 pub const MAX_WIDGETS: usize = 1000;
 
-/// The most pixels an image may have a side.
+/// The most pixels a picture may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 1024;
 
 /// The most bytes of pixels a view's images may have together: what it
 /// can put on the GPU.
 pub(crate) const MAX_IMAGE_BYTES: usize = 16 << 20;
 
+/// The most bytes of pixels the pictures a plugin keeps may have together.
+const MAX_PICTURE_BYTES: usize = 64 << 20;
+
 /// The most points a view's plots may have together, since they're drawn
 /// every frame.
 pub const MAX_PLOT_POINTS: usize = 100_000;
 
+/// A plot's height until set, in points.
+const PLOT_HEIGHT: f32 = 160.0;
+
+/// The colors a plot's series take when the plugin names none, in turn.
+const SERIES_COLORS: [Rgb; 6] = [
+    (0.35, 0.65, 1.0),
+    (1.0, 0.6, 0.2),
+    (0.45, 0.85, 0.45),
+    (0.95, 0.4, 0.45),
+    (0.75, 0.55, 1.0),
+    (0.9, 0.85, 0.35),
+];
+
+/// The host's side of a `ui` handle: plugins only get borrowed ones, lent
+/// to `view` and `options`, which name the widgets being built
+/// ([`Building`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentUi;
+
+/// The host's side of a `widget` handle: the index of the widget it
+/// changes in the view being built.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct WidgetHandle;
+
+/// The host's side of a `picture` handle: its pixels, kept in the store's
+/// table until the plugin drops it.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct Picture {
+    width: u32,
+    height: u32,
+    pixels: Arc<[u8]>,
+    id: u64,
+}
+
+/// The host's side of an `event` handle: plugins only get borrowed ones,
+/// lent to `update` and `set-option`, which name [`Building::event`].
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentEvent;
+
+/// A store's part in widgets: the view being built, the event lent, and
+/// the pictures kept.
+#[derive(Default)]
+pub(crate) struct Building {
+    /// A call that is lent a `ui` is running.
+    open: bool,
+    widgets: Vec<Widget>,
+    /// Widgets past [`MAX_WIDGETS`] were drawn: the view shows this.
+    too_many: bool,
+    /// The event lent to the call that is running.
+    event: Option<Event>,
+    /// Pictures made so far, which numbers the next.
+    pictures: u64,
+    /// Bytes the pictures kept hold.
+    picture_bytes: usize,
+    /// Series added to plots in this view, which picks the next color.
+    series: usize,
+}
+
+impl Building {
+    /// Starts a view: the widgets drawn from here on are its.
+    pub(crate) fn begin(&mut self) {
+        self.open = true;
+        self.widgets.clear();
+        self.too_many = false;
+        self.series = 0;
+    }
+
+    /// Ends the view and takes its widgets, or why they can't be shown.
+    pub(crate) fn end(&mut self) -> Result<Vec<Widget>, String> {
+        self.open = false;
+        let widgets = std::mem::take(&mut self.widgets);
+        if std::mem::take(&mut self.too_many) {
+            return Err(format!("more than {MAX_WIDGETS} widgets"));
+        }
+        check(&widgets)?;
+        Ok(widgets)
+    }
+
+    /// Lends `event` to the call about to run (none: takes it back).
+    pub(crate) fn lend(&mut self, event: Option<Event>) {
+        self.event = event;
+    }
+
+    fn add(
+        &mut self,
+        id: String,
+        label: String,
+        kind: WidgetKind,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        if !self.open {
+            return Err(format_err!("a `ui` is only lent during its call"));
+        }
+        if self.widgets.len() >= MAX_WIDGETS {
+            self.too_many = true;
+        } else {
+            self.widgets.push(Widget {
+                id,
+                label,
+                hint: None,
+                enabled: true,
+                kind,
+            });
+        }
+        // Past the limit the handle names nothing, and its setters do
+        // nothing: the view shows why instead.
+        Ok(Resource::new_own(
+            self.widgets.len().saturating_sub(1) as u32
+        ))
+    }
+
+    /// The widget `handle` names, if it's still being built.
+    fn widget(&mut self, handle: &Resource<WidgetHandle>) -> engine::Result<Option<&mut Widget>> {
+        if !self.open {
+            return Err(format_err!(
+                "a `widget` is only valid during the call that made it"
+            ));
+        }
+        if self.too_many {
+            return Ok(None);
+        }
+        Ok(self.widgets.get_mut(handle.rep() as usize))
+    }
+
+    fn lent_event(&self) -> engine::Result<&Event> {
+        self.event
+            .as_ref()
+            .ok_or_else(|| format_err!("an `event` is only lent during its call"))
+    }
+}
+
+/// `set` on the widget `handle` names, or why it doesn't fit its kind.
+fn setting(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    set: impl FnOnce(&mut WidgetKind) -> Option<Result<(), String>>,
+) -> engine::Result<Result<(), String>> {
+    let Some(widget) = state.ui.widget(handle)? else {
+        return Ok(Ok(()));
+    };
+    Ok(set(&mut widget.kind)
+        .unwrap_or_else(|| Err(format!("`{setter}` doesn't fit widget {:?}", widget.id))))
+}
+
+/// `value` if it's finite and above 0, named `what` in why not.
+fn positive(what: &str, value: f64) -> Result<f64, String> {
+    match value.is_finite() && value > 0.0 {
+        true => Ok(value),
+        false => Err(format!("a {what} of {value} (above 0 expected)")),
+    }
+}
+
+impl HostUi for State {
+    fn heading(&mut self, _: Resource<LentUi>, text: String) -> engine::Result<()> {
+        self.ui.add(String::new(), text, WidgetKind::Heading)?;
+        Ok(())
+    }
+
+    fn text(
+        &mut self,
+        _: Resource<LentUi>,
+        text: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(String::new(), text, WidgetKind::Text)
+    }
+
+    fn separator(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::Separator)?;
+        Ok(())
+    }
+
+    fn button(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, label, WidgetKind::Button)
+    }
+
+    fn checkbox(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        on: bool,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, label, WidgetKind::Checkbox(on))
+    }
+
+    fn slider(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        value: f64,
+        min: f64,
+        max: f64,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let slider = Slider {
+            value,
+            min,
+            max,
+            logarithmic: false,
+            step: None,
+            decimals: None,
+            suffix: String::new(),
+        };
+        self.ui.add(id, label, WidgetKind::Slider(slider))
+    }
+
+    fn number(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        value: f64,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let number = Number {
+            value,
+            min: None,
+            max: None,
+            speed: 1.0,
+            step: None,
+            decimals: None,
+            suffix: String::new(),
+        };
+        self.ui.add(id, label, WidgetKind::Number(number))
+    }
+
+    fn text_input(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        value: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, label, WidgetKind::TextInput(value))
+    }
+
+    fn choice(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        options: Vec<String>,
+        picked: u32,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let choice = Choice {
+            options,
+            selected: picked,
+        };
+        self.ui.add(id, label, WidgetKind::Choice(choice))
+    }
+
+    fn color(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        value: Rgb,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, label, WidgetKind::Color(value))
+    }
+
+    fn image(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        picture: Resource<Picture>,
+        width: f32,
+        height: f32,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let picture = self.table.get(&picture)?;
+        let image = Image {
+            width: picture.width,
+            height: picture.height,
+            pixels: Arc::clone(&picture.pixels),
+            picture: picture.id,
+            size: (width, height),
+        };
+        self.ui.add(id, label, WidgetKind::Image(image))
+    }
+
+    fn plot(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let plot = Plot {
+            series: Vec::new(),
+            x_label: String::new(),
+            y_label: String::new(),
+            height: PLOT_HEIGHT,
+        };
+        self.ui.add(id, label, WidgetKind::Plot(plot))
+    }
+
+    fn progress(
+        &mut self,
+        _: Resource<LentUi>,
+        fraction: f32,
+        text: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui
+            .add(String::new(), text, WidgetKind::Progress(fraction))
+    }
+
+    fn begin_row(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui.add(String::new(), String::new(), WidgetKind::Row)?;
+        Ok(())
+    }
+
+    fn begin_collapsing(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        open: bool,
+    ) -> engine::Result<()> {
+        self.ui.add(id, label, WidgetKind::Collapsing(open))?;
+        Ok(())
+    }
+
+    fn end(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui.add(String::new(), String::new(), WidgetKind::End)?;
+        Ok(())
+    }
+
+    // Lent handles are borrowed: the plugin never drops one.
+    fn drop(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostWidget for State {
+    fn set_hint(&mut self, widget: Resource<WidgetHandle>, hint: String) -> engine::Result<()> {
+        if let Some(widget) = self.ui.widget(&widget)? {
+            widget.hint = Some(hint);
+        }
+        Ok(())
+    }
+
+    fn set_enabled(&mut self, widget: Resource<WidgetHandle>, on: bool) -> engine::Result<()> {
+        if let Some(widget) = self.ui.widget(&widget)? {
+            widget.enabled = on;
+        }
+        Ok(())
+    }
+
+    fn set_range(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        min: Option<f64>,
+        max: Option<f64>,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-range", |kind| match kind {
+            WidgetKind::Number(n) => {
+                (n.min, n.max) = (min, max);
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+    }
+
+    fn set_speed(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        speed: f64,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-speed", |kind| match kind {
+            WidgetKind::Number(n) => Some(positive("speed", speed).map(|s| n.speed = s)),
+            _ => None,
+        })
+    }
+
+    fn set_step(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        step: f64,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-step", |kind| {
+            let field = match kind {
+                WidgetKind::Number(n) => &mut n.step,
+                WidgetKind::Slider(s) => &mut s.step,
+                _ => return None,
+            };
+            Some(positive("step", step).map(|s| *field = Some(s)))
+        })
+    }
+
+    fn set_decimals(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        decimals: u32,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-decimals", |kind| {
+            let field = match kind {
+                WidgetKind::Number(n) => &mut n.decimals,
+                WidgetKind::Slider(s) => &mut s.decimals,
+                _ => return None,
+            };
+            Some(match decimals <= 15 {
+                true => {
+                    *field = Some(decimals);
+                    Ok(())
+                }
+                false => Err(format!("{decimals} decimals (at most 15)")),
+            })
+        })
+    }
+
+    fn set_suffix(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        suffix: String,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-suffix", |kind| {
+            match kind {
+                WidgetKind::Number(n) => n.suffix = suffix,
+                WidgetKind::Slider(s) => s.suffix = suffix,
+                _ => return None,
+            }
+            Some(Ok(()))
+        })
+    }
+
+    fn set_logarithmic(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        on: bool,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-logarithmic", |kind| match kind {
+            WidgetKind::Slider(s) => {
+                s.logarithmic = on;
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+    }
+
+    fn set_rows(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        rows: u32,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-rows", |kind| {
+            if !(1..=100).contains(&rows) {
+                return matches!(kind, WidgetKind::TextInput(_) | WidgetKind::TextArea(_))
+                    .then(|| Err(format!("{rows} rows (1 to 100 expected)")));
+            }
+            let text = match kind {
+                WidgetKind::TextInput(text) | WidgetKind::TextArea(TextArea { text, .. }) => {
+                    std::mem::take(text)
+                }
+                _ => return None,
+            };
+            *kind = match rows {
+                1 => WidgetKind::TextInput(text),
+                rows => WidgetKind::TextArea(TextArea { text, rows }),
+            };
+            Some(Ok(()))
+        })
+    }
+
+    fn add_series(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        name: String,
+        points: Vec<(f64, f64)>,
+        color: Option<Rgb>,
+    ) -> engine::Result<Result<(), String>> {
+        let picked = SERIES_COLORS[self.ui.series % SERIES_COLORS.len()];
+        let result = setting(self, &widget, "add-series", |kind| match kind {
+            WidgetKind::Plot(plot) => {
+                plot.series.push(Series {
+                    name,
+                    color: color.unwrap_or(picked),
+                    points,
+                });
+                Some(Ok(()))
+            }
+            _ => None,
+        })?;
+        if result.is_ok() && color.is_none() {
+            self.ui.series += 1;
+        }
+        Ok(result)
+    }
+
+    fn set_axes(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        x: String,
+        y: String,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-axes", |kind| match kind {
+            WidgetKind::Plot(plot) => {
+                (plot.x_label, plot.y_label) = (x, y);
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+    }
+
+    fn set_height(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        height: f32,
+    ) -> engine::Result<Result<(), String>> {
+        setting(self, &widget, "set-height", |kind| match kind {
+            WidgetKind::Plot(plot) => Some(match height > 0.0 && height <= 1000.0 {
+                true => {
+                    plot.height = height;
+                    Ok(())
+                }
+                false => Err(format!(
+                    "a height of {height} (above 0, up to 1000 expected)"
+                )),
+            }),
+            _ => None,
+        })
+    }
+
+    // Widget handles name a place in the view being built: nothing to free.
+    fn drop(&mut self, _: Resource<WidgetHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostPicture for State {
+    fn width(&mut self, picture: Resource<Picture>) -> engine::Result<u32> {
+        Ok(self.table.get(&picture)?.width)
+    }
+
+    fn height(&mut self, picture: Resource<Picture>) -> engine::Result<u32> {
+        Ok(self.table.get(&picture)?.height)
+    }
+
+    fn drop(&mut self, picture: Resource<Picture>) -> engine::Result<()> {
+        let picture = self.table.delete(picture)?;
+        self.ui.picture_bytes -= picture.pixels.len();
+        Ok(())
+    }
+}
+
+impl HostEvent for State {
+    fn id(&mut self, _: Resource<LentEvent>) -> engine::Result<String> {
+        Ok(self.ui.lent_event()?.id.clone())
+    }
+
+    fn done(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.done)
+    }
+
+    fn clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.value == Value::Clicked)
+    }
+
+    fn on(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<bool>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Toggled(on) => Some(on),
+            _ => None,
+        })
+    }
+
+    fn number(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<f64>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Number(v) => Some(v),
+            _ => None,
+        })
+    }
+
+    fn text(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<String>> {
+        Ok(match &self.ui.lent_event()?.value {
+            Value::Text(text) => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    fn picked(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<u32>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Picked(i) => Some(i),
+            _ => None,
+        })
+    }
+
+    fn color(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<Rgb>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Color(c) => Some(c),
+            _ => None,
+        })
+    }
+
+    fn drop(&mut self, _: Resource<LentEvent>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl Host for State {
+    fn make_picture(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+    ) -> engine::Result<Result<Resource<Picture>, String>> {
+        let sides = 1..=MAX_IMAGE_SIDE;
+        if !sides.contains(&width) || !sides.contains(&height) {
+            return Ok(Err(format!(
+                "{width}×{height} pixels (1 to {MAX_IMAGE_SIDE} a side)"
+            )));
+        }
+        let expected = width as usize * height as usize * 4;
+        if rgba.len() != expected {
+            return Ok(Err(format!(
+                "{} bytes for {width}×{height} pixels ({expected} expected)",
+                rgba.len()
+            )));
+        }
+        if self.ui.picture_bytes + expected > MAX_PICTURE_BYTES {
+            return Ok(Err(format!(
+                "more than {} MB of pictures kept",
+                MAX_PICTURE_BYTES >> 20
+            )));
+        }
+        self.ui.picture_bytes += expected;
+        self.ui.pictures += 1;
+        let picture = Picture {
+            width,
+            height,
+            pixels: rgba.into(),
+            id: self.ui.pictures,
+        };
+        Ok(Ok(self.table.push(picture)?))
+    }
+}
+
 /// Whether `widgets` can be drawn: groups closed, not too many, numbers
-/// finite and in range, ids of widgets with state unique, images as large
-/// as their pixels say and not too large, plots not too long.
+/// finite and in range, ids of widgets with state unique, images not too
+/// large in all, plots not too long.
 pub fn check(widgets: &[Widget]) -> Result<(), String> {
     if widgets.len() > MAX_WIDGETS {
         return Err(format!("more than {MAX_WIDGETS} widgets"));
@@ -35,6 +801,16 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     let mut depth = 0usize;
     let mut ids = HashSet::new();
     let (mut image_bytes, mut points) = (0usize, 0usize);
+    let mut pictures = HashSet::new();
+    let steps = |id: &str, step: Option<f64>, decimals: Option<u32>| {
+        if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
+            return Err(format!("{id}: step not above 0"));
+        }
+        if decimals.is_some_and(|d| d > 15) {
+            return Err(format!("{id}: more than 15 decimals"));
+        }
+        Ok(())
+    };
     for widget in widgets {
         let id = &widget.id;
         let keeps_state = match &widget.kind {
@@ -57,6 +833,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 if !finite(&[s.value, s.min, s.max]) || s.min > s.max {
                     return Err(format!("slider {id}: bad range"));
                 }
+                steps(&format!("slider {id}"), s.step, s.decimals)?;
                 true
             }
             WidgetKind::Choice(c) => {
@@ -82,9 +859,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 if !(n.speed.is_finite() && n.speed > 0.0) {
                     return Err(format!("number {id}: speed not above 0"));
                 }
-                if n.decimals.is_some_and(|d| d > 15) {
-                    return Err(format!("number {id}: more than 15 decimals"));
-                }
+                steps(&format!("number {id}"), n.step, n.decimals)?;
                 true
             }
             WidgetKind::TextArea(t) => {
@@ -101,19 +876,18 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                         "image {id}: {w}×{h} pixels (1 to {MAX_IMAGE_SIDE} a side)"
                     ));
                 }
-                let expected = w as usize * h as usize * 4;
-                if image.pixels.len() != expected {
-                    return Err(format!(
-                        "image {id}: {} bytes for {w}×{h} pixels ({expected} expected)",
-                        image.pixels.len()
-                    ));
+                if image.pixels.len() != w as usize * h as usize * 4 {
+                    return Err(format!("image {id}: not as many pixels as it says"));
                 }
                 let (sw, sh) = image.size;
                 let side = |s: f32| s > 0.0 && s <= 2048.0;
                 if !(side(sw) && side(sh)) {
                     return Err(format!("image {id}: shown at a bad size"));
                 }
-                image_bytes += expected;
+                // A picture shown twice is uploaded once.
+                if pictures.insert(image.picture) {
+                    image_bytes += image.pixels.len();
+                }
                 if image_bytes > MAX_IMAGE_BYTES {
                     return Err(format!("more than {} MB of images", MAX_IMAGE_BYTES >> 20));
                 }
@@ -155,469 +929,4 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
         return Err("a `row` or `collapsing` without an `end`".into());
     }
     Ok(())
-}
-
-/// The textures of a view's images, by widget id, kept while their pixels
-/// stay the same: a plugin sends its images again with every view (after
-/// every event, while a slider is dragged), and uploading them to the GPU
-/// each time would be wasted.
-#[derive(Default)]
-pub(crate) struct Images {
-    /// A hash of each image's size and pixels, and its texture.
-    textures: HashMap<String, (u64, egui::TextureHandle)>,
-}
-
-impl Images {
-    /// Uploads the images in `widgets` (a [`check`]ed view) that are new or
-    /// changed, and drops the textures of those no longer shown. Takes the
-    /// pixels out of the widgets, since the textures have them now.
-    /// `owner` (a panel's title) names the textures, which shows in egui's
-    /// texture list.
-    pub(crate) fn update(&mut self, ctx: &egui::Context, owner: &str, widgets: &mut [Widget]) {
-        let mut shown = HashSet::new();
-        for widget in widgets {
-            let WidgetKind::Image(image) = &mut widget.kind else {
-                continue;
-            };
-            let pixels = std::mem::take(&mut image.pixels);
-            let size = [image.width as usize, image.height as usize];
-            // A fast hash (aHash, which egui uses), not a cryptographic
-            // one: a plugin that makes two of its images collide only
-            // shows itself the wrong one.
-            let hash = egui::epaint::util::hash((size, &pixels));
-            shown.insert(widget.id.clone());
-            if self
-                .textures
-                .get(&widget.id)
-                .is_some_and(|(h, _)| *h == hash)
-            {
-                continue;
-            }
-            let picture = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-            let name = format!("{owner}/{}", widget.id);
-            let texture = ctx.load_texture(name, picture, egui::TextureOptions::LINEAR);
-            // Replaces (and so frees) the old texture, if any.
-            self.textures.insert(widget.id.clone(), (hash, texture));
-        }
-        self.textures.retain(|id, _| shown.contains(id));
-    }
-
-    fn texture(&self, id: &str) -> Option<&egui::TextureHandle> {
-        self.textures.get(id).map(|(_, texture)| texture)
-    }
-}
-
-/// The index of the `end` closing the group `widgets[0]` opens, or 0 if it
-/// opens none. `widgets` has been [`check`]ed.
-fn group_end(widgets: &[Widget]) -> usize {
-    let mut depth = 0;
-    for (i, widget) in widgets.iter().enumerate() {
-        match widget.kind {
-            WidgetKind::Row | WidgetKind::Collapsing(_) => depth += 1,
-            WidgetKind::End => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return i;
-        }
-    }
-    0
-}
-
-/// Draws `widgets` (a [`check`]ed list, or a group's contents), with the
-/// images' textures from `images`, and adds what the user did to `events`.
-/// Values are changed in place as the user edits them, so a slider follows
-/// the mouse before the plugin answers.
-pub(crate) fn draw(
-    ui: &mut egui::Ui,
-    widgets: &mut [Widget],
-    images: &Images,
-    events: &mut Vec<Event>,
-) {
-    let mut i = 0;
-    while i < widgets.len() {
-        let end = i + group_end(&widgets[i..]);
-        // Two borrows of one slice that can't overlap: the widget, and its
-        // group's contents (without the closing `end`).
-        let (widget, body) = widgets[i..=end].split_first_mut().expect("not empty");
-        let body = match body {
-            [contents @ .., _end] => contents,
-            [] => body,
-        };
-        // Ids from the plugin's names rather than from the widgets'
-        // positions, so a slider being dragged keeps its drag when a line
-        // above it appears.
-        // (An `Id` is a hash, so it doesn't keep `widget` borrowed.)
-        let id = egui::Id::new(widget.id.as_str());
-        ui.push_id(id, |ui| {
-            ui.add_enabled_ui(widget.enabled, |ui| {
-                let response = draw_one(ui, widget, body, images, events);
-                if let (Some(response), Some(hint)) = (response, &widget.hint) {
-                    response.on_hover_text(hint);
-                }
-            });
-        });
-        i = end + 1;
-    }
-}
-
-/// Draws one widget (with `body`, if it's a group) and returns its
-/// response, for the tooltip.
-fn draw_one(
-    ui: &mut egui::Ui,
-    widget: &mut Widget,
-    body: &mut [Widget],
-    images: &Images,
-    events: &mut Vec<Event>,
-) -> Option<egui::Response> {
-    let mut send = |value, done| {
-        events.push(Event {
-            id: widget.id.clone(),
-            value,
-            done,
-        });
-    };
-    let label = widget.label.as_str();
-    Some(match &mut widget.kind {
-        WidgetKind::Heading => ui.heading(label),
-        WidgetKind::Text => ui.label(label),
-        WidgetKind::Separator => ui.separator(),
-        WidgetKind::Button => {
-            let response = ui.button(label);
-            if response.clicked() {
-                send(Value::Clicked, true);
-            }
-            response
-        }
-        WidgetKind::Checkbox(on) => {
-            let response = ui.checkbox(on, label);
-            if response.changed() {
-                send(Value::Toggled(*on), true);
-            }
-            response
-        }
-        WidgetKind::Slider(slider) => {
-            let response = ui.add(
-                egui::Slider::new(&mut slider.value, slider.min..=slider.max)
-                    .logarithmic(slider.logarithmic)
-                    .text(label),
-            );
-            // Done once the drag ends, or straight away for a click or a
-            // typed number.
-            if response.changed() {
-                send(Value::Number(slider.value), !response.dragged());
-            } else if response.drag_stopped() {
-                send(Value::Number(slider.value), true);
-            }
-            response
-        }
-        WidgetKind::Number(number) => draw_number(ui, label, number, &mut send),
-        WidgetKind::TextInput(text) => {
-            ui.horizontal(|ui| {
-                if !label.is_empty() {
-                    ui.label(label);
-                }
-                let response = ui.text_edit_singleline(text);
-                send_text(response, text, &mut send)
-            })
-            .inner
-        }
-        WidgetKind::TextArea(area) => {
-            if !label.is_empty() {
-                ui.label(label);
-            }
-            let response = ui.add(
-                egui::TextEdit::multiline(&mut area.text)
-                    .desired_rows(area.rows as usize)
-                    .desired_width(f32::INFINITY),
-            );
-            send_text(response, &area.text, &mut send)
-        }
-        WidgetKind::Choice(choice) => {
-            let selected = choice.options[choice.selected as usize].as_str();
-            egui::ComboBox::from_label(label)
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for (k, option) in choice.options.iter().enumerate() {
-                        let k = k as u32;
-                        if ui.selectable_label(choice.selected == k, option).clicked() {
-                            choice.selected = k;
-                            send(Value::Picked(k), true);
-                        }
-                    }
-                })
-                .response
-        }
-        WidgetKind::Color(color) => draw_color(ui, label, color, &mut send),
-        WidgetKind::Image(image) => {
-            // `Images::update` made it when the view came in.
-            let texture = images.texture(&widget.id)?;
-            let size = Vec2::new(image.size.0, image.size.1);
-            let sized = egui::load::SizedTexture::new(texture.id(), size);
-            ui.add(egui::Image::new(sized).alt_text(label))
-        }
-        WidgetKind::Plot(plot) => draw_plot(ui, label, plot),
-        WidgetKind::Progress(fraction) => {
-            let bar = egui::ProgressBar::new(fraction.clamp(0.0, 1.0));
-            ui.add(match label {
-                "" => bar.show_percentage(),
-                text => bar.text(text),
-            })
-        }
-        WidgetKind::Row => ui.horizontal(|ui| draw(ui, body, images, events)).response,
-        WidgetKind::Collapsing(open) => {
-            egui::CollapsingHeader::new(label)
-                .default_open(*open)
-                .show(ui, |ui| draw(ui, body, images, events))
-                .header_response
-        }
-        // Consumed by the group it closes; `check` turned away stray ones.
-        WidgetKind::End => return None,
-    })
-}
-
-/// A number dragged or typed in, with its `label` after it.
-fn draw_number(
-    ui: &mut egui::Ui,
-    label: &str,
-    number: &mut Number,
-    send: &mut impl FnMut(Value, bool),
-) -> egui::Response {
-    ui.horizontal(|ui| {
-        let range = number.min.unwrap_or(f64::NEG_INFINITY)..=number.max.unwrap_or(f64::INFINITY);
-        let mut drag = egui::DragValue::new(&mut number.value)
-            .range(range)
-            .speed(number.speed)
-            .suffix(number.suffix.as_str());
-        if let Some(decimals) = number.decimals {
-            drag = drag.fixed_decimals(decimals as usize);
-        }
-        let response = ui.add(drag);
-        if !label.is_empty() {
-            ui.label(label);
-        }
-        // Dragged, or typed in (each key changes it): done once the
-        // drag ends or the field is left.
-        let busy = response.dragged() || response.has_focus();
-        if response.changed() {
-            send(Value::Number(number.value), !busy);
-        } else if response.drag_stopped() || response.lost_focus() {
-            send(Value::Number(number.value), true);
-        }
-        response
-    })
-    .inner
-}
-
-/// A color button, with its `label` after it.
-fn draw_color(
-    ui: &mut egui::Ui,
-    label: &str,
-    color: &mut (f32, f32, f32),
-    send: &mut impl FnMut(Value, bool),
-) -> egui::Response {
-    let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
-    let mut rgb = [byte(color.0), byte(color.1), byte(color.2)];
-    let response = ui
-        .horizontal(|ui| {
-            let response = ui.color_edit_button_srgb(&mut rgb);
-            ui.label(label);
-            response
-        })
-        .inner;
-    // The picker is dragged in a popup, which this response doesn't
-    // see: done once no button is held. A change made by a drag
-    // ends with the release, which changes nothing, so a flag in
-    // egui's memory remembers to send it then.
-    let unfinished = ui.id().with("unfinished");
-    let held = ui.input(|i| i.pointer.any_down());
-    if response.changed() {
-        let float = |c: u8| f32::from(c) / 255.0;
-        *color = (float(rgb[0]), float(rgb[1]), float(rgb[2]));
-        send(Value::Color(*color), !held);
-        ui.data_mut(|d| d.insert_temp(unfinished, held));
-    } else if !held && ui.data(|d| d.get_temp(unfinished)).unwrap_or(false) {
-        send(Value::Color(*color), true);
-        ui.data_mut(|d| d.insert_temp(unfinished, false));
-    }
-    response
-}
-
-/// Sends a text field's events: one per change while typing, then a last,
-/// done, once the field is left.
-fn send_text(
-    response: egui::Response,
-    text: &str,
-    send: &mut impl FnMut(Value, bool),
-) -> egui::Response {
-    if response.changed() {
-        send(Value::Text(text.to_owned()), false);
-    }
-    if response.lost_focus() {
-        send(Value::Text(text.to_owned()), true);
-    }
-    response
-}
-
-/// Draws a plot with egui's painter: a frame around axes that fit the
-/// points, the lowest and highest value on each axis, the series as lines
-/// with a legend, and, under the pointer, each series' point nearest to it
-/// along x. (A plotting crate, `egui_plot`, would add zooming and ticks,
-/// but also a dependency to keep in step with egui, for what a plugin's
-/// panel needs: a curve to look at.)
-fn draw_plot(ui: &mut egui::Ui, title: &str, plot: &Plot) -> egui::Response {
-    let size = Vec2::new(ui.available_width(), plot.height);
-    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
-    // Found by its title, as other widgets by their label (for screen
-    // readers and tests).
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, title));
-    let visuals = ui.visuals();
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let text_color = visuals.weak_text_color();
-    let text = |pos, align, text: &str| {
-        painter.text(pos, align, text, font.clone(), text_color);
-    };
-
-    // The data's range on each axis, a little larger so lines at the edges
-    // show; a flat one gets some height.
-    let all = plot.series.iter().flat_map(|s| &s.points);
-    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    for &(x, y) in all {
-        lo = (lo.0.min(x), lo.1.min(y));
-        hi = (hi.0.max(x), hi.1.max(y));
-    }
-    if lo.0 > hi.0 {
-        (lo, hi) = ((0.0, 0.0), (1.0, 1.0));
-    }
-    let widen = |lo: f64, hi: f64| {
-        let pad = if hi > lo { (hi - lo) * 0.05 } else { 0.5 };
-        (lo - pad, hi + pad)
-    };
-    let ((x0, x1), (y0, y1)) = (widen(lo.0, hi.0), widen(lo.1, hi.1));
-    // Points far apart enough (near ±1e308) make a span that isn't a
-    // number, and positions that aren't either.
-    if !(x1 - x0).is_finite() || !(y1 - y0).is_finite() {
-        let message = "the plot's values are too far apart to draw";
-        let center = response.rect.center();
-        painter.text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            message,
-            font,
-            text_color,
-        );
-        return response;
-    }
-
-    // Room on the left for the y values, and below for the x values.
-    let (y_hi, y_lo) = (number(hi.1), number(lo.1));
-    let width = |s: &str| {
-        let galley = painter.layout_no_wrap(s.to_owned(), font.clone(), text_color);
-        galley.size().x
-    };
-    let left = width(&y_hi).max(width(&y_lo)) + 4.0;
-    let below = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
-    let rect = response.rect;
-    let area = Rect::from_min_max(
-        rect.min + Vec2::new(left, 0.0),
-        rect.max - Vec2::new(0.0, below),
-    );
-    painter.rect_stroke(
-        area,
-        0.0,
-        visuals.widgets.noninteractive.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    let to_screen = |(x, y): (f64, f64)| {
-        let fx = ((x - x0) / (x1 - x0)) as f32;
-        let fy = ((y - y0) / (y1 - y0)) as f32;
-        Pos2::new(
-            area.left() + fx * area.width(),
-            area.bottom() - fy * area.height(),
-        )
-    };
-    use egui::Align2;
-    let (top_y, bottom_y) = (to_screen((x0, hi.1)).y, to_screen((x0, lo.1)).y);
-    text(
-        Pos2::new(area.left() - 2.0, top_y),
-        Align2::RIGHT_CENTER,
-        &y_hi,
-    );
-    text(
-        Pos2::new(area.left() - 2.0, bottom_y),
-        Align2::RIGHT_CENTER,
-        &y_lo,
-    );
-    let under = area.bottom() + 1.0;
-    let (left_x, right_x) = (to_screen((lo.0, y0)).x, to_screen((hi.0, y0)).x);
-    text(Pos2::new(left_x, under), Align2::CENTER_TOP, &number(lo.0));
-    text(Pos2::new(right_x, under), Align2::CENTER_TOP, &number(hi.0));
-    text(
-        Pos2::new(area.center().x, under),
-        Align2::CENTER_TOP,
-        &plot.x_label,
-    );
-    let inside = area.shrink(4.0);
-    text(inside.left_top(), Align2::LEFT_TOP, &plot.y_label);
-    if !title.is_empty() {
-        let color = visuals.text_color();
-        painter.text(
-            inside.center_top(),
-            Align2::CENTER_TOP,
-            title,
-            font.clone(),
-            color,
-        );
-    }
-
-    let clipped = painter.with_clip_rect(area);
-    let rgb = |(r, g, b): (f32, f32, f32)| crate::panel::color32((r, g, b, 1.0));
-    let mut legend = inside.right_top();
-    for series in &plot.series {
-        let color = rgb(series.color);
-        let points = series.points.iter().map(|&p| to_screen(p)).collect();
-        clipped.line(points, egui::Stroke::new(1.5, color));
-        if !series.name.is_empty() {
-            let shown = painter.text(legend, Align2::RIGHT_TOP, &series.name, font.clone(), color);
-            legend.y = shown.bottom();
-        }
-    }
-
-    // Under the pointer: the nearest point (along x) of each series.
-    if let Some(pointer) = response.hover_pos().filter(|p| area.contains(*p)) {
-        let x = x0 + f64::from((pointer.x - area.left()) / area.width()) * (x1 - x0);
-        clipped.vline(
-            pointer.x,
-            area.y_range(),
-            visuals.widgets.noninteractive.bg_stroke,
-        );
-        let mut line = inside.left_bottom();
-        for series in plot.series.iter().rev() {
-            let nearest = series
-                .points
-                .iter()
-                .min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()));
-            let Some(&point) = nearest else {
-                continue;
-            };
-            let color = rgb(series.color);
-            clipped.circle_filled(to_screen(point), 3.0, color);
-            let (px, py) = point;
-            let label = format!("{}: {}, {}", series.name, number(px), number(py));
-            let shown = painter.text(line, Align2::LEFT_BOTTOM, label, font.clone(), color);
-            line.y = shown.top();
-        }
-    }
-    response
-}
-
-/// A number short enough for a plot's axis: three decimals at most, and
-/// powers of ten for very large or small ones.
-fn number(v: f64) -> String {
-    let a = v.abs();
-    if a != 0.0 && !(1e-3..1e6).contains(&a) {
-        return format!("{v:.2e}");
-    }
-    let s = format!("{v:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

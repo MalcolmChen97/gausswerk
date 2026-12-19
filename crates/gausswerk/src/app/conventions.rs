@@ -932,10 +932,15 @@ fn every_edit_has_its_wit_function() {
     let code = code(&root().join("crates/gw-core/src/edit.rs"));
     let wit =
         std::fs::read_to_string(root().join("crates/gw-plugin-wasm/wit/gausswerk.wit")).unwrap();
-    let editing = &wit[wit
-        .find("interface editing {")
-        .expect("an `editing` interface")..];
-    let editing = &editing[..editing.find("\n}").unwrap()];
+    // A selection is made through `selecting`, the rest through `editing`.
+    let interface = |name: &str| {
+        let start = wit
+            .find(&format!("interface {name} {{"))
+            .unwrap_or_else(|| panic!("a `{name}` interface"));
+        let body = &wit[start..];
+        &body[..body.find("\n}").unwrap()]
+    };
+    let (editing, selecting) = (interface("editing"), interface("selecting"));
     for (name, listed) in kinds {
         let start = code
             .find(&format!("pub enum {name} {{"))
@@ -956,9 +961,10 @@ fn every_edit_has_its_wit_function() {
         );
         for (variant, function) in listed {
             if let Ok(function) = function {
+                let declared = format!(" {function}: func(");
                 assert!(
-                    editing.contains(&format!(" {function}: func(")),
-                    "{name}::{variant}: `editing` has no `{function}`"
+                    editing.contains(&declared) || selecting.contains(&declared),
+                    "{name}::{variant}: neither `editing` nor `selecting` has `{function}`"
                 );
             }
         }

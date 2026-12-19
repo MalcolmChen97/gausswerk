@@ -4,11 +4,12 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
+use gw_plugin_api::glam::Vec3;
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Base, Document, Named, ShaderColors, Snapshot};
+use gw_plugin_api::gw_core::{Base, Document, Named, ShaderColors, Snapshot, Trs};
 use gw_plugin_api::{EditorContext, JobHandle};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimitsBuilder;
@@ -20,12 +21,8 @@ use crate::answer::{Answer, Asking, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
-use crate::bindings::exports::gausswerk::plugin::panels::{Event, Shape, Widget};
-use crate::bindings::exports::gausswerk::plugin::{
-    answering, events, menus, panels, tool_marks, tools,
-};
-use crate::bindings::gausswerk::plugin::tool_control::GizmoTransform;
-use crate::bindings::gausswerk::plugin::types::Action;
+use crate::bindings::exports::gausswerk::plugin::{answering, events, menus, panels, tools};
+use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::calls::Calls;
 #[cfg(wcmp)]
 use crate::calls::Marking;
@@ -33,13 +30,16 @@ use crate::calls::Marking;
 use crate::deadline;
 use crate::engine::{Resource, ResourceTable, Store};
 use crate::host::{LentDocument, State};
+use crate::registry::{Change, Command, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
 use crate::ticks;
-use crate::tool::check_response;
-use crate::{Limits, allowing, allowing_tool, apply_gpu, shader_colors};
+use crate::viewport::{Camera, InputEvent, Mark};
+use crate::widget::{Event, Widget};
+use crate::{Action, Limits, allowing, allowing_tool, apply_gpu, shader_colors};
 
-/// `event` as the WIT file's `app-event`, if it's of a kind the file names.
-pub(crate) fn app_event(event: &gw_plugin_api::AppEvent) -> Option<events::AppEvent> {
+/// `event` as the WIT file's `app-event` names it (its kind and name), if
+/// it's of a kind the file names.
+pub(crate) fn app_event(event: &gw_plugin_api::AppEvent) -> Option<(String, Option<String>)> {
     use gw_plugin_api::AppEvent as E;
     let (kind, name) = match event {
         E::Opened { name } => ("opened", Some(name.clone())),
@@ -51,10 +51,7 @@ pub(crate) fn app_event(event: &gw_plugin_api::AppEvent) -> Option<events::AppEv
         E::ToolChanged { tool } => ("tool-changed", tool.clone()),
         _ => return None,
     };
-    Some(events::AppEvent {
-        kind: kind.into(),
-        name,
-    })
+    Some((kind.into(), name))
 }
 
 /// What starting an instance of a plugin takes. Unlike an [`Instance`], it
@@ -104,6 +101,11 @@ pub(crate) fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
         tool: Default::default(),
         app: Default::default(),
         requests: Default::default(),
+        registry: Default::default(),
+        ui: Default::default(),
+        view: Default::default(),
+        source: None,
+        event: None,
     }
 }
 
@@ -253,9 +255,13 @@ pub(crate) struct Instance {
     pub(crate) after_jobs: crate::job::AfterJobs,
     /// It exports `answering`, so its requests are made.
     pub(crate) takes_answers: bool,
-    /// It exports `tool-marks`, so its active tool's marks are asked for
-    /// after each change.
-    pub(crate) redraws_marks: bool,
+    /// The looks of its menu items and tools as its calls changed them
+    /// ([`Self::take_changes`]).
+    pub(crate) looks: RefCell<Looks>,
+    /// Where its calls send the changes they made through kept handles,
+    /// and where they come in.
+    pub(crate) change_sender: mpsc::Sender<Vec<Change>>,
+    pub(crate) change_receiver: mpsc::Receiver<Vec<Change>>,
     /// The requests its calls made (menu items', panels', tools' and
     /// `answered`), for the frame hook to ask the app for, with whose they
     /// are (to tag a failure) and the ids the plugin was given. Through the
@@ -289,7 +295,6 @@ pub(crate) struct Running {
     pub(crate) tools: Option<tools::Guest>,
     pub(crate) events: Option<events::Guest>,
     pub(crate) answering: Option<answering::Guest>,
-    pub(crate) tool_marks: Option<tool_marks::Guest>,
     /// Where its calls are marked while they run, on wcmp.
     #[cfg(wcmp)]
     pub(crate) marking: Marking,
@@ -327,13 +332,14 @@ impl std::fmt::Display for CallError {
 /// one is open). On the UI's side, so not `Send` itself.
 pub(crate) type Outgoing = Box<dyn FnOnce(&Calls, Option<&Snapshot>)>;
 
-/// What a call into a tool does on the plugin's thread: `input`, `key`,
-/// `picked` or `gizmo-moved`, with its arguments moved in.
+/// What a call into a tool does on the plugin's thread: `input`,
+/// `picked`, `gizmo-moved`, `command` or `set-option`, with its
+/// arguments moved in.
 pub(crate) type ToolCall = dyn FnOnce(
         &mut Store<State>,
         &tools::Guest,
         Resource<LentDocument>,
-    ) -> crate::engine::Result<Result<tools::Response, String>>
+    ) -> crate::engine::Result<Result<(), String>>
     + Send;
 
 impl Instance {
@@ -368,7 +374,9 @@ impl Instance {
 
     /// Makes a call (`f`), on the document if `on_doc`, with `ticks` to
     /// run, once sent; `deliver` gets its answer, or an error if it needs
-    /// the document and none is open by then.
+    /// the document and none is open by then. The changes the call made
+    /// through the plugin's kept handles go to the UI's side before its
+    /// answer does.
     fn call<R: Send + 'static>(
         &self,
         ticks: u64,
@@ -378,6 +386,16 @@ impl Instance {
         + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
+        let changes = self.change_sender.clone();
+        let f = move |running: &mut Running, doc| {
+            let result = f(running, doc);
+            let made = running.store.data_mut().registry.take_changes();
+            if !made.is_empty() {
+                // Dropped with the UI's side, which no longer needs them.
+                let _ = changes.send(made);
+            }
+            result
+        };
         self.post(move |calls, doc| match (on_doc, doc) {
             (true, None) => deliver(Err(CallError::Plugin("no document is open".into()))),
             (true, Some(doc)) => calls.call(ticks, Some(doc.clone()), f, deliver),
@@ -385,17 +403,22 @@ impl Instance {
         });
     }
 
-    /// Makes a call (`f`), on the document if `on_doc`, whose answer is to
-    /// come.
-    fn ask<R: Send + 'static>(
+    /// Makes a call (`f`), on the document if `on_doc`, whose answer
+    /// (or why it failed) is to come.
+    fn ask_flat<R: Send + 'static>(
         &self,
         ticks: u64,
         on_doc: bool,
-        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> crate::engine::Result<R>
+        f: impl FnOnce(
+            &mut Running,
+            Resource<LentDocument>,
+        ) -> crate::engine::Result<Result<R, CallError>>
         + Send
         + 'static,
     ) -> Pending<Result<R, CallError>> {
         let (deliver, pending) = crate::answer::pending();
+        let deliver =
+            move |answer: Result<Result<R, CallError>, CallError>| deliver(answer.and_then(|r| r));
         self.call(ticks, on_doc, f, deliver);
         pending
     }
@@ -411,31 +434,56 @@ impl Instance {
         self.call(self.ticks, false, f, |_| {});
     }
 
-    /// Makes a call that may edit (`f`, a menu item or a panel's event)
-    /// on `doc`, and hands `deliver` what it returned with what it asked
-    /// for.
+    /// The changes the plugin's calls made to its menu items and tools,
+    /// applied to their looks.
+    fn take_changes(&self) {
+        let mut looks = self.looks.borrow_mut();
+        for changes in self.change_receiver.try_iter() {
+            for change in changes {
+                looks.apply(change);
+            }
+        }
+    }
+
+    /// Menu item `index`'s look as the plugin's calls left it.
+    pub(crate) fn menu_look(&self, index: usize) -> Option<MenuLook> {
+        self.take_changes();
+        self.looks.borrow().menu_items.get(index).cloned()
+    }
+
+    /// Tool `index`'s look as the plugin's calls left it.
+    pub(crate) fn tool_look(&self, index: usize) -> ToolLook {
+        self.take_changes();
+        self.looks
+            .borrow()
+            .tools
+            .get(index)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Makes a call that may edit (`f`, a menu item, a panel's event, an
+    /// answer, a tool's `deactivate`) on `doc`, and hands `deliver` what
+    /// it asked for.
     fn call_editing(
         &self,
-        doc: &Document,
         f: impl FnOnce(
             &mut Running,
             Resource<LentDocument>,
-        ) -> crate::engine::Result<Result<Vec<Action>, String>>
+        ) -> crate::engine::Result<Result<(), String>>
         + Send
         + 'static,
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
     ) {
         self.changed();
-        let base = Base::of(doc);
         let call = move |running: &mut Running, doc| {
             let returned = f(running, doc)?;
+            let base = crate::host::base()?;
             // Taken now, with the answer they belong to: the store's next
             // call starts with none. (A failed call leaves none: see
             // `edit::allowing`.)
-            let asked = Reply::take(Vec::new(), base, &mut running.store);
-            // `..asked`: the rest of the fields (the edits, the job) from
-            // `asked`.
-            Ok(returned.map(|actions| Reply { actions, ..asked }))
+            let asked = Reply::take(base, &mut running.store);
+            Ok(returned.map(|()| asked))
         };
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
@@ -443,11 +491,10 @@ impl Instance {
         self.call(self.ticks, true, call, deliver);
     }
 
-    /// Runs menu item `id` on `doc`; `deliver` gets its reply.
+    /// Runs menu item `id`; `deliver` gets its reply.
     pub(crate) fn run_menu_item(
         &self,
         id: &str,
-        doc: &Document,
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
     ) {
         let id = id.to_owned();
@@ -457,15 +504,15 @@ impl Instance {
                 crate::engine::now(menus.call_run_menu_item(store, &id, doc))
             })
         };
-        self.call_editing(doc, call, deliver);
+        self.call_editing(call, deliver);
     }
 
-    /// Runs menu item `id` on `doc`, and sends the answer to the frame
-    /// hook; `label` tags a failure.
-    pub(crate) fn ask_menu_item(&self, label: &str, id: &str, doc: &Document) {
+    /// Runs menu item `id`, and sends the answer to the frame hook;
+    /// `label` tags a failure.
+    pub(crate) fn ask_menu_item(&self, label: &str, id: &str) {
         // What it asks the GPU for is asked by the frame hook: a menu item
         // gets no answers.
-        self.run_menu_item(id, doc, self.answers.deliver(label, false));
+        self.run_menu_item(id, self.answers.deliver(label, false));
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.
@@ -473,34 +520,34 @@ impl Instance {
         &self,
         panel: &str,
         event: &Event,
-        doc: &Document,
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
     ) {
         let (panel, event) = (panel.to_owned(), event.clone());
         let call = move |Running { store, panels, .. }: &mut Running, doc| {
             let panels = panels.as_ref().expect(NO_PANELS);
-            allowing(store, |store| {
-                crate::engine::now(panels.call_update(store, &panel, &event, doc))
-            })
+            lending(
+                store,
+                |state| state.ui.lend(Some(event)),
+                |store| {
+                    allowing(store, |store| {
+                        let event = Resource::new_borrow(0);
+                        crate::engine::now(panels.call_update(store, &panel, event, doc))
+                    })
+                },
+            )
         };
-        self.call_editing(doc, call, deliver);
+        self.call_editing(call, deliver);
     }
 
     /// Tells panel `panel` what the user did, and sends the answer to the
     /// frame hook; `title` tags a failure.
-    pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event, doc: &Document) {
-        self.update(panel, event, doc, self.answers.deliver(title, false));
+    pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event) {
+        self.update(panel, event, self.answers.deliver(title, false));
     }
 
     /// Tells the plugin the answer to its request `id`, which `from`'s
-    /// call made, and sends what it returns to the frame hook.
-    pub(crate) fn ask_answered(
-        &self,
-        from: &str,
-        id: u64,
-        answer: crate::requests::Answered,
-        doc: &Document,
-    ) {
+    /// call made, and sends what it asks for to the frame hook.
+    pub(crate) fn ask_answered(&self, from: &str, id: u64, answer: crate::requests::Answered) {
         let call = move |running: &mut Running, doc| {
             let Running {
                 store, answering, ..
@@ -514,7 +561,7 @@ impl Instance {
                 })
             })
         };
-        self.call_editing(doc, call, self.answers.deliver(from, false));
+        self.call_editing(call, self.answers.deliver(from, false));
     }
 
     /// Takes the colors `reply` sets out of it if `from` is one of the
@@ -548,30 +595,53 @@ impl Instance {
         }
     }
 
-    /// Asks for panel `panel`'s widgets.
+    /// Asks for panel `panel`'s widgets, or why they can't be shown.
     pub(crate) fn ask_view(&self, panel: &str) -> Pending<Result<Vec<Widget>, CallError>> {
         let panel = panel.to_owned();
-        self.ask(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, true, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
-            crate::engine::now(panels.call_view(store, &panel, doc))
+            store.data_mut().ui.begin();
+            let viewed = crate::engine::now(panels.call_view(
+                &mut *store,
+                &panel,
+                Resource::new_borrow(0),
+                doc,
+            ));
+            let widgets = store.data_mut().ui.end();
+            Ok(viewed?.and(widgets).map_err(CallError::Plugin))
         })
     }
 
-    /// Asks for panel `panel`'s shapes in the scene.
-    pub(crate) fn ask_overlay(&self, panel: &str) -> Pending<Result<Vec<Shape>, CallError>> {
+    /// Asks for panel `panel`'s marks in the viewport, as `camera` sees
+    /// the scene: none keeps those drawn.
+    pub(crate) fn ask_overlay(
+        &self,
+        panel: &str,
+        camera: Camera,
+    ) -> Pending<Result<Option<Vec<Mark>>, CallError>> {
         let panel = panel.to_owned();
-        self.ask(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, true, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
-            crate::engine::now(panels.call_overlay(store, &panel, doc))
+            let marks = lending(
+                store,
+                |state| state.view.camera = Some(camera),
+                |store| {
+                    painting(store, |store| {
+                        let (camera, painter) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                        crate::engine::now(panels.call_overlay(store, &panel, camera, painter, doc))
+                    })
+                },
+            )?;
+            Ok(marks.map_err(CallError::Plugin))
         })
     }
 
     /// Does what a call asked for: its edits, each an undo step of its own,
-    /// then its actions, then what it asked of the app, then the job it
-    /// started, if any; and says whether it started one. Its edits are made
-    /// after those asked for earlier in the frame.
+    /// then its GPU work and status, then what it asked of the app, then
+    /// the job it started, if any; and says whether it started one. Its
+    /// edits are made after those asked for earlier in the frame.
     pub(crate) fn finish(&self, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
         let Reply {
             actions,
@@ -581,20 +651,15 @@ impl Instance {
             base,
             ..
         } = reply;
-        let len = ctx.document().splats().len() + crate::edit::added(&edits);
-        let named = |crate::edit::Labeled { label, edit }| Named {
-            name: label,
-            edit,
-            base,
-        };
-        for edit in edits {
-            ctx.edit_named(named(edit));
+        for crate::edit::Labeled { label, edit } in edits {
+            ctx.edit_named(Named {
+                name: label,
+                edit,
+                base,
+            });
         }
         for action in actions {
             match action {
-                Action::Select((indices, mode, label)) => {
-                    ctx.edit_named(named(crate::edit::select(indices, mode.into(), label, len)));
-                }
                 Action::Status(message) => ctx.say(message),
                 gpu => apply_gpu(gpu, ctx),
             }
@@ -615,44 +680,43 @@ impl Instance {
         started
     }
 
-    /// Makes a tool's call (`call`: `input`, `key`, `picked` or
-    /// `gizmo-moved`) on `doc`, with the store told whether its gizmo is
-    /// being `dragged`, and checks its answer. One that fails the checks
-    /// is dropped whole, with all it asked for.
+    /// Makes a tool's call (`call`: `input`, `picked`, `gizmo-moved`,
+    /// `command` or `set-option`), lending what `lend` puts in the
+    /// store, with the store told whether its gizmo is being `dragged`.
+    /// One that fails is dropped whole, with all it asked for; a
+    /// `one_step` one's edits are one undo step named `name`.
     fn ask_tool(
         &self,
         dragged: bool,
-        doc: &Document,
+        one_step: Option<String>,
+        lend: impl FnOnce(&mut State) + Send + 'static,
         call: Box<ToolCall>,
     ) -> Pending<crate::tool::ToolAnswer> {
-        let base = Base::of(doc);
         let f = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
             store.data_mut().tool.gizmo_dragged = dragged;
-            let response = allowing_tool(store, |store| call(store, tools, doc))?;
-            Ok(
-                match response.and_then(|r| check_response(&r).map(|()| r)) {
-                    Ok(tools::Response {
-                        actions,
-                        stroke,
-                        marks,
-                    }) => {
-                        let asked = crate::tool::take(store);
-                        let reply = Reply::take(actions, base, store);
-                        Ok(crate::tool::ToolReply {
-                            marks: Some(marks),
-                            stroke,
-                            asked,
-                            reply,
-                        })
+            let response = lending(store, lend, |store| {
+                allowing_tool(store, |store| call(store, tools, doc))
+            })?;
+            Ok(match response {
+                Ok(()) => {
+                    let asked = crate::tool::take(store);
+                    let mut reply = Reply::take(crate::host::base()?, store);
+                    if let Some(name) = one_step {
+                        reply.one_step(&name);
                     }
-                    Err(e) => {
-                        discard(store);
-                        Err(e)
-                    }
-                },
-            )
+                    Ok(crate::tool::ToolReply {
+                        marks: None,
+                        asked,
+                        reply,
+                    })
+                }
+                Err(e) => {
+                    discard(store);
+                    Err(e)
+                }
+            })
         };
         self.ask_tool_call(self.ticks, f)
     }
@@ -677,79 +741,64 @@ impl Instance {
         pending
     }
 
-    /// Tool `tool`'s marks (`tool-marks`), as `camera` sees the scene:
-    /// an answer with nothing else in it, or none in place of the marks to
-    /// keep those drawn. Nothing can be asked of the app: it runs outside
+    /// Tool `tool`'s marks, as `camera` sees the scene: an answer with
+    /// nothing else in it, or none in place of the marks to keep those
+    /// drawn. Nothing can be asked of the app: it runs outside
     /// [`allowing`]. Short, as a view is: it's asked as the tool is drawn.
     pub(crate) fn ask_marks(
         &self,
         tool: &str,
-        camera: tools::Camera,
+        camera: Camera,
         doc: &Document,
     ) -> Pending<crate::tool::ToolAnswer> {
         let base = Base::of(doc);
         let tool = tool.to_owned();
         let f = move |running: &mut Running, doc| {
-            let Running {
-                store, tool_marks, ..
-            } = running;
-            let guest = tool_marks
-                .as_ref()
-                .expect("asked only of plugins that export it");
-            // Reborrowed (`&mut *`): the call takes its store by value, a
-            // generic `impl AsContextMut`, which would move the reference.
-            let marks = crate::engine::now(guest.call_marks(&mut *store, &tool, &camera, doc))?;
-            let checked = marks.and_then(|marks| {
-                marks.as_deref().map_or(Ok(()), crate::tool::check_marks)?;
-                Ok(marks)
-            });
-            Ok(checked.map(|marks| crate::tool::ToolReply {
+            let Running { store, tools, .. } = running;
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            let marks = lending(
+                store,
+                |state| state.view.camera = Some(camera),
+                |store| {
+                    painting(store, |store| {
+                        let (camera, painter) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                        crate::engine::now(tools.call_marks(store, &tool, camera, painter, doc))
+                    })
+                },
+            )?;
+            Ok(marks.map(|marks| crate::tool::ToolReply {
                 marks,
-                stroke: None,
                 asked: crate::tool::Asked::default(),
-                reply: Reply::take(Vec::new(), base, store),
+                reply: Reply::take(base, store),
             }))
         };
         self.ask_tool_call(self.view_ticks, f)
     }
 
-    /// What tool `tool` does about `pointer`. A press or release counts as
-    /// a change (for panels' views); moves don't.
+    /// What tool `tool` does about `input`. A press, release or key counts
+    /// as a change (for panels' views and its options); moves don't.
     pub(crate) fn ask_input(
         &self,
         tool: &str,
-        pointer: tools::Pointer,
+        input: InputEvent,
         dragged: bool,
-        doc: &Document,
     ) -> Pending<crate::tool::ToolAnswer> {
-        if matches!(
-            pointer.kind,
-            tools::PointerKind::Press | tools::PointerKind::Release
+        if !matches!(
+            input.kind,
+            InputKind::Hover | InputKind::Drag | InputKind::Leave
         ) {
             self.changed();
         }
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_input(store, &tool, &pointer, doc))
+            crate::engine::now(tools.call_input(store, &tool, Resource::new_borrow(0), doc))
         };
-        self.ask_tool(dragged, doc, Box::new(call))
-    }
-
-    /// What tool `tool` does about one of its keys. A change, as a key
-    /// may change its options (a brush's size).
-    pub(crate) fn ask_key(
-        &self,
-        tool: &str,
-        event: tools::KeyEvent,
-        dragged: bool,
-        doc: &Document,
-    ) -> Pending<crate::tool::ToolAnswer> {
-        self.changed();
-        let tool = tool.to_owned();
-        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_key(store, &tool, &event, doc))
-        };
-        self.ask_tool(dragged, doc, Box::new(call))
+        self.ask_tool(
+            dragged,
+            None,
+            move |state| state.view.input = Some(input),
+            Box::new(call),
+        )
     }
 
     /// What tool `tool` does about a surface point it asked for. Not a
@@ -758,53 +807,105 @@ impl Instance {
     pub(crate) fn ask_picked(
         &self,
         tool: &str,
-        pick: tools::SurfacePick,
+        pick: (crate::tool::PickRequest, Option<Vec3>),
         dragged: bool,
-        doc: &Document,
     ) -> Pending<crate::tool::ToolAnswer> {
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_picked(store, &tool, pick, doc))
+            crate::engine::now(tools.call_picked(store, &tool, Resource::new_borrow(0), doc))
         };
-        self.ask_tool(dragged, doc, Box::new(call))
+        self.ask_tool(
+            dragged,
+            None,
+            move |state| state.tool.pick = Some(pick),
+            Box::new(call),
+        )
     }
 
     /// What tool `tool` does about a drag of its gizmo, which has taken it
-    /// to `transform`. The end of one (`done`) counts as a change, as a
-    /// release does.
+    /// where `drag` says. The end of one counts as a change, as a release
+    /// does.
     pub(crate) fn ask_gizmo_moved(
         &self,
         tool: &str,
-        transform: GizmoTransform,
-        done: bool,
+        drag: (Trs, bool),
         dragged: bool,
-        doc: &Document,
     ) -> Pending<crate::tool::ToolAnswer> {
-        if done {
+        if drag.1 {
             self.changed();
         }
         let tool = tool.to_owned();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_gizmo_moved(store, &tool, transform, done, doc))
+            crate::engine::now(tools.call_gizmo_moved(store, &tool, Resource::new_borrow(0), doc))
         };
-        self.ask_tool(dragged, doc, Box::new(call))
+        self.ask_tool(
+            dragged,
+            None,
+            move |state| state.tool.drag = Some(drag),
+            Box::new(call),
+        )
+    }
+
+    /// What tool `spec` does about `command`, one it takes: a change, its
+    /// edits one undo step named after the tool.
+    pub(crate) fn ask_command(
+        &self,
+        spec: &ToolSpec,
+        command: Command,
+        dragged: bool,
+    ) -> Pending<crate::tool::ToolAnswer> {
+        self.changed();
+        let tool = spec.id.clone();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            crate::engine::now(tools.call_command(store, &tool, command.name(), doc))
+        };
+        self.ask_tool(dragged, Some(spec.name.clone()), |_| {}, Box::new(call))
+    }
+
+    /// What tool `tool` does about a change to one of its options: a
+    /// change.
+    pub(crate) fn ask_set_option(
+        &self,
+        tool: &str,
+        event: Event,
+        dragged: bool,
+    ) -> Pending<crate::tool::ToolAnswer> {
+        self.changed();
+        let tool = tool.to_owned();
+        let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
+            crate::engine::now(tools.call_set_option(store, &tool, Resource::new_borrow(0), doc))
+        };
+        self.ask_tool(
+            dragged,
+            None,
+            move |state| state.ui.lend(Some(event)),
+            Box::new(call),
+        )
     }
 
     /// Hands tool `tool` (named `name`) a stroke's hits; the frame hook
     /// makes what it asks for, as one undo step.
-    pub(crate) fn ask_hits(&self, name: &str, tool: &str, hits: Vec<u32>, doc: &Document) {
+    pub(crate) fn ask_hits(&self, name: &str, tool: &str, hits: Vec<u32>) {
         self.changed();
-        let (tool, base) = (tool.to_owned(), Base::of(doc));
+        let tool = tool.to_owned();
         let call = move |running: &mut Running, doc| {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
-            let actions = crate::edit::allowing(store, |store| {
-                crate::app_control::allowing(store, |store| {
-                    crate::engine::now(tools.call_hits(store, &tool, &hits, doc))
-                })
-            })?;
-            Ok(actions.map(|actions| Reply {
-                actions,
+            let done = lending(
+                store,
+                |state| state.tool.hits = Some(hits),
+                |store| {
+                    crate::edit::allowing(store, |store| {
+                        crate::app_control::allowing(store, |store| {
+                            let hits = Resource::new_borrow(0);
+                            crate::engine::now(tools.call_hits(store, &tool, hits, doc))
+                        })
+                    })
+                },
+            )?;
+            let base = crate::host::base()?;
+            Ok(done.map(|()| Reply {
+                actions: crate::edit::take_actions(store),
                 edits: crate::edit::take(store),
                 job: None,
                 requests: crate::app_control::take(store),
@@ -820,13 +921,13 @@ impl Instance {
     }
 
     /// Tells the plugin what happened in the app, if it hears events: those
-    /// of the kinds the WIT file names. A change, as they may change what
-    /// its panels show.
+    /// of the kinds the WIT file names, one call each. A change, as they
+    /// may change what its panels show.
     pub(crate) fn tell_events(&self, events: &[gw_plugin_api::AppEvent]) {
         if !self.hears_events {
             return;
         }
-        let events: Vec<events::AppEvent> = events.iter().filter_map(app_event).collect();
+        let events: Vec<(String, Option<String>)> = events.iter().filter_map(app_event).collect();
         if events.is_empty() {
             return;
         }
@@ -841,43 +942,55 @@ impl Instance {
                 let guest = guest
                     .as_ref()
                     .expect("only plugins that hear events are told");
-                crate::engine::now(guest.call_on_events(store, &events))
+                for event in events {
+                    let told = lending(
+                        store,
+                        |state| state.event = Some(event),
+                        |store| {
+                            crate::engine::now(guest.call_on_event(store, Resource::new_borrow(0)))
+                        },
+                    )?;
+                    if let Err(e) = told {
+                        log::warn!("[{}] on-event: {e}", store.data().name);
+                    }
+                }
+                Ok(())
             },
         );
     }
 
-    pub(crate) fn deactivate(&self, tool: &str) {
-        self.changed();
-        let tool = tool.to_owned();
-        self.tell(move |Running { store, tools, .. }, _| {
-            crate::engine::now(
-                tools
-                    .as_ref()
-                    .expect(NO_TOOLS)
-                    .call_deactivate(store, &tool),
-            )
-        });
+    /// Tells tool `spec` it was deactivated: what it holds lands then, as
+    /// one undo step named after it, made by the frame hook.
+    pub(crate) fn deactivate(&self, spec: &ToolSpec) {
+        let tool = spec.id.clone();
+        let call = move |Running { store, tools, .. }: &mut Running, doc| {
+            let tools = tools.as_ref().expect(NO_TOOLS);
+            allowing(store, |store| {
+                crate::engine::now(tools.call_deactivate(store, &tool, doc))
+            })
+        };
+        self.call_editing(call, self.answers.deliver(&spec.name, true));
     }
 
-    /// Asks for tool `tool`'s options.
+    /// Asks for tool `tool`'s options, or why they can't be shown.
     pub(crate) fn ask_options(&self, tool: &str) -> Pending<Result<Vec<Widget>, CallError>> {
         let tool = tool.to_owned();
-        self.ask(
+        self.ask_flat(
             self.view_ticks,
-            false,
-            move |Running { store, tools, .. }, _| {
-                crate::engine::now(tools.as_ref().expect(NO_TOOLS).call_options(store, &tool))
+            true,
+            move |Running { store, tools, .. }, doc| {
+                let tools = tools.as_ref().expect(NO_TOOLS);
+                store.data_mut().ui.begin();
+                let viewed = crate::engine::now(tools.call_options(
+                    &mut *store,
+                    &tool,
+                    Resource::new_borrow(0),
+                    doc,
+                ));
+                let widgets = store.data_mut().ui.end();
+                Ok(viewed?.and(widgets).map_err(CallError::Plugin))
             },
         )
-    }
-
-    pub(crate) fn set_option(&self, tool: &str, event: &Event) {
-        self.changed();
-        let (tool, event) = (tool.to_owned(), event.clone());
-        self.tell(move |Running { store, tools, .. }, _| {
-            let tools = tools.as_ref().expect(NO_TOOLS);
-            crate::engine::now(tools.call_set_option(store, &tool, &event))
-        });
     }
 
     pub(crate) fn load_settings(&self, panel: &str, saved: &str) {
@@ -1002,6 +1115,38 @@ impl Instance {
         }
         self.saved.borrow().get(owner).cloned()
     }
+}
+
+/// Calls `f` with what `lend` puts in the store lent to it, and takes
+/// everything lent back once it returns.
+fn lending<R>(
+    store: &mut Store<State>,
+    lend: impl FnOnce(&mut State),
+    f: impl FnOnce(&mut Store<State>) -> R,
+) -> R {
+    lend(store.data_mut());
+    let result = f(store);
+    let state = store.data_mut();
+    state.view.input = None;
+    state.view.camera = None;
+    state.tool.pick = None;
+    state.tool.hits = None;
+    state.tool.drag = None;
+    state.ui.lend(None);
+    state.event = None;
+    result
+}
+
+/// Calls `f` with a painter lent, and takes the marks it drew (none: keep
+/// those drawn), or why they can't be drawn.
+fn painting(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> crate::engine::Result<Result<(), String>>,
+) -> crate::engine::Result<Result<Option<Vec<Mark>>, String>> {
+    store.data_mut().view.painting.begin();
+    let drawn = f(store);
+    let marks = store.data_mut().view.painting.end();
+    Ok(drawn?.and(marks))
 }
 
 /// Drops the edits, job, pick and preview the last call asked for,

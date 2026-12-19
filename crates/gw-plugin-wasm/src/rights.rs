@@ -1,7 +1,7 @@
 //! What a plugin may do, worked out from what it imports rather than from
 //! anything it says about itself. A component can only call the functions
 //! the host links in, and it lists each interface it uses among its imports
-//! (`gausswerk:plugin/editing@0.2.0`), with the functions it calls from it:
+//! (`gausswerk:plugin/editing@0.3.0`), with the functions it calls from it:
 //! an import the linker doesn't have by that name fails the link, so there's
 //! no other way in. The host reads them before any of the plugin's code
 //! runs, and the app asks the user about the rights they add up to.
@@ -88,12 +88,18 @@ impl Right {
             // surface under the pointer, previews and gizmo), and what the
             // user could do as easily and undo or redo (`app-control`'s
             // notices, tools, active layer and camera), and `requests`' reads
-            // of the scene worked out on the GPU: every plugin has `Scene`.
-            ("host" | "tool-control" | "app-control" | "requests", _) => Some(Right::Scene),
+            // of the scene worked out on the GPU, and `selecting`'s
+            // selections, undone as one is: every plugin has `Scene`.
+            ("host" | "tool-control" | "app-control" | "requests" | "selecting", _) => {
+                Some(Right::Scene)
+            }
             // `splat-io` and `mesh-io`: the handles a file format is lent
             // for a file the user opens or saves with it, nothing the plugin
-            // can reach by itself. `types` has no functions.
-            ("splat-io" | "mesh-io" | "types", _) => None,
+            // can reach by itself. `registry`, `widgets` and `viewport`:
+            // what it adds to the app and draws in its own panels, options
+            // and marks. `types`: shaders, which do nothing until another
+            // interface's function runs them.
+            ("splat-io" | "mesh-io" | "types" | "registry" | "widgets" | "viewport", _) => None,
             // Not one of the host's: it can't be linked.
             _ => None,
         }
@@ -104,9 +110,13 @@ impl Right {
 /// `Right::of_function`: a test checks the WIT file's `full-plugin` world
 /// imports no other, so a new one gets a right (or a reason for none) with
 /// it.
-pub const INTERFACES: [&str; 10] = [
+pub const INTERFACES: [&str; 14] = [
     "types",
     "host",
+    "registry",
+    "widgets",
+    "viewport",
+    "selecting",
     "splat-io",
     "mesh-io",
     "files",
@@ -121,7 +131,7 @@ pub const INTERFACES: [&str; 10] = [
 pub(crate) const PACKAGE: &str = "gausswerk:plugin/";
 
 /// The rights of a component with these imports: each interface's name (as
-/// `gausswerk:plugin/editing@0.2.0`) with the functions it imports from it
+/// `gausswerk:plugin/editing@0.3.0`) with the functions it imports from it
 /// (as the component model names them: `start-job`,
 /// `[method]resolver.resolve`). Always [`Right::Scene`], and one for each
 /// function that adds one. Other packages' imports (the WASI the host
@@ -164,13 +174,13 @@ mod tests {
     #[test]
     fn a_plugin_that_only_reads_has_the_scene_right() {
         let imports = [
-            ("gausswerk:plugin/types@0.2.0", vec![]),
+            ("gausswerk:plugin/types@0.3.0", vec![]),
             (
-                "gausswerk:plugin/host@0.2.0",
+                "gausswerk:plugin/host@0.3.0",
                 vec!["[method]document.opacities", "log"],
             ),
-            ("wasi:cli/stderr@0.2.0", vec!["get-stderr"]),
-            ("wasi:filesystem/preopens@0.2.0", vec!["get-directories"]),
+            ("wasi:cli/stderr@0.3.0", vec!["get-stderr"]),
+            ("wasi:filesystem/preopens@0.3.0", vec!["get-directories"]),
         ];
         assert_eq!(rights_of(imports), BTreeSet::from(SCENE));
         assert_eq!(
@@ -181,11 +191,11 @@ mod tests {
 
     #[test]
     fn each_function_that_does_more_adds_its_right() {
-        let editing = "gausswerk:plugin/editing@0.2.0";
+        let editing = "gausswerk:plugin/editing@0.3.0";
         assert_eq!(rights(editing, &["add-layer"]), with(Right::Edit));
-        let jobs = "gausswerk:plugin/job-control@0.2.0";
+        let jobs = "gausswerk:plugin/job-control@0.3.0";
         assert_eq!(rights(jobs, &["start-job"]), with(Right::Jobs));
-        let files = "gausswerk:plugin/files@0.2.0";
+        let files = "gausswerk:plugin/files@0.3.0";
         assert_eq!(
             rights(files, &["[method]resolver.resolve"]),
             with(Right::Files)
@@ -196,7 +206,7 @@ mod tests {
             rights(files, &["[method]resolver.resolve"]),
             with(Right::Files)
         );
-        let tools = "gausswerk:plugin/tool-control@0.2.0";
+        let tools = "gausswerk:plugin/tool-control@0.3.0";
         assert_eq!(rights(tools, &["pick-surface"]), BTreeSet::from(SCENE));
         let app = "gausswerk:plugin/app-control@0.2.1";
         assert_eq!(rights(app, &["move-camera"]), BTreeSet::from(SCENE));
@@ -216,23 +226,23 @@ mod tests {
         // A mesh format's `files`, a job's `job-control`, an edit's
         // `splat-io`.
         for interface in ["files", "job-control", "editing", "splat-io", "mesh-io"] {
-            let name = format!("gausswerk:plugin/{interface}@0.2.0");
+            let name = format!("gausswerk:plugin/{interface}@0.3.0");
             assert_eq!(rights(&name, &[]), BTreeSet::from(SCENE), "{interface}");
         }
-        let jobs = "gausswerk:plugin/job-control@0.2.0";
+        let jobs = "gausswerk:plugin/job-control@0.3.0";
         assert_eq!(
             rights(jobs, &["[method]progress.report"]),
             BTreeSet::from(SCENE)
         );
         // A format's handles.
-        let splat_io = "gausswerk:plugin/splat-io@0.2.0";
+        let splat_io = "gausswerk:plugin/splat-io@0.3.0";
         let functions = ["[method]cloud-builder.add", "[method]output.write"];
         assert_eq!(rights(splat_io, &functions), BTreeSet::from(SCENE));
     }
 
     #[test]
     fn only_the_hosts_package_counts() {
-        let other = "other:plugin/editing@0.2.0";
+        let other = "other:plugin/editing@0.3.0";
         assert_eq!(rights(other, &["add-layer"]), BTreeSet::from(SCENE));
         assert_eq!(rights("editing", &["add-layer"]), BTreeSet::from(SCENE));
     }

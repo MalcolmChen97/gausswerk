@@ -11,33 +11,27 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode, PaintPreview};
-use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionShape};
+use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
 use gw_plugin_api::{
     Answer, EditorContext, RequestId, Role, SelectionSettings, SelectionStep, SharedOptions,
-    StrokeUse, Tool, ToolContext, ToolKey, icons,
+    StrokeUse, Tool, ToolContext, ToolKey, egui, icons,
 };
 
 use crate::answer::{Asking, Pending, Reply};
-use crate::bindings::exports::gausswerk::plugin::tools::{
-    Camera, KeyEvent, Mark, Modifiers, Pointer, PointerKind, Response, ScreenShape,
-    Stroke as PluginStroke, SurfacePick, ToolInfo,
-};
-use crate::bindings::exports::gausswerk::plugin::{roles, tools};
-use crate::bindings::gausswerk::plugin::tool_control::{self, Gizmo, HitPaint};
-use crate::engine::Store;
-use crate::gizmo::{self, Moved, Request, Shown};
+use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
+use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
+use crate::bindings::gausswerk::plugin::viewport::InputKind;
+use crate::engine::{Resource, Store, format_err};
+use crate::gizmo::{self, GizmoHandle, Moved, Request, Shown};
 use crate::host::{self, State};
-use crate::panel::{MAX_SHAPES, color32, kept_settings, line_ok, marker_ok, point};
+use crate::panel::kept_settings;
+use crate::registry::{Command, ToolLook, ToolSpec};
+use crate::viewport::{Camera, InputEvent, MAX_POINTS, Mark, camera_of, draw_marks};
 use crate::widget::{Images, draw};
-use crate::{CallError, Instance, Owner, Widget, check, engine};
-
-/// The most points a lasso, or all of a response's paths together, may
-/// have.
-pub(crate) const MAX_POINTS: usize = 10_000;
+use crate::{CallError, Instance, Owner, Widget, engine};
 
 /// The keys a tool can ask for, by their names in the WIT file. Escape
 /// (the app's, to leave a tool), Tab (egui's, to move the keyboard between
@@ -123,12 +117,26 @@ pub(crate) struct PickRequest {
     pub tag: u32,
 }
 
+/// A step of a selection stroke a tool asked for (`stroke`).
+#[derive(Clone, Debug)]
+pub(crate) struct StrokeRequest {
+    pub shape: ScreenShape,
+    pub mode: SelectionMode,
+    pub begin: bool,
+    pub finish: bool,
+    /// Its hits go to the tool's `hits` rather than the selection.
+    pub for_tool: bool,
+}
+
 /// What a tool asked for with `tool-control` during one call.
 #[derive(Default)]
 pub(crate) struct Asked {
     pub pick: Option<PickRequest>,
+    pub stroke: Option<StrokeRequest>,
     pub preview: Option<PaintPreview>,
     pub gizmo: Option<Request>,
+    /// It asked for its marks again (`redraw`).
+    pub redraw: bool,
 }
 
 /// What a tool's call gave: what only the tool can do while it's active
@@ -136,9 +144,9 @@ pub(crate) struct Asked {
 /// asked for), and what it asked of the document (`reply`), which is done
 /// even if it isn't active any more.
 pub(crate) struct ToolReply {
-    /// None keeps those drawn (`tool-marks` asked for none).
+    /// From `marks`: none keeps those drawn (`painter.keep`), or the
+    /// call wasn't `marks`.
     pub marks: Option<Vec<Mark>>,
-    pub stroke: Option<PluginStroke>,
     pub asked: Asked,
     pub reply: Reply,
 }
@@ -146,16 +154,25 @@ pub(crate) struct ToolReply {
 /// A tool's call's answer, checked, or why it can't be used.
 pub(crate) type ToolAnswer = Result<ToolReply, String>;
 
-/// A store's part in tools' requests.
+/// A store's part in tools' requests, and what a tool's call is lent.
 #[derive(Default)]
 pub(crate) struct ToolState {
     /// The active tool's gizmo is being dragged: it can't be shown again
     /// or hidden until it's let go.
     pub gizmo_dragged: bool,
-    /// A tool's call that may ask for picks, previews and gizmos is
+    /// A tool's call that may ask for picks, strokes and gizmos is
     /// running.
     open: bool,
     asked: Asked,
+    /// Strokes asked for in this call, which tells the last one's handle.
+    strokes: u32,
+    /// The pick lent to `picked`: what was asked, and the point found.
+    pub pick: Option<(PickRequest, Option<Vec3>)>,
+    /// The hits lent to `hits`.
+    pub hits: Option<Vec<u32>>,
+    /// The drag lent to `gizmo-moved`: where it took the gizmo, and
+    /// whether it's over.
+    pub drag: Option<(Trs, bool)>,
 }
 
 impl ToolState {
@@ -169,7 +186,64 @@ impl ToolState {
             None
         }
     }
+
+    /// The gizmo request of the running call.
+    pub(crate) fn asked_gizmo(&mut self) -> engine::Result<Option<&mut Request>> {
+        if !self.open {
+            return Err(format_err!(
+                "a `gizmo` is only valid during the call that showed it"
+            ));
+        }
+        Ok(self.asked.gizmo.as_mut())
+    }
+
+    /// The stroke `handle` asked for, if it's still the call's last.
+    fn stroke(
+        &mut self,
+        handle: &Resource<StrokeStep>,
+    ) -> engine::Result<Option<&mut StrokeRequest>> {
+        if !self.open {
+            return Err(format_err!(
+                "a `stroke-step` is only valid during the call that asked for it"
+            ));
+        }
+        Ok(self
+            .asked
+            .stroke
+            .as_mut()
+            .filter(|_| handle.rep() == self.strokes))
+    }
+
+    /// The preview being set, during the call that asked for it.
+    fn preview(&mut self) -> engine::Result<&mut PaintPreview> {
+        if !self.open {
+            return Err(format_err!(
+                "a `hit-preview` is only valid during the call that asked for it"
+            ));
+        }
+        self.asked
+            .preview
+            .as_mut()
+            .ok_or_else(|| format_err!("the stroke's preview was asked for again since"))
+    }
 }
+
+/// The host's side of a `stroke-step` handle: which of the call's
+/// strokes it is.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct StrokeStep;
+
+/// The host's side of a `hit-preview` handle ([`Asked::preview`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct HitPreview;
+
+/// The host's side of a `surface-pick` handle ([`ToolState::pick`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentPick;
+
+/// The host's side of a `stroke-hits` handle ([`ToolState::hits`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentHits;
 
 impl tool_control::Host for State {
     fn pick_surface(&mut self, (x, y): (f32, f32), tag: u32) -> engine::Result<Result<(), String>> {
@@ -184,20 +258,42 @@ impl tool_control::Host for State {
         })
     }
 
-    fn preview_hits(&mut self, paint: HitPaint) -> engine::Result<Result<(), String>> {
+    fn stroke(
+        &mut self,
+        shape: ScreenShape,
+        mode: WitMode,
+    ) -> engine::Result<Result<Resource<StrokeStep>, String>> {
         let state = &mut self.tool;
-        Ok(if !state.open {
-            Err(NOT_NOW.into())
-        } else {
-            paint_preview(&paint).map(|preview| state.asked.preview = Some(preview))
-        })
+        if !state.open {
+            return Ok(Err(NOT_NOW.into()));
+        }
+        if let Err(why) = check_shape(&shape) {
+            return Ok(Err(why));
+        }
+        state.strokes += 1;
+        state.asked.stroke = Some(StrokeRequest {
+            shape,
+            mode: mode.into(),
+            begin: false,
+            finish: false,
+            for_tool: false,
+        });
+        // A new stroke's preview is asked for with it.
+        state.asked.preview = None;
+        Ok(Ok(Resource::new_own(state.strokes)))
     }
 
-    fn show_gizmo(&mut self, gizmo: Gizmo) -> engine::Result<Result<(), String>> {
+    fn show_gizmo(
+        &mut self,
+        transform: GizmoTransform,
+    ) -> engine::Result<Result<Resource<GizmoHandle>, String>> {
         let state = &mut self.tool;
         Ok(match state.gizmo_refused() {
             Some(why) => Err(why.into()),
-            None => gizmo::check(&gizmo).map(|spec| state.asked.gizmo = Some(Request::Show(spec))),
+            None => gizmo::check(&transform).map(|spec| {
+                state.asked.gizmo = Some(Request::Show(spec));
+                Resource::new_own(0)
+            }),
         })
     }
 
@@ -211,16 +307,212 @@ impl tool_control::Host for State {
             }
         })
     }
+
+    fn redraw(&mut self) -> engine::Result<Result<(), String>> {
+        let state = &mut self.tool;
+        Ok(match state.open {
+            true => {
+                state.asked.redraw = true;
+                Ok(())
+            }
+            false => Err(NOT_NOW.into()),
+        })
+    }
+}
+
+impl tool_control::HostStrokeStep for State {
+    fn begin(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
+        if let Some(stroke) = self.tool.stroke(&step)? {
+            stroke.begin = true;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
+        if let Some(stroke) = self.tool.stroke(&step)? {
+            stroke.finish = true;
+        }
+        Ok(())
+    }
+
+    fn for_tool(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
+        if let Some(stroke) = self.tool.stroke(&step)? {
+            stroke.for_tool = true;
+        }
+        Ok(())
+    }
+
+    fn preview(
+        &mut self,
+        step: Resource<StrokeStep>,
+    ) -> engine::Result<Result<Resource<HitPreview>, String>> {
+        let Some(stroke) = self.tool.stroke(&step)? else {
+            return Ok(Err("another stroke was asked for since".into()));
+        };
+        if !(stroke.begin && stroke.for_tool) {
+            return Ok(Err(
+                "only the step that begins a stroke for the tool is previewed".into(),
+            ));
+        }
+        self.tool.asked.preview = Some(PaintPreview::new(Paint::default()));
+        Ok(Ok(Resource::new_own(0)))
+    }
+
+    fn drop(&mut self, _: Resource<StrokeStep>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+/// `value` if it's 0 to 1, named `what` in why not.
+fn unit(what: &str, value: f32) -> Result<f32, String> {
+    match (0.0..=1.0).contains(&value) {
+        true => Ok(value),
+        false => Err(format!("a {what} of {value} (0 to 1 expected)")),
+    }
+}
+
+impl tool_control::HostHitPreview for State {
+    fn set_color(
+        &mut self,
+        _: Resource<HitPreview>,
+        color: Option<(f32, f32, f32)>,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = &mut self.tool.preview()?.paint;
+        let Some((r, g, b)) = color else {
+            paint.recolor = false;
+            return Ok(Ok(()));
+        };
+        if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
+            return Ok(Err(format!(
+                "a color of {r}, {g}, {b} (0 to 1 each expected)"
+            )));
+        }
+        paint.recolor = true;
+        paint.color = Vec3::new(r, g, b);
+        Ok(Ok(()))
+    }
+
+    fn set_mode(
+        &mut self,
+        _: Resource<HitPreview>,
+        mode: String,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = &mut self.tool.preview()?.paint;
+        paint.mode = match mode.as_str() {
+            "paint" => PaintMode::Paint,
+            "tint" => PaintMode::Tint,
+            other => return Ok(Err(format!("no paint mode `{other}`"))),
+        };
+        Ok(Ok(()))
+    }
+
+    fn set_strength(
+        &mut self,
+        _: Resource<HitPreview>,
+        strength: f32,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = &mut self.tool.preview()?.paint;
+        Ok(unit("strength", strength).map(|v| paint.strength = v))
+    }
+
+    fn set_flatten(
+        &mut self,
+        _: Resource<HitPreview>,
+        flatten: f32,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = &mut self.tool.preview()?.paint;
+        Ok(unit("flatten", flatten).map(|v| paint.flatten = v))
+    }
+
+    fn set_opacity(
+        &mut self,
+        _: Resource<HitPreview>,
+        opacity: Option<f32>,
+    ) -> engine::Result<Result<(), String>> {
+        let paint = &mut self.tool.preview()?.paint;
+        let Some(opacity) = opacity else {
+            paint.set_opacity = false;
+            return Ok(Ok(()));
+        };
+        Ok(unit("opacity", opacity).map(|v| {
+            paint.set_opacity = true;
+            paint.opacity = v;
+        }))
+    }
+
+    fn set_only_selected(&mut self, _: Resource<HitPreview>, on: bool) -> engine::Result<()> {
+        self.tool.preview()?.only_selected = on;
+        Ok(())
+    }
+
+    fn drop(&mut self, _: Resource<HitPreview>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl tool_control::HostSurfacePick for State {
+    fn tag(&mut self, _: Resource<LentPick>) -> engine::Result<u32> {
+        Ok(lent_pick(self)?.0.tag)
+    }
+
+    fn at(&mut self, _: Resource<LentPick>) -> engine::Result<(f32, f32)> {
+        let [x, y] = lent_pick(self)?.0.at;
+        Ok((x, y))
+    }
+
+    fn point(&mut self, _: Resource<LentPick>) -> engine::Result<Option<(f32, f32, f32)>> {
+        Ok(lent_pick(self)?.1.map(|p| (p.x, p.y, p.z)))
+    }
+
+    fn drop(&mut self, _: Resource<LentPick>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+fn lent_pick(state: &State) -> engine::Result<&(PickRequest, Option<Vec3>)> {
+    state
+        .tool
+        .pick
+        .as_ref()
+        .ok_or_else(|| format_err!("a `surface-pick` is only lent during `picked`"))
+}
+
+impl tool_control::HostStrokeHits for State {
+    fn count(&mut self, _: Resource<LentHits>) -> engine::Result<u32> {
+        Ok(lent_hits(self)?.len() as u32)
+    }
+
+    fn indices(
+        &mut self,
+        _: Resource<LentHits>,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<u32>> {
+        let hits = lent_hits(self)?;
+        Ok(hits[host::span(start, count, hits.len())].to_vec())
+    }
+
+    fn drop(&mut self, _: Resource<LentHits>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+fn lent_hits(state: &State) -> engine::Result<&[u32]> {
+    state
+        .tool
+        .hits
+        .as_deref()
+        .ok_or_else(|| format_err!("a `stroke-hits` is only lent during `hits`"))
 }
 
 const NOT_NOW: &str = concat!(
-    "picks, previews and gizmos can only be asked for during ",
+    "picks, strokes, gizmos and redraws can only be asked for during ",
     crate::tool_calls!()
 );
 
-/// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with
-/// picks, previews and gizmos allowed. They're kept in the store for
-/// [`take`], unless the call fails.
+/// Calls `f` (one of [`crate::tool_calls`]) with picks, strokes and
+/// gizmos allowed. They're kept in the store for [`take`], unless the
+/// call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
@@ -242,61 +534,18 @@ pub(crate) fn take(store: &mut Store<State>) -> Asked {
     std::mem::take(&mut store.data_mut().tool.asked)
 }
 
-/// How the app's renderer shows hits painted as `paint` says; an error for
-/// numbers that aren't. Those out of range are brought into it.
-fn paint_preview(paint: &HitPaint) -> Result<PaintPreview, String> {
-    let color = paint.color.map(|(r, g, b)| [r, g, b]);
-    let numbers = [paint.strength, paint.flatten, paint.opacity.unwrap_or(0.0)];
-    // `Option::iter` yields the color if there is one, and `flatten` its
-    // three numbers.
-    let mut values = numbers.iter().chain(color.iter().flatten());
-    if !values.all(|v| v.is_finite()) {
-        return Err("a paint with a number that isn't one".into());
-    }
-    let unit = |v: f32| v.clamp(0.0, 1.0);
-    // The WIT's paint has no falloff: hits are drawn at full weight.
-    Ok(PaintPreview {
-        only_selected: paint.only_selected,
-        ..PaintPreview::new(Paint {
-            recolor: color.is_some(),
-            color: Vec3::from_array(color.unwrap_or_default().map(unit)),
-            mode: if paint.tint {
-                PaintMode::Tint
-            } else {
-                PaintMode::Paint
-            },
-            strength: unit(paint.strength),
-            flatten: unit(paint.flatten),
-            set_opacity: paint.opacity.is_some(),
-            opacity: unit(paint.opacity.unwrap_or(0.0)),
-        })
-    })
-}
-
-/// The app's role for one the plugin gives (`roles`).
-pub(crate) fn role(role: roles::Role) -> Role {
-    match role {
-        roles::Role::Select => Role::Select,
-        roles::Role::Transform => Role::Transform,
-        roles::Role::CleanUp => Role::CleanUp,
-        roles::Role::Color => Role::Color,
-        roles::Role::Measure => Role::Measure,
-        roles::Role::Create => Role::Create,
-        roles::Role::More => Role::More,
-    }
-}
-
 /// One of a component's tools.
 pub(crate) struct WasmTool {
-    info: ToolInfo,
-    /// The one the plugin gives (`roles`), or else its group's.
-    role: Role,
-    icon: &'static str,
+    spec: ToolSpec,
+    /// Its number among the plugin's tools, which finds its look
+    /// ([`Instance::tool_look`]).
+    index: usize,
+    /// Its key, if no one else has it.
     shortcut: Option<egui::Key>,
-    /// The keys it asked for, and their names.
-    keys: Vec<(egui::Key, &'static str)>,
     /// Its key events this frame, taken from egui's input.
     claimed: Vec<Claimed>,
+    /// Enter was pressed this frame while it takes "apply".
+    apply_pressed: bool,
     instance: Rc<Instance>,
     /// Where the pointer was last sent, and with which keys; `None` while
     /// it's away (or `leave` was sent).
@@ -305,19 +554,22 @@ pub(crate) struct WasmTool {
     pressed: bool,
     /// A move (hover or drag) held back while an answer is to come, the
     /// latest one: moves don't queue up behind a busy plugin.
-    held: Option<(PointerKind, [f32; 2])>,
-    /// What the tool draws, from its last response (or `tool-marks`).
+    held: Option<(InputKind, [f32; 2])>,
+    /// "cancel" was sent for the drag Escape dropped (`cancel_drag`).
+    drag_cancelled: bool,
+    /// What the tool draws, from its last `marks`.
     marks: Vec<Mark>,
     /// The document's revision and the plugin's changes when its marks
-    /// were last asked for (`tool-marks`): none since it was picked.
+    /// were last asked for: none since it was picked, or since it asked
+    /// for a redraw.
     marks_asked: Option<(u64, u64)>,
     /// The answers to its calls still to be done, oldest first.
     answers: VecDeque<Pending<ToolAnswer>>,
     /// The options' widgets, or why they can't be shown.
     options: Result<Vec<Widget>, String>,
     /// `options`, asked for again after each of the plugin's
-    /// [`Instance::changes`].
-    asking_options: Asking<u64, Result<Vec<Widget>, CallError>>,
+    /// [`Instance::changes`] and each change to the document.
+    asking_options: Asking<(u64, u64), Result<Vec<Widget>, CallError>>,
     /// The pick the GPU is working on, and what the tool asked.
     pick: Option<(RequestId, PickRequest)>,
     /// What the GPU found for it, for the plugin to hear next frame.
@@ -333,31 +585,25 @@ pub(crate) struct WasmTool {
 }
 
 impl WasmTool {
-    /// `shortcut` is the tool's key, if no one else has it; `keys` those
-    /// it hears while active ([`tool_key`]).
+    /// Tool number `index` of the plugin, as `spec` registered it, with
+    /// `shortcut` if no one else has it.
     pub(crate) fn new(
-        info: ToolInfo,
-        role: Option<Role>,
+        spec: ToolSpec,
+        index: usize,
         shortcut: Option<egui::Key>,
-        keys: Vec<(egui::Key, &'static str)>,
         instance: Rc<Instance>,
     ) -> Self {
         Self {
-            role: role.unwrap_or(match info.group {
-                tools::ToolGroup::Select => Role::Select,
-                tools::ToolGroup::Transform | tools::ToolGroup::Deform => Role::Transform,
-                tools::ToolGroup::Paint => Role::Color,
-                tools::ToolGroup::Other => Role::More,
-            }),
-            icon: icon(info.icon.as_deref()),
-            info,
+            spec,
+            index,
             shortcut,
-            keys,
             claimed: Vec::new(),
+            apply_pressed: false,
             instance,
             last: None,
             pressed: false,
             held: None,
+            drag_cancelled: false,
             marks: Vec::new(),
             marks_asked: None,
             answers: VecDeque::new(),
@@ -371,6 +617,16 @@ impl WasmTool {
         }
     }
 
+    /// What the plugin's calls have set of it so far.
+    fn look(&self) -> ToolLook {
+        self.instance.tool_look(self.index)
+    }
+
+    /// The label it takes `command` with, if it takes it now.
+    fn takes(&self, command: Command) -> Option<String> {
+        self.look().takes.get(&command).cloned()
+    }
+
     /// Its gizmo is being dragged: the pointer is the gizmo's.
     fn gizmo_dragged(&self) -> bool {
         self.gizmo.as_ref().is_some_and(Shown::dragged)
@@ -378,7 +634,7 @@ impl WasmTool {
 
     /// What the pointer did since it was last sent, if anything worth
     /// sending, and where it is.
-    fn pointer_event(&mut self, ctx: &ToolContext<'_>) -> Option<(PointerKind, [f32; 2])> {
+    fn pointer_event(&mut self, ctx: &ToolContext<'_>) -> Option<(InputKind, [f32; 2])> {
         let (latest, pressed, down, modifiers) = ctx.ui().input(|i| {
             let p = &i.pointer;
             (
@@ -396,71 +652,86 @@ impl WasmTool {
             let at = latest.or(hover).map(|p| ctx.to_viewport_px(p));
             let at = at.or(self.last.map(|(at, _)| at))?;
             match (down, moved(at)) {
-                (false, _) => (PointerKind::Release, at),
-                (true, true) => (PointerKind::Drag, at),
+                (false, _) => (InputKind::Release, at),
+                (true, true) => (InputKind::Drag, at),
                 (true, false) => return None,
             }
         } else if let (true, Some(pos)) = (ctx.can_edit(), hover) {
             let at = ctx.to_viewport_px(pos);
             match (pressed && !modifiers.alt, moved(at)) {
-                (true, _) => (PointerKind::Press, at),
-                (false, true) => (PointerKind::Hover, at),
+                (true, _) => (InputKind::Press, at),
+                (false, true) => (InputKind::Hover, at),
                 (false, false) => return None,
             }
         } else {
             let (at, _) = self.last.take()?;
-            return Some((PointerKind::Leave, at));
+            return Some((InputKind::Leave, at));
         };
         self.last = Some((at, modifiers));
-        self.pressed = matches!(kind, PointerKind::Press | PointerKind::Drag);
+        self.pressed = matches!(kind, InputKind::Press | InputKind::Drag);
         Some((kind, at))
     }
 
-    /// Asks the plugin what to do about `kind` at `at`, and does it.
-    fn send(&mut self, ctx: &mut ToolContext<'_>, kind: PointerKind, at: [f32; 2]) {
-        let modifiers = self.last.map_or_else(Default::default, |(_, m)| m);
-        let pointer = Pointer {
+    /// The input event `kind` at `position` with `modifiers` held.
+    fn input_event(
+        ctx: &ToolContext<'_>,
+        kind: InputKind,
+        position: Option<[f32; 2]>,
+        modifiers: egui::Modifiers,
+    ) -> InputEvent {
+        InputEvent {
             kind,
-            position: (at[0], at[1]),
-            modifiers: plugin_modifiers(modifiers),
-            mode: ctx.selection().mode_with(modifiers).into(),
+            position: position.map(|[x, y]| (x, y)),
+            key: None,
+            repeat: false,
+            shift: modifiers.shift,
+            alt: modifiers.alt,
+            ctrl: modifiers.ctrl,
+            command: modifiers.command,
+            mode: ctx.selection().mode_with(modifiers),
             camera: camera(ctx),
-        };
+        }
+    }
+
+    /// Asks the plugin what to do about `kind` at `at`, and does it.
+    fn send(&mut self, ctx: &mut ToolContext<'_>, kind: InputKind, at: [f32; 2]) {
+        let modifiers = self.last.map_or_else(Default::default, |(_, m)| m);
+        let input = Self::input_event(ctx, kind, Some(at), modifiers);
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_input(&self.info.id, pointer, dragged, ctx.document());
+        let answer = (self.instance).ask_input(&self.spec.id, input, dragged);
         self.take_answers(ctx, answer);
     }
 
     /// Asks the plugin what to do about `key`, and does it.
     fn send_key(&mut self, ctx: &mut ToolContext<'_>, key: Claimed) {
-        let position = ctx.response().hover_pos().map(|p| {
-            let [x, y] = ctx.to_viewport_px(p);
-            (x, y)
-        });
-        let event = KeyEvent {
-            key: key.name.into(),
-            pressed: key.pressed,
+        let position = ctx.response().hover_pos().map(|p| ctx.to_viewport_px(p));
+        let kind = match key.pressed {
+            true => InputKind::KeyDown,
+            false => InputKind::KeyUp,
+        };
+        let input = InputEvent {
+            key: Some(key.name.into()),
             repeat: key.repeat,
-            modifiers: plugin_modifiers(key.modifiers),
-            mode: ctx.selection().mode_with(key.modifiers).into(),
-            position,
-            camera: camera(ctx),
+            ..Self::input_event(ctx, kind, position, key.modifiers)
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_key(&self.info.id, event, dragged, ctx.document());
+        let answer = (self.instance).ask_input(&self.spec.id, input, dragged);
         self.take_answers(ctx, answer);
+    }
+
+    /// Sends command `command` the tool takes, with the document as the
+    /// frame leaves it; its answer is done with the others.
+    fn send_command(&mut self, command: Command) {
+        let dragged = self.gizmo_dragged();
+        let answer = (self.instance).ask_command(&self.spec, command, dragged);
+        self.answers.push_back(answer);
     }
 
     /// Tells the plugin what the GPU found at the pixel it asked about,
     /// and does what it answers.
     fn send_pick(&mut self, ctx: &mut ToolContext<'_>, request: PickRequest, point: Option<Vec3>) {
-        let pick = SurfacePick {
-            tag: request.tag,
-            at: (request.at[0], request.at[1]),
-            point: point.map(|p| (p.x, p.y, p.z)),
-        };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_picked(&self.info.id, pick, dragged, ctx.document());
+        let answer = (self.instance).ask_picked(&self.spec.id, (request, point), dragged);
         self.take_answers(ctx, answer);
     }
 
@@ -473,15 +744,8 @@ impl WasmTool {
         else {
             return;
         };
-        let transform = gizmo::plugin_transform(&transform);
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_gizmo_moved(
-            &self.info.id,
-            transform,
-            done,
-            dragged,
-            ctx.document(),
-        );
+        let answer = (self.instance).ask_gizmo_moved(&self.spec.id, (transform, done), dragged);
         self.take_answers(ctx, answer);
     }
 
@@ -501,21 +765,17 @@ impl WasmTool {
         }
     }
 
-    /// Asks the plugin for its marks (`tool-marks`) once it's picked, and
-    /// again once the document or the plugin changed: what it shows may
-    /// change with an `answered` or an undo, which aren't its calls. The
-    /// answer queues with those to its calls, so the marks of a response
-    /// asked for before it are replaced by these, not the other way round.
+    /// Asks the plugin for its marks once it's picked, again once the
+    /// document or the plugin changed (what it shows may change with an
+    /// `answered` or an undo, which aren't its calls), and when it asks
+    /// (`redraw`). The answer queues with those to its calls.
     fn ask_marks(&mut self, ctx: &ToolContext<'_>) {
-        if !self.instance.redraws_marks {
-            return;
-        }
         let key = (host::revision(ctx.document()), self.instance.changes.get());
         if self.marks_asked == Some(key) {
             return;
         }
         self.marks_asked = Some(key);
-        let marks = (self.instance).ask_marks(&self.info.id, camera(ctx), ctx.document());
+        let marks = (self.instance).ask_marks(&self.spec.id, camera(ctx), ctx.document());
         self.answers.push_back(marks);
     }
 
@@ -539,20 +799,19 @@ impl WasmTool {
         }
     }
 
-    /// Does what the plugin answered to a pointer event, a key, a pick or
-    /// a gizmo's drag: its edits, actions, job and stroke, and keeps its
-    /// marks. An answer that failed the checks was dropped whole.
+    /// Does what the plugin answered to one of its calls: its edits,
+    /// actions, job and stroke, and keeps its marks. An answer that failed
+    /// the checks was dropped whole.
     fn respond(&mut self, ctx: &mut ToolContext<'_>, answer: ToolAnswer) {
         let ToolReply {
             marks,
-            stroke,
             asked,
             mut reply,
         } = match answer {
             Ok(answer) => answer,
             Err(e) => {
                 self.marks.clear();
-                ctx.say(format!("{}: {e}", self.info.name));
+                ctx.say(format!("{}: {e}", self.spec.name));
                 return;
             }
         };
@@ -568,6 +827,9 @@ impl WasmTool {
             Some(Request::Hide) => self.gizmo = None,
             None => {}
         }
+        if asked.redraw {
+            self.marks_asked = None;
+        }
         if let Some(marks) = marks {
             self.marks = marks;
         }
@@ -578,10 +840,10 @@ impl WasmTool {
         }
         // Its GPU work is asked for by the frame hook, which hears the
         // answers whether or not the tool is still active.
-        (self.instance).keep_asks(&self.info.name, &mut reply);
+        (self.instance).keep_asks(&self.spec.name, &mut reply);
         self.instance.finish(reply, ctx);
-        if let Some(stroke) = stroke {
-            let settings = if self.info.selects {
+        if let Some(stroke) = asked.stroke {
+            let settings = if self.look().selects {
                 *ctx.selection()
             } else {
                 SelectionSettings::default()
@@ -590,60 +852,15 @@ impl WasmTool {
         }
     }
 
-    /// Draws the marks of the last response.
+    /// Draws the marks of its last `marks`.
     fn draw_marks(&self, ctx: &ToolContext<'_>) {
-        let ppp = ctx.ui().ctx().pixels_per_point();
-        let origin = ctx.response().rect.min;
-        let pos = |(x, y): (f32, f32)| origin + egui::vec2(x, y) / ppp;
-        let painter = ctx.painter();
-        for mark in &self.marks {
-            match mark {
-                Mark::Path(path) => {
-                    let points: Vec<Pos2> = path.points.iter().copied().map(pos).collect();
-                    let stroke = Stroke::new(path.line_width, color32(path.color));
-                    match (path.closed, path.fill) {
-                        (true, fill) => painter.add(egui::Shape::convex_polygon(
-                            points,
-                            fill.map_or(Color32::TRANSPARENT, color32),
-                            stroke,
-                        )),
-                        (false, _) => painter.add(egui::Shape::line(points, stroke)),
-                    };
-                }
-                Mark::Circle(circle) => {
-                    let (center, radius) = (pos(circle.center), circle.radius / ppp);
-                    if let Some(fill) = circle.fill {
-                        painter.circle_filled(center, radius, color32(fill));
-                    }
-                    let stroke = Stroke::new(circle.line_width, color32(circle.color));
-                    painter.circle_stroke(center, radius, stroke);
-                }
-                Mark::Text((at, text, color)) => {
-                    painter.text(
-                        pos(*at),
-                        egui::Align2::LEFT_TOP,
-                        text,
-                        egui::FontId::proportional(13.0),
-                        color32(*color),
-                    );
-                }
-                Mark::SceneLine(line) => {
-                    let stroke = (line.width, color32(line.color));
-                    ctx.scene().line(point(line.a), point(line.b), stroke);
-                }
-                Mark::SceneMarker(marker) => {
-                    let center = point(marker.center);
-                    ctx.scene()
-                        .marker(center, marker.radius, color32(marker.color));
-                }
-            }
-        }
+        draw_marks(&self.marks, ctx.painter(), ctx.scene(), ctx.response().rect);
     }
 }
 
 impl Tool for WasmTool {
     fn name(&self) -> &str {
-        &self.info.name
+        &self.spec.name
     }
 
     fn shortcut(&self) -> Option<egui::Key> {
@@ -651,22 +868,22 @@ impl Tool for WasmTool {
     }
 
     fn icon(&self) -> &str {
-        self.icon
+        self.spec.icon
     }
 
     fn role(&self) -> Role {
-        self.role
+        self.spec.role
     }
 
     fn hint(&self) -> Option<String> {
         match self.instance.broken() {
             Some(why) => Some(format!("The plugin stopped ({why})")),
-            None => self.info.hint.clone(),
+            None => self.look().hint,
         }
     }
 
     fn shared_options(&self) -> SharedOptions {
-        if self.info.selects {
+        if self.look().selects {
             SharedOptions::SELECTION
         } else {
             SharedOptions::NONE
@@ -676,25 +893,27 @@ impl Tool for WasmTool {
     fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
         let indices = indices(hits, doc.states().len());
         // Its edit is made by the plugin's frame hook, later in the frame.
-        let (name, id) = (&self.info.name, &self.info.id);
-        self.instance.ask_hits(name, id, indices, doc);
+        let (name, id) = (&self.spec.name, &self.spec.id);
+        self.instance.ask_hits(name, id, indices);
         None
     }
 
-    fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
+    fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if self.instance.broken().is_some() {
             return;
         }
-        let changes = self.instance.changes.get();
-        let ask = || self.instance.ask_options(&self.info.id);
+        if let Some(label) = self.takes(Command::Apply)
+            && (ui.button(label).clicked() || std::mem::take(&mut self.apply_pressed))
+        {
+            self.send_command(Command::Apply);
+        }
+        let changes = (self.instance.changes.get(), host::revision(ctx.document()));
+        let ask = || self.instance.ask_options(&self.spec.id);
         self.asking_options.ask_for(changes, ask);
         if let Some(answer) = self.asking_options.answer() {
-            self.options = match answer {
-                Ok(widgets) => check(&widgets).map(|()| widgets),
-                Err(e) => Err(e.to_string()),
-            };
+            self.options = answer.map_err(|e| e.to_string());
             match &mut self.options {
-                Ok(widgets) => self.images.update(ui.ctx(), &self.info.name, widgets),
+                Ok(widgets) => self.images.update(ui.ctx(), &self.spec.name, widgets),
                 Err(_) => self.images = Images::default(),
             }
         }
@@ -705,40 +924,61 @@ impl Tool for WasmTool {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
-        for event in &events {
-            // A trap is logged, and switches the plugin off.
-            self.instance.set_option(&self.info.id, event);
+        for event in events {
+            let dragged = self.gizmo_dragged();
+            let answer = (self.instance).ask_set_option(&self.spec.id, event, dragged);
+            self.answers.push_back(answer);
         }
     }
 
     fn save_settings(&self) -> Option<String> {
         let saved = self
             .instance
-            .saved_settings(&Owner::Tool(self.info.id.clone()))?;
-        kept_settings(saved, &self.info.name)
+            .saved_settings(&Owner::Tool(self.spec.id.clone()))?;
+        kept_settings(saved, &self.spec.name)
     }
 
-    /// The keys it asked for, all claimed. The WIT gives them no
-    /// descriptions, so they show in the Controls window only.
+    /// The keys it asked for, all claimed, with what they do; and the
+    /// commands it takes in place of the app, with their labels.
     fn keys(&self) -> Vec<ToolKey> {
-        self.keys
+        let mut keys: Vec<ToolKey> = self
+            .spec
+            .keys
             .iter()
-            .map(|&(key, _)| ToolKey::new(key, "").claimed())
-            .collect()
+            .map(|(key, _, does)| ToolKey::new(*key, does.as_str()).claimed())
+            .collect();
+        for (command, label) in self.look().takes {
+            keys.push(match command {
+                Command::Undo => ToolKey::undo(label),
+                Command::Redo => ToolKey::shortcut(
+                    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y),
+                    label,
+                ),
+                Command::Cancel => ToolKey::new(egui::Key::Escape, label),
+                Command::Apply => ToolKey::new(egui::Key::Enter, label).claimed(),
+            });
+        }
+        keys
     }
 
-    /// Takes the events of the keys it asked for out of egui's input,
-    /// before the app's shortcuts see them, but not those with Ctrl (or
-    /// Cmd) held: the app's combos stay the app's.
+    /// Takes the events of the keys it asked for (and Enter while it takes
+    /// "apply") out of egui's input, before the app's shortcuts see them,
+    /// but not those with Ctrl (or Cmd) held: the app's combos stay the
+    /// app's.
     fn claim_keys(&mut self, ctx: &egui::Context) {
         // Last frame's are stale if `update` wasn't called.
         self.claimed.clear();
-        if self.keys.is_empty() || self.instance.broken().is_some() {
+        self.apply_pressed = false;
+        if self.instance.broken().is_some() {
+            return;
+        }
+        let applies = self.takes(Command::Apply).is_some();
+        if self.spec.keys.is_empty() && !applies {
             return;
         }
         ctx.input_mut(|i| {
             // `retain` keeps the events the closure returns true for. The
-            // closure reads `self.keys` and pushes to `self.claimed`: two
+            // closure reads `self.spec` and pushes to `self.claimed`: two
             // fields, which a closure borrows one by one, so reading one
             // while changing the other is fine.
             i.events.retain(|event| {
@@ -753,8 +993,15 @@ impl Tool for WasmTool {
                     return true;
                 };
                 let ctrl = modifiers.ctrl || modifiers.command || modifiers.mac_cmd;
-                match self.keys.iter().find(|(k, _)| k == key) {
-                    Some(&(_, name)) if !ctrl => {
+                if ctrl {
+                    return true;
+                }
+                if applies && *key == egui::Key::Enter {
+                    self.apply_pressed |= *pressed && !*repeat;
+                    return false;
+                }
+                match self.spec.keys.iter().find(|(k, ..)| k == key) {
+                    Some(&(_, name, _)) => {
                         self.claimed.push(Claimed {
                             name,
                             pressed: *pressed,
@@ -763,7 +1010,7 @@ impl Tool for WasmTool {
                         });
                         false
                     }
-                    _ => true,
+                    None => true,
                 }
             });
         });
@@ -772,10 +1019,11 @@ impl Tool for WasmTool {
     fn load_settings(&mut self, saved: &str) {
         // Counts as a change, so the options shown are asked for again. A
         // trap is logged, and switches the plugin off.
-        self.instance.load_tool_settings(&self.info.id, saved);
+        self.instance.load_tool_settings(&self.spec.id, saved);
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
+        self.drag_cancelled = false;
         // Those that came since the last frame, before what's sent now.
         self.do_answers(ctx);
         // Taken by `claim_keys` this frame; dropped while edits can't be
@@ -796,7 +1044,7 @@ impl Tool for WasmTool {
         if !self.gizmo_dragged()
             && let Some((kind, at)) = self.pointer_event(ctx)
         {
-            if matches!(kind, PointerKind::Hover | PointerKind::Drag) && !self.answers.is_empty() {
+            if matches!(kind, InputKind::Hover | InputKind::Drag) && !self.answers.is_empty() {
                 // Sent once the plugin has answered, unless a newer move
                 // replaces it, or a press, release or leave makes it moot.
                 self.held = Some((kind, at));
@@ -827,11 +1075,45 @@ impl Tool for WasmTool {
         }
     }
 
+    /// While it takes "cancel": sends it once, for the drag Escape dropped,
+    /// and keeps drawing its marks; otherwise deactivates, as the app's
+    /// tools do.
+    fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
+        if self.takes(Command::Cancel).is_none() {
+            self.deactivate();
+            return;
+        }
+        if !self.drag_cancelled {
+            self.drag_cancelled = true;
+            // The press is over for the tool: no release follows it.
+            self.pressed = false;
+            self.last = None;
+            self.held = None;
+            self.send_command(Command::Cancel);
+        }
+        self.do_answers(ctx);
+        self.draw_marks(ctx);
+    }
+
+    fn cancel(&mut self) -> bool {
+        self.queue_command(Command::Cancel)
+    }
+
+    fn undo(&mut self) -> bool {
+        self.queue_command(Command::Undo)
+    }
+
+    fn redo(&mut self) -> bool {
+        self.queue_command(Command::Redo)
+    }
+
     fn deactivate(&mut self) {
         self.claimed.clear();
+        self.apply_pressed = false;
         self.last = None;
         self.pressed = false;
         self.held = None;
+        self.drag_cancelled = false;
         self.marks.clear();
         self.marks_asked = None;
         // A drag under way ends without `done`: the tool drops what's half
@@ -845,19 +1127,32 @@ impl Tool for WasmTool {
         // The plugin's answers still to come are made by its frame hook:
         // their edits only, as the rest is the active tool's.
         let answers = self.answers.drain(..);
-        self.instance.leave_answers(&self.info.name, answers);
-        self.instance.deactivate(&self.info.id);
+        self.instance.leave_answers(&self.spec.name, answers);
+        self.instance.deactivate(&self.spec);
     }
 }
 
-/// The glyph of Phosphor icon `name` ("arrows-out" is `ARROWS_OUT`); a
-/// puzzle piece for none, or one that isn't there.
-pub(crate) fn icon(name: Option<&str>) -> &'static str {
-    let wanted = name.map(|n| n.to_uppercase().replace('-', "_"));
+impl WasmTool {
+    /// Sends `command` if the tool takes it now, with the document as the
+    /// frame leaves it; says whether it does. Its answer is done in the
+    /// tool's next `update`.
+    fn queue_command(&mut self, command: Command) -> bool {
+        if self.takes(command).is_none() || self.instance.broken().is_some() {
+            return false;
+        }
+        self.send_command(command);
+        true
+    }
+}
+
+/// The glyph of Phosphor icon `name` ("arrows-out" is `ARROWS_OUT`), if
+/// the app has it.
+pub(crate) fn icon_named(name: &str) -> Option<&'static str> {
+    let wanted = name.to_uppercase().replace('-', "_");
     icons::ICONS
         .iter()
-        .find(|(n, _)| Some(*n) == wanted.as_deref())
-        .map_or(icons::PUZZLE_PIECE, |&(_, glyph)| glyph)
+        .find(|(n, _)| *n == wanted)
+        .map(|&(_, glyph)| glyph)
 }
 
 /// The key named `name` in the WIT file (in any case), and its name there;
@@ -869,25 +1164,13 @@ pub(crate) fn tool_key(name: &str) -> Option<(egui::Key, &'static str)> {
         .map(|&(name, key)| (key, name))
 }
 
-/// The keys held, as the plugin is told them.
-fn plugin_modifiers(modifiers: egui::Modifiers) -> Modifiers {
-    Modifiers {
-        shift: modifiers.shift,
-        ctrl: modifiers.command,
-        alt: modifiers.alt,
-    }
-}
-
 /// How the viewport sees the scene, as the plugin is told it.
 fn camera(ctx: &ToolContext<'_>) -> Camera {
-    let ppp = ctx.ui().ctx().pixels_per_point();
-    let size = ctx.response().rect.size() * ppp;
-    Camera {
-        view: ctx.view().view.to_cols_array().to_vec(),
-        proj: ctx.view().proj.to_cols_array().to_vec(),
-        size: (size.x, size.y),
-        pixels_per_point: ppp,
-    }
+    camera_of(
+        ctx.view(),
+        ctx.response().rect,
+        ctx.ui().ctx().pixels_per_point(),
+    )
 }
 
 /// The key of a shortcut `letter`, A to Z.
@@ -920,10 +1203,10 @@ fn indices(hits: &[u32], n: usize) -> Vec<u32> {
 
 /// The selection step `stroke` asks for, with the shared `settings`'
 /// "whole Gaussian" and depth limit, and its hits shown painted as
-/// `preview` says (a `tool` stroke's; the app takes it from the step that
+/// `preview` says (a tool's stroke's; the app takes it from the step that
 /// begins one).
 fn step(
-    stroke: PluginStroke,
+    stroke: StrokeRequest,
     settings: &SelectionSettings,
     preview: Option<PaintPreview>,
 ) -> SelectionStep {
@@ -946,15 +1229,15 @@ fn step(
             behind: 0,
         },
     };
-    let purpose = match stroke.purpose {
-        tools::StrokeUse::Select => StrokeUse::Select,
-        tools::StrokeUse::Tool => StrokeUse::Tool {
+    let purpose = match stroke.for_tool {
+        false => StrokeUse::Select,
+        true => StrokeUse::Tool {
             preview,
             faces: false,
         },
     };
     SelectionStep {
-        mode: stroke.mode.into(),
+        mode: stroke.mode,
         whole_gaussian: settings.whole_gaussian,
         depth: match purpose {
             StrokeUse::Select => settings.depth,
@@ -967,73 +1250,24 @@ fn step(
     }
 }
 
-/// Whether `response` can be used: its stroke's numbers finite, its marks
-/// not too many, numbers finite and sizes in range.
-pub(crate) fn check_response(response: &Response) -> Result<(), String> {
+/// Whether `shape` can be used: its numbers finite, a lasso not too long.
+fn check_shape(shape: &ScreenShape) -> Result<(), String> {
     let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
     let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
-    if let Some(stroke) = &response.stroke {
-        let ok = match &stroke.shape {
-            ScreenShape::Rect((a, b)) => pixel(*a) && pixel(*b),
-            ScreenShape::Lasso(points) => {
-                if points.len() > MAX_POINTS {
-                    return Err(format!("a lasso of more than {MAX_POINTS} points"));
-                }
-                points.iter().all(|p| pixel(*p))
+    let ok = match shape {
+        ScreenShape::Rect((a, b)) => pixel(*a) && pixel(*b),
+        ScreenShape::Lasso(points) => {
+            if points.len() > MAX_POINTS {
+                return Err(format!("a lasso of more than {MAX_POINTS} points"));
             }
-            ScreenShape::Capsule((a, b, r)) => pixel(*a) && pixel(*b) && *r >= 0.0 && r.is_finite(),
-            ScreenShape::Click(at) => pixel(*at),
-        };
-        if !ok {
-            return Err("a stroke with a position that isn't a number".into());
+            points.iter().all(|p| pixel(*p))
         }
-    }
-    check_marks(&response.marks)
-}
-
-/// Whether `marks` can be drawn: not too many, numbers finite and sizes in
-/// range.
-pub(crate) fn check_marks(marks: &[Mark]) -> Result<(), String> {
-    let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
-    let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
-    if marks.len() > MAX_SHAPES {
-        return Err(format!("more than {MAX_SHAPES} marks"));
-    }
-    let points: usize = marks
-        .iter()
-        .map(|m| match m {
-            Mark::Path(path) => path.points.len(),
-            _ => 0,
-        })
-        .sum();
-    if points > MAX_POINTS {
-        return Err(format!("paths of more than {MAX_POINTS} points"));
-    }
-    let width = |w: f32| (0.0..=100.0).contains(&w);
-    let color = |(r, g, b, a): (f32, f32, f32, f32)| finite(&[r, g, b, a]);
-    let ok = marks.iter().all(|mark| match mark {
-        Mark::Path(p) => {
-            p.points.iter().all(|q| pixel(*q))
-                && width(p.line_width)
-                && color(p.color)
-                && p.fill.is_none_or(color)
-        }
-        Mark::Circle(c) => {
-            pixel(c.center)
-                && c.radius >= 0.0
-                && c.radius.is_finite()
-                && width(c.line_width)
-                && color(c.color)
-                && c.fill.is_none_or(color)
-        }
-        Mark::Text((at, text, c)) => pixel(*at) && text.len() <= 1000 && color(*c),
-        Mark::SceneLine(line) => line_ok(line) && color(line.color),
-        Mark::SceneMarker(marker) => marker_ok(marker) && color(marker.color),
-    });
-    if ok {
-        Ok(())
-    } else {
-        Err("a mark with a position that isn't a number, or a size out of range".into())
+        ScreenShape::Capsule((a, b, r)) => pixel(*a) && pixel(*b) && *r >= 0.0 && r.is_finite(),
+        ScreenShape::Click(at) => pixel(*at),
+    };
+    match ok {
+        true => Ok(()),
+        false => Err("a stroke with a position that isn't a number".into()),
     }
 }
 
@@ -1051,10 +1285,9 @@ mod tests {
 
     #[test]
     fn icons_and_shortcuts_are_looked_up_by_name() {
-        assert_eq!(icon(Some("eraser")), icons::ERASER);
-        assert_eq!(icon(Some("arrows-out")), icons::ARROWS_OUT);
-        assert_eq!(icon(Some("no such icon")), icons::PUZZLE_PIECE);
-        assert_eq!(icon(None), icons::PUZZLE_PIECE);
+        assert_eq!(icon_named("eraser"), Some(icons::ERASER));
+        assert_eq!(icon_named("arrows-out"), Some(icons::ARROWS_OUT));
+        assert_eq!(icon_named("no such icon"), None);
         assert_eq!(letter_key("x"), Some(egui::Key::X));
         assert_eq!(letter_key("X"), Some(egui::Key::X));
         assert_eq!(letter_key("XY"), None);

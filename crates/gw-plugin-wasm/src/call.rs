@@ -175,8 +175,10 @@ impl Return {
 mod encodings {
     use std::path::Path;
 
+    use gw_plugin_api::gw_core::SelectionMode;
+
     use super::*;
-    use crate::bindings::gausswerk::plugin::types::{SelectionMode, Shader};
+    use crate::Shader;
 
     impl Wire for Call {
         fn put(&self, out: &mut Out) {
@@ -343,13 +345,7 @@ mod encodings {
     impl Wire for Action {
         fn put(&self, out: &mut Out) {
             match self {
-                Self::Select((indices, m, label)) => {
-                    out.u8(0);
-                    out.pod(indices);
-                    out.u8(mode(*m));
-                    out.str(label);
-                }
-                Self::SelectByFilter((shader, m, label)) => {
+                Self::SelectByFilter(shader, m, label) => {
                     out.u8(1);
                     out.put(shader);
                     out.u8(mode(*m));
@@ -368,8 +364,7 @@ mod encodings {
 
         fn get(input: &mut In<'_>) -> WireResult<Self> {
             Ok(match input.u8()? {
-                0 => Self::Select((input.pod()?, get_mode(input)?, input.str()?)),
-                1 => Self::SelectByFilter((input.get()?, get_mode(input)?, input.str()?)),
+                1 => Self::SelectByFilter(input.get()?, get_mode(input)?, input.str()?),
                 2 => Self::SetSplatColors(input.some(In::get)?),
                 3 => Self::Status(input.str()?),
                 n => return Err(format!("action {n}")),
