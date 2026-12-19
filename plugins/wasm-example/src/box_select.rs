@@ -31,9 +31,9 @@ const PLACE: u32 = 0;
 /// The gizmo's handles the options offer: what they're shown as, and
 /// their names in `gizmo.set-handles`.
 const MODES: [(&str, &str); 3] = [
-    ("Move", "translate"),
-    ("Rotate", "rotate"),
-    ("Scale", "scale"),
+    ("Move", names::gizmo_handle::TRANSLATE),
+    ("Rotate", names::gizmo_handle::ROTATE),
+    ("Scale", names::gizmo_handle::SCALE),
 ];
 
 /// Keeps the splats whose centers are inside the box: `param(0..3)` are
@@ -71,18 +71,22 @@ static BOX: Mutex<BoxTool> = Mutex::new(BoxTool {
 
 pub fn register(app: &Registrar) -> Result<(), String> {
     let tool = app.add_tool(ID, "Box Select 3D")?;
-    tool.set_role("select")?;
-    tool.set_icon("cube")?;
+    tool.set_role(names::role::SELECT)?;
+    tool.set_icon(names::icon::CUBE)?;
     tool.set_hint("Click the surface: place a box · Drag the gizmo: move, turn or size it");
     tool.set_selects(true);
-    tool.add_key("enter", "select what's inside")?;
-    tool.add_key("c", "count it")?;
-    tool.add_key("delete", "remove it")?;
+    tool.add_key(names::key::ENTER, "select what's inside")?;
+    tool.add_key(names::key::C, "count it")?;
+    tool.add_key(names::key::DELETE, "remove it")?;
     tool.add_key(
-        "arrow-left",
+        names::key::ARROW_LEFT,
         "nudge the selection (Shift: and what's near it)",
     )?;
-    for arrow in ["arrow-right", "arrow-up", "arrow-down"] {
+    for arrow in [
+        names::key::ARROW_RIGHT,
+        names::key::ARROW_UP,
+        names::key::ARROW_DOWN,
+    ] {
         tool.add_key(arrow, "")?;
     }
     Ok(())
@@ -213,9 +217,9 @@ impl BoxTool {
     /// with `soft` what's within its half width too, and the box with it.
     fn nudge(&mut self, placed: &GizmoTransform, arrow: &str, soft: bool) -> Result<(), String> {
         let (axis, sign) = match arrow {
-            "arrow-left" => (0, -1.0),
-            "arrow-right" => (0, 1.0),
-            "arrow-down" => (1, -1.0),
+            names::key::ARROW_LEFT => (0, -1.0),
+            names::key::ARROW_RIGHT => (0, 1.0),
+            names::key::ARROW_DOWN => (1, -1.0),
             _ => (1, 1.0),
         };
         let (sx, sy, _) = placed.scale;

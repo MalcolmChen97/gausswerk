@@ -88,7 +88,7 @@ impl Plugin for Example {
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
         app.add_panel("layers", "Layers (Example)")?
-            .set_category("scene")?;
+            .set_category(names::category::SCENE)?;
         if cfg!(feature = "misbehave") {
             misbehave::register(app)?;
         }

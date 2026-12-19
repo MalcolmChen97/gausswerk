@@ -38,79 +38,79 @@ const ITEMS: [(&str, &str, &str, &str); 13] = [
     (
         "faint",
         "Select Faint Splats",
-        "edit",
+        names::menu::EDIT,
         "Selects splats less than 10% opaque (worked out in the plugin).",
     ),
     (
         "brighter",
         "Select Brighter than Average",
-        "edit",
+        names::menu::EDIT,
         "Selects splats brighter than the average (on the GPU).",
     ),
     (
         "brightest",
         "Select Brightest 10%",
-        "edit",
+        names::menu::EDIT,
         "Selects the brightest tenth of the splats (in the background, then on the GPU).",
     ),
     (
         "by-opacity",
         "Color by Opacity",
-        "view",
+        names::menu::VIEW,
         "Draws faint splats blue and opaque ones red, or as they are again.",
     ),
     (
         "delete-faint",
         "Delete Faint Splats",
-        "edit",
+        names::menu::EDIT,
         "Deletes splats less than 10% opaque.",
     ),
     (
         "grey",
         "Grey Out Selection",
-        "edit",
+        names::menu::EDIT,
         "Makes the selected splats mid grey from every side.",
     ),
     (
         "axes",
         "Add Axis Splats",
-        "edit",
+        names::menu::EDIT,
         "Adds a layer of red, green and blue splats along the axes.",
     ),
     (
         "soften",
         "Soften View-Dependent Color",
-        "edit",
+        names::menu::EDIT,
         "Halves how much the selected splats' color changes with the view.",
     ),
     (
         "hide-others",
         "Hide Other Layers",
-        "view",
+        names::menu::VIEW,
         "Hides every layer but the active one, for Show Hidden Layers to show again.",
     ),
     (
         "show-hidden",
         "Show Hidden Layers",
-        "view",
+        names::menu::VIEW,
         "Shows the layers Hide Other Layers hid, and frames the scene.",
     ),
     (
         "golden",
         "Golden Hour",
-        "view",
+        names::menu::VIEW,
         "Lights the scene with a low, warm sun that casts shadows.",
     ),
     (
         "meters",
         "Scale to Meters",
-        "view",
+        names::menu::VIEW,
         "Scales the scene so that its units are meters, once a known length has been measured.",
     ),
     (
         "describe",
         "Describe the Scene",
-        "view",
+        names::menu::VIEW,
         "Says in a passing message what layers there are and how many splats are hidden, locked or deleted.",
     ),
 ];
@@ -124,91 +124,91 @@ const MISBEHAVING: [(&str, &str, &str, &str); 19] = [
     (
         "gpu",
         "GPU Job",
-        "edit",
+        names::menu::EDIT,
         "A job that deletes splat 3, then colors by opacity and selects on the GPU.",
     ),
     (
         "bad-edit",
         "Bad Edit",
-        "edit",
+        names::menu::EDIT,
         "An edit that can't be made.",
     ),
     (
         "delete-select",
         "Delete and Select",
-        "edit",
+        names::menu::EDIT,
         "Deletes splats 3 and 4, then selects 3 to 5.",
     ),
     (
         "layer-edits",
         "Edit Layers",
-        "edit",
+        names::menu::EDIT,
         "Renames, moves, relights, copies and reduces layer 0, and doubles the scene.",
     ),
     (
         "step-edits",
         "Edits in Steps",
-        "edit",
+        names::menu::EDIT,
         "Hides and locks a splat as one step, and deletes one in a step it cancels.",
     ),
     (
         "light-measure",
         "Light and Measure",
-        "edit",
+        names::menu::EDIT,
         "Keeps two measurements, changes and removes them, and brightens by a stop.",
     ),
     (
         "merge-two",
         "Merge Two",
-        "edit",
+        names::menu::EDIT,
         "Merges splats 1 and 2 into one.",
     ),
     (
         "count-brighter",
         "Count Brighter than Grey",
-        "edit",
+        names::menu::EDIT,
         "Counts the splats brighter than grey on the GPU, and says how many.",
     ),
     (
         "paint-bend",
         "Paint and Bend",
-        "edit",
+        names::menu::EDIT,
         "Selects everything, paints splats 1 and 2, lifts the selection and locks splat 1.",
     ),
     (
         "soften-here",
         "Soften Here",
-        "edit",
+        names::menu::EDIT,
         "Soften View-Dependent Color, not in a job.",
     ),
     (
         "ask-app",
         "Ask the App",
-        "view",
+        names::menu::VIEW,
         "Asks for a layer, a tool, a camera move, a transform and a notice.",
     ),
     (
         "heard",
         "Events Heard",
-        "view",
+        names::menu::VIEW,
         "Says what the plugin heard happen.",
     ),
     (
         "describe-job",
         "Describe the Scene in a Job",
-        "view",
+        names::menu::VIEW,
         "Describe the Scene, from a job's copy of the document.",
     ),
     (
         "soften-without",
         "Soften Without SH",
-        "edit",
+        names::menu::EDIT,
         "Soften View-Dependent Color in a job that didn't ask for the higher SH.",
     ),
     (
         "standard-view",
         "Look Down",
-        "view/standard-views",
+        names::menu::VIEW_STANDARD_VIEWS,
         "A standard view of the plugin's own.",
     ),
 ];
@@ -237,8 +237,8 @@ pub fn register(app: &Registrar) -> Result<(), String> {
             // On the tools rail too: deleting faint splats is a step of
             // cleaning up.
             "delete-faint" => {
-                item.set_role("clean-up")?;
-                item.set_icon("broom")?;
+                item.set_role(names::role::CLEAN_UP)?;
+                item.set_icon(names::icon::BROOM)?;
             }
             _ => {}
         }

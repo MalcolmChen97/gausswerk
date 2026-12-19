@@ -46,7 +46,8 @@ only.
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
   panel categories, roles, icons, keys, commands, paint modes, camera moves, gizmo handles,
   settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
-  a set only grows: a name a plugin uses stays.
+  a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
+  its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 
 ## 0.8.0
 

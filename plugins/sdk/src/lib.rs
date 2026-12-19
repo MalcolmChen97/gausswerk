@@ -18,7 +18,7 @@
 //!     }
 //!
 //!     fn register(app: &Registrar) -> Result<(), String> {
-//!         app.add_menu_item("hello", "Say Hello", "edit")?;
+//!         app.add_menu_item("hello", "Say Hello", names::menu::EDIT)?;
 //!         Ok(())
 //!     }
 //!
@@ -48,7 +48,8 @@
 //! work, [`widgets`] and [`viewport`] for what panels and tools show)
 //! are the generated ones, documented in the WIT file. The helpers here
 //! ([`chunks`], [`Reader`], [`to_pixel`] and the rest) are plain Rust on
-//! top of them.
+//! top of them. Where the WIT file names a set by strings (menus, roles,
+//! icons, keys, commands, ...), [`names`] has a constant for each name.
 
 /// The generated bindings: `gausswerk::plugin::*` for what the app
 /// provides (imports), `exports::gausswerk::plugin::*` for what a plugin
@@ -62,6 +63,31 @@ pub mod bindings {
         default_bindings_module: "gausswerk_plugin::bindings",
         export_macro_name: "export_bindings",
     });
+}
+
+/// The names of the sets the WIT file names by strings: a module per set
+/// (menus, panel categories, roles, icons, keys, commands, camera moves,
+/// app events, input kinds, ...), a constant per name, made from
+/// `wit/names.txt` beside the WIT file. A misspelled constant doesn't
+/// compile, where a misspelled string fails only when the app is asked:
+///
+/// ```ignore
+/// tool.set_role(names::role::CLEAN_UP)?;
+/// tool.add_key(names::key::OPEN_BRACKET, "smaller")?;
+/// ```
+///
+/// The app may send a name this version doesn't have (a newer app's event
+/// or input kind), so a `match` on names it sends keeps a `_` arm:
+///
+/// ```ignore
+/// match name.as_str() {
+///     names::command::UNDO => undo(),
+///     names::command::APPLY => apply(),
+///     _ => {}
+/// }
+/// ```
+pub mod names {
+    include!(concat!(env!("OUT_DIR"), "/names.rs"));
 }
 
 pub use bindings::gausswerk::plugin::{
@@ -79,8 +105,8 @@ pub mod prelude {
     pub use crate::viewport::{Camera, InputEvent, InputKind, Mark, Painter};
     pub use crate::widgets::{Event, Picture, Ui, Widget, make_picture};
     pub use crate::{
-        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, read_hits, read_job_result,
-        read_values, selecting, to_pixel,
+        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
+        read_job_result, read_values, selecting, to_pixel,
     };
 }
 
@@ -435,14 +461,15 @@ impl AppEvent {
     pub fn happened(&self) -> Happened {
         let name = self.name();
         let named = || name.clone().unwrap_or_default();
+        use names::event;
         match self.kind().as_str() {
-            "opened" => Happened::Opened(named()),
-            "closed" => Happened::Closed,
-            "edited" => Happened::Edited(named()),
-            "undone" => Happened::Undone(named()),
-            "redone" => Happened::Redone(named()),
-            "saved" => Happened::Saved(named()),
-            "tool-changed" => Happened::ToolChanged(name),
+            event::OPENED => Happened::Opened(named()),
+            event::CLOSED => Happened::Closed,
+            event::EDITED => Happened::Edited(named()),
+            event::UNDONE => Happened::Undone(named()),
+            event::REDONE => Happened::Redone(named()),
+            event::SAVED => Happened::Saved(named()),
+            event::TOOL_CHANGED => Happened::ToolChanged(name),
             kind => Happened::Other(kind.into(), name),
         }
     }
@@ -633,11 +660,11 @@ macro_rules! export {
 
             impl e::answering::Guest for Exports {
                 fn answered(id: u64, doc: &Document) -> Result<(), String> {
-            <P as Plugin>::answered(id, doc)
+                    <P as Plugin>::answered(id, doc)
                 }
             }
 
-            $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
+    $crate::bindings::export_bindings!(Exports with_types_in $crate::bindings);
         };
     };
 }

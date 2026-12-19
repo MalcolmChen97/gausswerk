@@ -795,7 +795,7 @@ impl Plugin for Hello {
     }
 
     fn register(app: &Registrar) -> Result<(), String> {
-        let item = app.add_menu_item("faint", "Select Faint Splats", "edit")?;
+        let item = app.add_menu_item("faint", "Select Faint Splats", names::menu::EDIT)?;
         item.set_hint("Below 10%");
         Ok(())
     }
@@ -821,6 +821,14 @@ item as registered; one kept (in a static) changes it in the plugin's later call
 the plugin, with the error in the log. A menu item names its menu (`"file"`, `"edit"`,
 `"view"`), and a submenu the app has in one after it, as a path (`"view/standard-views"`); `set-needs-selection` greys it
 while nothing is selected, saying why.
+
+Where the contract names a set by strings (menus, roles, icons, keys, commands, camera
+moves, app events, input kinds, ...), `wit/names.txt` beside the WIT file lists each set's
+names, and the SDK's `names` module has a constant for each (`names::role::CLEAN_UP`,
+`names::key::OPEN_BRACKET`): a misspelled constant doesn't compile, where a misspelled
+string fails only when the app is asked (in `register`, refusing the plugin). The app may
+send names newer than the plugin (an event or input kind), so a `match` on them keeps a
+`_` arm.
 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
 `opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layer`s, the
@@ -987,8 +995,8 @@ A plugin built for 0.3.x of the WIT file loads in any app whose contract is that
 or a later 0.3; one built for 0.1 or 0.2 doesn't, and the log says so. Within 0.3 the file
 only grows in ways older plugins don't notice: new functions in an imported interface,
 new methods on a resource, new types, new exported interfaces, and new names where a set
-is named by strings (menus, roles, icons, keys, commands). The WIT file's header says how
-it's shaped for that.
+is named by strings (menus, roles, icons, keys, commands; `wit/names.txt` lists them, and
+a name stays once released). The WIT file's header says how it's shaped for that.
 
 ### Rights
 

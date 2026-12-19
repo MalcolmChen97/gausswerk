@@ -134,7 +134,7 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
         set_layer_visible(layer, true, label)?;
     }
     set_plugin_data(HIDDEN, None, None, label)?;
-    move_camera("frame-scene")?;
+    move_camera(names::camera_move::FRAME_SCENE)?;
     notify(Notice::Done, "Showed the hidden layers")?;
     menu::can_show_hidden(false);
     Ok(())
@@ -146,7 +146,7 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
 pub(crate) fn ask_app() -> Result<(), String> {
     set_active_layer(0)?;
     set_tool(Some("Box Select"))?;
-    move_camera("frame-selection")?;
+    move_camera(names::camera_move::FRAME_SELECTION)?;
     let mut delta = [0.0f32; 16];
     for i in [0, 5, 10, 15] {
         delta[i] = 1.0;

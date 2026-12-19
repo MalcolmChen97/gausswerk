@@ -19,14 +19,13 @@ use std::sync::Mutex;
 
 use gausswerk_plugin::prelude::*;
 
-use crate::box_select;
 use crate::gausswerk::plugin::editing::{StateChange, add_measurement, change_states};
 use crate::gausswerk::plugin::host::Measurement;
 use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfacePick, hide_gizmo, pick_surface,
     redraw, show_gizmo, stroke,
 };
-use crate::thousands;
+use crate::{box_select, thousands};
 
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
 
@@ -91,23 +90,23 @@ const CLICK: u32 = 1;
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let erase = app.add_tool("erase", "Erase Brush")?;
     // On the rail with cleaning up, though it paints.
-    erase.set_role("clean-up")?;
-    erase.set_icon("eraser")?;
+    erase.set_role(names::role::CLEAN_UP)?;
+    erase.set_icon(names::icon::ERASER)?;
     erase.set_hint("Drag: delete the splats (or hide them)");
     erase.set_shortcut("x")?;
-    erase.add_key("[", "smaller")?;
-    erase.add_key("]", "larger")?;
+    erase.add_key(names::key::OPEN_BRACKET, "smaller")?;
+    erase.add_key(names::key::CLOSE_BRACKET, "larger")?;
 
     let band = app.add_tool("band", "Band Select")?;
-    band.set_role("select")?;
-    band.set_icon("rows")?;
+    band.set_role(names::role::SELECT)?;
+    band.set_icon(names::icon::ROWS)?;
     band.set_hint("Drag up or down: select a band across the view");
     band.set_selects(true);
 
     // Not "Measure": the app's own tool has that name.
     let tape = app.add_tool("tape", "Tape Measure")?;
-    tape.set_role("measure")?;
-    tape.set_icon("ruler")?;
+    tape.set_role(names::role::MEASURE)?;
+    tape.set_icon(names::icon::RULER)?;
     tape.set_hint("Click: add a point to the path");
     *TAPE_TOOL.lock().unwrap() = Some(tape);
 
@@ -157,19 +156,19 @@ pub(crate) fn command(tool: String, name: String, _doc: &Document) -> Result<(),
     }
     let mut tape = TAPE.lock().unwrap();
     match name.as_str() {
-        "undo" => {
+        names::command::UNDO => {
             let point = tape.points.pop().ok_or("no point to take back")?;
             tape.taken_back.push(point);
         }
-        "redo" => {
+        names::command::REDO => {
             let point = tape.taken_back.pop().ok_or("no point to put back")?;
             tape.points.push(point);
         }
-        "cancel" => {
+        names::command::CANCEL => {
             tape.points.clear();
             tape.taken_back.clear();
         }
-        "apply" => {
+        names::command::APPLY => {
             keep(&tape.points)?;
             tape.points.clear();
             tape.taken_back.clear();
@@ -487,13 +486,16 @@ fn takes(tape: &Tape) -> Result<(), String> {
         return Ok(());
     };
     let some = !tape.points.is_empty();
-    tool.set_takes("undo", some.then_some("last point"))?;
+    tool.set_takes(names::command::UNDO, some.then_some("last point"))?;
     tool.set_takes(
-        "redo",
+        names::command::REDO,
         (!tape.taken_back.is_empty()).then_some("point back"),
     )?;
-    tool.set_takes("cancel", some.then_some("clear the path"))?;
-    tool.set_takes("apply", (tape.points.len() >= 2).then_some("Keep"))
+    tool.set_takes(names::command::CANCEL, some.then_some("clear the path"))?;
+    tool.set_takes(
+        names::command::APPLY,
+        (tape.points.len() >= 2).then_some("Keep"),
+    )
 }
 
 /// Keeps the path in the scene, as the app's Measure tool keeps what it

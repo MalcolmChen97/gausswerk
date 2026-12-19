@@ -212,7 +212,15 @@ pub fn paint_and_bend(doc: &Document) -> Result<(), String> {
         points.extend([at[0], at[1] + 1.0, at[2]]);
     }
     let still = [1.0, 0.0, 0.0, 0.0];
-    deform(&min, &still, &size, &[2, 2, 2], &points, "linear", "Lift")?;
+    deform(
+        &min,
+        &still,
+        &size,
+        &[2, 2, 2],
+        &points,
+        names::interpolation::LINEAR,
+        "Lift",
+    )?;
 
     selecting::select_set(
         &SplatSet::Mask(vec![0b10]),
