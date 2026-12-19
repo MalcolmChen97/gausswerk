@@ -777,10 +777,12 @@ plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
 required, `menus`, `panels`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
-what the app provides (`host`, `editing`, `job-control`, `tool-control`, `app-control`,
-`requests`). In Rust, write one with the
-`gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate implementing its `Plugin` trait,
-whose methods all have defaults but `name`:
+what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`,
+`job-control`, `tool-control`, `requests`, `widgets`, `viewport`). The plugin tells the app
+things by calling it, on handles the app lends or returns, never by returning records: so
+the contract can grow without breaking plugins built for it (see [Versions](#versions)).
+In Rust, write one with the `gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate
+implementing its `Plugin` trait, whose methods all have defaults but `name`:
 
 ```rust
 use gausswerk_plugin::prelude::*;
@@ -792,67 +794,92 @@ impl Plugin for Hello {
         "Hello".into()
     }
 
-    fn menu_items() -> Vec<MenuItem> {
-        vec![MenuItem::new("faint", "Select Faint Splats", Menu::Edit).hint("Below 10%")]
+    fn register(app: &Registrar) -> Result<(), String> {
+        let item = app.add_menu_item("faint", "Select Faint Splats", "edit")?;
+        item.set_hint("Below 10%");
+        Ok(())
     }
 
-    fn run_menu_item(id: String, doc: &Document) -> Result<Vec<Action>, String> {
+    fn run_menu_item(id: String, doc: &Document) -> Result<(), String> {
         let mut faint = Vec::new();
         for (start, count) in chunks(doc.splat_count()) {
             let opacities = doc.opacities(start, count); // before the sigmoid
             // ...
         }
-        Ok(vec![Action::Select((faint, SelectionMode::Set, "Select Faint Splats".into()))])
+        selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
     }
 }
 
 gausswerk_plugin::export!(Hello);
 ```
 
+`register` runs once, when the plugin loads: each `add-` (menu items, panels, tools, splat
+and mesh formats) returns a handle to set the item up with (a hint, a role and an icon on
+the rail, a tool's keys and shortcut, a format's first bytes). A dropped handle leaves the
+item as registered; one kept (in a static) changes it in the plugin's later calls, as
+`set-enabled`, `set-checked` or a tool's `set-takes` do. An error from `register` refuses
+the plugin, with the error in the log. A menu item names its menu (`"file"`, `"edit"`,
+`"view"`), and a submenu the app has in one after it, as a path (`"view/standard-views"`); `set-needs-selection` greys it
+while nothing is selected, saying why.
+
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
-`opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layers`, the
-`active-layer` and `units-per-meter` whole. A call returns actions (`select`,
-`select-by-filter` with a WGSL rule as in [Running a rule on the
-GPU](#running-a-rule-on-the-gpu), `set-splat-colors`, `status`), and the app makes them
-undoable edits.
+`opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layer`s, the
+`active-layer` and `units-per-meter` whole. While a call runs, the plugin selects
+(`selecting`: `select`, `select-set`, `select-by-filter` with a WGSL rule as in [Running a
+rule on the GPU](#running-a-rule-on-the-gpu)), edits (`editing`), and asks for what isn't
+an edit (`app-control`: `status`, `show-splat-colors`, ...); the app does it all once the
+call returns, the selections and edits as undoable edits.
 
 `plugins/wasm-example` shows every area, and calls every function of the WIT file (its
 `lib.rs` has a table of which module shows what):
 
-- **Panels** (Opacity Filter, in `opacity_filter.rs`): a plugin can't draw with egui, so `view` returns the panel's
-  widgets as data and `update` hears the user's events (the Elm architecture). The plugin
-  owns every value; an event's `done` is false while the user is still dragging, so a
-  plugin can preview on each and make one undoable edit at the end. `view` runs while a
-  frame is drawn and has a short time limit, so do slow work in `update`. Panels can also
-  draw in the scene (`overlay`) and keep settings, and ask the GPU (`brightness.rs`):
-  `requests.ask-hits` (a filter's hits, unselected) and `ask-values` (a number per
-  splat), from `update` or `answered`, return an id, and the answer comes to the plugin's
-  `answered` with it, read there with `requests.hits` and `values` (in the SDK,
-  `Plugin::answered`, `read_hits` and `read_values`). Menu items and tools ask the same
-  way (Box Select 3D's C counts what's in its box): an answer comes whether or not the
-  panel that asked is still shown, or the tool still active.
-- **File formats** (`points.rs`, `meshes.rs`): splat formats add splats to a builder a
-  chunk at a time, mesh formats build a scene piece by piece and may fetch the files next
-  to the one being read. Each call runs in a fresh instance of the plugin, which sees
-  nothing kept from other calls. Point lists keep whether the scene was trained with
-  anti-aliasing (`set-antialiased` reading, `antialiased` writing); the STL writer
-  names each part after its material (`materials`) and logs the textures an STL can't
-  hold (`texture-count`).
+- **Menu items** (`menu.rs`): kept handles change an item later: Color by Opacity is a
+  checked toggle, whose state the plugin holds; Grey Out Selection waits for a selection
+  (`set-needs-selection`); Show Hidden Layers (`scene.rs`) is greyed, saying why, until
+  Hide Other Layers runs. Delete Faint Splats is on the rail too, in Clean up (`set-role`,
+  `set-icon`).
+- **Panels** (Opacity Filter, in `opacity_filter.rs`): a plugin can't draw with egui, so
+  `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
+  `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
+  it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, ...), and `update` hears
+  the user's `event`s (the Elm architecture). The plugin owns every value; an event's
+  `done` is false while the user is still dragging, so a plugin can preview on each and
+  make one undoable edit at the end. `view` runs while a frame is drawn and has a short
+  time limit, so do slow work in `update`: a picture (`make-picture`) is made once and
+  shown by its handle, as the filter's map is, made again only when the document changes.
+  Panels can also draw over the viewport (`overlay`, with the `camera` and a `painter`:
+  lines and markers in the scene, paths, circles and text on the screen), keep settings,
+  and ask the GPU (`brightness.rs`): `requests.ask-hits` (a filter's hits, unselected) and
+  `ask-values` (a number per splat), from `update` or `answered`, return an id, and the
+  answer comes to the plugin's `answered` with it, read there with `requests.hits` and
+  `values` (in the SDK, `Plugin::answered`, `read_hits` and `read_values`). Menu items and
+  tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes
+  whether or not the panel that asked is still shown, or the tool still active.
+- **File formats** (`points.rs`, `meshes.rs`): a format reads its file from a `source`, a
+  piece at a time (in the SDK, a `Reader`, for `std::io`), so a large file needn't fit in
+  the plugin's memory. Splat formats add splats to a builder a chunk at a time, mesh
+  formats build a scene piece by piece and may fetch the files next to the one being
+  read. Each call runs in a fresh instance of the plugin, which sees nothing kept from
+  other calls. A format registered with `set-magic` is picked by its file's first bytes
+  (STL's `solid`), and a mesh format with `set-y-up(false)` writes the scene in its own axes rather than turned to +Y up.
+  Point lists keep whether the scene was trained with anti-aliasing (`set-antialiased`
+  reading, `antialiased` writing); the STL writer names each part after its material
+  (`materials`) and logs the textures an STL can't hold (`texture-count`).
 - **Jobs**: during a call, `start-job` asks for `run-job` to run on a worker thread with
-  progress and Cancel, in a fresh instance on a snapshot of the document. What it
-  returns is done when it finishes, as one undo step (Select Brightest 10%, and Soften
-  View-Dependent Color in `edits.rs`). To hear when it ends, call `requests.ask-job-ended`
-  right after `start-job`: it returns an id, and once the job has ended (its edit and GPU
-  work made) the plugin's `answered` gets it, whoever started the job (a menu item, a
-  panel or a tool), and reads how it ended with `requests.job-ended` (done, failed or
-  cancelled). The job's own instance is gone by then, so it hands its result back with
-  `job-control.hand-back(bytes)`, read in `answered` with `requests.job-result` (in the
-  SDK, `read_job_result`). A job can't ask the GPU itself (it has no `answered`): ask in
-  `answered` for its end, where `ask-hits` and `ask-values` work, or return
-  `select-by-filter` from `run-job`. Isolated Splats (`isolated.rs`) chains all of it:
-  its job hands back the splats it found, `answered` asks the GPU how bright they are
-  and plots that, and its buttons select or delete them by a mask (`select-set`,
-  `change-set-states`).
+  progress and Cancel, in a fresh instance on a snapshot of the document, and returns a
+  `job` handle. What the job selects and edits is done when it finishes, as one undo step
+  (Select Brightest 10%, and Soften View-Dependent Color in `edits.rs`, whose job reads
+  the higher SH: `set-sh-rest`). To hear when it ends, call the handle's `ask-ended`: it
+  returns an id, and once the job has ended (its edit and GPU work made) the plugin's
+  `answered` gets it, whoever started the job (a menu item, a panel or a tool), and reads
+  how it ended with `requests.job-ended` (done, failed or cancelled). The job's own
+  instance is gone by then, so it hands its result back with `job-control.hand-back(bytes)`,
+  read in `answered` with `requests.job-result` (in the SDK, `read_job_result`). A job can't
+  ask the GPU itself (it has no `answered`): ask in `answered` for its end, where `ask-hits`
+  and `ask-values` work, or call `select-by-filter` from `run-job`. Isolated Splats
+  (`isolated.rs`) chains all of it: its job hands back the splats it found, `answered` asks
+  the GPU how bright they are and plots that, and its buttons select or delete them by a
+  mask (`select-set`, `change-set-states`).
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
@@ -860,36 +887,39 @@ undoable edits.
   `move-scene`, `set-units`, `set-setting` (the lighting by name, read with the
   document's `setting`; settings with one label in a row are one undo step, as Golden
   Hour's in `scene.rs`), `add-`, `change-` and `remove-measurement` (read with
-  `measurements`; the Tape Measure keeps what it measured on Enter), `move-selection`
-  and `commit-transform`, `paint-splats`
+  `measurements`), `move-selection` and `commit-transform`, `paint-splats`
   (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
-  `select-set` and `change-set-states` (of a `splat-set`: all, the selected or
-  unselected, a layer's, or a mask), called while a call runs, each made an undoable
-  edit once it returns: the same `gw_core::Edit`s a compiled-in plugin makes. Edits
-  asked for while a step is open (`open-step`, named by its label) are one undo step
-  instead, as Scale to Meters' move and units are; the step closes when its handle is
-  dropped or the call returns, and `cancel` takes its edits back. The
-  Layers panel lists the layers as the app's Layers panel orders them (the document's
-  `layer-order`, which `move-layer` goes by) and offers Apply Crop where a crop is on
-  (`layer-cropped`).
-- **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`,
-  `set-tool`, `set-active-layer`, `move-camera`), done once the call returns. A plugin
-  that exports `events` hears what happens (`on-events`: a scene opened or closed, an
-  edit made, undone or redone, a save, another tool), each a `kind` and maybe a `name`;
-  in the SDK, `Plugin::on_events`, with `AppEvent::happened` saying what each is.
-- **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events rather
-  than frames, and answers with a selection stroke (or one whose hits go to the tool),
-  marks to draw, edits and actions. It can ask for surface picks, preview a stroke's hits
-  and show a transform gizmo (`tool-control`). What it shows can change without a call
-  of its own (a count heard in `answered`, an undo): a plugin that exports `tool-marks`
-  (`Plugin::marks` in the SDK) is asked for the active tool's marks when it's picked and
-  after each change to the document or the plugin, as Box Select 3D shows its count by
-  the box. Its arrow keys nudge what's selected along the box (`move-selection`, with
-  Shift a soft falloff), the box with it. A tool's `group` gives its role on the rail;
-  one whose task is another (an eraser cleans up, though it paints) says so in the
-  `roles` export (`Plugin::tool_roles` in the SDK), as the Erase Brush and Tape Measure
-  do. The same export puts menu items on the rail too, each with a role and an icon
-  (`menu-item-roles`, `Plugin::menu_item_roles`), as Delete Faint Splats is in Clean up.
+  `change-set-states` (of a `splat-set`: all, the selected or unselected, a layer's, or a
+  mask), called while a call runs, each made an undoable edit once it returns: the same
+  `gw_core::Edit`s a compiled-in plugin makes. Edits asked for while a step is open
+  (`open-step`, named by its label) are one undo step instead, as Scale to Meters' move
+  and units are; the step closes when its handle is dropped or the call returns, and
+  `cancel` takes its edits back. The Layers panel lists the layers as the app's Layers
+  panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
+  Apply Crop where a crop is on (the layer's `cropped`).
+- **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `status`,
+  `show-splat-colors`, `set-tool`, `set-active-layer`, `move-camera`), done once the call
+  returns. A plugin that exports `events` hears what happens (`on-event`, once for each: a
+  scene opened or closed, an edit made, undone or redone, a save, another tool), each an
+  `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
+  `AppEvent::happened` saying what it is. It can't ask the app for anything there but
+  changes through kept handles, as Show Hidden Layers is greyed again when a scene closes.
+- **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events (`input`)
+  rather than frames, and answers by calling the app: a selection stroke (`stroke`, whose
+  `stroke-step` can instead hand its hits to the tool, or preview them, as the Erase Brush
+  does), edits, surface picks and a transform gizmo (`tool-control`). It draws its marks
+  when asked (`marks`, with the `camera` and a `painter`, as panels' overlays do): when
+  it's picked, after a call of its own that asks (`redraw`), and after each change to the
+  document or the plugin, as Box Select 3D shows its count by the box; `painter.keep()`
+  keeps those drawn. Box Select 3D's arrow keys nudge what's selected along the box
+  (`move-selection`, with Shift a soft falloff), the box with it. Registering, a tool
+  says its role on the rail (`set-role`: an eraser cleans up, though it paints), its keys
+  for the status bar (`add-key`) and its shortcut. A tool that holds work in progress
+  takes the app's undo, redo, Escape and Enter while it has some (`set-takes` on its kept
+  handle, heard in `command`): the Tape Measure measures a path, where undo takes its last
+  point back, Escape clears it and Enter (or its Keep button) keeps it as a measurement;
+  `deactivate`, when another tool is picked, keeps what's pending, and text marks label
+  each part.
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
@@ -932,10 +962,12 @@ What a plugin in any language needs to know:
   provides (`plugins/wasm-go/wit/world.wit`: the `plugin` world, and `panels`). The
   app looks for each exported interface on its own, so export only what you use. The
   WIT file goes in `wit/deps/` beside it, where `build.sh` copies it.
-- **The document goes back before the call returns.** An export that's lent the
-  document (`borrow<document>`) must drop that handle before it returns, or the call
-  fails ("borrow handles still remain at the end of the call"). Rust's bindings do it
-  when theirs goes out of scope; in Go, each such export starts with `defer doc.Drop()`.
+- **Lent handles go back before the call returns.** An export that's lent a handle (the
+  document, a `ui`, a `painter`, an `event`: any `borrow<..>`) must drop it before it
+  returns, or the call fails ("borrow handles still remain at the end of the call"), as
+  must the handles it got from them and doesn't keep (a `widget`, a `mark`, a `layer`).
+  Rust's bindings do it when theirs go out of scope; in Go, each export starts with
+  `defer doc.Drop()` and the like, and drops what each call returns.
 - **Errors are results.** Return the error of a `result` to show it in a notice.
   A trap (a Go panic, or an exception the bindings don't turn into an error) stops the
   plugin, and the app switches it off.
@@ -951,10 +983,12 @@ JavaScript and TypeScript don't work well yet (`docs/notes/roadmap.md`, Plugin A
 
 ### Versions
 
-A plugin built for 0.2.x of the WIT file loads in any app whose contract is that version
-or a later 0.2; one built for 0.1 doesn't, and the log says so. Within 0.2 the file only
-grows in ways older plugins don't notice: new functions in an imported interface, new
-methods on a resource, new types, new exported interfaces.
+A plugin built for 0.3.x of the WIT file loads in any app whose contract is that version
+or a later 0.3; one built for 0.1 or 0.2 doesn't, and the log says so. Within 0.3 the file
+only grows in ways older plugins don't notice: new functions in an imported interface,
+new methods on a resource, new types, new exported interfaces, and new names where a set
+is named by strings (menus, roles, icons, keys, commands). The WIT file's header says how
+it's shaped for that.
 
 ### Rights
 
@@ -965,11 +999,12 @@ calls:
 
 | Functions imported | Right shown to the user |
 |---|---|
-| any of `host`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
+| any of `host`, `selecting`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
-| `job-control`'s `start-job` | Run work in the background, without a time limit, on a copy of the splats |
+| `job-control`'s `start-job` (and the `job` it returns) | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
+| `registry`'s, `widgets`', `viewport`'s and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders that only run through the functions above |
 | WASI's (from Rust's std or another language's runtime) | Nothing: the host grants none of it but stderr, the time and random numbers, and a filesystem with no folders |
 
 `wasm-tools component wit plugin.wasm` shows what a component imports. What the user

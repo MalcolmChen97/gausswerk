@@ -13,6 +13,37 @@ only.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
   new name or hint from what `&self` can't read.
 
+### Sandboxed plugins
+
+- **Breaking: the plugin contract is now version 0.3.** Plugins built for 0.2 no longer
+  load (the log says which version they were built for); rebuild them against the new
+  `wit/gausswerk.wit` and `gausswerk-plugin` 0.3. A plugin tells the app things by calling
+  it on handles rather than by returning records, so the contract can grow within 0.3
+  without breaking plugins built for it:
+  - `about.register` adds menu items, panels, tools and formats, each `add-` returning a
+    handle that sets it up (hint, role and icon on the rail, a tool's keys and shortcut, a
+    format's first bytes); the functions that listed them (`menu-items`, `panels`, `tools`,
+    `formats`, `mesh-formats`) and the `roles` and `tool-marks` exports are gone.
+  - Calls return nothing but an error: selections are `selecting`'s, and the status line,
+    splat colors and the rest of what actions did are `app-control`'s.
+  - Panels and tools' options build their widgets with a lent `ui` (each a `widget` handle
+    to set up), hear an `event` handle, and show pictures made once (`make-picture`).
+  - Tools hear `input` (pointer and keys in one), stroke with `stroke` and its
+    `stroke-step`, draw with a lent `painter` in `marks` (panels' overlays too), and hear their
+    hits from a `stroke-hits` handle; `key` is gone.
+  - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
+    from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
+- **Menu items change after they're registered**, through their kept handles: their name,
+  hint, a check mark, greyed with why, or greyed until something is selected
+  (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).
+- **A tool's own undo, redo, Escape and Apply**: while it holds work in progress, a tool
+  takes the app's Ctrl+Z, Ctrl+Y, Escape and Enter (`set-takes`, heard in `command`), and
+  hears when another tool is picked (`deactivate`) to keep what's pending.
+- **Panels' overlays draw on the screen too**: given the camera, they draw paths, circles
+  and text over the viewport, as tools' marks do.
+- Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its
+  own axes (`set-y-up(false)`).
+
 ## 0.8.0
 
 ### Added
