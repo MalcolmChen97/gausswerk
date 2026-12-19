@@ -1,5 +1,5 @@
 //! A sandboxed plugin's widgets, as data: built through the `ui` a view
-//! is lent ([`Building`]), checked ([`check`]) and drawn ([`draw`]) for
+//! is lent ([`Building`]), checked ([`check`]) and drawn ([`draw()`]) for
 //! panels and tools' options alike.
 
 use std::collections::HashSet;
