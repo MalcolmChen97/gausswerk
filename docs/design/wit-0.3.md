@@ -210,9 +210,7 @@ streams.
 
 - `splats` (the 3DGS fields), `splat-state` (the four states the document has),
   `selection-mode`, `job-end`, `screen-shape` (a new shape is a new function).
-- `setting-value` and `measurement`, both ways: a setting of a new kind (a vector) or a
-  measurement of a new kind (an angle) would need a new type and functions. Open: add
-  cases now, or carry settings' values as text.
+- `setting-value` and `measurement` (see Decisions).
 
 ## Versions after 0.3
 
@@ -220,14 +218,39 @@ A later minor version refuses every 0.3 plugin unless the host links 0.3 as well
 second set of bindings, glue from each changed 0.3 interface to the current code, and 0.3's
 fixtures in `compat.rs`. Recommended: aim never to need 0.4 (the rules above make that
 realistic), and if one comes, keep 0.3 loading for a stated time (one app release, say),
-written in `docs/plugins.md`'s Versions. Open: whether 0.3 is called 1.0. The component
-model's semver treats 0.x minor and 1.x major alike, so it's only a signal to authors; and a
-rename later is cheap, as the host can link the same code under both names.
+written in `docs/plugins.md`'s Versions. The component model's semver treats 0.x minor and
+1.x major alike, so 1.0 later is only a signal to authors, and cheap: the host can link the
+same code under both names.
+
+## A tool's own undo, redo and Escape
+
+A native tool's `Tool::undo`, `redo` and `cancel` answer `bool` at once, and the app undoes
+the document when the tool doesn't take the key. A sandboxed call answers later, so the
+plugin says beforehand which keys it takes, on its registered `tool` handle, and the host
+routes them without waiting:
+
+```wit
+// In `tool`: while `label` is some, `command` gets `name` instead of the
+// app ("undo", "redo", "cancel" for Escape, "apply" for Enter and an Apply
+// button named `label`); the instruction line shows `label` ("last point").
+set-takes: func(name: string, label: option<string>) -> result<_, string>;
+
+// In `tools`: may edit, as one undo step named by the tool.
+command: func(tool: string, name: string, doc: borrow<document>) -> result<_, string>;
+deactivate: func(tool: string, doc: borrow<document>) -> result<_, string>;
+```
+
+A tool keeps the handle and calls `set-takes` as its own history fills and empties, so
+Ctrl+Z in a tool with nothing of its own to undo undoes the document. `deactivate` may edit,
+which is native's `take_pending`: what the tool holds lands as a step when another tool is
+picked. Escape during a drag is "cancel" too; the tool knows it's dragging. New commands are
+new names.
 
 ## Plan
 
-1. A prototype of the panel builder in the host and the example plugin, measured on the
-   web as above. If wcmp's calls are too slow, the `custom` case is the fallback.
+1. The panel builder in the host and the example plugin first, measured on the web as
+   above, so a slow call shows before the rest is built on it (then: fewer calls per
+   widget, setters folded into arguments).
 2. The whole 0.3 WIT file, reviewed before the host follows.
 3. The host (`gw-plugin-wasm`), with `rights.rs` mapping the new interfaces.
 4. The SDK (`plugins/sdk`, version 0.3.0), the example, the minimal guest and the Go guest.
@@ -235,13 +258,15 @@ rename later is cheap, as the host can link the same code under both names.
    as a 0.3 host refuses 0.2 plugins), `docs/plugins.md`, CHANGELOG.md, and
    `sandboxed-plugin-gaps.md` redone against 0.3.
 
-## Open questions
+## Decisions
 
-- Builder or `custom` case for widgets (the prototype's numbers decide).
-- One `widget` handle for every kind, or a resource per kind.
-- The tool lifecycle (undo, redo, Escape inside a tool, the Ctrl+Z trap) as a new
-  exported interface after 0.3, or a name-taking `tools.command(tool, name)` in 0.3 itself,
-  which the host would start sending names to as each is done.
-- Submenus as names (`"view/standard-views"`) or a call of their own.
-- `setting-value` and `measurement` (above).
-- 0.3 or 1.0.
+- Widgets: the builder, one `widget` handle for every kind.
+- The tool's own undo, redo and Escape are part of 0.3 (above).
+- Submenus are paths of names in the `menu` argument (`"view/standard-views"`), naming the
+  app's menus: no call of their own. A plugin's own submenu comes later as
+  `registrar.add-submenu`, whose id then works in paths.
+- `setting-value` stays as it is: its four kinds cover the lighting's and the view's
+  settings, and a kind with no user yet would be a guess. A new kind comes as a pair of
+  functions. `measurement` stays too: its kind is a name and its points a list, so an angle
+  or an area needs no new type.
+- The version is 0.3, not 1.0.
