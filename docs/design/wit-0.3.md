@@ -43,12 +43,12 @@ gain a kind and whose records can't gain a property. Three ways out:
 | **A `custom(name, bytes)` case** in a record kept otherwise | One call per view; grows without the WIT | An encoding the WIT doesn't describe, written by hand in every language and checked by hand in the host; two ways to make a widget |
 | **Records copied at each change** (`widget-kind2`) | Nothing new to learn | 0.1's `panels2` again; every copy stays in the host for good |
 
-The builder's cost is the one to check before committing to it: natively a host call is
-cheap, on the web (wcmp) each crosses JavaScript. A dragged slider redraws its panel every
-frame (`lib.rs`, "What it costs"), so the measure is a panel of a few hundred widgets
-dragged at 60 fps in the threaded and single-threaded web builds. Keeping a widget's
-common case to one call (the core values as arguments, setters only for the rest) keeps
-the count near the widget count.
+The builder costs a host call per widget, per setter and per dropped `widget` handle.
+Natively a call takes about 0.1 µs; on the web (wcmp, threaded and single-threaded builds
+alike) about 1 µs, as each crosses JavaScript, so a few hundred widgets come to about a
+millisecond per view, and a dragged slider redraws its panel every frame (`lib.rs`, "What
+it costs"). A panel of 370 widgets dragged in headless Edge kept every frame. A widget's
+common case stays one call (the core values as arguments), with setters only for the rest.
 
 Sketch, in an imported interface, as the host implements these:
 
@@ -248,13 +248,10 @@ new names.
 
 ## Plan
 
-1. The panel builder in the host and the example plugin first, measured on the web as
-   above, so a slow call shows before the rest is built on it (then: fewer calls per
-   widget, setters folded into arguments).
-2. The whole 0.3 WIT file, reviewed before the host follows.
-3. The host (`gw-plugin-wasm`), with `rights.rs` mapping the new interfaces.
-4. The SDK (`plugins/sdk`, version 0.3.0), the example, the minimal guest and the Go guest.
-5. `tests/compat.rs` starts from `wit-released/0.3.0.wit` (0.2's copies and fixtures go,
+1. The whole 0.3 WIT file, reviewed before the host follows.
+2. The host (`gw-plugin-wasm`), with `rights.rs` mapping the new interfaces.
+3. The SDK (`plugins/sdk`, version 0.3.0), the example, the minimal guest and the Go guest.
+4. `tests/compat.rs` starts from `wit-released/0.3.0.wit` (0.2's copies and fixtures go,
    as a 0.3 host refuses 0.2 plugins), `docs/plugins.md`, CHANGELOG.md, and
    `sandboxed-plugin-gaps.md` redone against 0.3.
 
