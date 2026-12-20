@@ -360,16 +360,15 @@ background work with a follow-up is a job (below).
 
 ### Events
 
-Tools, panels, menu items and frame hooks each have `on_events(&mut self, events)`,
-called at the start of a frame with what happened since the last call, whether or not
-they're shown or active: a panel that's closed hears of an edit as an open one does.
-An `AppEvent` is `Opened { name }` (a scene became the document, in place of the one
+A frame hook has `on_events(&mut self, events)`, called at the start of a frame with
+what happened since the last call. An `AppEvent` is `Opened { name }` (a scene became the document, in place of the one
 before), `Closed`, `Edited { name }`, `Undone { name }`, `Redone { name }` (by the
 edit's name, as the History panel shows it), `Saved { path }` (as a project) or
 `ToolChanged { tool }`; more kinds may come, so a `match` needs a `_` arm.
 `replaces_document()` and `changes_document()` group them. There's no context in
-`on_events`: note what you need, and act on it in your next `ui`, `update`, `run` or
-`frame`. Dropping what you keep about a document once it's replaced is the usual use;
+`on_events`: note what you need, and act on it in your next `frame`, or in the `ui`,
+`update` or `run` of a tool, panel or menu item the plugin hands the same note when it
+registers both (an `Rc<RefCell<..>>`). Dropping what you keep about a document once it's replaced is the usual use;
 for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
 ### File formats
@@ -730,7 +729,7 @@ images or the document. The example Height Filter's "Show the plane" draws both.
 
 ## Keeping state
 
-**Settings between sessions**: tools, panels and menu items implement `save_settings`
+**Settings between sessions**: tools and panels implement `save_settings`
 and `load_settings`, which the app calls at quit and start. JSON through the re-exported
 serde is easiest:
 

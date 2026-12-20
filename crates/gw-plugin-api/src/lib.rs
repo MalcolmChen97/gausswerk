@@ -132,10 +132,9 @@ pub trait FrameHook {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
-/// What happened in the app, handed to every tool, panel, menu item and
-/// frame hook through their `on_events` (such as [`Panel::on_events`]) at
-/// the start of the frame after it, whether or not they're shown or
-/// active: for acting on what happened, such as dropping what a plugin
+/// What happened in the app, handed to every frame hook through
+/// [`FrameHook::on_events`] at the start of the frame after it: for acting
+/// on what happened, such as dropping what a plugin
 /// keeps about a document once it's closed. For a value worked out from
 /// the document, the kit's `PerEdit` is simpler: it's worked out again
 /// once the document has changed, however it did.

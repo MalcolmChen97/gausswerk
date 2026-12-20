@@ -168,8 +168,8 @@ impl Registry {
         &mut self.frame_hooks
     }
 
-    /// Every tool's, panel's and menu item's settings to keep between
-    /// sessions ([`Tool::save_settings`]), by a key naming its owner.
+    /// Every tool's and panel's settings to keep between sessions
+    /// ([`Tool::save_settings`]), by a key naming its owner.
     pub fn save_settings(&self) -> BTreeMap<String, String> {
         let tools = self
             .tools
@@ -179,13 +179,8 @@ impl Registry {
             .panels
             .iter()
             .map(|p| (settings_key("panel", p.about().name), p.save_settings()));
-        let items = self
-            .menu_items
-            .iter()
-            .map(|m| (settings_key("menu", m.about().name), m.save_settings()));
         tools
             .chain(panels)
-            .chain(items)
             .filter_map(|(key, saved)| Some((key, saved?)))
             .collect()
     }
@@ -193,7 +188,7 @@ impl Registry {
     /// Hands settings saved by [`Self::save_settings`] back to their owners.
     pub fn load_settings(&mut self, saved: &BTreeMap<String, String>) {
         let all = (0..self.tools.len(), 0..self.panels.len());
-        self.load_settings_of(all.0, all.1, 0..self.menu_items.len(), saved);
+        self.load_settings_of(all.0, all.1, saved);
     }
 
     /// As [`Self::load_settings`], for what the plugin registered last
@@ -202,7 +197,7 @@ impl Registry {
     pub fn load_last_plugin_settings(&mut self, saved: &BTreeMap<String, String>) {
         if let Some(last) = self.plugins.last() {
             let (tools, panels) = (last.tools.clone(), last.panels.clone());
-            self.load_settings_of(tools, panels, last.menu_items.clone(), saved);
+            self.load_settings_of(tools, panels, saved);
         }
     }
 
@@ -210,7 +205,6 @@ impl Registry {
         &mut self,
         tools: Range<usize>,
         panels: Range<usize>,
-        menu_items: Range<usize>,
         saved: &BTreeMap<String, String>,
     ) {
         for tool in &mut self.tools[tools] {
@@ -221,11 +215,6 @@ impl Registry {
         for panel in &mut self.panels[panels] {
             if let Some(s) = saved.get(&settings_key("panel", panel.about().name)) {
                 panel.load_settings(s);
-            }
-        }
-        for item in &mut self.menu_items[menu_items] {
-            if let Some(s) = saved.get(&settings_key("menu", item.about().name)) {
-                item.load_settings(s);
             }
         }
     }

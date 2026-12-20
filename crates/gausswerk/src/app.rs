@@ -982,27 +982,19 @@ impl GausswerkApp {
         }
     }
 
-    /// Tells every tool, panel, menu item and frame hook what happened
-    /// since the last call ([`AppEvent`]), whether or not it's shown.
+    /// Tells every frame hook what happened since the last call
+    /// ([`AppEvent`]).
     fn deliver_events(&mut self, ctx: &egui::Context) {
         if self.events.is_empty() {
             return;
         }
         let events = std::mem::take(&mut self.events);
-        for tool in self.registry.tools_mut() {
-            tool.on_events(&events);
-        }
-        for panel in self.registry.panels_mut() {
-            panel.on_events(&events);
-        }
-        for item in self.registry.menu_items_mut() {
-            item.on_events(&events);
-        }
         for hook in self.registry.frame_hooks_mut() {
             hook.on_events(&events);
         }
-        // What they do about them is in the next frame's `ui`s and
-        // `update`s, which wouldn't come without input otherwise.
+        // What they do about them is in the next frame's `frame`s and the
+        // `ui`s and `update`s they share state with, which wouldn't come
+        // without input otherwise.
         ctx.request_repaint();
     }
 

@@ -4,7 +4,7 @@
 use gw_core::Document;
 
 use crate::{
-    Answer, AppEvent, BarButton, EditorContext, OverlayContext, RequestId, Role, ToolContext, icons,
+    Answer, BarButton, EditorContext, OverlayContext, RequestId, Role, ToolContext, icons,
 };
 
 /// A panel: a page, a section of the active object or the outliner, in the
@@ -128,12 +128,6 @@ pub trait Panel {
     /// Settings saved by [`Self::save_settings`] in an earlier session.
     /// They may be from an older version: ignore what doesn't parse.
     fn load_settings(&mut self, _saved: &str) {}
-
-    /// Called at the start of a frame with what happened since the last
-    /// call (see [`AppEvent`]), whether or not the panel is shown. There's no
-    /// document to edit here (after [`AppEvent::Closed`] there's none at
-    /// all): note what's needed and act on it in the next call that has one.
-    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// What a section's row shows besides its title ([`Panel::row`]). Build

@@ -42,6 +42,11 @@ only.
   `receive_blend_cells` and `receive_stamp_cells`: match its `Hits { hits, faces }`,
   `LiveHits { hits, faces }`, `BlendCells(cells)` and `StampCells(cells)` (with a `_` arm,
   as it may grow). Only the edit returned for `Hits` is made.
+- **Breaking: only a frame hook hears what happened**: `Tool::on_events`,
+  `Panel::on_events` and `MenuItem::on_events` are gone. Register a `FrameHook` whose
+  `on_events` notes what you need in state the tool or panel shares with it.
+- **Breaking: `MenuItem::save_settings` and `MenuItem::load_settings` are gone**: keep a
+  menu item's settings in a panel's or tool's.
 - **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer

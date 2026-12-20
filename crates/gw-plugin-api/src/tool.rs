@@ -5,9 +5,7 @@ use gw_core::faces::FaceHits;
 use gw_core::paint::{BlendCells, StampCells};
 use gw_core::{Document, Named};
 
-use crate::{
-    Answer, AppEvent, CommandAction, EditorContext, OverlayContext, RequestId, ToolContext, icons,
-};
+use crate::{Answer, CommandAction, EditorContext, OverlayContext, RequestId, ToolContext, icons};
 
 /// An interactive viewport tool, such as box selection or the move gizmo.
 ///
@@ -168,12 +166,6 @@ pub trait Tool {
     fn redo(&mut self) -> bool {
         false
     }
-
-    /// Called at the start of a frame with what happened since the last
-    /// call (see [`AppEvent`]), whether or not the tool is active. There's no
-    /// document to edit here (after [`AppEvent::Closed`] there's none at
-    /// all): note what's needed and act on it in the next call that has one.
-    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// What the GPU reads back of a stroke a tool made with

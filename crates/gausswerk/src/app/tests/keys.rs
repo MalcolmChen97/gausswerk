@@ -116,33 +116,29 @@ fn the_options_bar_can_notify_and_pick_another_tool() {
     assert!(app.toasts.texts().contains(&"Handed off"));
 }
 
-/// A panel that's never shown, recording the events it's told of.
+/// A frame hook recording the events it's told of.
 #[derive(Default)]
 struct Listener {
     heard: std::rc::Rc<std::cell::RefCell<Vec<gw_plugin_api::AppEvent>>>,
 }
 
-impl gw_plugin_api::Panel for Listener {
-    fn about(&self) -> gw_plugin_api::PanelAbout<'_> {
-        gw_plugin_api::PanelAbout::new("Listener")
-    }
-
-    fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
+impl gw_plugin_api::FrameHook for Listener {
+    fn frame(&mut self, _ui: &egui::Context, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
 
     fn on_events(&mut self, events: &[gw_plugin_api::AppEvent]) {
         self.heard.borrow_mut().extend_from_slice(events);
     }
 }
 
-/// Every plugin component hears what happened, shown or not: an edit, its
-/// undo and redo by name, a tool picked, the scene closed and another opened.
+/// A frame hook hears what happened: an edit, its undo and redo by name, a
+/// tool picked, the scene closed and another opened.
 #[test]
-fn plugins_hear_what_happens_shown_or_not() {
+fn frame_hooks_hear_what_happens() {
     use gw_plugin_api::AppEvent;
     let mut harness = or_skip!(harness());
     let listener = Listener::default();
     let heard = std::rc::Rc::clone(&listener.heard);
-    harness.state_mut().registry.register_panel(listener);
+    harness.state_mut().registry.register_frame_hook(listener);
     harness.step();
     heard.borrow_mut().clear();
 

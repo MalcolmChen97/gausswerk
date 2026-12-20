@@ -1,7 +1,7 @@
 //! Menu items: entries in the app's menus, their shortcuts and clipboard
 //! commands, and how they show in the selection bar.
 
-use crate::{AppEvent, EditorContext, Role, icons};
+use crate::{EditorContext, Role, icons};
 
 /// The app menus that plugins add items to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,19 +35,6 @@ pub trait MenuItem {
 
     /// Runs it: clicked, or its shortcut pressed.
     fn run(&mut self, ctx: &mut EditorContext<'_>);
-
-    /// Settings to keep between sessions, if any, encoded as the plugin
-    /// likes (JSON with the re-exported [`serde_json`] is easiest). The app
-    /// saves them when it quits and hands them back to
-    /// [`Self::load_settings`] on the next start.
-    fn save_settings(&self) -> Option<String> {
-        None
-    }
-
-    /// Settings saved by [`Self::save_settings`] in an earlier session.
-    /// They may be from an older version: ignore what doesn't parse.
-    fn load_settings(&mut self, _saved: &str) {}
-
     /// Called at the start of every frame, before anything asks for its
     /// name or state: for an item whose [`MenuAbout::name`] and
     /// [`MenuAbout::description`]
@@ -55,12 +42,6 @@ pub trait MenuItem {
     /// plugin's, whose changes come from another thread. Nothing by
     /// default.
     fn refresh(&mut self) {}
-
-    /// Called at the start of a frame with what happened since the last
-    /// call (see [`AppEvent`]), whether or not the item is in a menu that is open. There's no
-    /// document to edit here (after [`AppEvent::Closed`] there's none at
-    /// all): note what's needed and act on it in the next call that has one.
-    fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
 /// What a menu item is ([`MenuItem::about`]): how the app names and shows
