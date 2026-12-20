@@ -8,8 +8,17 @@ only.
 
 ## Unreleased
 
+### Changed
+
+- Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
+  commands do; Unhide All and Unlock All are greyed out when it has nothing hidden or locked.
+
 ### Plugin API
 
+- **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
+  `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
+  `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer
+  (`Splats::Layer`, `Faces::Layer`) to change another one's.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
   new name or hint from what `&self` can't read.
 
@@ -48,6 +57,7 @@ only.
   settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
+- `splat-set`'s `all` and `unselected` are the active layer's, in `change-set-states` too.
 
 ### Fixed
 

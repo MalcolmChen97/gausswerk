@@ -400,7 +400,9 @@ The kinds of edit, each documented on `Edit`:
 - selection and states: `Select`, `SetStates` (hide, lock, delete, unhide, unlock), and
   `SelectFaces`, `SetFaceStates`, `SplitOffFaces` for mesh faces. The selection lies in
   the active layer only: `Select` and `SelectFaces` act there (`Set` also clears what's
-  selected elsewhere), and making another layer active clears the selection first;
+  selected elsewhere), and making another layer active clears the selection first. In
+  every edit, `Splats::All` and `Splats::Unselected` (and `Faces`' alike) are the active
+  layer's, as commands work there; name a layer (`Splats::Layer`) for another one's;
 - splats' values: `SetSplats`, with a list per kind of value set (`SplatValues`,
   built with `..Default::default()`), for the selectable ones; `RewriteSplats` sets
   hidden, locked and cropped ones too, for edits that make whole layers over;

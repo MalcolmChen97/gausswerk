@@ -1,8 +1,11 @@
 //! The Edit menu's selection, deletion, hiding and locking commands, with
 //! their shortcuts (as in Blender). Each acts on the selected splats and
-//! mesh faces both, as one undo step.
+//! mesh faces both, as one undo step; those that act on more than the
+//! selection, on the active layer's (`Splats::All` and `Unselected` are
+//! its).
 
-use gw_core::{Edit, Faces, SelectionMode, Splats, StateChange};
+use gw_core::faces::FaceFlag;
+use gw_core::{Edit, Faces, SelectionMode, SplatState, Splats, StateChange};
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{BarButton, EditorContext, Menu, MenuItem, Registry, gw_core, icons};
 
@@ -86,6 +89,44 @@ fn always(_: &EditorContext<'_>) -> bool {
 
 fn has_selection(ctx: &EditorContext<'_>) -> bool {
     ctx.counts().selected > 0 || ctx.face_counts().selected > 0
+}
+
+fn has_hidden(ctx: &EditorContext<'_>) -> bool {
+    let (splats, faces) = (ctx.counts().hidden, ctx.face_counts().hidden);
+    active_layer_has(ctx, splats, faces, SplatState::is_hidden, FaceFlag::Hidden)
+}
+
+fn has_locked(ctx: &EditorContext<'_>) -> bool {
+    let (splats, faces) = (ctx.counts().locked, ctx.face_counts().locked);
+    active_layer_has(ctx, splats, faces, SplatState::is_locked, FaceFlag::Locked)
+}
+
+/// Whether the active layer has splats (`splat_has`) or faces (`flag`)
+/// that are hidden or locked, given how many the whole document has. Asked
+/// only while a menu or the palette lists the item, or its key is pressed:
+/// the document's counts rule most cases out at once, and the look through
+/// the splats stops at the first one.
+fn active_layer_has(
+    ctx: &EditorContext<'_>,
+    splats: usize,
+    faces: usize,
+    splat_has: fn(SplatState) -> bool,
+    flag: FaceFlag,
+) -> bool {
+    let doc = ctx.document();
+    let active = doc.active_layer();
+    let splat = || {
+        doc.states()
+            .iter()
+            .zip(doc.layer_of())
+            .any(|(&s, &l)| usize::from(l) == active && splat_has(s) && !s.is_deleted())
+    };
+    let face = || {
+        doc.flagged_faces(flag)
+            .iter()
+            .any(|(p, bits)| p.key.layer == active && bits.count() > 0)
+    };
+    (splats > 0 && splat()) || (faces > 0 && face())
 }
 
 fn shortcut(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
@@ -248,28 +289,35 @@ fn register_hide(registry: &mut Registry) {
             },
         )
     });
-    registry.register_menu_item(edit(
-        "Hide Unselected",
-        hide,
-        shortcut(Modifiers::SHIFT, Key::H),
-        always,
-        || {
-            let hide = states_of(Splats::Unselected, Faces::Unselected, StateChange::Hide);
-            ("Hide Unselected", hide)
-        },
-    ));
-    registry.register_menu_item(edit(
-        "Unhide All",
-        hide,
-        shortcut(Modifiers::ALT, Key::H),
-        |ctx| ctx.counts().hidden + ctx.face_counts().hidden > 0,
-        || {
-            (
-                "Unhide All",
-                states_of(Splats::All, Faces::All, StateChange::Unhide),
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        hint: Some("Hides the active layer's splats and faces that aren't selected."),
+        ..edit(
+            "Hide Unselected",
+            hide,
+            shortcut(Modifiers::SHIFT, Key::H),
+            always,
+            || {
+                let hide = states_of(Splats::Unselected, Faces::Unselected, StateChange::Hide);
+                ("Hide Unselected", hide)
+            },
+        )
+    });
+    registry.register_menu_item(EditCommand {
+        hint: Some("Shows the active layer's hidden splats and faces again."),
+        disabled_hint: Some("Nothing in the active layer is hidden."),
+        ..edit(
+            "Unhide All",
+            hide,
+            shortcut(Modifiers::ALT, Key::H),
+            has_hidden,
+            || {
+                (
+                    "Unhide All",
+                    states_of(Splats::All, Faces::All, StateChange::Unhide),
+                )
+            },
+        )
+    });
 }
 
 fn register_lock(registry: &mut Registry) {
@@ -289,16 +337,20 @@ fn register_lock(registry: &mut Registry) {
             },
         )
     });
-    registry.register_menu_item(edit(
-        "Unlock All",
-        lock,
-        shortcut(Modifiers::ALT, Key::L),
-        |ctx| ctx.counts().locked + ctx.face_counts().locked > 0,
-        || {
-            (
-                "Unlock All",
-                states_of(Splats::All, Faces::All, StateChange::Unlock),
-            )
-        },
-    ));
+    registry.register_menu_item(EditCommand {
+        hint: Some("Unlocks the active layer's locked splats and faces."),
+        disabled_hint: Some("Nothing in the active layer is locked."),
+        ..edit(
+            "Unlock All",
+            lock,
+            shortcut(Modifiers::ALT, Key::L),
+            has_locked,
+            || {
+                (
+                    "Unlock All",
+                    states_of(Splats::All, Faces::All, StateChange::Unlock),
+                )
+            },
+        )
+    });
 }

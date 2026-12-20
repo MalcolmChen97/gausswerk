@@ -67,7 +67,8 @@ pub enum Edit {
     SelectFaces { faces: Faces, mode: SelectionMode },
     /// Hides, locks or deletes the selectable splats among `splats` (and
     /// deselects them), or unhides or unlocks those that are hidden or
-    /// locked. Deleted splats stay deleted.
+    /// locked. Deleted splats stay deleted. `Splats::All` and
+    /// `Splats::Unselected` are the active layer's.
     SetStates { splats: Splats, change: StateChange },
     /// [`Edit::SetStates`] for mesh faces. Deleting faces takes them out of
     /// their layers' meshes.
@@ -209,8 +210,13 @@ pub enum Splats {
     /// Those whose bit is set, as GPU hits come back: bit `i % 32` of word
     /// `i / 32` for splat `i`. Words past the end count as unset.
     Mask(Vec<u32>),
+    /// Every splat of the active layer ([`Snapshot::active_layer`]): the
+    /// kinds that name splats by what they are across the scene (`All`,
+    /// `Unselected`) are the active layer's, as commands work there
+    /// (`docs/ux-grammar.md`). The others name splats wherever they are.
     All,
     Selected,
+    /// The active layer's unselected splats.
     Unselected,
     /// Those of this layer.
     Layer(usize),
@@ -234,8 +240,10 @@ impl Splats {
 pub enum Faces {
     /// Triangles per placed primitive, as bitsets like [`faces::FaceBits::words`].
     Hits(FaceHits),
+    /// Every face of the active layer, as [`Splats::All`].
     All,
     Selected,
+    /// The active layer's unselected faces.
     Unselected,
     /// Those of this layer.
     Layer(usize),
@@ -1124,9 +1132,9 @@ fn check_layer(doc: &Snapshot, layer: usize) -> Result<(), EditError> {
 /// [`Splats`] checked against a document, for asking which splats it holds.
 enum Members<'a> {
     Bits(Cow<'a, [u32]>),
-    All,
     Selected,
-    Unselected,
+    /// The unselected splats of this layer.
+    UnselectedIn(u16),
     Layer(u16),
 }
 
@@ -1160,9 +1168,9 @@ impl<'a> Members<'a> {
                 }
                 Self::Bits(Cow::Borrowed(words))
             }
-            Splats::All => Self::All,
+            Splats::All => Self::Layer(active_index(doc)?),
             Splats::Selected => Self::Selected,
-            Splats::Unselected => Self::Unselected,
+            Splats::Unselected => Self::UnselectedIn(active_index(doc)?),
             Splats::Layer(layer) => {
                 if *layer >= doc.layers().len() {
                     return Err(EditError::NoLayer(*layer));
@@ -1176,12 +1184,19 @@ impl<'a> Members<'a> {
     fn contains(&self, doc: &Snapshot, i: usize) -> bool {
         match self {
             Self::Bits(words) => words.get(i / 32).is_some_and(|w| w & (1 << (i % 32)) != 0),
-            Self::All => true,
             Self::Selected => doc.states()[i].is_selected(),
-            Self::Unselected => !doc.states()[i].is_selected(),
+            Self::UnselectedIn(layer) => {
+                doc.layer_of()[i] == *layer && !doc.states()[i].is_selected()
+            }
             Self::Layer(layer) => doc.layer_of()[i] == *layer,
         }
     }
+}
+
+/// The active layer's index as [`Snapshot::layer_of`] counts layers.
+fn active_index(doc: &Snapshot) -> Result<u16, EditError> {
+    let active = doc.active_layer();
+    u16::try_from(active).map_err(|_| EditError::NoLayer(active))
 }
 
 impl Faces {
@@ -1201,11 +1216,13 @@ impl Faces {
         let triangles = placed.primitive.triangle_count();
         let selected = || doc.faces().selected.words(&placed.key, triangles);
         let all = || vec![!0; triangles.div_ceil(32)];
+        let active = placed.key.layer == doc.active_layer();
         match self {
             Self::Hits(hits) => hits.get(&placed.key).cloned().unwrap_or_default(),
-            Self::All => all(),
+            Self::All if active => all(),
             Self::Selected => selected(),
-            Self::Unselected => selected().iter().map(|w| !w).collect(),
+            Self::Unselected if active => selected().iter().map(|w| !w).collect(),
+            Self::All | Self::Unselected => Vec::new(),
             Self::Layer(layer) if placed.key.layer == *layer => all(),
             Self::Layer(_) => Vec::new(),
         }
@@ -1948,6 +1965,39 @@ mod tests {
         h.undo(&mut doc);
         h.undo(&mut doc);
         assert_eq!(doc.selected_count(), 40);
+    }
+
+    #[test]
+    fn set_wide_kinds_are_the_active_layers() {
+        let mut doc = doc();
+        doc.set_active_layer(1);
+        let h = &mut History::default();
+        let hidden = |doc: &Document, layer: u16| {
+            (0..doc.len())
+                .filter(|&i| doc.layer_of()[i] == layer && doc.states()[i].is_hidden())
+                .count()
+        };
+        let states = |splats, change| Edit::SetStates { splats, change };
+        let hide = states(Splats::Unselected, StateChange::Hide);
+        apply(h, &mut doc, "Hide Unselected", hide).unwrap();
+        // Layer 1's splats are 40 to 59; every third one is selected.
+        let selected = (40..60).filter(|i| i % 3 == 0).count();
+        assert_eq!((hidden(&doc, 0), hidden(&doc, 1)), (0, 20 - selected));
+        let hide_a = states(Splats::Layer(0), StateChange::Hide);
+        apply(h, &mut doc, "Hide", hide_a).unwrap();
+        let unhide = states(Splats::All, StateChange::Unhide);
+        apply(h, &mut doc, "Unhide All", unhide).unwrap();
+        assert_eq!((hidden(&doc, 0), hidden(&doc, 1)), (40, 0));
+
+        // The mesh layer's faces only while it's active.
+        let hide_faces = || Edit::SetFaceStates {
+            faces: Faces::All,
+            change: StateChange::Hide,
+        };
+        assert_eq!(apply(h, &mut doc, "Hide", hide_faces()), Ok(false));
+        doc.set_active_layer(2);
+        assert_eq!(apply(h, &mut doc, "Hide", hide_faces()), Ok(true));
+        assert!(doc.face_counts().hidden > 0);
     }
 
     #[test]
