@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
-use gw_plugin_api::Registry;
+use gw_plugin_api::{PluginInfo, Registry};
 
 use super::GausswerkApp;
 
@@ -85,46 +85,140 @@ pub(super) struct PluginState {
     /// What the user said about sandboxed plugins' rights (kept in builds
     /// without them too).
     pub(super) approvals: Approvals,
+    /// The Plugins window's tab and search.
+    pub(super) window: PluginsWindow,
     /// The sandboxed plugins found at start-up, loaded or waiting.
     #[cfg(feature = "wasm-plugins")]
     pub(super) sandboxed: super::sandboxed::SandboxedPlugins,
 }
 
+/// The Plugins window's tabs.
+#[cfg(feature = "wasm-plugins")]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum PluginsTab {
+    /// The sandboxed plugins the user installed.
+    #[default]
+    Installed,
+    /// What the app comes with.
+    BuiltIn,
+}
+
+/// What the Plugins window shows: set afresh each time it opens.
+#[derive(Default)]
+pub(super) struct PluginsWindow {
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) tab: PluginsTab,
+    /// What the lists are filtered by.
+    pub(super) search: String,
+}
+
+/// Whether one of `texts` holds `search`, ignoring case: every text does
+/// for an empty one.
+pub(super) fn found<'a>(search: &str, texts: impl IntoIterator<Item = &'a str>) -> bool {
+    let search = search.trim().to_lowercase();
+    search.is_empty() || (texts.into_iter()).any(|text| text.to_lowercase().contains(&search))
+}
+
+/// The names of what `plugin` adds, for searching.
+pub(super) fn names<'a>(plugin: &'a PluginInfo<'_>) -> impl Iterator<Item = &'a str> {
+    let lists = [
+        &plugin.tools,
+        &plugin.panels,
+        &plugin.menu_items,
+        &plugin.formats,
+    ];
+    std::iter::once(plugin.name).chain(lists.into_iter().flatten().copied())
+}
+
+/// What `plugin` adds, a line per kind of thing.
+pub(super) fn adds_ui(ui: &mut egui::Ui, plugin: &PluginInfo<'_>) {
+    let lists = [
+        ("Tools", &plugin.tools),
+        ("Panels", &plugin.panels),
+        ("Menu items", &plugin.menu_items),
+        ("File formats", &plugin.formats),
+    ];
+    for (what, names) in lists {
+        if !names.is_empty() {
+            ui.label(format!("{what}: {}", names.join(", ")));
+        }
+    }
+}
+
+/// A plugin's card in the Plugins window, as wide as the list.
+pub(super) fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::group(ui.style())
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
 impl GausswerkApp {
+    /// Opens the Plugins window on its first tab, with nothing searched
+    /// for.
+    pub(super) fn open_plugins_window(&mut self) {
+        self.windows.plugins = true;
+        self.plugins.window = PluginsWindow::default();
+    }
+
     pub(super) fn plugins_window(&mut self, ctx: &egui::Context) {
         #[cfg(feature = "wasm-plugins")]
         let (mut decision, mut install) = (None, false);
+        let window = &mut self.plugins.window;
         egui::Window::new("Plugins")
             .open(&mut self.windows.plugins)
-            .default_width(360.0)
+            .default_width(400.0)
             .collapsible(false)
             .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    #[cfg(feature = "wasm-plugins")]
+                    gw_plugin_kit::widgets::choice(ui, |ui| {
+                        ui.selectable_value(&mut window.tab, PluginsTab::Installed, "Installed");
+                        ui.selectable_value(&mut window.tab, PluginsTab::BuiltIn, "Built-in");
+                    });
+                    ui.add(
+                        egui::TextEdit::singleline(&mut window.search)
+                            .hint_text("Search")
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+                ui.add_space(4.0);
                 #[cfg(feature = "wasm-plugins")]
-                {
+                if window.tab == PluginsTab::Installed {
                     install = self.plugins.sandboxed.install_ui(ui);
                 }
                 // Every built-in feature is a plugin, so there are many.
                 egui::ScrollArea::vertical()
                     .max_height(480.0)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for plugin in self.registry.plugins() {
-                            ui.strong(plugin.name);
-                            let lists = [
-                                ("Tools", &plugin.tools),
-                                ("Panels", &plugin.panels),
-                                ("Menu items", &plugin.menu_items),
-                                ("File formats", &plugin.formats),
-                            ];
-                            for (what, names) in lists {
-                                if !names.is_empty() {
-                                    ui.label(format!("{what}: {}", names.join(", ")));
-                                }
-                            }
-                            ui.add_space(6.0);
+                        #[cfg(feature = "wasm-plugins")]
+                        if window.tab == PluginsTab::Installed {
+                            decision =
+                                self.plugins
+                                    .sandboxed
+                                    .list_ui(ui, &window.search, &self.registry);
+                            return;
                         }
                         #[cfg(feature = "wasm-plugins")]
-                        {
-                            decision = self.plugins.sandboxed.list_ui(ui);
+                        let installed = self.plugins.sandboxed.installed_keys();
+                        #[cfg(not(feature = "wasm-plugins"))]
+                        let installed: Vec<gw_plugin_api::PluginKey> = Vec::new();
+                        let built_in = (self.registry.plugins())
+                            .filter(|p| !installed.contains(&p.key))
+                            .filter(|p| found(&window.search, names(p)));
+                        let mut any = false;
+                        for plugin in built_in {
+                            any = true;
+                            card(ui, |ui| {
+                                ui.strong(plugin.name);
+                                adds_ui(ui, &plugin);
+                            });
+                        }
+                        if !any {
+                            ui.weak("No plugin matches.");
                         }
                     });
             });

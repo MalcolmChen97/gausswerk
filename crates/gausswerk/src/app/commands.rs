@@ -396,7 +396,7 @@ impl GausswerkApp {
             C::HidePanels => self.toggle_panels(ctx),
             C::Controls => self.windows.controls = true,
             C::Messages => self.windows.messages = true,
-            C::Plugins => self.windows.plugins = true,
+            C::Plugins => self.open_plugins_window(),
             C::Licenses => self.windows.licenses = true,
             C::About => self.windows.about = true,
         }

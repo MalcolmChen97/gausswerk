@@ -287,6 +287,7 @@ impl GausswerkApp {
             plugins: plugins::PluginState {
                 settings: BTreeMap::new(),
                 approvals: plugin_approvals,
+                window: plugins::PluginsWindow::default(),
                 #[cfg(feature = "wasm-plugins")]
                 sandboxed,
             },

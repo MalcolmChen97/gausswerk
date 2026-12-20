@@ -1252,12 +1252,19 @@ mod tests {
     fn list(plugins: SandboxedPlugins) -> Harness<'static, State> {
         Harness::new_ui_state(
             |ui, (plugins, decision): &mut State| {
-                if let Some(d) = plugins.list_ui(ui) {
+                if let Some(d) = plugins.list_ui(ui, "", &Registry::default()) {
                     *decision = Some(d);
                 }
             },
             (plugins, None),
         )
+    }
+
+    /// Whether the Plugins window's switch says the plugin is on.
+    fn switched_on(harness: &Harness<'_, State>) -> bool {
+        use egui_kittest::kittest::NodeT as _;
+        let switch = harness.get_by_label("On");
+        switch.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
     }
 
     /// Clicks `label`, and acts on the decision it makes as the app does:
@@ -1408,10 +1415,10 @@ mod tests {
         // next start leaves it without asking.
         let mut harness = list(plugins);
         harness.run_steps(2);
-        harness.get_by_label(&format!("{NAME} (example.wasm)"));
-        assert!(click(&mut harness, "Don't allow", &mut approvals).is_none());
+        harness.get_by_label(NAME);
+        assert!(click(&mut harness, "On", &mut approvals).is_none());
         harness.run_steps(2);
-        harness.get_by_label("Not loaded: not allowed.");
+        assert!(!switched_on(&harness));
         assert!(approvals[ID].allowed.is_empty());
         let mut registry = Registry::default();
         let plugins = SandboxedPlugins::load(
@@ -1473,11 +1480,11 @@ mod tests {
         assert!(!plugins.asking);
         let mut harness = list(plugins);
         harness.run_steps(2);
-        harness.get_by_label("Not loaded: not allowed.");
-        let started = click(&mut harness, "Allow", &mut approvals);
+        assert!(!switched_on(&harness));
+        let started = click(&mut harness, "On", &mut approvals);
         assert!(matches!(started, Some(Ok(_))));
         harness.run_steps(2);
-        harness.get_by_label("Allowed to:");
+        assert!(switched_on(&harness));
         assert!(
             harness
                 .query_by_label_contains("since you allowed")
@@ -1697,7 +1704,7 @@ mod tests {
         assert_eq!(plugins.remove(0, &mut approvals), None, "removed already");
         let mut harness = list(plugins);
         harness.run_steps(2);
-        assert!(harness.query_by_label("Sandboxed plugins").is_none());
+        harness.get_by_label_contains("No plugins installed");
 
         // Installed again at once, it's asked about as a new plugin.
         let (mut plugins, _) = harness.into_state();
@@ -1745,7 +1752,7 @@ mod tests {
 
         let mut harness = list(plugins);
         harness.run_steps(2);
-        harness.get_by_label("Don't allow").click();
+        harness.get_by_label("On").click();
         harness.run_steps(2);
         let (plugins, decision) = harness.state_mut();
         let decision = decision.take().expect("a decision");
@@ -1753,13 +1760,13 @@ mod tests {
         assert!(matches!(decided, Some(Decided::Unload(k, ref name)) if k == key && name == NAME));
         assert!(approvals[ID].allowed.is_empty());
         harness.run_steps(2);
-        harness.get_by_label("Not loaded: not allowed.");
+        assert!(!switched_on(&harness));
 
         // Allowed again: started from its file, without being asked.
-        let started = click(&mut harness, "Allow", &mut approvals);
+        let started = click(&mut harness, "On", &mut approvals);
         assert_eq!(started, Some(Ok(())));
         harness.run_steps(2);
-        harness.get_by_label("Allowed to:");
+        assert!(switched_on(&harness));
 
         // Not if its file changed meanwhile: that file wasn't allowed.
         let (mut plugins, _) = harness.into_state();

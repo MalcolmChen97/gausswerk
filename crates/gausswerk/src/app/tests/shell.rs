@@ -34,11 +34,23 @@ fn help_menu_lists_plugins() {
     harness.run_steps(2);
     harness.get_by_label("Plugins").click();
     harness.run_steps(2);
+    // It opens on the plugins installed, which can be installed from there;
+    // the built-in ones are on a tab of their own.
+    #[cfg(feature = "wasm-plugins")]
+    {
+        harness.get_by_label("Install plugin…");
+        harness.get_by_label("Built-in").click();
+        harness.run_steps(2);
+    }
     // Each built-in feature is a plugin of its own, listed by name.
     harness.get_by_label("Selection Tools");
-    // Sandboxed plugins can be installed from there.
-    #[cfg(feature = "wasm-plugins")]
-    harness.get_by_label("Install plugin…");
+    harness.get_by_label("Edit Menu");
+    // A search leaves out the plugins whose names, and the names of what
+    // they add, don't hold it.
+    harness.state_mut().plugins.window.search = "box SELECT".into();
+    harness.run_steps(2);
+    harness.get_by_label("Selection Tools");
+    assert!(harness.query_by_label("Edit Menu").is_none());
     let registry = &harness.state().registry;
     let plugin = |name| {
         registry
