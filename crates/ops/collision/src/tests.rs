@@ -288,19 +288,6 @@ fn a_mesh_in_a_cell_with_splats_sets_its_height() {
 }
 
 #[test]
-fn hasher_spreads_neighbouring_cells() {
-    use std::hash::BuildHasher;
-    let hasher = BuildHasherDefault::<CellHasher>::default();
-    let mut low_bits = std::collections::HashSet::new();
-    for x in 0..16 {
-        for z in 0..16 {
-            low_bits.insert(hasher.hash_one(IVec3::new(x, 0, z)) & 0xff);
-        }
-    }
-    assert!(low_bits.len() > 140, "{} distinct", low_bits.len());
-}
-
-#[test]
 fn crouching_fits_under_low_overhangs() {
     // A 1.4 m high slab over x in [1, 3]: too low to stand under.
     let slab = Shape::Plane {

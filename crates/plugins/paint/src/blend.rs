@@ -10,11 +10,9 @@
 //! its average changes smoothly as it moves, and reaches about the blend
 //! radius around it.
 
-use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
-
 use glam::{IVec3, Vec3};
 use gw_core::SplatCloud;
+use gw_core::cells::{CellMap, CellSet};
 use gw_core::encoding::sigmoid;
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
@@ -26,43 +24,6 @@ const CELLS_PER_RADIUS: f32 = 4.0;
 /// cell, a splat's average reaches about `3.5 / CELLS_PER_RADIUS` of the
 /// blend radius.
 const BLUR: f32 = 2.5;
-
-/// A hasher for small integer keys (cells, screen squares): the default
-/// one guards against keys chosen to collide, which none here are, at
-/// several times the cost. The mixing step is rustc-hash's `FxHasher`'s
-/// (Copyright The Rust Project Developers, MIT/Apache-2.0).
-#[derive(Default, Clone, Copy)]
-pub(crate) struct CellHasher(u64);
-
-impl CellHasher {
-    fn add(&mut self, x: u64) {
-        self.0 = (self.0.rotate_left(5) ^ x).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-}
-
-impl Hasher for CellHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.add(u64::from(b));
-        }
-    }
-
-    fn write_i32(&mut self, i: i32) {
-        self.add(u64::from(i as u32));
-    }
-
-    fn write_u32(&mut self, i: u32) {
-        self.add(u64::from(i));
-    }
-
-    fn finish(&self) -> u64 {
-        self.0
-    }
-}
-
-/// A map keyed by cells (or screen squares), with [`CellHasher`].
-pub(crate) type CellMap<K, V> = HashMap<K, V, BuildHasherDefault<CellHasher>>;
-type CellSet = HashSet<IVec3, BuildHasherDefault<CellHasher>>;
 
 /// The sums of a stroke's splats per cell.
 pub(crate) struct Blend {
@@ -143,7 +104,7 @@ impl Blend {
     pub(crate) fn blurred_for(&self, points: &[Vec3]) -> Blurred {
         let kernel = kernel();
         let cell = self.cell;
-        let wanted: CellSet = points
+        let wanted: CellSet<IVec3> = points
             .par_chunks(4096)
             .fold(CellSet::default, |mut wanted, chunk| {
                 let mut last = None;

@@ -28,9 +28,6 @@ mod walker;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
 use glam::{IVec2, IVec3, Quat, Vec3};
 use gw_core::Document;
 use gw_core::cells::AROUND;
@@ -479,37 +476,7 @@ fn parallel_chunks<T: Send>(
         .collect()
 }
 
-/// A hash map keyed by cell or brick indices, with a hash that is much
-/// faster than the default (which resists deliberate collisions, not needed
-/// here).
-type CellMap<V> = HashMap<IVec3, V, BuildHasherDefault<CellHasher>>;
+/// A hash map keyed by cell or brick indices.
+type CellMap<V> = gw_core::cells::CellMap<IVec3, V>;
 /// The same for tiles.
-type TileMap<V> = HashMap<IVec2, V, BuildHasherDefault<CellHasher>>;
-
-#[derive(Default)]
-struct CellHasher(u64);
-
-impl Hasher for CellHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.write_u32(b as u32);
-        }
-    }
-
-    fn write_i32(&mut self, i: i32) {
-        self.write_u32(i as u32);
-    }
-
-    fn write_u32(&mut self, i: u32) {
-        self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x51_7c_c1_b7_27_22_0a_95);
-    }
-
-    fn finish(&self) -> u64 {
-        // The multiply leaves the best-mixed bits on top, but the table
-        // indexes by the low ones: fold them down (MurmurHash3's finalizer).
-        let mut h = self.0;
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        h ^ (h >> 33)
-    }
-}
+type TileMap<V> = gw_core::cells::CellMap<IVec2, V>;

@@ -7,15 +7,11 @@
 //! Samples only crowd neighbours that face about the same way, so the two
 //! sides of a wall thinner than the spacing don't thin each other out.
 
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
 use glam::{IVec3, Vec3};
 use rayon::prelude::*;
 
 use super::Candidate;
-use crate::cells::AROUND;
-use crate::sampling::mix;
+use crate::cells::{AROUND, CellMap};
 
 /// Yuksel's weight exponent α.
 const ALPHA: i32 = 8;
@@ -69,7 +65,7 @@ struct Grid {
     /// Candidate indices, by cell.
     order: Vec<u32>,
     /// Each cell's range in `order`.
-    cells: HashMap<u64, (u32, u32), BuildHasherDefault<CellHasher>>,
+    cells: CellMap<u64, (u32, u32)>,
 }
 
 impl Grid {
@@ -80,7 +76,7 @@ impl Grid {
             .map(|(i, p)| (cell_key(cell_of(p.position, size)), i as u32))
             .collect();
         keyed.par_sort_unstable();
-        let mut cells = HashMap::default();
+        let mut cells = CellMap::default();
         let mut start = 0;
         for run in keyed.chunk_by(|a, b| a.0 == b.0) {
             let end = start + run.len() as u32;
@@ -130,28 +126,6 @@ fn cell_key(c: IVec3) -> u64 {
 fn facing(a: [i8; 3], b: [i8; 3]) -> bool {
     let dot: i32 = (0..3).map(|k| a[k] as i32 * b[k] as i32).sum();
     dot > FACING
-}
-
-/// Hashes cell keys with SplitMix64's finalizer: the standard library's
-/// SipHash guards against crafted keys, which these aren't, at several
-/// times the cost.
-#[derive(Default)]
-struct CellHasher(u64);
-
-impl Hasher for CellHasher {
-    fn finish(&self) -> u64 {
-        self.0
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = mix(self.0 ^ b as u64);
-        }
-    }
-
-    fn write_u64(&mut self, v: u64) {
-        self.0 = mix(self.0 ^ v);
-    }
 }
 
 /// A max-heap of candidate indices by weight, in which a candidate's weight
