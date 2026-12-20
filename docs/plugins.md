@@ -207,24 +207,25 @@ Some conventions every tool keeps:
 Read these for more:
 
 - **Strokes handed to the tool**: a selection step with `purpose: StrokeUse::Tool` keeps
-  its hits (in the active layer, as a selection's) for `receive_hits` instead of selecting
-  them, which returns the edit to make, if any (`Named::new(name, edit, doc)`):
+  its hits (in the active layer, as a selection's) for `Tool::receive` instead of selecting
+  them, as a `StrokeResult::Hits`, for which it returns the edit to make, if any
+  (`Named::new(name, edit, doc)`):
   `crates/plugins/paint`, `crates/plugins/similar`. A panel asks for a filter's hits
   instead (`Request::Hits`, below).
 - **Previewing a stroke**: its `PaintPreview` draws the hit splats painted meanwhile, by
   the brush falloff with a `hardness`; a later step's preview replaces the stroke's. With
   `live: true` on its steps, the tool gets the hits so far every few frames while the
-  stroke goes on, in `receive_live_hits`, for what it previews (its edit still comes from
-  `receive_hits`): Paint's Blend hands over its radius once its first hits are read back.
+  stroke goes on, as `StrokeResult::LiveHits`, for what it previews (its edit still comes
+  with `Hits`): Paint's Blend hands over its radius once its first hits are read back.
 - **Blend and Stamp previews**: a `PaintPreview` with `blend` draws each hit splat moving
   toward the average of the hit splats around it in 3D, over that radius (Paint's Blend,
   whose edit works the same averages out), and `falloff_span` below 1 hits the splats
   around the brush too, at weight 0, for the averages. When the stroke ends,
-  `receive_blend_cells` hands over the cells those averages came from (`BlendCells`:
-  blurred sums per cell), before `receive_hits`, unless the renderer's table had no room
+  `StrokeResult::BlendCells` hands over the cells those averages came from (blurred sums
+  per cell), before `Hits`, unless the renderer's table had no room
   for them all. With `stamp`, each hit splat takes on the colors of the splat seen that
   offset away on screen (Paint's Stamp): at each pixel, the nearest fairly opaque splat, if
-  it's of the stroke's layer. `receive_stamp_cells` hands those over (`StampCells`, whose
+  it's of the stroke's layer. `StrokeResult::StampCells` hands those over (whose
   `source_at` gives a splat's source), unless the renderer had no room for a cell per
   pixel.
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a

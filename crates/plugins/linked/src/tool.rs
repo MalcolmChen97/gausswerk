@@ -15,15 +15,14 @@ use std::sync::Arc;
 
 use gw_plugin_api::egui::{self, Color32, Key, Stroke};
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::mesh::Id;
 use gw_plugin_api::gw_core::{
     DepthLimit, Document, Edit, Named, SelectionMode, SelectionShape, Splats,
 };
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeUse, Tool, ToolAbout,
-    ToolContext, ToolKey, icons, serde_json,
+    EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeResult, StrokeUse, Tool,
+    ToolAbout, ToolContext, ToolKey, icons, serde_json,
 };
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, format_count};
@@ -430,7 +429,7 @@ impl Tool for SeparateTool {
                 .circle_stroke(pos, self.radius, Stroke::new(1.5, color));
         }
 
-        // Painting: a brush stroke whose hits come back to `receive_hits`.
+        // Painting: a brush stroke whose hits come back to `receive`.
         let radius = ctx.points_to_px(self.radius);
         let step = |shape, begin, finish| SelectionStep {
             depth: DepthLimit::SURFACE,
@@ -494,7 +493,10 @@ impl Tool for SeparateTool {
         }
     }
 
-    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
+    fn receive(&mut self, result: StrokeResult<'_>, doc: &Document) -> Option<Named> {
+        let StrokeResult::Hits { hits, .. } = result else {
+            return None;
+        };
         let side = self.reading.take()?;
         let mut splats = Vec::new();
         for (w, &word) in hits.iter().enumerate() {

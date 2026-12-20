@@ -1,10 +1,10 @@
 //! A Blend stroke: its blend radius, worked out from its first hits read
-//! back while it goes on ([`Tool::receive_live_hits`]), which the preview
+//! back while it goes on ([`StrokeResult::LiveHits`]), which the preview
 //! blends over ([`PaintPreview::blend`]), and its edit once it ends: every
 //! splat it hit feeds the averages ([`Blend`]), and those the brush reached
 //! move toward theirs, as the preview showed.
 //!
-//! [`Tool::receive_live_hits`]: gw_plugin_api::Tool::receive_live_hits
+//! [`StrokeResult::LiveHits`]: gw_plugin_api::StrokeResult::LiveHits
 //! [`PaintPreview::blend`]: gw_core::paint::PaintPreview::blend
 
 use glam::{Mat4, Vec3, Vec4};

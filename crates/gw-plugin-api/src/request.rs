@@ -35,7 +35,7 @@ pub struct SelectionStep {
     /// undone first, so the new one starts from the selection it started from.
     pub amend: Option<SelectionKey>,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
-    /// frames while the stroke lasts ([`crate::Tool::receive_live_hits`]),
+    /// frames while the stroke lasts ([`crate::StrokeResult::LiveHits`]),
     /// for what it previews. Read at each step: a stroke stops asking once
     /// it has what it needs (Paint's Blend, once it has its radius).
     pub live: bool,
@@ -84,7 +84,7 @@ pub enum StrokeUse {
     /// Combined with the selection in the step's `mode`.
     #[default]
     Select,
-    /// Handed to the tool that made the stroke ([`crate::Tool::receive_hits`]).
+    /// Handed to the tool that made the stroke ([`crate::Tool::receive`]).
     /// Meanwhile the hit splats are drawn painted with `preview`, if given.
     /// With `faces`, the mesh faces the stroke touches anywhere are handed
     /// over too (hidden and locked ones aren't). As a selection, it hits

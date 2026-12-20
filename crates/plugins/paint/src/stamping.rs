@@ -2,11 +2,11 @@
 //! another splat, its source, seen a fixed offset away on screen, as the
 //! preview showed it ([`PaintPreview::stamp`]). The renderer finds the
 //! sources, in cells across the viewport: when the stroke ends, they come
-//! back ([`Tool::receive_stamp_cells`]), and the edit looks each splat's
+//! back ([`StrokeResult::StampCells`]), and the edit looks each splat's
 //! source up in them.
 //!
 //! [`PaintPreview::stamp`]: gw_core::paint::PaintPreview::stamp
-//! [`Tool::receive_stamp_cells`]: gw_plugin_api::Tool::receive_stamp_cells
+//! [`StrokeResult::StampCells`]: gw_plugin_api::StrokeResult::StampCells
 
 use glam::{Vec2, Vec3};
 use gw_core::paint::StampCells;
@@ -21,7 +21,7 @@ use crate::blending::hit_splats;
 #[derive(Debug, PartialEq)]
 pub(crate) enum NoStamp {
     /// The renderer had no cells for it
-    /// ([`gw_plugin_api::Tool::receive_stamp_cells`]).
+    /// ([`gw_plugin_api::StrokeResult::StampCells`]).
     NoCells,
     /// Where it copies from was outside the view for every splat the brush
     /// reached: the cells hold only what the view shows.

@@ -12,12 +12,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::PaintPreview;
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions, StrokeUse,
-    Tool, ToolAbout, ToolContext, ToolKey, egui, icons,
+    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions,
+    StrokeResult, StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, egui, icons,
 };
 use gw_plugin_kit::plane::SurfaceFit;
 
@@ -658,7 +657,10 @@ impl Tool for WasmTool {
         }
     }
 
-    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
+    fn receive(&mut self, result: StrokeResult<'_>, doc: &Document) -> Option<Named> {
+        let StrokeResult::Hits { hits, .. } = result else {
+            return None;
+        };
         let indices = indices(hits, doc.states().len());
         // Its edit is made by the plugin's frame hook, later in the frame.
         let (name, id) = (&self.spec.name, &self.spec.id);

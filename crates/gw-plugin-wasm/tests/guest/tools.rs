@@ -1,7 +1,7 @@
 //! Tools: strokes, boxes, keys, bad answers, picking the surface, gizmos,
 //! nudges and settings.
 
-use gw_plugin_api::ToolAbout;
+use gw_plugin_api::{StrokeResult, ToolAbout};
 
 use super::*;
 
@@ -212,7 +212,12 @@ impl ToolApp {
         let name = self.tool;
         let tools = self.registry.tools_mut().iter_mut();
         let tool = tools.into_iter().find(|t| t.about().name == name)?;
-        let edit = tool.receive_hits(&bits, &FaceHits::default(), &self.doc);
+        let faces = FaceHits::default();
+        let hits = StrokeResult::Hits {
+            hits: &bits,
+            faces: &faces,
+        };
+        let edit = tool.receive(hits, &self.doc);
         assert!(edit.is_none(), "made by the frame hook");
         // The frame that sends the call, and the next, which does its
         // answer.

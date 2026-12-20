@@ -13,7 +13,9 @@ use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
 use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
-use gw_plugin_api::{Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeUse};
+use gw_plugin_api::{
+    Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeResult, StrokeUse,
+};
 use gw_render::{Falloff, FinishedStroke, HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
@@ -308,17 +310,17 @@ impl GausswerkApp {
             Some(tool) => {
                 let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
                     if let Some(cells) = blend {
-                        t.receive_blend_cells(cells);
+                        t.receive(StrokeResult::BlendCells(cells), doc);
                     }
                     if let Some(cells) = stamp {
-                        t.receive_stamp_cells(StampCells {
-                            origin: pending.render_offset,
-                            ..cells
-                        });
+                        let origin = pending.render_offset;
+                        let cells = StampCells { origin, ..cells };
+                        t.receive(StrokeResult::StampCells(cells), doc);
                     }
                     let faces = pending.faces.as_ref();
                     let faces = faces.map(|f| layer_face_hits(f, pending.layer));
-                    t.receive_hits(&hits, &faces.unwrap_or_default(), doc)
+                    let faces = &faces.unwrap_or_default();
+                    t.receive(StrokeResult::Hits { hits: &hits, faces }, doc)
                 });
                 named.is_some_and(|named| self.edit_if_free(named))
             }
@@ -392,7 +394,8 @@ impl GausswerkApp {
         let faces = pending.faces.as_ref();
         let faces = faces.map(|f| layer_face_hits(f, pending.layer));
         if let Some(t) = self.registry.tools_mut().get_mut(tool) {
-            t.receive_live_hits(&hits, &faces.unwrap_or_default(), doc);
+            let faces = &faces.unwrap_or_default();
+            t.receive(StrokeResult::LiveHits { hits: &hits, faces }, doc);
         }
     }
 

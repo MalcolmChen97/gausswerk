@@ -7,10 +7,10 @@
 //!
 //! The GPU finds the splats under the stroke, as for brush selection, and
 //! the app the faces it touches; when the stroke ends their hits come back
-//! to [`Tool::receive_hits`], which weighs each splat (and face corner) by
+//! to [`Tool::receive`], which weighs each splat (and face corner) by
 //! the brush falloff and makes one undoable edit. A blend works out each
 //! splat's average as the hits come in, during the stroke
-//! ([`Tool::receive_live_hits`]), for the preview to show.
+//! ([`StrokeResult::LiveHits`]), for the preview to show.
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use gw_core::faces::{FaceFlag, FaceHits};
@@ -19,8 +19,8 @@ use gw_core::{DepthLimit, Document, Edit, Named, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    Answer, EditorContext, Request, RequestId, Role, SelectionStep, SharedOptions, StrokeUse, Tool,
-    ToolAbout, ToolContext, ToolKey, glam, gw_core, icons, serde_json,
+    Answer, EditorContext, Request, RequestId, Role, SelectionStep, SharedOptions, StrokeResult,
+    StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, glam, gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 use rayon::prelude::*;
@@ -979,7 +979,27 @@ impl Tool for PaintTool {
         }
     }
 
-    fn receive_live_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) {
+    fn receive(&mut self, result: StrokeResult<'_>, doc: &Document) -> Option<Named> {
+        match result {
+            StrokeResult::Hits { hits, faces } => return self.finished_hits(hits, faces, doc),
+            StrokeResult::LiveHits { hits, .. } => self.live_hits(hits, doc),
+            StrokeResult::BlendCells(cells) => self.blend_cells(cells),
+            StrokeResult::StampCells(cells) => self.stamp_cells(cells),
+            _ => {}
+        }
+        None
+    }
+
+    fn deactivate(&mut self) {
+        // A finished stroke still gets its hits: the app hands them over
+        // even after switching tools.
+        self.stroke = None;
+    }
+}
+
+impl PaintTool {
+    /// Learns the Blend radius from a live stroke's first hits.
+    fn live_hits(&mut self, hits: &[u32], doc: &Document) {
         if let Some(stroke) = &mut self.stroke
             && stroke.learn_blend_radius(hits, doc)
         {
@@ -987,19 +1007,22 @@ impl Tool for PaintTool {
         }
     }
 
-    fn receive_blend_cells(&mut self, cells: BlendCells) {
+    /// Keeps the cells the finished stroke's Blend preview averaged.
+    fn blend_cells(&mut self, cells: BlendCells) {
         if let Some(blending) = self.finished.as_mut().and_then(|s| s.blending.as_mut()) {
             blending.cells = Some(cells);
         }
     }
 
-    fn receive_stamp_cells(&mut self, cells: StampCells) {
+    /// Keeps the cells the finished stroke's Stamp preview copied from.
+    fn stamp_cells(&mut self, cells: StampCells) {
         if let Some(stamping) = self.finished.as_mut().and_then(|s| s.stamping.as_mut()) {
             stamping.cells = Some(cells);
         }
     }
 
-    fn receive_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
+    /// The edit a finished stroke makes, from its hits.
+    fn finished_hits(&mut self, hits: &[u32], faces: &FaceHits, doc: &Document) -> Option<Named> {
         let stroke = self.finished.take()?;
         if stroke.blending.is_some() {
             return stroke.blend_edit(hits, doc);
@@ -1045,12 +1068,6 @@ impl Tool for PaintTool {
             Edit::PaintFaces { faces, paint },
         ]);
         Some(Named::new(name, edit, doc))
-    }
-
-    fn deactivate(&mut self) {
-        // A finished stroke still gets its hits: the app hands them over
-        // even after switching tools.
-        self.stroke = None;
     }
 }
 

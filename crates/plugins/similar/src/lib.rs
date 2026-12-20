@@ -2,7 +2,7 @@
 //! and optionally size, opacity and distance), e.g. all the sky's splats.
 //!
 //! A click samples the splats under the cursor (a small GPU brush stroke
-//! whose hits come back to [`Tool::receive_hits`]), averages them by how
+//! whose hits come back to [`Tool::receive`]), averages them by how
 //! much of each is seen ([`Sample::seen`]), then selects with an attribute
 //! filter built around that ([`Similarity::filter`]).
 //! Changing the tolerances afterwards selects again around the same sample,
@@ -14,12 +14,11 @@ use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
 use gw_core::attributes::{Sample, Similarity};
-use gw_core::faces::FaceHits;
 use gw_core::{Document, Named, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolAbout,
-    ToolContext, glam, gw_core, icons,
+    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeResult, StrokeUse, Tool,
+    ToolAbout, ToolContext, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -333,7 +332,10 @@ impl Tool for SimilarSelect {
         }
     }
 
-    fn receive_hits(&mut self, hits: &[u32], _faces: &FaceHits, doc: &Document) -> Option<Named> {
+    fn receive(&mut self, result: StrokeResult<'_>, doc: &Document) -> Option<Named> {
+        let StrokeResult::Hits { hits, .. } = result else {
+            return None;
+        };
         let Sampling { mode, view } = self.sampling.take()?;
         let mut indices = Vec::new();
         for (w, &word) in hits.iter().enumerate() {

@@ -37,6 +37,11 @@ only.
   `SectionRow` built with `..SectionRow::default()`, in place of `Panel::summary`,
   `Panel::edited` and `Panel::can_reset`: their values are its `summary`, `edited` and
   `resettable`.
+- **Breaking: a tool gets what the GPU read back of its stroke in one `Tool::receive`**,
+  taking a `StrokeResult`, in place of `receive_hits`, `receive_live_hits`,
+  `receive_blend_cells` and `receive_stamp_cells`: match its `Hits { hits, faces }`,
+  `LiveHits { hits, faces }`, `BlendCells(cells)` and `StampCells(cells)` (with a `_` arm,
+  as it may grow). Only the edit returned for `Hits` is made.
 - **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer

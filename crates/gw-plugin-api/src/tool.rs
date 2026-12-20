@@ -48,38 +48,14 @@ pub trait Tool {
         Vec::new()
     }
 
-    /// The hits of a finished stroke this tool made with
-    /// [`crate::StrokeUse::Tool`]: bit `i % 32` of word `i / 32` is set if splat
-    /// `i` was hit; `faces`: the mesh faces it touched, if the stroke asked
-    /// for them. Returns the edit to make, if any, made against `doc`
-    /// ([`Named::new`]).
-    fn receive_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) -> Option<Named> {
+    /// What the GPU read back of a stroke this tool made with
+    /// [`crate::StrokeUse::Tool`] (see [`StrokeResult`] for when each kind
+    /// comes), with the document the stroke was made on. Returns the edit to
+    /// make, made against `doc` ([`Named::new`]), for
+    /// [`StrokeResult::Hits`] alone: the app drops what the others return.
+    fn receive(&mut self, _result: StrokeResult<'_>, _doc: &Document) -> Option<Named> {
         None
     }
-
-    /// The cells the averages of a finished stroke's Blend preview
-    /// ([`gw_core::paint::PaintPreview::blend`]) came from, just before
-    /// [`Self::receive_hits`] has its hits: its edit can take the averages
-    /// from them rather than work them out again. Not called if the
-    /// renderer's table had no room for all of them.
-    fn receive_blend_cells(&mut self, _cells: BlendCells) {}
-
-    /// The cells a finished stroke's Stamp preview
-    /// ([`gw_core::paint::PaintPreview::stamp`]) copied from, just before
-    /// [`Self::receive_hits`] has its hits: its edit takes each splat's
-    /// source from them ([`StampCells::source_at`]), as the preview did.
-    /// Not called if the renderer had no room for a cell per pixel of the
-    /// view, which leaves the stroke without a preview too.
-    fn receive_stamp_cells(&mut self, _cells: StampCells) {}
-
-    /// The hits so far of a live stroke this tool is making
-    /// ([`crate::SelectionStep::live`]), as [`Self::receive_hits`] has
-    /// them: every few frames while it lasts, each read back a frame or two
-    /// behind the pointer, each holding all of the stroke's hits up to then.
-    /// It can't edit then: what it shows meanwhile goes in its preview, and
-    /// its edit comes from [`Self::receive_hits`], which has the last
-    /// hits once the stroke has finished (this isn't called then).
-    fn receive_live_hits(&mut self, _hits: &[u32], _faces: &FaceHits, _doc: &Document) {}
 
     /// The answer to what the tool asked with `id` ([`EditorContext::ask`]),
     /// while it's still the active tool (one that comes after is dropped).
@@ -198,6 +174,44 @@ pub trait Tool {
     /// document to edit here (after [`AppEvent::Closed`] there's none at
     /// all): note what's needed and act on it in the next call that has one.
     fn on_events(&mut self, _events: &[AppEvent]) {}
+}
+
+/// What the GPU reads back of a stroke a tool made with
+/// [`crate::StrokeUse::Tool`], handed to [`Tool::receive`]. When a stroke
+/// ends, its tool gets the cells its preview used, if any, then its hits.
+#[non_exhaustive]
+pub enum StrokeResult<'a> {
+    /// The hits of the finished stroke: bit `i % 32` of word `i / 32` is
+    /// set if splat `i` was hit; `faces`: the mesh faces it touched, if
+    /// the stroke asked for them. The one kind whose edit the app makes.
+    Hits {
+        hits: &'a [u32],
+        faces: &'a FaceHits,
+    },
+    /// The hits so far of a live stroke ([`crate::SelectionStep::live`]),
+    /// as [`Self::Hits`] has them: every few frames while it lasts, each
+    /// read back a frame or two behind the pointer, each holding all of the
+    /// stroke's hits up to then. It can't edit then: what it shows
+    /// meanwhile goes in its preview, and its edit comes with
+    /// [`Self::Hits`], which has the last hits once the stroke has
+    /// finished (this doesn't come then).
+    LiveHits {
+        hits: &'a [u32],
+        faces: &'a FaceHits,
+    },
+    /// The cells the averages of a finished stroke's Blend preview
+    /// ([`gw_core::paint::PaintPreview::blend`]) came from, just before
+    /// its [`Self::Hits`]: its edit can take the averages from them rather
+    /// than work them out again. Doesn't come if the renderer's table had
+    /// no room for all of them.
+    BlendCells(BlendCells),
+    /// The cells a finished stroke's Stamp preview
+    /// ([`gw_core::paint::PaintPreview::stamp`]) copied from, just before
+    /// its [`Self::Hits`]: its edit takes each splat's source from them
+    /// ([`StampCells::source_at`]), as the preview did. Doesn't come if the
+    /// renderer had no room for a cell per pixel of the view, which leaves
+    /// the stroke without a preview too.
+    StampCells(StampCells),
 }
 
 /// What a tool is ([`Tool::about`]): how the app names and shows it.

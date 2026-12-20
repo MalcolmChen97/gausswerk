@@ -80,7 +80,7 @@ pub use self::request::{
 pub use self::settings::{
     CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
 };
-pub use self::tool::{Role, SharedOptions, Tool, ToolAbout, ToolKey};
+pub use self::tool::{Role, SharedOptions, StrokeResult, Tool, ToolAbout, ToolKey};
 pub use self::view::{CameraMove, StandardView, ViewSettings};
 
 /// Adds the icon font to `fonts`, as a fallback for proportional text.
