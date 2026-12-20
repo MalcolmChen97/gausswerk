@@ -10,8 +10,8 @@ use gw_core::primitive::SplatStyle;
 use gw_op_decimate::{Budget, DecimateSettings, decimate_cloud};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{
-    BakeFinish, BakeRequest, CommandAction, EditorContext, JobError, Panel, PanelKind, Progress,
-    RefineRequest, Role, egui, gw_core,
+    BakeFinish, BakeRequest, CommandAction, EditorContext, JobError, Panel, PanelAbout, PanelKind,
+    Progress, RefineRequest, Role, egui, gw_core,
 };
 use gw_plugin_kit::views::{self, RefineSettings, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
@@ -85,24 +85,14 @@ impl Default for BakePanel {
 }
 
 impl Panel for BakePanel {
-    fn title(&self) -> &str {
-        "Mesh to Splats"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::DROP
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Bake a lit mesh layer into a splat layer.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["bake", "convert"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Create)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Create),
+            icon: gw_plugin_api::icons::DROP,
+            description: "Bake a lit mesh layer into a splat layer.",
+            keywords: &["bake", "convert"],
+            ..PanelAbout::new("Mesh to Splats")
+        }
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

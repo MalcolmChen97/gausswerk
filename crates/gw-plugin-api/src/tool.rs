@@ -16,34 +16,9 @@ use crate::{
 /// zoom, Alt + left = as middle), which the tool must leave alone: start
 /// nothing on an Alt + left press or click (the kit's pickers and gizmo do so).
 pub trait Tool {
-    /// Name shown in the UI and used as the undo label of its edits.
-    fn name(&self) -> &str;
-
-    /// Key that activates the tool. Tools may share one (Box, Brush and
-    /// Lasso Select share Q): it first brings back the one of them used
-    /// last, then each press moves on to the next in the strip, Shift +
-    /// the key back to the previous one.
-    fn shortcut(&self) -> Option<egui::Key> {
-        None
-    }
-
-    /// Its button's icon on the rail: one of [`icons`].
-    fn icon(&self) -> &str {
-        icons::WRENCH
-    }
-
-    /// Its role: the group its button is in on the tools rail (the
-    /// commands rail for a command with handles, [`Tool::action`]). More
-    /// by default.
-    fn role(&self) -> Role {
-        Role::More
-    }
-
-    /// What the tool does, in one sentence with its full stop, for its tooltip
-    /// on the tools rail (under its name) and the command palette.
-    fn description(&self) -> Option<&str> {
-        None
-    }
+    /// What the tool is, for the app to show it: its name, icon, role,
+    /// key and the rest, read whenever they're shown.
+    fn about(&self) -> ToolAbout<'_>;
 
     /// How to use the tool with the mouse, shown in the instructions at the
     /// viewport's lower right while it is active, under its name and
@@ -53,12 +28,12 @@ pub trait Tool {
     /// up the color"), for a row of its own; a part without a `: ` is a
     /// line about the tool's state, under its name ("Now mark its
     /// surroundings"), for while it has one.
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         None
     }
 
     /// The keys the tool reads while it's active, each with what it does,
-    /// for the instructions (after [`Tool::hint`]), the rail's tooltip
+    /// for the instructions (after [`Tool::instructions`]), the rail's tooltip
     /// and the Controls window. List the app's keys that do something of
     /// the tool's too, such as Escape for [`Tool::cancel`] and Ctrl+Z for
     /// [`Tool::undo`]. Called every frame, so the list can follow the
@@ -71,27 +46,6 @@ pub trait Tool {
     /// the same.
     fn keys(&self) -> Vec<ToolKey> {
         Vec::new()
-    }
-
-    /// Other words to find it by in the command palette (Ctrl+K), such as
-    /// "trim" for Crop. Its name is always searched.
-    fn keywords(&self) -> &[&str] {
-        &[]
-    }
-
-    /// Which of the options all tools share the app shows in the options bar
-    /// while the tool is active (before the tool's own [`Tool::options_ui`]).
-    /// None by default; [`SharedOptions::SELECTION`] for a tool that selects
-    /// with screen shapes, [`SharedOptions::TRANSFORM`] for one that moves
-    /// splats.
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions::NONE
-    }
-
-    /// Whether selected splats are drawn highlighted while the tool is active.
-    /// A tool that shows colors (like painting) can turn that off.
-    fn shows_selection(&self) -> bool {
-        true
     }
 
     /// The hits of a finished stroke this tool made with
@@ -246,7 +200,61 @@ pub trait Tool {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
-/// The options shared by all tools that [`Tool::shared_options`] can show,
+/// What a tool is ([`Tool::about`]): how the app names and shows it.
+/// Build it from [`ToolAbout::new`] with `..`, so a field added later
+/// keeps its default:
+/// `ToolAbout { icon: icons::LASSO, role: Role::Select, ..ToolAbout::new("Lasso Select") }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToolAbout<'a> {
+    /// Its name, shown in the UI and used as the undo label of its edits.
+    pub name: &'a str,
+    /// Its button's icon on the rail: one of [`icons`]. A wrench by
+    /// default.
+    pub icon: &'a str,
+    /// What it does, in one sentence with its full stop, for its tooltip on
+    /// the tools rail (under its name) and the command palette. Empty (the
+    /// default): none.
+    pub description: &'a str,
+    /// Other words to find it by in the command palette (Ctrl+K), such as
+    /// "trim" for Crop. Its name is always searched.
+    pub keywords: &'a [&'a str],
+    /// Key that activates it. Tools may share one (Box, Brush and Lasso
+    /// Select share Q): it first brings back the one of them used last,
+    /// then each press moves on to the next in the strip, Shift + the key
+    /// back to the previous one. None by default.
+    pub shortcut: Option<egui::Key>,
+    /// Its role: the group its button is in on the tools rail (the commands
+    /// rail for a command with handles, [`Tool::action`]). More by default.
+    pub role: Role,
+    /// Which of the options all tools share the app shows in the options
+    /// bar while it's active (before its own [`Tool::options_ui`]). None by
+    /// default; [`SharedOptions::SELECTION`] for a tool that selects with
+    /// screen shapes, [`SharedOptions::TRANSFORM`] for one that moves
+    /// splats.
+    pub shared_options: SharedOptions,
+    /// Whether selected splats are drawn highlighted while it's active.
+    /// `true` by default; a tool that shows colors (like painting) can turn
+    /// that off.
+    pub shows_selection: bool,
+}
+
+impl<'a> ToolAbout<'a> {
+    /// A tool named `name`, the rest at its defaults.
+    pub const fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            icon: icons::WRENCH,
+            description: "",
+            keywords: &[],
+            shortcut: None,
+            role: Role::More,
+            shared_options: SharedOptions::NONE,
+            shows_selection: true,
+        }
+    }
+}
+
+/// The options shared by all tools that [`ToolAbout::shared_options`] can show,
 /// one `bool` each. Start from a preset and change what differs:
 /// `SharedOptions { whole_gaussian: false, ..SharedOptions::SELECTION }`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

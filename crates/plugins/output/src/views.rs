@@ -8,8 +8,9 @@
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::{
-    ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, egui, icons,
+    ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuAbout, MenuItem,
+    OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
+    ToolContext, egui, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -32,33 +33,16 @@ pub fn next_name(views: &[SavedView]) -> String {
 pub(crate) struct SaveView;
 
 impl MenuItem for SaveView {
-    fn name(&self) -> &str {
-        "Save View"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::View
-    }
-
-    fn group(&self) -> &str {
-        "saved views"
-    }
-
-    fn icon(&self) -> &str {
-        icons::CAMERA_PLUS
-    }
-
-    /// On the tools rail, with the paths: views are kept to render from.
-    fn role(&self) -> Option<Role> {
-        Some(Role::Output)
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Keep the viewport's camera as a view of the scene, to go back to and render from.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["bookmark", "camera", "viewpoint", "shot", "remember"]
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: "saved views",
+            // On the tools rail, with the paths: views are kept to render from.
+            role: Some(Role::Output),
+            icon: icons::CAMERA_PLUS,
+            description: "Keep the viewport's camera as a view of the scene, to go back to and render from.",
+            keywords: &["bookmark", "camera", "viewpoint", "shot", "remember"],
+            ..MenuAbout::new("Save View", Menu::View)
+        }
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
@@ -201,34 +185,24 @@ impl ViewSection {
 }
 
 impl Panel for ViewSection {
-    fn title(&self) -> &str {
-        "Viewpoint"
-    }
-
-    fn icon(&self) -> &str {
-        icons::VIDEO_CAMERA
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("The active view's camera: where it is, what it looks at and how much it takes in.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "view",
-            "camera",
-            "field of view",
-            "fov",
-            "orthographic",
-            "perspective",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::VIEWS,
-            ..Section::new(SectionGroup::Placement)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::VIEWS,
+                ..Section::new(SectionGroup::Placement)
+            }),
+            icon: icons::VIDEO_CAMERA,
+            description: "The active view's camera: where it is, what it looks at and how much it takes in.",
+            keywords: &[
+                "view",
+                "camera",
+                "field of view",
+                "fov",
+                "orthographic",
+                "perspective",
+            ],
+            ..PanelAbout::new("Viewpoint")
+        }
     }
 
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {

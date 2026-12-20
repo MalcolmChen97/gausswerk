@@ -21,8 +21,9 @@ use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
 use gw_plugin_api::{
-    ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Role, Section, SectionGroup,
-    SharedOptions, Tool, ToolContext, ToolKey, TransformTarget, egui, glam, gw_core, icons,
+    ActiveObject, AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Role, Section,
+    SectionGroup, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey, TransformTarget, egui,
+    glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
@@ -148,7 +149,7 @@ impl TransformTool {
         done: bool,
     ) {
         match object {
-            None if done => ctx.commit_transform(delta, self.name()),
+            None if done => ctx.commit_transform(delta, self.about().name),
             None => ctx.preview_transform(delta),
             Some(o) if done => {
                 self.shared.dragged.set(None);
@@ -168,56 +169,40 @@ impl TransformTool {
 }
 
 impl Tool for TransformTool {
-    fn name(&self) -> &str {
-        match self.kind {
-            TransformKind::Move => "Move",
-            TransformKind::Rotate => "Rotate",
-            TransformKind::Scale => "Scale",
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            // W/E/R, as in Maya, 3ds Max, Unity and Unreal.
+            shortcut: Some(match self.kind {
+                TransformKind::Move => egui::Key::W,
+                TransformKind::Rotate => egui::Key::E,
+                TransformKind::Scale => egui::Key::R,
+            }),
+            icon: match self.kind {
+                TransformKind::Move => icons::ARROWS_OUT_CARDINAL,
+                TransformKind::Rotate => icons::ARROW_CLOCKWISE,
+                TransformKind::Scale => icons::ARROWS_OUT,
+            },
+            role: Role::Transform,
+            description: match self.kind {
+                TransformKind::Move => "Moves the selection, or the active object, with a gizmo.",
+                TransformKind::Rotate => "Turns the selection, or the active object, with a gizmo.",
+                TransformKind::Scale => "Scales the selection, or the active object, with a gizmo.",
+            },
+            keywords: match self.kind {
+                TransformKind::Move => &["translate", "grab", "position", "gizmo"],
+                TransformKind::Rotate => &["turn", "orient", "spin", "gizmo"],
+                TransformKind::Scale => &["resize", "size", "gizmo"],
+            },
+            shared_options: SharedOptions::TRANSFORM,
+            ..ToolAbout::new(match self.kind {
+                TransformKind::Move => "Move",
+                TransformKind::Rotate => "Rotate",
+                TransformKind::Scale => "Scale",
+            })
         }
     }
 
-    fn keywords(&self) -> &[&str] {
-        match self.kind {
-            TransformKind::Move => &["translate", "grab", "position", "gizmo"],
-            TransformKind::Rotate => &["turn", "orient", "spin", "gizmo"],
-            TransformKind::Scale => &["resize", "size", "gizmo"],
-        }
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions::TRANSFORM
-    }
-
-    /// W/E/R, as in Maya, 3ds Max, Unity and Unreal.
-    fn shortcut(&self) -> Option<egui::Key> {
-        Some(match self.kind {
-            TransformKind::Move => egui::Key::W,
-            TransformKind::Rotate => egui::Key::E,
-            TransformKind::Scale => egui::Key::R,
-        })
-    }
-
-    fn icon(&self) -> &str {
-        match self.kind {
-            TransformKind::Move => icons::ARROWS_OUT_CARDINAL,
-            TransformKind::Rotate => icons::ARROW_CLOCKWISE,
-            TransformKind::Scale => icons::ARROWS_OUT,
-        }
-    }
-
-    fn role(&self) -> Role {
-        Role::Transform
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some(match self.kind {
-            TransformKind::Move => "Moves the selection, or the active object, with a gizmo.",
-            TransformKind::Rotate => "Turns the selection, or the active object, with a gizmo.",
-            TransformKind::Scale => "Scales the selection, or the active object, with a gizmo.",
-        })
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         if let Some(why) = self.unmoved {
             return Some(why.to_owned());
         }
@@ -595,27 +580,24 @@ fn set_layer_transform(ctx: &mut EditorContext<'_>, name: &str, transform: Trs) 
 }
 
 impl Panel for TransformPanel {
-    fn title(&self) -> &str {
-        "Placement"
-    }
-
-    fn icon(&self) -> &str {
-        icons::ARROWS_OUT_CARDINAL
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Exact position, rotation and scale of the selection or layer.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "transform",
-            "numbers",
-            "position",
-            "rotation",
-            "scale",
-            "pivot",
-        ]
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::LAYERS | AppliesTo::MESH_NODES,
+                ..Section::new(SectionGroup::Placement)
+            }),
+            icon: icons::ARROWS_OUT_CARDINAL,
+            description: "Exact position, rotation and scale of the selection or layer.",
+            keywords: &[
+                "transform",
+                "numbers",
+                "position",
+                "rotation",
+                "scale",
+                "pivot",
+            ],
+            ..PanelAbout::new("Placement")
+        }
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -651,13 +633,6 @@ impl Panel for TransformPanel {
             node::draw_box(ctx, bounds, &scene.nodes[active.node].name);
         }
         false
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::LAYERS | AppliesTo::MESH_NODES,
-            ..Section::new(SectionGroup::Placement)
-        })
     }
 
     /// With a selection, that it moves the selection rather than the

@@ -18,7 +18,8 @@ use gw_core::attributes::{
 use gw_core::{SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::{
-    EditorContext, Panel, PanelKind, Role, SelectionKey, SelectionStep, glam, gw_core, icons,
+    EditorContext, Panel, PanelAbout, PanelKind, Role, SelectionKey, SelectionStep, glam, gw_core,
+    icons,
 };
 use gw_plugin_kit::widgets;
 use gw_plugin_kit::widgets::format_count;
@@ -375,34 +376,24 @@ impl AttributePanel {
 }
 
 impl Panel for AttributePanel {
-    fn title(&self) -> &str {
-        TITLE
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Select splats by color, opacity, size, shape or position, with histograms.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "filter",
-            "opacity",
-            "size",
-            "color",
-            "histogram",
-            "floaters",
-            "transparent",
-        ]
-    }
-
-    fn icon(&self) -> &str {
-        icons::SLIDERS_HORIZONTAL
-    }
-
-    /// A live command, without a main action: the selection follows the
-    /// rules as they change. Its histograms are there to set it up with.
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Select)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            // A live command, without a main action: the selection follows the
+            // rules as they change. Its histograms are there to set it up with.
+            kind: PanelKind::Command(Role::Select),
+            icon: icons::SLIDERS_HORIZONTAL,
+            description: "Select splats by color, opacity, size, shape or position, with histograms.",
+            keywords: &[
+                "filter",
+                "opacity",
+                "size",
+                "color",
+                "histogram",
+                "floaters",
+                "transparent",
+            ],
+            ..PanelAbout::new(TITLE)
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

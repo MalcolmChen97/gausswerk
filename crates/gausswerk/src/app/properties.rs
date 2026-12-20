@@ -85,7 +85,7 @@ impl GausswerkApp {
         let mut sections: Vec<_> = panels
             .iter()
             .enumerate()
-            .filter_map(|(i, p)| match p.kind() {
+            .filter_map(|(i, p)| match p.about().kind {
                 PanelKind::Section(section) => Some((i, section)),
                 _ => None,
             })
@@ -97,7 +97,9 @@ impl GausswerkApp {
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);
         if let Open::First = open {
-            let first = sections.first().map(|&(i, _)| panels[i].title().to_owned());
+            let first = sections
+                .first()
+                .map(|&(i, _)| panels[i].about().name.to_owned());
             *open = Open::Picked(first);
         }
         // Picked just above.
@@ -108,7 +110,7 @@ impl GausswerkApp {
             let panel = panels[i].as_mut();
             ctx.set_asker(Some(gw_plugin_api::Asker::Panel(i)));
             // `title()` borrows the panel, which `ui` needs mutably.
-            let title = panel.title().to_owned();
+            let title = panel.about().name.to_owned();
             let is_open = open.as_ref() == Some(&title);
             let line = row > 0;
             if section_row(

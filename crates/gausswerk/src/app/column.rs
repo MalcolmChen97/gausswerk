@@ -62,9 +62,9 @@ impl Page {
 #[derive(Clone, Debug)]
 pub(super) struct PanelInfo {
     pub title: String,
-    /// [`gw_plugin_api::Panel::kind`].
+    /// [`gw_plugin_api::PanelAbout::kind`].
     pub kind: PanelKind,
-    /// [`gw_plugin_api::Panel::icon`].
+    /// [`gw_plugin_api::PanelAbout::icon`].
     pub icon: String,
 }
 
@@ -369,7 +369,7 @@ impl GausswerkApp {
             .panels_mut()
             .iter_mut()
             .enumerate()
-            .find(|(_, p)| p.title() == title)
+            .find(|(_, p)| p.about().name == title)
         else {
             ui.label(egui::RichText::new("This panel's plugin is not loaded.").weak());
             return;

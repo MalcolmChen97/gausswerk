@@ -350,7 +350,7 @@ impl GausswerkApp {
         let painter = ui.painter_at(response.rect);
         let mut hot = false;
         for (i, panel) in self.registry.panels_mut().iter_mut().enumerate() {
-            let PanelKind::Section(section) = panel.kind() else {
+            let PanelKind::Section(section) = panel.about().kind else {
                 continue;
             };
             if !section.applies_to.object(object, doc) {
@@ -513,7 +513,7 @@ impl GausswerkApp {
             && self.tool.active == Some(i)
             && !self.target.editing_axes
         {
-            self.viewport.preview = Some(self.registry.tools_mut()[i].name().to_owned());
+            self.viewport.preview = Some(self.registry.tools_mut()[i].about().name.to_owned());
         }
     }
 
@@ -766,9 +766,9 @@ fn shadowed(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, wrap: bool) ->
 /// the sections show, a page while it's open in their place, a command
 /// while its panel shows.
 fn panel_open(panel: &dyn Panel, sections_shown: bool, command_panel: &CommandPanel) -> bool {
-    if matches!(panel.kind(), PanelKind::Section(_)) {
+    if matches!(panel.about().kind, PanelKind::Section(_)) {
         sections_shown
     } else {
-        command_panel.is_open(panel.title())
+        command_panel.is_open(panel.about().name)
     }
 }

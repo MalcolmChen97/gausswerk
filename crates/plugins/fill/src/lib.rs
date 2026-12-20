@@ -6,7 +6,7 @@ pub mod fill;
 use gw_core::primitive::SelectionSample;
 use gw_core::{Edit, LayerChange, NewLayer};
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, egui, gw_core,
+    CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Role, egui, gw_core,
 };
 use gw_plugin_kit::widgets::{
     self, PanelJob, checkbox_line, splat_style_ui, value_line, variation_ui,
@@ -98,31 +98,21 @@ impl FillPanel {
 }
 
 impl Panel for FillPanel {
-    fn title(&self) -> &str {
-        "Fill Holes"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::BANDAIDS
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Patch holes in a selected, roughly flat surface.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["gaps", "patch", "repair", "inpaint"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::CleanUp)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::CleanUp),
+            icon: gw_plugin_api::icons::BANDAIDS,
+            description: "Patch holes in a selected, roughly flat surface.",
+            keywords: &["gaps", "patch", "repair", "inpaint"],
+            ..PanelAbout::new("Fill Holes")
+        }
     }
 
     /// Suggested for selected splats: the surface it fills.
     fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
         (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
             order: 10,
-            ..gw_plugin_api::BarButton::new(self.icon())
+            ..gw_plugin_api::BarButton::new(self.about().icon)
         })
     }
 

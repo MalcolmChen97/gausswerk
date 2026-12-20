@@ -14,8 +14,8 @@ struct DeleteTaker {
 }
 
 impl gw_plugin_api::Tool for DeleteTaker {
-    fn name(&self) -> &str {
-        "Delete Taker"
+    fn about(&self) -> gw_plugin_api::ToolAbout<'_> {
+        gw_plugin_api::ToolAbout::new("Delete Taker")
     }
 
     fn keys(&self) -> Vec<gw_plugin_api::ToolKey> {
@@ -74,8 +74,8 @@ struct HandOff {
 }
 
 impl gw_plugin_api::Tool for HandOff {
-    fn name(&self) -> &str {
-        "Hand Off"
+    fn about(&self) -> gw_plugin_api::ToolAbout<'_> {
+        gw_plugin_api::ToolAbout::new("Hand Off")
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut gw_plugin_api::EditorContext<'_>) {
@@ -110,7 +110,7 @@ fn the_options_bar_can_notify_and_pick_another_tool() {
         .registry
         .tools_mut()
         .iter()
-        .position(|t| t.name() == "Box Select");
+        .position(|t| t.about().name == "Box Select");
     assert_eq!(app.tool.active, box_select);
     assert_eq!(app.toasts.status, "Handed off");
     assert!(app.toasts.texts().contains(&"Handed off"));
@@ -123,8 +123,8 @@ struct Listener {
 }
 
 impl gw_plugin_api::Panel for Listener {
-    fn title(&self) -> &str {
-        "Listener"
+    fn about(&self) -> gw_plugin_api::PanelAbout<'_> {
+        gw_plugin_api::PanelAbout::new("Listener")
     }
 
     fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
@@ -221,7 +221,7 @@ fn the_instructions_and_controls_list_the_tools_keys() {
         .registry
         .tools_mut()
         .iter()
-        .position(|t| t.name() == "Lattice")
+        .position(|t| t.about().name == "Lattice")
         .expect("the Lattice tool");
     app.set_tool(Some(lattice));
     harness.step();

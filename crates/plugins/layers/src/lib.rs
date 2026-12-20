@@ -20,7 +20,7 @@ use gw_core::faces::FaceHits;
 use gw_core::sh_bands::{self, BandCounts};
 use gw_core::{Edit, Faces, LayerChange, SelectionMode, Splats};
 use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelKind, egui, gw_core, icons, modifier_mode,
+    ActiveObject, EditorContext, Panel, PanelAbout, PanelKind, egui, gw_core, icons, modifier_mode,
 };
 use gw_plugin_kit::{PerEdit, widgets};
 
@@ -663,36 +663,24 @@ impl LayersPanel {
 }
 
 impl Panel for LayersPanel {
-    fn title(&self) -> &str {
-        "Layers"
-    }
-
-    fn icon(&self) -> &str {
-        icons::STACK
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "The scene's splat and mesh layers and the meshes' nodes: visibility, order, merging, SH bands",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "visibility",
-            "hide",
-            "merge",
-            "rename",
-            "spherical harmonics",
-            "sh",
-            "outliner",
-            "nodes",
-            "tree",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Outliner
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Outliner,
+            icon: icons::STACK,
+            description: "The scene's splat and mesh layers and the meshes' nodes: visibility, order, merging, SH bands",
+            keywords: &[
+                "visibility",
+                "hide",
+                "merge",
+                "rename",
+                "spherical harmonics",
+                "sh",
+                "outliner",
+                "nodes",
+                "tree",
+            ],
+            ..PanelAbout::new("Layers")
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

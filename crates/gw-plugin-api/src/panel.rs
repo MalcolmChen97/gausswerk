@@ -9,34 +9,11 @@ use crate::{
 
 /// A panel: a page, a section of the active object or the outliner, in the
 /// column beside the viewport, or a command, in its panel over the
-/// viewport. Which one is its [`Panel::kind`].
+/// viewport. Which one is its [`PanelAbout::kind`].
 pub trait Panel {
-    /// Its title, which also names it to [`crate::ToolAction::ShowPanel`].
-    fn title(&self) -> &str;
-
-    /// What it is, which says where the app shows it. A page by default.
-    fn kind(&self) -> PanelKind {
-        PanelKind::Page
-    }
-
-    /// Shown before its title in the View menu and the command palette, and
-    /// as a command's button on the commands rail: one of [`icons`]. A puzzle
-    /// piece by default.
-    fn icon(&self) -> &str {
-        icons::PUZZLE_PIECE
-    }
-
-    /// What it is for, in a sentence with its full stop: its tooltip on the
-    /// commands rail, and its description in the command palette (Ctrl+K).
-    fn hint(&self) -> Option<&str> {
-        None
-    }
-
-    /// Other words to find it by in the command palette, such as "reduce"
-    /// for Decimate. Its title and hint are always searched.
-    fn keywords(&self) -> &[&str] {
-        &[]
-    }
+    /// What the panel is, for the app to show it: its title, kind, icon and
+    /// the rest, read whenever they're shown.
+    fn about(&self) -> PanelAbout<'_>;
 
     /// For a section ([`PanelKind::Section`]): a fact at the right end of
     /// its row, a word or a number ("8 cameras", "None"), never a summary
@@ -175,7 +152,43 @@ pub trait Panel {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
-/// What a panel is ([`Panel::kind`]), which says where the app shows it.
+/// What a panel is ([`Panel::about`]): how the app names and shows it,
+/// and where. Build it from [`PanelAbout::new`] with `..`, so a field added
+/// later keeps its default:
+/// `PanelAbout { kind: PanelKind::Command(Role::CleanUp), ..PanelAbout::new("Fill Holes") }`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelAbout<'a> {
+    /// Its title, which also names it to [`crate::ToolAction::ShowPanel`].
+    pub name: &'a str,
+    /// What it is, which says where the app shows it. A page by default.
+    pub kind: PanelKind,
+    /// Shown before its title in the View menu and the command palette,
+    /// and as a command's button on the commands rail: one of [`icons`]. A
+    /// puzzle piece by default.
+    pub icon: &'a str,
+    /// What it is for, in a sentence with its full stop: its tooltip on the
+    /// commands rail, and its description in the command palette (Ctrl+K).
+    /// Empty (the default): none.
+    pub description: &'a str,
+    /// Other words to find it by in the command palette, such as "reduce"
+    /// for Decimate. Its title and description are always searched.
+    pub keywords: &'a [&'a str],
+}
+
+impl<'a> PanelAbout<'a> {
+    /// A page titled `name`, the rest at its defaults.
+    pub const fn new(name: &'a str) -> Self {
+        Self {
+            name,
+            kind: PanelKind::Page,
+            icon: icons::PUZZLE_PIECE,
+            description: "",
+            keywords: &[],
+        }
+    }
+}
+
+/// What a panel is ([`PanelAbout::kind`]), which says where the app shows it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PanelKind {
     /// A page, for what's looked at or changed now and then on its own:

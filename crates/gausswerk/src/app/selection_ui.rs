@@ -131,7 +131,7 @@ impl GausswerkApp {
                     let items = self.registry.menu_items_mut();
                     for k in super::menus::bar_items(items) {
                         let item = &mut items[k];
-                        let Some(button) = item.selection_bar() else {
+                        let Some(button) = item.about().selection_bar else {
                             continue;
                         };
                         let text = if button.label.is_empty() {
@@ -139,12 +139,12 @@ impl GausswerkApp {
                         } else {
                             format!("{} {}", button.icon, button.label)
                         };
-                        let name = item.name().to_owned();
+                        let name = item.about().name.to_owned();
                         let title = match super::menus::item_shortcut(item.as_ref()) {
                             Some(keys) => format!("{name} ({})", ctx.format_shortcut(&keys)),
                             None => name,
                         };
-                        let help = item.hint().unwrap_or_default().to_owned();
+                        let help = item.about().description.to_owned();
                         let why_not = (!item.enabled(&editor))
                             .then(|| super::menus::why_disabled(item.as_ref(), Some(&editor)));
                         if widgets::add_unless(ui, why_not.as_deref(), egui::Button::new(text))
@@ -159,7 +159,7 @@ impl GausswerkApp {
                     let mut commands: Vec<(i32, usize)> = panels
                         .iter()
                         .enumerate()
-                        .filter(|(_, p)| matches!(p.kind(), PanelKind::Command(_)))
+                        .filter(|(_, p)| matches!(p.about().kind, PanelKind::Command(_)))
                         .filter_map(|(k, p)| Some((p.selection_bar(&editor)?.order, k)))
                         .collect();
                     commands.sort_unstable();
@@ -176,8 +176,8 @@ impl GausswerkApp {
                         } else {
                             format!("{} {}", button.icon, button.label)
                         };
-                        let title = panel.title();
-                        let help = panel.hint().unwrap_or_default();
+                        let title = panel.about().name;
+                        let help = panel.about().description;
                         // Selected while its panel is open, as on the rail.
                         let shown = self.command_panel.is_open(title);
                         if ui
@@ -217,7 +217,7 @@ impl GausswerkApp {
         let object = super::shared::Shared::active_object(self.shared.active_object, doc);
         let panels = self.registry.panels_mut();
         let Some(k) = panels.iter().position(|p| {
-            matches!(p.kind(), PanelKind::Section(s) if s.bar && s.applies_to.object(object, doc))
+            matches!(p.about().kind, PanelKind::Section(s) if s.bar && s.applies_to.object(object, doc))
         }) else {
             return;
         };

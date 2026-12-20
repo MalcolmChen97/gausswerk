@@ -72,7 +72,7 @@ fn tools_settings_are_saved_with_the_ui_state() {
         .registry
         .tools_mut()
         .iter_mut()
-        .find(|t| t.name() == "Brush Select")
+        .find(|t| t.about().name == "Brush Select")
         .expect("brush");
     brush.load_settings("40");
     let mut storage = MemoryStorage::default();

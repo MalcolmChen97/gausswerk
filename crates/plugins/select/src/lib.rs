@@ -8,8 +8,8 @@ use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{
-    EditorContext, Role, SelectionStep, SharedOptions, Tool, ToolContext, ToolKey, glam, gw_core,
-    icons,
+    EditorContext, Role, SelectionStep, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey, glam,
+    gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -140,37 +140,21 @@ pub struct BoxSelect {
 }
 
 impl Tool for BoxSelect {
-    fn name(&self) -> &str {
-        "Box Select"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            // R belongs to the Scale tool (W/E/R); Q is Maya's select key.
+            shortcut: Some(egui::Key::Q),
+            icon: icons::SELECTION,
+            role: Role::Select,
+            description: "Selects the splats inside a dragged rectangle.",
+            keywords: &["rectangle", "marquee"],
+            shared_options: SharedOptions::SELECTION,
+            ..ToolAbout::new("Box Select")
+        }
     }
 
-    fn keywords(&self) -> &[&str] {
-        &["rectangle", "marquee"]
-    }
-
-    fn icon(&self) -> &str {
-        icons::SELECTION
-    }
-
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Selects the splats inside a dragged rectangle.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(format!("Drag: select in a box · {PICK_KEYS} · {MODE_KEYS}"))
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions::SELECTION
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        // R belongs to the Scale tool (W/E/R); Q is Maya's select key.
-        Some(egui::Key::Q)
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
@@ -258,12 +242,17 @@ impl Default for BrushSelect {
 }
 
 impl Tool for BrushSelect {
-    fn name(&self) -> &str {
-        "Brush Select"
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["circle", "paint selection"]
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            // Shared with Box and Lasso: Q again moves on to the next one.
+            shortcut: Some(egui::Key::Q),
+            icon: icons::CIRCLE_DASHED,
+            role: Role::Select,
+            description: "Selects the splats painted over with a round brush.",
+            keywords: &["circle", "paint selection"],
+            shared_options: SharedOptions::SELECTION,
+            ..ToolAbout::new("Brush Select")
+        }
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -279,33 +268,12 @@ impl Tool for BrushSelect {
         }
     }
 
-    fn icon(&self) -> &str {
-        icons::CIRCLE_DASHED
-    }
-
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Selects the splats painted over with a round brush.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(format!("Drag: select by brushing · {MODE_KEYS}"))
     }
 
     fn keys(&self) -> Vec<ToolKey> {
         vec![ToolKey::new(egui::Key::OpenBracket, "radius").or(egui::Key::CloseBracket)]
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions::SELECTION
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        // Shared with Box and Lasso: Q again moves on to the next one.
-        Some(egui::Key::Q)
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
@@ -400,39 +368,23 @@ struct LassoStroke {
 const LASSO_STEP: f32 = 2.0;
 
 impl Tool for LassoSelect {
-    fn name(&self) -> &str {
-        "Lasso Select"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            // Shared with Box and Brush: Q again moves on to the next one.
+            shortcut: Some(egui::Key::Q),
+            icon: icons::LASSO,
+            role: Role::Select,
+            description: "Selects the splats inside a shape drawn around them.",
+            keywords: &["freehand", "polygon", "outline"],
+            shared_options: SharedOptions::SELECTION,
+            ..ToolAbout::new("Lasso Select")
+        }
     }
 
-    fn keywords(&self) -> &[&str] {
-        &["freehand", "polygon", "outline"]
-    }
-
-    fn icon(&self) -> &str {
-        icons::LASSO
-    }
-
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Selects the splats inside a shape drawn around them.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(format!(
             "Drag: select inside the outline drawn · {PICK_KEYS} · {MODE_KEYS}"
         ))
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions::SELECTION
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        // Shared with Box and Brush: Q again moves on to the next one.
-        Some(egui::Key::Q)
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

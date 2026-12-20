@@ -445,7 +445,7 @@ pub fn splat_style_ui(
 
 /// The Global / Local switch of [`TransformSettings::orientation`], plus
 /// editing the selection's local axes ([`TransformSettings::edit_axes`]).
-/// The app shows it for tools whose [`gw_plugin_api::Tool::shared_options`]
+/// The app shows it for tools whose [`gw_plugin_api::ToolAbout::shared_options`]
 /// have `orientation`.
 /// Returns `true` if Auto was clicked: go back to automatic axes
 /// ([`gw_plugin_api::EditorContext::set_local_axes`] with `None`).

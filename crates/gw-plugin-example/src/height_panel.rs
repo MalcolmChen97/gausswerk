@@ -43,8 +43,8 @@ use gw_plugin_api::gw_core::bounds::robust_bounds;
 use gw_plugin_api::gw_core::{SelectionMode, ShaderColors, ShaderFilter, ShaderValues};
 use gw_plugin_api::overlay::GeometryMesh;
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelKind, Request, RequestId,
-    Role, icons,
+    Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, Request,
+    RequestId, Role, icons,
 };
 use gw_plugin_kit::{PerEdit, widgets};
 
@@ -230,17 +230,13 @@ fn summarize(mut heights: Vec<f32>) -> String {
 }
 
 impl Panel for HeightPanel {
-    fn title(&self) -> &str {
-        "Height Filter"
-    }
-
-    fn icon(&self) -> &str {
-        icons::SLIDERS_HORIZONTAL
-    }
-
-    /// A selection operation: a command, on the commands rail in Select.
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Select)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            // A selection operation: a command, on the commands rail in Select.
+            kind: PanelKind::Command(Role::Select),
+            icon: icons::SLIDERS_HORIZONTAL,
+            ..PanelAbout::new("Height Filter")
+        }
     }
 
     /// Its main action, which the app draws at the command panel's bottom

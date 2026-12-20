@@ -21,7 +21,7 @@ pub(super) fn claim(ctx: &egui::Context, tool: &mut dyn Tool) {
     for key in given_back {
         log::warn!(
             "{} took {key:?} without listing it as claimed in its keys(): it's the app's",
-            tool.name()
+            tool.about().name
         );
     }
 }
@@ -84,7 +84,7 @@ pub(super) fn usage(ctx: &egui::Context, tool: &dyn Tool) -> Vec<String> {
         .into_iter()
         .filter(|k| !k.action.is_empty())
         .map(|k| format!("{}: {}", label(ctx, &k), k.action));
-    tool.hint().into_iter().chain(keys).collect()
+    tool.instructions().into_iter().chain(keys).collect()
 }
 
 /// The tool's keys for the Controls window: (keys, what they do). A claimed

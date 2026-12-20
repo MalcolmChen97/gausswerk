@@ -60,8 +60,8 @@ fn a_menu_item_can_be_on_the_tools_rail_too() {
     registry.register(plugin);
     let items = registry.menu_items_mut();
     let rail = |label: &str| {
-        let item = items.iter().find(|m| m.name() == label).expect(label);
-        (item.role(), item.icon().to_owned())
+        let item = items.iter().find(|m| m.about().name == label).expect(label);
+        (item.about().role, item.about().icon.to_owned())
     };
     // From `menu-item-roles`.
     assert_eq!(

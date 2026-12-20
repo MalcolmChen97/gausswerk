@@ -21,8 +21,8 @@
 use gw_plugin_api::gw_core::{Edit, SelectionMode, Snapshot, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    Cancelled, CommandAction, EditorContext, JobOutput, Panel, PanelKind, Progress, Role, egui,
-    icons, serde_json,
+    Cancelled, CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Progress,
+    Role, egui, icons, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, format_count, value_line};
 
@@ -53,19 +53,15 @@ impl Default for ThinOutPanel {
 }
 
 impl Panel for ThinOutPanel {
-    fn title(&self) -> &str {
-        "Thin Out"
-    }
-
-    fn icon(&self) -> &str {
-        icons::MAGIC_WAND
-    }
-
-    /// Set up and run now and then: a command, whose button is on the
-    /// commands rail in Clean up, beside Decimate, and which opens in the
-    /// command panel over the viewport.
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::CleanUp)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            // Set up and run now and then: a command, whose button is on the
+            // commands rail in Clean up, beside Decimate, and which opens in the
+            // command panel over the viewport.
+            kind: PanelKind::Command(Role::CleanUp),
+            icon: icons::MAGIC_WAND,
+            ..PanelAbout::new("Thin Out")
+        }
     }
 
     fn save_settings(&self) -> Option<String> {

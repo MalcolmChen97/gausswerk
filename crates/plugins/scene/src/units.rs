@@ -5,7 +5,8 @@
 
 use gw_core::Edit;
 use gw_plugin_api::{
-    AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, egui, gw_core, icons,
+    AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, egui, gw_core,
+    icons,
 };
 use gw_plugin_kit::widgets::value_line;
 
@@ -28,27 +29,17 @@ impl UnitsSection {
 }
 
 impl Panel for UnitsSection {
-    fn title(&self) -> &str {
-        "Units"
-    }
-
-    fn icon(&self) -> &str {
-        icons::RULER
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("How many scene units make a meter: the scene's real-world size.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["scale", "meters", "size", "units per meter", "real world"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::SCENE,
-            ..Section::new(SectionGroup::Placement)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::SCENE,
+                ..Section::new(SectionGroup::Placement)
+            }),
+            icon: icons::RULER,
+            description: "How many scene units make a meter: the scene's real-world size.",
+            keywords: &["scale", "meters", "size", "units per meter", "real world"],
+            ..PanelAbout::new("Units")
+        }
     }
 
     /// A unit's length, or that it isn't known.

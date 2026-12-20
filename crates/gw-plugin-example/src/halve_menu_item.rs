@@ -8,7 +8,7 @@
 //! [`EditorContext`] and edit through `ctx.edit`.
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{EditorContext, Menu, MenuItem, Progress};
+use gw_plugin_api::{EditorContext, Menu, MenuAbout, MenuItem, Progress};
 
 use crate::thin_out;
 
@@ -19,30 +19,16 @@ pub struct HalveSelection {
 }
 
 impl MenuItem for HalveSelection {
-    fn name(&self) -> &str {
-        "Halve Selection"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::Edit
-    }
-
-    /// Items of a group are listed together; a plugin's own group keeps its
-    /// items apart from the built-in ones.
-    fn group(&self) -> &str {
-        "example"
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        Some(KeyboardShortcut::new(Modifiers::ALT, Key::T))
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Keeps a random half of the selected splats selected.")
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        Some("Select some splats first.")
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            // Items of a group are listed together; a plugin's own group keeps its
+            // items apart from the built-in ones.
+            group: "example",
+            shortcut: Some(KeyboardShortcut::new(Modifiers::ALT, Key::T)),
+            description: "Keeps a random half of the selected splats selected.",
+            why_disabled: "Select some splats first.",
+            ..MenuAbout::new("Halve Selection", Menu::Edit)
+        }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

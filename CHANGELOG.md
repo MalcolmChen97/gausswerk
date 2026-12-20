@@ -22,12 +22,23 @@ only.
 
 ### Plugin API
 
+- **Breaking: a tool, panel or menu item says what it is in one `about()`**, returning a
+  `ToolAbout`, `PanelAbout` or `MenuAbout` built from its `new(name)` with `..`, in place
+  of a method each: `Tool::name`, `shortcut`, `icon`, `role`, `description`, `keywords`,
+  `shared_options` and `shows_selection`; `Panel::title`, `kind`, `icon`, `hint` and
+  `keywords`; `MenuItem::name`, `menu`, `group`, `shortcut`, `alt_shortcuts`, `clipboard`,
+  `submenu`, `selection_bar`, `role`, `icon`, `hint`, `keywords` and `disabled_hint`. Move
+  each method's value into the field of the same name, but for a panel's `title` (now
+  `name`), a panel's and menu item's `hint` (now `description`, as a tool's) and
+  `disabled_hint` (now `why_disabled`). `description` and `why_disabled` are `&str`, empty
+  for none, rather than an `Option`.
+- **Breaking: `Tool::hint` is `Tool::instructions`**, as it says how to use the tool.
 - **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer
   (`Splats::Layer`, `Faces::Layer`) to change another one's.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
-  new name or hint from what `&self` can't read.
+  new name or description from what `&self` can't read.
 - The kit's `plane::fit_surface` takes a `&Snapshot` (a `&Document` still converts), so it
   also fits the document a sandboxed plugin's call is lent.
 

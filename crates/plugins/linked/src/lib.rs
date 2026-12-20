@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::gw_core::{Edit, SelectionMode, Snapshot, Splats};
-use gw_plugin_api::{EditorContext, JobOutput, Menu, MenuItem, Registry};
+use gw_plugin_api::{EditorContext, JobOutput, Menu, MenuAbout, MenuItem, Registry};
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::format_count;
 
@@ -162,63 +162,43 @@ struct WalkCommand {
 }
 
 impl MenuItem for WalkCommand {
-    fn name(&self) -> &str {
-        self.walk.name()
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::Edit
-    }
-
-    fn group(&self) -> &str {
-        // With Select All, None and Invert.
-        "select"
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        // Linked is Blender's. Grow and Shrink are + and - without Ctrl:
-        // Ctrl with them zooms the interface, and in the web app the
-        // browser's page, which the page can't stop (eframe doesn't keep the
-        // browser from its own action for those keys).
-        Some(match self.walk {
-            Walk::Linked => KeyboardShortcut::new(Modifiers::COMMAND, Key::L),
-            Walk::Grow => KeyboardShortcut::new(Modifiers::NONE, Key::Plus),
-            Walk::Shrink => KeyboardShortcut::new(Modifiers::NONE, Key::Minus),
-        })
-    }
-
-    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
-        match self.walk {
-            Walk::Grow => &GROW_KEYS,
-            Walk::Linked | Walk::Shrink => &[],
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            // With Select All, None and Invert.
+            group: "select",
+            // Linked is Blender's. Grow and Shrink are + and - without Ctrl:
+            // Ctrl with them zooms the interface, and in the web app the
+            // browser's page, which the page can't stop (eframe doesn't keep the
+            // browser from its own action for those keys).
+            shortcut: Some(match self.walk {
+                Walk::Linked => KeyboardShortcut::new(Modifiers::COMMAND, Key::L),
+                Walk::Grow => KeyboardShortcut::new(Modifiers::NONE, Key::Plus),
+                Walk::Shrink => KeyboardShortcut::new(Modifiers::NONE, Key::Minus),
+            }),
+            alt_shortcuts: match self.walk {
+                Walk::Grow => &GROW_KEYS,
+                Walk::Linked | Walk::Shrink => &[],
+            },
+            description: match self.walk {
+                Walk::Linked => {
+                    "Adds every splat linked to the selection through splats that touch: \
+                     select a floater and this selects its whole island, or select the \
+                     scene and invert to select every floater apart from it"
+                }
+                Walk::Grow => "Adds the splats touching the selection",
+                Walk::Shrink => {
+                    "Deselects the selected splats touching unselected ones (a whole \
+                     island has none)"
+                }
+            },
+            keywords: match self.walk {
+                Walk::Linked => &["connected", "island", "floaters", "flood"],
+                Walk::Grow => &["more", "expand", "dilate"],
+                Walk::Shrink => &["less", "contract", "erode"],
+            },
+            why_disabled: "Select some splats first.",
+            ..MenuAbout::new(self.walk.name(), Menu::Edit)
         }
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(match self.walk {
-            Walk::Linked => {
-                "Adds every splat linked to the selection through splats that touch: \
-                 select a floater and this selects its whole island, or select the \
-                 scene and invert to select every floater apart from it"
-            }
-            Walk::Grow => "Adds the splats touching the selection",
-            Walk::Shrink => {
-                "Deselects the selected splats touching unselected ones (a whole \
-                 island has none)"
-            }
-        })
-    }
-
-    fn keywords(&self) -> &[&str] {
-        match self.walk {
-            Walk::Linked => &["connected", "island", "floaters", "flood"],
-            Walk::Grow => &["more", "expand", "dilate"],
-            Walk::Shrink => &["less", "contract", "erode"],
-        }
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        Some("Select some splats first.")
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

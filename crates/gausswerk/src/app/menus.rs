@@ -11,9 +11,9 @@ use super::GausswerkApp;
 /// into `items`, `None` between groups.
 fn layout(items: &[Box<dyn MenuItem>], menu: Menu) -> Vec<Option<usize>> {
     let mut groups: Vec<&str> = Vec::new();
-    for item in items.iter().filter(|i| i.menu() == menu) {
-        if !groups.contains(&item.group()) {
-            groups.push(item.group());
+    for item in items.iter().filter(|i| i.about().menu == menu) {
+        if !groups.contains(&item.about().group) {
+            groups.push(item.about().group);
         }
     }
     let mut out = Vec::new();
@@ -25,7 +25,7 @@ fn layout(items: &[Box<dyn MenuItem>], menu: Menu) -> Vec<Option<usize>> {
             items
                 .iter()
                 .enumerate()
-                .filter(|(_, i)| i.menu() == menu && i.group() == group)
+                .filter(|(_, i)| i.about().menu == menu && i.about().group == group)
                 .map(|(index, _)| Some(index)),
         );
     }
@@ -63,8 +63,9 @@ pub(super) fn label(menu: Menu) -> &'static str {
 
 /// The keys an item runs on, if any: its shortcut, or its clipboard command's.
 pub(super) fn item_shortcut(item: &dyn MenuItem) -> Option<egui::KeyboardShortcut> {
-    item.shortcut()
-        .or_else(|| item.clipboard().map(ClipboardCommand::shortcut))
+    item.about()
+        .shortcut
+        .or_else(|| item.about().clipboard.map(ClipboardCommand::shortcut))
 }
 
 /// What a disabled item waits for: the document to be editable again, or
@@ -74,7 +75,11 @@ pub(super) fn why_disabled(item: &dyn MenuItem, editor: Option<&EditorContext<'_
         None => "Open a file first.".into(),
         Some(editor) => editor
             .why_no_edit()
-            .or_else(|| item.disabled_hint().map(str::to_owned))
+            .or_else(|| {
+                Some(item.about().why_disabled)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
             .unwrap_or_else(|| "Not available now.".into()),
     }
 }
@@ -89,20 +94,20 @@ fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<Edito
         Some(mut on) => {
             // A checkbox has no shortcut column: the keys go in its label.
             let label = match &keys {
-                Some(keys) => format!("{} ({keys})", item.name()),
-                None => item.name().to_owned(),
+                Some(keys) => format!("{} ({keys})", item.about().name),
+                None => item.about().name.to_owned(),
             };
             ui.add_enabled(enabled, egui::Checkbox::new(&mut on, label))
         }
         None => {
-            let mut button = egui::Button::new(item.name());
+            let mut button = egui::Button::new(item.about().name);
             if let Some(keys) = keys {
                 button = button.shortcut_text(keys);
             }
             ui.add_enabled(enabled, button)
         }
     };
-    if let Some(hint) = item.hint() {
+    if let Some(hint) = Some(item.about().description).filter(|s| !s.is_empty()) {
         response = response.on_hover_text(hint);
     }
     if !enabled {
@@ -118,13 +123,13 @@ fn item_ui(ui: &mut egui::Ui, item: &mut dyn MenuItem, editor: &mut Option<Edito
 }
 
 /// The items with a button in the selection bar
-/// ([`MenuItem::selection_bar`]), as indices into `items`, by the buttons'
+/// ([`gw_plugin_api::MenuAbout::selection_bar`]), as indices into `items`, by the buttons'
 /// order. The sort is stable, so ties keep registration order.
 pub(super) fn bar_items(items: &[Box<dyn MenuItem>]) -> Vec<usize> {
     let mut bar: Vec<(i32, usize)> = items
         .iter()
         .enumerate()
-        .filter_map(|(k, i)| Some((i.selection_bar()?.order, k)))
+        .filter_map(|(k, i)| Some((i.about().selection_bar?.order, k)))
         .collect();
     bar.sort_by_key(|&(order, _)| order);
     bar.into_iter().map(|(_, k)| k).collect()
@@ -147,7 +152,7 @@ impl GausswerkApp {
         };
         let items = self.registry.menu_items_mut();
         for k in bar_items(items) {
-            if items[k].menu() != menu {
+            if items[k].about().menu != menu {
                 item_ui(ui, items[k].as_mut(), &mut editor);
             }
         }
@@ -178,7 +183,7 @@ impl GausswerkApp {
                 ui.separator();
                 continue;
             };
-            let Some(submenu) = items[i].submenu().map(str::to_owned) else {
+            let Some(submenu) = items[i].about().submenu.map(str::to_owned) else {
                 item_ui(ui, items[i].as_mut(), &mut editor);
                 continue;
             };
@@ -188,7 +193,7 @@ impl GausswerkApp {
             }
             ui.menu_button(&submenu, |ui| {
                 for item in items.iter_mut() {
-                    if item.menu() == menu && item.submenu() == Some(submenu.as_str()) {
+                    if item.about().menu == menu && item.about().submenu == Some(submenu.as_str()) {
                         item_ui(ui, item.as_mut(), &mut editor);
                     }
                 }
@@ -228,7 +233,7 @@ impl GausswerkApp {
             .context(doc, busy, target, camera, &mut self.frame_actions);
         let mut refused = false;
         for item in self.registry.menu_items_mut() {
-            if let Some(command) = item.clipboard() {
+            if let Some(command) = item.about().clipboard {
                 for (_, pasted) in clipboard.iter().filter(|(c, _)| *c == command) {
                     // `with_pasted` takes the context by value, and the
                     // assignment hands it back to `editor`.
@@ -241,9 +246,10 @@ impl GausswerkApp {
             }
             // `any` stops at the first key pressed, so one press runs it once.
             let pressed = item
-                .shortcut()
+                .about()
+                .shortcut
                 .iter()
-                .chain(item.alt_shortcuts())
+                .chain(item.about().alt_shortcuts)
                 .filter(|s| !(flying && is_fly_key(s.logical_key)))
                 .any(|&s| consume_exact(ctx, s));
             if pressed && item.enabled(&editor) {
@@ -268,17 +274,17 @@ impl GausswerkApp {
             .filter_map(|item| {
                 let main = item_shortcut(item.as_ref())?;
                 let keys = std::iter::once(&main)
-                    .chain(item.alt_shortcuts())
+                    .chain(item.about().alt_shortcuts)
                     .map(|s| ctx.format_shortcut(s))
                     .collect::<Vec<_>>()
                     .join(" / ");
-                Some((item.menu(), keys, item.name().to_owned()))
+                Some((item.about().menu, keys, item.about().name.to_owned()))
             })
             .collect()
     }
 
     /// Runs the one-click action `name` picked on the tools rail
-    /// ([`gw_plugin_api::MenuItem::role`]).
+    /// ([`gw_plugin_api::MenuAbout::role`]).
     pub(super) fn run_rail_action(&mut self, name: &str) {
         self.run_menu_item(name);
     }
@@ -299,7 +305,7 @@ impl GausswerkApp {
             .registry
             .menu_items_mut()
             .iter_mut()
-            .find(|i| i.name() == name)
+            .find(|i| i.about().name == name)
             .unwrap_or_else(|| panic!("no menu item {name}"));
         if item.enabled(&editor) {
             item.run(&mut editor);

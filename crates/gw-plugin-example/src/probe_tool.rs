@@ -12,8 +12,8 @@
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, RequestId, Role, Tool, ToolContext, ToolKey, ViewInfo,
-    icons,
+    Answer, EditorContext, OverlayContext, RequestId, Role, Tool, ToolAbout, ToolContext, ToolKey,
+    ViewInfo, icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{label, to_screen};
@@ -30,23 +30,16 @@ pub struct ProbeTool {
 }
 
 impl Tool for ProbeTool {
-    fn name(&self) -> &str {
-        "Probe"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            icon: icons::CROSSHAIR,
+            role: Role::More,
+            description: "Shows the coordinates of the surface under the cursor.",
+            ..ToolAbout::new("Probe")
+        }
     }
 
-    fn icon(&self) -> &str {
-        icons::CROSSHAIR
-    }
-
-    fn role(&self) -> Role {
-        Role::More
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Shows the coordinates of the surface under the cursor.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some("Hover: show the surface point's coordinates · Click: pin them".into())
     }
 

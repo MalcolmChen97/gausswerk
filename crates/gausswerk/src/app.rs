@@ -1055,13 +1055,14 @@ impl GausswerkApp {
             }
         }
         self.tool.active = tool;
-        self.shared.active_tool = tool.map(|i| self.registry.tools_mut()[i].name().to_owned());
+        self.shared.active_tool =
+            tool.map(|i| self.registry.tools_mut()[i].about().name.to_owned());
         self.events.push(AppEvent::ToolChanged {
             tool: self.shared.active_tool.clone(),
         });
         if let Some(i) = tool {
             let tool = &self.registry.tools_mut()[i];
-            if let Some(key) = tool.shortcut() {
+            if let Some(key) = tool.about().shortcut {
                 self.tool.last_on_key.insert(key, i);
             }
         }
@@ -1077,7 +1078,7 @@ impl GausswerkApp {
             .registry
             .tools_mut()
             .iter()
-            .position(|t| t.name() == name)
+            .position(|t| t.about().name == name)
         {
             Some(i) => self.set_tool(Some(i)),
             None => log::warn!("no tool is named {name:?}: the active tool stays"),
@@ -1116,13 +1117,13 @@ impl GausswerkApp {
         let tools = self.registry.tools_mut();
         let select = tools
             .iter()
-            .position(|t| t.role() == gw_plugin_api::Role::Select);
+            .position(|t| t.about().role == gw_plugin_api::Role::Select);
         select.or((!tools.is_empty()).then_some(0))
     }
 
     fn active_tool_name(&mut self) -> Option<String> {
         let i = self.tool.active?;
-        Some(self.registry.tools_mut()[i].name().to_owned())
+        Some(self.registry.tools_mut()[i].about().name.to_owned())
     }
 
     /// The Range depth limit to show in the viewport: while a selection tool
@@ -1133,7 +1134,8 @@ impl GausswerkApp {
         };
         let i = self.tool.active.filter(|_| !self.target.editing_axes)?;
         self.registry.tools_mut()[i]
-            .shared_options()
+            .about()
+            .shared_options
             .depth_limit
             .then_some([near, far])
     }
@@ -1314,14 +1316,14 @@ impl GausswerkApp {
         // registered).
         let tools = self.registry.tools_mut();
         let rail_order = |i: usize| {
-            let role = tools[i].role();
+            let role = tools[i].about().role;
             gw_plugin_api::Role::ALL.iter().position(|&r| r == role)
         };
         let mut order: Vec<usize> = (0..tools.len()).collect();
         order.sort_by_key(|&i| (rail_order(i), i));
         let mut keys: Vec<(egui::Key, Vec<usize>)> = Vec::new();
         for i in order {
-            let Some(key) = tools[i].shortcut() else {
+            let Some(key) = tools[i].about().shortcut else {
                 continue;
             };
             match keys.iter_mut().find(|(k, _)| *k == key) {
@@ -1396,9 +1398,9 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo>
         .panels_mut()
         .iter()
         .map(|p| column::PanelInfo {
-            title: p.title().to_owned(),
-            kind: p.kind(),
-            icon: p.icon().to_owned(),
+            title: p.about().name.to_owned(),
+            kind: p.about().kind,
+            icon: p.about().icon.to_owned(),
         })
         .collect()
 }

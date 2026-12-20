@@ -167,7 +167,7 @@ impl GausswerkApp {
         let (camera, busy, target) = (self.camera_focus(), self.busy(), self.transform_target());
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
-        let shared = tool.shared_options();
+        let shared = tool.about().shared_options;
         // A line between groups, not before the first.
         let mut groups = 0;
         let mut group = |ui: &mut egui::Ui| {
@@ -227,7 +227,7 @@ impl GausswerkApp {
         } else {
             self.tool.active.map_or_else(
                 || "Camera".to_owned(),
-                |i| self.registry.tools_mut()[i].name().to_owned(),
+                |i| self.registry.tools_mut()[i].about().name.to_owned(),
             )
         }
     }
@@ -256,13 +256,13 @@ impl GausswerkApp {
         for item in self.registry.menu_items_mut() {
             let shortcuts = menus::item_shortcut(item.as_ref())
                 .into_iter()
-                .chain(item.alt_shortcuts().iter().copied());
-            keys.extend(shortcuts.map(|s| (s, item.name().to_owned())));
+                .chain(item.about().alt_shortcuts.iter().copied());
+            keys.extend(shortcuts.map(|s| (s, item.about().name.to_owned())));
         }
         for tool in self.registry.tools_mut() {
-            if let Some(key) = tool.shortcut() {
+            if let Some(key) = tool.about().shortcut {
                 let shortcut = egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
-                keys.push((shortcut, format!("picking {}", tool.name())));
+                keys.push((shortcut, format!("picking {}", tool.about().name)));
             }
         }
         keys
@@ -281,15 +281,16 @@ impl GausswerkApp {
             .iter()
             .map(|t| {
                 let key = t
-                    .shortcut()
+                    .about()
+                    .shortcut
                     .map(|k| k.name().to_owned())
                     .unwrap_or_default();
-                (key, t.name().to_owned())
+                (key, t.about().name.to_owned())
             })
             .collect();
         let active = self.tool.active.map(|i| {
             let tool = &self.registry.tools_mut()[i];
-            (tool.name().to_owned(), tool.keys())
+            (tool.about().name.to_owned(), tool.keys())
         });
         let active = active.map(|(name, keys)| {
             let app = self.shortcuts_a_tool_may_take();
@@ -515,7 +516,7 @@ const CONTROLS_COLUMN: f32 = 640.0;
 /// A tool's tooltip: its name and key (`label`), what it does and how to
 /// use it.
 pub(super) fn tool_tooltip(ui: &mut egui::Ui, tool: &dyn gw_plugin_api::Tool, label: &str) {
-    widgets::help_tooltip(label, tool.description().unwrap_or_default())(ui);
+    widgets::help_tooltip(label, tool.about().description)(ui);
     let usage = tool_keys::usage(ui.ctx(), tool);
     if !usage.is_empty() {
         let lines = usage.join(" · ").replace(" · ", "\n");
@@ -640,7 +641,7 @@ fn depth_options(ui: &mut egui::Ui, depth: &mut DepthLimit, options: [DepthLimit
 }
 
 /// The soft selection toggle and radius (`TransformSettings::soft`), for
-/// tools whose `Tool::shared_options` have `soft_selection`. `scale` is a
+/// tools whose `ToolAbout::shared_options` have `soft_selection`. `scale` is a
 /// length typical of the scene in view (such as the camera's distance), for
 /// how fast dragging the radius changes it.
 fn soft_selection_row(

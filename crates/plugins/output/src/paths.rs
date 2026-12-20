@@ -12,8 +12,9 @@ use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::{
-    ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, RequestId, Role, Section, SectionGroup, ToolContext, icons,
+    ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuAbout, MenuItem,
+    OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
+    ToolContext, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -42,44 +43,25 @@ pub(crate) fn next_name(paths: &[CameraPath]) -> String {
 pub(crate) struct NewPath;
 
 impl MenuItem for NewPath {
-    fn name(&self) -> &str {
-        "New Camera Path"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::View
-    }
-
-    fn group(&self) -> &str {
-        "saved views"
-    }
-
-    fn icon(&self) -> &str {
-        icons::PATH
-    }
-
-    /// On the tools rail, with the saved views: paths are made to render.
-    fn role(&self) -> Option<Role> {
-        Some(Role::Output)
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "Start a camera path at the viewport's camera: move the playhead on its \
-             timeline, frame the next view, and add it as a key.",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "fly-through",
-            "flythrough",
-            "animation",
-            "keyframe",
-            "timeline",
-            "camera",
-            "video",
-        ]
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: "saved views",
+            // On the tools rail, with the saved views: paths are made to render.
+            role: Some(Role::Output),
+            icon: icons::PATH,
+            description: "Start a camera path at the viewport's camera: move the playhead on its \
+                          timeline, frame the next view, and add it as a key.",
+            keywords: &[
+                "fly-through",
+                "flythrough",
+                "animation",
+                "keyframe",
+                "timeline",
+                "camera",
+                "video",
+            ],
+            ..MenuAbout::new("New Camera Path", Menu::View)
+        }
     }
 
     fn run(&mut self, ctx: &mut EditorContext<'_>) {
@@ -646,35 +628,25 @@ fn moved_away(now: &ViewPose, went: &ViewPose) -> bool {
 }
 
 impl Panel for PathSection {
-    fn title(&self) -> &str {
-        "Keys"
-    }
-
-    fn icon(&self) -> &str {
-        icons::PATH
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("The active camera path's length and keys: the cameras it goes through, and when.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "path",
-            "keyframe",
-            "timeline",
-            "duration",
-            "camera",
-            "fly-through",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::PATHS,
-            bar: true,
-            ..Section::new(SectionGroup::Placement)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::PATHS,
+                bar: true,
+                ..Section::new(SectionGroup::Placement)
+            }),
+            icon: icons::PATH,
+            description: "The active camera path's length and keys: the cameras it goes through, and when.",
+            keywords: &[
+                "path",
+                "keyframe",
+                "timeline",
+                "duration",
+                "camera",
+                "fly-through",
+            ],
+            ..PanelAbout::new("Keys")
+        }
     }
 
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {

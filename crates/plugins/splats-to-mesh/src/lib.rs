@@ -9,8 +9,8 @@ use gw_core::{Document, Edit, LayerChange, NewLayer, Splats, StateChange};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Role, Span, ViewOutput,
-    ViewRequest, egui, gw_core,
+    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelAbout, PanelKind, Role, Span,
+    ViewOutput, ViewRequest, egui, gw_core,
 };
 use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::{
@@ -363,31 +363,21 @@ fn report(mesh: &SplatMesh, blockers: usize) -> String {
 }
 
 impl Panel for MeshPanel {
-    fn title(&self) -> &str {
-        "Splats to Mesh"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::POLYGON
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Turn splats into a smooth, closed mesh layer.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["mesh", "surface", "reconstruct", "convert", "meshing"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Create)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Create),
+            icon: gw_plugin_api::icons::POLYGON,
+            description: "Turn splats into a smooth, closed mesh layer.",
+            keywords: &["mesh", "surface", "reconstruct", "convert", "meshing"],
+            ..PanelAbout::new("Splats to Mesh")
+        }
     }
 
     /// Suggested for selected splats, which it then meshes.
     fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
         (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
             order: 20,
-            ..gw_plugin_api::BarButton::new(self.icon())
+            ..gw_plugin_api::BarButton::new(self.about().icon)
         })
     }
 

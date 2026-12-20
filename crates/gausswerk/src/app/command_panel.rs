@@ -248,14 +248,13 @@ impl GausswerkApp {
             return;
         };
         let panels = self.registry.panels_mut();
-        let Some(applies) =
-            panels
-                .iter()
-                .find(|p| p.title() == title)
-                .and_then(|p| match p.kind() {
-                    PanelKind::Section(section) => Some(section.applies_to),
-                    _ => None,
-                })
+        let Some(applies) = panels
+            .iter()
+            .find(|p| p.about().name == title)
+            .and_then(|p| match p.about().kind {
+                PanelKind::Section(section) => Some(section.applies_to),
+                _ => None,
+            })
         else {
             return;
         };
@@ -344,7 +343,7 @@ impl GausswerkApp {
         self.registry
             .panels_mut()
             .iter()
-            .find(|p| p.title() == title)
+            .find(|p| p.about().name == title)
             .and_then(|p| p.save_settings())
     }
 
@@ -760,7 +759,7 @@ impl GausswerkApp {
             .panels_mut()
             .iter_mut()
             .enumerate()
-            .find(|(_, p)| p.title() == title)?;
+            .find(|(_, p)| p.about().name == title)?;
         ctx.set_asker(Some(Asker::Panel(i)));
         Some(f(panel.as_mut(), &mut ctx))
     }

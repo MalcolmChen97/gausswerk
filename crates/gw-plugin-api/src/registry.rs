@@ -115,15 +115,15 @@ impl Registry {
             name: p.plugin.name(),
             tools: self.tools[p.tools.clone()]
                 .iter()
-                .map(|t| t.name())
+                .map(|t| t.about().name)
                 .collect(),
             panels: self.panels[p.panels.clone()]
                 .iter()
-                .map(|p| p.title())
+                .map(|p| p.about().name)
                 .collect(),
             menu_items: self.menu_items[p.menu_items.clone()]
                 .iter()
-                .map(|m| m.name())
+                .map(|m| m.about().name)
                 .collect(),
             formats: self.formats[p.formats.clone()]
                 .iter()
@@ -174,15 +174,15 @@ impl Registry {
         let tools = self
             .tools
             .iter()
-            .map(|t| (settings_key("tool", t.name()), t.save_settings()));
+            .map(|t| (settings_key("tool", t.about().name), t.save_settings()));
         let panels = self
             .panels
             .iter()
-            .map(|p| (settings_key("panel", p.title()), p.save_settings()));
+            .map(|p| (settings_key("panel", p.about().name), p.save_settings()));
         let items = self
             .menu_items
             .iter()
-            .map(|m| (settings_key("menu", m.name()), m.save_settings()));
+            .map(|m| (settings_key("menu", m.about().name), m.save_settings()));
         tools
             .chain(panels)
             .chain(items)
@@ -214,17 +214,17 @@ impl Registry {
         saved: &BTreeMap<String, String>,
     ) {
         for tool in &mut self.tools[tools] {
-            if let Some(s) = saved.get(&settings_key("tool", tool.name())) {
+            if let Some(s) = saved.get(&settings_key("tool", tool.about().name)) {
                 tool.load_settings(s);
             }
         }
         for panel in &mut self.panels[panels] {
-            if let Some(s) = saved.get(&settings_key("panel", panel.title())) {
+            if let Some(s) = saved.get(&settings_key("panel", panel.about().name)) {
                 panel.load_settings(s);
             }
         }
         for item in &mut self.menu_items[menu_items] {
-            if let Some(s) = saved.get(&settings_key("menu", item.name())) {
+            if let Some(s) = saved.get(&settings_key("menu", item.about().name)) {
                 item.load_settings(s);
             }
         }

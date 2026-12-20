@@ -316,8 +316,8 @@ fn decimate_panel_merges_splats_and_undo_restores_them() {
         .registry
         .panels_mut()
         .iter()
-        .find(|p| p.title() == "Decimate")
-        .map(|p| p.icon().to_owned())
+        .find(|p| p.about().name == "Decimate")
+        .map(|p| p.about().icon.to_owned())
         .expect("the Decimate panel");
     let header_label = format!("{icon} Decimate");
     // Folded, its header keeps the progress and takes the footer's Cancel,

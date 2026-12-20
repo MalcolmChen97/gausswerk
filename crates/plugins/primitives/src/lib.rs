@@ -11,7 +11,7 @@ use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, LayerChange, NewLayer, Trs};
 use gw_plugin_api::{
-    CommandAction, EditorContext, Panel, PanelKind, Role, egui, glam, gw_core, icons,
+    CommandAction, EditorContext, Panel, PanelAbout, PanelKind, Role, egui, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{self, checkbox_line, choice, icon_value, labeled_line, value_line};
 
@@ -417,26 +417,16 @@ impl PrimitivesPanel {
 }
 
 impl Panel for PrimitivesPanel {
-    fn title(&self) -> &str {
-        "Primitives"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::SHAPES
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Add planes, discs, boxes, spheres and cylinders.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Create)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Create),
+            icon: gw_plugin_api::icons::SHAPES,
+            description: "Add planes, discs, boxes, spheres and cylinders.",
+            keywords: &[
+                "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
+            ],
+            ..PanelAbout::new("Primitives")
+        }
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

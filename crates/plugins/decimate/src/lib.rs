@@ -9,7 +9,7 @@ use gw_core::Document;
 use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelKind, Refined, Role,
+    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelAbout, PanelKind, Refined, Role,
     SplatRefine, egui, gw_core,
 };
 use gw_plugin_kit::views::RefineSettings;
@@ -213,33 +213,23 @@ fn merged_message(command: &DecimateSplats, refined: Option<[f64; 2]>) -> String
 }
 
 impl Panel for DecimatePanel {
-    fn title(&self) -> &str {
-        "Decimate"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::ARROWS_IN
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Reduce the number of splats while keeping the look.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::CleanUp)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::CleanUp),
+            icon: gw_plugin_api::icons::ARROWS_IN,
+            description: "Reduce the number of splats while keeping the look.",
+            keywords: &[
+                "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
+            ],
+            ..PanelAbout::new("Decimate")
+        }
     }
 
     /// Suggested for selected splats, which it then decimates alone.
     fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
         (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
             order: 0,
-            ..gw_plugin_api::BarButton::new(self.icon())
+            ..gw_plugin_api::BarButton::new(self.about().icon)
         })
     }
 

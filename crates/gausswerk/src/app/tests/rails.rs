@@ -353,12 +353,11 @@ struct Failing {
 }
 
 impl gw_plugin_api::Panel for Failing {
-    fn title(&self) -> &str {
-        "Failing"
-    }
-
-    fn kind(&self) -> gw_plugin_api::PanelKind {
-        gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More)
+    fn about(&self) -> gw_plugin_api::PanelAbout<'_> {
+        gw_plugin_api::PanelAbout {
+            kind: gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More),
+            ..gw_plugin_api::PanelAbout::new("Failing")
+        }
     }
 
     fn action(

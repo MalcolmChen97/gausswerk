@@ -16,9 +16,9 @@ use gw_io::capture::{
     read_capture,
 };
 use gw_plugin_api::{
-    AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuItem, OverlayContext,
-    Panel, PanelKind, Registry, Section, SectionGroup, ViewOutput, ViewRequest, egui, glam,
-    gw_core, serde_json,
+    AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuAbout, MenuItem,
+    OverlayContext, Panel, PanelAbout, PanelKind, Registry, Section, SectionGroup, ViewOutput,
+    ViewRequest, egui, glam, gw_core, serde_json,
 };
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::{Slot, overlay};
@@ -291,29 +291,19 @@ impl CapturePanel {
 }
 
 impl Panel for CapturePanel {
-    fn title(&self) -> &str {
-        "Capture"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::CAMERA
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("A COLMAP capture's cameras and images, for meshing and alignment.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["colmap", "cameras", "images", "photos", "dataset"]
-    }
-
-    /// The active layer's capture: with that layer's other properties.
-    /// First of the information; only splat layers have captures.
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::SPLAT_LAYERS,
-            ..Section::new(SectionGroup::Information)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            // The active layer's capture: with that layer's other properties.
+            // First of the information; only splat layers have captures.
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::SPLAT_LAYERS,
+                ..Section::new(SectionGroup::Information)
+            }),
+            icon: gw_plugin_api::icons::CAMERA,
+            description: "A COLMAP capture's cameras and images, for meshing and alignment.",
+            keywords: &["colmap", "cameras", "images", "photos", "dataset"],
+            ..PanelAbout::new("Capture")
+        }
     }
 
     /// How many cameras the capture has, or "None".
@@ -528,23 +518,13 @@ impl Panel for CapturePanel {
 struct AttachCapture;
 
 impl MenuItem for AttachCapture {
-    fn name(&self) -> &str {
-        "Attach Capture (COLMAP)…"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::File
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "Attach the dataset the active splat layer was trained from: \
-             cameras, sparse points, depth and normal priors",
-        )
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        Some("Make a splat layer active (desktop app only).")
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            description: "Attach the dataset the active splat layer was trained from: \
+                          cameras, sparse points, depth and normal priors",
+            why_disabled: "Make a splat layer active (desktop app only).",
+            ..MenuAbout::new("Attach Capture (COLMAP)…", Menu::File)
+        }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

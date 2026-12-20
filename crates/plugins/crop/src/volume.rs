@@ -10,8 +10,8 @@ use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::{Edit, Layer, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    ActiveObject, AppliesTo, EditorContext, Panel, PanelKind, Section, SectionGroup, ToolContext,
-    glam, gw_core, icons,
+    ActiveObject, AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup,
+    ToolContext, glam, gw_core, icons,
 };
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
@@ -342,27 +342,17 @@ fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, active: bool) {
 }
 
 impl Panel for VolumeSection {
-    fn title(&self) -> &str {
-        "Volume"
-    }
-
-    fn icon(&self) -> &str {
-        icons::CROP
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("The active crop volume: its shape, what it keeps, its size, position and rotation.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["crop", "box", "sphere", "keep", "cut"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            applies_to: AppliesTo::CROP_VOLUMES,
-            ..Section::new(SectionGroup::Placement)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                applies_to: AppliesTo::CROP_VOLUMES,
+                ..Section::new(SectionGroup::Placement)
+            }),
+            icon: icons::CROP,
+            description: "The active crop volume: its shape, what it keeps, its size, position and rotation.",
+            keywords: &["crop", "box", "sphere", "keep", "cut"],
+            ..PanelAbout::new("Volume")
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

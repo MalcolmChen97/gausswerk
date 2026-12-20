@@ -111,10 +111,12 @@ impl GausswerkApp {
     pub(super) fn soft_field(&mut self) -> Option<Arc<SoftField>> {
         let settings = self.shared.transform_settings;
         let uses = !self.target.editing_axes
-            && self
-                .tool
-                .active
-                .is_some_and(|i| self.registry.tools_mut()[i].shared_options().soft_selection);
+            && self.tool.active.is_some_and(|i| {
+                self.registry.tools_mut()[i]
+                    .about()
+                    .shared_options
+                    .soft_selection
+            });
         let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         let doc = self
             .document

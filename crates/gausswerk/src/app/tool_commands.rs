@@ -95,7 +95,7 @@ impl GausswerkApp {
         let enter = std::mem::take(&mut self.command_panel.apply_key);
         let (icon, name) = {
             let tool = &self.registry.tools_mut()[i];
-            (tool.icon().to_owned(), tool.name().to_owned())
+            (tool.about().icon.to_owned(), tool.about().name.to_owned())
         };
         let leave = self.command_leave();
         let (mut cancel, mut run) = (false, false);

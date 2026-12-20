@@ -11,8 +11,8 @@ use gw_plugin_api::gw_core::camera_path::CameraPath;
 use gw_plugin_api::gw_core::views::{ViewCamera, ViewImage};
 use gw_plugin_api::{
     ActiveObject, Answer, CommandAction, EditorContext, FileTarget, JobError, JobOutput, Notice,
-    OverlayContext, Panel, PanelKind, Request, RequestId, Role, ViewOutput, ViewRequest, ViewsOnUi,
-    egui, icons, serde, serde_json,
+    OverlayContext, Panel, PanelAbout, PanelKind, Request, RequestId, Role, ViewOutput,
+    ViewRequest, ViewsOnUi, egui, icons, serde, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, labeled_line, value_line};
 
@@ -303,32 +303,22 @@ impl ViewsOnUi for OnUi {
 }
 
 impl Panel for RenderVideoPanel {
-    fn title(&self) -> &str {
-        "Render Video"
-    }
-
-    fn icon(&self) -> &str {
-        icons::FILM_STRIP
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Save a camera path's flight through the scene as a video file.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "movie",
-            "animation",
-            "export",
-            "mp4",
-            "av1",
-            "fly-through",
-            "flythrough",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Output)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Output),
+            icon: icons::FILM_STRIP,
+            description: "Save a camera path's flight through the scene as a video file.",
+            keywords: &[
+                "movie",
+                "animation",
+                "export",
+                "mp4",
+                "av1",
+                "fly-through",
+                "flythrough",
+            ],
+            ..PanelAbout::new("Render Video")
+        }
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

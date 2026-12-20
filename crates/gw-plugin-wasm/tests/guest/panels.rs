@@ -529,7 +529,7 @@ fn note_row(app: &mut App) -> (Option<String>, bool, bool) {
     let panel = registry.panels_mut().iter_mut();
     let panel = panel
         .into_iter()
-        .find(|p| p.title() == "Layer Note")
+        .find(|p| p.about().name == "Layer Note")
         .unwrap();
     with_context(doc, actions, |ctx| {
         (panel.summary(&ctx), panel.edited(&ctx), panel.can_reset())
@@ -547,8 +547,8 @@ fn a_section_says_what_its_row_shows_and_resets() {
         .registry
         .panels_mut()
         .iter()
-        .find(|p| p.title() == "Layer Note");
-    let PanelKind::Section(section) = panel.unwrap().kind() else {
+        .find(|p| p.about().name == "Layer Note");
+    let PanelKind::Section(section) = panel.unwrap().about().kind else {
         panic!("Layer Note is a section");
     };
     assert_eq!(section.group, SectionGroup::Information);
@@ -578,7 +578,7 @@ fn a_section_says_what_its_row_shows_and_resets() {
     let panel = registry.panels_mut().iter_mut();
     let panel = panel
         .into_iter()
-        .find(|p| p.title() == "Layer Note")
+        .find(|p| p.about().name == "Layer Note")
         .unwrap();
     with_context(doc, actions, |mut ctx| panel.reset(&mut ctx));
     harness.run();
@@ -628,7 +628,7 @@ impl NoteApp {
             panel.viewport_overlay(&overlay);
         }
         let mut panels = registry.panels_mut().iter_mut();
-        let note = panels.find(|p| p.title() == "Layer Note").unwrap();
+        let note = panels.find(|p| p.about().name == "Layer Note").unwrap();
         with_context(doc, actions, |mut editor| {
             editor.set_asker(Some(Asker::Panel(0)));
             let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);

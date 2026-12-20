@@ -8,7 +8,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolContext};
+use gw_plugin_api::{Tool, ToolAbout, ToolContext};
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 
 /// Angle steps while Ctrl is held.
@@ -28,8 +28,8 @@ pub(super) struct AxesEditor {
 }
 
 impl Tool for AxesEditor {
-    fn name(&self) -> &str {
-        "Edit Axes"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout::new("Edit Axes")
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

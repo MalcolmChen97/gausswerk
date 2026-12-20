@@ -2,7 +2,7 @@
 //! box over everything the app can do, so nobody has to know which menu,
 //! panel or rail group a feature lives in. It lists the app's own
 //! commands, every plugin's menu items, tools and panels, matched by name,
-//! where they live, their keywords ([`gw_plugin_api::Tool::keywords`] etc.)
+//! where they live, their keywords ([`gw_plugin_api::ToolAbout::keywords`] etc.)
 //! and their hints.
 
 use eframe::egui;
@@ -291,23 +291,23 @@ impl GausswerkApp {
             .map(|i| self.tool_action(i).is_some())
             .collect();
         for (i, tool) in self.registry.tools_mut().iter().enumerate() {
-            let name = tool.name();
+            let name = tool.about().name;
             out.push(
                 Entry {
-                    keys: tool.shortcut().map(|k| k.name().to_owned()),
-                    hint: tool
-                        .description()
+                    keys: tool.about().shortcut.map(|k| k.name().to_owned()),
+                    hint: Some(tool.about().description)
+                        .filter(|s| !s.is_empty())
                         .map(str::to_owned)
-                        .or_else(|| tool.hint()),
+                        .or_else(|| tool.instructions()),
                     ..Entry::new(
                         format!("tool/{name}"),
                         name,
-                        rail::place(tool.role(), commands[i]),
-                        tool.icon(),
+                        rail::place(tool.about().role, commands[i]),
+                        tool.about().icon,
                         Action::Tool(i),
                     )
                 }
-                .keywords(tool.keywords())
+                .keywords(tool.about().keywords)
                 .enabled(has_doc, NO_DOC),
             );
         }
@@ -321,8 +321,13 @@ impl GausswerkApp {
             .panels_mut()
             .iter()
             .map(|p| {
-                let keywords = p.keywords().iter().map(|k| (*k).to_owned()).collect();
-                (p.hint().map(str::to_owned), keywords)
+                let keywords = p.about().keywords.iter().map(|k| (*k).to_owned()).collect();
+                (
+                    Some(p.about().description)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned),
+                    keywords,
+                )
             })
             .collect();
         for page in column::pages(&panels) {
@@ -400,18 +405,20 @@ impl GausswerkApp {
         for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
             // An item on the rail (a one-click action) is found there, with
             // its own icon; the others only in their menus.
-            let (place, icon) = match item.role() {
-                Some(role) => (rail::place(role, false), item.icon()),
+            let (place, icon) = match item.about().role {
+                Some(role) => (rail::place(role, false), item.about().icon),
                 None => (
-                    place(super::menus::label(item.menu()), item.submenu()),
+                    place(super::menus::label(item.about().menu), item.about().submenu),
                     icons::LIGHTNING,
                 ),
             };
-            let name = item.name().trim_end_matches('…');
+            let name = item.about().name.trim_end_matches('…');
             let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
             let mut entry = Entry {
                 keys: super::menus::item_shortcut(item.as_ref()).map(|s| ctx.format_shortcut(&s)),
-                hint: item.hint().map(str::to_owned),
+                hint: Some(item.about().description)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 checked: editor.as_ref().and_then(|e| item.checked(e)),
                 ..Entry::new(
                     format!("menu/{name}"),
@@ -421,13 +428,11 @@ impl GausswerkApp {
                     Action::MenuItem(i),
                 )
             }
-            .keywords(item.keywords());
+            .keywords(item.about().keywords);
             if !enabled {
-                let why = item.disabled_hint().unwrap_or(if has_doc {
-                    "Not available now"
-                } else {
-                    NO_DOC
-                });
+                let why = Some(item.about().why_disabled)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(if has_doc { "Not available now" } else { NO_DOC });
                 entry = entry.enabled(false, why);
             }
             out.push(entry);

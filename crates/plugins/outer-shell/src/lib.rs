@@ -12,7 +12,8 @@ use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
 use gw_core::{Edit, Faces, Layer, SelectionMode};
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobOutput, Panel, PanelKind, Role, egui, glam, gw_core,
+    CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Role, egui, glam,
+    gw_core,
 };
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, format_count, value_line};
 use gw_plugin_kit::{Slot, active_mesh_layer, widgets};
@@ -109,24 +110,14 @@ impl Default for ShellPanel {
 }
 
 impl Panel for ShellPanel {
-    fn title(&self) -> &str {
-        "Outer Shell"
-    }
-
-    fn icon(&self) -> &str {
-        gw_plugin_api::icons::CUBE_TRANSPARENT
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Select the faces of a mesh that can't be seen from outside.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["interior", "inside", "hidden faces", "clean up"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Select)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Select),
+            icon: gw_plugin_api::icons::CUBE_TRANSPARENT,
+            description: "Select the faces of a mesh that can't be seen from outside.",
+            keywords: &["interior", "inside", "hidden faces", "clean up"],
+            ..PanelAbout::new("Outer Shell")
+        }
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

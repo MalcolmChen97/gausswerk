@@ -136,7 +136,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
-use gw_plugin_api::{EditorContext, Menu, MenuItem, Plugin, Registry, egui};
+use gw_plugin_api::{EditorContext, MenuAbout, MenuItem, Plugin, Registry, egui};
 
 use self::answer::WasmFrameHook;
 use self::bindings::gausswerk::plugin::types;
@@ -440,7 +440,10 @@ impl Plugin for WasmPlugin {
             // The app tells panels apart by title, so one already taken
             // (by the app or another plugin) gets the plugin's name.
             let taken = |registry: &mut Registry, title: &str| {
-                registry.panels_mut().iter().any(|p| p.title() == title)
+                registry
+                    .panels_mut()
+                    .iter()
+                    .any(|p| p.about().name == title)
             };
             let mut title = info.title.clone();
             let mut n = 1;
@@ -490,11 +493,11 @@ fn taken(registry: &mut Registry, key: egui::Key) -> bool {
         || registry
             .tools_mut()
             .iter()
-            .any(|t| t.shortcut() == Some(key))
+            .any(|t| t.about().shortcut == Some(key))
         || registry
             .menu_items_mut()
             .iter()
-            .any(|m| m.shortcut() == Some(alone) || m.alt_shortcuts().contains(&alone))
+            .any(|m| m.about().shortcut == Some(alone) || m.about().alt_shortcuts.contains(&alone))
 }
 
 /// One of a component's menu items.
@@ -512,44 +515,30 @@ struct WasmMenuItem {
 }
 
 impl MenuItem for WasmMenuItem {
-    fn name(&self) -> &str {
-        &self.spec.look.label
-    }
-
-    fn menu(&self) -> Menu {
-        self.spec.menu
-    }
-
-    fn submenu(&self) -> Option<&str> {
-        self.spec.submenu
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            submenu: self.spec.submenu,
+            role: self.spec.rail,
+            icon: self.spec.icon,
+            description: self.spec.look.hint.as_deref().unwrap_or_default(),
+            why_disabled: {
+                let look = &self.spec.look;
+                let why = if !look.enabled {
+                    look.why.as_deref()
+                } else if self.nothing_selected.get() {
+                    look.needs_selection.as_deref()
+                } else {
+                    None
+                };
+                self.instance.broken().or(why)
+            }
+            .unwrap_or_default(),
+            ..MenuAbout::new(&self.spec.look.label, self.spec.menu)
+        }
     }
 
     fn checked(&self, _ctx: &EditorContext<'_>) -> Option<bool> {
         self.spec.look.checked
-    }
-
-    fn role(&self) -> Option<gw_plugin_api::Role> {
-        self.spec.rail
-    }
-
-    fn icon(&self) -> &str {
-        self.spec.icon
-    }
-
-    fn hint(&self) -> Option<&str> {
-        self.spec.look.hint.as_deref()
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        let look = &self.spec.look;
-        let why = if !look.enabled {
-            look.why.as_deref()
-        } else if self.nothing_selected.get() {
-            look.needs_selection.as_deref()
-        } else {
-            None
-        };
-        self.instance.broken().or(why)
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

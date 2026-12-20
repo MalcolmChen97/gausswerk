@@ -16,9 +16,9 @@ pub mod views;
 use gw_io::picture::{PictureFormat, write_picture};
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, FileTarget, JobOutput, OverlayContext, Panel, PanelKind,
-    Request, RequestId, Role, ViewCamera, ViewInfo, ViewOutput, ViewRequest, icons, serde,
-    serde_json,
+    Answer, CommandAction, EditorContext, FileTarget, JobOutput, OverlayContext, Panel, PanelAbout,
+    PanelKind, Request, RequestId, Role, ViewCamera, ViewInfo, ViewOutput, ViewRequest, icons,
+    serde, serde_json,
 };
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, labeled_line, value_line};
 
@@ -219,34 +219,22 @@ impl RenderImagePanel {
 }
 
 impl Panel for RenderImagePanel {
-    fn title(&self) -> &str {
-        "Render Image"
-    }
-
-    fn icon(&self) -> &str {
-        icons::IMAGE
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "Save the view as an image file, as the viewport shows it without its grid and handles.",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "screenshot",
-            "export",
-            "picture",
-            "snapshot",
-            "still",
-            "png",
-            "jpeg",
-        ]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Command(Role::Output)
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Command(Role::Output),
+            icon: icons::IMAGE,
+            description: "Save the view as an image file, as the viewport shows it without its grid and handles.",
+            keywords: &[
+                "screenshot",
+                "export",
+                "picture",
+                "snapshot",
+                "still",
+                "png",
+                "jpeg",
+            ],
+            ..PanelAbout::new("Render Image")
+        }
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

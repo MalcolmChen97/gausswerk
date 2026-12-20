@@ -29,7 +29,7 @@ fn an_inactive_tool_draws_its_overlay() {
         .registry
         .tools_mut()
         .iter()
-        .position(|t| t.name() == "Probe")
+        .position(|t| t.about().name == "Probe")
         .expect("Probe tool");
     harness.state_mut().set_tool(Some(probe));
     harness.event(Event::PointerMoved(at));
@@ -703,7 +703,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
 
     let app = harness.state_mut();
     let tools = app.registry.tools_mut();
-    let band = tools.iter().position(|t| t.name() == "Band Select");
+    let band = tools.iter().position(|t| t.about().name == "Band Select");
     app.set_tool(band);
     harness.step();
     drag(
@@ -735,7 +735,7 @@ fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
         .registry
         .tools_mut()
         .iter_mut()
-        .find(|t| t.name() == "Erase Brush")
+        .find(|t| t.about().name == "Erase Brush")
         .expect("the plugin's brush");
     brush.load_settings("1 50 1");
     // A frame, whose frame hook asks the plugin for its settings once
@@ -768,7 +768,10 @@ fn a_sandboxed_tools_keys_reach_it_and_leave_the_apps_alone() {
     let brush = |harness: &mut Harness<'_, GausswerkApp>| {
         let app = harness.state_mut();
         let tools = app.registry.tools_mut();
-        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        let brush = tools
+            .iter()
+            .find(|t| t.about().name == "Erase Brush")
+            .unwrap();
         brush.save_settings()
     };
     key(&mut harness, Key::CloseBracket, Modifiers::NONE);
@@ -814,7 +817,7 @@ fn a_sandboxed_tool_picks_the_surface_and_previews_its_hits_in_the_app() {
         .registry
         .tools_mut()
         .iter()
-        .position(|t| t.name() == "Tape Measure");
+        .position(|t| t.about().name == "Tape Measure");
     app.set_tool(tape);
     harness.step();
 

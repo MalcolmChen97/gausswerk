@@ -6,52 +6,29 @@
 
 use gw_core::crop::{Crop, CropShape, CropVolume, fit_box};
 use gw_core::{Edit, LayerChange};
-use gw_plugin_api::{ActiveObject, EditorContext, Menu, MenuItem, Role, egui, gw_core, icons};
+use gw_plugin_api::{
+    ActiveObject, EditorContext, Menu, MenuAbout, MenuItem, Role, egui, gw_core, icons,
+};
 
 pub(crate) struct AddCrop;
 
 impl MenuItem for AddCrop {
-    fn name(&self) -> &str {
-        "Crop"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::Edit
-    }
-
-    fn group(&self) -> &str {
-        "crop"
-    }
-
-    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
-        Some(egui::KeyboardShortcut::new(
-            egui::Modifiers::NONE,
-            egui::Key::C,
-        ))
-    }
-
-    fn role(&self) -> Option<Role> {
-        Some(Role::CleanUp)
-    }
-
-    fn icon(&self) -> &str {
-        icons::CROP
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "Adds a crop volume, which hides the splats outside it until the cut is applied: \
-             the first around the selection or the layer, keeping what's inside; more cut \
-             away what's inside them",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["trim", "cut", "clip", "bounds", "box", "crop volume"]
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        Some("Make a splat layer active to crop it.")
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: "crop",
+            shortcut: Some(egui::KeyboardShortcut::new(
+                egui::Modifiers::NONE,
+                egui::Key::C,
+            )),
+            role: Some(Role::CleanUp),
+            icon: icons::CROP,
+            description: "Adds a crop volume, which hides the splats outside it until the cut is applied: \
+                          the first around the selection or the layer, keeping what's inside; more cut \
+                          away what's inside them",
+            keywords: &["trim", "cut", "clip", "bounds", "box", "crop volume"],
+            why_disabled: "Make a splat layer active to crop it.",
+            ..MenuAbout::new("Crop", Menu::Edit)
+        }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

@@ -215,7 +215,7 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
     let item = registry
         .menu_items_mut()
         .iter_mut()
-        .find(|m| m.name() == label)?;
+        .find(|m| m.about().name == label)?;
     let ran = with_context(doc, &mut actions, |mut ctx| {
         item.enabled(&ctx).then(|| item.run(&mut ctx)).is_some()
     });
@@ -286,7 +286,7 @@ impl App {
             .registry
             .panels_mut()
             .iter_mut()
-            .find(|p| p.title() == self.panel)
+            .find(|p| p.about().name == self.panel)
             .expect("the panel is registered");
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             ctx.set_asker(Some(Asker::Panel(0)));

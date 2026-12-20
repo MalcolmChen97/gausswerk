@@ -18,8 +18,8 @@ use gw_core::faces::FaceHits;
 use gw_core::{Document, Named, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::{
-    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolContext,
-    glam, gw_core, icons,
+    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeUse, Tool, ToolAbout,
+    ToolContext, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -137,45 +137,27 @@ impl SimilarSelect {
 }
 
 impl Tool for SimilarSelect {
-    fn name(&self) -> &str {
-        "Select Similar"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            shortcut: Some(egui::Key::K),
+            icon: icons::MAGIC_WAND,
+            role: Role::Select,
+            description: "Selects every splat like the one clicked: by color, and optionally size, opacity and distance.",
+            keywords: &["color", "magic wand", "sky", "like this"],
+            shared_options: SharedOptions {
+                whole_gaussian: false,
+                ..SharedOptions::SELECTION
+            },
+            ..ToolAbout::new("Select Similar")
+        }
     }
 
-    fn keywords(&self) -> &[&str] {
-        &["color", "magic wand", "sky", "like this"]
-    }
-
-    fn icon(&self) -> &str {
-        icons::MAGIC_WAND
-    }
-
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        Some(egui::Key::K)
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some(
-            "Selects every splat like the one clicked: by color, and optionally size, opacity and distance.",
-        )
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(
             "Click: select every splat like the one there · Shift: add · Ctrl: subtract · \
              Shift+Ctrl: intersect"
                 .into(),
         )
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions {
-            whole_gaussian: false,
-            ..SharedOptions::SELECTION
-        }
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {

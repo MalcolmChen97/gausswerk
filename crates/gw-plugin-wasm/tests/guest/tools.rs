@@ -1,6 +1,8 @@
 //! Tools: strokes, boxes, keys, bad answers, picking the surface, gizmos,
 //! nudges and settings.
 
+use gw_plugin_api::ToolAbout;
+
 use super::*;
 
 /// A plugin's tool, active in a viewport of its own under its options, as
@@ -51,7 +53,7 @@ impl ToolApp {
         self.registry
             .tools_mut()
             .iter_mut()
-            .find(|t| t.name() == name)
+            .find(|t| t.about().name == name)
             .expect("the tool is registered")
     }
 
@@ -61,7 +63,7 @@ impl ToolApp {
             .registry
             .tools_mut()
             .iter_mut()
-            .find(|t| t.name() == name)
+            .find(|t| t.about().name == name)
             .expect("the tool is registered");
         // As the app does before its shortcuts: the tool takes its keys
         // first, unless a widget has the keyboard. What's left is the app's.
@@ -178,7 +180,7 @@ impl ToolApp {
         // The registry and the document borrowed apart.
         let name = self.tool;
         let mut tools = self.registry.tools_mut().iter_mut();
-        let tool = tools.find(|t| t.name() == name).expect("the tool");
+        let tool = tools.find(|t| t.about().name == name).expect("the tool");
         with_context(&self.doc, &mut self.actions, |mut ctx| {
             tool.answered(id, Answer::Pick(point), &mut ctx);
         });
@@ -209,7 +211,7 @@ impl ToolApp {
         // would borrow all of `self`).
         let name = self.tool;
         let tools = self.registry.tools_mut().iter_mut();
-        let tool = tools.into_iter().find(|t| t.name() == name)?;
+        let tool = tools.into_iter().find(|t| t.about().name == name)?;
         let edit = tool.receive_hits(&bits, &FaceHits::default(), &self.doc);
         assert!(edit.is_none(), "made by the frame hook");
         // The frame that sends the call, and the next, which does its
@@ -284,11 +286,11 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     let mut harness = tool_harness(ToolApp::new(registry, "Erase Brush"));
     harness.run();
     let tool = harness.state_mut().tool();
-    assert_eq!(tool.icon(), icons::ERASER);
-    assert_eq!(tool.shortcut(), Some(egui::Key::X));
+    assert_eq!(tool.about().icon, icons::ERASER);
+    assert_eq!(tool.about().shortcut, Some(egui::Key::X));
     // From `roles`: its group, paint, would make it Color.
-    assert_eq!(tool.role(), Role::CleanUp);
-    assert_eq!(tool.shared_options(), SharedOptions::NONE);
+    assert_eq!(tool.about().role, Role::CleanUp);
+    assert_eq!(tool.about().shared_options, SharedOptions::NONE);
 
     let (a, b) = (
         harness.state().at(100.0, 100.0),
@@ -370,7 +372,14 @@ fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
     registry.register(plugin);
     let mut harness = tool_harness(ToolApp::new(registry, "Band Select"));
     harness.run();
-    assert!(harness.state_mut().tool().shared_options().selection_mode);
+    assert!(
+        harness
+            .state_mut()
+            .tool()
+            .about()
+            .shared_options
+            .selection_mode
+    );
     let width = harness.state().viewport.width();
 
     let (a, b) = (
@@ -503,12 +512,11 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
 struct BoxSelect;
 
 impl Tool for BoxSelect {
-    fn name(&self) -> &str {
-        "Box Select"
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        Some(egui::Key::Q)
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            shortcut: Some(egui::Key::Q),
+            ..ToolAbout::new("Box Select")
+        }
     }
 
     fn update(&mut self, _ctx: &mut ToolContext<'_>) {}
@@ -525,8 +533,8 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     let mut harness = tool_harness(ToolApp::new(registry, "Mark Test"));
     harness.run();
     let tool = harness.state_mut().tool();
-    assert_eq!(tool.shortcut(), None, "Box Select has Q");
-    assert_eq!(tool.icon(), icons::PUZZLE_PIECE);
+    assert_eq!(tool.about().shortcut, None, "Box Select has Q");
+    assert_eq!(tool.about().icon, icons::PUZZLE_PIECE);
 
     let (a, b) = (
         harness.state().at(100.0, 100.0),
@@ -690,7 +698,7 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     registry.register(plugin);
     let mut harness = tool_harness(ToolApp::new(registry, "Tape Measure"));
     harness.run();
-    assert_eq!(harness.state_mut().tool().icon(), icons::RULER);
+    assert_eq!(harness.state_mut().tool().about().icon, icons::RULER);
     let (a, b) = (
         harness.state().at(100.0, 100.0),
         harness.state().at(150.0, 120.0),
@@ -838,7 +846,7 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     };
     let mut harness = tool_harness(app);
     harness.run();
-    assert_eq!(harness.state_mut().tool().icon(), icons::CUBE);
+    assert_eq!(harness.state_mut().tool().about().icon, icons::CUBE);
     assert_eq!(gizmo_bounds(&harness), None);
 
     // A click asks for the surface under it, and the box goes there, with
@@ -1184,11 +1192,17 @@ fn a_tools_settings_are_kept_between_sessions() {
     // Asked for, then read once answered (no frame hook runs here).
     let brush = |registry: &mut Registry| -> Option<String> {
         let tools = registry.tools_mut();
-        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        let brush = tools
+            .iter()
+            .find(|t| t.about().name == "Erase Brush")
+            .unwrap();
         brush.save_settings();
         send_calls(registry, &egui::Context::default(), None);
         let tools = registry.tools_mut();
-        let brush = tools.iter().find(|t| t.name() == "Erase Brush").unwrap();
+        let brush = tools
+            .iter()
+            .find(|t| t.about().name == "Erase Brush")
+            .unwrap();
         brush.save_settings()
     };
     assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
@@ -1196,8 +1210,11 @@ fn a_tools_settings_are_kept_between_sessions() {
     registry.load_settings(&crashing);
     send_calls(&mut registry, &egui::Context::default(), None);
     let tools = registry.tools_mut();
-    let marks = tools.iter().find(|t| t.name() == "Mark Test").unwrap();
-    let hint = marks.hint().unwrap_or_default();
+    let marks = tools
+        .iter()
+        .find(|t| t.about().name == "Mark Test")
+        .unwrap();
+    let hint = marks.instructions().unwrap_or_default();
     assert!(hint.starts_with("The plugin stopped"), "{hint}");
     assert_eq!(brush(&mut registry), None);
 }

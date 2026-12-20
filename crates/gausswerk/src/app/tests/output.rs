@@ -20,7 +20,7 @@ fn render_settings(harness: &mut Harness<'_, GausswerkApp>, json: &str) {
         .registry
         .panels_mut()
         .iter_mut()
-        .find(|p| p.title() == "Render Image")
+        .find(|p| p.about().name == "Render Image")
         .expect("the Render Image panel")
         .load_settings(json);
 }
@@ -590,7 +590,7 @@ fn render_video_saves_a_camera_paths_flight() {
         .registry
         .panels_mut()
         .iter_mut()
-        .find(|p| p.title() == "Render Video")
+        .find(|p| p.about().name == "Render Video")
         .expect("the Render Video panel")
         .load_settings(r#"{"size":"Custom","custom":[64,48],"fps":24}"#);
     open_panel(&mut harness, "Render Video");

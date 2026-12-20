@@ -336,7 +336,7 @@ fn files_stay_short() {
 /// go missing without a word. So no string in its code (outside tests)
 /// is one's name, or starts with one (a hover text "Frame Selection (F)"
 /// would copy the item's name and its shortcut too); plugins say what they
-/// want shown where, as [`gw_plugin_api::MenuItem::selection_bar`] does.
+/// want shown where, as [`gw_plugin_api::MenuAbout::selection_bar`] does.
 #[test]
 fn the_app_names_no_plugin_items() {
     let registry = super::plugins::registry();

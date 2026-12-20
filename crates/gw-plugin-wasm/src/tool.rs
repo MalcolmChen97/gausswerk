@@ -16,8 +16,8 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::PaintPreview;
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, Role, SelectionSettings, SelectionStep, SharedOptions,
-    StrokeUse, Tool, ToolContext, ToolKey, egui, icons,
+    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions, StrokeUse,
+    Tool, ToolAbout, ToolContext, ToolKey, egui, icons,
 };
 use gw_plugin_kit::plane::SurfaceFit;
 
@@ -637,34 +637,24 @@ impl WasmTool {
 }
 
 impl Tool for WasmTool {
-    fn name(&self) -> &str {
-        &self.spec.name
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        self.shortcut
-    }
-
-    fn icon(&self) -> &str {
-        self.spec.icon
-    }
-
-    fn role(&self) -> Role {
-        self.spec.role
-    }
-
-    fn hint(&self) -> Option<String> {
-        match self.instance.broken() {
-            Some(why) => Some(format!("The plugin stopped ({why})")),
-            None => self.look(|look| look.hint.clone()),
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            shortcut: self.shortcut,
+            icon: self.spec.icon,
+            role: self.spec.role,
+            shared_options: if self.selects() {
+                SharedOptions::SELECTION
+            } else {
+                SharedOptions::NONE
+            },
+            ..ToolAbout::new(&self.spec.name)
         }
     }
 
-    fn shared_options(&self) -> SharedOptions {
-        if self.selects() {
-            SharedOptions::SELECTION
-        } else {
-            SharedOptions::NONE
+    fn instructions(&self) -> Option<String> {
+        match self.instance.broken() {
+            Some(why) => Some(format!("The plugin stopped ({why})")),
+            None => self.look(|look| look.hint.clone()),
         }
     }
 

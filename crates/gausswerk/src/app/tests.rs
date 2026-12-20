@@ -324,7 +324,7 @@ fn pick_tool(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
         .registry
         .tools_mut()
         .iter()
-        .position(|t| t.name() == name)
+        .position(|t| t.about().name == name)
         .unwrap_or_else(|| panic!("no tool {name}"));
     app.set_tool(Some(i));
     harness.step();

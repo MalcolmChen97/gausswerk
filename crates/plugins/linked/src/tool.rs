@@ -22,8 +22,8 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
-    EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeUse, Tool, ToolContext,
-    ToolKey, icons, serde_json,
+    EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeUse, Tool, ToolAbout,
+    ToolContext, ToolKey, icons, serde_json,
 };
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, format_count};
@@ -265,37 +265,25 @@ impl Default for Settings {
 }
 
 impl Tool for SeparateTool {
-    fn name(&self) -> &str {
-        "Separate"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            icon: icons::SELECTION_FOREGROUND,
+            role: Role::Select,
+            description: "Selects an object apart from what it rests on: paint a stroke on it and one \
+                          on its surroundings.",
+            keywords: &[
+                "segment",
+                "isolate",
+                "object",
+                "cut out",
+                "floor",
+                "foreground",
+            ],
+            ..ToolAbout::new("Separate")
+        }
     }
 
-    fn icon(&self) -> &str {
-        icons::SELECTION_FOREGROUND
-    }
-
-    fn role(&self) -> Role {
-        Role::Select
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &[
-            "segment",
-            "isolate",
-            "object",
-            "cut out",
-            "floor",
-            "foreground",
-        ]
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some(
-            "Selects an object apart from what it rests on: paint a stroke on it and one \
-             on its surroundings.",
-        )
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         let next = if !self.has(Side::Object) {
             "First mark the object"
         } else if !self.has(Side::Surroundings) {

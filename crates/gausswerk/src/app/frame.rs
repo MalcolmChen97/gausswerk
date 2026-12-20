@@ -48,7 +48,7 @@ impl GausswerkApp {
             || self
                 .tool
                 .active
-                .is_none_or(|i| self.registry.tools_mut()[i].shows_selection());
+                .is_none_or(|i| self.registry.tools_mut()[i].about().shows_selection);
         let mut previews = self.apply_actions(ctx);
         self.sync_gpu();
         self.sync_environment();

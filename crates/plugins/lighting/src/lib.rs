@@ -14,8 +14,8 @@ use gw_core::{Document, Edit};
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
-    OpenMode, Panel, PanelKind, Request, RequestId, Section, SectionGroup, ViewOutput, ViewRequest,
-    egui, gw_core, icons,
+    OpenMode, Panel, PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, ViewOutput,
+    ViewRequest, egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
 use gw_plugin_kit::{PerEdit, Slot};
@@ -208,26 +208,14 @@ struct Captured {
 }
 
 impl Panel for EnvironmentSection {
-    fn title(&self) -> &str {
-        "Environment"
-    }
-
-    fn icon(&self) -> &str {
-        icons::GLOBE_HEMISPHERE_WEST
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "The sky and surroundings that light the meshes: an HDRI, the splats or the default sky",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["sky", "hdri", "background", "lighting", "capture"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(scene_section(0))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(scene_section(0)),
+            icon: icons::GLOBE_HEMISPHERE_WEST,
+            description: "The sky and surroundings that light the meshes: an HDRI, the splats or the default sky",
+            keywords: &["sky", "hdri", "background", "lighting", "capture"],
+            ..PanelAbout::new("Environment")
+        }
     }
 
     /// The environment's name.
@@ -296,24 +284,14 @@ pub struct SunSection {
 }
 
 impl Panel for SunSection {
-    fn title(&self) -> &str {
-        "Sun"
-    }
-
-    fn icon(&self) -> &str {
-        icons::SUN
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("The sun's direction, strength and color, and its shadows.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["light", "shadows", "azimuth", "elevation", "lighting"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(scene_section(10))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(scene_section(10)),
+            icon: icons::SUN,
+            description: "The sun's direction, strength and color, and its shadows.",
+            keywords: &["light", "shadows", "azimuth", "elevation", "lighting"],
+            ..PanelAbout::new("Sun")
+        }
     }
 
     /// How high it stands, while it shines.
@@ -363,26 +341,14 @@ pub struct RelightSection {
 }
 
 impl Panel for RelightSection {
-    fn title(&self) -> &str {
-        "Relight"
-    }
-
-    fn icon(&self) -> &str {
-        icons::SPARKLE
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(
-            "Splats follow the environment and the sun, like the meshes; bake the result into them",
-        )
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["relight", "splats", "bake", "sky occlusion", "lighting"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(scene_section(20))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(scene_section(20)),
+            icon: icons::SPARKLE,
+            description: "Splats follow the environment and the sun, like the meshes; bake the result into them",
+            keywords: &["relight", "splats", "bake", "sky occlusion", "lighting"],
+            ..PanelAbout::new("Relight")
+        }
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -437,24 +403,14 @@ const CONTACT: &str = "Soft shadows from the sky between meshes and splats, so m
                        sky.";
 
 impl Panel for ContactShadowsSection {
-    fn title(&self) -> &str {
-        "Contact Shadows"
-    }
-
-    fn icon(&self) -> &str {
-        icons::CIRCLE_HALF
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Soft shadows from the sky between meshes and splats.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["ambient occlusion", "ao", "shadows", "lighting"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(scene_section(30))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(scene_section(30)),
+            icon: icons::CIRCLE_HALF,
+            description: "Soft shadows from the sky between meshes and splats.",
+            keywords: &["ambient occlusion", "ao", "shadows", "lighting"],
+            ..PanelAbout::new("Contact Shadows")
+        }
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -489,24 +445,14 @@ pub struct ExposureSection {
 }
 
 impl Panel for ExposureSection {
-    fn title(&self) -> &str {
-        "Exposure"
-    }
-
-    fn icon(&self) -> &str {
-        icons::APERTURE
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("How bright the lit picture is, and its tone mapping.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["brightness", "ev", "tone mapping", "output", "lighting"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(scene_section(40))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(scene_section(40)),
+            icon: icons::APERTURE,
+            description: "How bright the lit picture is, and its tone mapping.",
+            keywords: &["brightness", "ev", "tone mapping", "output", "lighting"],
+            ..PanelAbout::new("Exposure")
+        }
     }
 
     fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {

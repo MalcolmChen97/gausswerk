@@ -3,7 +3,8 @@
 
 use gw_core::{ColorAdjust, ContactShadowSettings, Edit, Layer, LayerChange};
 use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelKind, Section, SectionGroup, egui, gw_core, icons,
+    ActiveObject, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, egui,
+    gw_core, icons,
 };
 use gw_plugin_kit::widgets::{checkbox_line, icon_toggle_default, value_line};
 
@@ -31,24 +32,14 @@ impl LookSection {
 }
 
 impl Panel for LookSection {
-    fn title(&self) -> &str {
-        "Look"
-    }
-
-    fn icon(&self) -> &str {
-        icons::PAINT_BUCKET
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("The active layer's hue, saturation, brightness and opacity.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["color", "hue", "saturation", "brightness", "opacity"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section::new(SectionGroup::Appearance))
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section::new(SectionGroup::Appearance)),
+            icon: icons::PAINT_BUCKET,
+            description: "The active layer's hue, saturation, brightness and opacity.",
+            keywords: &["color", "hue", "saturation", "brightness", "opacity"],
+            ..PanelAbout::new("Look")
+        }
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {
@@ -136,27 +127,17 @@ const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes
                        (turned on in the Scene's Contact Shadows).";
 
 impl Panel for LightSection {
-    fn title(&self) -> &str {
-        "Light"
-    }
-
-    fn icon(&self) -> &str {
-        icons::LIGHTBULB
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("How the active layer takes part in lighting: contact shadows and relighting.")
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["shadows", "relit", "relight", "baked", "contact shadows"]
-    }
-
-    fn kind(&self) -> PanelKind {
-        PanelKind::Section(Section {
-            order: 10,
-            ..Section::new(SectionGroup::Appearance)
-        })
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: PanelKind::Section(Section {
+                order: 10,
+                ..Section::new(SectionGroup::Appearance)
+            }),
+            icon: icons::LIGHTBULB,
+            description: "How the active layer takes part in lighting: contact shadows and relighting.",
+            keywords: &["shadows", "relit", "relight", "baked", "contact shadows"],
+            ..PanelAbout::new("Light")
+        }
     }
 
     fn edited(&self, ctx: &EditorContext<'_>) -> bool {

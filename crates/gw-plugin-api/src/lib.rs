@@ -67,10 +67,11 @@ pub use self::job::{
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
     ViewWork, ViewsOnUi,
 };
-pub use self::menu::{BarButton, ClipboardCommand, Menu, MenuItem};
+pub use self::menu::{BarButton, ClipboardCommand, Menu, MenuAbout, MenuItem};
 pub use self::overlay::ScenePainter;
 pub use self::panel::{
-    ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelKind, Section, SectionGroup,
+    ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, Section,
+    SectionGroup,
 };
 pub use self::registry::{PluginInfo, Registry};
 pub use self::request::{
@@ -79,7 +80,7 @@ pub use self::request::{
 pub use self::settings::{
     CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
 };
-pub use self::tool::{Role, SharedOptions, Tool, ToolKey};
+pub use self::tool::{Role, SharedOptions, Tool, ToolAbout, ToolKey};
 pub use self::view::{CameraMove, StandardView, ViewSettings};
 
 /// Adds the icon font to `fonts`, as a fallback for proportional text.

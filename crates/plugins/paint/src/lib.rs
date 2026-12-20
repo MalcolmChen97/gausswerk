@@ -20,7 +20,7 @@ use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
     Answer, EditorContext, Request, RequestId, Role, SelectionStep, SharedOptions, StrokeUse, Tool,
-    ToolContext, ToolKey, glam, gw_core, icons, serde_json,
+    ToolAbout, ToolContext, ToolKey, glam, gw_core, icons, serde_json,
 };
 use gw_plugin_kit::widgets;
 use rayon::prelude::*;
@@ -630,12 +630,21 @@ impl PaintTool {
 }
 
 impl Tool for PaintTool {
-    fn name(&self) -> &str {
-        "Paint"
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["color", "tint", "brush"]
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            shortcut: Some(egui::Key::P),
+            icon: icons::PAINT_BRUSH,
+            role: Role::Color,
+            description: "Paints color or opacity onto splats and mesh faces with a brush.",
+            keywords: &["color", "tint", "brush"],
+            shared_options: SharedOptions {
+                depth_limit: true,
+                ..SharedOptions::NONE
+            },
+            // The highlight would hide the colors being painted.
+            shows_selection: false,
+            ..ToolAbout::new("Paint")
+        }
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -648,35 +657,7 @@ impl Tool for PaintTool {
         }
     }
 
-    fn shortcut(&self) -> Option<egui::Key> {
-        Some(egui::Key::P)
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions {
-            depth_limit: true,
-            ..SharedOptions::NONE
-        }
-    }
-
-    fn shows_selection(&self) -> bool {
-        // The highlight would hide the colors being painted.
-        false
-    }
-
-    fn icon(&self) -> &str {
-        icons::PAINT_BRUSH
-    }
-
-    fn role(&self) -> Role {
-        Role::Color
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Paints color or opacity onto splats and mesh faces with a brush.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(match self.effect {
             Effect::Stamp => "Drag: stamp · Ctrl+click: set where it copies from".into(),
             _ => "Drag: paint · Ctrl+click: pick up the color under the brush".into(),

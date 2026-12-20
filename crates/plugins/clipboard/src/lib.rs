@@ -10,7 +10,9 @@ use gw_core::{
     Document, Edit, Faces, Layer, LayerChange, NewLayer, SplatCloud, Splats, StateChange, faces,
 };
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem, Registry, gw_core};
+use gw_plugin_api::{
+    ClipboardCommand, EditorContext, Menu, MenuAbout, MenuItem, Registry, gw_core,
+};
 use gw_plugin_kit::widgets::format_count;
 
 /// The Clipboard plugin.
@@ -114,41 +116,31 @@ struct ClipboardItem {
 }
 
 impl MenuItem for ClipboardItem {
-    fn name(&self) -> &str {
-        match self.action {
-            Action::Cut => "Cut",
-            Action::Copy => "Copy",
-            Action::Paste => "Paste as New Layer",
-            Action::Duplicate => "Duplicate to New Layer",
-        }
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::Edit
-    }
-
-    fn group(&self) -> &str {
-        GROUP
-    }
-
-    fn clipboard(&self) -> Option<ClipboardCommand> {
-        match self.action {
-            Action::Cut => Some(ClipboardCommand::Cut),
-            Action::Copy => Some(ClipboardCommand::Copy),
-            Action::Paste => Some(ClipboardCommand::Paste),
-            Action::Duplicate => None,
-        }
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        (self.action == Action::Duplicate)
-            .then_some(KeyboardShortcut::new(Modifiers::COMMAND, Key::D))
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        match self.action {
-            Action::Paste => Some("Copy some splats or faces first."),
-            _ => Some("Select some splats or faces first."),
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: GROUP,
+            shortcut: (self.action == Action::Duplicate)
+                .then_some(KeyboardShortcut::new(Modifiers::COMMAND, Key::D)),
+            clipboard: match self.action {
+                Action::Cut => Some(ClipboardCommand::Cut),
+                Action::Copy => Some(ClipboardCommand::Copy),
+                Action::Paste => Some(ClipboardCommand::Paste),
+                Action::Duplicate => None,
+            },
+            why_disabled: match self.action {
+                Action::Paste => Some("Copy some splats or faces first."),
+                _ => Some("Select some splats or faces first."),
+            }
+            .unwrap_or_default(),
+            ..MenuAbout::new(
+                match self.action {
+                    Action::Cut => "Cut",
+                    Action::Copy => "Copy",
+                    Action::Paste => "Paste as New Layer",
+                    Action::Duplicate => "Duplicate to New Layer",
+                },
+                Menu::Edit,
+            )
         }
     }
 

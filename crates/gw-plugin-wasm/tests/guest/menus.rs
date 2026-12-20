@@ -50,7 +50,7 @@ fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
     let item = registry
         .menu_items_mut()
         .iter_mut()
-        .find(|m| m.name() == "Select Faint Splats")
+        .find(|m| m.about().name == "Select Faint Splats")
         .unwrap();
     with_context(&doc, &mut actions, |mut ctx| item.run(&mut ctx));
     assert!(actions.is_empty(), "nothing done by the item itself");
@@ -90,7 +90,7 @@ fn menu_item<'r>(
     label: &str,
 ) -> &'r mut Box<dyn gw_plugin_api::MenuItem> {
     let items = registry.menu_items_mut().iter_mut();
-    items.into_iter().find(|m| m.name() == label).unwrap()
+    items.into_iter().find(|m| m.about().name == label).unwrap()
 }
 
 /// A call runs on the plugin's thread: the UI goes on while it runs, even

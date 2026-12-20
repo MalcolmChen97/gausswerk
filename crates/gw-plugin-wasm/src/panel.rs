@@ -12,8 +12,8 @@ use gw_plugin_api::egui::{Pos2, Rect};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, Panel, PanelKind, RequestId, Section, ToolContext,
-    ViewInfo, egui, icons,
+    Answer, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Section,
+    ToolContext, ViewInfo, egui, icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
@@ -188,18 +188,14 @@ impl WasmPanel {
 }
 
 impl Panel for WasmPanel {
-    fn title(&self) -> &str {
-        &self.title
-    }
-
-    fn icon(&self) -> &str {
-        self.icon
-    }
-
-    fn kind(&self) -> PanelKind {
-        match self.section {
-            Some(section) => PanelKind::Section(section),
-            None => PanelKind::Page,
+    fn about(&self) -> PanelAbout<'_> {
+        PanelAbout {
+            kind: match self.section {
+                Some(section) => PanelKind::Section(section),
+                None => PanelKind::Page,
+            },
+            icon: self.icon,
+            ..PanelAbout::new(&self.title)
         }
     }
 

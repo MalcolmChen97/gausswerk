@@ -8,8 +8,8 @@ use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolContext, ToolKey,
-    glam, gw_core, icons,
+    Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolAbout, ToolContext,
+    ToolKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, label, to_screen};
@@ -348,27 +348,17 @@ impl AlignTool {
 }
 
 impl Tool for AlignTool {
-    fn name(&self) -> &str {
-        "Align"
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            icon: icons::GIT_DIFF,
+            role: Role::Transform,
+            description: "Moves, turns and scales one part to fit another, from pairs of matching points.",
+            keywords: &["register", "match", "point pairs", "fit"],
+            ..ToolAbout::new("Align")
+        }
     }
 
-    fn keywords(&self) -> &[&str] {
-        &["register", "match", "point pairs", "fit"]
-    }
-
-    fn icon(&self) -> &str {
-        icons::GIT_DIFF
-    }
-
-    fn role(&self) -> Role {
-        Role::Transform
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Moves, turns and scales one part to fit another, from pairs of matching points.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         if self.preview {
             return Some("Previewing. Turn Preview off to place or move points.".into());
         }

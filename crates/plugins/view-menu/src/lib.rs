@@ -6,8 +6,8 @@
 
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{
-    BarButton, CameraMove, EditorContext, Menu, MenuItem, Registry, StandardView, ViewSettings,
-    icons,
+    BarButton, CameraMove, EditorContext, Menu, MenuAbout, MenuItem, Registry, StandardView,
+    ViewSettings, icons,
 };
 
 /// The View Menu plugin.
@@ -98,40 +98,17 @@ struct CameraItem {
 }
 
 impl MenuItem for CameraItem {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::View
-    }
-
-    fn group(&self) -> &str {
-        self.group
-    }
-
-    fn submenu(&self) -> Option<&str> {
-        self.submenu
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        Some(self.shortcut)
-    }
-
-    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
-        self.alt_shortcuts
-    }
-
-    fn hint(&self) -> Option<&str> {
-        self.hint
-    }
-
-    fn selection_bar(&self) -> Option<BarButton<'_>> {
-        self.bar
-    }
-
-    fn keywords(&self) -> &[&str] {
-        self.keywords
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: self.group,
+            shortcut: Some(self.shortcut),
+            alt_shortcuts: self.alt_shortcuts,
+            submenu: self.submenu,
+            selection_bar: self.bar,
+            description: self.hint.unwrap_or_default(),
+            keywords: self.keywords,
+            ..MenuAbout::new(self.name, Menu::View)
+        }
     }
 
     /// Looking around changes nothing in the document.
@@ -148,24 +125,13 @@ impl MenuItem for CameraItem {
 struct Orthographic;
 
 impl MenuItem for Orthographic {
-    fn name(&self) -> &str {
-        "Orthographic"
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::View
-    }
-
-    fn group(&self) -> &str {
-        "toggles"
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num5))
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some("Off: perspective.")
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: "toggles",
+            shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num5)),
+            description: "Off: perspective.",
+            ..MenuAbout::new("Orthographic", Menu::View)
+        }
     }
 
     fn checked(&self, ctx: &EditorContext<'_>) -> Option<bool> {
@@ -193,24 +159,13 @@ struct Toggle {
 }
 
 impl MenuItem for Toggle {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::View
-    }
-
-    fn group(&self) -> &str {
-        "toggles"
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        Some(KeyboardShortcut::new(Modifiers::NONE, self.key))
-    }
-
-    fn hint(&self) -> Option<&str> {
-        Some(self.hint)
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: "toggles",
+            shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, self.key)),
+            description: self.hint,
+            ..MenuAbout::new(self.name, Menu::View)
+        }
     }
 
     fn checked(&self, ctx: &EditorContext<'_>) -> Option<bool> {

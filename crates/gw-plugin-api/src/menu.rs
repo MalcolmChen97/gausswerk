@@ -18,89 +18,13 @@ pub enum Menu {
 /// such as Edit → Hide Selected (H). The app greys it out (and ignores its
 /// shortcut) while it isn't [`MenuItem::enabled`].
 pub trait MenuItem {
-    /// The menu label.
-    fn name(&self) -> &str;
-
-    fn menu(&self) -> Menu;
-
-    /// Items with the same group are listed together, groups apart with a
-    /// separator, in the order their first item was registered.
-    fn group(&self) -> &str {
-        ""
-    }
-
-    /// The key (with modifiers) that runs it from anywhere but a text field.
-    /// Letters and digits don't fire while flying (right drag), where
-    /// letters move. Copy, cut and paste aren't key presses: see
-    /// [`MenuItem::clipboard`].
-    fn shortcut(&self) -> Option<egui::KeyboardShortcut> {
-        None
-    }
-
-    /// More keys that run it, as [`MenuItem::shortcut`] does, for the
-    /// conventions of other platforms or programs (e.g. Backspace for Delete,
-    /// which is what a Mac's delete key sends). Menus show only the main one.
-    fn alt_shortcuts(&self) -> &[egui::KeyboardShortcut] {
-        &[]
-    }
-
-    /// The platform's copy, cut or paste command (Ctrl+C, Ctrl+X, Ctrl+V,
-    /// or the browser's) that runs it. They arrive as events rather than key
-    /// presses, so they can't be a [`MenuItem::shortcut`]. A paste hands over
-    /// the text pasted in [`EditorContext::pasted`].
-    fn clipboard(&self) -> Option<ClipboardCommand> {
-        None
-    }
+    /// What the item is, for the app to show it: its name, menu, keys and
+    /// the rest, read whenever they're shown.
+    fn about(&self) -> MenuAbout<'_>;
 
     /// For an on/off setting: whether it's on now. The item is then drawn as
     /// a checkbox, and [`MenuItem::run`] should flip it.
     fn checked(&self, _ctx: &EditorContext<'_>) -> Option<bool> {
-        None
-    }
-
-    /// The submenu of its menu to list it in, if any (e.g. "Standard Views").
-    /// Items of a submenu are listed in it in registration order, and the
-    /// submenu goes where its first item would be.
-    fn submenu(&self) -> Option<&str> {
-        None
-    }
-
-    /// Also a button in the selection bar, which floats at the bottom of the
-    /// viewport while anything is selected: for what's most often done with
-    /// a selection next. `None` (the default): only in its menu.
-    fn selection_bar(&self) -> Option<BarButton<'_>> {
-        None
-    }
-
-    /// Also on the tools rail, in this role's group after its tools, for an
-    /// action that is a step of the role's task done in one click, such as
-    /// Crop in Clean up, which adds a crop volume: a click runs it, as its
-    /// menu entry does. Named by [`Self::name`], with [`Self::icon`].
-    /// `None` (the default): only in its menu.
-    fn role(&self) -> Option<Role> {
-        None
-    }
-
-    /// Its icon on the rail ([`Self::role`]): one of [`icons`]. A puzzle
-    /// piece by default.
-    fn icon(&self) -> &str {
-        icons::PUZZLE_PIECE
-    }
-
-    /// Tooltip: what it does, as a sentence with its full stop.
-    fn hint(&self) -> Option<&str> {
-        None
-    }
-
-    /// Other words to find it by in the command palette (Ctrl+K). Its name
-    /// and hint are always searched.
-    fn keywords(&self) -> &[&str] {
-        &[]
-    }
-
-    /// Tooltip while it's greyed out: what it waits for, as a sentence
-    /// ("Select some splats first.").
-    fn disabled_hint(&self) -> Option<&str> {
         None
     }
 
@@ -125,7 +49,8 @@ pub trait MenuItem {
     fn load_settings(&mut self, _saved: &str) {}
 
     /// Called at the start of every frame, before anything asks for its
-    /// name or state: for an item whose [`Self::name`] and [`Self::hint`]
+    /// name or state: for an item whose [`MenuAbout::name`] and
+    /// [`MenuAbout::description`]
     /// follow what can't be read through `&self`, such as a sandboxed
     /// plugin's, whose changes come from another thread. Nothing by
     /// default.
@@ -138,7 +63,86 @@ pub trait MenuItem {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
-/// The platform's clipboard commands; see [`MenuItem::clipboard`].
+/// What a menu item is ([`MenuItem::about`]): how the app names and shows
+/// it, where, and the keys that run it. Build it from [`MenuAbout::new`]
+/// with `..`, so a field added later keeps its default:
+/// `MenuAbout { shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::H)), ..MenuAbout::new("Hide Selected", Menu::Edit) }`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MenuAbout<'a> {
+    /// The menu label.
+    pub name: &'a str,
+    /// The menu it's in.
+    pub menu: Menu,
+    /// Items with the same group are listed together, groups apart with a
+    /// separator, in the order their first item was registered. Empty by
+    /// default.
+    pub group: &'a str,
+    /// The submenu of its menu to list it in, if any (e.g. "Standard
+    /// Views"). Items of a submenu are listed in it in registration order,
+    /// and the submenu goes where its first item would be.
+    pub submenu: Option<&'a str>,
+    /// The key (with modifiers) that runs it from anywhere but a text
+    /// field. Letters and digits don't fire while flying (right drag),
+    /// where letters move. Copy, cut and paste aren't key presses: see
+    /// [`Self::clipboard`].
+    pub shortcut: Option<egui::KeyboardShortcut>,
+    /// More keys that run it, as [`Self::shortcut`] does, for the
+    /// conventions of other platforms or programs (e.g. Backspace for
+    /// Delete, which is what a Mac's delete key sends). Menus show only the
+    /// main one.
+    pub alt_shortcuts: &'a [egui::KeyboardShortcut],
+    /// The platform's copy, cut or paste command (Ctrl+C, Ctrl+X, Ctrl+V,
+    /// or the browser's) that runs it. They arrive as events rather than
+    /// key presses, so they can't be a [`Self::shortcut`]. A paste hands
+    /// over the text pasted in [`EditorContext::pasted`].
+    pub clipboard: Option<ClipboardCommand>,
+    /// Also a button in the selection bar, which floats at the bottom of
+    /// the viewport while anything is selected: for what's most often done
+    /// with a selection next. `None` (the default): only in its menu.
+    pub selection_bar: Option<BarButton<'a>>,
+    /// Also on the tools rail, in this role's group after its tools, for an
+    /// action that is a step of the role's task done in one click, such as
+    /// Crop in Clean up, which adds a crop volume: a click runs it, as its
+    /// menu entry does. Named by [`Self::name`], with [`Self::icon`].
+    /// `None` (the default): only in its menu.
+    pub role: Option<Role>,
+    /// Its icon on the rail ([`Self::role`]): one of [`icons`]. A puzzle
+    /// piece by default.
+    pub icon: &'a str,
+    /// Tooltip: what it does, as a sentence with its full stop. Empty (the
+    /// default): none.
+    pub description: &'a str,
+    /// Other words to find it by in the command palette (Ctrl+K). Its name
+    /// and description are always searched.
+    pub keywords: &'a [&'a str],
+    /// Tooltip while it's greyed out ([`MenuItem::enabled`]): what it
+    /// waits for, as a sentence ("Select some splats first."). Empty (the
+    /// default): none.
+    pub why_disabled: &'a str,
+}
+
+impl<'a> MenuAbout<'a> {
+    /// An item named `name` in `menu`, the rest at its defaults.
+    pub const fn new(name: &'a str, menu: Menu) -> Self {
+        Self {
+            name,
+            menu,
+            group: "",
+            submenu: None,
+            shortcut: None,
+            alt_shortcuts: &[],
+            clipboard: None,
+            selection_bar: None,
+            role: None,
+            icon: icons::PUZZLE_PIECE,
+            description: "",
+            keywords: &[],
+            why_disabled: "",
+        }
+    }
+}
+
+/// The platform's clipboard commands; see [`MenuAbout::clipboard`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ClipboardCommand {
     Copy,
@@ -160,7 +164,7 @@ impl ClipboardCommand {
 }
 
 /// How a [`MenuItem`] shows in the selection bar
-/// ([`MenuItem::selection_bar`]). Build it from [`BarButton::new`] with the
+/// ([`MenuAbout::selection_bar`]). Build it from [`BarButton::new`] with the
 /// struct update syntax, `BarButton { label: "Hide", ..BarButton::new(icon) }`,
 /// so that fields added later get their defaults.
 #[derive(Clone, Copy, Debug, PartialEq)]

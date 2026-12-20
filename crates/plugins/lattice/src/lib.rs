@@ -8,6 +8,7 @@
 use glam::Vec3;
 use gw_core::lattice::{Interpolation, Lattice, MAX_RESOLUTION};
 use gw_core::{Document, Edit, Named};
+use gw_plugin_api::ToolAbout;
 
 /// The lattice's edit's name in the history.
 const DEFORM: &str = "Lattice Deform";
@@ -458,38 +459,22 @@ impl LatticeTool {
 }
 
 impl Tool for LatticeTool {
-    fn name(&self) -> &str {
-        "Lattice"
-    }
-
-    fn keywords(&self) -> &[&str] {
-        &["deform", "warp", "bend", "cage", "free-form"]
-    }
-
-    fn shortcut(&self) -> Option<egui::Key> {
-        Some(egui::Key::T)
-    }
-
-    fn shared_options(&self) -> SharedOptions {
-        SharedOptions {
-            orientation: true,
-            ..SharedOptions::NONE
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            shortcut: Some(egui::Key::T),
+            icon: icons::GRID_NINE,
+            role: Role::Transform,
+            description: "Bends the selection by moving the points of a cage around it.",
+            keywords: &["deform", "warp", "bend", "cage", "free-form"],
+            shared_options: SharedOptions {
+                orientation: true,
+                ..SharedOptions::NONE
+            },
+            ..ToolAbout::new("Lattice")
         }
     }
 
-    fn icon(&self) -> &str {
-        icons::GRID_NINE
-    }
-
-    fn role(&self) -> Role {
-        Role::Transform
-    }
-
-    fn description(&self) -> Option<&str> {
-        Some("Bends the selection by moving the points of a cage around it.")
-    }
-
-    fn hint(&self) -> Option<String> {
+    fn instructions(&self) -> Option<String> {
         Some(
             "Drag a point: bend the selection · Click: pick a point · Shift+click: pick more · \
              Drag elsewhere: pick in a box"

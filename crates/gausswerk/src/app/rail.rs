@@ -2,7 +2,7 @@
 //! rails"):
 //!
 //! - The tools rail, at the top, holds the tools and the one-click actions
-//!   (menu items with a role, [`gw_plugin_api::MenuItem::role`], such as
+//!   (menu items with a role, [`gw_plugin_api::MenuAbout::role`], such as
 //!   Crop). The active tool's button is filled; its options are in the
 //!   options bar beside the rail.
 //! - The commands rail, at the bottom, holds the commands: panels, then the
@@ -48,7 +48,7 @@ pub(super) fn place(role: Role, command: bool) -> String {
 }
 
 /// A tool, by index, command, by title, or one-click action (a menu item
-/// with a role, [`gw_plugin_api::MenuItem::role`]), by name.
+/// with a role, [`gw_plugin_api::MenuAbout::role`]), by name.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Member {
     Tool(usize),
@@ -91,15 +91,15 @@ impl GausswerkApp {
         let open = self.command_panel.tool_command();
         let tools = self.registry.tools_mut();
         (0..tools.len())
-            .filter(|&i| tools[i].role() == role && with_action[i] == commands)
+            .filter(|&i| tools[i].about().role == role && with_action[i] == commands)
             .map(|i| {
                 let tool = &tools[i];
                 Button {
                     member: Member::Tool(i),
-                    icon: tool.icon().to_owned(),
-                    label: match tool.shortcut() {
-                        Some(key) => format!("{} ({})", tool.name(), key.name()),
-                        None => tool.name().to_owned(),
+                    icon: tool.about().icon.to_owned(),
+                    label: match tool.about().shortcut {
+                        Some(key) => format!("{} ({})", tool.about().name, key.name()),
+                        None => tool.about().name.to_owned(),
                     },
                     active: if commands {
                         open == Some(i)
@@ -122,23 +122,26 @@ impl GausswerkApp {
             .map(|&role| self.tools_of(role, false))
             .collect();
         for item in self.registry.menu_items_mut().iter() {
-            let Some(role) = item.role() else {
+            let Some(role) = item.about().role else {
                 continue;
             };
             let at = Role::ALL.iter().position(|&r| r == role).unwrap_or(0);
             let key = item
-                .shortcut()
+                .about()
+                .shortcut
                 .map(|k| k.format(&egui::ModifierNames::NAMES, false));
             groups[at].push(Button {
-                member: Member::Action(item.name().to_owned()),
-                icon: item.icon().to_owned(),
+                member: Member::Action(item.about().name.to_owned()),
+                icon: item.about().icon.to_owned(),
                 label: match key {
-                    Some(key) => format!("{} ({key})", item.name()),
-                    None => item.name().to_owned(),
+                    Some(key) => format!("{} ({key})", item.about().name),
+                    None => item.about().name.to_owned(),
                 },
                 active: false,
                 command: false,
-                hint: item.hint().map(str::to_owned),
+                hint: Some(item.about().description)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned),
                 role,
             });
         }
@@ -158,7 +161,11 @@ impl GausswerkApp {
             .registry
             .panels_mut()
             .iter()
-            .map(|p| p.hint().map(str::to_owned))
+            .map(|p| {
+                Some(p.about().description)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            })
             .collect();
         let open = self.command_panel.command();
         let mut groups: Vec<Vec<Button>> = Role::ALL

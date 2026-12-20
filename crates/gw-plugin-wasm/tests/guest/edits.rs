@@ -129,9 +129,9 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     let grey = registry
         .menu_items_mut()
         .iter()
-        .find(|m| m.name() == "Grey Out Selection")
+        .find(|m| m.about().name == "Grey Out Selection")
         .expect("the item");
-    assert_eq!(grey.disabled_hint(), Some("Select some splats first."));
+    assert_eq!(grey.about().why_disabled, "Select some splats first.");
 
     // Splat 1 is white, 2 grey; both selected.
     doc.set_sh_rest_count(9);

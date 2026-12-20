@@ -515,7 +515,7 @@ impl<'a> EditorContext<'a> {
     }
 
     /// The text pasted, while a [`crate::MenuItem`] runs for a paste
-    /// ([`crate::MenuItem::clipboard`]); `None` otherwise, as when it's clicked in
+    /// ([`crate::MenuAbout::clipboard`]); `None` otherwise, as when it's clicked in
     /// the menu. Check it's yours before pasting (it may come from another
     /// program).
     pub fn pasted(&self) -> Option<&'a str> {

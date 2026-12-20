@@ -7,7 +7,9 @@
 use gw_core::faces::FaceFlag;
 use gw_core::{Edit, Faces, SelectionMode, SplatState, Splats, StateChange};
 use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{BarButton, EditorContext, Menu, MenuItem, Registry, gw_core, icons};
+use gw_plugin_api::{
+    BarButton, EditorContext, Menu, MenuAbout, MenuItem, Registry, gw_core, icons,
+};
 
 /// The Edit Menu plugin.
 pub struct EditMenuPlugin;
@@ -27,7 +29,7 @@ struct EditCommand {
     name: &'static str,
     group: &'static str,
     shortcut: Option<KeyboardShortcut>,
-    /// More keys for it: see [`MenuItem::alt_shortcuts`].
+    /// More keys for it: see [`MenuAbout::alt_shortcuts`].
     alt_shortcuts: &'static [KeyboardShortcut],
     hint: Option<&'static str>,
     disabled_hint: Option<&'static str>,
@@ -41,36 +43,16 @@ struct EditCommand {
 }
 
 impl MenuItem for EditCommand {
-    fn name(&self) -> &str {
-        self.name
-    }
-
-    fn menu(&self) -> Menu {
-        Menu::Edit
-    }
-
-    fn group(&self) -> &str {
-        self.group
-    }
-
-    fn shortcut(&self) -> Option<KeyboardShortcut> {
-        self.shortcut
-    }
-
-    fn alt_shortcuts(&self) -> &[KeyboardShortcut] {
-        self.alt_shortcuts
-    }
-
-    fn hint(&self) -> Option<&str> {
-        self.hint
-    }
-
-    fn selection_bar(&self) -> Option<BarButton<'_>> {
-        self.bar
-    }
-
-    fn disabled_hint(&self) -> Option<&str> {
-        self.disabled_hint
+    fn about(&self) -> MenuAbout<'_> {
+        MenuAbout {
+            group: self.group,
+            shortcut: self.shortcut,
+            alt_shortcuts: self.alt_shortcuts,
+            selection_bar: self.bar,
+            description: self.hint.unwrap_or_default(),
+            why_disabled: self.disabled_hint.unwrap_or_default(),
+            ..MenuAbout::new(self.name, Menu::Edit)
+        }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {

@@ -115,17 +115,39 @@ when the API only grows:
 | Trait | What it is | Example |
 |---|---|---|
 | `Tool` | A viewport tool on the tools rail: it owns the left mouse button while active | `probe_tool.rs` |
-| `Panel` | A page, a section of the active object, or a command: its `kind()` | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
+| `Panel` | A page, a section of the active object, or a command: its `kind` | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |
 | `ProjectFormat` | A whole scene: layers, camera, view, lighting, environment map | `xyz_scene_format.rs` |
 | `FrameHook` | Work done every frame, outside tools, panels and menu items | `gw-plugin-wasm`'s `answer.rs` |
 
-Methods with a default are optional. Tools, panels and menu items are also found by the
-command palette (Ctrl+K), which searches their names and hints: give them `keywords()`
-too, the words a user who doesn't know the name would type ("trim" for Crop). Names and
-titles have no full stop; what a tool, command or menu item does (its `description` or
-`hint`), why it's greyed out, and every tooltip are sentences that end with one
+What a tool, panel or menu item is, as the app shows it (its name, icon, role or kind,
+key, description, keywords), is one struct its `about()` returns: `ToolAbout`,
+`PanelAbout` or `MenuAbout`. Build it from its `new` with `..`, so only what differs
+from the defaults is written, and a field added later keeps its default:
+
+```rust
+impl Tool for MyTool {
+    // `'_`: the struct borrows its strings from the tool, so they can be
+    // constants or the tool's own fields.
+    fn about(&self) -> ToolAbout<'_> {
+        ToolAbout {
+            icon: icons::LASSO,
+            role: Role::Select,
+            description: "Selects the splats inside a loop drawn around them.",
+            keywords: &["freehand"],
+            ..ToolAbout::new("My Lasso")
+        }
+    }
+    // ...
+}
+```
+
+Other methods with a default are optional. Tools, panels and menu items are also found by
+the command palette (Ctrl+K), which searches their names and descriptions: give them
+`keywords` too, the words a user who doesn't know the name would type ("trim" for Crop).
+Names and titles have no full stop; what a tool, command or menu item does (its
+`description`), why it's greyed out, and every tooltip are sentences that end with one
 (`app/conventions.rs` checks the built-in plugins).
 
 ### Tools
@@ -137,9 +159,9 @@ camera matrices (`view()`), and the `EditorContext` (below), which it dereferenc
 `SelectionShape` is in. Its `icon` (one of `icons`) and `role` place its button on the
 tools rail at the viewport's top left (the commands rail for a command with handles): a
 `Role` (`Select`, `Transform`, `CleanUp`, `Color`, `Measure`, `Create`, `Output`, or
-`More` for what fits none of them) is a group of buttons there. Its `hint` (how to use it with the mouse) and its
+`More` for what fits none of them) is a group of buttons there. Its `instructions` (how to use it with the mouse) and its
 `keys` show in the instructions at the viewport's lower right, under its name, a row a
-gesture or key: write the hint's parts as `gesture: what it does`, joined by ` · `
+gesture or key: write their parts as `gesture: what it does`, joined by ` · `
 (`"Drag: select in a box · Click: select the splat seen there"`), the gesture short
 ("Drag", "Ctrl+click", "Drag a point") and the rest starting with a verb; a part
 without `: ` says what state the tool is in ("Next, point 2 on the reference"). Its
@@ -154,7 +176,7 @@ The button or Enter calls `run_action()`, which makes the edit (and says what it
 with a `Notice::Done`: the panel closes); Cancel or Escape calls `cancel`. Either way the
 tool used before comes back. Leaving it another way keeps the work (`take_pending`).
 `crates/plugins/align`, `crates/plugins/level` and `crates/plugins/lattice` are such tools.
-`shared_options` picks which of the options all tools share apply to it
+Its `ToolAbout`'s `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
 selection's highlight while it's active, for a tool that shows colors (Paint).
 `deactivate` is called when another tool is chosen: drop any half-finished interaction
@@ -174,7 +196,7 @@ Some conventions every tool keeps:
 - **Keys** are read in `update`, after the app's own shortcuts. A key that must win over
   the app's is taken earlier, in `claim_keys`. List every key the tool reads in `keys`,
   with what it does (`ToolKey::new(Key::Backspace, "remove the point")`, `ToolKey::undo("last point")`
-  for what Ctrl+Z does in it), rather than in the `hint`: the app names them in the
+  for what Ctrl+Z does in it), rather than in the `instructions`: the app names them in the
   instructions and the Controls window. Mark the ones `claim_keys` takes `claimed()`:
   the app gives a key it takes that isn't back to its own shortcuts, and the Controls
   window says which of the app's commands a claimed one stands in for.
@@ -218,7 +240,7 @@ Read these for more:
 
 A panel draws itself in `Panel::ui(ui, ctx)`, in the column beside the viewport (the
 outliner on top and the context area below it), or, for a command, in its panel at the
-viewport's lower left. Its `kind()`, a `PanelKind`, says which it is, by what it's for
+viewport's lower left. Its `kind` (in its `PanelAbout`), a `PanelKind`, says which it is, by what it's for
 (a page by default). Its `icon` shows before its title in the View menu and the palette,
 and is a command's button on the commands rail.
 
@@ -303,23 +325,24 @@ one. Only the first such section of the object shows its bar.
 
 ### Menu items
 
-A `MenuItem` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a `group` and
-optionally a `shortcut` and `hint`. `enabled` greys it out, and `disabled_hint` should then
+A `MenuItem`'s `MenuAbout` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a
+`group` and optionally a `shortcut` and `description`. `enabled` greys it out, and its
+`why_disabled` should then
 say what it waits for ("Select some splats first."). `run` runs it. Besides plain items:
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
-  `clipboard()` (`crates/plugins/clipboard`).
+  `clipboard` (`crates/plugins/clipboard`).
 - **On/off settings**: `checked` draws a checkbox (`crates/plugins/view-menu`).
-- **Submenus**: `submenu()`, such as View → Standard Views.
+- **Submenus**: `submenu`, such as View → Standard Views.
 - **More keys**: `alt_shortcuts`, for other platforms' habits (Backspace for Delete).
-- **A name that changes**: `name` and `hint` are read through `&self`; `refresh(&mut self)`,
+- **A name that changes**: `about` borrows its `name` and `description` through `&self`; `refresh(&mut self)`,
   called at the start of every frame, is where an item takes a new one from somewhere
   `&self` can't read (a channel, say).
-- **Selection bar**: `selection_bar()` gives it a button (an icon, maybe a label) in the bar
+- **Selection bar**: `selection_bar` gives it a button (an icon, maybe a label) in the bar
   at the bottom of the viewport while anything is selected, and the viewport's right-click
   menu lists it (Hide, Delete and Frame Selection are, from `crates/plugins/edit-menu` and
   `view-menu`).
-- **On the tools rail**: `role()` puts it in that role's group, after the tools, with its `icon()`,
+- **On the tools rail**: `role` puts it in that role's group, after the tools, with its `icon`,
   for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
   makes it the active object, whose section and handles do the rest).
 
