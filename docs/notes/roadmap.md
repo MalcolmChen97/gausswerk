@@ -332,6 +332,8 @@ the blending of the fragments in front, at low ones taking in the triangles.
 Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 - More mesh tools (extrude, merge vertices).
+- An edit that sets a mesh layer's geometry in place (`LayerChange`), for mesh tools: a
+  plugin now removes the layer and adds another, at a new index.
 
 ### Mesh-to-splat
 

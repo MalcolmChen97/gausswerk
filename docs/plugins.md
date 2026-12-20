@@ -453,11 +453,30 @@ turned away rather than applied to the wrong splats. An edit worked out from an 
 frame's document (an answer that took a while) goes with that document's revision:
 `ctx.edit_named(Named::new(name, edit, &earlier))`, so the same check covers it.
 
-There is no other way: `gw-core`'s commands, which keep what undo needs, are its own,
-made from an edit as it's applied. A kind of edit `Edit` lacks is added to `gw-core`,
-and so is one sandboxed plugins can ask for too: `app/conventions.rs` checks that each
-kind has its `editing` function in the WIT, or says what it waits for. Deleting only
-sets a flag; deleted splats are dropped when the file is saved, which keeps undo cheap.
+Deleting only sets a flag; deleted splats are dropped when the file is saved, which
+keeps undo cheap.
+
+`Edit` is closed: a plugin can't add a kind of its own. `gw-core`'s commands, which keep
+what undo needs, are its own, made from an edit as it's applied, so the app knows what
+every edit does, and each kind is one sandboxed plugins can make too. What has no kind
+is made from those there are:
+
+- splats' new values, worked out by your plugin from the frame's document: `SetSplats`;
+- splats added to a layer: `AddLayer`, then `MergeLayer` into it, in one `Batch`;
+- a kind of thing of your own in the scene (pins, notes, a rig): its data under your
+  keys with `SetPluginData` (below), drawn by your plugin (`viewport_overlay`). Keep
+  positions in a layer's data, in that layer's space: moving the layer, or the scene
+  (`MoveScene` moves every layer), moves them too, while the scene's own data stays as
+  it is. Duplicating a layer, or copying and pasting it, keeps its data; merging keeps
+  the target layer's, and the merged one's goes with it;
+- a mesh layer's geometry changed: a `Batch` that removes the layer and adds the new
+  mesh in its place (`AddLayer` with `LayerChange::settings_of` the removed layer, then
+  `MoveLayer`), at a new index.
+
+All of it as one undo step: a `Batch`, which fails as a whole. What can't be made this
+way is a new kind added to `gw-core`, which built-in plugins can use as well, with its
+`editing` function in the WIT or the reason it waits (`app/conventions.rs` checks that
+each kind has one).
 
 Edits and selections only run while `ctx.can_edit()` is true (not while a job runs, a
 selection is worked out on the GPU, a project is saved, or a command with handles shows
