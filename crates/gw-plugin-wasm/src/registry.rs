@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use gw_plugin_api::{Menu, Role, egui};
+use gw_plugin_api::{AppliesTo, Menu, Role, Section, SectionGroup, egui};
 
 use crate::bindings::gausswerk::plugin::registry::{
     Host, HostFormat, HostMenuItem, HostPanel, HostRegistrar, HostTool,
@@ -63,6 +63,8 @@ pub(crate) struct PanelSpec {
     pub id: String,
     pub title: String,
     pub category: Category,
+    /// Where it goes as a section of the active object; none for a page.
+    pub section: Option<Section>,
 }
 
 /// A command a tool can take in place of the app (`tool.set-takes`).
@@ -381,6 +383,48 @@ const CATEGORIES: [(&str, Category); 6] = [
     ("other", Category::Other),
 ];
 
+const SECTION_GROUPS: [(&str, SectionGroup); 3] = [
+    ("placement", SectionGroup::Placement),
+    ("appearance", SectionGroup::Appearance),
+    ("information", SectionGroup::Information),
+];
+
+const APPLIES_TO: [(&str, AppliesTo); 8] = [
+    ("scene", AppliesTo::SCENE),
+    ("splat-layer", AppliesTo::SPLAT_LAYERS),
+    ("mesh-layer", AppliesTo::MESH_LAYERS),
+    ("mesh-node", AppliesTo::MESH_NODES),
+    ("crop-volume", AppliesTo::CROP_VOLUMES),
+    ("measurement", AppliesTo::MEASUREMENTS),
+    ("view", AppliesTo::VIEWS),
+    ("path", AppliesTo::PATHS),
+];
+
+/// The section `group`, `applies_to` and `order` name, or why they don't.
+fn section_named(group: &str, applies_to: &[String], order: i32) -> Result<Section, String> {
+    let group = SECTION_GROUPS
+        .iter()
+        .find(|(n, _)| *n == group)
+        .map(|&(_, g)| g)
+        .ok_or_else(|| format!("no section group {group:?}"))?;
+    if applies_to.is_empty() {
+        return Err("a section for no objects".into());
+    }
+    let mut set = AppliesTo::NONE;
+    for name in applies_to {
+        let (_, objects) = APPLIES_TO
+            .iter()
+            .find(|(n, _)| n == name)
+            .ok_or_else(|| format!("no objects {name:?} for a section"))?;
+        set = set.union(*objects);
+    }
+    Ok(Section {
+        order,
+        applies_to: set,
+        ..Section::new(group)
+    })
+}
+
 fn category_named(name: &str) -> Option<Category> {
     CATEGORIES
         .iter()
@@ -470,6 +514,7 @@ impl HostRegistrar for State {
             id,
             title,
             category: Category::Other,
+            section: None,
         });
         Ok(Ok(Resource::new_own(panels.len() as u32 - 1)))
     }
@@ -653,6 +698,31 @@ impl HostPanel for State {
             .get_mut(i)
             .ok_or_else(|| format_err!("no panel {i}"))?;
         panel.category = category;
+        Ok(Ok(()))
+    }
+
+    fn set_section(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        group: String,
+        applies_to: Vec<String>,
+        order: i32,
+    ) -> engine::Result<Result<(), String>> {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let section = match section_named(&group, &applies_to, order) {
+            Ok(section) => section,
+            Err(why) => return Ok(Err(why)),
+        };
+        let i = panel.rep() as usize;
+        let panel = self
+            .registry
+            .registered
+            .panels
+            .get_mut(i)
+            .ok_or_else(|| format_err!("no panel {i}"))?;
+        panel.section = Some(section);
         Ok(Ok(()))
     }
 
@@ -843,6 +913,11 @@ mod tests {
         let of = |table: &[&'static str]| table.iter().copied().collect::<BTreeSet<_>>();
         assert_eq!(of(&ROLES.map(|(n, _)| n)), names::set("role"));
         assert_eq!(of(&CATEGORIES.map(|(n, _)| n)), names::set("category"));
+        assert_eq!(
+            of(&SECTION_GROUPS.map(|(n, _)| n)),
+            names::set("section-group")
+        );
+        assert_eq!(of(&APPLIES_TO.map(|(n, _)| n)), names::set("applies-to"));
         assert_eq!(of(&Command::ALL.map(Command::name)), names::set("command"));
         assert_eq!(role_named("paint"), None);
     }

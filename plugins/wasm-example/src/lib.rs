@@ -13,6 +13,7 @@
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
+//! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, anti-aliasing |
@@ -42,6 +43,7 @@ mod layers;
 mod menu;
 mod meshes;
 mod misbehave;
+mod notes;
 mod opacity_filter;
 mod points;
 mod scene;
@@ -89,6 +91,7 @@ impl Plugin for Example {
         edit("brightness", "Brightness")?;
         app.add_panel("layers", "Layers (Example)")?
             .set_category(names::category::SCENE)?;
+        notes::register(app)?;
         if cfg!(feature = "misbehave") {
             misbehave::register(app)?;
         }
@@ -107,6 +110,7 @@ impl Plugin for Example {
             "isolated" => isolated::view(ui),
             "brightness" => brightness::view(ui),
             "layers" => layers::view(ui, doc),
+            notes::ID => notes::view(ui, doc),
             name if cfg!(feature = "misbehave") && MISBEHAVING.contains(&name) => {
                 misbehave::view(&panel, ui)
             }
@@ -120,6 +124,7 @@ impl Plugin for Example {
             "isolated" => isolated::update(event),
             "brightness" => brightness::update(event),
             "layers" => layers::update(event, doc),
+            notes::ID => notes::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
             "views" if cfg!(feature = "misbehave") => Ok(()),
             _ => Err(format!("no panel {panel}")),
@@ -135,6 +140,20 @@ impl Plugin for Example {
         match panel.as_str() {
             "filter" => opacity_filter::overlay(camera, painter, doc),
             _ => Ok(()),
+        }
+    }
+
+    fn row(panel: String, row: &SectionRow, doc: &Document) -> Result<(), String> {
+        match panel.as_str() {
+            notes::ID => notes::row(row, doc),
+            _ => Ok(()),
+        }
+    }
+
+    fn reset(panel: String, doc: &Document) -> Result<(), String> {
+        match panel.as_str() {
+            notes::ID => notes::reset(doc),
+            _ => Err(format!("section {panel} can't be reset")),
         }
     }
 

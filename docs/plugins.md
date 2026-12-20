@@ -778,7 +778,7 @@ plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
+required, `menus`, `panels`, `sections`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
 what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`,
 `job-control`, `tool-control`, `requests`, `widgets`, `viewport`). The plugin tells the app
 things by calling it, on handles the app lends or returns, never by returning records: so
@@ -866,6 +866,12 @@ call returns, the selections and edits as undoable edits.
   `values` (in the SDK, `Plugin::answered`, `read_hits` and `read_values`). Menu items and
   tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes
   whether or not the panel that asked is still shown, or the tool still active.
+- **Sections** (Layer Note, in `notes.rs`): a panel made a section (`panel.set-section`:
+  its group, the kinds of objects it applies to, its order) is shown among the active
+  object's sections rather than as a page of its own. What its row says while it's closed
+  comes from the `sections` export: `row` sets a summary, the dot of a section changed
+  from its default and whether it offers Reset on the row it's lent, asked again whenever
+  the document or the plugin changes; `reset` is called when the user resets it.
 - **File formats** (`points.rs`, `meshes.rs`): a format reads its file from a `source`, a
   piece at a time (in the SDK, a `Reader`, for `std::io`), so a large file needn't fit in
   the plugin's memory. Splat formats add splats to a builder a chunk at a time, mesh

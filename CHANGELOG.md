@@ -68,6 +68,9 @@ only.
 - `surface-pick.fit`: the plane of the surface around a picked point, fitted by the app as
   the built-in tools fit it (a `surface-fit`: point, normal, radius, samples, on a mesh or
   not); `surface-pick.eye`, where the camera was.
+- Panels can be sections of the active object (`panel.set-section`: a group, the objects
+  it applies to and an order), whose closed row says what the new `sections` export's
+  `row` sets (a summary, the edited dot, Reset) and which `reset` resets.
 
 ### Fixed
 

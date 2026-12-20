@@ -8,12 +8,12 @@
 use std::rc::Rc;
 
 use gw_plugin_api::gw_core::{Document, ShaderColors};
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, egui, icons};
+use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelKind, Section, egui, icons};
 
 use crate::answer::Asking;
 use crate::registry::{Category, PanelSpec};
 use crate::viewport::{Mark, camera_of, draw_marks};
-use crate::widget::{Images, Widget, draw};
+use crate::widget::{Images, Row, Widget, draw};
 use crate::{CallError, Instance, Owner, host};
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
@@ -57,6 +57,12 @@ pub(crate) struct WasmPanel {
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
     colors: Option<ShaderColors>,
+    /// Where it goes as a section; none for a page.
+    section: Option<Section>,
+    /// What its row says while it's closed, as `row` last said.
+    row: Row,
+    /// `row`, asked for again when the document or the plugin changes.
+    asking_row: Asking<Key, Result<Row, CallError>>,
 }
 
 impl WasmPanel {
@@ -85,6 +91,9 @@ impl WasmPanel {
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
             colors: None,
+            section: info.section,
+            row: Row::default(),
+            asking_row: Asking::default(),
         }
     }
 
@@ -110,6 +119,26 @@ impl WasmPanel {
 
     fn key(&self, doc: &Document) -> Key {
         (host::revision(doc), self.instance.changes.get())
+    }
+
+    /// For a section: asks for what its row says again if it's out of
+    /// date, and takes the answer once it has come.
+    fn refresh_row(&mut self, doc: &Document) {
+        if self.section.is_none() || self.instance.broken().is_some() {
+            return;
+        }
+        let key = self.key(doc);
+        let ask = || self.instance.ask_row(&self.id);
+        self.asking_row.ask_for(key, ask);
+        match self.asking_row.answer() {
+            Some(Ok(row)) => self.row = row,
+            Some(Err(CallError::Plugin(e))) => {
+                log::warn!("{}: row not shown: {e}", self.title);
+                self.row = Row::default();
+            }
+            Some(Err(CallError::Trapped(_))) => self.row = Row::default(),
+            None => {}
+        }
     }
 
     /// Asks for the view again if it's out of date (kept until the
@@ -152,6 +181,29 @@ impl Panel for WasmPanel {
         self.icon
     }
 
+    fn kind(&self) -> PanelKind {
+        match self.section {
+            Some(section) => PanelKind::Section(section),
+            None => PanelKind::Page,
+        }
+    }
+
+    fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
+        self.row.summary.clone()
+    }
+
+    fn edited(&self, _ctx: &EditorContext<'_>) -> bool {
+        self.row.edited
+    }
+
+    fn can_reset(&self) -> bool {
+        self.row.resettable
+    }
+
+    fn reset(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.instance.ask_reset(&self.title, &self.id);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         if let Some(why) = self.instance.broken() {
             ui.label(egui::RichText::new(format!("The plugin stopped: {why}")).weak());
@@ -186,6 +238,9 @@ impl Panel for WasmPanel {
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
+        // Every frame a document is shown, open or not: where a section's
+        // closed row learns what to say.
+        self.refresh_row(ctx.document());
         if self.instance.broken().is_some() {
             return;
         }

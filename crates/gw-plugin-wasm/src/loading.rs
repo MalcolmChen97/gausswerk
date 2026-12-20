@@ -19,7 +19,7 @@ use crate::TICK;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, events, formats, menus, panels, tools,
+    about, answering, events, formats, menus, panels, sections, tools,
 };
 #[cfg(wcmp)]
 use crate::calls::CallMarks;
@@ -569,6 +569,7 @@ impl Prepared {
             .ok_or_else(|| crate::engine::format_err!("the plugin doesn't export `about`"))?;
         let menus = export!(menus);
         let panels = export!(panels);
+        let sections = export!(sections);
         let tools = export!(tools);
         let events = export!(events);
         let hears_events = events.is_some();
@@ -601,6 +602,7 @@ impl Prepared {
             store,
             menus,
             panels,
+            sections,
             tools,
             events,
             answering,

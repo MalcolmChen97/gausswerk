@@ -24,6 +24,21 @@ generate
 process
 other
 
+[section-group] The group a section is in: `panel.set-section`.
+placement
+appearance
+information
+
+[applies-to] The objects a section is shown for: `panel.set-section`.
+scene
+splat-layer
+mesh-layer
+mesh-node
+crop-volume
+measurement
+view
+path
+
 [role] The group a tool or menu item is in on the tools rail: `tool.set-role`, `menu-item.set-role`.
 select
 transform

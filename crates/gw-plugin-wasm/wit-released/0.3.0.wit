@@ -347,6 +347,16 @@ interface registry {
         // "setup", "generate", "process" or "other" (as at first). Fails for
         // a category the app doesn't have.
         set-category: func(category: string) -> result<_, string>;
+        // Makes it a section of the active object rather than a page (the
+        // app's docs/ux-grammar.md, "Sections"): a row among the sections
+        // of the objects `applies-to` names ("scene", "splat-layer",
+        // "mesh-layer", "mesh-node", "crop-volume", "measurement", "view",
+        // "path"), shown while one of them is the active object, in
+        // `group` ("placement", "appearance" or "information") at `order`
+        // (lower first; the built-in sections number theirs 0, 10, 20...).
+        // What its row says while it's closed is `sections.row`'s. Fails
+        // for a name the app doesn't have, or no objects.
+        set-section: func(group: string, applies-to: list<string>, order: s32) -> result<_, string>;
     }
 
     // While a tool is active it has the left mouse button in the viewport
@@ -555,6 +565,18 @@ interface widgets {
         picked: func() -> option<u32>;
         // A color's value now.
         color: func() -> option<rgb>;
+    }
+
+    // What a section's row says while it's closed, lent to `sections.row`;
+    // nothing at first.
+    resource section-row {
+        // A short reading after its title, as the built-in sections' rows
+        // have ("2.5 units a meter").
+        set-summary: func(summary: string);
+        // A dot by its title: what it sets differs from its default.
+        set-edited: func(edited: bool);
+        // Offers to reset it (`sections.reset`).
+        set-resettable: func(resettable: bool);
     }
 }
 
@@ -1603,6 +1625,23 @@ interface tools {
     load-tool-settings: func(tool: string, saved: string);
 }
 
+// Panels made sections of the active object (`registry.panel.set-section`):
+// what their rows say while they're closed, and resetting them.
+interface sections {
+    use host.{document};
+    use widgets.{section-row};
+
+    // What section `panel`'s row says now, set on `row`. Asked when the
+    // plugin loads, and again whenever the document or the plugin changes,
+    // whether the section is open or not. It runs while the app draws a
+    // frame, as `panels.view` does, with its time limit.
+    row: func(panel: string, row: borrow<section-row>, doc: borrow<document>) -> result<_, string>;
+    // The user reset section `panel`, which its row offered
+    // (`section-row.set-resettable`). May edit (see `editing`), as
+    // `panels.update`.
+    reset: func(panel: string, doc: borrow<document>) -> result<_, string>;
+}
+
 // What happened in the app, told to the plugin whether or not its panels
 // are shown or its tools active: for dropping what it keeps about a
 // document once another is opened, say.
@@ -1641,6 +1680,7 @@ world full-plugin {
     import widgets;
     import viewport;
     export panels;
+    export sections;
     export tools;
     export formats;
     export jobs;

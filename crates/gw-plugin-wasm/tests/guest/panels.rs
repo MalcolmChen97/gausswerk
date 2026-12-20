@@ -1,6 +1,9 @@
 //! Panels drawn from the widgets a plugin lists: sliders, histograms, images
 //! and plots, slow work, drawing in the scene, settings.
 
+use gw_plugin_api::gw_core::Edit;
+use gw_plugin_api::{AppliesTo, PanelKind, SectionGroup};
+
 use super::*;
 
 #[test]
@@ -516,4 +519,74 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
     let mut bad_plot = harness(App::new(load(limits()).unwrap(), "Bad Plot"));
     bad_plot.run();
     bad_plot.get_by_label("plot plot: a number that isn't one");
+}
+
+/// What the Layer Note section's row says, with whether it shows the
+/// edited dot and offers Reset.
+fn note_row(app: &mut App) -> (Option<String>, bool, bool) {
+    let App {
+        registry,
+        doc,
+        actions,
+        ..
+    } = app;
+    let panel = registry.panels_mut().iter_mut();
+    let panel = panel
+        .into_iter()
+        .find(|p| p.title() == "Layer Note")
+        .unwrap();
+    with_context(doc, actions, |ctx| {
+        (panel.summary(&ctx), panel.edited(&ctx), panel.can_reset())
+    })
+}
+
+#[test]
+fn a_section_says_what_its_row_shows_and_resets() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Layer Note"));
+    let app = harness.state_mut();
+    let panel = app
+        .registry
+        .panels_mut()
+        .iter()
+        .find(|p| p.title() == "Layer Note");
+    let PanelKind::Section(section) = panel.unwrap().kind() else {
+        panic!("Layer Note is a section");
+    };
+    assert_eq!(section.group, SectionGroup::Information);
+    assert!(section.applies_to.contains(AppliesTo::SPLAT_LAYERS));
+    assert!(!section.applies_to.contains(AppliesTo::SCENE));
+    harness.run();
+    assert_eq!(note_row(harness.state_mut()), (None, false, false));
+
+    // A note longer than the row shows, kept as the section keeps it.
+    let app = harness.state_mut();
+    let note = Edit::SetPluginData {
+        key: "wasm-example/note".into(),
+        layer: Some(app.doc.active_layer()),
+        value: Some("Taken at dusk from the north bank".into()),
+    };
+    make(Named::new("Layer Note", note, &app.doc), &mut app.doc);
+    harness.run();
+    let summary = Some("Taken at dusk from the n…".to_owned());
+    assert_eq!(note_row(harness.state_mut()), (summary, true, true));
+
+    let App {
+        registry,
+        doc,
+        actions,
+        ..
+    } = harness.state_mut();
+    let panel = registry.panels_mut().iter_mut();
+    let panel = panel
+        .into_iter()
+        .find(|p| p.title() == "Layer Note")
+        .unwrap();
+    with_context(doc, actions, |mut ctx| panel.reset(&mut ctx));
+    harness.run();
+    harness.state_mut().apply_edits();
+    harness.run();
+    assert_eq!(note_row(harness.state_mut()), (None, false, false));
 }

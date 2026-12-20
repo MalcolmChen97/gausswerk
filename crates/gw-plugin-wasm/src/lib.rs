@@ -194,6 +194,7 @@ mod bindings {
             "gausswerk:plugin/widgets.widget": crate::widget::WidgetHandle,
             "gausswerk:plugin/widgets.picture": crate::widget::Picture,
             "gausswerk:plugin/widgets.event": crate::widget::LentEvent,
+            "gausswerk:plugin/widgets.section-row": crate::widget::LentRow,
             "gausswerk:plugin/viewport.camera": crate::viewport::LentCamera,
             "gausswerk:plugin/viewport.input-event": crate::viewport::LentInput,
             "gausswerk:plugin/viewport.painter": crate::viewport::LentPainter,

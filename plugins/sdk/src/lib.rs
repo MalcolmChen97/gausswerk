@@ -103,7 +103,7 @@ pub mod prelude {
     pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
     pub use crate::viewport::{Camera, InputEvent, InputKind, Mark, Painter};
-    pub use crate::widgets::{Event, Picture, Ui, Widget, make_picture};
+    pub use crate::widgets::{Event, Picture, SectionRow, Ui, Widget, make_picture};
     pub use crate::{
         CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
         read_job_result, read_values, selecting, to_pixel,
@@ -119,7 +119,7 @@ use splat_io::{Cloud, CloudBuilder, Output, Source};
 use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 use types::{Pixel, Point};
 use viewport::{Camera, InputEvent, Painter};
-use widgets::{Event, Ui};
+use widgets::{Event, SectionRow, Ui};
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
 /// WIT file's exported functions (see there for when each is called, and
@@ -183,6 +183,22 @@ pub trait Plugin {
     /// Panel `panel`'s settings from an earlier session.
     fn load_settings(panel: String, saved: String) {
         let _ = (panel, saved);
+    }
+
+    // `sections`: panels made sections (`Panel::set_section`).
+
+    /// What section `panel`'s row says while it's closed, set on `row`:
+    /// nothing by default. Keep it quick, as [`Plugin::view`].
+    fn row(panel: String, row: &SectionRow, doc: &Document) -> Result<(), String> {
+        let _ = (panel, row, doc);
+        Ok(())
+    }
+
+    /// The user reset section `panel`, which its row offered
+    /// ([`SectionRow::set_resettable`]).
+    fn reset(panel: String, doc: &Document) -> Result<(), String> {
+        let _ = doc;
+        Err(format!("section {panel} can't be reset"))
     }
 
     // `tools`.
@@ -525,7 +541,7 @@ macro_rules! export {
             use $crate::splat_io::{Cloud, CloudBuilder, Output, Source};
             use $crate::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
             use $crate::viewport::{Camera, InputEvent, Painter};
-            use $crate::widgets::{Event, Ui};
+            use $crate::widgets::{Event, SectionRow, Ui};
             use $crate::{Plugin, files, job_control, mesh_io, registry};
 
             /// What wit-bindgen's export macro is handed: each interface's
@@ -569,6 +585,15 @@ macro_rules! export {
                 }
                 fn load_settings(panel: String, saved: String) {
                     <P as Plugin>::load_settings(panel, saved)
+                }
+            }
+
+            impl e::sections::Guest for Exports {
+                fn row(panel: String, row: &SectionRow, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::row(panel, row, doc)
+                }
+                fn reset(panel: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::reset(panel, doc)
                 }
             }
 

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::bindings::gausswerk::plugin::widgets::{
-    Host, HostEvent, HostPicture, HostUi, HostWidget,
+    Host, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
 };
 use crate::engine::{self, Resource, format_err};
 use crate::host::State;
@@ -206,9 +206,42 @@ pub(crate) struct Building {
     picture_bytes: usize,
     /// Series added to plots in this view, which picks the next color.
     series: usize,
+    /// The row lent to `sections.row`, as the call has set it so far.
+    row: Option<Row>,
 }
 
+/// What a section's row says while it's closed (`sections.row`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Row {
+    pub summary: Option<String>,
+    pub edited: bool,
+    pub resettable: bool,
+}
+
+/// The longest summary a row shows, in characters.
+const MAX_SUMMARY: usize = 200;
+
+/// The host's side of a `section-row` handle ([`Building::lend_row`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentRow;
+
 impl Building {
+    /// Lends a row to `sections.row`, empty.
+    pub(crate) fn lend_row(&mut self) {
+        self.row = Some(Row::default());
+    }
+
+    /// Takes the row lent, as the call left it.
+    pub(crate) fn take_row(&mut self) -> Row {
+        self.row.take().unwrap_or_default()
+    }
+
+    fn lent_row(&mut self) -> engine::Result<&mut Row> {
+        self.row
+            .as_mut()
+            .ok_or_else(|| format_err!("a `section-row` is only lent during `sections.row`"))
+    }
+
     /// Starts a view: the widgets drawn from here on are its.
     pub(crate) fn begin(&mut self) {
         self.open = true;
@@ -929,4 +962,29 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
         return Err("a `row` or `collapsing` without an `end`".into());
     }
     Ok(())
+}
+
+impl HostSectionRow for State {
+    fn set_summary(&mut self, _: Resource<LentRow>, summary: String) -> engine::Result<()> {
+        let summary = match summary.chars().count() > MAX_SUMMARY {
+            true => summary.chars().take(MAX_SUMMARY).collect(),
+            false => summary,
+        };
+        self.ui.lent_row()?.summary = Some(summary);
+        Ok(())
+    }
+
+    fn set_edited(&mut self, _: Resource<LentRow>, edited: bool) -> engine::Result<()> {
+        self.ui.lent_row()?.edited = edited;
+        Ok(())
+    }
+
+    fn set_resettable(&mut self, _: Resource<LentRow>, resettable: bool) -> engine::Result<()> {
+        self.ui.lent_row()?.resettable = resettable;
+        Ok(())
+    }
+
+    fn drop(&mut self, _: Resource<LentRow>) -> engine::Result<()> {
+        Ok(())
+    }
 }

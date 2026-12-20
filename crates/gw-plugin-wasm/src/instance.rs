@@ -21,7 +21,9 @@ use crate::answer::{Answer, Asking, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
-use crate::bindings::exports::gausswerk::plugin::{answering, events, menus, panels, tools};
+use crate::bindings::exports::gausswerk::plugin::{
+    answering, events, menus, panels, sections, tools,
+};
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::calls::Calls;
 #[cfg(wcmp)]
@@ -34,7 +36,7 @@ use crate::registry::{Change, Command, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
 use crate::ticks;
 use crate::viewport::{Camera, InputEvent, Mark};
-use crate::widget::{Event, Widget};
+use crate::widget::{Event, Row, Widget};
 use crate::{Action, Limits, allowing, allowing_tool, apply_gpu, shader_colors};
 
 /// `event` as the WIT file's `app-event` names it (its kind and name), if
@@ -299,6 +301,7 @@ pub(crate) struct Running {
     pub(crate) store: Store<State>,
     pub(crate) menus: Option<menus::Guest>,
     pub(crate) panels: Option<panels::Guest>,
+    pub(crate) sections: Option<sections::Guest>,
     pub(crate) tools: Option<tools::Guest>,
     pub(crate) events: Option<events::Guest>,
     pub(crate) answering: Option<answering::Guest>,
@@ -554,6 +557,47 @@ impl Instance {
             )
         };
         self.call_editing(call, deliver);
+    }
+
+    /// What section `panel`'s row says, whose answer is to come: an empty
+    /// row from a plugin without `sections`.
+    pub(crate) fn ask_row(&self, panel: &str) -> Pending<Result<Row, CallError>> {
+        let panel = panel.to_owned();
+        self.ask_flat(self.view_ticks, true, move |running, doc| {
+            let Running {
+                store, sections, ..
+            } = running;
+            let Some(sections) = sections.as_ref() else {
+                return Ok(Ok(Row::default()));
+            };
+            store.data_mut().ui.lend_row();
+            let rowed = crate::engine::now(sections.call_row(
+                &mut *store,
+                &panel,
+                Resource::new_borrow(0),
+                doc,
+            ));
+            let row = store.data_mut().ui.take_row();
+            Ok(rowed?.map(|()| row).map_err(CallError::Plugin))
+        })
+    }
+
+    /// Resets section `panel`, and sends what it asks for to the frame
+    /// hook; `title` tags a failure.
+    pub(crate) fn ask_reset(&self, title: &str, panel: &str) {
+        let panel = panel.to_owned();
+        let call = move |Running {
+                             store, sections, ..
+                         }: &mut Running,
+                         doc| {
+            let Some(sections) = sections.as_ref() else {
+                return Ok(Err("the plugin doesn't export `sections`".into()));
+            };
+            allowing(store, |store| {
+                crate::engine::now(sections.call_reset(store, &panel, doc))
+            })
+        };
+        self.call_editing(call, self.answers.deliver(title, false));
     }
 
     /// Tells panel `panel` what the user did, and sends the answer to the
