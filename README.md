@@ -32,8 +32,9 @@ https://github.com/user-attachments/assets/22b3054f-073f-4627-bd2a-ebb9e67fbb37
   environment map and sun, with shadows. Splats can be relit to match.
 - **Capture data:** attach the COLMAP dataset a scan was trained from, show its cameras
   and check the splats' depth against it.
-- **Formats:** 3DGS PLY, compressed PLY, `.spz`, `.splat`, SOG and `.ksplat` (read) for splats; glTF/GLB, OBJ and PLY for
-  meshes, glTF with splats (`KHR_gaussian_splatting`); `.gwproj` projects.
+- **Formats:** 3DGS PLY, compressed PLY, `.spz`, `.splat`, SOG and `.ksplat` (read) for
+  splats; glTF/GLB, OBJ and PLY for meshes, glTF with splats (`KHR_gaussian_splatting`);
+  `.gwproj` projects.
 - **Command line:** `gwcli` inspects, converts and batch-processes splat files: decimate,
   reduce SH bands, transform.
 - **Plugins:** every tool above is a plugin written against a public API. You can add your
