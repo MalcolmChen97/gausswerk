@@ -7,11 +7,14 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use gw_plugin_api::SplatFile;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
-use gw_plugin_api::{ActiveObject, SplatFile, glam};
+#[cfg(wire)]
+use gw_plugin_api::{ActiveObject, glam};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
+#[cfg(wire)]
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::Labeled;
 use crate::engine::{self, Store};

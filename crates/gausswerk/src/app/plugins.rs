@@ -81,6 +81,24 @@ pub(crate) fn registry() -> Registry {
     registry
 }
 
+/// A sandboxed plugin built into the app: a WebAssembly component in the
+/// executable, started as the app starts, whatever its rights, without
+/// asking the user (see `sandboxed.rs`).
+#[cfg(feature = "wasm-plugins")]
+#[derive(Clone, Copy)]
+pub(super) struct BuiltIn {
+    /// Its file's name, as a plugins-folder file would have it.
+    pub(super) file: &'static str,
+    pub(super) bytes: &'static [u8],
+}
+
+/// The sandboxed plugins built into the app, each behind its feature as
+/// [`registry`]'s crates are.
+#[cfg(feature = "wasm-plugins")]
+pub(super) fn built_in_sandboxed() -> Vec<BuiltIn> {
+    Vec::new()
+}
+
 /// What the user said about a sandboxed plugin, kept between sessions by
 /// its id (see `sandboxed.rs`). Kept in builds without sandboxed plugins
 /// too, so running one doesn't forget them.

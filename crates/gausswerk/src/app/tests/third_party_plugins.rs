@@ -401,7 +401,8 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     let app = harness.state_mut();
     app.plugins.sandboxed = super::sandboxed::SandboxedPlugins::load(
         host,
-        dir.clone(),
+        &[],
+        Some(dir.clone()),
         &mut app.registry,
         &mut app.plugins.approvals,
     );

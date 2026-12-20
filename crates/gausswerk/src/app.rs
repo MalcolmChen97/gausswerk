@@ -251,12 +251,18 @@ impl GausswerkApp {
         )]
         let mut registry = plugins::registry();
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
-        let sandboxed =
-            sandboxed::SandboxedPlugins::load_from_folder(&mut registry, &mut plugin_approvals);
+        let sandboxed = sandboxed::SandboxedPlugins::load_from_folder(
+            &plugins::built_in_sandboxed(),
+            &mut registry,
+            &mut plugin_approvals,
+        );
         // On the web they're read from storage in the background, and
         // registered as they start.
         #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
-        let sandboxed = sandboxed::SandboxedPlugins::load_from_storage(&cc.egui_ctx);
+        let sandboxed = sandboxed::SandboxedPlugins::load_from_storage(
+            &cc.egui_ctx,
+            plugins::built_in_sandboxed(),
+        );
 
         // Not in tests, whose arguments are the test runner's.
         #[cfg_attr(

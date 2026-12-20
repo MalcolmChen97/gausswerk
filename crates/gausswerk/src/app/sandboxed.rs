@@ -35,9 +35,7 @@
 mod web;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-#[cfg(not(target_arch = "wasm32"))]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eframe::egui;
@@ -46,6 +44,8 @@ use gw_plugin_api::Plugin;
 use gw_plugin_api::Registry;
 use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin, why};
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::plugins::BuiltIn;
 use super::plugins::{Approval, Approvals};
 use super::toasts::Notice;
 use super::{GausswerkApp, panel_infos};
@@ -162,6 +162,10 @@ pub(super) enum Decision {
 #[derive(Default)]
 pub(super) struct SandboxedPlugins {
     plugins: Vec<Sandboxed>,
+    /// The ids of the plugins built into the app
+    /// ([`super::plugins::BuiltIn`]): a plugin
+    /// found or installed with one of them isn't loaded.
+    built_in: BTreeSet<String>,
     /// The start-up dialog is shown: until no plugin waits for a decision,
     /// or the user puts it off.
     asking: bool,
@@ -271,44 +275,81 @@ fn id_of(prepared: &Prepared) -> String {
     prepared.id().to_owned()
 }
 
+/// What a plugin found or installed with a built-in plugin's id is told
+/// apart by, where it would be told the other file's name.
+const BUILT_IN: &str = "a plugin built into the app";
+
+/// The path the built-in plugin `file` is prepared as. There's no such
+/// file: the name keeps its compiled code, cached by file stem, apart from
+/// a plugins-folder file of the same name.
+fn built_in_path(file: &str) -> PathBuf {
+    PathBuf::from(format!("built-in-{file}"))
+}
+
+/// Logs that the built-in plugin `file` couldn't `what` (load, start):
+/// a fault of the build, not of anything the user did.
+fn built_in_failed(file: &str, what: &str, why: &str) {
+    log::error!("the built-in plugin {file} couldn't {what}: {why}");
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 impl SandboxedPlugins {
-    /// Loads the WebAssembly components in the plugins folder (see
-    /// `plugin_dir`): see [`Self::load`].
-    pub(super) fn load_from_folder(registry: &mut Registry, approvals: &mut Approvals) -> Self {
-        let Some(dir) = plugin_dir() else {
-            return Self::default();
-        };
+    /// Starts the plugins `built_in` and loads the WebAssembly components
+    /// in the plugins folder (see `plugin_dir`): see [`Self::load`].
+    pub(super) fn load_from_folder(
+        built_in: &[BuiltIn],
+        registry: &mut Registry,
+        approvals: &mut Approvals,
+    ) -> Self {
+        let dir = plugin_dir();
         // A host only once there are plugins to run: it's made when the
         // first is installed otherwise.
-        let host = if dir.is_dir() { new_host() } else { None };
-        match host {
-            Some(host) => Self::load(host, dir, registry, approvals),
+        let any = !built_in.is_empty() || dir.as_ref().is_some_and(|d| d.is_dir());
+        match any.then(new_host).flatten() {
+            Some(host) => Self::load(host, built_in, dir, registry, approvals),
             None => Self {
-                dir: Some(dir),
+                dir,
                 ..Self::default()
             },
         }
     }
 
-    /// Prepares each component in `dir`, starts and registers those whose
-    /// rights were all allowed (as `approvals` say), and keeps the others
-    /// for the user to decide on. One that fails to load is skipped (and
-    /// logged). Plugins installed later go to `dir` too.
+    /// Starts and registers the plugins `built_in`, whatever their rights,
+    /// then prepares each component in `dir`: starts and registers those
+    /// whose rights were all allowed (as `approvals` say), and keeps the
+    /// others for the user to decide on. One that fails to load is skipped
+    /// (and logged). Plugins installed later go to `dir` too.
     pub(super) fn load(
         host: PluginHost,
-        dir: PathBuf,
+        built_in: &[BuiltIn],
+        dir: Option<PathBuf>,
         registry: &mut Registry,
         approvals: &mut Approvals,
     ) -> Self {
+        let host = Rc::new(host);
+        let mut plugins = Self {
+            dir: dir.clone(),
+            host: Some(Rc::clone(&host)),
+            ..Self::default()
+        };
+        for built_in in built_in {
+            let path = built_in_path(built_in.file);
+            let prepared = host.prepare_bytes(&path, built_in.bytes);
+            let Some(prepared) = plugins.add_built_in(built_in.file, prepared.map_err(|e| why(&e)))
+            else {
+                continue;
+            };
+            match prepared.start() {
+                Ok(started) => registry.register(started),
+                Err(e) => built_in_failed(built_in.file, "start", &why(&e)),
+            }
+        }
+        let Some(dir) = dir else {
+            return plugins;
+        };
         let found = (host.prepare_dir(&dir).into_iter())
             .map(|(path, prepared)| (path.display().to_string(), prepared.map_err(|e| why(&e))))
             .collect();
-        let mut plugins = Self {
-            dir: Some(dir),
-            host: Some(Rc::new(host)),
-            ..Self::default()
-        };
         for (i, prepared) in plugins.add_found(found, approvals) {
             if let Ok(started) = plugins.start(i, prepared, approvals) {
                 registry.register(started);
@@ -433,6 +474,21 @@ impl SandboxedPlugins {
         (self.host.clone()).ok_or_else(|| "Sandboxed plugins can't run here: see the log.".into())
     }
 
+    /// Notes the built-in plugin `file`, prepared (or why not): its id is
+    /// kept from the plugins found and installed. Returns it, to start.
+    fn add_built_in(&mut self, file: &str, prepared: Result<Prepared, String>) -> Option<Prepared> {
+        match prepared {
+            Ok(prepared) => {
+                self.built_in.insert(id_of(&prepared));
+                Some(prepared)
+            }
+            Err(why) => {
+                built_in_failed(file, "load", &why);
+                None
+            }
+        }
+    }
+
     /// Adds the plugins `found` at start-up (each file's name, and the
     /// plugin in it prepared, or why not), in file name order, judged as
     /// `approvals` say: those whose rights were all allowed for this very
@@ -444,8 +500,10 @@ impl SandboxedPlugins {
         approvals: &Approvals,
     ) -> Vec<(usize, Prepared)> {
         let mut start = Vec::new();
-        // Each id's file, the first with it.
-        let mut files: BTreeMap<String, String> = BTreeMap::new();
+        // Each id's file, the first with it; a built-in plugin's before any.
+        let mut files: BTreeMap<String, String> = (self.built_in.iter())
+            .map(|id| (id.clone(), BUILT_IN.to_owned()))
+            .collect();
         for (path, prepared) in found {
             let prepared = match prepared {
                 Ok(prepared) => prepared,
@@ -537,6 +595,11 @@ impl SandboxedPlugins {
     /// alone.
     fn target(&self, name: &str, prepared: &Prepared) -> Result<Target, String> {
         let id = id_of(prepared);
+        if self.built_in.contains(&id) {
+            return Err(format!(
+                "{name} can't be installed: it has the id of {BUILT_IN} ({id})."
+            ));
+        }
         // Removed but still running: a second copy would run beside it.
         let removed_running = (self.plugins.iter())
             .find(|p| p.id == id && matches!(p.state, State::Removed { running: true }));
@@ -1210,6 +1273,40 @@ mod tests {
         plugins.decide(decision, approvals)
     }
 
+    /// A plugin built into the app starts without a question, and keeps
+    /// its id from the plugins folder's and from those installed.
+    #[test]
+    fn a_built_in_plugin_starts_without_asking_and_keeps_its_id() {
+        let Some(dir) = folder_with_example("built-in") else {
+            return;
+        };
+        let bytes = std::fs::read(dir.join("example.wasm")).unwrap();
+        let built_in = [BuiltIn {
+            file: "example.wasm",
+            bytes: bytes.leak(),
+        }];
+        let mut approvals = Approvals::new();
+        let mut registry = Registry::default();
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &built_in,
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
+        assert_eq!(registry.plugins().count(), 1, "the built-in, started");
+        assert!(!plugins.asking);
+        assert!(approvals.is_empty(), "nothing asked, nothing kept");
+        let mut harness = list(plugins);
+        harness.run_steps(2);
+        harness.get_by_label(&format!("Not loaded: {BUILT_IN} has the same id."));
+        let (plugins, _) = harness.state_mut();
+        let why = plugins.install(&dir.join("example.wasm"), &mut approvals);
+        let why = why.err().expect("not installed");
+        assert!(why.contains(BUILT_IN), "{why}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     const NAME: &str = "WebAssembly Example";
     /// The example's id, in its manifest.
     const ID: &str = "gausswerk.example";
@@ -1221,7 +1318,13 @@ mod tests {
         };
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 0, "not started yet");
         assert!(plugins.asking);
 
@@ -1257,7 +1360,13 @@ mod tests {
 
         // The next start: loaded without a question.
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 1);
         assert!(!plugins.asking);
 
@@ -1271,7 +1380,13 @@ mod tests {
         harness.get_by_label("Not allowed from the next start.");
         assert!(approvals[ID].allowed.is_empty());
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 0);
         assert!(!plugins.asking);
     }
@@ -1293,7 +1408,13 @@ mod tests {
             },
         )]);
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 0);
         let mut harness = dialog(plugins);
         harness.run_steps(2);
@@ -1307,7 +1428,13 @@ mod tests {
 
         // The next start doesn't ask; the Plugins window can still allow it.
         let mut registry = Registry::default();
-        let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 0);
         assert!(!plugins.asking);
         let mut harness = list(plugins);
@@ -1345,13 +1472,19 @@ mod tests {
         };
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
-        let mut plugins =
-            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let mut plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         let started = plugins.decide(Decision::Allow(0), &mut approvals);
         assert!(matches!(started, Some(Ok(_))));
         let load = |approvals: &mut Approvals| {
             let mut registry = Registry::default();
-            let plugins = SandboxedPlugins::load(host(), dir.clone(), &mut registry, approvals);
+            let plugins =
+                SandboxedPlugins::load(host(), &[], Some(dir.clone()), &mut registry, approvals);
             (registry.plugins().count(), plugins)
         };
 
@@ -1396,7 +1529,8 @@ mod tests {
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
         // No folder yet: it's made by the first install.
-        let mut plugins = SandboxedPlugins::load(host(), to.clone(), &mut registry, &mut approvals);
+        let mut plugins =
+            SandboxedPlugins::load(host(), &[], Some(to.clone()), &mut registry, &mut approvals);
         let example = from.join("example.wasm");
         let bytes = std::fs::read(&example).unwrap();
 
@@ -1445,7 +1579,8 @@ mod tests {
         );
         assert!(!to.join("example-newer.wasm").exists());
         let mut registry = Registry::default();
-        let mut plugins = SandboxedPlugins::load(host(), to.clone(), &mut registry, &mut approvals);
+        let mut plugins =
+            SandboxedPlugins::load(host(), &[], Some(to.clone()), &mut registry, &mut approvals);
         assert_eq!(registry.plugins().count(), 0);
         assert!(plugins.asking);
 
@@ -1485,8 +1620,13 @@ mod tests {
         let source = from.join("example.wasm");
         let mut approvals = Approvals::new();
         let mut registry = Registry::default();
-        let mut plugins =
-            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let mut plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         let started = plugins.decide(Decision::Allow(0), &mut approvals);
         assert!(matches!(started, Some(Ok(_))));
         assert!(approvals.contains_key(ID));
@@ -1532,8 +1672,13 @@ mod tests {
         // The next start: it's gone. Installed again, it's asked about as
         // a new plugin.
         let mut registry = Registry::default();
-        let mut plugins =
-            SandboxedPlugins::load(host(), dir.clone(), &mut registry, &mut approvals);
+        let mut plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut approvals,
+        );
         assert_eq!(registry.plugins().count(), 0);
         assert!(plugins.plugins.is_empty());
         let installed = plugins.install(&source, &mut approvals);

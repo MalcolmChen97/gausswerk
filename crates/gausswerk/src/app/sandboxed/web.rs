@@ -24,21 +24,28 @@ use eframe::egui;
 use gw_plugin_wasm::{CallMarks, PluginHost, Prepared, WasmPlugin, why};
 use wasm_bindgen_futures::spawn_local;
 
+use super::super::plugins::BuiltIn;
 use super::super::toasts::Notice;
 use super::{
-    GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, cant_load, couldnt_start,
-    keys, new_host, not_a_plugin, take_plugins,
+    GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
+    built_in_path, cant_load, couldnt_start, keys, new_host, not_a_plugin, take_plugins,
 };
 
 /// What a future came to, for the app to act on.
 pub(super) enum Event {
-    /// The plugins kept, read at start-up and prepared (each file's name,
-    /// and the plugin in it or why not), with the host that prepared them
-    /// (none if none were kept).
-    Found(
-        Option<Rc<PluginHost>>,
-        Vec<(String, Result<Prepared, String>)>,
-    ),
+    /// The plugins built into the app and those kept, prepared at start-up
+    /// (each file's name, and the plugin in it or why not), with the host
+    /// that prepared them (none if there were none).
+    Found {
+        host: Option<Rc<PluginHost>>,
+        built_in: Vec<(&'static str, Result<Prepared, String>)>,
+        kept: Vec<(String, Result<Prepared, String>)>,
+    },
+    /// Starting the built-in plugin in this file came to this.
+    BuiltInStarted {
+        file: &'static str,
+        started: Result<WasmPlugin, String>,
+    },
     /// A file to install, picked or dropped: its name and bytes, and the
     /// plugin in it, prepared, or why it can't be installed.
     Picked {
@@ -82,7 +89,7 @@ pub(super) struct Web {
     /// The plugins whose call never returned when the page was last open:
     /// switched off once they're found.
     interrupted: Vec<String>,
-    /// Started without plugins (`?safe`).
+    /// Started without the plugins kept (`?safe`).
     safe: bool,
 }
 
@@ -125,43 +132,57 @@ async fn prepare(host: &PluginHost, name: &str, bytes: &[u8]) -> Result<Prepared
 }
 
 impl SandboxedPlugins {
-    /// Reads the plugins kept in this browser's storage and prepares them,
-    /// in the background: they're judged once they're in (see
-    /// [`GausswerkApp::receive_sandboxed`]), and started then if allowed.
-    pub(in crate::app) fn load_from_storage(ctx: &egui::Context) -> Self {
+    /// Prepares the plugins `built_in` and those kept in this browser's
+    /// storage, in the background: they're started once they're in (see
+    /// [`GausswerkApp::receive_sandboxed`]), those kept if allowed.
+    pub(in crate::app) fn load_from_storage(ctx: &egui::Context, built_in: Vec<BuiltIn>) -> Self {
         let mut plugins = Self::default();
         plugins.web.ctx = ctx.clone();
         let reply = plugins.reply();
-        if safe() {
+        // The built-in plugins load all the same: they're the app's.
+        let safe = safe();
+        if safe {
             plugins.web.safe = true;
             reply.send(Event::Info(
-                "Started without plugins, as the address asks (?safe). They're still kept, and \
-                 load without it."
+                "Started without the plugins you installed, as the address asks (?safe). \
+                 They're still kept, and load without it."
                     .into(),
             ));
-            return plugins;
+        } else {
+            plugins.web.interrupted = LocalMarks::left();
         }
-        plugins.web.interrupted = LocalMarks::left();
         plugins.web.reading = true;
         spawn_local(async move {
-            let kept = storage::read_all().await.unwrap_or_else(|why| {
-                log::warn!("couldn't read the plugins kept in this browser: {why}");
+            let kept = if safe {
                 Vec::new()
-            });
+            } else {
+                storage::read_all().await.unwrap_or_else(|why| {
+                    log::warn!("couldn't read the plugins kept in this browser: {why}");
+                    Vec::new()
+                })
+            };
             // A host only once there are plugins to run, as on the desktop.
-            let host = if kept.is_empty() {
+            let host = if kept.is_empty() && built_in.is_empty() {
                 None
             } else {
                 new_host().map(Rc::new)
             };
-            let mut found = Vec::new();
+            let (mut prepared_built_in, mut found) = (Vec::new(), Vec::new());
             if let Some(host) = &host {
+                for BuiltIn { file, bytes } in built_in {
+                    let prepared = host.prepare_bytes_async(&built_in_path(file), bytes).await;
+                    prepared_built_in.push((file, prepared.map_err(|e| why(&e))));
+                }
                 for (name, bytes) in kept {
                     let prepared = host.prepare_bytes_async(Path::new(&name), &bytes).await;
                     found.push((name, prepared.map_err(|e| why(&e))));
                 }
             }
-            reply.send(Event::Found(host, found));
+            reply.send(Event::Found {
+                host,
+                built_in: prepared_built_in,
+                kept: found,
+            });
         });
         plugins
     }
@@ -198,6 +219,16 @@ impl SandboxedPlugins {
                 started,
                 cause,
             });
+        });
+    }
+
+    /// Starts the built-in plugin `file`, which `prepared` holds, in the
+    /// background.
+    fn spawn_start_built_in(&self, file: &'static str, prepared: Prepared) {
+        let reply = self.reply();
+        spawn_local(async move {
+            let started = prepared.start_async().await.map_err(|e| why(&e));
+            reply.send(Event::BuiltInStarted { file, started });
         });
     }
 
@@ -353,10 +384,20 @@ impl GausswerkApp {
 
     fn on_sandboxed(&mut self, event: Event) {
         match event {
-            Event::Found(host, found) => {
+            Event::Found {
+                host,
+                built_in,
+                kept: found,
+            } => {
                 let plugins = &mut self.plugins.sandboxed;
                 if let Some(host) = host {
                     plugins.host.get_or_insert(host);
+                }
+                // Before those kept, whose ids they keep.
+                for (file, prepared) in built_in {
+                    if let Some(prepared) = plugins.add_built_in(file, prepared) {
+                        plugins.spawn_start_built_in(file, prepared);
+                    }
                 }
                 // Switched off as if the user had taken their rights back:
                 // Help → Plugins can allow them again.
@@ -447,6 +488,10 @@ impl GausswerkApp {
                     }
                 }
             }
+            Event::BuiltInStarted { file, started } => match started {
+                Ok(plugin) => self.register_late(plugin),
+                Err(why) => built_in_failed(file, "start", &why),
+            },
             // A dialog cancelled says nothing.
             Event::Failed(why) if why.is_empty() => {}
             Event::Failed(why) => self.notify(Notice::Error, why),
