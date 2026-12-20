@@ -143,6 +143,13 @@ impl Tool for MyTool {
 }
 ```
 
+Its `order` says where it goes among the others in its place: a tool among its role's
+tools on the rail, a panel among its group's sections, its role's commands or the pages,
+a menu item in its menu. Lower comes first, the same order goes by name, and the default
+(`i32::MAX`) comes after those that give one; the order plugins are registered in places
+nothing. The built-in ones number theirs 0, 10, 20… (a menu's groups a hundred apart, as
+`MenuAbout::order` lists them), so yours can go between them.
+
 Other methods with a default are optional. Tools, panels and menu items are also found by
 the command palette (Ctrl+K), which searches their names and descriptions: give them
 `keywords` too, the words a user who doesn't know the name would type ("trim" for Crop).
@@ -265,12 +272,12 @@ and is a command's button on the commands rail.
   `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
   shows a further `on_hover_text` as a second card), changed without opening it (a choice
   between modes goes inside, in words). The `Section` gives its group (Placement,
-  Appearance or Information, drawn in that order), its order in the group (the built-in
-  ones number theirs 0, 10, 20…) and the objects it applies to: an `AppliesTo`, the kinds
+  Appearance or Information, drawn in that order; its place in the group is the panel's
+  `order`) and the objects it applies to: an `AppliesTo`, the kinds
   of object joined with `|` (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`; in a `const`,
   `AppliesTo::LAYERS.union(..)`): it isn't shown for others. Build it with `..` from
   `Section::new(group)` (every layer) or `Section::default()` (an Information section
-  after the built-in ones, for every layer). Rarely used settings go under
+  for every layer). Rarely used settings go under
   `widgets::advanced`. Lay a section's values out as lines that fit any width of the column:
   `widgets::value_line` (a label, the widget, and ↺ while the value isn't at its default,
   which sets it back), and `widgets::xyz_line` under `widgets::xyz_header` for X, Y and Z

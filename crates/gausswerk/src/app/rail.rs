@@ -80,8 +80,21 @@ struct Button {
     role: Role,
 }
 
+/// The tools, as indices into `tools`, in their rails' order: by role (in
+/// [`Role::ALL`]'s order), then [`gw_plugin_api::ToolAbout::order`], then
+/// name.
+pub(super) fn tool_order(tools: &[Box<dyn Tool>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tools.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let about = tools[i].about();
+        let role = Role::ALL.iter().position(|&r| r == about.role);
+        (role, about.order, about.name.to_owned())
+    });
+    order
+}
+
 impl GausswerkApp {
-    /// The buttons of `role`'s tools as registered: those that are
+    /// The buttons of `role`'s tools in [`tool_order`]: those that are
     /// commands with handles (`commands`), or the others.
     fn tools_of(&mut self, role: Role, commands: bool) -> Vec<Button> {
         let with_action: Vec<bool> = (0..self.registry.tools_mut().len())
@@ -90,7 +103,8 @@ impl GausswerkApp {
         let active = self.tool.active;
         let open = self.command_panel.tool_command();
         let tools = self.registry.tools_mut();
-        (0..tools.len())
+        tool_order(tools)
+            .into_iter()
             .filter(|&i| tools[i].about().role == role && with_action[i] == commands)
             .map(|i| {
                 let tool = &tools[i];
@@ -114,14 +128,16 @@ impl GausswerkApp {
             .collect()
     }
 
-    /// The tools rail's buttons, a group per role with any: its tools as
-    /// registered, then its actions.
+    /// The tools rail's buttons, a group per role with any: its tools, then
+    /// its actions, each by their order.
     fn tool_buttons(&mut self) -> Vec<Vec<Button>> {
         let mut groups: Vec<Vec<Button>> = Role::ALL
             .iter()
             .map(|&role| self.tools_of(role, false))
             .collect();
-        for item in self.registry.menu_items_mut().iter() {
+        let items = self.registry.menu_items_mut();
+        for k in super::menus::item_order(items) {
+            let item = &items[k];
             let Some(role) = item.about().role else {
                 continue;
             };
@@ -150,7 +166,7 @@ impl GausswerkApp {
     }
 
     /// The commands rail's buttons, a group per role with any: its
-    /// commands with handles, then those with a panel, each as registered.
+    /// commands with handles, then those with a panel, each by their order.
     fn command_buttons(&mut self) -> Vec<Vec<Button>> {
         let with_handles: Vec<Vec<Button>> = Role::ALL
             .iter()
@@ -168,14 +184,14 @@ impl GausswerkApp {
             })
             .collect();
         let open = self.command_panel.command();
+        let order = super::column::panel_order(&panels);
         let mut groups: Vec<Vec<Button>> = Role::ALL
             .iter()
             .zip(with_handles)
             .map(|(&role, mut group)| {
                 group.extend(
-                    panels
-                        .iter()
-                        .zip(&hints)
+                    (order.iter())
+                        .map(|&i| (&panels[i], &hints[i]))
                         .filter(|(p, _)| p.command() == Some(role))
                         .map(|(p, hint)| Button {
                             member: Member::Command(p.title.clone()),

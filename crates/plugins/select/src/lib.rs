@@ -149,6 +149,7 @@ impl Tool for BoxSelect {
             description: "Selects the splats inside a dragged rectangle.",
             keywords: &["rectangle", "marquee"],
             shared_options: SharedOptions::SELECTION,
+            order: 0,
             ..ToolAbout::new("Box Select")
         }
     }
@@ -251,6 +252,7 @@ impl Tool for BrushSelect {
             description: "Selects the splats painted over with a round brush.",
             keywords: &["circle", "paint selection"],
             shared_options: SharedOptions::SELECTION,
+            order: 10,
             ..ToolAbout::new("Brush Select")
         }
     }
@@ -377,6 +379,7 @@ impl Tool for LassoSelect {
             description: "Selects the splats inside a shape drawn around them.",
             keywords: &["freehand", "polygon", "outline"],
             shared_options: SharedOptions::SELECTION,
+            order: 20,
             ..ToolAbout::new("Lasso Select")
         }
     }

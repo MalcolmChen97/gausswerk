@@ -55,12 +55,21 @@ pub struct MenuAbout<'a> {
     /// The menu it's in.
     pub menu: Menu,
     /// Items with the same group are listed together, groups apart with a
-    /// separator, in the order their first item was registered. Empty by
-    /// default.
+    /// separator, each group where its first item is by [`Self::order`].
+    /// Empty by default.
     pub group: &'a str,
+    /// Its place in its menu, lower first (see [`Self::group`]), and among
+    /// its role's actions on the rail ([`Self::role`]); items of the same
+    /// order go by name. After the items that give one by default
+    /// (`i32::MAX`): the built-in items number theirs 0, 10, 20…, a hundred
+    /// a group, so one can go between them. The Edit menu's groups start at
+    /// 0 (clipboard), 100 (selecting), 200 (deleting), 300 (hiding), 400
+    /// (locking) and 500 (cropping); the View menu's at 0 (framing), 100
+    /// (toggles), 200 (standard views) and 300 (saved views and paths).
+    pub order: i32,
     /// The submenu of its menu to list it in, if any (e.g. "Standard
-    /// Views"). Items of a submenu are listed in it in registration order,
-    /// and the submenu goes where its first item would be.
+    /// Views"). Items of a submenu are listed in it by [`Self::order`], and
+    /// the submenu goes where its first item would be.
     pub submenu: Option<&'a str>,
     /// The key (with modifiers) that runs it from anywhere but a text
     /// field. Letters and digits don't fire while flying (right drag),
@@ -109,6 +118,7 @@ impl<'a> MenuAbout<'a> {
             name,
             menu,
             group: "",
+            order: i32::MAX,
             submenu: None,
             shortcut: None,
             alt_shortcuts: &[],

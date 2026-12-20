@@ -322,6 +322,7 @@ impl Tool for LevelTool {
                 "north",
                 "square up",
             ],
+            order: 50,
             ..ToolAbout::new("Level")
         }
     }

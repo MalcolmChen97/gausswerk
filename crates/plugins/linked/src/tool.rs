@@ -278,6 +278,7 @@ impl Tool for SeparateTool {
                 "floor",
                 "foreground",
             ],
+            order: 40,
             ..ToolAbout::new("Separate")
         }
     }

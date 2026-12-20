@@ -27,6 +27,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register_menu_item(CameraItem {
         name: "Frame Selection",
         group: "frame",
+        order: 0,
         submenu: None,
         shortcut: KeyboardShortcut::new(Modifiers::NONE, Key::F),
         alt_shortcuts: &[],
@@ -42,6 +43,7 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register_menu_item(CameraItem {
         name: "Frame Scene",
         group: "frame",
+        order: 10,
         submenu: None,
         shortcut: KeyboardShortcut::new(Modifiers::NONE, Key::Home),
         alt_shortcuts: &[KeyboardShortcut {
@@ -56,20 +58,23 @@ pub(crate) fn register(registry: &mut Registry) {
     registry.register_menu_item(Orthographic);
     registry.register_menu_item(Toggle {
         name: "Mip-Splatting Filter",
+        order: 110,
         key: Key::M,
         hint: ViewSettings::MIP_FILTER_HELP,
         setting: |view| &mut view.mip_filter,
     });
     registry.register_menu_item(Toggle {
         name: "Splat Rings",
+        order: 120,
         key: Key::O,
         hint: ViewSettings::RINGS_HELP,
         setting: |view| &mut view.rings,
     });
-    for side in StandardView::ALL {
+    for (k, side) in (0..).zip(StandardView::ALL) {
         registry.register_menu_item(CameraItem {
             name: side.label(),
             group: "views",
+            order: 200 + 10 * k,
             submenu: Some("Standard Views"),
             shortcut: side.shortcut(),
             alt_shortcuts: &[],
@@ -85,6 +90,8 @@ pub(crate) fn register(registry: &mut Registry) {
 struct CameraItem {
     name: &'static str,
     group: &'static str,
+    /// Its place in the menu ([`MenuAbout::order`]).
+    order: i32,
     submenu: Option<&'static str>,
     shortcut: KeyboardShortcut,
     /// More keys that do the same.
@@ -101,6 +108,7 @@ impl MenuItem for CameraItem {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
             group: self.group,
+            order: self.order,
             shortcut: Some(self.shortcut),
             alt_shortcuts: self.alt_shortcuts,
             submenu: self.submenu,
@@ -128,6 +136,7 @@ impl MenuItem for Orthographic {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
             group: "toggles",
+            order: 100,
             shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num5)),
             description: "Off: perspective.",
             ..MenuAbout::new("Orthographic", Menu::View)
@@ -150,6 +159,8 @@ impl MenuItem for Orthographic {
 /// Turns one of the [`ViewSettings`] on and off.
 struct Toggle {
     name: &'static str,
+    /// Its place in the menu ([`MenuAbout::order`]).
+    order: i32,
     key: Key,
     hint: &'static str,
     /// The setting it flips. A plain function pointer (`fn`) rather than a
@@ -162,6 +173,7 @@ impl MenuItem for Toggle {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
             group: "toggles",
+            order: self.order,
             shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, self.key)),
             description: self.hint,
             ..MenuAbout::new(self.name, Menu::View)

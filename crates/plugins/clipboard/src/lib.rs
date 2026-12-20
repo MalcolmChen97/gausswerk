@@ -132,6 +132,12 @@ impl MenuItem for ClipboardItem {
                 _ => Some("Select some splats or faces first."),
             }
             .unwrap_or_default(),
+            order: match self.action {
+                Action::Cut => 0,
+                Action::Copy => 10,
+                Action::Paste => 20,
+                Action::Duplicate => 30,
+            },
             ..MenuAbout::new(
                 match self.action {
                     Action::Cut => "Cut",

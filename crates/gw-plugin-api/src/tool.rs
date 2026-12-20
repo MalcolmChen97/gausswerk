@@ -232,6 +232,12 @@ pub struct ToolAbout<'a> {
     /// Its role: the group its button is in on the tools rail (the commands
     /// rail for a command with handles, [`Tool::action`]). More by default.
     pub role: Role,
+    /// Its place among its role's tools on the rail, lower first, and so
+    /// among the tools sharing its [`Self::shortcut`]; tools of the same
+    /// order go by name. After the tools that give one by default
+    /// (`i32::MAX`): the built-in tools number theirs 0, 10, 20… in each
+    /// role, so one can go between them.
+    pub order: i32,
     /// Which of the options all tools share the app shows in the options
     /// bar while it's active (before its own [`Tool::options_ui`]). None by
     /// default; [`SharedOptions::SELECTION`] for a tool that selects with
@@ -254,6 +260,7 @@ impl<'a> ToolAbout<'a> {
             keywords: &[],
             shortcut: None,
             role: Role::More,
+            order: i32::MAX,
             shared_options: SharedOptions::NONE,
             shows_selection: true,
         }

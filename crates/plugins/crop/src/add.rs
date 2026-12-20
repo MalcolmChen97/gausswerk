@@ -27,6 +27,7 @@ impl MenuItem for AddCrop {
                           away what's inside them",
             keywords: &["trim", "cut", "clip", "bounds", "box", "crop volume"],
             why_disabled: "Make a splat layer active to crop it.",
+            order: 500,
             ..MenuAbout::new("Crop", Menu::Edit)
         }
     }

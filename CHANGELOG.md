@@ -19,6 +19,7 @@ only.
   under More.
 - The Scene's Units section is the new Scene plugin's (feature `plugin-scene`), the Scene
   object's own properties, so a build without Measure still sets the scene's units.
+- Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 
 ### Plugin API
 
@@ -37,6 +38,12 @@ only.
   `SectionRow` built with `..SectionRow::default()`, in place of `Panel::summary`,
   `Panel::edited` and `Panel::can_reset`: their values are its `summary`, `edited` and
   `resettable`.
+- **Breaking: a tool, panel or menu item says where it goes with `order`** in its
+  `ToolAbout`, `PanelAbout` or `MenuAbout` (lower first, then by name; after the others
+  by default); the order plugins are registered in no longer places anything on the rails,
+  in the menus or among the pages. A section's order in its group moved from
+  `Section::order` to `PanelAbout::order`: set it there. Give your items an order to keep
+  them where they were (`MenuAbout::order` lists the built-in menus' groups).
 - **Breaking: a tool gets what the GPU read back of its stroke in one `Tool::receive`**,
   taking a `StrokeResult`, in place of `receive_hits`, `receive_live_hits`,
   `receive_blend_cells` and `receive_stamp_cells`: match its `Hits { hits, faces }`,

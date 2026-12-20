@@ -91,8 +91,10 @@ impl GausswerkApp {
             })
             .filter(|(_, s)| s.applies_to.object(object, doc))
             .collect();
-        // Stable: the same group and order keep registration order.
-        sections.sort_by_key(|(_, s)| (s.group, s.order));
+        sections.sort_by_cached_key(|&(i, s)| {
+            let about = panels[i].about();
+            (s.group, about.order, about.name.to_owned())
+        });
         let mut ctx = self
             .shared
             .context(doc, busy, target, camera, &mut self.frame_actions);

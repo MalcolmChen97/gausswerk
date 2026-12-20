@@ -290,7 +290,9 @@ impl GausswerkApp {
         let commands: Vec<bool> = (0..self.registry.tools_mut().len())
             .map(|i| self.tool_action(i).is_some())
             .collect();
-        for (i, tool) in self.registry.tools_mut().iter().enumerate() {
+        let tools = self.registry.tools_mut();
+        for i in rail::tool_order(tools) {
+            let tool = &tools[i];
             let name = tool.about().name;
             out.push(
                 Entry {
@@ -355,8 +357,10 @@ impl GausswerkApp {
                 )
             });
         }
+        let order = column::panel_order(&panels);
         // A section unfolds among the active object's sections.
-        for (panel, (hint, keywords)) in panels.iter().zip(&hints).filter(|(p, _)| p.is_section()) {
+        let in_order = || order.iter().map(|&i| (&panels[i], &hints[i]));
+        for (panel, (hint, keywords)) in in_order().filter(|(p, _)| p.is_section()) {
             out.push(Entry {
                 hint: hint.clone(),
                 keywords: keywords.clone(),
@@ -369,13 +373,13 @@ impl GausswerkApp {
                 )
             });
         }
-        for (panel, (hint, keywords)) in panels.iter().zip(hints) {
+        for (panel, (hint, keywords)) in in_order() {
             let Some(role) = panel.command() else {
                 continue;
             };
             out.push(Entry {
-                hint,
-                keywords,
+                hint: hint.clone(),
+                keywords: keywords.clone(),
                 ..Entry::new(
                     format!("panel/{}", panel.title),
                     panel.title.clone(),
@@ -402,7 +406,9 @@ impl GausswerkApp {
             }
             _ => None,
         };
-        for (i, item) in self.registry.menu_items_mut().iter().enumerate() {
+        let items = self.registry.menu_items_mut();
+        for i in super::menus::item_order(items) {
+            let item = &items[i];
             // An item on the rail (a one-click action) is found there, with
             // its own icon; the others only in their menus.
             let (place, icon) = match item.about().role {

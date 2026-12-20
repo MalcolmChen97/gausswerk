@@ -65,8 +65,8 @@ pub(crate) struct WasmPanel {
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
     colors: Option<ShaderColors>,
-    /// Where it goes as a section; none for a page.
-    section: Option<Section>,
+    /// Where it goes as a section, and its order there; none for a page.
+    section: Option<(Section, i32)>,
     /// What its row says while it's closed, as `row` last said.
     row: Row,
     /// `row`, asked for again when the document or the plugin changes.
@@ -191,9 +191,10 @@ impl Panel for WasmPanel {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
             kind: match self.section {
-                Some(section) => PanelKind::Section(section),
+                Some((section, _)) => PanelKind::Section(section),
                 None => PanelKind::Page,
             },
+            order: self.section.map_or(i32::MAX, |(_, order)| order),
             icon: self.icon,
             ..PanelAbout::new(&self.title)
         }

@@ -354,6 +354,7 @@ impl Tool for AlignTool {
             role: Role::Transform,
             description: "Moves, turns and scales one part to fit another, from pairs of matching points.",
             keywords: &["register", "match", "point pairs", "fit"],
+            order: 30,
             ..ToolAbout::new("Align")
         }
     }

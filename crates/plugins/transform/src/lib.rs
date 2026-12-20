@@ -194,6 +194,11 @@ impl Tool for TransformTool {
                 TransformKind::Scale => &["resize", "size", "gizmo"],
             },
             shared_options: SharedOptions::TRANSFORM,
+            order: match self.kind {
+                TransformKind::Move => 0,
+                TransformKind::Rotate => 10,
+                TransformKind::Scale => 20,
+            },
             ..ToolAbout::new(match self.kind {
                 TransformKind::Move => "Move",
                 TransformKind::Rotate => "Rotate",
@@ -596,6 +601,7 @@ impl Panel for TransformPanel {
                 "scale",
                 "pivot",
             ],
+            order: 0,
             ..PanelAbout::new("Placement")
         }
     }

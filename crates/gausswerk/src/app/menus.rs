@@ -6,14 +6,30 @@ use gw_plugin_api::{ClipboardCommand, EditorContext, Menu, MenuItem};
 
 use super::GausswerkApp;
 
-/// The order to list `items` of `menu` in: by group (groups in the order
-/// their first item was registered), then in registration order. Indices
-/// into `items`, `None` between groups.
+/// The menu items, as indices into `items`, by their place: their
+/// [`gw_plugin_api::MenuAbout::order`], then their names.
+pub(super) fn item_order(items: &[Box<dyn MenuItem>]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..items.len()).collect();
+    order.sort_by_cached_key(|&i| {
+        let about = items[i].about();
+        (about.order, about.name.to_owned())
+    });
+    order
+}
+
+/// The order to list `items` of `menu` in: each group where its first
+/// item is, its items together, in [`item_order`]. Indices into `items`,
+/// `None` between groups.
 fn layout(items: &[Box<dyn MenuItem>], menu: Menu) -> Vec<Option<usize>> {
+    let in_menu: Vec<usize> = item_order(items)
+        .into_iter()
+        .filter(|&i| items[i].about().menu == menu)
+        .collect();
     let mut groups: Vec<&str> = Vec::new();
-    for item in items.iter().filter(|i| i.about().menu == menu) {
-        if !groups.contains(&item.about().group) {
-            groups.push(item.about().group);
+    for &i in &in_menu {
+        let group = items[i].about().group;
+        if !groups.contains(&group) {
+            groups.push(group);
         }
     }
     let mut out = Vec::new();
@@ -22,11 +38,9 @@ fn layout(items: &[Box<dyn MenuItem>], menu: Menu) -> Vec<Option<usize>> {
             out.push(None);
         }
         out.extend(
-            items
-                .iter()
-                .enumerate()
-                .filter(|(_, i)| i.about().menu == menu && i.about().group == group)
-                .map(|(index, _)| Some(index)),
+            (in_menu.iter())
+                .filter(|&&i| items[i].about().group == group)
+                .map(|&i| Some(i)),
         );
     }
     out
@@ -192,7 +206,8 @@ impl GausswerkApp {
                 continue;
             }
             ui.menu_button(&submenu, |ui| {
-                for item in items.iter_mut() {
+                for k in item_order(items) {
+                    let item = &mut items[k];
                     if item.about().menu == menu && item.about().submenu == Some(submenu.as_str()) {
                         item_ui(ui, item.as_mut(), &mut editor);
                     }
@@ -310,5 +325,70 @@ impl GausswerkApp {
         if item.enabled(&editor) {
             item.run(&mut editor);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gw_plugin_api::{EditorContext, Menu, MenuAbout, MenuItem};
+
+    use super::layout;
+
+    struct Item {
+        name: &'static str,
+        group: &'static str,
+        order: i32,
+    }
+
+    impl MenuItem for Item {
+        fn about(&self) -> MenuAbout<'_> {
+            MenuAbout {
+                group: self.group,
+                order: self.order,
+                ..MenuAbout::new(self.name, Menu::Edit)
+            }
+        }
+
+        fn run(&mut self, _ctx: &mut EditorContext<'_>) {}
+    }
+
+    /// A menu lists its items by the order they give, then by name, each
+    /// group where its first item is, whatever order they were registered
+    /// in.
+    #[test]
+    fn menu_items_are_placed_by_their_order_not_registration() {
+        let mut items = vec![
+            ("Paste", "clipboard", 20),
+            ("Crop", "crop", 500),
+            ("Zebra", "select", i32::MAX),
+            ("Select All", "select", 100),
+            ("Cut", "clipboard", 0),
+            ("Apple", "select", i32::MAX),
+            ("Grow", "select", 140),
+        ];
+        let listed = |items: &[(&'static str, &'static str, i32)]| {
+            let boxed: Vec<Box<dyn MenuItem>> = (items.iter())
+                .map(|&(name, group, order)| -> Box<dyn MenuItem> {
+                    Box::new(Item { name, group, order })
+                })
+                .collect();
+            (layout(&boxed, Menu::Edit).into_iter())
+                .map(|entry| entry.map(|i| items[i].0))
+                .collect::<Vec<_>>()
+        };
+        let expected = [
+            Some("Cut"),
+            Some("Paste"),
+            None,
+            Some("Select All"),
+            Some("Grow"),
+            Some("Apple"),
+            Some("Zebra"),
+            None,
+            Some("Crop"),
+        ];
+        assert_eq!(listed(&items), expected);
+        items.reverse();
+        assert_eq!(listed(&items), expected);
     }
 }

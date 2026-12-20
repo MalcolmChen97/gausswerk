@@ -38,6 +38,7 @@ impl Panel for LookSection {
             icon: icons::PAINT_BUCKET,
             description: "The active layer's hue, saturation, brightness and opacity.",
             keywords: &["color", "hue", "saturation", "brightness", "opacity"],
+            order: 0,
             ..PanelAbout::new("Look")
         }
     }
@@ -130,10 +131,8 @@ const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes
 impl Panel for LightSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(Section {
-                order: 10,
-                ..Section::new(SectionGroup::Appearance)
-            }),
+            kind: PanelKind::Section(Section::new(SectionGroup::Appearance)),
+            order: 10,
             icon: icons::LIGHTBULB,
             description: "How the active layer takes part in lighting: contact shadows and relighting.",
             keywords: &["shadows", "relit", "relight", "baked", "contact shadows"],

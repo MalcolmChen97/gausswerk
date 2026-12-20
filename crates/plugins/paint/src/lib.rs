@@ -643,6 +643,7 @@ impl Tool for PaintTool {
             },
             // The highlight would hide the colors being painted.
             shows_selection: false,
+            order: 0,
             ..ToolAbout::new("Paint")
         }
     }

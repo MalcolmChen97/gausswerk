@@ -28,6 +28,8 @@ impl gw_plugin_api::Plugin for EditMenuPlugin {
 struct EditCommand {
     name: &'static str,
     group: &'static str,
+    /// Its place in the menu ([`MenuAbout::order`]).
+    order: i32,
     shortcut: Option<KeyboardShortcut>,
     /// More keys for it: see [`MenuAbout::alt_shortcuts`].
     alt_shortcuts: &'static [KeyboardShortcut],
@@ -46,6 +48,7 @@ impl MenuItem for EditCommand {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
             group: self.group,
+            order: self.order,
             shortcut: self.shortcut,
             alt_shortcuts: self.alt_shortcuts,
             selection_bar: self.bar,
@@ -115,7 +118,7 @@ fn shortcut(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
     Some(KeyboardShortcut::new(modifiers, key))
 }
 
-/// Registers the commands, a menu group at a time, in the menu's order.
+/// Registers the commands, a menu group at a time.
 pub(crate) fn register(registry: &mut Registry) {
     register_select(registry);
     register_delete(registry);
@@ -123,10 +126,11 @@ pub(crate) fn register(registry: &mut Registry) {
     register_lock(registry);
 }
 
-/// A menu item running `edit` in menu group `group`, enabled where
-/// `applies`.
+/// A menu item running `edit`, at `order` in menu group `group`,
+/// enabled where `applies`.
 fn edit(
     name: &'static str,
+    order: i32,
     group: &'static str,
     shortcut: Option<KeyboardShortcut>,
     applies: fn(&EditorContext<'_>) -> bool,
@@ -134,6 +138,7 @@ fn edit(
 ) -> EditCommand {
     EditCommand {
         name,
+        order,
         group,
         shortcut,
         alt_shortcuts: &[],
@@ -175,6 +180,7 @@ fn register_select(registry: &mut Registry) {
     let select = "select";
     registry.register_menu_item(edit(
         "Select All",
+        100,
         select,
         shortcut(Modifiers::COMMAND, Key::A),
         always,
@@ -194,6 +200,7 @@ fn register_select(registry: &mut Registry) {
         bar: bar(icons::X, "", -1),
         ..edit(
             "Select None",
+            110,
             select,
             shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
             always,
@@ -204,6 +211,7 @@ fn register_select(registry: &mut Registry) {
         bar: bar(icons::SELECTION_INVERSE, "", -2),
         ..edit(
             "Invert Selection",
+            120,
             select,
             shortcut(Modifiers::COMMAND, Key::I),
             always,
@@ -227,6 +235,7 @@ fn register_delete(registry: &mut Registry) {
         bar: bar(icons::TRASH, "Delete", -3),
         ..edit(
             "Delete Selected",
+            200,
             delete,
             shortcut(Modifiers::NONE, Key::Delete),
             has_selection,
@@ -243,6 +252,7 @@ fn register_delete(registry: &mut Registry) {
         disabled_hint: Some("Select some mesh faces first."),
         ..edit(
             "Split Off Selected Faces",
+            210,
             delete,
             None,
             |ctx| ctx.face_counts().selected > 0,
@@ -260,6 +270,7 @@ fn register_hide(registry: &mut Registry) {
         bar: bar(icons::EYE_SLASH, "Hide", -5),
         ..edit(
             "Hide Selected",
+            300,
             hide,
             shortcut(Modifiers::NONE, Key::H),
             has_selection,
@@ -275,6 +286,7 @@ fn register_hide(registry: &mut Registry) {
         hint: Some("Hides the active layer's splats and faces that aren't selected."),
         ..edit(
             "Hide Unselected",
+            310,
             hide,
             shortcut(Modifiers::SHIFT, Key::H),
             always,
@@ -289,6 +301,7 @@ fn register_hide(registry: &mut Registry) {
         disabled_hint: Some("Nothing in the active layer is hidden."),
         ..edit(
             "Unhide All",
+            320,
             hide,
             shortcut(Modifiers::ALT, Key::H),
             has_hidden,
@@ -308,6 +321,7 @@ fn register_lock(registry: &mut Registry) {
         bar: bar(icons::LOCK_SIMPLE, "Lock", -4),
         ..edit(
             "Lock Selected",
+            400,
             lock,
             shortcut(Modifiers::NONE, Key::L),
             has_selection,
@@ -324,6 +338,7 @@ fn register_lock(registry: &mut Registry) {
         disabled_hint: Some("Nothing in the active layer is locked."),
         ..edit(
             "Unlock All",
+            410,
             lock,
             shortcut(Modifiers::ALT, Key::L),
             has_locked,

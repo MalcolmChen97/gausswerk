@@ -470,6 +470,7 @@ impl Tool for LatticeTool {
                 orientation: true,
                 ..SharedOptions::NONE
             },
+            order: 40,
             ..ToolAbout::new("Lattice")
         }
     }

@@ -116,6 +116,7 @@ impl Panel for ShellPanel {
             icon: gw_plugin_api::icons::CUBE_TRANSPARENT,
             description: "Select the faces of a mesh that can't be seen from outside.",
             keywords: &["interior", "inside", "hidden faces", "clean up"],
+            order: 0,
             ..PanelAbout::new("Outer Shell")
         }
     }

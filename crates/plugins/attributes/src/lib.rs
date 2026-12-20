@@ -392,6 +392,7 @@ impl Panel for AttributePanel {
                 "floaters",
                 "transparent",
             ],
+            order: 10,
             ..PanelAbout::new(TITLE)
         }
     }

@@ -63,8 +63,9 @@ pub(crate) struct PanelSpec {
     pub id: String,
     pub title: String,
     pub category: Category,
-    /// Where it goes as a section of the active object; none for a page.
-    pub section: Option<Section>,
+    /// Where it goes as a section of the active object, and its order
+    /// there ([`gw_plugin_api::PanelAbout::order`]); none for a page.
+    pub section: Option<(Section, i32)>,
 }
 
 /// A command a tool can take in place of the app (`tool.set-takes`).
@@ -400,8 +401,8 @@ const APPLIES_TO: [(&str, AppliesTo); 8] = [
     ("path", AppliesTo::PATHS),
 ];
 
-/// The section `group`, `applies_to` and `order` name, or why they don't.
-fn section_named(group: &str, applies_to: &[String], order: i32) -> Result<Section, String> {
+/// The section `group` and `applies_to` name, or why they don't.
+fn section_named(group: &str, applies_to: &[String]) -> Result<Section, String> {
     let group = SECTION_GROUPS
         .iter()
         .find(|(n, _)| *n == group)
@@ -419,7 +420,6 @@ fn section_named(group: &str, applies_to: &[String], order: i32) -> Result<Secti
         set = set.union(*objects);
     }
     Ok(Section {
-        order,
         applies_to: set,
         ..Section::new(group)
     })
@@ -711,7 +711,7 @@ impl HostPanel for State {
         if !self.registry.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
-        let section = match section_named(&group, &applies_to, order) {
+        let section = match section_named(&group, &applies_to) {
             Ok(section) => section,
             Err(why) => return Ok(Err(why)),
         };
@@ -722,7 +722,7 @@ impl HostPanel for State {
             .panels
             .get_mut(i)
             .ok_or_else(|| format_err!("no panel {i}"))?;
-        panel.section = Some(section);
+        panel.section = Some((section, order));
         Ok(Ok(()))
     }
 

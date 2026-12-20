@@ -425,6 +425,7 @@ impl Panel for PrimitivesPanel {
             keywords: &[
                 "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
             ],
+            order: 0,
             ..PanelAbout::new("Primitives")
         }
     }

@@ -147,6 +147,7 @@ impl Tool for SimilarSelect {
                 whole_gaussian: false,
                 ..SharedOptions::SELECTION
             },
+            order: 30,
             ..ToolAbout::new("Select Similar")
         }
     }

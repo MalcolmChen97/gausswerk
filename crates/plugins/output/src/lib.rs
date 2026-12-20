@@ -233,6 +233,7 @@ impl Panel for RenderImagePanel {
                 "png",
                 "jpeg",
             ],
+            order: 0,
             ..PanelAbout::new("Render Image")
         }
     }

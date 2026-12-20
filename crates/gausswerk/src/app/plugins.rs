@@ -16,9 +16,8 @@ use super::GausswerkApp;
 /// `sandboxed::SandboxedPlugins::load`, with the rights the user allowed.
 ///
 /// The built-in plugins are crates like any other (`crates/plugins/`).
-/// Their order is the order of the tools and commands within a role on the
-/// rails, of the sections and of the menu items in a menu: the clipboard's
-/// Cut/Copy/Paste come first in the Edit menu.
+/// Their order here places nothing: each tool, panel and menu item says
+/// where it goes (its `about().order`).
 pub(crate) fn registry() -> Registry {
     #[allow(
         unused_mut,
@@ -67,7 +66,6 @@ pub(crate) fn registry() -> Registry {
     registry.register(gw_plugin_clipboard::ClipboardPlugin);
     #[cfg(feature = "plugin-edit-menu")]
     registry.register(gw_plugin_edit_menu::EditMenuPlugin);
-    // After the Edit menu's, so its commands follow Invert Selection.
     #[cfg(feature = "plugin-linked")]
     registry.register(gw_plugin_linked::LinkedPlugin);
     #[cfg(feature = "plugin-attributes")]

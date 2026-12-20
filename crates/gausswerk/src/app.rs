@@ -1107,10 +1107,10 @@ impl GausswerkApp {
     /// the left button then moves the camera as the middle one does.
     fn rest_tool(&mut self) -> Option<usize> {
         let tools = self.registry.tools_mut();
-        let select = tools
-            .iter()
-            .position(|t| t.about().role == gw_plugin_api::Role::Select);
-        select.or((!tools.is_empty()).then_some(0))
+        let order = rail::tool_order(tools);
+        let select =
+            (order.iter().copied()).find(|&i| tools[i].about().role == gw_plugin_api::Role::Select);
+        select.or(order.first().copied())
     }
 
     fn active_tool_name(&mut self) -> Option<String> {
@@ -1304,17 +1304,10 @@ impl GausswerkApp {
         if flying || self.document.is_none() {
             return;
         }
-        // Each key with the tools on it, in rail order (by role, then as
-        // registered).
+        // Each key with the tools on it, in rail order.
         let tools = self.registry.tools_mut();
-        let rail_order = |i: usize| {
-            let role = tools[i].about().role;
-            gw_plugin_api::Role::ALL.iter().position(|&r| r == role)
-        };
-        let mut order: Vec<usize> = (0..tools.len()).collect();
-        order.sort_by_key(|&i| (rail_order(i), i));
         let mut keys: Vec<(egui::Key, Vec<usize>)> = Vec::new();
-        for i in order {
+        for i in rail::tool_order(tools) {
             let Some(key) = tools[i].about().shortcut else {
                 continue;
             };
@@ -1392,6 +1385,7 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo>
         .map(|p| column::PanelInfo {
             title: p.about().name.to_owned(),
             kind: p.about().kind,
+            order: p.about().order,
             icon: p.about().icon.to_owned(),
         })
         .collect()

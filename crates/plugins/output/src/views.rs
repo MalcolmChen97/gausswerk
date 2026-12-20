@@ -41,6 +41,7 @@ impl MenuItem for SaveView {
             icon: icons::CAMERA_PLUS,
             description: "Keep the viewport's camera as a view of the scene, to go back to and render from.",
             keywords: &["bookmark", "camera", "viewpoint", "shot", "remember"],
+            order: 300,
             ..MenuAbout::new("Save View", Menu::View)
         }
     }
@@ -201,6 +202,7 @@ impl Panel for ViewSection {
                 "orthographic",
                 "perspective",
             ],
+            order: 0,
             ..PanelAbout::new("Viewpoint")
         }
     }

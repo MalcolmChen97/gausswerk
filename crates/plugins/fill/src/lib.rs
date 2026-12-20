@@ -104,6 +104,7 @@ impl Panel for FillPanel {
             icon: gw_plugin_api::icons::BANDAIDS,
             description: "Patch holes in a selected, roughly flat surface.",
             keywords: &["gaps", "patch", "repair", "inpaint"],
+            order: 0,
             ..PanelAbout::new("Fill Holes")
         }
     }

@@ -157,6 +157,13 @@ pub struct PanelAbout<'a> {
     pub name: &'a str,
     /// What it is, which says where the app shows it. A page by default.
     pub kind: PanelKind,
+    /// Its place among the panels its [`Self::kind`] puts it with, lower
+    /// first: its group of sections, its role's commands on the commands
+    /// rail, or the pages in the View menu and the command palette. Panels
+    /// of the same order go by name. After the panels that give one by
+    /// default (`i32::MAX`): the built-in panels number theirs 0, 10, 20…,
+    /// so one can go between them.
+    pub order: i32,
     /// Shown before its title in the View menu and the command palette,
     /// and as a command's button on the commands rail: one of [`icons`]. A
     /// puzzle piece by default.
@@ -176,6 +183,7 @@ impl<'a> PanelAbout<'a> {
         Self {
             name,
             kind: PanelKind::Page,
+            order: i32::MAX,
             icon: icons::PUZZLE_PIECE,
             description: "",
             keywords: &[],
@@ -244,18 +252,14 @@ impl CommandAction {
     }
 }
 
-/// Where a section ([`PanelKind::Section`]) goes among the others and
-/// which objects it's for. Build it from
+/// Which group a section ([`PanelKind::Section`]) is drawn in and which
+/// objects it's for; its place in the group is its [`PanelAbout::order`]. Build it from
 /// [`Section::new`] or [`Section::default`] with `..`, so a field added
 /// later keeps its default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Section {
     /// The group it's drawn in.
     pub group: SectionGroup,
-    /// Its place in its group, lower first; sections of the same order keep
-    /// the order they were registered in. 0 by default: the built-in
-    /// sections number theirs 0, 10, 20…, so one can go between them.
-    pub order: i32,
     /// The active objects it's shown for. A section that doesn't apply has
     /// nothing to teach, so it isn't shown (unlike a command, shown
     /// disabled with why).
@@ -266,11 +270,10 @@ pub struct Section {
 }
 
 impl Section {
-    /// A section in `group`, of order 0, for every layer.
+    /// A section in `group`, for every layer.
     pub const fn new(group: SectionGroup) -> Self {
         Self {
             group,
-            order: 0,
             applies_to: AppliesTo::LAYERS,
             bar: false,
         }
@@ -278,12 +281,9 @@ impl Section {
 }
 
 impl Default for Section {
-    /// An Information section, last of its group, for every layer.
+    /// An Information section for every layer.
     fn default() -> Self {
-        Self {
-            order: i32::MAX,
-            ..Self::new(SectionGroup::Information)
-        }
+        Self::new(SectionGroup::Information)
     }
 }
 

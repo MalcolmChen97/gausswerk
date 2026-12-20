@@ -91,6 +91,7 @@ impl Panel for BakePanel {
             icon: gw_plugin_api::icons::DROP,
             description: "Bake a lit mesh layer into a splat layer.",
             keywords: &["bake", "convert"],
+            order: 10,
             ..PanelAbout::new("Mesh to Splats")
         }
     }

@@ -351,6 +351,7 @@ impl Panel for VolumeSection {
             icon: icons::CROP,
             description: "The active crop volume: its shape, what it keeps, its size, position and rotation.",
             keywords: &["crop", "box", "sphere", "keep", "cut"],
+            order: 0,
             ..PanelAbout::new("Volume")
         }
     }

@@ -221,6 +221,7 @@ impl Panel for DecimatePanel {
             keywords: &[
                 "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
             ],
+            order: 10,
             ..PanelAbout::new("Decimate")
         }
     }

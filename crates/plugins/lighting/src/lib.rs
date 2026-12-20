@@ -45,10 +45,9 @@ const IMAGE_WIDTH: u32 = 1024;
 const CAPTURED: &str = "Captured from the splats";
 
 /// Where the Scene's lighting sections go: among its Appearance sections,
-/// in the order the light reaches the picture.
-fn scene_section(order: i32) -> Section {
+/// numbered in the order the light reaches the picture.
+fn scene_section() -> Section {
     Section {
-        order,
         applies_to: AppliesTo::SCENE,
         ..Section::new(SectionGroup::Appearance)
     }
@@ -210,10 +209,11 @@ struct Captured {
 impl Panel for EnvironmentSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(scene_section(0)),
+            kind: PanelKind::Section(scene_section()),
             icon: icons::GLOBE_HEMISPHERE_WEST,
             description: "The sky and surroundings that light the meshes: an HDRI, the splats or the default sky",
             keywords: &["sky", "hdri", "background", "lighting", "capture"],
+            order: 0,
             ..PanelAbout::new("Environment")
         }
     }
@@ -282,10 +282,11 @@ pub struct SunSection {
 impl Panel for SunSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(scene_section(10)),
+            kind: PanelKind::Section(scene_section()),
             icon: icons::SUN,
             description: "The sun's direction, strength and color, and its shadows.",
             keywords: &["light", "shadows", "azimuth", "elevation", "lighting"],
+            order: 10,
             ..PanelAbout::new("Sun")
         }
     }
@@ -336,10 +337,11 @@ pub struct RelightSection {
 impl Panel for RelightSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(scene_section(20)),
+            kind: PanelKind::Section(scene_section()),
             icon: icons::SPARKLE,
             description: "Splats follow the environment and the sun, like the meshes; bake the result into them",
             keywords: &["relight", "splats", "bake", "sky occlusion", "lighting"],
+            order: 20,
             ..PanelAbout::new("Relight")
         }
     }
@@ -398,10 +400,11 @@ const CONTACT: &str = "Soft shadows from the sky between meshes and splats, so m
 impl Panel for ContactShadowsSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(scene_section(30)),
+            kind: PanelKind::Section(scene_section()),
             icon: icons::CIRCLE_HALF,
             description: "Soft shadows from the sky between meshes and splats.",
             keywords: &["ambient occlusion", "ao", "shadows", "lighting"],
+            order: 30,
             ..PanelAbout::new("Contact Shadows")
         }
     }
@@ -440,10 +443,11 @@ pub struct ExposureSection {
 impl Panel for ExposureSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: PanelKind::Section(scene_section(40)),
+            kind: PanelKind::Section(scene_section()),
             icon: icons::APERTURE,
             description: "How bright the lit picture is, and its tone mapping.",
             keywords: &["brightness", "ev", "tone mapping", "output", "lighting"],
+            order: 40,
             ..PanelAbout::new("Exposure")
         }
     }

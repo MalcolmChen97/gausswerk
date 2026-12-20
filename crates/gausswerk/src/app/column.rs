@@ -64,6 +64,8 @@ pub(super) struct PanelInfo {
     pub title: String,
     /// [`gw_plugin_api::PanelAbout::kind`].
     pub kind: PanelKind,
+    /// [`gw_plugin_api::PanelAbout::order`].
+    pub order: i32,
     /// [`gw_plugin_api::PanelAbout::icon`].
     pub icon: String,
 }
@@ -111,14 +113,25 @@ pub(super) fn outliner(panels: &[PanelInfo]) -> Option<&str> {
         .map(|p| p.title.as_str())
 }
 
+/// The panels, as indices into `panels`, by their place: their
+/// [`gw_plugin_api::PanelAbout::order`], then their titles.
+pub(super) fn panel_order(panels: &[PanelInfo]) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..panels.len()).collect();
+    order.sort_by(|&a, &b| {
+        let key = |p: &PanelInfo| (p.order, p.title.clone());
+        key(&panels[a]).cmp(&key(&panels[b]))
+    });
+    order
+}
+
 /// What can be opened as a page: the history, then the panels that are
-/// neither sections, commands nor the outliner, in registration order.
+/// neither sections, commands nor the outliner, in [`panel_order`].
 pub(super) fn pages(panels: &[PanelInfo]) -> Vec<Page> {
     let outliner = outliner(panels);
     let mut pages = vec![Page::History];
     pages.extend(
-        panels
-            .iter()
+        (panel_order(panels).into_iter())
+            .map(|i| &panels[i])
             .filter(|p| p.is_page() && Some(p.title.as_str()) != outliner)
             .map(|p| Page::Panel(p.title.clone())),
     );

@@ -197,6 +197,11 @@ impl MenuItem for WalkCommand {
                 Walk::Shrink => &["less", "contract", "erode"],
             },
             why_disabled: "Select some splats first.",
+            order: match self.walk {
+                Walk::Linked => 130,
+                Walk::Grow => 140,
+                Walk::Shrink => 150,
+            },
             ..MenuAbout::new(self.walk.name(), Menu::Edit)
         }
     }
