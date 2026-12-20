@@ -94,12 +94,17 @@ fn menu_item<'r>(
 }
 
 /// A call runs on the plugin's thread: the UI goes on while it runs, even
-/// one that never returns, until the time limit stops it.
+/// one that never returns, until the time limit stops it. What shows the
+/// UI didn't wait is the order of things, not how long a frame took: the
+/// frames after the call are made while it still runs.
 #[test]
 #[cfg_attr(wcmp, ignore = "calls run on the UI thread on wcmp")]
 fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
+    // Far longer than the few frames made while the call runs. The limit
+    // is counted in the plugin clock's ticks, a thread a busy machine
+    // slows as much as the frames, and only the test's end waits for it.
     let limits = Limits {
-        time: Duration::from_millis(500),
+        time: Duration::from_secs(3),
         ..limits()
     };
     let Some(plugin) = load(limits) else {
@@ -118,24 +123,24 @@ fn the_ui_doesnt_wait_for_a_plugin_that_runs_long() {
             hook.after_frame(&ui, Some(&doc));
         }
     });
-    // The frame is over (its call sent) long before the plugin is
-    // stopped. A call made next waits behind it.
-    let elapsed = started.elapsed();
-    assert!(elapsed < Duration::from_millis(250), "{elapsed:?}");
+    // The frame is over, its call sent, and the plugin still runs it: the
+    // next frame hears nothing. A call made meanwhile waits behind it.
     with_context(&doc, &mut actions, |mut ctx| {
-        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx)
+        menu_item(&mut registry, "Select Faint Splats").run(&mut ctx);
+        frame_hooks(&mut registry, &ui, &mut ctx);
     });
     assert!(actions.is_empty());
 
-    // Once stopped: the first is answered with why, the second with the
-    // plugin switched off, in order.
+    // Once stopped, not before its limit: the first is answered with why,
+    // the second with the plugin switched off, in order.
+    gw_plugin_wasm::wait_for_calls();
     for _ in 0..2 {
         with_context(&doc, &mut actions, |mut ctx| {
             frame_hooks(&mut registry, &ui, &mut ctx)
         });
     }
     let elapsed = started.elapsed();
-    assert!(elapsed >= Duration::from_millis(500), "{elapsed:?}");
+    assert!(elapsed >= limits.time, "{elapsed:?}");
     let statuses: Vec<_> = actions
         .iter()
         .filter_map(|a| match a {

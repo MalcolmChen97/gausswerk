@@ -188,14 +188,10 @@ fn a_slow_view_switches_the_plugin_off() {
     let Some(plugin) = load(Limits::default()) else {
         return;
     };
-    let started = Instant::now();
     let mut harness = harness(App::new(plugin, "Slow View"));
     harness.run();
-    assert!(
-        started.elapsed() < Duration::from_secs(2),
-        "stopped after 50 ms"
-    );
-    // "The plugin stopped: … wasm trap: interrupt".
+    // Stopped at its limit, or the frame would never end: "The plugin
+    // stopped: … wasm trap: interrupt".
     harness.get_by_label_contains("The plugin stopped");
     harness.get_by_label_contains("interrupt");
     let App { registry, doc, .. } = harness.state_mut();

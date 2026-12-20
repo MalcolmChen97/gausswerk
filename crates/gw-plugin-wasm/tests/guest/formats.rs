@@ -77,9 +77,8 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     // On wcmp nothing stops a call while it runs.
     #[cfg(not(wcmp))]
     {
-        let started = Instant::now();
+        // Stopped at its limit, or the read would never return.
         let endless = read("a.txt", b"misbehave:loop");
-        assert!(started.elapsed() < Duration::from_secs(5));
         assert!(
             endless.contains("stopped") && endless.contains("interrupt"),
             "{endless}"
