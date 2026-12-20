@@ -43,11 +43,14 @@ step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
   cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features
 # Linux-only dependencies (Wayland's window decorations, say) that a Windows or
-# macOS build never compiles, as CI does. A check, not clippy: it builds no C,
-# so it needs no Linux compiler, which the workspace's wasmtime does. CI runs
-# on Linux, so it has no step for this.
+# macOS build never compiles, as CI does. A check, not clippy, and without the
+# default features: it builds no C, so it needs no Linux compiler, which
+# wasmtime (the sandbox the built-in Measure runs in) does. The Linux-only
+# dependencies are the window's, there either way. CI runs on Linux, so it has
+# no step for this.
 if [ "$(uname -s)" != Linux ]; then
-  step "The app's Linux build" cargo check -p gausswerk --target x86_64-unknown-linux-gnu
+  step "The app's Linux build" \
+    cargo check -p gausswerk --target x86_64-unknown-linux-gnu --no-default-features
 fi
 # Links in doc comments to items that were renamed or moved.
 step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin

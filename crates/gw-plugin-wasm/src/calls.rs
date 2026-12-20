@@ -4,7 +4,7 @@
 //! a thread that does nothing but run what the UI's side sends it, in the
 //! order sent: the UI never waits for a plugin, whatever it does or however
 //! long it takes (up to its time limit). Each call takes the document with
-//! it as a [`Snapshot`], which copies nothing, and hands its answer to a
+//! it as a [`Snapshot`](gw_plugin_api::gw_core::Snapshot), which copies nothing, and hands its answer to a
 //! closure that sends it back through a channel (see `answer.rs`); then the
 //! thread wakes the UI, so the frame that uses the answer comes without
 //! waiting for input.

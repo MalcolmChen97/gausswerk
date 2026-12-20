@@ -96,7 +96,7 @@ impl Instance {
     /// Tool `tool`'s marks, as `camera` sees the scene: an answer with
     /// nothing else in it, or none in place of the marks to keep those
     /// drawn. Nothing can be asked of the app: it runs outside
-    /// [`allowing`]. Short, as a view is: it's asked as the tool is drawn.
+    /// [`allowing`](crate::allowing). Short, as a view is: it's asked as the tool is drawn.
     pub(crate) fn ask_marks(
         &self,
         tool: &str,
