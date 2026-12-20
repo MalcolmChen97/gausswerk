@@ -3,7 +3,7 @@ Third-party licenses
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
 Their source is on crates.io (https://crates.io/crates/<name>).
-  MIT License: 458
+  MIT License: 457
   Apache License 2.0: 38
   Unicode License v3: 19
   BSD 3-Clause "New" or "Revised" License: 6
@@ -6065,7 +6065,6 @@ Used by:
   gw-plugin-level 0.8.0
   gw-plugin-lighting 0.8.0
   gw-plugin-linked 0.8.0
-  gw-plugin-measure 0.8.0
   gw-plugin-mesh-to-splats 0.8.0
   gw-plugin-outer-shell 0.8.0
   gw-plugin-output 0.8.0

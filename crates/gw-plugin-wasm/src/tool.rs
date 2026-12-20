@@ -117,6 +117,10 @@ pub(crate) struct PickRequest {
     /// Viewport pixels.
     pub at: [f32; 2],
     pub tag: u32,
+    /// Asked by a call that counted as a change (a press, a key, a
+    /// command, not a move), so its answer counts as one too: what the tool
+    /// does with a click shows in its options.
+    pub change: bool,
 }
 
 /// A step of a selection stroke a tool asked for (`stroke`).

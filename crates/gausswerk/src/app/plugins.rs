@@ -39,8 +39,6 @@ pub(crate) fn registry() -> Registry {
     registry.register(gw_plugin_lattice::LatticePlugin);
     #[cfg(feature = "plugin-paint")]
     registry.register(gw_plugin_paint::PaintPlugin);
-    #[cfg(feature = "plugin-measure")]
-    registry.register(gw_plugin_measure::MeasurePlugin);
     #[cfg(feature = "plugin-level")]
     registry.register(gw_plugin_level::LevelPlugin);
     #[cfg(feature = "plugin-layers")]
@@ -93,10 +91,18 @@ pub(super) struct BuiltIn {
 }
 
 /// The sandboxed plugins built into the app, each behind its feature as
-/// [`registry`]'s crates are.
+/// [`registry`]'s crates are, each built from `plugins/<name>` by its
+/// `build.sh` (which the test `built_in_plugins_are_built_from_their_sources`
+/// checks was run since its sources changed).
 #[cfg(feature = "wasm-plugins")]
 pub(super) fn built_in_sandboxed() -> Vec<BuiltIn> {
-    Vec::new()
+    Vec::from([
+        #[cfg(feature = "plugin-measure")]
+        BuiltIn {
+            file: "measure.wasm",
+            bytes: include_bytes!("../../plugins/measure.wasm"),
+        },
+    ])
 }
 
 /// What the user said about a sandboxed plugin, kept between sessions by
@@ -187,5 +193,50 @@ impl GausswerkApp {
         if install {
             self.install_plugin_dialog();
         }
+    }
+}
+
+#[cfg(all(test, feature = "plugin-measure", not(target_arch = "wasm32")))]
+mod tests {
+    use std::path::Path;
+    use std::process::Command;
+
+    /// The sources `plugins/measure/build.sh` listed beside the component
+    /// it built are the sources as they are: a change to the plugin, the SDK
+    /// or the WIT file is in the component the app embeds. Compared by their
+    /// git blob hashes, as the script lists them (the component's own bytes
+    /// differ from one rustc to the next); skipped without git.
+    #[test]
+    fn built_in_plugins_are_built_from_their_sources() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let git = |args: &[&str]| {
+            let out = Command::new("git").current_dir(&root).args(args).output();
+            let out = out.ok().filter(|out| out.status.success())?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        };
+        let dirs = [
+            "plugins/measure",
+            "plugins/sdk",
+            "crates/gw-plugin-wasm/wit",
+        ];
+        let listing = [&["ls-files", "-co", "--exclude-standard", "--"][..], &dirs].concat();
+        let Some(files) = git(&listing) else {
+            eprintln!("no git: the built-in plugins' sources aren't checked");
+            return;
+        };
+        // In bytes' order, as `LC_ALL=C sort` sorts them.
+        let mut files: Vec<&str> = files.lines().collect();
+        files.sort_unstable();
+        let hashes = git(&[&["hash-object", "--"][..], &files].concat()).expect("git hash-object");
+        let now: Vec<String> = (hashes.lines().zip(&files))
+            .map(|(hash, file)| format!("{hash} {file}"))
+            .collect();
+        let listed = std::fs::read_to_string(root.join("crates/gausswerk/plugins/measure.sources"))
+            .expect("crates/gausswerk/plugins/measure.sources");
+        assert_eq!(
+            listed.lines().collect::<Vec<_>>(),
+            now,
+            "Measure's sources changed since it was built: run plugins/measure/build.sh"
+        );
     }
 }

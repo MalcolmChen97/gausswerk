@@ -12,6 +12,7 @@ use super::{
 };
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
+use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::engine;
 use crate::engine::{Resource, format_err};
 use crate::gizmo::{self, GizmoHandle, Request};
@@ -20,13 +21,26 @@ use crate::viewport::Camera;
 
 impl tool_control::Host for State {
     fn pick_surface(&mut self, (x, y): (f32, f32), tag: u32) -> engine::Result<Result<(), String>> {
+        let change = match (&self.view.input, &self.tool.pick) {
+            (Some(input), _) => !matches!(
+                input.kind,
+                InputKind::Hover | InputKind::Drag | InputKind::Leave
+            ),
+            // Asked while hearing another pick: as that one was.
+            (None, Some((asked, _))) => asked.change,
+            (None, None) => true,
+        };
         let state = &mut self.tool;
         Ok(if !state.open {
             Err(NOT_NOW.into())
         } else if !(x.is_finite() && y.is_finite()) {
             Err("a pixel that isn't a number".into())
         } else {
-            state.asked.pick = Some(PickRequest { at: [x, y], tag });
+            state.asked.pick = Some(PickRequest {
+                at: [x, y],
+                tag,
+                change,
+            });
             Ok(())
         })
     }

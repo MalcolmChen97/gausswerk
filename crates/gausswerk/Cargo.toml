@@ -47,7 +47,9 @@ plugin-align = ["dep:gw-plugin-align"]
 plugin-crop = ["dep:gw-plugin-crop"]
 plugin-lattice = ["dep:gw-plugin-lattice"]
 plugin-paint = ["dep:gw-plugin-paint"]
-plugin-measure = ["dep:gw-plugin-measure"]
+# A sandboxed plugin built into the app (`plugins/measure`, built by its
+# build.sh into `plugins/measure.wasm`), so on with the sandbox it runs in.
+plugin-measure = ["wasm-plugins"]
 plugin-level = ["dep:gw-plugin-level"]
 plugin-layers = ["dep:gw-plugin-layers"]
 plugin-primitives = ["dep:gw-plugin-primitives"]
@@ -100,7 +102,6 @@ gw-plugin-align = { workspace = true, optional = true }
 gw-plugin-crop = { workspace = true, optional = true }
 gw-plugin-lattice = { workspace = true, optional = true }
 gw-plugin-paint = { workspace = true, optional = true }
-gw-plugin-measure = { workspace = true, optional = true }
 gw-plugin-level = { workspace = true, optional = true }
 gw-plugin-layers = { workspace = true, optional = true }
 gw-plugin-primitives = { workspace = true, optional = true }

@@ -1629,8 +1629,12 @@ interface tools {
     // The marks tool `tool` draws, as `camera` sees the scene. Asked when the
     // tool is picked, after a call of its that asked (`tool-control.redraw`),
     // and while it's active after each change to the document (an edit, an
-    // undo) or to the plugin (a call that may change what it shows:
-    // `answered`, a menu item, a panel's event), once that call has returned.
+    // undo) or to the plugin (a call that may change what it shows: a press,
+    // a release or a key, a command, an option, the end of a gizmo's drag, a
+    // stroke's hits, the answer to a pick one of those asked for, `answered`,
+    // a menu item, a panel's event), once that call has returned. Moves, and
+    // the picks they ask for, aren't changes: a tool following the pointer
+    // asks for a redraw.
     // Not when only the camera moves. Nothing can be asked of the app here.
     marks: func(tool: string, camera: borrow<camera>, painter: borrow<painter>, doc: borrow<document>) -> result<_, string>;
     // Another tool was picked, or none. May edit, as one undo step named

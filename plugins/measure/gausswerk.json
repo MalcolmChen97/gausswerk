@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.measure",
+  "version": "0.1.0",
+  "name": "Measure",
+  "description": "Measures distances, or heights square to a surface, keeps measurements in the scene and gives it its real-world scale.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

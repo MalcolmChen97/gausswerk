@@ -908,7 +908,8 @@ fn click_and_pick(harness: &mut Harness<'_, GausswerkApp>, pos: Pos2, modifiers:
     wait_for_picks(harness);
 }
 
-/// Steps until no pick is out, then once more for the tool to read it.
+/// Steps until no pick is out, then once more for the tool to read it,
+/// and on until a sandboxed tool has answered it.
 fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
     for _ in 0..200 {
         harness.step();
@@ -919,10 +920,23 @@ fn wait_for_picks(harness: &mut Harness<'_, GausswerkApp>) {
         {
             // The tool reads the answer in its next frame.
             harness.step();
+            settle_plugins(harness);
             return;
         }
     }
     panic!("the pick never finished");
+}
+
+/// Steps until the sandboxed plugins have answered their calls and the app
+/// has done what they asked (their edits, marks, options and sections,
+/// each asked for in a call of its own): a call's answer is read the frame
+/// after it's asked for, and may lead to more calls.
+fn settle_plugins(harness: &mut Harness<'_, GausswerkApp>) {
+    for _ in 0..4 {
+        #[cfg(feature = "wasm-plugins")]
+        gw_plugin_wasm::wait_for_calls();
+        harness.step();
+    }
 }
 
 /// Viewport pixels whose color is close to `color` (sRGB).

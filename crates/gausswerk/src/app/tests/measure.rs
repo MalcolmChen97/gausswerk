@@ -80,13 +80,12 @@ fn measure_and_set_length_scale_the_scene() {
     harness.get_by_label_contains("ΔX 0.5");
     // Ctrl+Z takes back the last point, and the document is left alone.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.step();
+    settle_plugins(&mut harness);
     assert!(harness.query_by_label_contains("ΔX 0.5").is_none());
     click_and_pick(&mut harness, b, Modifiers::NONE);
     harness.get_by_label_contains("ΔX 0.5");
     click_set_length(&mut harness);
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
 
     let d = doc(&harness);
     assert_eq!(d.units_per_meter(), Some(1.0));
@@ -119,7 +118,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
     click_and_pick(&mut harness, b, Modifiers::NONE);
     scroll_into_view(&mut harness, |h| h.get_by_label("Keep"));
     harness.get_by_label("Keep").click();
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     let kept = doc(&harness).measurements().to_vec();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].name, "Distance 1");
@@ -151,7 +150,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
         pressed: false,
         modifiers: Modifiers::NONE,
     });
-    harness.step();
+    settle_plugins(&mut harness);
     assert!(harness.query_by_label_contains("Distance · 0.5").is_none());
     harness.get_by_label_contains("Distance · 0.7");
     let moved = doc(&harness).measurements()[0].points();
@@ -255,7 +254,7 @@ fn measure_from_plane_is_square_to_the_surface() {
     harness.get(mode).click();
     harness.run_steps(2);
     harness.get_by_label("From plane").click();
-    harness.step();
+    settle_plugins(&mut harness);
     // The plane from the lower part, then a point up on the step, off to
     // the side: only the height counts.
     let low = screen_pos(&harness, glam::Vec3::new(-0.5, -0.2, 0.0));
@@ -269,8 +268,7 @@ fn measure_from_plane_is_square_to_the_surface() {
 
     // Set length scales the scene so the height is 1 m.
     click_set_length(&mut harness);
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
     let t = doc(&harness).layers()[0].transform;
     assert!((t.scale.x - 1.0 / 0.3).abs() < 0.01, "{}", t.scale);
     // (The bar shows what the tool worked out the frame before.)
@@ -279,7 +277,7 @@ fn measure_from_plane_is_square_to_the_surface() {
 
     // Kept, it's the plane and the point, scaled with the scene.
     harness.get_by_label("Keep").click();
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     let kept = &doc(&harness).measurements()[0];
     assert_eq!(kept.name, "From plane 1");
     assert!(matches!(
@@ -299,10 +297,10 @@ fn the_units_section_shows_and_clears_the_scale() {
         per_meter: Some(2.0),
     };
     make_edit(&mut harness, "Set Units", set);
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     harness.get_by_label("1 unit = 50.0 cm");
-    harness.get_by_label("Reset Units per meter").click();
-    harness.run_steps(2);
+    harness.get_by_label("Reset Units section").click();
+    settle_plugins(&mut harness);
     assert_eq!(doc(&harness).units_per_meter(), None);
     harness.get_by_label("Not set");
 }

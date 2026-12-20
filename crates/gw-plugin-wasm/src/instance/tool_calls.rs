@@ -147,9 +147,9 @@ impl Instance {
         )
     }
 
-    /// What tool `tool` does about a surface point it asked for. Not a
-    /// change, as moves aren't: a tool following the pointer asks at every
-    /// move.
+    /// What tool `tool` does about a surface point it asked for. A change
+    /// if the call that asked for it was one (a click's pick), not if it
+    /// was a move: a tool following the pointer asks at every move.
     pub(crate) fn ask_picked(
         &self,
         tool: &str,
@@ -157,6 +157,9 @@ impl Instance {
         camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
+        if pick.0.change {
+            self.changed();
+        }
         let tool = tool.to_owned();
         let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
