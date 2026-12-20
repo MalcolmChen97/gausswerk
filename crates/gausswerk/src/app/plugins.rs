@@ -43,6 +43,8 @@ pub(crate) fn registry() -> Registry {
     registry.register(gw_plugin_level::LevelPlugin);
     #[cfg(feature = "plugin-layers")]
     registry.register(gw_plugin_layers::LayersPlugin);
+    #[cfg(feature = "plugin-scene")]
+    registry.register(gw_plugin_scene::ScenePlugin);
     #[cfg(feature = "plugin-primitives")]
     registry.register(gw_plugin_primitives::PrimitivesPlugin);
     #[cfg(feature = "plugin-fill")]

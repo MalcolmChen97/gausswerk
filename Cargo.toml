@@ -102,6 +102,7 @@ gw-plugin-crop = { path = "crates/plugins/crop" }
 gw-plugin-lattice = { path = "crates/plugins/lattice" }
 gw-plugin-paint = { path = "crates/plugins/paint" }
 gw-plugin-level = { path = "crates/plugins/level" }
+gw-plugin-scene = { path = "crates/plugins/scene" }
 gw-plugin-layers = { path = "crates/plugins/layers" }
 gw-plugin-primitives = { path = "crates/plugins/primitives" }
 gw-plugin-fill = { path = "crates/plugins/fill" }

@@ -945,7 +945,7 @@ call returns, the selections and edits as undoable edits.
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
 `plugins/wasm-go` is one in Go (see [Other languages](#other-languages)). `plugins/measure`
-is the app's own Measure tool and its Units and Measurement sections, built into the app:
+is the app's own Measure tool and its Measurement section, built into the app:
 a whole tool on the SDK, with surface picks and fits, sections with handles and labels in
 the scene. None is part of the workspace. Build and run the example:
 

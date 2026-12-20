@@ -9,7 +9,8 @@ repository.workspace = true
 [features]
 default = ["builtin-plugins"]
 # The built-in tools, panels, menu items and formats: a plugin crate each
-# (`crates/plugins/`), written against the plugin API only, as a third
+# (`crates/plugins/`), or a sandboxed plugin built into the app (Measure),
+# written against the plugin API or the WIT contract only, as a third
 # party's would be. `--no-default-features` builds the bare app, which
 # shows that it doesn't depend on any of them; add some back with e.g.
 # `--features plugin-layers,plugin-formats`.
@@ -24,6 +25,7 @@ builtin-plugins = [
     "plugin-measure",
     "plugin-level",
     "plugin-layers",
+    "plugin-scene",
     "plugin-primitives",
     "plugin-fill",
     "plugin-decimate",
@@ -52,6 +54,7 @@ plugin-paint = ["dep:gw-plugin-paint"]
 plugin-measure = ["wasm-plugins"]
 plugin-level = ["dep:gw-plugin-level"]
 plugin-layers = ["dep:gw-plugin-layers"]
+plugin-scene = ["dep:gw-plugin-scene"]
 plugin-primitives = ["dep:gw-plugin-primitives"]
 plugin-fill = ["dep:gw-plugin-fill"]
 plugin-decimate = ["dep:gw-plugin-decimate"]
@@ -104,6 +107,7 @@ gw-plugin-lattice = { workspace = true, optional = true }
 gw-plugin-paint = { workspace = true, optional = true }
 gw-plugin-level = { workspace = true, optional = true }
 gw-plugin-layers = { workspace = true, optional = true }
+gw-plugin-scene = { workspace = true, optional = true }
 gw-plugin-primitives = { workspace = true, optional = true }
 gw-plugin-fill = { workspace = true, optional = true }
 gw-plugin-decimate = { workspace = true, optional = true }

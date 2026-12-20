@@ -297,10 +297,10 @@ fn the_units_section_shows_and_clears_the_scale() {
         per_meter: Some(2.0),
     };
     make_edit(&mut harness, "Set Units", set);
-    settle_plugins(&mut harness);
+    harness.step();
     harness.get_by_label("1 unit = 50.0 cm");
     harness.get_by_label("Reset Units section").click();
-    settle_plugins(&mut harness);
+    harness.step();
     assert_eq!(doc(&harness).units_per_meter(), None);
     harness.get_by_label("Not set");
 }

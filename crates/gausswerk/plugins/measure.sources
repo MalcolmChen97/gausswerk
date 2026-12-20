@@ -8,10 +8,9 @@ a4bcf82db678b370a13671259af8ccaa50ecbbb7 plugins/measure/gausswerk.json
 49c55afce2868de535928f1dae43f0e55e836029 plugins/measure/src/draw.rs
 9e6255c2cb5c58964c17c1d5b305e2e96462cc35 plugins/measure/src/geometry.rs
 d946fb75cb0861f0ac5d71dde3e7cb900dbb49c4 plugins/measure/src/kept.rs
-c6373bf737f302aed841385edd1bd63340765165 plugins/measure/src/lib.rs
+c04848bd6de7c6cba2177dd0f72b2e757432938d plugins/measure/src/lib.rs
 8bd0e5894bf7b63c637a90aa60dafb5b8e5afd20 plugins/measure/src/measurement.rs
 c2fccbbadf4427be4c1ada9497f905a77c39225e plugins/measure/src/tool.rs
-6726cfcff68a504501999859dcdd55e03598a5c1 plugins/measure/src/units.rs
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
 be69d1a4267cef21b4982f8f39955b9d93f80987 plugins/sdk/Cargo.lock
 b0d2e5a7859652fdc01beba2fd991f3fe3e259bf plugins/sdk/Cargo.toml

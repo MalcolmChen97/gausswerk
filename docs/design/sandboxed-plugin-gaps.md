@@ -63,8 +63,8 @@ the document changes, not when the camera moves), and a click's pick counting as
 so the tool's options show what it measured.
 
 Lost on the way, for want of setters: the tool's keywords and description, and the
-sections' icons, hints and keywords. The Units section is reset from its header, not from
-a reset button beside its value. Set length checks the layers' transforms itself, as the
+Measurement section's icon, hint and keywords. (The Scene's Units section stayed native, in
+the Scene plugin: it describes the scene, which Measure's Set length only writes to.) Set length checks the layers' transforms itself, as the
 app refuses a move that leaves one uninvertible only after the call. Its plane through
 three or more points is a copy of gw-core's `plane_through` and the Jacobi rotations
 behind it.

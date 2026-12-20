@@ -1,0 +1,19 @@
+//! The Scene object's own properties, as the Layers plugin has a layer's:
+//! its units (`units.rs`). Other plugins add sections to the Scene too
+//! (Lighting's); these are the ones that describe the scene itself rather
+//! than a feature working on it.
+
+mod units;
+
+/// The Scene plugin.
+pub struct ScenePlugin;
+
+impl gw_plugin_api::Plugin for ScenePlugin {
+    fn name(&self) -> &str {
+        "Scene"
+    }
+
+    fn register(&self, registry: &mut gw_plugin_api::Registry) {
+        registry.register_panel(units::UnitsSection::default());
+    }
+}

@@ -2,8 +2,7 @@
 //! (`tool.rs`), which measures on the surface and gives the scene its
 //! real-world scale from one measurement (Set length); the Measurement
 //! section of a kept measurement, which also draws the kept ones and drags
-//! their points (`kept.rs`); and the Scene's Units section, which sets the
-//! scale by hand (`units.rs`).
+//! their points (`kept.rs`).
 //!
 //! `build.sh` builds it into `crates/gausswerk/plugins/`, where the app
 //! embeds it from.
@@ -13,7 +12,6 @@ mod geometry;
 mod kept;
 mod measurement;
 mod tool;
-mod units;
 
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::tool_control::SurfacePick;
@@ -29,13 +27,11 @@ impl Plugin for Measure {
 
     fn register(app: &Registrar) -> Result<(), String> {
         tool::register(app)?;
-        units::register(app)?;
         kept::register(app)
     }
 
     fn view(panel: String, ui: &Ui, doc: &Document) -> Result<(), String> {
         match panel.as_str() {
-            units::ID => units::view(ui, doc),
             kept::ID => kept::view(ui, doc),
             _ => Err(format!("no panel {panel}")),
         }
@@ -43,7 +39,6 @@ impl Plugin for Measure {
 
     fn update(panel: String, event: &Event, doc: &Document) -> Result<(), String> {
         match panel.as_str() {
-            units::ID => units::update(event, doc),
             kept::ID => kept::update(event, doc),
             _ => Err(format!("no panel {panel}")),
         }
@@ -59,20 +54,6 @@ impl Plugin for Measure {
             kept::overlay(camera, painter, doc);
         }
         Ok(())
-    }
-
-    fn row(panel: String, row: &SectionRow, doc: &Document) -> Result<(), String> {
-        if panel == units::ID {
-            units::row(row, doc);
-        }
-        Ok(())
-    }
-
-    fn reset(panel: String, _doc: &Document) -> Result<(), String> {
-        match panel.as_str() {
-            units::ID => units::reset(),
-            _ => Err(format!("section {panel} can't be reset")),
-        }
     }
 
     fn handle_moved(panel: String, drag: &HandleDrag, doc: &Document) -> Result<(), String> {
