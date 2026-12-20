@@ -199,6 +199,7 @@ mod bindings {
             "gausswerk:plugin/viewport.input-event": crate::viewport::LentInput,
             "gausswerk:plugin/viewport.painter": crate::viewport::LentPainter,
             "gausswerk:plugin/viewport.mark": crate::viewport::MarkHandle,
+            "gausswerk:plugin/viewport.handle-drag": crate::viewport::LentHandleDrag,
             "gausswerk:plugin/tool-control.surface-fit": crate::tool::SurfaceFitHandle,
             "gausswerk:plugin/splat-io.source": crate::format::LentSource,
             "gausswerk:plugin/job-control.job": crate::job::AskedJob,

@@ -661,6 +661,13 @@ interface viewport {
         // A round dot in the scene facing the camera, `radius` in points,
         // 0 to 100.
         scene-marker: func(center: point, radius: f32) -> mark;
+        // A handle at `at` in the scene: a round dot, `radius` in points (0
+        // to 100), drawn over the scene. Drawn by a section's overlay
+        // (`panels.overlay` of a panel made a section), the user can drag it
+        // with any tool while the section applies to the active object, and
+        // `sections.handle-moved` hears where to, with `id`, which says to
+        // the plugin which handle it is. Drawn elsewhere, it's only a dot.
+        scene-handle: func(id: u64, at: point, radius: f32) -> mark;
         // Keeps what the last call drew, ignoring what this one draws.
         keep: func();
     }
@@ -673,6 +680,21 @@ interface viewport {
         set-fill: func(color: rgba) -> result<_, string>;
         // Its line's width in points, 0 to 100.
         set-width: func(width: f32) -> result<_, string>;
+    }
+
+    // A drag of one of a section's handles (`painter.scene-handle`), lent to
+    // `sections.handle-moved`.
+    resource handle-drag {
+        // The handle's id, as `painter.scene-handle` gave it.
+        id: func() -> u64;
+        // Where it's dragged to: the surface under the pointer, else where
+        // the pointer is on the plane facing the camera through where it
+        // was. At the press, where the handle is.
+        at: func() -> point;
+        // The press that starts the drag.
+        started: func() -> bool;
+        // It was let go: the last move of the drag.
+        done: func() -> bool;
     }
 }
 
@@ -1626,10 +1648,12 @@ interface tools {
 }
 
 // Panels made sections of the active object (`registry.panel.set-section`):
-// what their rows say while they're closed, and resetting them.
+// what their rows say while they're closed, resetting them, and the drags
+// of their handles.
 interface sections {
     use host.{document};
     use widgets.{section-row};
+    use viewport.{handle-drag};
 
     // What section `panel`'s row says now, set on `row`. Asked when the
     // plugin loads, and again whenever the document or the plugin changes,
@@ -1640,6 +1664,12 @@ interface sections {
     // (`section-row.set-resettable`). May edit (see `editing`), as
     // `panels.update`.
     reset: func(panel: string, doc: borrow<document>) -> result<_, string>;
+    // The user pressed, dragged or let go of one of section `panel`'s
+    // handles (`painter.scene-handle`). Sent at the press (`drag.started`),
+    // when it moves, and once more when it's let go (`drag.done`), so the
+    // plugin can make one undoable edit then. May edit, as `panels.update`;
+    // the overlay is asked for again after it, so the handle follows.
+    handle-moved: func(panel: string, drag: borrow<handle-drag>, doc: borrow<document>) -> result<_, string>;
 }
 
 // What happened in the app, told to the plugin whether or not its panels

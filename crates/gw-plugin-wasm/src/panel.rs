@@ -3,16 +3,24 @@
 //! describes its widgets as data (`view`); [`WasmPanel`] checks them, draws
 //! them with egui (see `widget.rs`) and sends what the user did back as
 //! events (`update`), then asks for the widgets again. Its marks in the
-//! viewport (`overlay`) are data too.
+//! viewport (`overlay`) are data too; a section's handles among them are
+//! dragged here, and the drags told to the plugin (`handle-moved`).
 
 use std::rc::Rc;
 
+use gw_plugin_api::egui::{Pos2, Rect};
+use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
-use gw_plugin_api::{EditorContext, OverlayContext, Panel, PanelKind, Section, egui, icons};
+use gw_plugin_api::{
+    Answer, EditorContext, OverlayContext, Panel, PanelKind, RequestId, Section, ToolContext,
+    ViewInfo, egui, icons,
+};
+use gw_plugin_kit::SurfacePicker;
+use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
 use crate::answer::Asking;
 use crate::registry::{Category, PanelSpec};
-use crate::viewport::{Mark, camera_of, draw_marks};
+use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
 use crate::widget::{Images, Row, Widget, draw};
 use crate::{CallError, Instance, Owner, host};
 
@@ -63,6 +71,11 @@ pub(crate) struct WasmPanel {
     row: Row,
     /// `row`, asked for again when the document or the plugin changes.
     asking_row: Asking<Key, Result<Row, CallError>>,
+    /// The handle being dragged, by its id, and where it was last told
+    /// it's dragged to.
+    dragging: Option<(u64, Vec3)>,
+    /// The surface under the pointer while a handle is dragged.
+    picker: SurfacePicker,
 }
 
 impl WasmPanel {
@@ -94,6 +107,8 @@ impl WasmPanel {
             section: info.section,
             row: Row::default(),
             asking_row: Asking::default(),
+            dragging: None,
+            picker: SurfacePicker::default(),
         }
     }
 
@@ -259,7 +274,74 @@ impl Panel for WasmPanel {
             // Trapped: the panel says so.
             Some(Err(CallError::Trapped(_))) => self.overlay.clear(),
         }
-        draw_marks(&self.overlay, ctx.painter(), ctx.scene(), ctx.rect());
+        let at = (&ctx.view(), ctx.rect());
+        draw_marks(&self.overlay, ctx.painter(), ctx.scene(), at);
+    }
+
+    /// Drags the handles the section's overlay drew (`painter.scene-handle`):
+    /// a press on one starts a drag, which follows the surface under the
+    /// pointer, else the plane facing the camera through where the handle
+    /// was; the plugin hears of the press, each move and the let-go.
+    fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
+        if self.section.is_none() || self.instance.broken().is_some() {
+            self.dragging = None;
+            return false;
+        }
+        let (pointer, pressed, down) = ctx.ui().input(|i| {
+            (
+                i.pointer.latest_pos(),
+                // Alt + press belongs to the camera.
+                i.pointer.primary_pressed() && !i.modifiers.alt,
+                i.pointer.primary_down(),
+            )
+        });
+        let (view, rect) = (ctx.view(), ctx.response().rect);
+        let Some((id, from)) = self.dragging else {
+            // Edits held back (a job runs): the handles show, but don't move.
+            if !ctx.can_edit() || !ctx.response().hovered() {
+                return false;
+            }
+            let Some((id, at)) =
+                pointer.and_then(|pos| handle_under(&self.overlay, &view, rect, pos))
+            else {
+                return false;
+            };
+            if pressed {
+                self.picker.reset();
+                self.dragging = Some((id, at));
+                let drag = HandleDrag {
+                    id,
+                    at,
+                    started: true,
+                    done: false,
+                };
+                self.instance.ask_handle_moved(&self.title, &self.id, drag);
+            }
+            return true;
+        };
+        let _ = self.picker.update(ctx);
+        let across = || pointer.and_then(|pos| across_screen(&view, rect, pos, from));
+        let at = self.picker.hover().or_else(across).unwrap_or(from);
+        let done = !down;
+        if at != from || done {
+            self.dragging = Some((id, at));
+            let drag = HandleDrag {
+                id,
+                at,
+                started: false,
+                done,
+            };
+            self.instance.ask_handle_moved(&self.title, &self.id, drag);
+        }
+        if done {
+            self.dragging = None;
+            self.picker.reset();
+        }
+        true
+    }
+
+    fn answered(&mut self, id: RequestId, answer: Answer, _ctx: &mut EditorContext<'_>) {
+        self.picker.answered(id, &answer);
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -273,4 +355,21 @@ impl Panel for WasmPanel {
         // A trap is logged, and switches the plugin off.
         self.instance.load_settings(&self.id, saved);
     }
+}
+
+/// The handle among `marks` within reach of `pos` and nearest it (the one
+/// drawn last, so on top, if several are as near): its id and where it is.
+fn handle_under(marks: &[Mark], view: &ViewInfo, rect: Rect, pos: Pos2) -> Option<(u64, Vec3)> {
+    let handles = marks.iter().rev().filter_map(|mark| match mark {
+        Mark::Handle(handle) => Some(handle),
+        _ => None,
+    });
+    handles
+        .filter_map(|handle| {
+            let at = point(handle.at);
+            let d = to_screen(view, rect, at)?.distance(pos);
+            (d <= handle.radius.max(HANDLE_REACH)).then_some((d, handle.id, at))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id, at)| (id, at))
 }

@@ -102,7 +102,7 @@ pub mod prelude {
     pub use crate::host::{AppEvent, Document, Layer, LayerKind, log};
     pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
-    pub use crate::viewport::{Camera, InputEvent, InputKind, Mark, Painter};
+    pub use crate::viewport::{Camera, HandleDrag, InputEvent, InputKind, Mark, Painter};
     pub use crate::widgets::{Event, Picture, SectionRow, Ui, Widget, make_picture};
     pub use crate::{
         CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
@@ -118,7 +118,7 @@ use registry::Registrar;
 use splat_io::{Cloud, CloudBuilder, Output, Source};
 use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 use types::{Pixel, Point};
-use viewport::{Camera, InputEvent, Painter};
+use viewport::{Camera, HandleDrag, InputEvent, Painter};
 use widgets::{Event, SectionRow, Ui};
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
@@ -199,6 +199,14 @@ pub trait Plugin {
     fn reset(panel: String, doc: &Document) -> Result<(), String> {
         let _ = doc;
         Err(format!("section {panel} can't be reset"))
+    }
+
+    /// The user pressed, dragged or let go of one of section `panel`'s
+    /// handles (`Painter::scene_handle`): see [`HandleDrag`]. Nothing by
+    /// default.
+    fn handle_moved(panel: String, drag: &HandleDrag, doc: &Document) -> Result<(), String> {
+        let _ = (panel, drag, doc);
+        Ok(())
     }
 
     // `tools`.
@@ -540,7 +548,7 @@ macro_rules! export {
             use $crate::host::{AppEvent, Document};
             use $crate::splat_io::{Cloud, CloudBuilder, Output, Source};
             use $crate::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
-            use $crate::viewport::{Camera, InputEvent, Painter};
+            use $crate::viewport::{Camera, HandleDrag, InputEvent, Painter};
             use $crate::widgets::{Event, SectionRow, Ui};
             use $crate::{Plugin, files, job_control, mesh_io, registry};
 
@@ -594,6 +602,13 @@ macro_rules! export {
                 }
                 fn reset(panel: String, doc: &Document) -> Result<(), String> {
                     <P as Plugin>::reset(panel, doc)
+                }
+                fn handle_moved(
+                    panel: String,
+                    drag: &HandleDrag,
+                    doc: &Document,
+                ) -> Result<(), String> {
+                    <P as Plugin>::handle_moved(panel, drag, doc)
                 }
             }
 

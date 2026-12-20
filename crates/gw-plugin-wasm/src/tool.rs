@@ -968,7 +968,8 @@ impl WasmTool {
 
     /// Draws the marks of its last `marks`.
     fn draw_marks(&self, ctx: &ToolContext<'_>) {
-        draw_marks(&self.marks, ctx.painter(), ctx.scene(), ctx.response().rect);
+        let at = (&ctx.view(), ctx.response().rect);
+        draw_marks(&self.marks, ctx.painter(), ctx.scene(), at);
     }
 }
 

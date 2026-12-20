@@ -6,10 +6,11 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::SelectionMode;
 use gw_plugin_api::{ScenePainter, ViewInfo};
+use gw_plugin_kit::overlay::to_screen;
 
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::bindings::gausswerk::plugin::viewport::{
-    Host, HostCamera, HostInputEvent, HostMark, HostPainter, InputKind,
+    Host, HostCamera, HostHandleDrag, HostInputEvent, HostMark, HostPainter, InputKind,
 };
 use crate::engine::{self, Resource, format_err};
 use crate::host::State;
@@ -90,6 +91,16 @@ pub struct Marker {
     pub color: Rgba,
 }
 
+/// A handle in the scene, drawn as a dot over it, `radius` in points,
+/// which a section's handles drag (see `panel.rs`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Handle {
+    pub id: u64,
+    pub at: Point,
+    pub radius: f32,
+    pub color: Rgba,
+}
+
 /// One mark a painter drew.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Mark {
@@ -98,6 +109,16 @@ pub enum Mark {
     Text((Pixel, String, Rgba)),
     SceneLine(Line),
     SceneMarker(Marker),
+    Handle(Handle),
+}
+
+/// A drag of a section's handle, lent to `sections.handle-moved`.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct HandleDrag {
+    pub id: u64,
+    pub at: Vec3,
+    pub started: bool,
+    pub done: bool,
 }
 
 const WHITE: Rgba = (1.0, 1.0, 1.0, 1.0);
@@ -117,6 +138,10 @@ pub struct LentInput;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentPainter;
 
+/// The host's side of a `handle-drag` handle ([`Lent::handle_drag`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentHandleDrag;
+
 /// The host's side of a `mark` handle: the index of the mark it changes.
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct MarkHandle;
@@ -127,6 +152,7 @@ pub(crate) struct Lent {
     pub camera: Option<Camera>,
     pub input: Option<InputEvent>,
     pub painting: Painting,
+    pub handle_drag: Option<HandleDrag>,
 }
 
 /// The marks a call draws.
@@ -200,6 +226,12 @@ impl Lent {
             .as_ref()
             .ok_or_else(|| format_err!("an `input-event` is only lent during its call"))
     }
+
+    fn handle_drag(&self) -> engine::Result<&HandleDrag> {
+        self.handle_drag
+            .as_ref()
+            .ok_or_else(|| format_err!("a `handle-drag` is only lent during `handle-moved`"))
+    }
 }
 
 /// How `view` sees the scene in a viewport of `rect` (points), as a
@@ -220,17 +252,18 @@ pub(crate) fn color32((r, g, b, a): Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
 }
 
-fn point((x, y, z): Point) -> Vec3 {
+pub(crate) fn point((x, y, z): Point) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
-/// Draws `marks` (checked) over the viewport at `rect`, 2D ones with
-/// `painter` and those in the scene with `scene`.
+/// Draws `marks` (checked) over the viewport at `rect`, which `view`
+/// sees the scene in: 2D ones and handles with `painter`, those in the
+/// scene with `scene`.
 pub(crate) fn draw_marks(
     marks: &[Mark],
     painter: &egui::Painter,
     scene: &ScenePainter,
-    rect: egui::Rect,
+    (view, rect): (&ViewInfo, egui::Rect),
 ) {
     let ppp = painter.ctx().pixels_per_point();
     let pos = |(x, y): Pixel| rect.min + egui::vec2(x, y) / ppp;
@@ -271,6 +304,11 @@ pub(crate) fn draw_marks(
             }
             Mark::SceneMarker(marker) => {
                 scene.marker(point(marker.center), marker.radius, color32(marker.color));
+            }
+            Mark::Handle(handle) => {
+                if let Some(at) = to_screen(view, rect, point(handle.at)) {
+                    painter.circle_filled(at, handle.radius, color32(handle.color));
+                }
             }
         }
     }
@@ -315,6 +353,7 @@ pub(crate) fn check_marks(marks: &[Mark]) -> Result<(), String> {
         Mark::Text((at, text, c)) => pixel(*at) && text.len() <= 1000 && color(*c),
         Mark::SceneLine(l) => point(l.a) && point(l.b) && size(l.width) && color(l.color),
         Mark::SceneMarker(m) => point(m.center) && size(m.radius) && color(m.color),
+        Mark::Handle(h) => point(h.at) && size(h.radius) && color(h.color),
     });
     if ok {
         Ok(())
@@ -465,6 +504,21 @@ impl HostPainter for State {
         }))
     }
 
+    fn scene_handle(
+        &mut self,
+        _: Resource<LentPainter>,
+        id: u64,
+        at: Point,
+        radius: f32,
+    ) -> engine::Result<Resource<MarkHandle>> {
+        self.view.painting.add(Mark::Handle(Handle {
+            id,
+            at,
+            radius,
+            color: WHITE,
+        }))
+    }
+
     fn keep(&mut self, _: Resource<LentPainter>) -> engine::Result<()> {
         if !self.view.painting.open {
             return Err(format_err!("a `painter` is only lent during its call"));
@@ -486,7 +540,8 @@ impl HostMark for State {
                 | Mark::Circle(Circle { color: c, .. })
                 | Mark::Text((_, _, c))
                 | Mark::SceneLine(Line { color: c, .. })
-                | Mark::SceneMarker(Marker { color: c, .. }) => *c = color,
+                | Mark::SceneMarker(Marker { color: c, .. })
+                | Mark::Handle(Handle { color: c, .. }) => *c = color,
             }
         }
         Ok(())
@@ -535,6 +590,29 @@ impl HostMark for State {
     }
 
     fn drop(&mut self, _: Resource<MarkHandle>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
+impl HostHandleDrag for State {
+    fn id(&mut self, _: Resource<LentHandleDrag>) -> engine::Result<u64> {
+        Ok(self.view.handle_drag()?.id)
+    }
+
+    fn at(&mut self, _: Resource<LentHandleDrag>) -> engine::Result<Point> {
+        let at = self.view.handle_drag()?.at;
+        Ok((at.x, at.y, at.z))
+    }
+
+    fn started(&mut self, _: Resource<LentHandleDrag>) -> engine::Result<bool> {
+        Ok(self.view.handle_drag()?.started)
+    }
+
+    fn done(&mut self, _: Resource<LentHandleDrag>) -> engine::Result<bool> {
+        Ok(self.view.handle_drag()?.done)
+    }
+
+    fn drop(&mut self, _: Resource<LentHandleDrag>) -> engine::Result<()> {
         Ok(())
     }
 }

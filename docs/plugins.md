@@ -871,7 +871,10 @@ call returns, the selections and edits as undoable edits.
   object's sections rather than as a page of its own. What its row says while it's closed
   comes from the `sections` export: `row` sets a summary, the dot of a section changed
   from its default and whether it offers Reset on the row it's lent, asked again whenever
-  the document or the plugin changes; `reset` is called when the user resets it.
+  the document or the plugin changes; `reset` is called when the user resets it. Handles
+  its overlay draws (`painter.scene-handle`, the note's pin) can be dragged with any tool
+  while the section applies to the active object: `handle-moved` hears the press, each
+  move and the let-go, where the plugin makes its one undoable edit.
 - **File formats** (`points.rs`, `meshes.rs`): a format reads its file from a `source`, a
   piece at a time (in the SDK, a `Reader`, for `std::io`), so a large file needn't fit in
   the plugin's memory. Splat formats add splats to a builder a chunk at a time, mesh

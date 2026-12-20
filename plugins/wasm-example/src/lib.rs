@@ -139,6 +139,7 @@ impl Plugin for Example {
     ) -> Result<(), String> {
         match panel.as_str() {
             "filter" => opacity_filter::overlay(camera, painter, doc),
+            notes::ID => notes::overlay(camera, painter, doc),
             _ => Ok(()),
         }
     }
@@ -154,6 +155,13 @@ impl Plugin for Example {
         match panel.as_str() {
             notes::ID => notes::reset(doc),
             _ => Err(format!("section {panel} can't be reset")),
+        }
+    }
+
+    fn handle_moved(panel: String, drag: &HandleDrag, doc: &Document) -> Result<(), String> {
+        match panel.as_str() {
+            notes::ID => notes::handle_moved(drag, doc),
+            _ => Err(format!("section {panel} has no handles")),
         }
     }
 

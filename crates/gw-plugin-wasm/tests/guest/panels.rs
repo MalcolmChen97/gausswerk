@@ -590,3 +590,115 @@ fn a_section_says_what_its_row_shows_and_resets() {
     harness.run();
     assert_eq!(note_row(harness.state_mut()), (None, false, false));
 }
+
+/// The Layer Note's overlay and handles over a viewport of their own, as
+/// the app draws them while a layer is the active object: the state of an
+/// egui_kittest harness.
+struct NoteApp {
+    app: App,
+    /// The viewport, in points.
+    viewport: egui::Rect,
+    /// The handles had the pointer last frame.
+    hot: bool,
+}
+
+impl NoteApp {
+    fn draw(&mut self, ui: &mut egui::Ui) {
+        let App {
+            registry,
+            doc,
+            actions,
+            ..
+        } = &mut self.app;
+        let sense = egui::Sense::click_and_drag();
+        let (rect, response) = ui.allocate_exact_size(ui.available_size(), sense);
+        self.viewport = rect;
+        let painter = ui.painter_at(rect);
+        let scene = ScenePainter::new(1.0);
+        let view = ViewInfo {
+            view: Mat4::IDENTITY,
+            proj: Mat4::IDENTITY,
+        };
+        let camera = CameraFocus {
+            target: Vec3::ZERO,
+            distance: 1.0,
+            up_frame: Quat::IDENTITY,
+            eye: Vec3::Z,
+            orthographic: true,
+            fov_y: 1.0,
+        };
+        let overlay = OverlayContext::new(doc, &painter, &scene, rect, (view, camera));
+        for panel in registry.panels_mut() {
+            panel.viewport_overlay(&overlay);
+        }
+        let mut panels = registry.panels_mut().iter_mut();
+        let note = panels.find(|p| p.title() == "Layer Note").unwrap();
+        with_context(doc, actions, |mut editor| {
+            editor.set_asker(Some(Asker::Panel(0)));
+            let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
+            self.hot = note.handles(&mut ctx);
+        });
+        with_context(doc, actions, |mut ctx| {
+            frame_hooks(registry, ui.ctx(), &mut ctx)
+        });
+    }
+}
+
+#[test]
+fn a_sections_handle_is_dragged_and_the_plugin_hears_where_to() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut app = App::new(plugin, "Layer Note");
+    let note = Edit::SetPluginData {
+        key: "wasm-example/note".into(),
+        layer: Some(app.doc.active_layer()),
+        value: Some("North bank".into()),
+    };
+    make(Named::new("Layer Note", note, &app.doc), &mut app.doc);
+    let app = NoteApp {
+        app,
+        viewport: egui::Rect::NOTHING,
+        hot: false,
+    };
+    let mut harness = Harness::new_ui_state(|ui, app: &mut NoteApp| app.draw(ui), app);
+    harness.run();
+
+    // The pin starts at the origin, which the identity view puts in the
+    // middle: the handles have the pointer there, not away from it.
+    let center = harness.state().viewport.center();
+    harness.hover_at(center + egui::vec2(40.0, 0.0));
+    harness.run();
+    assert!(!harness.state().hot);
+    harness.hover_at(center);
+    harness.run();
+    assert!(harness.state().hot);
+
+    // Dragged off the surface (no pick is answered): across the plane
+    // facing the camera through the pin. Let go, the note is pinned there,
+    // in one edit.
+    let to = center + egui::vec2(20.0, 0.0);
+    harness.drag_at(center);
+    harness.run();
+    harness.hover_at(center + egui::vec2(10.0, 0.0));
+    harness.run();
+    harness.hover_at(to);
+    harness.run();
+    harness.drop_at(to);
+    harness.run();
+    let state = harness.state_mut();
+    let edits = state.app.actions.iter().filter_map(|a| match a {
+        ToolAction::Edit(named) => Some(named.name.as_str()),
+        _ => None,
+    });
+    assert_eq!(edits.collect::<Vec<_>>(), ["Move Layer Note"]);
+    state.app.apply_edits();
+    let layer = &state.app.doc.layers()[state.app.doc.active_layer()];
+    let pinned = &layer.plugin_data["wasm-example/note-at"];
+    let xyz: Vec<f32> = pinned.split(' ').map(|v| v.parse().unwrap()).collect();
+    let x = 2.0 * 20.0 / state.viewport.width();
+    assert!(
+        (xyz[0] - x).abs() < 1e-3 && xyz[1].abs() < 1e-3,
+        "pinned at {pinned}"
+    );
+}

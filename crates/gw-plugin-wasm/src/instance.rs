@@ -35,7 +35,7 @@ use crate::host::{Lent, LentDocument, Seen, State};
 use crate::registry::{Change, Command, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
 use crate::ticks;
-use crate::viewport::{Camera, InputEvent, Mark};
+use crate::viewport::{Camera, HandleDrag, InputEvent, Mark};
 use crate::widget::{Event, Row, Widget};
 use crate::{Action, Limits, allowing, allowing_tool, apply_gpu, shader_colors};
 
@@ -596,6 +596,32 @@ impl Instance {
             allowing(store, |store| {
                 crate::engine::now(sections.call_reset(store, &panel, doc))
             })
+        };
+        self.call_editing(call, self.answers.deliver(title, false));
+    }
+
+    /// Tells section `panel` where the drag of one of its handles took it,
+    /// and sends what it asks for to the frame hook; `title` tags a
+    /// failure.
+    pub(crate) fn ask_handle_moved(&self, title: &str, panel: &str, drag: HandleDrag) {
+        let panel = panel.to_owned();
+        let call = move |Running {
+                             store, sections, ..
+                         }: &mut Running,
+                         doc| {
+            let Some(sections) = sections.as_ref() else {
+                return Ok(Err("the plugin doesn't export `sections`".into()));
+            };
+            lending(
+                store,
+                |state| state.view.handle_drag = Some(drag),
+                |store| {
+                    allowing(store, |store| {
+                        let drag = Resource::new_borrow(0);
+                        crate::engine::now(sections.call_handle_moved(store, &panel, drag, doc))
+                    })
+                },
+            )
         };
         self.call_editing(call, self.answers.deliver(title, false));
     }
@@ -1221,6 +1247,7 @@ fn lending<R>(
     state.tool.pick = None;
     state.tool.hits = None;
     state.tool.drag = None;
+    state.view.handle_drag = None;
     state.ui.lend(None);
     state.event = None;
     result

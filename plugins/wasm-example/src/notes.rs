@@ -1,7 +1,11 @@
 //! The Layer Note section: a line of text about a layer, kept in its
 //! plugin data, under the active layer's other sections. Its closed row
 //! shows the note (`sections.row`), with the dot of a section changed from
-//! its default, and Reset takes the note away (`sections.reset`).
+//! its default, and Reset takes the note away (`sections.reset`). The note
+//! is shown in the scene, pinned where its handle is dragged
+//! (`sections.handle-moved`).
+
+use std::cell::Cell;
 
 use gausswerk_plugin::editing::set_plugin_data;
 use gausswerk_plugin::prelude::*;
@@ -11,8 +15,22 @@ pub const ID: &str = "note";
 /// Where the note is kept in a layer's plugin data.
 const KEY: &str = "wasm-example/note";
 
+/// Where the note is pinned in the scene, in the layer's plugin data, as
+/// "x y z": at the origin until its handle is dragged.
+const AT_KEY: &str = "wasm-example/note-at";
+
 /// The longest summary shown, in characters.
 const SHORT: usize = 24;
+
+/// The pin's handle's radius, in points.
+const PIN: f32 = 5.0;
+const PIN_COLOR: Rgba = (1.0, 0.85, 0.3, 1.0);
+
+thread_local! {
+    /// Where the pin is while its handle is dragged, drawn there until
+    /// it's let go and kept.
+    static DRAGGED: Cell<Option<Point>> = const { Cell::new(None) };
+}
 
 pub fn register(app: &Registrar) -> Result<(), String> {
     let applies_to = [names::applies_to::SPLAT_LAYER, names::applies_to::MESH_LAYER];
@@ -25,6 +43,46 @@ pub fn register(app: &Registrar) -> Result<(), String> {
 fn note(doc: &Document) -> Option<String> {
     doc.plugin_data(KEY, Some(doc.active_layer()))
         .filter(|note| !note.is_empty())
+}
+
+/// Where the active layer's note is pinned.
+fn pinned(doc: &Document) -> Point {
+    let at = doc.plugin_data(AT_KEY, Some(doc.active_layer()));
+    let xyz: Option<Vec<f32>> = at.map(|at| at.split(' ').filter_map(|v| v.parse().ok()).collect());
+    match xyz.as_deref() {
+        Some(&[x, y, z]) => (x, y, z),
+        _ => (0.0, 0.0, 0.0),
+    }
+}
+
+/// The note at its pin, with the pin's handle.
+pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(), String> {
+    let Some(note) = note(doc) else {
+        return Ok(());
+    };
+    let at = DRAGGED.get().unwrap_or_else(|| pinned(doc));
+    painter.scene_handle(0, at, PIN).set_color(PIN_COLOR);
+    if let Some((x, y)) = to_pixel(camera, at) {
+        let gap = 2.0 * PIN * camera.pixels_per_point();
+        painter.text((x + gap, y - gap), &note);
+    }
+    Ok(())
+}
+
+/// Follows the pin's handle while it's dragged, and pins the note where
+/// it's let go: one undoable edit.
+pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
+    if !drag.done() {
+        DRAGGED.set(Some(drag.at()));
+        return Ok(());
+    }
+    DRAGGED.set(None);
+    let (x, y, z) = drag.at();
+    if (x, y, z) == pinned(doc) {
+        return Ok(());
+    }
+    let at = format!("{x} {y} {z}");
+    set_plugin_data(AT_KEY, Some(doc.active_layer()), Some(&at), "Move Layer Note")
 }
 
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {

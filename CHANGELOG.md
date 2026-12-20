@@ -71,6 +71,9 @@ only.
 - Panels can be sections of the active object (`panel.set-section`: a group, the objects
   it applies to and an order), whose closed row says what the new `sections` export's
   `row` sets (a summary, the edited dot, Reset) and which `reset` resets.
+- A section's overlay can draw handles (`painter.scene-handle`), which the user drags with
+  any tool while the section applies to the active object, onto the surface or across the
+  screen; `sections.handle-moved` hears the press, each move and the let-go.
 
 ### Fixed
 
