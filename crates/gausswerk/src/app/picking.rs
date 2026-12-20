@@ -62,8 +62,26 @@ impl Pick {
 pub(super) enum PickUse {
     /// Turn the camera to it.
     Focus,
-    /// A tool asked ([`Request::Pick`](gw_plugin_api::Request::Pick)).
-    Asked(Asker, RequestId),
+    /// A tool asked ([`Request::Pick`](gw_plugin_api::Request::Pick)):
+    /// `None` once its plugin was taken out, whose point goes to no one.
+    Asked(Option<Asker>, RequestId),
+}
+
+impl Picking {
+    /// Moves who the picks on their way go to, once a plugin is taken out
+    /// ([`gw_plugin_api::Unregistered`]): the plugin's go to no one.
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) fn forget(&mut self, gone: &gw_plugin_api::Unregistered) {
+        if let Some(Pick {
+            purpose: PickUse::Asked(asker, _),
+            ..
+        }) = &mut self.pending
+        {
+            *asker = asker.and_then(|a| gone.asker(a));
+        }
+        self.queued =
+            (self.queued.take()).and_then(|(px, asker, id)| Some((px, gone.asker(asker)?, id)));
+    }
 }
 
 /// The camera turning to look at a picked point (or, in an orthographic view,
@@ -100,7 +118,7 @@ impl GausswerkApp {
         if self.picking.pending.is_some() {
             self.picking.queued = Some((px, asker, id));
         } else {
-            self.request_pick(px, pixels_per_point, PickUse::Asked(asker, id));
+            self.request_pick(px, pixels_per_point, PickUse::Asked(Some(asker), id));
         }
     }
 
@@ -172,10 +190,11 @@ impl GausswerkApp {
             (PickUse::Focus, None) => {
                 self.say("Nothing solid under the cursor to focus on");
             }
-            (PickUse::Asked(asker, id), point) => self.answer(asker, id, Answer::Pick(point)),
+            (PickUse::Asked(Some(asker), id), point) => self.answer(asker, id, Answer::Pick(point)),
+            (PickUse::Asked(None, _), _) => {}
         }
         if let Some((px, asker, id)) = self.picking.queued.take() {
-            self.request_pick(px, pixels_per_point, PickUse::Asked(asker, id));
+            self.request_pick(px, pixels_per_point, PickUse::Asked(Some(asker), id));
         }
     }
 

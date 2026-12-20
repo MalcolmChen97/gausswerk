@@ -178,8 +178,6 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
   too costly.
 - Finer rights: "only selects" against "deletes and moves" (`editing` split), rights by
   file format.
-- Taking a right back at once rather than at the next start, which needs `Registry` to
-  remove a plugin's items.
 - The component model's async (WASI 0.3) on the same request-and-answer model.
 
 ## Hard gaps

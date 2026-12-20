@@ -39,6 +39,8 @@ mod toasts;
 mod tool_commands;
 mod tool_keys;
 mod toolbar;
+#[cfg(feature = "wasm-plugins")]
+mod unload;
 mod viewport_area;
 mod welcome;
 

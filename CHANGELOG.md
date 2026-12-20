@@ -20,6 +20,8 @@ only.
 - The Scene's Units section is the new Scene plugin's (feature `gw-plugin-scene`), the Scene
   object's own properties, so a build without Measure still sets the scene's units.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
+- A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather
+  than at the next start; allowed again, it starts from its file.
 - The app's Cargo features for plugins are the plugin crates' names: `gw-plugin-crop` rather
   than `plugin-crop`, `gw-plugin-example` rather than `example-plugin`, and so on.
 

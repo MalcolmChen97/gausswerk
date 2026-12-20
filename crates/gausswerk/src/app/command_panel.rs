@@ -133,6 +133,22 @@ impl CommandPanel {
         }
     }
 
+    /// Moves the tools it keeps by index to where they are once a plugin is
+    /// taken out ([`gw_plugin_api::Unregistered`]): a command with handles
+    /// whose tool was the plugin's closes.
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) fn forget(&mut self, gone: &gw_plugin_api::Unregistered) {
+        self.tool_before = self.tool_before.and_then(|i| gone.tool(i));
+        if let Some(Command::Tool(i)) = self.command {
+            match gone.tool(i) {
+                Some(now) => self.command = Some(Command::Tool(now)),
+                None => {
+                    self.close_command();
+                }
+            }
+        }
+    }
+
     /// Whether a command is open, one with a panel or with handles.
     pub(super) fn has_command(&self) -> bool {
         self.command.is_some()

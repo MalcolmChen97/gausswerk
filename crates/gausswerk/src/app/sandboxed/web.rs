@@ -27,7 +27,7 @@ use wasm_bindgen_futures::spawn_local;
 use super::super::plugins::BuiltIn;
 use super::super::toasts::Notice;
 use super::{
-    GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
+    Decided, GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
     built_in_path, cant_load, couldnt_start, keys, new_host, not_a_plugin, take_plugins,
 };
 
@@ -222,6 +222,40 @@ impl SandboxedPlugins {
         });
     }
 
+    /// Starts the plugin at `i` from its file kept in storage, in the
+    /// background: read and prepared again, if it's still the file allowed
+    /// ([`super::same_file`]), then as [`Self::spawn_start`].
+    fn spawn_restart(&mut self, i: usize, cause: Cause) {
+        let reply = self.reply();
+        let host = match self.host() {
+            Ok(host) => host,
+            Err(why) => {
+                let started = Err(why);
+                reply.send(Event::Started {
+                    index: i,
+                    started,
+                    cause,
+                });
+                return;
+            }
+        };
+        let (file, sha256) = (self.plugins[i].file.clone(), self.plugins[i].sha256.clone());
+        spawn_local(async move {
+            let started = async {
+                let bytes = storage::read_one(&file).await?;
+                let prepared = host.prepare_bytes_async(Path::new(&file), &bytes).await;
+                let prepared = super::same_file(&sha256, prepared.map_err(|e| why(&e))?)?;
+                prepared.start_async().await.map_err(|e| why(&e))
+            };
+            let started = started.await;
+            reply.send(Event::Started {
+                index: i,
+                started,
+                cause,
+            });
+        });
+    }
+
     /// Starts the built-in plugin `file`, which `prepared` holds, in the
     /// background.
     fn spawn_start_built_in(&self, file: &'static str, prepared: Prepared) {
@@ -329,20 +363,21 @@ impl GausswerkApp {
     }
 
     /// Acts on what the user decided about a sandboxed plugin: one allowed
-    /// is started, and registered once it has.
+    /// is started, and registered once it has; one removed or no longer
+    /// allowed is taken out at once.
     pub(in crate::app) fn decide_plugin(&mut self, decision: super::Decision) {
         if let super::Decision::Remove(i) = decision {
             self.remove_plugin(i);
             return;
         }
-        if let Some((i, prepared)) = self
-            .plugins
-            .sandboxed
-            .decided(decision, &mut self.plugins.approvals)
-        {
-            self.plugins
-                .sandboxed
-                .spawn_start(i, prepared, Cause::Allowed);
+        let plugins = &mut self.plugins.sandboxed;
+        match plugins.decided(decision, &mut self.plugins.approvals) {
+            Some(Decided::Start(i, Some(prepared))) => {
+                plugins.spawn_start(i, *prepared, Cause::Allowed);
+            }
+            Some(Decided::Start(i, None)) => plugins.spawn_restart(i, Cause::Allowed),
+            Some(Decided::Unload(key, name)) => self.report_revoked(key, &name),
+            None => {}
         }
     }
 
@@ -354,7 +389,7 @@ impl GausswerkApp {
         let Some(file) = self.plugins.sandboxed.removable(i).map(str::to_owned) else {
             return;
         };
-        let Some((name, running)) = self
+        let Some((name, key)) = self
             .plugins
             .sandboxed
             .removed(i, &mut self.plugins.approvals)
@@ -371,7 +406,7 @@ impl GausswerkApp {
                 ))),
             }
         });
-        self.report_removed(&name, running);
+        self.report_removed(&name, key);
     }
 
     /// Acts on what the futures came to since the last frame.
@@ -464,7 +499,7 @@ impl GausswerkApp {
                 if !starting {
                     // Removed while it started: dropped, never registered.
                     let removed = (self.plugins.sandboxed.plugins.get(index))
-                        .is_some_and(|p| matches!(p.state, State::Removed { .. }));
+                        .is_some_and(|p| matches!(p.state, State::Removed));
                     if !removed {
                         log::warn!("a plugin started that wasn't being started");
                     }
@@ -476,7 +511,7 @@ impl GausswerkApp {
                         .started(index, started, &mut self.plugins.approvals);
                 match (cause, started) {
                     // Why not is in the Plugins window, as on the desktop.
-                    (Cause::AtStartUp, Ok(plugin)) => self.register_late(plugin),
+                    (Cause::AtStartUp, Ok(started)) => self.register_sandboxed(started),
                     (Cause::AtStartUp, Err(_)) => {}
                     (Cause::Allowed, started) => self.report_started(started),
                     (Cause::Installed, started) => {
@@ -489,7 +524,10 @@ impl GausswerkApp {
                 }
             }
             Event::BuiltInStarted { file, started } => match started {
-                Ok(plugin) => self.register_late(plugin),
+                // Built in: never taken out, so its key isn't kept.
+                Ok(plugin) => {
+                    self.register_late(plugin);
+                }
                 Err(why) => built_in_failed(file, "start", &why),
             },
             // A dialog cancelled says nothing.
@@ -630,6 +668,12 @@ mod storage {
             }
         }
         Ok(files)
+    }
+
+    /// The bytes of the plugin kept as the file `name`.
+    pub(super) async fn read_one(name: &str) -> Result<Vec<u8>, String> {
+        let folder = folder(false).await?.ok_or("its folder is gone")?;
+        read(&folder, name).await
     }
 
     async fn read(folder: &FileSystemDirectoryHandle, name: &str) -> Result<Vec<u8>, String> {

@@ -20,8 +20,9 @@ pub(super) struct Readbacks {
     /// A plugin's per-splat values waiting their turn
     /// ([`gw_plugin_api::Request::Values`]), and who asked.
     values: Option<(ShaderValues, Asker, RequestId)>,
-    /// Who asked for the ones the GPU works on.
-    values_waiting: Option<(Asker, RequestId)>,
+    /// Who asked for the ones the GPU works on: `None` once their plugin
+    /// was taken out, whose values go to no one.
+    values_waiting: Option<(Option<Asker>, RequestId)>,
 }
 
 impl Readbacks {
@@ -52,8 +53,19 @@ impl Readbacks {
             return None;
         }
         let (shader, asker, id) = self.values.take()?;
-        self.values_waiting = Some((asker, id));
+        self.values_waiting = Some((Some(asker), id));
         Some(shader)
+    }
+
+    /// Moves who the values on their way go to, once a plugin is taken out
+    /// ([`gw_plugin_api::Unregistered`]): the plugin's go to no one.
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) fn forget(&mut self, gone: &gw_plugin_api::Unregistered) {
+        self.values = (self.values.take())
+            .and_then(|(shader, asker, id)| Some((shader, gone.asker(asker)?, id)));
+        if let Some((asker, _)) = &mut self.values_waiting {
+            *asker = asker.and_then(|a| gone.asker(a));
+        }
     }
 }
 
@@ -119,7 +131,7 @@ impl GausswerkApp {
             }
             _ => Err("The splats changed before the values came back.".into()),
         };
-        if let Some((asker, id)) = self.readbacks.values_waiting.take() {
+        if let Some((Some(asker), id)) = self.readbacks.values_waiting.take() {
             self.answer(asker, id, Answer::Values(answer));
         }
     }

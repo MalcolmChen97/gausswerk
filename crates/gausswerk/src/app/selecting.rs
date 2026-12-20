@@ -64,6 +64,27 @@ impl Selecting {
             self.unsent = None;
         }
     }
+
+    /// Moves who the stroke being made hands its hits to, once a plugin is
+    /// taken out ([`gw_plugin_api::Unregistered`]): one for the plugin's
+    /// tool or asker is dropped if unfinished, else its hits go to no one
+    /// once read back.
+    #[cfg(feature = "wasm-plugins")]
+    pub(super) fn forget(&mut self, gone: &gw_plugin_api::Unregistered) {
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
+        let orphaned = pending.tool.is_some_and(|i| gone.tool(i).is_none())
+            || (pending.answer_to).is_some_and(|(asker, _)| gone.asker(asker).is_none());
+        if orphaned {
+            pending.orphaned = true;
+            self.drop_unfinished();
+        } else {
+            pending.tool = pending.tool.and_then(|i| gone.tool(i));
+            pending.answer_to =
+                (pending.answer_to).and_then(|(asker, id)| Some((gone.asker(asker)?, id)));
+        }
+    }
 }
 
 pub(super) struct PendingSelection {
@@ -100,6 +121,9 @@ pub(super) struct PendingSelection {
     /// (past the viewport's edges in the Floating theme): what it reads
     /// back in those pixels is moved by this for the tool.
     pub(super) render_offset: Vec2,
+    /// Its tool or asker was a plugin's that was taken out since: its hits
+    /// go to no one.
+    pub(super) orphaned: bool,
 }
 
 /// Faces to highlight: per placed primitive, a key for their vertex
@@ -226,6 +250,7 @@ impl GausswerkApp {
                 layer,
                 click,
                 render_offset: Vec2::new(render_offset.x, render_offset.y),
+                orphaned: false,
             });
         }
         if let Some(pending) = &mut self.selecting.pending {
@@ -298,6 +323,9 @@ impl GausswerkApp {
         let Some(pending) = self.selecting.pending.take() else {
             return;
         };
+        if pending.orphaned {
+            return;
+        }
         if let Some((asker, id)) = pending.answer_to {
             self.answer(asker, id, Answer::Hits(hits));
             return;
@@ -378,7 +406,7 @@ impl GausswerkApp {
             .selecting
             .pending
             .as_ref()
-            .and_then(|p| p.tool.filter(|_| p.live));
+            .and_then(|p| p.tool.filter(|_| p.live && !p.orphaned));
         let Some(tool) = live else {
             return;
         };

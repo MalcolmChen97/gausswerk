@@ -431,6 +431,76 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
     );
 }
 
+/// A sandboxed plugin removed, or no longer allowed, in the Plugins window
+/// is taken out of the app at once: the tools after it in the registry
+/// keep working at their new places, and its own tool, active, gives way
+/// to the app's.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_plugin_removed_or_no_longer_allowed_is_taken_out_at_once() {
+    use super::sandboxed::Decision;
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(harness());
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/sandboxed-tests/removed-in-app");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(component, dir.join("example.wasm")).unwrap();
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.plugins.sandboxed = super::sandboxed::SandboxedPlugins::load(
+        host,
+        &[],
+        Some(dir.clone()),
+        &mut app.registry,
+        &mut app.plugins.approvals,
+    );
+    app.decide_plugin(Decision::Allow(0));
+    // Another copy registered after it, natively, whose tool is active.
+    register_wasm_example(app, component);
+    let name = "WebAssembly Example";
+    let copies = |app: &GausswerkApp| app.registry.plugins().filter(|p| p.name == name).count();
+    assert_eq!(copies(app), 2);
+    let brushes = |app: &mut GausswerkApp| -> Vec<usize> {
+        let tools = app.registry.tools_mut().iter().enumerate();
+        tools
+            .filter(|(_, t)| t.about().name == "Erase Brush")
+            .map(|(i, _)| i)
+            .collect()
+    };
+    let last = brushes(app).last().copied();
+    app.set_tool(last);
+    step_answered(&mut harness, 2);
+
+    harness.state_mut().decide_plugin(Decision::Remove(0));
+    step_answered(&mut harness, 2);
+    let app = harness.state_mut();
+    assert_eq!(copies(app), 1);
+    let first = brushes(app).first().copied();
+    assert_eq!(app.tool.active, first, "moved down");
+    assert_eq!(app.active_tool_name().as_deref(), Some("Erase Brush"));
+    assert_eq!(app.toasts.status, format!("Removed the plugin {name}."));
+
+    // Installed and allowed again, after the other copy: its brush, active,
+    // gives way to the app's selection tool once it's no longer allowed.
+    app.install_plugin(component);
+    app.decide_plugin(Decision::Allow(1));
+    assert_eq!(copies(app), 2);
+    let last = brushes(app).last().copied();
+    app.set_tool(last);
+    step_answered(&mut harness, 2);
+    harness.state_mut().decide_plugin(Decision::Revoke(1));
+    step_answered(&mut harness, 2);
+    let app = harness.state_mut();
+    assert_eq!(copies(app), 1);
+    let rest = app.rest_tool();
+    assert_eq!(app.tool.active, rest);
+    assert_ne!(app.active_tool_name().as_deref(), Some("Erase Brush"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The example sandboxed plugin, registered in the app, with the loader
 /// told about its formats (the app does that once at start-up, after
 /// loading plugins).
