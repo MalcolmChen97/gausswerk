@@ -621,6 +621,7 @@ impl Prepared {
                 change_sender,
                 change_receiver,
                 looks_changed: Cell::new(0),
+                up: Cell::new(gw_plugin_api::glam::Vec3::Y),
                 calls,
                 outbox,
                 template: Arc::clone(&template),

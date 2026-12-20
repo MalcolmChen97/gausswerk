@@ -9,8 +9,8 @@ use std::sync::{Arc, mpsc};
 use gw_plugin_api::glam::Vec3;
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Base, Document, Named, ShaderColors, Snapshot, Trs};
-use gw_plugin_api::{EditorContext, JobHandle};
+use gw_plugin_api::gw_core::{Base, Document, Named, ShaderColors, Trs};
+use gw_plugin_api::{EditorContext, JobHandle, glam};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimitsBuilder;
 #[cfg(not(wcmp))]
@@ -29,7 +29,7 @@ use crate::calls::Marking;
 #[cfg(not(wcmp))]
 use crate::deadline;
 use crate::engine::{Resource, ResourceTable, Store};
-use crate::host::{LentDocument, State};
+use crate::host::{Lent, LentDocument, State};
 use crate::registry::{Change, Command, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
 use crate::ticks;
@@ -106,6 +106,7 @@ pub(crate) fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
         view: Default::default(),
         source: None,
         event: None,
+        up: glam::Vec3::Y,
     }
 }
 
@@ -229,6 +230,9 @@ pub(crate) struct Instance {
     /// still running when the edits are made would make them copy what
     /// they change, as its snapshot still holds it.)
     pub(crate) outbox: RefCell<Vec<Outgoing>>,
+    /// The scene's up direction as the frame hook last saw it, lent with
+    /// the document.
+    pub(crate) up: Cell<glam::Vec3>,
     /// For the formats and jobs, which run in instances of their own.
     pub(crate) template: Arc<Template>,
     /// Each call's time limit, in clock ticks.
@@ -333,7 +337,7 @@ impl std::fmt::Display for CallError {
 
 /// A call asked for, to send with the document as the frame left it (if
 /// one is open). On the UI's side, so not `Send` itself.
-pub(crate) type Outgoing = Box<dyn FnOnce(&Calls, Option<&Snapshot>)>;
+pub(crate) type Outgoing = Box<dyn FnOnce(&Calls, Option<&Lent>)>;
 
 /// What a call into a tool does on the plugin's thread: `input`,
 /// `picked`, `gizmo-moved`, `command` or `set-option`, with its
@@ -356,7 +360,7 @@ impl Instance {
     }
 
     /// Asks for `outgoing` to be sent at the end of the frame.
-    fn post(&self, outgoing: impl FnOnce(&Calls, Option<&Snapshot>) + 'static) {
+    fn post(&self, outgoing: impl FnOnce(&Calls, Option<&Lent>) + 'static) {
         self.outbox.borrow_mut().push(Box::new(outgoing));
     }
 
@@ -369,9 +373,12 @@ impl Instance {
         if outgoing.is_empty() {
             return;
         }
-        let snapshot = doc.map(Document::snapshot);
+        let lent = doc.map(|doc| Lent {
+            doc: doc.snapshot(),
+            up: self.up.get(),
+        });
         for outgoing in outgoing {
-            outgoing(&self.calls, snapshot.as_ref());
+            outgoing(&self.calls, lent.as_ref());
         }
     }
 

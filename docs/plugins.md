@@ -834,7 +834,7 @@ send names newer than the plugin (an event or input kind), so a `match` on them 
 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
 `opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layer`s, the
-`active-layer` and `units-per-meter` whole. While a call runs, the plugin selects
+`active-layer`, `units-per-meter` and the scene's `up` direction whole. While a call runs, the plugin selects
 (`selecting`: `select`, `select-set`, `select-by-filter` with a WGSL rule as in [Running a
 rule on the GPU](#running-a-rule-on-the-gpu)), edits (`editing`), and asks for what isn't
 an edit (`app-control`: `status`, `show-splat-colors`, ...); the app does it all once the

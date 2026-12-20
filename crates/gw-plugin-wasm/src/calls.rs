@@ -28,10 +28,9 @@ use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 use gw_plugin_api::egui;
-use gw_plugin_api::gw_core::Snapshot;
 
 use crate::engine::Resource;
-use crate::host::{self, LentDocument};
+use crate::host::{self, Lent, LentDocument};
 use crate::{CallError, Running, engine};
 
 /// Where calls into plugins are marked while they run, on the web, where a
@@ -205,7 +204,7 @@ impl Calls {
     pub(crate) fn call<R>(
         &self,
         ticks: u64,
-        doc: Option<Snapshot>,
+        doc: Option<Lent>,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R> + Send + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
@@ -223,7 +222,7 @@ impl Running {
         &mut self,
         shared: &Shared,
         ticks: u64,
-        doc: Option<&Snapshot>,
+        doc: Option<&Lent>,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R>,
     ) -> Result<R, CallError> {
         if let Some(why) = shared.broken.get() {
@@ -236,7 +235,10 @@ impl Running {
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
         let result = match doc {
-            Some(doc) => host::DOCUMENT.set(doc, || f(self, handle)),
+            Some(lent) => {
+                self.store.data_mut().up = lent.up;
+                host::DOCUMENT.set(&lent.doc, || f(self, handle))
+            }
             None => f(self, handle),
         };
         // Not stopped at its limit, but switched off after it, as it would

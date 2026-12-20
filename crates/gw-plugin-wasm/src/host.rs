@@ -39,6 +39,15 @@ scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
 #[cfg(wire)]
 scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
 
+/// The document lent to a call, with what the app says about the scene
+/// besides.
+#[derive(Clone)]
+pub(crate) struct Lent {
+    pub doc: Snapshot,
+    /// The scene's up direction, from the app's up axis.
+    pub up: glam::Vec3,
+}
+
 /// What a plugin reads of the document lent to it: a [`Snapshot`] of the
 /// app's, or a `Copied` one.
 pub(crate) trait Doc {
@@ -474,6 +483,8 @@ pub(crate) struct State {
     pub source: Option<crate::format::Source>,
     /// The app event lent to `on-event`.
     pub event: Option<(String, Option<String>)>,
+    /// The scene's up direction during the call (see [`Lent`]).
+    pub up: glam::Vec3,
 }
 
 /// The host's side of a `layer` handle: its layer's index in the lent
@@ -814,6 +825,11 @@ impl HostDocument for State {
 
     fn units_per_meter(&mut self, _: Resource<LentDocument>) -> engine::Result<Option<f32>> {
         with_document(|doc| doc.units_per_meter())
+    }
+
+    fn up(&mut self, _: Resource<LentDocument>) -> engine::Result<(f32, f32, f32)> {
+        // Only during a call, as the document's other reads.
+        with_document(|_| self.up.into())
     }
 
     fn plugin_data(

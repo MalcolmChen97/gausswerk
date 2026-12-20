@@ -58,6 +58,8 @@ only.
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-set-states` too.
+- `document.up`: the scene's up direction, as the user set its up axis (in a job, as it was
+  when the job was asked for).
 
 ### Fixed
 

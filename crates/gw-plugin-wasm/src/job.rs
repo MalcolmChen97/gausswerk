@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
+use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, glam};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
@@ -75,6 +75,8 @@ pub(crate) struct JobRequest {
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
+    /// The scene's up direction in the call that asked for it.
+    up: glam::Vec3,
 }
 
 /// What a job asked for: its actions and edits, and the result it handed
@@ -166,6 +168,7 @@ impl Host for State {
                 input,
                 sh_rest: false,
                 ended: None,
+                up: self.up,
             });
             Ok(Resource::new_own(0))
         })
@@ -264,6 +267,7 @@ pub(crate) fn run_on(
     job: &str,
     input: &[u8],
     sh_rest: bool,
+    up: glam::Vec3,
     doc: &crate::call::JobDoc,
     reporting: Option<Reporting>,
 ) -> engine::Result<Result<Asked, String>> {
@@ -273,6 +277,7 @@ pub(crate) fn run_on(
     };
     store.data_mut().job.progress = reporting;
     store.data_mut().job.sh_rest = Some(sh_rest);
+    store.data_mut().up = up;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
     let run = || {
         edit::allowing(store, |store| {
@@ -337,11 +342,13 @@ impl Template {
             input,
             sh_rest,
             ended,
+            up,
         } = request;
         let call = crate::call::Call::Job {
             job,
             input,
             sh_rest,
+            up,
             // A snapshot of the snapshot, which copies nothing.
             doc: crate::call::JobDoc::Shared(doc.clone()),
         };
@@ -370,6 +377,7 @@ impl Template {
             let mut store = self.store();
             store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
             store.data_mut().job.sh_rest = Some(request.sh_rest);
+            store.data_mut().up = request.up;
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs
             // when the deadline, one tick ahead, is reached, and moves it on

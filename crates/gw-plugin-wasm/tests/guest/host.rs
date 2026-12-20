@@ -26,12 +26,19 @@ fn layered_document() -> Document {
     doc
 }
 
-/// What Describe the Scene says of `layered_document()`.
-const DESCRIBED: &str = "test (150000 splats), b (2 splats, hidden); active: b at [1.0, 2.0, 3.0]; \
-                         1 hidden, 2 locked, 1 deleted; 2 units a meter";
+/// What Describe the Scene says of `layered_document()`, with the scene's
+/// `up` axis.
+fn described(up: &str) -> String {
+    format!(
+        "test (150000 splats), b (2 splats, hidden); active: b at [1.0, 2.0, 3.0]; \
+         1 hidden, 2 locked, 1 deleted; 2 units a meter, {up} up"
+    )
+}
 
 /// A plugin reads the layers, the active one, each splat's layer and
-/// state, and the scale: in a menu item, and in a job, from its copy.
+/// state, the scale and the up axis: in a menu item, and in a job, from its
+/// copy. Run outside the app, the plugin sees +Y up; in it, the app's up
+/// axis (+Z in `with_context`), in the job as in the call that asked.
 #[test]
 fn a_plugin_reads_layers_states_and_the_scale() {
     let Some(plugin) = load(limits()) else {
@@ -45,7 +52,7 @@ fn a_plugin_reads_layers_states_and_the_scale() {
     let [Action::Status(status)] = &actions[..] else {
         panic!("a status, not {actions:?}");
     };
-    assert_eq!(status, DESCRIBED);
+    assert_eq!(*status, described("+Y"));
 
     let mut registry = Registry::default();
     registry.register(plugin);
@@ -55,7 +62,7 @@ fn a_plugin_reads_layers_states_and_the_scale() {
     let Ok(output) = run_job(job, None) else {
         panic!("the job fails");
     };
-    assert_eq!(output.message, DESCRIBED);
+    assert_eq!(output.message, described("+Z"));
 }
 
 /// The notices among `actions`.

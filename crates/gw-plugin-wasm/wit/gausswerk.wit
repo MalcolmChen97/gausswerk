@@ -90,6 +90,8 @@ interface types {
 }
 
 interface host {
+    use types.{point};
+
     // What is true of a splat. A deleted splat stays in the document, so
     // indices hold, until the document is saved without it.
     flags splat-state {
@@ -205,6 +207,10 @@ interface host {
         // Scene units in a meter, once the user has said (by measuring a
         // known length).
         units-per-meter: func() -> option<f32>;
+        // The scene's up direction, unit length, as the user set its up
+        // axis (View -> Up axis): what "level" and heights are measured by.
+        // In a job, as it was when the job was asked for.
+        up: func() -> point;
         // A plugin's value under `key`: the scene's with no `layer`, else
         // that layer's (none for a layer that isn't there). See
         // `editing.set-plugin-data`.

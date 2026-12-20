@@ -184,7 +184,8 @@ fn with_busy_context<R>(
     let camera = CameraFocus {
         target: Vec3::ZERO,
         distance: 1.0,
-        up_frame: Quat::IDENTITY,
+        // +Z up, as many scans are: a frame whose +Y is +Z.
+        up_frame: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
         eye: Vec3::Z,
         orthographic: false,
         fov_y: 1.0,

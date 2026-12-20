@@ -173,7 +173,7 @@ pub(crate) fn heard() -> Result<(), String> {
 
 /// The layers (each with its kind, splat count and whether it's shown),
 /// the active one and where its origin is, the splats hidden, locked and
-/// deleted, and the scene's scale.
+/// deleted, and the scene's scale and up axis.
 pub(crate) fn describe(doc: &Document) -> Result<(), String> {
     let layers: Vec<Layer> = (0..doc.layer_count())
         .filter_map(|i| doc.layer(i))
@@ -215,8 +215,17 @@ pub(crate) fn describe(doc: &Document) -> Result<(), String> {
         Some(units) => format!("{units} units a meter"),
         None => "scale unknown".into(),
     };
+    // The axis nearest the scene's up direction.
+    let (x, y, z) = doc.up();
+    let axes = [("X", x), ("Y", y), ("Z", z)];
+    let (axis, along) = axes
+        .into_iter()
+        .max_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+        .expect("three axes");
+    let sign = if along < 0.0 { "-" } else { "+" };
     app_control::status(&format!(
-        "{}; active: {active}; {hidden} hidden, {locked} locked, {deleted} deleted; {scale}",
+        "{}; active: {active}; {hidden} hidden, {locked} locked, {deleted} deleted; {scale}, \
+         {sign}{axis} up",
         listed.join(", ")
     ))
 }

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use gw_plugin_api::SplatFile;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
+use gw_plugin_api::{SplatFile, glam};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
 use crate::edit::Labeled;
@@ -51,6 +51,8 @@ pub(crate) enum Call {
         input: Vec<u8>,
         /// It reads the higher SH coefficients.
         sh_rest: bool,
+        /// The scene's up direction.
+        up: glam::Vec3,
         doc: JobDoc,
     },
 }
@@ -116,8 +118,9 @@ impl Call {
                 job,
                 input,
                 sh_rest,
+                up,
                 doc,
-            } => crate::job::run_on(side, &job, &input, sh_rest, &doc, reporting)?
+            } => crate::job::run_on(side, &job, &input, sh_rest, up, &doc, reporting)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
@@ -215,12 +218,14 @@ mod encodings {
                     job,
                     input,
                     sh_rest,
+                    up,
                     doc,
                 } => {
                     out.u8(4);
                     out.str(job);
                     out.pod(input);
                     out.bool(*sh_rest);
+                    out.pod(&up.to_array());
                     match doc {
                         JobDoc::Shared(doc) => Copied::put_snapshot(out, doc, *sh_rest),
                         JobDoc::Copied(doc) => out.put(&**doc),
@@ -253,6 +258,10 @@ mod encodings {
                     job: input.str()?,
                     input: input.pod()?,
                     sh_rest: input.bool()?,
+                    up: match input.pod::<f32>()?[..] {
+                        [x, y, z] => glam::Vec3::new(x, y, z),
+                        _ => return Err("an up direction of other than 3 numbers".into()),
+                    },
                     doc: JobDoc::Copied(Box::new(input.get()?)),
                 },
                 n => return Err(format!("call {n}")),
