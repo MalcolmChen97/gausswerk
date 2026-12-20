@@ -14,16 +14,9 @@ use glam::{IVec3, Vec3};
 use gw_core::SplatCloud;
 use gw_core::cells::{CellMap, CellSet};
 use gw_core::encoding::sigmoid;
+use gw_core::paint::BlendCells;
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
-
-/// Cells across the blend radius.
-const CELLS_PER_RADIUS: f32 = 4.0;
-
-/// How far a cell's sums are blurred, in cells: with the interpolation's
-/// cell, a splat's average reaches about `3.5 / CELLS_PER_RADIUS` of the
-/// blend radius.
-const BLUR: f32 = 2.5;
 
 /// The sums of a stroke's splats per cell.
 pub(crate) struct Blend {
@@ -233,7 +226,7 @@ impl Blurred {
 /// The cell width for averages over `radius`, world units (the
 /// renderer's preview uses the same).
 pub(crate) fn cell_width(radius: f32) -> f32 {
-    radius / CELLS_PER_RADIUS
+    radius / BlendCells::CELLS_PER_RADIUS
 }
 
 fn cell_of(p: Vec3, cell: f32) -> IVec3 {
@@ -248,12 +241,12 @@ fn corner_base(p: Vec3, cell: f32) -> IVec3 {
 
 /// The blur's cell offsets and weights.
 fn kernel() -> Vec<(IVec3, f32)> {
-    let reach = BLUR.floor() as i32;
+    let reach = BlendCells::BLUR.floor() as i32;
     let side = 2 * reach + 1;
     (0..side * side * side)
         .map(|k| IVec3::new(k % side, (k / side) % side, k / (side * side)) - reach)
         .filter_map(|o| {
-            let d2 = o.length_squared() as f32 / (BLUR * BLUR);
+            let d2 = o.length_squared() as f32 / (BlendCells::BLUR * BlendCells::BLUR);
             (d2 < 1.0).then_some((o, (1.0 - d2) * (1.0 - d2)))
         })
         .collect()

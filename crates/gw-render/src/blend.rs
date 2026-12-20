@@ -71,9 +71,6 @@ impl PreviewParams {
 /// Words before the table's slots (`HEADER` in `blend.wgsl`).
 const HEADER_WORDS: u64 = 16;
 
-/// Cells across the blend radius (`CELLS_PER_RADIUS` in the Paint plugin).
-const CELLS_PER_RADIUS: f32 = 4.0;
-
 /// The size a new table aims at; it grows (×4) when it's half full.
 const FIRST_BYTES: u64 = 8 << 20;
 
@@ -385,7 +382,7 @@ impl BlendGrid {
                 *self = Self::new(device, pipelines, inputs, self.slots * 4);
             }
         }
-        let cell = blend.radius / CELLS_PER_RADIUS;
+        let cell = blend.radius / BlendCells::CELLS_PER_RADIUS;
         // Keys count cells from the camera's, so they reach far enough.
         let eye = blend.view.inverse().w_axis.truncate();
         let origin = (eye / cell).floor().as_ivec3();
@@ -460,7 +457,7 @@ impl BlendGrid {
             slots: self.slots,
             coeffs: (inputs.sh_degree + 1).pow(2),
             origin,
-            cell: blend.radius / CELLS_PER_RADIUS,
+            cell: blend.radius / BlendCells::CELLS_PER_RADIUS,
         })
     }
 }

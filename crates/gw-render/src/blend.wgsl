@@ -265,8 +265,8 @@ fn reach(
     }
 }
 
-// The blur's reach in cells, and its weight at squared distance `d2` (in
-// cells²); 0 beyond it.
+// The blur's reach in cells (`gw_core::paint::BlendCells::BLUR`), and its
+// weight at squared distance `d2` (in cells²); 0 beyond it.
 const BLUR: f32 = 2.5;
 
 fn blur_weight(o: vec3<i32>) -> f32 {

@@ -183,7 +183,8 @@ impl PaintPreview {
 
 /// The averages a Blend preview ([`PaintPreview::blend`]) drew from, as the
 /// renderer reads them back when the stroke ends: the cells of a grid
-/// `cell` world units wide (a quarter of the blend radius) that it filled,
+/// `cell` world units wide ([`Self::CELLS_PER_RADIUS`] across the blend
+/// radius) that it filled,
 /// each with the opacity-weighted sums of the splats' SH coefficients
 /// around it, blurred over the cells around it, as the Paint tool's Blend
 /// works them out.
@@ -200,6 +201,16 @@ pub struct BlendCells {
     /// sums of the base color's three coefficients and of the rest, laid
     /// out as `SplatCloud::sh_rest`.
     pub sums: Vec<f32>,
+}
+
+impl BlendCells {
+    /// Cells across the blend radius: a cell is this fraction of it wide.
+    pub const CELLS_PER_RADIUS: f32 = 4.0;
+
+    /// How far a cell's sums are blurred, in cells: with the interpolation's
+    /// cell, a splat's average reaches about `3.5 / CELLS_PER_RADIUS` of the
+    /// blend radius. `blend.wgsl`'s `BLUR` in the renderer mirrors it.
+    pub const BLUR: f32 = 2.5;
 }
 
 /// The splats a Stamp preview ([`PaintPreview::stamp`]) copies from, as
