@@ -21,6 +21,8 @@ only.
   (`Splats::Layer`, `Faces::Layer`) to change another one's.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
   new name or hint from what `&self` can't read.
+- The kit's `plane::fit_surface` takes a `&Snapshot` (a `&Document` still converts), so it
+  also fits the document a sandboxed plugin's call is lent.
 
 ### Sandboxed plugins
 
@@ -63,6 +65,9 @@ only.
 - `document.active-object` and `app-control.set-active-object`: the object whose sections
   the context column shows, as an `object-ref` (a kind by name, with the indices that find
   it).
+- `surface-pick.fit`: the plane of the surface around a picked point, fitted by the app as
+  the built-in tools fit it (a `surface-fit`: point, normal, radius, samples, on a mesh or
+  not); `surface-pick.eye`, where the camera was.
 
 ### Fixed
 

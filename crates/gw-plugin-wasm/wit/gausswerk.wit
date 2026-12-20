@@ -1311,6 +1311,33 @@ interface tool-control {
         // scene, as the camera saw it when asked; none if nothing solid is
         // seen there.
         point: func() -> option<point>;
+        // Where the camera was when the pick was answered: which side of a
+        // surface it saw.
+        eye: func() -> point;
+        // The plane of the surface around `point`, within `radius` points
+        // on screen of it (the UI's unit, as the camera saw it): the faces
+        // of the mesh `point` is on, or else the splats drawn near it,
+        // weighted by opacity, those far off a first fit dropped. Fails,
+        // saying why for the user, when nothing solid was picked, when too
+        // few splats are there, or when the surface there isn't flat.
+        fit: func(radius: f32) -> result<surface-fit, string>;
+    }
+
+    // The plane of the surface around a picked point (`surface-pick.fit`).
+    resource surface-fit {
+        // On the plane: the picked point moved onto the fitted surface (a
+        // pick on fuzzy splats lands a little in front of or behind it).
+        point: func() -> point;
+        // The plane's normal, unit length; which side it faces is
+        // arbitrary.
+        normal: func() -> point;
+        // How far around the point the surface was looked at, in the
+        // scene's units.
+        radius: func() -> f32;
+        // How many splats, or mesh faces, it was fitted to.
+        samples: func() -> u32;
+        // It was fitted to mesh faces rather than splats.
+        on-mesh: func() -> bool;
     }
 
     // A shape in the viewport, in pixels, whose splats the GPU finds.

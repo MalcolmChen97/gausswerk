@@ -11,7 +11,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::glam::{self, Mat4, Vec3};
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::paint::{Paint, PaintPreview};
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
@@ -19,6 +19,7 @@ use gw_plugin_api::{
     Answer, EditorContext, RequestId, Role, SelectionSettings, SelectionStep, SharedOptions,
     StrokeUse, Tool, ToolContext, ToolKey, egui, icons,
 };
+use gw_plugin_kit::plane::{FitError, SurfaceFit, fit_surface};
 
 use crate::answer::{Asking, Pending, Reply};
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
@@ -168,6 +169,8 @@ pub(crate) struct ToolState {
     strokes: u32,
     /// The pick lent to `picked`: what was asked, and the point found.
     pub pick: Option<(PickRequest, Option<Vec3>)>,
+    /// The camera when the pick lent to `picked` was answered.
+    pub pick_camera: Option<Camera>,
     /// The hits lent to `hits`.
     pub hits: Option<Vec<u32>>,
     /// The drag lent to `gizmo-moved`: where it took the gizmo, and
@@ -240,6 +243,10 @@ pub struct HitPreview;
 /// The host's side of a `surface-pick` handle ([`ToolState::pick`]).
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentPick;
+
+/// The host's side of a `surface-fit` handle: the plane found.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct SurfaceFitHandle(SurfaceFit);
 
 /// The host's side of a `stroke-hits` handle ([`ToolState::hits`]).
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
@@ -459,6 +466,41 @@ impl tool_control::HostSurfacePick for State {
         Ok(lent_pick(self)?.1.map(|p| (p.x, p.y, p.z)))
     }
 
+    fn eye(&mut self, _: Resource<LentPick>) -> engine::Result<(f32, f32, f32)> {
+        lent_pick(self)?;
+        let camera = self.tool.pick_camera.as_ref();
+        let view = camera.map_or(Mat4::IDENTITY, |c| Mat4::from_cols_array(&c.view));
+        Ok(view.inverse().w_axis.truncate().into())
+    }
+
+    fn fit(
+        &mut self,
+        _: Resource<LentPick>,
+        radius: f32,
+    ) -> engine::Result<Result<Resource<SurfaceFitHandle>, String>> {
+        let Some(at) = lent_pick(self)?.1 else {
+            return Ok(Err("Nothing solid there".into()));
+        };
+        if !(radius.is_finite() && radius > 0.0) {
+            return Ok(Err(format!("a radius of {radius}")));
+        }
+        let world = self
+            .tool
+            .pick_camera
+            .as_ref()
+            .and_then(|camera| world_radius(camera, at, radius));
+        let Some(world) = world else {
+            return Ok(Err(FitError::TooFew.message().into()));
+        };
+        // Picks are answered in tools' calls, which are lent the app's
+        // document, never a job's copy.
+        let fit = host::DOCUMENT.with(|doc| fit_surface(doc, at, world));
+        Ok(match fit {
+            Ok(fit) => Ok(self.table.push(SurfaceFitHandle(fit))?),
+            Err(why) => Err(why.message().into()),
+        })
+    }
+
     fn drop(&mut self, _: Resource<LentPick>) -> engine::Result<()> {
         Ok(())
     }
@@ -470,6 +512,58 @@ fn lent_pick(state: &State) -> engine::Result<&(PickRequest, Option<Vec3>)> {
         .pick
         .as_ref()
         .ok_or_else(|| format_err!("a `surface-pick` is only lent during `picked`"))
+}
+
+impl tool_control::HostSurfaceFit for State {
+    fn point(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<(f32, f32, f32)> {
+        Ok(self.table.get(&fit)?.0.plane.point.into())
+    }
+
+    fn normal(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<(f32, f32, f32)> {
+        Ok(self
+            .table
+            .get(&fit)?
+            .0
+            .plane
+            .normal
+            .normalize_or_zero()
+            .into())
+    }
+
+    fn radius(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<f32> {
+        Ok(self.table.get(&fit)?.0.radius)
+    }
+
+    fn samples(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<u32> {
+        Ok(self.table.get(&fit)?.0.samples as u32)
+    }
+
+    fn on_mesh(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<bool> {
+        Ok(self.table.get(&fit)?.0.mesh)
+    }
+
+    fn drop(&mut self, fit: Resource<SurfaceFitHandle>) -> engine::Result<()> {
+        self.table.delete(fit)?;
+        Ok(())
+    }
+}
+
+/// `points` on screen as a length in the scene at `at`, as `camera` sees
+/// it; `None` if it can't see `at`.
+fn world_radius(camera: &Camera, at: Vec3, points: f32) -> Option<f32> {
+    let view = Mat4::from_cols_array(&camera.view);
+    let clip = Mat4::from_cols_array(&camera.proj) * view;
+    let (width, height) = camera.size;
+    let pixel = |p: Vec3| {
+        let c = clip * p.extend(1.0);
+        (c.w > 0.0).then(|| glam::Vec2::new(c.x / c.w * width, c.y / c.w * height) * 0.5)
+    };
+    // A short step along the camera's right, measured on screen.
+    let to_camera = view.inverse();
+    let right = to_camera.x_axis.truncate().normalize_or_zero();
+    let step = at.distance(to_camera.w_axis.truncate()).max(1e-6) * 0.01;
+    let per_unit = pixel(at)?.distance(pixel(at + right * step)?) / step;
+    (per_unit > 1e-9).then(|| points * camera.pixels_per_point / per_unit)
 }
 
 impl tool_control::HostStrokeHits for State {

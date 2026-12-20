@@ -3,7 +3,7 @@
 //! plane) and Level use them through `gw_plugin_kit::PlanePicker`.
 
 use glam::{Mat3, Vec3};
-use gw_core::Document;
+use gw_core::Snapshot;
 use gw_core::scene_setup::{SceneMove, flat_normal, plane_through};
 use rayon::prelude::*;
 
@@ -118,14 +118,14 @@ const ON_MESH: f32 = 0.05;
 /// near it. Splats are weighted by opacity, and after a first fit those far
 /// off the plane (floaters, a wall's edge) are dropped and the plane fitted
 /// again. The plane passes through `at` moved onto the fitted surface.
-pub fn fit_surface(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, FitError> {
+pub fn fit_surface(doc: &Snapshot, at: Vec3, radius: f32) -> Result<SurfaceFit, FitError> {
     if let Some(fit) = fit_mesh(doc, at, radius) {
         return fit;
     }
     fit_splats(doc, at, radius)
 }
 
-fn fit_splats(doc: &Document, at: Vec3, radius: f32) -> Result<SurfaceFit, FitError> {
+fn fit_splats(doc: &Snapshot, at: Vec3, radius: f32) -> Result<SurfaceFit, FitError> {
     let matrices: Vec<_> = (0..doc.layers().len())
         .map(|l| doc.layer_matrix(l))
         .collect();
@@ -195,7 +195,7 @@ fn weighted_fit(points: &[(Vec3, f32)]) -> Result<(Vec3, Vec3), FitError> {
 /// The plane of the mesh faces within `radius` of `at`, if `at` is on one
 /// (`None`: it isn't, so the splats decide). The faces' normals, weighted
 /// by area, must agree within about 18°.
-fn fit_mesh(doc: &Document, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, FitError>> {
+fn fit_mesh(doc: &Snapshot, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, FitError>> {
     struct Face {
         distance: f32,
         /// The normal times twice the area.
@@ -306,7 +306,7 @@ fn closest_on_triangle(p: Vec3, a: Vec3, b: Vec3, c: Vec3) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
-    use gw_core::SplatCloud;
+    use gw_core::{Document, SplatCloud};
 
     use super::*;
 

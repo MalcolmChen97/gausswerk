@@ -7,7 +7,8 @@
 //! covers. The Erase Brush's options are kept between sessions, and [ and ]
 //! change its size (`add-key`). The Tape Measure asks the GPU for the
 //! surface under the pointer (`pick-surface`, answered in `picked`) and
-//! measures along the points clicked, with each part's length beside it;
+//! measures along the points clicked, with each part's length beside it,
+//! and what the surface under its first point is like (`surface-pick.fit`);
 //! it takes the app's undo, redo, Escape and Enter while it has points
 //! (`set-takes`, answered in `command`): Ctrl+Z takes the last point back,
 //! Escape drops them, and Enter or its Apply button keeps the path in the
@@ -22,12 +23,16 @@ use gausswerk_plugin::prelude::*;
 use crate::gausswerk::plugin::editing::{StateChange, add_measurement, change_states};
 use crate::gausswerk::plugin::host::Measurement;
 use crate::gausswerk::plugin::tool_control::{
-    GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfacePick, hide_gizmo, pick_surface,
-    redraw, show_gizmo, stroke,
+    GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
+    pick_surface, redraw, show_gizmo, stroke,
 };
 use crate::{box_select, thousands};
 
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
+
+/// How far around the Tape Measure's first point the surface is fitted,
+/// in points on screen.
+const FIT_RADIUS: f32 = 20.0;
 
 /// The Erase Brush: its options, where the pointer is, and where it was at
 /// the last step of the stroke under way.
@@ -272,7 +277,7 @@ pub(crate) fn load_tool_settings(tool: String, saved: String) {
     }
 }
 
-pub(crate) fn picked(tool: String, pick: &SurfacePick, _doc: &Document) -> Result<(), String> {
+pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result<(), String> {
     if tool == box_select::ID {
         return box_select::picked(pick);
     }
@@ -288,6 +293,8 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, _doc: &Document) -> Resul
             takes(&tape)?;
             if tape.points.len() >= 2 {
                 app_control::status(&format!("Length: {:.3}", length(&tape.points)))?;
+            } else if let Ok(fit) = pick.fit(FIT_RADIUS) {
+                app_control::status(&surface(&fit, pick.eye(), doc.up()))?;
             }
         }
         (CLICK, None) => app_control::status("Nothing solid there")?,
@@ -302,6 +309,22 @@ pub(crate) fn gizmo_moved(tool: String, drag: &GizmoDrag, _doc: &Document) -> Re
         "marks" => mark_test_gizmo(drag.done()),
         _ => Err(format!("no gizmo for {tool}")),
     }
+}
+
+/// What the surface `fit` found is like: its tilt from level (`up`), the
+/// side the camera saw it from (at `eye`), and what it was fitted to.
+fn surface(fit: &SurfaceFit, eye: Point, up: Point) -> String {
+    let dot = |a: Point, b: Point| a.0 * b.0 + a.1 * b.1 + a.2 * b.2;
+    let (normal, point) = (fit.normal(), fit.point());
+    let tilt = dot(normal, up).abs().min(1.0).acos().to_degrees();
+    let to_eye = (eye.0 - point.0, eye.1 - point.1, eye.2 - point.2);
+    let side = if dot(to_eye, up) >= 0.0 { "above" } else { "below" };
+    let what = if fit.on_mesh() { "mesh faces" } else { "splats" };
+    format!(
+        "On a surface {tilt:.1}° from level, seen from {side}: {} {what} within {:.2}",
+        fit.samples(),
+        fit.radius()
+    )
 }
 
 /// Draws tool `tool`'s marks from what its calls left.

@@ -622,6 +622,65 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     );
 }
 
+/// A floor of splats around the origin, 0.01 apart, level in the tests'
+/// +Z up (`with_context`).
+fn floor() -> Document {
+    let mut cloud = SplatCloud::with_capacity(41 * 41, 0);
+    for i in -20..=20 {
+        for k in -20..=20 {
+            cloud
+                .positions
+                .push([i as f32 * 0.01, k as f32 * 0.01, 0.0]);
+            cloud.scales.push([-5.0; 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(2.0);
+            cloud.sh_dc.push([0.0; 3]);
+        }
+    }
+    Document::new(cloud, "floor")
+}
+
+/// A tool's click finds the plane of the surface around it: the Tape
+/// Measure says how far from level it is, which side the camera saw, and
+/// what it was fitted to.
+#[test]
+fn a_tool_fits_the_plane_of_the_surface_it_picks() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut app = ToolApp::new(registry, "Tape Measure");
+    app.doc = floor();
+    let mut harness = tool_harness(app);
+    harness.run();
+    let at = harness.state().at(100.0, 100.0);
+    harness.hover_at(at);
+    step_answered(&mut harness);
+    let picks = harness.state_mut().picks();
+    let [(_, hover)] = &picks[..] else {
+        panic!("a pick at the pointer, not {picks:?}");
+    };
+    harness.state_mut().answer_pick(*hover, None);
+    step_answered(&mut harness);
+    harness.drag_at(at);
+    step_answered(&mut harness);
+    harness.drop_at(at);
+    step_answered(&mut harness);
+    let picks = harness.state_mut().picks();
+    let [(_, click)] = &picks[..] else {
+        panic!("a pick for the press, not {picks:?}");
+    };
+    harness.state_mut().answer_pick(*click, Some(Vec3::ZERO));
+    step_answered(&mut harness);
+    let status = harness.state_mut().status().expect("a status");
+    let level = "On a surface 0.0° from level, seen from above: ";
+    assert!(
+        status.starts_with(level) && status.contains(" splats within "),
+        "{status}"
+    );
+}
+
 #[test]
 fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     let Some(plugin) = load(limits()) else {

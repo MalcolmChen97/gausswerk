@@ -842,12 +842,16 @@ impl Instance {
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
             crate::engine::now(tools.call_picked(store, &id, Resource::new_borrow(0), doc))
         };
+        let lent = camera.clone();
         self.ask_tool(
             tool,
             camera,
             dragged,
             None,
-            move |state| state.tool.pick = Some(pick),
+            move |state| {
+                state.tool.pick = Some(pick);
+                state.tool.pick_camera = lent;
+            },
             Box::new(call),
         )
     }
