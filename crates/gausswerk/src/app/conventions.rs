@@ -971,6 +971,56 @@ fn every_edit_has_its_wit_function() {
     }
 }
 
+/// What the app lends the context it makes: why a `with_` isn't in the guide.
+const LENDS: &str = "the app lends it to the context it makes";
+
+/// The app's side of the types plugins see, each with why the guide leaves it
+/// out ([`the_plugin_guide_covers_the_api`]).
+const APPS: [(&str, &str, &str); 22] = [
+    ("Registry", "formats", "the app lists the formats"),
+    ("Registry", "mesh_formats", "the app lists the formats"),
+    ("Registry", "project_formats", "the app lists the formats"),
+    ("Registry", "plugins", "for the Plugins window"),
+    ("Registry", "tools_mut", "the app runs the tools"),
+    ("Registry", "panels_mut", "the app shows the panels"),
+    ("Registry", "menu_items_mut", "the app runs the menu items"),
+    (
+        "Registry",
+        "frame_hooks_mut",
+        "the app runs the frame hooks",
+    ),
+    (
+        "Registry",
+        "save_settings",
+        "the app saves plugins' settings",
+    ),
+    (
+        "Registry",
+        "load_settings",
+        "the app loads plugins' settings",
+    ),
+    (
+        "Registry",
+        "load_last_plugin_settings",
+        "the app loads a plugin's settings",
+    ),
+    (
+        "Registry",
+        "unregister",
+        "the app takes out plugins the user removes",
+    ),
+    ("EditorContext", "with_tool_preview", LENDS),
+    ("EditorContext", "with_lighting_preview", LENDS),
+    ("EditorContext", "with_histograms", LENDS),
+    ("EditorContext", "with_sh_usage", LENDS),
+    ("EditorContext", "with_counts", LENDS),
+    ("EditorContext", "with_splat_colors", LENDS),
+    ("EditorContext", "with_pasted", LENDS),
+    ("EditorContext", "with_active_tool", LENDS),
+    ("EditorContext", "with_active_object", LENDS),
+    ("OverlayContext", "with_open", LENDS),
+];
+
 /// `docs/plugins.md` mentions (in code) every method of the traits plugins
 /// implement and of the contexts they're handed, and every kind of the enums
 /// they build or are handed (`ENUMS`), so a new one gets said what it's for
@@ -996,47 +1046,6 @@ fn the_plugin_guide_covers_the_api() {
         code_text.push('\n');
     }
     let contexts = ["EditorContext", "ToolContext", "OverlayContext", "Registry"];
-    const LENDS: &str = "the app lends it to the context it makes";
-    // The app's side of the types plugins see, each with why it's left out.
-    let apps = [
-        ("Registry", "formats", "the app lists the formats"),
-        ("Registry", "mesh_formats", "the app lists the formats"),
-        ("Registry", "project_formats", "the app lists the formats"),
-        ("Registry", "plugins", "for the Plugins window"),
-        ("Registry", "tools_mut", "the app runs the tools"),
-        ("Registry", "panels_mut", "the app shows the panels"),
-        ("Registry", "menu_items_mut", "the app runs the menu items"),
-        (
-            "Registry",
-            "frame_hooks_mut",
-            "the app runs the frame hooks",
-        ),
-        (
-            "Registry",
-            "save_settings",
-            "the app saves plugins' settings",
-        ),
-        (
-            "Registry",
-            "load_settings",
-            "the app loads plugins' settings",
-        ),
-        (
-            "Registry",
-            "load_last_plugin_settings",
-            "the app loads a plugin's settings",
-        ),
-        ("EditorContext", "with_tool_preview", LENDS),
-        ("EditorContext", "with_lighting_preview", LENDS),
-        ("EditorContext", "with_histograms", LENDS),
-        ("EditorContext", "with_sh_usage", LENDS),
-        ("EditorContext", "with_counts", LENDS),
-        ("EditorContext", "with_splat_colors", LENDS),
-        ("EditorContext", "with_pasted", LENDS),
-        ("EditorContext", "with_active_tool", LENDS),
-        ("EditorContext", "with_active_object", LENDS),
-        ("OverlayContext", "with_open", LENDS),
-    ];
     let ident = |s: &str| -> String {
         s.chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
@@ -1058,7 +1067,7 @@ fn the_plugin_guide_covers_the_api() {
                 let Some(method) = method.map(ident) else {
                     continue;
                 };
-                if !apps.iter().any(|(t, m, _)| t == ty && *m == method)
+                if !APPS.iter().any(|(t, m, _)| t == ty && *m == method)
                     && !has_word(&code_text, &method)
                 {
                     missing.push(format!("{ty}::{method}"));

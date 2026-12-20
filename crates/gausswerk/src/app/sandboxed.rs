@@ -340,7 +340,9 @@ impl SandboxedPlugins {
                 continue;
             };
             match prepared.start() {
-                Ok(started) => registry.register(started),
+                Ok(started) => {
+                    registry.register(started);
+                }
                 Err(e) => built_in_failed(built_in.file, "start", &why(&e)),
             }
         }

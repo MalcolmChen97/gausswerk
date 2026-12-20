@@ -64,6 +64,10 @@ only.
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer
   (`Splats::Layer`, `Faces::Layer`) to change another one's.
+- `Registry::register` returns the plugin's `PluginKey` (also in `PluginInfo::key`), and
+  `Registry::unregister(key)` takes the plugin out again with all it registered (frame hooks
+  too), returning an `Unregistered` that maps indices kept into the registry's lists, and
+  `Asker`s, to where they moved.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
   new name or description from what `&self` can't read.
 - The kit's `plane::fit_surface` takes a `&Snapshot` (a `&Document` still converts), so it

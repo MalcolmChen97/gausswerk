@@ -73,7 +73,7 @@ pub use self::panel::{
     ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, Section,
     SectionGroup, SectionRow,
 };
-pub use self::registry::{PluginInfo, Registry};
+pub use self::registry::{PluginInfo, PluginKey, Registry, Unregistered};
 pub use self::request::{
     Answer, Asker, Request, RequestId, SelectionKey, SelectionStep, StrokeUse, Values,
 };
