@@ -23,6 +23,12 @@ use gw_plugin_kit::{PerEdit, Slot};
 /// The Lighting plugin.
 pub struct LightingPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    LightingPlugin
+}
+
 impl gw_plugin_api::Plugin for LightingPlugin {
     fn name(&self) -> &str {
         "Lighting"

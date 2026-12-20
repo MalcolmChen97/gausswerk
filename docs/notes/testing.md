@@ -9,7 +9,7 @@
 - CI (`.github/workflows/ci.yml`, on pushes to main that change more than docs, and on pull
   requests): fmt, `cargo deny` (advisories only warn), clippy with `-D warnings` (the
   workspace, the app with its optional features, the web build), the app without default
-  features, and the workspace's tests with `gausswerk/wasm-plugins,example-plugin` in one
+  features, and the workspace's tests with `gausswerk/wasm-plugins,gw-plugin-example` in one
   build. Linux only, to save a private repo's minutes; Windows-only tests (`fxc_tests`) run
   locally. The runner has no GPU, and `WGPU_BACKEND=metal` makes sure no software rasterizer
   is found either, so every GPU test skips: they run locally. Most of a run is the cold

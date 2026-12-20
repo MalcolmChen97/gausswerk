@@ -10,72 +10,21 @@ use gw_plugin_api::Registry;
 
 use super::GausswerkApp;
 
-/// A registry with the compiled-in plugins of this build loaded. A new
-/// plugin crate gets a line here, behind its feature (see
-/// `docs/plugins.md`). Sandboxed ones are loaded after it, by
-/// `sandboxed::SandboxedPlugins::load`, with the rights the user allowed.
+// `register_crates` and `SANDBOXED`: the plugins whose features are on, as
+// build.rs writes them (a feature `gw-plugin-<name>` each).
+include!(concat!(env!("OUT_DIR"), "/plugins.rs"));
+
+/// A registry with the compiled-in plugins of this build loaded: each
+/// plugin crate whose feature is on (see `docs/plugins.md`). Sandboxed ones
+/// are loaded after it, by `sandboxed::SandboxedPlugins::load`, with the
+/// rights the user allowed.
 ///
 /// The built-in plugins are crates like any other (`crates/plugins/`).
-/// Their order here places nothing: each tool, panel and menu item says
-/// where it goes (its `about().order`).
+/// The order they're registered in places nothing: each tool, panel and
+/// menu item says where it goes (its `about().order`).
 pub(crate) fn registry() -> Registry {
-    #[allow(
-        unused_mut,
-        reason = "with no plugin features on, nothing is registered"
-    )]
     let mut registry = Registry::default();
-    #[cfg(feature = "plugin-select")]
-    registry.register(gw_plugin_select::SelectPlugin);
-    #[cfg(feature = "plugin-similar")]
-    registry.register(gw_plugin_similar::SimilarPlugin);
-    #[cfg(feature = "plugin-transform")]
-    registry.register(gw_plugin_transform::TransformPlugin);
-    #[cfg(feature = "plugin-align")]
-    registry.register(gw_plugin_align::AlignPlugin);
-    #[cfg(feature = "plugin-crop")]
-    registry.register(gw_plugin_crop::CropPlugin);
-    #[cfg(feature = "plugin-lattice")]
-    registry.register(gw_plugin_lattice::LatticePlugin);
-    #[cfg(feature = "plugin-paint")]
-    registry.register(gw_plugin_paint::PaintPlugin);
-    #[cfg(feature = "plugin-level")]
-    registry.register(gw_plugin_level::LevelPlugin);
-    #[cfg(feature = "plugin-layers")]
-    registry.register(gw_plugin_layers::LayersPlugin);
-    #[cfg(feature = "plugin-scene")]
-    registry.register(gw_plugin_scene::ScenePlugin);
-    #[cfg(feature = "plugin-primitives")]
-    registry.register(gw_plugin_primitives::PrimitivesPlugin);
-    #[cfg(feature = "plugin-fill")]
-    registry.register(gw_plugin_fill::FillPlugin);
-    #[cfg(feature = "plugin-decimate")]
-    registry.register(gw_plugin_decimate::DecimatePlugin);
-    #[cfg(feature = "plugin-mesh-to-splats")]
-    registry.register(gw_plugin_mesh_to_splats::MeshToSplatsPlugin);
-    #[cfg(feature = "plugin-splats-to-mesh")]
-    registry.register(gw_plugin_splats_to_mesh::SplatsToMeshPlugin);
-    #[cfg(feature = "plugin-outer-shell")]
-    registry.register(gw_plugin_outer_shell::OuterShellPlugin);
-    #[cfg(feature = "plugin-lighting")]
-    registry.register(gw_plugin_lighting::LightingPlugin);
-    #[cfg(feature = "plugin-capture")]
-    registry.register(gw_plugin_capture::CapturePlugin);
-    #[cfg(feature = "plugin-formats")]
-    registry.register(gw_plugin_formats::FormatsPlugin);
-    #[cfg(feature = "plugin-clipboard")]
-    registry.register(gw_plugin_clipboard::ClipboardPlugin);
-    #[cfg(feature = "plugin-edit-menu")]
-    registry.register(gw_plugin_edit_menu::EditMenuPlugin);
-    #[cfg(feature = "plugin-linked")]
-    registry.register(gw_plugin_linked::LinkedPlugin);
-    #[cfg(feature = "plugin-attributes")]
-    registry.register(gw_plugin_attributes::AttributesPlugin);
-    #[cfg(feature = "plugin-view-menu")]
-    registry.register(gw_plugin_view_menu::ViewMenuPlugin);
-    #[cfg(feature = "plugin-output")]
-    registry.register(gw_plugin_output::OutputPlugin);
-    #[cfg(feature = "example-plugin")]
-    registry.register(gw_plugin_example::Example);
+    register_crates(&mut registry);
     registry
 }
 
@@ -90,19 +39,13 @@ pub(super) struct BuiltIn {
     pub(super) bytes: &'static [u8],
 }
 
-/// The sandboxed plugins built into the app, each behind its feature as
-/// [`registry`]'s crates are, each built from `plugins/<name>` by
-/// `scripts/sync.sh` (which the test `built_in_plugins_are_built_from_their_sources`
-/// checks was run since its files changed).
+/// The sandboxed plugins built into the app whose features are on, each
+/// built from `plugins/<name>` by `scripts/sync.sh` (which the test
+/// `built_in_plugins_are_built_from_their_sources` checks was run since its
+/// files changed).
 #[cfg(feature = "wasm-plugins")]
 pub(super) fn built_in_sandboxed() -> Vec<BuiltIn> {
-    Vec::from([
-        #[cfg(feature = "plugin-measure")]
-        BuiltIn {
-            file: "measure.wasm",
-            bytes: include_bytes!("../../plugins/measure.wasm"),
-        },
-    ])
+    SANDBOXED.to_vec()
 }
 
 /// What the user said about a sandboxed plugin, kept between sessions by
@@ -198,6 +141,7 @@ impl GausswerkApp {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
+    use std::collections::BTreeSet;
     use std::path::Path;
     use std::process::Command;
 
@@ -261,5 +205,68 @@ mod tests {
             checked += 1;
         }
         assert!(checked > 0, "no built-in plugin in plugins/");
+    }
+
+    /// Each built-in plugin is a feature of the app, `gw-plugin-<name>`, on
+    /// in the default `builtin-plugins`, which build.rs registers: a plugin
+    /// crate (`crates/plugins/<name>`) as an optional dependency, a sandboxed
+    /// plugin built into the app (a `plugins/<name>` whose Cargo.toml says
+    /// `built-in = true`) as a feature turning on the sandbox.
+    #[test]
+    fn every_built_in_plugin_is_a_feature() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let manifest = std::fs::read_to_string(root.join("crates/gausswerk/Cargo.toml"))
+            .expect("the app's Cargo.toml");
+        let listed: BTreeSet<&str> = manifest
+            .split_once("builtin-plugins = [")
+            .and_then(|(_, rest)| rest.split_once(']'))
+            .map(|(list, _)| list.split('"').skip(1).step_by(2).collect())
+            .unwrap_or_default();
+        let has_line = |line: &str| manifest.lines().any(|l| l.trim() == line);
+        let mut missing = Vec::new();
+        let mut want = |name: &str, line: String| {
+            let feature = format!("gw-plugin-{name}");
+            if !has_line(&line) {
+                missing.push(line);
+            }
+            if !listed.contains(feature.as_str()) {
+                missing.push(format!("in builtin-plugins: \"{feature}\","));
+            }
+        };
+        let folders = |dir: &str| {
+            let entries = std::fs::read_dir(root.join(dir)).expect(dir);
+            let dirs = entries.map(|entry| entry.expect("a folder's entry").path());
+            dirs.filter_map(|dir| {
+                let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+                let name = dir.file_name()?.to_str()?.to_owned();
+                Some((name, manifest))
+            })
+            .collect::<Vec<_>>()
+        };
+        for (name, crate_manifest) in folders("crates/plugins") {
+            assert!(
+                has_line_of(&crate_manifest, &format!("name = \"gw-plugin-{name}\"")),
+                "crates/plugins/{name} is named gw-plugin-{name}: its feature, which build.rs registers by that prefix"
+            );
+            want(
+                &name,
+                format!("gw-plugin-{name} = {{ path = \"../plugins/{name}\", optional = true }}"),
+            );
+        }
+        for (name, guest_manifest) in folders("plugins") {
+            if has_line_of(&guest_manifest, "built-in = true") {
+                want(&name, format!("gw-plugin-{name} = [\"wasm-plugins\"]"));
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "crates/gausswerk/Cargo.toml lacks built-in plugins; add:\n{}",
+            missing.join("\n")
+        );
+    }
+
+    /// Whether one of `text`'s lines is `line`, spaces around it aside.
+    fn has_line_of(text: &str, line: &str) -> bool {
+        text.lines().any(|l| l.trim() == line)
     }
 }

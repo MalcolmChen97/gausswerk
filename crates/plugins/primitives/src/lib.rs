@@ -18,6 +18,12 @@ use gw_plugin_kit::widgets::{self, checkbox_line, choice, icon_value, labeled_li
 /// The Primitives plugin.
 pub struct PrimitivesPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    PrimitivesPlugin
+}
+
 impl gw_plugin_api::Plugin for PrimitivesPlugin {
     fn name(&self) -> &str {
         "Primitives"

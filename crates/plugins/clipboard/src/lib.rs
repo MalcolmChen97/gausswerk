@@ -18,6 +18,12 @@ use gw_plugin_kit::widgets::format_count;
 /// The Clipboard plugin.
 pub struct ClipboardPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    ClipboardPlugin
+}
+
 impl gw_plugin_api::Plugin for ClipboardPlugin {
     fn name(&self) -> &str {
         "Clipboard"

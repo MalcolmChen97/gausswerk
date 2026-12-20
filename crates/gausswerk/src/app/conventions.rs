@@ -402,8 +402,8 @@ const TEST_ONLY: &[&str] = &["gw-render"];
 /// each depends on the plugin API (and, for files, gw-io, and for
 /// algorithms others run too, crates in `crates/ops/`) but on no other
 /// crate of the app and no other plugin, and the app reaches them only
-/// through the registry, naming them nowhere but in
-/// [`super::plugins::registry`]. Shared code goes in `gw-plugin-kit`
+/// through the registry, naming them nowhere: build.rs writes
+/// [`super::plugins::registry`]'s list from the features on. Shared code goes in `gw-plugin-kit`
 /// (its `widgets`, say) instead, which itself builds on the plugin API
 /// alone, so it can't grow into a second API reaching into the app. The
 /// ops crates are headless: on gw-core (and other ops crates) alone, gw-io

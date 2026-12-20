@@ -17,12 +17,18 @@ only.
   contract as anyone's would be, so the default build includes the sandbox. Its labels follow
   the camera as before; Fit area, Axis legs and Units only sit in the options bar rather than
   under More.
-- The Scene's Units section is the new Scene plugin's (feature `plugin-scene`), the Scene
+- The Scene's Units section is the new Scene plugin's (feature `gw-plugin-scene`), the Scene
   object's own properties, so a build without Measure still sets the scene's units.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
+- The app's Cargo features for plugins are the plugin crates' names: `gw-plugin-crop` rather
+  than `plugin-crop`, `gw-plugin-example` rather than `example-plugin`, and so on.
 
 ### Plugin API
 
+- **Breaking: the app finds a plugin crate by its name**: name it `gw-plugin-<name>`, give
+  its root a `pub fn plugin() -> impl Plugin`, and make it an optional dependency of
+  `crates/gausswerk`. The app's build script registers it when its feature, the crate's
+  name, is on, in place of a feature of its own and a line in `app/plugins.rs`.
 - **Breaking: a tool, panel or menu item says what it is in one `about()`**, returning a
   `ToolAbout`, `PanelAbout` or `MenuAbout` built from its `new(name)` with `..`, in place
   of a method each: `Tool::name`, `shortcut`, `icon`, `role`, `description`, `keywords`,

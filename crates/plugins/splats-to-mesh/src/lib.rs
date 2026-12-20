@@ -20,6 +20,12 @@ use gw_plugin_kit::widgets::{
 /// The Splats to Mesh plugin.
 pub struct SplatsToMeshPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    SplatsToMeshPlugin
+}
+
 impl gw_plugin_api::Plugin for SplatsToMeshPlugin {
     fn name(&self) -> &str {
         "Splats to Mesh"

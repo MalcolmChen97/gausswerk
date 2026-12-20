@@ -34,6 +34,12 @@ use self::trs::{TrsFields, gizmo_fields, trs_fields};
 /// The Transform plugin.
 pub struct TransformPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    TransformPlugin
+}
+
 impl gw_plugin_api::Plugin for TransformPlugin {
     fn name(&self) -> &str {
         "Transform"

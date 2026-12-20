@@ -8,6 +8,12 @@ mod units;
 /// The Scene plugin.
 pub struct ScenePlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    ScenePlugin
+}
+
 impl gw_plugin_api::Plugin for ScenePlugin {
     fn name(&self) -> &str {
         "Scene"

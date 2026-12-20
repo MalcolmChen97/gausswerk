@@ -25,6 +25,12 @@ use gw_plugin_kit::widgets;
 /// The Select Similar plugin.
 pub struct SimilarPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    SimilarPlugin
+}
+
 impl gw_plugin_api::Plugin for SimilarPlugin {
     fn name(&self) -> &str {
         "Select Similar"

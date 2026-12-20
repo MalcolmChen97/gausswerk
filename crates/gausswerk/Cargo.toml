@@ -11,69 +11,43 @@ default = ["builtin-plugins"]
 # The built-in tools, panels, menu items and formats: a plugin crate each
 # (`crates/plugins/`), or a sandboxed plugin built into the app (Measure),
 # written against the plugin API or the WIT contract only, as a third
-# party's would be. `--no-default-features` builds the bare app, which
-# shows that it doesn't depend on any of them; add some back with e.g.
-# `--features plugin-layers,plugin-formats`.
+# party's would be. A plugin's feature is its crate's name, the optional
+# dependency's own, and build.rs registers each one that's on (a test in
+# `src/app/plugins.rs` says what a new one lacks). `--no-default-features`
+# builds the bare app, which shows that it doesn't depend on any of them;
+# add some back with e.g. `--features gw-plugin-layers,gw-plugin-formats`.
 builtin-plugins = [
-    "plugin-select",
-    "plugin-similar",
-    "plugin-transform",
-    "plugin-align",
-    "plugin-crop",
-    "plugin-lattice",
-    "plugin-paint",
-    "plugin-measure",
-    "plugin-level",
-    "plugin-layers",
-    "plugin-scene",
-    "plugin-primitives",
-    "plugin-fill",
-    "plugin-decimate",
-    "plugin-mesh-to-splats",
-    "plugin-splats-to-mesh",
-    "plugin-outer-shell",
-    "plugin-lighting",
-    "plugin-capture",
-    "plugin-formats",
-    "plugin-clipboard",
-    "plugin-edit-menu",
-    "plugin-attributes",
-    "plugin-view-menu",
-    "plugin-linked",
-    "plugin-output",
+    "gw-plugin-align",
+    "gw-plugin-attributes",
+    "gw-plugin-capture",
+    "gw-plugin-clipboard",
+    "gw-plugin-crop",
+    "gw-plugin-decimate",
+    "gw-plugin-edit-menu",
+    "gw-plugin-fill",
+    "gw-plugin-formats",
+    "gw-plugin-lattice",
+    "gw-plugin-layers",
+    "gw-plugin-level",
+    "gw-plugin-lighting",
+    "gw-plugin-linked",
+    "gw-plugin-measure",
+    "gw-plugin-mesh-to-splats",
+    "gw-plugin-outer-shell",
+    "gw-plugin-output",
+    "gw-plugin-paint",
+    "gw-plugin-primitives",
+    "gw-plugin-scene",
+    "gw-plugin-select",
+    "gw-plugin-similar",
+    "gw-plugin-splats-to-mesh",
+    "gw-plugin-transform",
+    "gw-plugin-view-menu",
 ]
-plugin-select = ["dep:gw-plugin-select"]
-plugin-similar = ["dep:gw-plugin-similar"]
-plugin-transform = ["dep:gw-plugin-transform"]
-plugin-align = ["dep:gw-plugin-align"]
-plugin-crop = ["dep:gw-plugin-crop"]
-plugin-lattice = ["dep:gw-plugin-lattice"]
-plugin-paint = ["dep:gw-plugin-paint"]
 # A sandboxed plugin built into the app (`plugins/measure`, built by
-# scripts/sync.sh into `plugins/measure.wasm`), so on with the sandbox it
-# runs in.
-plugin-measure = ["wasm-plugins"]
-plugin-level = ["dep:gw-plugin-level"]
-plugin-layers = ["dep:gw-plugin-layers"]
-plugin-scene = ["dep:gw-plugin-scene"]
-plugin-primitives = ["dep:gw-plugin-primitives"]
-plugin-fill = ["dep:gw-plugin-fill"]
-plugin-decimate = ["dep:gw-plugin-decimate"]
-plugin-mesh-to-splats = ["dep:gw-plugin-mesh-to-splats"]
-plugin-splats-to-mesh = ["dep:gw-plugin-splats-to-mesh"]
-plugin-outer-shell = ["dep:gw-plugin-outer-shell"]
-plugin-lighting = ["dep:gw-plugin-lighting"]
-plugin-capture = ["dep:gw-plugin-capture"]
-plugin-formats = ["dep:gw-plugin-formats"]
-plugin-clipboard = ["dep:gw-plugin-clipboard"]
-plugin-edit-menu = ["dep:gw-plugin-edit-menu"]
-plugin-attributes = ["dep:gw-plugin-attributes"]
-plugin-view-menu = ["dep:gw-plugin-view-menu"]
-plugin-linked = ["dep:gw-plugin-linked"]
-plugin-output = ["dep:gw-plugin-output"]
-# Plugins beyond the built-in tools, each a crate of its own (see
-# docs/plugins.md). Turn one on with e.g. `cargo run --features example-plugin`.
-example-plugin = ["dep:gw-plugin-example"]
+# scripts/sync.sh into `plugins/measure.wasm`), named as a plugin crate
+# would be, and on with the sandbox it runs in.
+gw-plugin-measure = ["wasm-plugins"]
 # Loads sandboxed plugins (WebAssembly components) at start-up: from a folder
 # on the desktop, from the browser's storage for the site on the web (which
 # adds the engine, wcmp, to the bundle). See "Sandboxed plugins" in
@@ -98,32 +72,35 @@ gw-op-collision.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 gw-threads.workspace = true
-gw-plugin-example = { workspace = true, optional = true }
-gw-plugin-select = { workspace = true, optional = true }
-gw-plugin-similar = { workspace = true, optional = true }
-gw-plugin-transform = { workspace = true, optional = true }
-gw-plugin-align = { workspace = true, optional = true }
-gw-plugin-crop = { workspace = true, optional = true }
-gw-plugin-lattice = { workspace = true, optional = true }
-gw-plugin-paint = { workspace = true, optional = true }
-gw-plugin-level = { workspace = true, optional = true }
-gw-plugin-layers = { workspace = true, optional = true }
-gw-plugin-scene = { workspace = true, optional = true }
-gw-plugin-primitives = { workspace = true, optional = true }
-gw-plugin-fill = { workspace = true, optional = true }
-gw-plugin-decimate = { workspace = true, optional = true }
-gw-plugin-mesh-to-splats = { workspace = true, optional = true }
-gw-plugin-splats-to-mesh = { workspace = true, optional = true }
-gw-plugin-outer-shell = { workspace = true, optional = true }
-gw-plugin-lighting = { workspace = true, optional = true }
-gw-plugin-capture = { workspace = true, optional = true }
-gw-plugin-formats = { workspace = true, optional = true }
-gw-plugin-clipboard = { workspace = true, optional = true }
-gw-plugin-edit-menu = { workspace = true, optional = true }
-gw-plugin-attributes = { workspace = true, optional = true }
-gw-plugin-view-menu = { workspace = true, optional = true }
-gw-plugin-linked = { workspace = true, optional = true }
-gw-plugin-output = { workspace = true, optional = true }
+# The plugins, a feature each (see `[features]`). Plugins beyond the
+# built-in tools, each a crate of its own (see docs/plugins.md), are turned on
+# by name: `cargo run --features gw-plugin-example`.
+gw-plugin-example = { path = "../gw-plugin-example", optional = true }
+gw-plugin-align = { path = "../plugins/align", optional = true }
+gw-plugin-attributes = { path = "../plugins/attributes", optional = true }
+gw-plugin-capture = { path = "../plugins/capture", optional = true }
+gw-plugin-clipboard = { path = "../plugins/clipboard", optional = true }
+gw-plugin-crop = { path = "../plugins/crop", optional = true }
+gw-plugin-decimate = { path = "../plugins/decimate", optional = true }
+gw-plugin-edit-menu = { path = "../plugins/edit-menu", optional = true }
+gw-plugin-fill = { path = "../plugins/fill", optional = true }
+gw-plugin-formats = { path = "../plugins/formats", optional = true }
+gw-plugin-lattice = { path = "../plugins/lattice", optional = true }
+gw-plugin-layers = { path = "../plugins/layers", optional = true }
+gw-plugin-level = { path = "../plugins/level", optional = true }
+gw-plugin-lighting = { path = "../plugins/lighting", optional = true }
+gw-plugin-linked = { path = "../plugins/linked", optional = true }
+gw-plugin-mesh-to-splats = { path = "../plugins/mesh-to-splats", optional = true }
+gw-plugin-outer-shell = { path = "../plugins/outer-shell", optional = true }
+gw-plugin-output = { path = "../plugins/output", optional = true }
+gw-plugin-paint = { path = "../plugins/paint", optional = true }
+gw-plugin-primitives = { path = "../plugins/primitives", optional = true }
+gw-plugin-scene = { path = "../plugins/scene", optional = true }
+gw-plugin-select = { path = "../plugins/select", optional = true }
+gw-plugin-similar = { path = "../plugins/similar", optional = true }
+gw-plugin-splats-to-mesh = { path = "../plugins/splats-to-mesh", optional = true }
+gw-plugin-transform = { path = "../plugins/transform", optional = true }
+gw-plugin-view-menu = { path = "../plugins/view-menu", optional = true }
 # Builds without debug assertions (release, dist) leave out the debug and
 # trace logging of every crate (wgpu's, naga's, wasmtime's): ~1 MB natively.
 log = { version = "0.4.34", features = ["release_max_level_info"] }

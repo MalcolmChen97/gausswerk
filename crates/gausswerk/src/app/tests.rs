@@ -65,7 +65,7 @@ mod rails;
 mod sections;
 mod selection;
 mod shell;
-#[cfg(any(feature = "example-plugin", feature = "wasm-plugins"))]
+#[cfg(any(feature = "gw-plugin-example", feature = "wasm-plugins"))]
 mod third_party_plugins;
 mod tools;
 mod transform;

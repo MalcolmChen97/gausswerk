@@ -73,24 +73,24 @@ Each kind has its `register_*`: besides those three, `register_format` (splats),
 
 To load it:
 
-1. Root `Cargo.toml`, under `[workspace.dependencies]`:
-   `gw-my-plugin = { path = "crates/plugins/my-plugin" }` (crates in `crates/plugins/`
-   are workspace members already).
-2. `crates/gausswerk/Cargo.toml`: an optional dependency and a feature:
-   ```toml
-   [features]
-   my-plugin = ["dep:gw-my-plugin"]
-
-   [dependencies]
-   gw-my-plugin = { workspace = true, optional = true }
-   ```
-3. `crates/gausswerk/src/app/plugins.rs`, in `registry()`:
+1. Name the crate `gw-plugin-<name>` (here `gw-plugin-my-plugin`), and hand the app
+   the plugin from its root:
    ```rust
-   #[cfg(feature = "my-plugin")]
-   registry.register(gw_my_plugin::MyPlugin);
+   pub fn plugin() -> impl Plugin {
+       MyPlugin
+   }
    ```
+2. `crates/gausswerk/Cargo.toml`: an optional dependency on it:
+   ```toml
+   [dependencies]
+   gw-plugin-my-plugin = { path = "../plugins/my-plugin", optional = true }
+   ```
+   Its name is its feature: the app's build script registers each `gw-plugin-*` crate
+   whose feature is on. Crates in `crates/plugins/` are workspace members already; a
+   built-in one is also listed in the app's default `builtin-plugins` (a test says what
+   one lacks).
 
-Then `cargo run --features my-plugin`. Help → Plugins lists what each plugin added.
+Then `cargo run --features gw-plugin-my-plugin`. Help → Plugins lists what each plugin added.
 
 ### Across releases
 
@@ -808,8 +808,8 @@ In `gw-plugin-kit`:
 - End-to-end tests run the real app with `egui_kittest`, in
   `crates/gausswerk/src/app/tests/`. Put yours behind your feature, as
   `the_example_plugins_panels_and_menu_item_work` does, and run them with
-  `cargo test -p gausswerk --features my-plugin`. See `docs/notes/testing.md`.
-- `cargo clippy --workspace --all-targets --features gausswerk/my-plugin` and
+  `cargo test -p gausswerk --features gw-plugin-my-plugin`. See `docs/notes/testing.md`.
+- `cargo clippy --workspace --all-targets --features gausswerk/gw-plugin-my-plugin` and
   `scripts/fmt.sh` before you send it in.
 
 ## Sandboxed plugins
@@ -1126,7 +1126,7 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
 - egui is 0.36, whose API differs from most examples online; see the notes in
   `AGENTS.md`.
 - The web build is part of the app: check it with `cargo check --target
-  wasm32-unknown-unknown -p gausswerk --features my-plugin`. There are no folders, memory
+  wasm32-unknown-unknown -p gausswerk --features gw-plugin-my-plugin`. There are no folders, memory
   is capped at 4 GB, and `std::thread` doesn't work: use rayon for parallel loops, and
   don't lock a `Mutex` (or wait on a `OnceLock` or channel) in a loop the UI thread runs,
   since its pieces run on workers and the browser traps a UI thread that waits.

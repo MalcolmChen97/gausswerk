@@ -6,8 +6,8 @@
 //! three file formats (splats, a mesh and whole scenes).
 //! See `docs/plugins.md`.
 //!
-//! The app loads it with its `example-plugin` Cargo feature:
-//! `cargo run --features example-plugin`.
+//! The app loads it with its Cargo feature, the crate's name:
+//! `cargo run --features gw-plugin-example`.
 
 mod halve_menu_item;
 mod height_panel;
@@ -32,6 +32,12 @@ pub use self::xyz_scene_format::XyzSceneFormat;
 /// The plugin: what the app registers. A unit struct is enough when the
 /// plugin has no state of its own; what it registers keeps its own.
 pub struct Example;
+
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    Example
+}
 
 impl Plugin for Example {
     fn name(&self) -> &str {

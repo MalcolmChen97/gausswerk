@@ -37,6 +37,12 @@ use self::stamping::Stamping;
 /// The Paint plugin.
 pub struct PaintPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    PaintPlugin
+}
+
 impl gw_plugin_api::Plugin for PaintPlugin {
     fn name(&self) -> &str {
         "Paint"

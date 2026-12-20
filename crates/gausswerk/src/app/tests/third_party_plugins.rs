@@ -5,7 +5,7 @@ use super::*;
 
 /// The example Probe tool's pins stay drawn after switching away from it
 /// ([`gw_plugin_api::Tool::viewport_overlay`]).
-#[cfg(feature = "example-plugin")]
+#[cfg(feature = "gw-plugin-example")]
 #[test]
 fn an_inactive_tool_draws_its_overlay() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
@@ -52,8 +52,8 @@ fn an_inactive_tool_draws_its_overlay() {
 
 /// The example plugin's panels and menu item, end to end: commands and a
 /// Properties section like built-in ones, their edits undoable. (`cargo test --features
-/// example-plugin`.)
-#[cfg(feature = "example-plugin")]
+/// gw-plugin-example`.)
+#[cfg(feature = "gw-plugin-example")]
 #[test]
 fn the_example_plugins_panels_and_menu_item_work() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
@@ -165,7 +165,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
 /// The example's Height Filter panel: a WGSL rule run on the GPU, counting
 /// without selecting, then selecting; values worked out per splat; colors
 /// drawn by them; and a plane drawn in the scene while the command is open.
-#[cfg(feature = "example-plugin")]
+#[cfg(feature = "gw-plugin-example")]
 fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     // The grid is the plane z = 0,
     // y from -1 to 1; the default up axis is -Y.
@@ -273,7 +273,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
 
 /// The example plugin's project format: a file of two layers and a camera
 /// opens as a scene, and File → "Export scene as" offers it.
-#[cfg(feature = "example-plugin")]
+#[cfg(feature = "gw-plugin-example")]
 #[test]
 fn the_example_project_format_opens_a_scene() {
     let mut harness = or_skip!(harness());

@@ -14,6 +14,12 @@ use gw_plugin_api::{
 /// The Edit Menu plugin.
 pub struct EditMenuPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    EditMenuPlugin
+}
+
 impl gw_plugin_api::Plugin for EditMenuPlugin {
     fn name(&self) -> &str {
         "Edit Menu"

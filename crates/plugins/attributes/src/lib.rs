@@ -30,6 +30,12 @@ use self::histogram::{Grab, HistogramView, histogram_ui};
 /// The Select by Attributes plugin.
 pub struct AttributesPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    AttributesPlugin
+}
+
 impl gw_plugin_api::Plugin for AttributesPlugin {
     fn name(&self) -> &str {
         "Select by Attributes"

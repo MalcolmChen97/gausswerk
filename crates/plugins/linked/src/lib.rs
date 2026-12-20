@@ -22,6 +22,12 @@ use crate::graph::{Graph, Touching, bit};
 /// The Linked Selection plugin.
 pub struct LinkedPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    LinkedPlugin
+}
+
 impl gw_plugin_api::Plugin for LinkedPlugin {
     fn name(&self) -> &str {
         "Linked Selection"

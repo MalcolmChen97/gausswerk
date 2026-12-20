@@ -21,6 +21,12 @@ use gw_plugin_api::{
 /// The File Formats plugin.
 pub struct FormatsPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    FormatsPlugin
+}
+
 impl gw_plugin_api::Plugin for FormatsPlugin {
     fn name(&self) -> &str {
         "File Formats"

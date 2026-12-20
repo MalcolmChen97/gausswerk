@@ -41,10 +41,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
-| `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
+| `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (also gwcli), `gw-op-collision` (the app's walk mode). |
-| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `example-plugin`). |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK), `plugins/wasm-minimal` (raw wit-bindgen) and `plugins/wasm-go` (Go, componentize-go; tested from its build in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `plugin-measure`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
+| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `gw-plugin-example`). |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK), `plugins/wasm-minimal` (raw wit-bindgen) and `plugins/wasm-go` (Go, componentize-go; tested from its build in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core`, `gw-io` and `ops/*`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
@@ -67,8 +67,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Every edit goes through the command/undo system so all plugins get undo for free.
 - Built-in features are plugins with a third party's seams: a crate in `crates/plugins/`
   depending on `gw-plugin-api` and `gw-plugin-kit` only (plus a library like `gw-io` if it
-  needs one), never on another plugin or the app; the app names them only in
-  `app/plugins.rs::registry()`. Tests in `app/conventions.rs` check this and its kin:
+  needs one), never on another plugin or the app; the app names them only as optional
+  dependencies, whose features its build script registers (`app/plugins.rs`). Tests in `app/conventions.rs` check this and its kin:
   the crates' dependencies, the libraries plugins link, the ops the app runs itself
   (`APP_OPS`), no globals or downcasts in plugin code, no plugin item named by the app,
   shared modules having two users, the plugin guide covering the API.

@@ -67,7 +67,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy, the app with its optional features
-        run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,example-plugin -- -D warnings
+        run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,gw-plugin-example -- -D warnings
       - name: Clippy, the web build
         run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
       - name: Clippy, sandboxed plugins on the web's engine (wcmp)
@@ -79,13 +79,13 @@ jobs:
       - name: Generated files are current
         run: scripts/sync.sh --check
       - name: Docs' links
-        run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin
+        run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/gw-plugin-example
         env:
           RUSTDOCFLAGS: -D warnings
       # One build for both: the workspace's tests, and the app's with sandboxed and
       # example plugins (the app's tests are GPU tests, so most of them skip here).
       - name: Tests
-        run: cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/example-plugin
+        run: cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/gw-plugin-example
       # The web's host code for sandboxed plugins, on wcmp over wasmtime: the browser's
       # engine differs from wasmtime in what it accepts.
       - name: Tests, sandboxed plugins on the web's engine (wcmp, natively)

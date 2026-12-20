@@ -13,6 +13,12 @@ use gw_plugin_api::{
 /// The View Menu plugin.
 pub struct ViewMenuPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    ViewMenuPlugin
+}
+
 impl gw_plugin_api::Plugin for ViewMenuPlugin {
     fn name(&self) -> &str {
         "View Menu"

@@ -12,6 +12,12 @@ mod volume;
 /// The Crop plugin.
 pub struct CropPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    CropPlugin
+}
+
 impl gw_plugin_api::Plugin for CropPlugin {
     fn name(&self) -> &str {
         "Crop"

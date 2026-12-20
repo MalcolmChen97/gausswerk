@@ -20,6 +20,12 @@ use gw_plugin_kit::{PerEdit, active_mesh_layer};
 /// The Mesh to Splats plugin.
 pub struct MeshToSplatsPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    MeshToSplatsPlugin
+}
+
 impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
     fn name(&self) -> &str {
         "Mesh to Splats"

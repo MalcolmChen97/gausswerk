@@ -23,6 +23,12 @@ use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibili
 /// The Outer Shell plugin.
 pub struct OuterShellPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    OuterShellPlugin
+}
+
 impl gw_plugin_api::Plugin for OuterShellPlugin {
     fn name(&self) -> &str {
         "Outer Shell"

@@ -17,6 +17,12 @@ use crate::fill::{FillSettings, FillSource};
 /// The Fill Holes plugin.
 pub struct FillPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    FillPlugin
+}
+
 impl gw_plugin_api::Plugin for FillPlugin {
     fn name(&self) -> &str {
         "Fill Holes"

@@ -29,6 +29,12 @@ use self::rename::{Renaming, Row};
 /// The Layers plugin.
 pub struct LayersPlugin;
 
+/// The plugin, as the app registers it: its build script calls
+/// `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl gw_plugin_api::Plugin {
+    LayersPlugin
+}
+
 impl gw_plugin_api::Plugin for LayersPlugin {
     fn name(&self) -> &str {
         "Layers"

@@ -27,7 +27,7 @@ docs, and comments where the reason for a choice isn't obvious. Open work is in
 
 | You're adding | It goes in |
 |---|---|
-| A tool, panel, menu item, file format or GPU filter | A plugin crate of its own in `crates/plugins/` (`gw-plugin-<name>`, Cargo feature `plugin-<name>`), registered in `crates/gausswerk/src/app/plugins.rs::registry()`. Start from `crates/gw-plugin-example`. |
+| A tool, panel, menu item, file format or GPU filter | A plugin crate of its own in `crates/plugins/` (`gw-plugin-<name>`, also its Cargo feature), an optional dependency of `crates/gausswerk` listed in its `builtin-plugins` (a test says what a new one lacks), which its build script registers. Start from `crates/gw-plugin-example`. |
 | Its algorithm | A module of that plugin crate that doesn't use egui (like `plugins/fill/src/fill.rs`). |
 | An algorithm more than one crate runs (the CLI, the app, another crate's tests) | A crate of its own in `crates/ops/` (`gw-op-<name>`), on `gw-core` alone. |
 | Code two plugins share, or a plugin and the app | `gw-plugin-kit`, written on the plugin API's public items. |

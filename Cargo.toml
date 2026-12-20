@@ -90,35 +90,8 @@ gw-io = { path = "crates/gw-io" }
 gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
 gw-plugin-kit = { path = "crates/gw-plugin-kit" }
-gw-plugin-example = { path = "crates/gw-plugin-example" }
 gw-plugin-wasm = { path = "crates/gw-plugin-wasm" }
 gw-threads = { path = "crates/gw-threads" }
-# The built-in plugins.
-gw-plugin-select = { path = "crates/plugins/select" }
-gw-plugin-similar = { path = "crates/plugins/similar" }
-gw-plugin-transform = { path = "crates/plugins/transform" }
-gw-plugin-align = { path = "crates/plugins/align" }
-gw-plugin-crop = { path = "crates/plugins/crop" }
-gw-plugin-lattice = { path = "crates/plugins/lattice" }
-gw-plugin-paint = { path = "crates/plugins/paint" }
-gw-plugin-level = { path = "crates/plugins/level" }
-gw-plugin-scene = { path = "crates/plugins/scene" }
-gw-plugin-layers = { path = "crates/plugins/layers" }
-gw-plugin-primitives = { path = "crates/plugins/primitives" }
-gw-plugin-fill = { path = "crates/plugins/fill" }
-gw-plugin-decimate = { path = "crates/plugins/decimate" }
-gw-plugin-mesh-to-splats = { path = "crates/plugins/mesh-to-splats" }
-gw-plugin-splats-to-mesh = { path = "crates/plugins/splats-to-mesh" }
-gw-plugin-outer-shell = { path = "crates/plugins/outer-shell" }
-gw-plugin-lighting = { path = "crates/plugins/lighting" }
-gw-plugin-capture = { path = "crates/plugins/capture" }
-gw-plugin-formats = { path = "crates/plugins/formats" }
-gw-plugin-clipboard = { path = "crates/plugins/clipboard" }
-gw-plugin-edit-menu = { path = "crates/plugins/edit-menu" }
-gw-plugin-attributes = { path = "crates/plugins/attributes" }
-gw-plugin-view-menu = { path = "crates/plugins/view-menu" }
-gw-plugin-linked = { path = "crates/plugins/linked" }
-gw-plugin-output = { path = "crates/plugins/output" }
 # The headless algorithms.
 gw-op-collision = { path = "crates/ops/collision" }
 gw-op-decimate = { path = "crates/ops/decimate" }
