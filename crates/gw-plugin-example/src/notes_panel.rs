@@ -7,7 +7,7 @@
 //! everything else, and marks the project as having unsaved changes.
 
 use gw_plugin_api::gw_core::Edit;
-use gw_plugin_api::{EditorContext, Panel, PanelAbout, PanelKind, Section, egui};
+use gw_plugin_api::{EditorContext, Panel, PanelAbout, PanelKind, Section, SectionRow, egui};
 
 /// Where the note is kept in a layer's plugin data.
 pub const NOTE_KEY: &str = "example/note";
@@ -33,12 +33,16 @@ impl Panel for NotesPanel {
         }
     }
 
-    /// A dot on its row while the layer has a note.
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
         let doc = ctx.document();
-        doc.layers()
-            .get(doc.active_layer())
-            .is_some_and(|layer| layer.plugin_data.contains_key(NOTE_KEY))
+        SectionRow {
+            // A dot while the layer has a note.
+            edited: doc
+                .layers()
+                .get(doc.active_layer())
+                .is_some_and(|layer| layer.plugin_data.contains_key(NOTE_KEY)),
+            ..SectionRow::default()
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

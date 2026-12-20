@@ -17,8 +17,8 @@ use gw_io::capture::{
 };
 use gw_plugin_api::{
     AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuAbout, MenuItem,
-    OverlayContext, Panel, PanelAbout, PanelKind, Registry, Section, SectionGroup, ViewOutput,
-    ViewRequest, egui, glam, gw_core, serde_json,
+    OverlayContext, Panel, PanelAbout, PanelKind, Registry, Section, SectionGroup, SectionRow,
+    ViewOutput, ViewRequest, egui, glam, gw_core, serde_json,
 };
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::{Slot, overlay};
@@ -306,17 +306,23 @@ impl Panel for CapturePanel {
         }
     }
 
-    /// How many cameras the capture has, or "None".
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
         let doc = ctx.document();
-        let layer = doc.layers().get(doc.active_layer())?;
-        Some(match &layer.capture {
-            Some(capture) => match capture.views.len() {
-                1 => "1 camera".into(),
-                n => format!("{} cameras", widgets::format_count(n)),
-            },
-            None => "None".into(),
-        })
+        // How many cameras the capture has, or "None".
+        let summary = doc
+            .layers()
+            .get(doc.active_layer())
+            .map(|layer| match &layer.capture {
+                Some(capture) => match capture.views.len() {
+                    1 => "1 camera".into(),
+                    n => format!("{} cameras", widgets::format_count(n)),
+                },
+                None => "None".into(),
+            });
+        SectionRow {
+            summary,
+            ..SectionRow::default()
+        }
     }
 
     fn save_settings(&self) -> Option<String> {

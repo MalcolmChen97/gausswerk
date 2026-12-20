@@ -532,7 +532,8 @@ fn note_row(app: &mut App) -> (Option<String>, bool, bool) {
         .find(|p| p.about().name == "Layer Note")
         .unwrap();
     with_context(doc, actions, |ctx| {
-        (panel.summary(&ctx), panel.edited(&ctx), panel.can_reset())
+        let row = panel.row(&ctx);
+        (row.summary, row.edited, row.resettable)
     })
 }
 

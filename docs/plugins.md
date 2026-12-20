@@ -254,11 +254,11 @@ and is a command's button on the commands rail.
   (of the scene, not of a layer), or the scene as a whole (the tree's first row, whose sections are the lighting);
   `ctx.set_active_object` picks one, and `ctx.show_panel` on a section picks one it
   applies to if the active one isn't. A section is a row that opens below it, one at a
-  time, so a closed row should say what a glance needs: `Panel::summary` puts a fact at
-  its right end, a word or a number ("8 cameras", "None"), never a description of the
-  settings; `Panel::edited` puts a dot on it while the section isn't at its defaults, which
-  resets the section when clicked if `Panel::can_reset` (`Panel::reset` makes the edit, one undo
-  step named "Reset" and the title);
+  time, so a closed row should say what a glance needs, which `Panel::row` returns as a
+  `SectionRow`: its `summary` puts a fact at its right end, a word or a number ("8
+  cameras", "None"), never a description of the settings; `edited` puts a dot on it while
+  the section isn't at its defaults, which resets the section when clicked if it's
+  `resettable` (`Panel::reset` makes the edit, one undo step named "Reset" and the title);
   `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle_default`,
   which marks one that isn't at its default as the dot marks the section;
   `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui

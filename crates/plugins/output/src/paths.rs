@@ -14,7 +14,7 @@ use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuAbout, MenuItem,
     OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
-    ToolContext, icons,
+    SectionRow, ToolContext, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -649,9 +649,12 @@ impl Panel for PathSection {
         }
     }
 
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        let path = ctx.document().paths().get(active_path(ctx)?)?;
-        Some(format!("{:.1} s", path.duration))
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        let path = active_path(ctx).and_then(|i| ctx.document().paths().get(i));
+        SectionRow {
+            summary: path.map(|path| format!("{:.1} s", path.duration)),
+            ..SectionRow::default()
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

@@ -13,7 +13,7 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{
     Answer, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Section,
-    ToolContext, ViewInfo, egui, icons,
+    SectionRow, ToolContext, ViewInfo, egui, icons,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
@@ -199,16 +199,12 @@ impl Panel for WasmPanel {
         }
     }
 
-    fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
-        self.row.summary.clone()
-    }
-
-    fn edited(&self, _ctx: &EditorContext<'_>) -> bool {
-        self.row.edited
-    }
-
-    fn can_reset(&self) -> bool {
-        self.row.resettable
+    fn row(&self, _ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            summary: self.row.summary.clone(),
+            edited: self.row.edited,
+            resettable: self.row.resettable,
+        }
     }
 
     fn reset(&mut self, _ctx: &mut EditorContext<'_>) {

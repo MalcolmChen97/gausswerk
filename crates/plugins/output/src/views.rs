@@ -10,7 +10,7 @@ use gw_plugin_api::gw_core::saved_view::SavedView;
 use gw_plugin_api::{
     ActiveObject, Answer, AppliesTo, CameraMove, EditorContext, Menu, MenuAbout, MenuItem,
     OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
-    ToolContext, egui, icons,
+    SectionRow, ToolContext, egui, icons,
 };
 use gw_plugin_kit::widgets;
 
@@ -205,13 +205,18 @@ impl Panel for ViewSection {
         }
     }
 
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        let pose = ctx.document().views().get(active_view(ctx)?)?.pose;
-        Some(if pose.orthographic {
-            "Orthographic".into()
-        } else {
-            format!("{:.0}°", pose.fov_y.to_degrees())
-        })
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        let pose = active_view(ctx).and_then(|i| ctx.document().views().get(i));
+        SectionRow {
+            summary: pose.map(|view| {
+                if view.pose.orthographic {
+                    "Orthographic".into()
+                } else {
+                    format!("{:.0}°", view.pose.fov_y.to_degrees())
+                }
+            }),
+            ..SectionRow::default()
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

@@ -15,33 +15,17 @@ pub trait Panel {
     /// the rest, read whenever they're shown.
     fn about(&self) -> PanelAbout<'_>;
 
-    /// For a section ([`PanelKind::Section`]): a fact at the right end of
-    /// its row, a word or a number ("8 cameras", "None"), never a summary
-    /// of its settings. `None` (the default): no text. Asked every frame
-    /// the section is drawn, so keep it cheap.
-    fn summary(&self, _ctx: &EditorContext<'_>) -> Option<String> {
-        None
+    /// For a section ([`PanelKind::Section`]): what its row shows besides
+    /// its title and [`Self::row_ui`]'s controls. Asked every frame the
+    /// section is drawn, so keep it cheap. Nothing by default.
+    fn row(&self, _ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow::default()
     }
 
-    /// For a section: whether its settings for what it's about (the active
-    /// object, the selection) aren't at their defaults: the app puts a dot on
-    /// its row, so a glance finds what was changed. Asked every frame a
-    /// section is drawn, so keep it cheap. `false` by default.
-    fn edited(&self, _ctx: &EditorContext<'_>) -> bool {
-        false
-    }
-
-    /// For a section: whether [`Self::reset`] puts it back at its
-    /// defaults, which makes the dot on its row a button that does. `false`
-    /// by default: the dot only marks it.
-    fn can_reset(&self) -> bool {
-        false
-    }
-
-    /// For a section that [`Self::can_reset`]: puts what it's about back at
-    /// the defaults [`Self::edited`] compares with, as one undo step named
-    /// "Reset" and its title. Called when its row's dot is clicked, while
-    /// it's [`Self::edited`] and edits can be made.
+    /// For a section whose row is [`SectionRow::resettable`]: puts what
+    /// it's about back at the defaults [`SectionRow::edited`] compares
+    /// with, as one undo step named "Reset" and its title. Called when its
+    /// row's dot is clicked, while it's edited and edits can be made.
     fn reset(&mut self, _ctx: &mut EditorContext<'_>) {}
 
     /// For a section: small controls on its row, at its right end before
@@ -152,6 +136,23 @@ pub trait Panel {
     fn on_events(&mut self, _events: &[AppEvent]) {}
 }
 
+/// What a section's row shows besides its title ([`Panel::row`]). Build
+/// it with `..SectionRow::default()`, so a field added later keeps its
+/// default: `SectionRow { edited: true, ..SectionRow::default() }`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SectionRow {
+    /// A fact at the right end of the row, a word or a number ("8
+    /// cameras", "None"), never a summary of its settings. `None`: no text.
+    pub summary: Option<String>,
+    /// Whether its settings for what it's about (the active object, the
+    /// selection) aren't at their defaults: the app puts a dot on its row,
+    /// so a glance finds what was changed.
+    pub edited: bool,
+    /// Whether [`Panel::reset`] puts it back at its defaults, which makes
+    /// the dot a button that does. `false`: the dot only marks it.
+    pub resettable: bool,
+}
+
 /// What a panel is ([`Panel::about`]): how the app names and shows it,
 /// and where. Build it from [`PanelAbout::new`] with `..`, so a field added
 /// later keeps its default:
@@ -200,8 +201,8 @@ pub enum PanelKind {
     /// worked on (a layer, a node, a crop volume, the scene, the
     /// selection), so it's found in one place: a row among the active
     /// object's sections in the context area that opens it, one at a
-    /// time. The row shows its title, a dot while it's [`Panel::edited`],
-    /// then its [`Panel::row_ui`] and [`Panel::summary`], so a closed row
+    /// time. The row shows its title, a dot while it's [`SectionRow::edited`],
+    /// then its [`Panel::row_ui`] and [`SectionRow::summary`], so a closed row
     /// can be read. Where it goes and which objects it's for: the
     /// [`Section`].
     Section(Section),

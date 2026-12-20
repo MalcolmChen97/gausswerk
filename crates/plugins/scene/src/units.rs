@@ -5,8 +5,8 @@
 
 use gw_core::Edit;
 use gw_plugin_api::{
-    AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, egui, gw_core,
-    icons,
+    AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, SectionRow,
+    egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::value_line;
 
@@ -42,23 +42,20 @@ impl Panel for UnitsSection {
         }
     }
 
-    /// A unit's length, or that it isn't known.
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        Some(match ctx.document().units_per_meter() {
-            Some(units) => format!(
-                "1 unit = {}",
-                gw_plugin_kit::widgets::format_length(1.0, Some(units))
-            ),
-            None => "Not set".to_owned(),
-        })
-    }
-
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.document().units_per_meter().is_some()
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        let units = ctx.document().units_per_meter();
+        SectionRow {
+            // A unit's length, or that it isn't known.
+            summary: Some(match units {
+                Some(units) => format!(
+                    "1 unit = {}",
+                    gw_plugin_kit::widgets::format_length(1.0, Some(units))
+                ),
+                None => "Not set".to_owned(),
+            }),
+            edited: units.is_some(),
+            resettable: true,
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {

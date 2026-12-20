@@ -71,7 +71,7 @@ pub use self::menu::{BarButton, ClipboardCommand, Menu, MenuAbout, MenuItem};
 pub use self::overlay::ScenePainter;
 pub use self::panel::{
     ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, Section,
-    SectionGroup,
+    SectionGroup, SectionRow,
 };
 pub use self::registry::{PluginInfo, Registry};
 pub use self::request::{

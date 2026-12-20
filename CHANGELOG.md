@@ -33,6 +33,10 @@ only.
   `disabled_hint` (now `why_disabled`). `description` and `why_disabled` are `&str`, empty
   for none, rather than an `Option`.
 - **Breaking: `Tool::hint` is `Tool::instructions`**, as it says how to use the tool.
+- **Breaking: a section says what its row shows in one `Panel::row`**, returning a
+  `SectionRow` built with `..SectionRow::default()`, in place of `Panel::summary`,
+  `Panel::edited` and `Panel::can_reset`: their values are its `summary`, `edited` and
+  `resettable`.
 - **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer

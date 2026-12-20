@@ -22,8 +22,8 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Role, Section,
-    SectionGroup, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey, TransformTarget, egui,
-    glam, gw_core, icons,
+    SectionGroup, SectionRow, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey,
+    TransformTarget, egui, glam, gw_core, icons,
 };
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
@@ -635,36 +635,34 @@ impl Panel for TransformPanel {
         false
     }
 
-    /// With a selection, that it moves the selection rather than the
-    /// layer. How much is selected is the selection bar's to say.
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        let layer = node::NodeRef::active(ctx.active_object()).is_none();
-        (layer && ctx.target().is_selection()).then(|| "The selection".into())
-    }
-
-    /// With a selection, a field being edited; else the active layer
-    /// moved, turned or scaled. A node's transform is where its file put
-    /// it, which isn't a default.
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        if node::NodeRef::active(ctx.active_object()).is_some() {
-            return false;
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        let node = node::NodeRef::active(ctx.active_object()).is_some();
+        let selection = ctx.target().is_selection();
+        // With a selection, a field being edited; else the active layer
+        // moved, turned or scaled. A node's transform is where its file put
+        // it, which isn't a default.
+        let edited = if node {
+            false
+        } else if selection {
+            self.relative != TrsFields::IDENTITY
+        } else {
+            let doc = ctx.document();
+            doc.layers()
+                .get(doc.active_layer())
+                .is_some_and(|layer| layer.transform != Trs::IDENTITY)
+        };
+        SectionRow {
+            // With a selection, that it moves the selection rather than the
+            // layer. How much is selected is the selection bar's to say.
+            summary: (!node && selection).then(|| "The selection".into()),
+            edited,
+            resettable: true,
         }
-        if ctx.target().is_selection() {
-            return self.relative != TrsFields::IDENTITY;
-        }
-        let doc = ctx.document();
-        doc.layers()
-            .get(doc.active_layer())
-            .is_some_and(|layer| layer.transform != Trs::IDENTITY)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
     }
 
     /// With a selection, the field being edited back to no change; else the active layer back
     /// where it was loaded. (Never asked for a node, which isn't
-    /// [`Self::edited`].)
+    /// edited.)
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
         if ctx.target().is_selection() {
             self.relative = TrsFields::IDENTITY;

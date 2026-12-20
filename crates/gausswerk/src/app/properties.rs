@@ -177,16 +177,17 @@ fn section_row(
     ui.painter().galley(name.min, galley.clone(), text);
     ui.painter()
         .galley(name.min + egui::vec2(0.4, 0.0), galley, text);
-    if panel.edited(ctx) {
+    let shows = panel.row(ctx);
+    if shows.edited {
         edited_dot(
             ui,
             (title, name.right() + 9.0, rect.center().y),
+            shows.resettable,
             held,
             panel,
             ctx,
         );
     }
-    let summary = panel.summary(ctx);
     let right = egui::Rect::from_min_max(egui::pos2(name.right() + 20.0, rect.top()), rect.max);
     ui.scope_builder(
         egui::UiBuilder::new()
@@ -205,7 +206,7 @@ fn section_row(
             if let Some(why) = held {
                 controls.response.on_disabled_hover_text(why);
             }
-            if let Some(summary) = summary {
+            if let Some(summary) = shows.summary {
                 ui.add(egui::Label::new(egui::RichText::new(summary).weak()).truncate());
             }
         },
@@ -220,13 +221,14 @@ fn section_row(
 fn edited_dot(
     ui: &mut egui::Ui,
     (title, x, y): (&str, f32, f32),
+    resettable: bool,
     held: Option<&str>,
     panel: &mut dyn Panel,
     ctx: &mut EditorContext<'_>,
 ) {
     let dot = egui::pos2(x, y);
     let at = egui::Rect::from_center_size(dot, egui::vec2(16.0, 16.0));
-    let resets = panel.can_reset() && held.is_none();
+    let resets = resettable && held.is_none();
     let sense = if resets {
         egui::Sense::click()
     } else {
@@ -245,7 +247,7 @@ fn edited_dot(
     } else {
         ui.painter().circle_filled(dot, 3.0, accent);
     }
-    if !panel.can_reset() {
+    if !resettable {
         response.on_hover_text("Changed from its defaults.");
         return;
     }

@@ -14,8 +14,8 @@ use gw_core::{Document, Edit};
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
     Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
-    OpenMode, Panel, PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, ViewOutput,
-    ViewRequest, egui, gw_core, icons,
+    OpenMode, Panel, PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, SectionRow,
+    ViewOutput, ViewRequest, egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
 use gw_plugin_kit::{PerEdit, Slot};
@@ -218,21 +218,17 @@ impl Panel for EnvironmentSection {
         }
     }
 
-    /// The environment's name.
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        Some(
-            ctx.environment()
-                .map_or("Default sky", |e| e.name.as_str())
-                .to_owned(),
-        )
-    }
-
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.environment().is_some() || differs(ctx.lighting(), environment_defaults)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            // The environment's name.
+            summary: Some(
+                ctx.environment()
+                    .map_or("Default sky", |e| e.name.as_str())
+                    .to_owned(),
+            ),
+            edited: ctx.environment().is_some() || differs(ctx.lighting(), environment_defaults),
+            resettable: true,
+        }
     }
 
     /// The default sky, and its settings at their defaults.
@@ -294,20 +290,17 @@ impl Panel for SunSection {
         }
     }
 
-    /// How high it stands, while it shines.
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
         let s = ctx.lighting();
-        // Adding 0 turns a -0 (from rounding a little under the horizon) into 0.
-        s.sun
-            .then(|| format!("{:.0}° up", s.sun_elevation.round() + 0.0))
-    }
-
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        differs(ctx.lighting(), sun_defaults)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+        SectionRow {
+            // How high it stands, while it shines. Adding 0 turns a -0 (from
+            // rounding a little under the horizon) into 0.
+            summary: s
+                .sun
+                .then(|| format!("{:.0}° up", s.sun_elevation.round() + 0.0)),
+            edited: differs(s, sun_defaults),
+            resettable: true,
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
@@ -351,12 +344,12 @@ impl Panel for RelightSection {
         }
     }
 
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        differs(ctx.lighting(), relight_defaults)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            edited: differs(ctx.lighting(), relight_defaults),
+            resettable: true,
+            ..SectionRow::default()
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
@@ -413,12 +406,12 @@ impl Panel for ContactShadowsSection {
         }
     }
 
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        differs(ctx.lighting(), contact_defaults)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            edited: differs(ctx.lighting(), contact_defaults),
+            resettable: true,
+            ..SectionRow::default()
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
@@ -455,16 +448,12 @@ impl Panel for ExposureSection {
         }
     }
 
-    fn summary(&self, ctx: &EditorContext<'_>) -> Option<String> {
-        Some(format!("{:+.1} EV", ctx.lighting().exposure))
-    }
-
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        differs(ctx.lighting(), exposure_defaults)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            summary: Some(format!("{:+.1} EV", ctx.lighting().exposure)),
+            edited: differs(ctx.lighting(), exposure_defaults),
+            resettable: true,
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {

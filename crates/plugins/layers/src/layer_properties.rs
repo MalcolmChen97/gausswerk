@@ -3,8 +3,8 @@
 
 use gw_core::{ColorAdjust, ContactShadowSettings, Edit, Layer, LayerChange};
 use gw_plugin_api::{
-    ActiveObject, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, egui,
-    gw_core, icons,
+    ActiveObject, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, SectionRow,
+    egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{checkbox_line, icon_toggle_default, value_line};
 
@@ -42,13 +42,14 @@ impl Panel for LookSection {
         }
     }
 
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
-        self.adjust(ctx)
-            .is_some_and(|adjust| adjust != ColorAdjust::IDENTITY)
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        SectionRow {
+            edited: self
+                .adjust(ctx)
+                .is_some_and(|adjust| adjust != ColorAdjust::IDENTITY),
+            resettable: true,
+            ..SectionRow::default()
+        }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
@@ -140,19 +141,20 @@ impl Panel for LightSection {
         }
     }
 
-    fn edited(&self, ctx: &EditorContext<'_>) -> bool {
+    fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
         let doc = ctx.document();
-        doc.layers().get(doc.active_layer()).is_some_and(|layer| {
+        let edited = doc.layers().get(doc.active_layer()).is_some_and(|layer| {
             // What a new layer starts with.
             let default = Layer::new("");
             layer.contact_shadows != ContactShadowSettings::default()
                 || layer.relit != default.relit
                 || layer.light_baked != default.light_baked
-        })
-    }
-
-    fn can_reset(&self) -> bool {
-        true
+        });
+        SectionRow {
+            edited,
+            resettable: true,
+            ..SectionRow::default()
+        }
     }
 
     /// Contact shadows, relit and light baked in as a new layer has them.
