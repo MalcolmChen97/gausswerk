@@ -293,9 +293,10 @@ impl FrameHook for WasmFrameHook {
         }
         instance.refresh_settings();
         instance.adopt_left_answers();
-        instance
-            .up
-            .set(ctx.camera().up_frame * gw_plugin_api::glam::Vec3::Y);
+        instance.seen.set(crate::host::Seen {
+            up: ctx.camera().up_frame * gw_plugin_api::glam::Vec3::Y,
+            active: ctx.active_object(),
+        });
         // A copy of the reference, so `doc` doesn't borrow `ctx`. The
         // frame's edits are made after it, one after the other, each against
         // the document as those before it left it.

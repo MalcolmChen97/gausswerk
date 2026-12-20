@@ -83,6 +83,12 @@ fn edit_in_app(
     doc: &mut Document,
 ) -> (History, Option<String>) {
     let actions = run_in_app(registry, label, doc).expect("it runs");
+    apply_actions(actions, doc)
+}
+
+/// Makes the edits among `actions` on `doc`, as the app would: the history
+/// they make, and the status said, if any.
+fn apply_actions(actions: Vec<ToolAction>, doc: &mut Document) -> (History, Option<String>) {
     let (mut history, mut status) = (History::default(), None);
     for action in actions {
         match action {
@@ -272,9 +278,9 @@ fn a_plugin_sets_the_lighting_by_name() {
     assert_eq!(*doc.lighting(), LightingSettings::default());
 }
 
-/// A plugin reads a setting and the measurements, keeps measurements,
-/// changes and removes them, each its own undo step; a setting the app
-/// hasn't fails.
+/// A plugin reads a setting, the measurements and the active object, keeps
+/// measurements, changes and removes them, each its own undo step, and
+/// makes one the active object; a setting the app hasn't fails.
 #[test]
 fn a_plugin_keeps_measurements_and_reads_settings() {
     let Some(plugin) = load(limits()) else {
@@ -283,10 +289,18 @@ fn a_plugin_keeps_measurements_and_reads_settings() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let mut doc = document();
-    let (done, status) = edit_in_app(&mut registry, "Light and Measure", &mut doc);
+    let actions = run_in_app(&mut registry, "Light and Measure", &doc).expect("it runs");
+    let activated = actions.iter().any(|a| {
+        matches!(
+            a,
+            ToolAction::SetActiveObject(gw_plugin_api::ActiveObject::Measurement(0))
+        )
+    });
+    assert!(activated, "the line is made the active object");
+    let (done, status) = apply_actions(actions, &mut doc);
     assert_eq!(
         status.as_deref(),
-        Some("exposure 0, 0 kept; no setting lighting.fog")
+        Some("exposure 0, 0 kept, layer active; no setting lighting.fog")
     );
     assert_eq!(done.done_names().count(), 5);
     let [line] = doc.measurements() else {

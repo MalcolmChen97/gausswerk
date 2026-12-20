@@ -112,6 +112,7 @@ mod memory;
 mod mesh;
 #[cfg(test)]
 mod names;
+mod object;
 mod panel;
 mod registry;
 mod requests;

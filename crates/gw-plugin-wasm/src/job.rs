@@ -9,14 +9,14 @@ use std::sync::{Arc, mpsc};
 
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, glam};
+use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{Resource, Store, format_err};
-use crate::host::State;
+use crate::host::{Seen, State};
 use crate::{Action, Template, engine, host};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
@@ -75,8 +75,8 @@ pub(crate) struct JobRequest {
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
-    /// The scene's up direction in the call that asked for it.
-    up: glam::Vec3,
+    /// What the app said about the scene in the call that asked for it.
+    seen: Seen,
 }
 
 /// What a job asked for: its actions and edits, and the result it handed
@@ -168,7 +168,7 @@ impl Host for State {
                 input,
                 sh_rest: false,
                 ended: None,
-                up: self.up,
+                seen: self.seen,
             });
             Ok(Resource::new_own(0))
         })
@@ -267,7 +267,7 @@ pub(crate) fn run_on(
     job: &str,
     input: &[u8],
     sh_rest: bool,
-    up: glam::Vec3,
+    seen: Seen,
     doc: &crate::call::JobDoc,
     reporting: Option<Reporting>,
 ) -> engine::Result<Result<Asked, String>> {
@@ -277,7 +277,7 @@ pub(crate) fn run_on(
     };
     store.data_mut().job.progress = reporting;
     store.data_mut().job.sh_rest = Some(sh_rest);
-    store.data_mut().up = up;
+    store.data_mut().seen = seen;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
     let run = || {
         edit::allowing(store, |store| {
@@ -342,13 +342,13 @@ impl Template {
             input,
             sh_rest,
             ended,
-            up,
+            seen,
         } = request;
         let call = crate::call::Call::Job {
             job,
             input,
             sh_rest,
-            up,
+            seen,
             // A snapshot of the snapshot, which copies nothing.
             doc: crate::call::JobDoc::Shared(doc.clone()),
         };
@@ -377,7 +377,7 @@ impl Template {
             let mut store = self.store();
             store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
             store.data_mut().job.sh_rest = Some(request.sh_rest);
-            store.data_mut().up = request.up;
+            store.data_mut().seen = request.seen;
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs
             // when the deadline, one tick ahead, is reached, and moves it on

@@ -87,10 +87,17 @@ interface types {
         // for more, keeping those it had.
         set-params: func(params: list<tuple<f32, f32, f32, f32>>) -> result<_, string>;
     }
+
+    // An object of the scene, as the outliner lists them: its kind by
+    // name, and the indices that find it (see `document.active-object`).
+    record object-ref {
+        kind: string,
+        at: list<u32>,
+    }
 }
 
 interface host {
-    use types.{point};
+    use types.{point, object-ref};
 
     // What is true of a splat. A deleted splat stays in the document, so
     // indices hold, until the document is saved without it.
@@ -211,6 +218,14 @@ interface host {
         // axis (View -> Up axis): what "level" and heights are measured by.
         // In a job, as it was when the job was asked for.
         up: func() -> point;
+        // The active object, whose sections the context column shows: of
+        // kind "scene" (`at` empty), "layer" (its index), "mesh-node" (its
+        // layer and node), "crop-volume" (its layer and volume),
+        // "measurement" (its index in `measurements`), "view" or "path" (its
+        // index among the scene's saved views or camera paths), or a newer
+        // kind's, with what finds it. In a job, as it was when the job was
+        // asked for.
+        active-object: func() -> object-ref;
         // A plugin's value under `key`: the scene's with no `layer`, else
         // that layer's (none for a layer that isn't there). See
         // `editing.set-plugin-data`.
@@ -1221,7 +1236,7 @@ interface selecting {
 // edits, in the order asked; asked for at any other time, they fail, but
 // for `status` and the splat colors, which a job can ask for too.
 interface app-control {
-    use types.{shader};
+    use types.{shader, object-ref};
 
     // How a notice looks: `done` for work finished, `info` for anything
     // else worth knowing, `error` for what went wrong (shown longest).
@@ -1253,6 +1268,13 @@ interface app-control {
     // Makes layer `layer` the active one (not an edit: it isn't undone).
     // Fails for a layer that isn't there or was removed.
     set-active-layer: func(layer: u32) -> result<_, string>;
+    // Makes `object` the active one (see `document.active-object`), as
+    // picking it in the outliner does (not an edit: it isn't undone). One
+    // that isn't there (a layer, node or crop volume not of the active
+    // layer, a measurement, view or path past the last) leaves the active
+    // layer the active object. Fails for a kind the app doesn't have, or
+    // another number of indices than the kind takes.
+    set-active-object: func(object: object-ref) -> result<_, string>;
     // Moves the camera: `frame-scene`, `frame-selection` (the scene with
     // nothing selected), `toggle-projection` (perspective or
     // orthographic), or `look-front`, `look-back`, `look-left`,

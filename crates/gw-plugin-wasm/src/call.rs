@@ -9,14 +9,15 @@ use std::time::Duration;
 
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
-use gw_plugin_api::{SplatFile, glam};
+use gw_plugin_api::{ActiveObject, SplatFile, glam};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
+use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::Labeled;
 use crate::engine::{self, Store};
 #[cfg(wire)]
 use crate::host::Copied;
-use crate::host::State;
+use crate::host::{Seen, State};
 use crate::job::Reporting;
 use crate::side::Side;
 #[cfg(wire)]
@@ -51,8 +52,8 @@ pub(crate) enum Call {
         input: Vec<u8>,
         /// It reads the higher SH coefficients.
         sh_rest: bool,
-        /// The scene's up direction.
-        up: glam::Vec3,
+        /// What the app says about the scene.
+        seen: Seen,
         doc: JobDoc,
     },
 }
@@ -118,9 +119,9 @@ impl Call {
                 job,
                 input,
                 sh_rest,
-                up,
+                seen,
                 doc,
-            } => crate::job::run_on(side, &job, &input, sh_rest, up, &doc, reporting)?
+            } => crate::job::run_on(side, &job, &input, sh_rest, seen, &doc, reporting)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
@@ -218,14 +219,17 @@ mod encodings {
                     job,
                     input,
                     sh_rest,
-                    up,
+                    seen,
                     doc,
                 } => {
                     out.u8(4);
                     out.str(job);
                     out.pod(input);
                     out.bool(*sh_rest);
-                    out.pod(&up.to_array());
+                    out.pod(&seen.up.to_array());
+                    let active = crate::object::to_wit(seen.active);
+                    out.str(&active.kind);
+                    out.pod(&active.at);
                     match doc {
                         JobDoc::Shared(doc) => Copied::put_snapshot(out, doc, *sh_rest),
                         JobDoc::Copied(doc) => out.put(&**doc),
@@ -258,9 +262,18 @@ mod encodings {
                     job: input.str()?,
                     input: input.pod()?,
                     sh_rest: input.bool()?,
-                    up: match input.pod::<f32>()?[..] {
-                        [x, y, z] => glam::Vec3::new(x, y, z),
-                        _ => return Err("an up direction of other than 3 numbers".into()),
+                    seen: Seen {
+                        up: match input.pod::<f32>()?[..] {
+                            [x, y, z] => glam::Vec3::new(x, y, z),
+                            _ => return Err("an up direction of other than 3 numbers".into()),
+                        },
+                        // A kind this host can't name back is no object the
+                        // job can ask about: the scene.
+                        active: crate::object::from_wit(&ObjectRef {
+                            kind: input.str()?,
+                            at: input.pod()?,
+                        })
+                        .unwrap_or(ActiveObject::Scene),
                     },
                     doc: JobDoc::Copied(Box::new(input.get()?)),
                 },

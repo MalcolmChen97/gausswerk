@@ -152,6 +152,15 @@ none
 distance
 from-plane
 
+[object] A kind of object of the scene: `object-ref.kind`.
+scene
+layer
+mesh-node
+crop-volume
+measurement
+view
+path
+
 [event] What happened in the app: `app-event.kind`.
 opened
 closed

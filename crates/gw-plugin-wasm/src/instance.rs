@@ -10,7 +10,7 @@ use gw_plugin_api::glam::Vec3;
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Base, Document, Named, ShaderColors, Trs};
-use gw_plugin_api::{EditorContext, JobHandle, glam};
+use gw_plugin_api::{EditorContext, JobHandle};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimitsBuilder;
 #[cfg(not(wcmp))]
@@ -29,7 +29,7 @@ use crate::calls::Marking;
 #[cfg(not(wcmp))]
 use crate::deadline;
 use crate::engine::{Resource, ResourceTable, Store};
-use crate::host::{Lent, LentDocument, State};
+use crate::host::{Lent, LentDocument, Seen, State};
 use crate::registry::{Change, Command, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
 use crate::ticks;
@@ -106,7 +106,7 @@ pub(crate) fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
         view: Default::default(),
         source: None,
         event: None,
-        up: glam::Vec3::Y,
+        seen: Seen::default(),
     }
 }
 
@@ -230,9 +230,9 @@ pub(crate) struct Instance {
     /// still running when the edits are made would make them copy what
     /// they change, as its snapshot still holds it.)
     pub(crate) outbox: RefCell<Vec<Outgoing>>,
-    /// The scene's up direction as the frame hook last saw it, lent with
-    /// the document.
-    pub(crate) up: Cell<glam::Vec3>,
+    /// What the app says about the scene, as the frame hook last saw it,
+    /// lent with the document.
+    pub(crate) seen: Cell<Seen>,
     /// For the formats and jobs, which run in instances of their own.
     pub(crate) template: Arc<Template>,
     /// Each call's time limit, in clock ticks.
@@ -375,7 +375,7 @@ impl Instance {
         }
         let lent = doc.map(|doc| Lent {
             doc: doc.snapshot(),
-            up: self.up.get(),
+            seen: self.seen.get(),
         });
         for outgoing in outgoing {
             outgoing(&self.calls, lent.as_ref());

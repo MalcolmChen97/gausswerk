@@ -236,7 +236,7 @@ impl Running {
         let handle = Resource::<LentDocument>::new_borrow(0);
         let result = match doc {
             Some(lent) => {
-                self.store.data_mut().up = lent.up;
+                self.store.data_mut().seen = lent.seen;
                 host::DOCUMENT.set(&lent.doc, || f(self, handle))
             }
             None => f(self, handle),

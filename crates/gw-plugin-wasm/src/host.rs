@@ -1,11 +1,11 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
-use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState};
+use gw_plugin_api::{ActiveObject, glam};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
@@ -13,6 +13,7 @@ use crate::bindings::gausswerk::plugin::host::{
     Host, HostAppEvent, HostDocument, HostLayer, LayerKind, Measurement as WitMeasurement,
     SettingValue, SplatState as States,
 };
+use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::EditState;
 use crate::engine;
 use crate::engine::{Resource, ResourceTable, format_err};
@@ -44,8 +45,25 @@ scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
 #[derive(Clone)]
 pub(crate) struct Lent {
     pub doc: Snapshot,
+    pub seen: Seen,
+}
+
+/// What the app says about the scene besides the document: its state of
+/// the editor rather than of the scene, lent to calls and jobs with it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Seen {
     /// The scene's up direction, from the app's up axis.
     pub up: glam::Vec3,
+    pub active: ActiveObject,
+}
+
+impl Default for Seen {
+    fn default() -> Self {
+        Self {
+            up: glam::Vec3::Y,
+            active: ActiveObject::Scene,
+        }
+    }
 }
 
 /// What a plugin reads of the document lent to it: a [`Snapshot`] of the
@@ -483,8 +501,8 @@ pub(crate) struct State {
     pub source: Option<crate::format::Source>,
     /// The app event lent to `on-event`.
     pub event: Option<(String, Option<String>)>,
-    /// The scene's up direction during the call (see [`Lent`]).
-    pub up: glam::Vec3,
+    /// What the app says about the scene during the call (see [`Lent`]).
+    pub seen: Seen,
 }
 
 /// The host's side of a `layer` handle: its layer's index in the lent
@@ -829,7 +847,11 @@ impl HostDocument for State {
 
     fn up(&mut self, _: Resource<LentDocument>) -> engine::Result<(f32, f32, f32)> {
         // Only during a call, as the document's other reads.
-        with_document(|_| self.up.into())
+        with_document(|_| self.seen.up.into())
+    }
+
+    fn active_object(&mut self, _: Resource<LentDocument>) -> engine::Result<ObjectRef> {
+        with_document(|_| crate::object::to_wit(self.seen.active))
     }
 
     fn plugin_data(

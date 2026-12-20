@@ -10,13 +10,17 @@
 
 use std::sync::Mutex;
 
-use gausswerk_plugin::app_control::{Notice, move_camera, notify, set_active_layer, set_tool};
+use gausswerk_plugin::app_control::{
+    Notice, move_camera, notify, set_active_layer, set_active_object, set_tool,
+};
 use gausswerk_plugin::editing::{
     add_measurement, change_measurement, commit_transform, move_scene, open_step,
     remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
 use gausswerk_plugin::host::{Measurement, SettingValue, SplatState};
+use gausswerk_plugin::names::object;
 use gausswerk_plugin::prelude::*;
+use gausswerk_plugin::types::ObjectRef;
 
 use crate::menu;
 
@@ -58,15 +62,17 @@ pub(crate) fn scale_to_meters(doc: &Document) -> Result<(), String> {
     Ok(())
 }
 
-/// For the host's tests: reads the exposure and the measurements, keeps a
-/// distance and a height, renames the first and removes the second, and
-/// brightens by a stop. Then asks for a setting the app hasn't, which
-/// fails: its error is the status, with what was read.
+/// For the host's tests: reads the exposure, the measurements and the
+/// active object, keeps a distance and a height, renames the first, makes
+/// it the active object and removes the second, and brightens by a stop.
+/// Then asks for a setting the app hasn't, which fails: its error is the
+/// status, with what was read.
 pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
     let Some(SettingValue::Number(exposure)) = doc.setting("lighting.exposure") else {
         return Err("no exposure".into());
     };
     let kept = doc.measurements().len() as u32;
+    let active = doc.active_object().kind;
     let line = Measurement {
         name: "Line".into(),
         visible: true,
@@ -86,6 +92,11 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
         ..line
     };
     change_measurement(kept, &renamed, "Rename Line")?;
+    let line = ObjectRef {
+        kind: object::MEASUREMENT.into(),
+        at: vec![kept],
+    };
+    set_active_object(&line)?;
     remove_measurement(kept + 1, "Remove Height")?;
     set_setting(
         "lighting.exposure",
@@ -93,7 +104,9 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
         "Brighter",
     )?;
     let failed = set_setting("lighting.fog", &SettingValue::Flag(true), "Fog").unwrap_err();
-    app_control::status(&format!("exposure {exposure}, {kept} kept; {failed}"))
+    app_control::status(&format!(
+        "exposure {exposure}, {kept} kept, {active} active; {failed}"
+    ))
 }
 
 /// Hides each shown layer but the active one, and keeps which.

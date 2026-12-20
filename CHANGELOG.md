@@ -60,6 +60,9 @@ only.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-set-states` too.
 - `document.up`: the scene's up direction, as the user set its up axis (in a job, as it was
   when the job was asked for).
+- `document.active-object` and `app-control.set-active-object`: the object whose sections
+  the context column shows, as an `object-ref` (a kind by name, with the indices that find
+  it).
 
 ### Fixed
 

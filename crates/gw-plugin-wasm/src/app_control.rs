@@ -6,9 +6,10 @@
 //! actions ([`apply`]).
 
 use gw_plugin_api::glam::Mat4;
-use gw_plugin_api::{CameraMove, EditorContext, Notice, StandardView};
+use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Notice, StandardView};
 
 use crate::bindings::gausswerk::plugin::app_control::{Host, Notice as WitNotice};
+use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::engine::{Resource, Store};
 use crate::host::{State, with_document};
 use crate::{Action, Shader, engine};
@@ -32,6 +33,7 @@ pub(crate) enum Request {
     Notify(Notice, String),
     SetTool(Option<String>),
     SetActiveLayer(usize),
+    SetActiveObject(ActiveObject),
     MoveCamera(CameraMove),
     CommitTransform(Mat4, String),
 }
@@ -101,6 +103,11 @@ impl Host for State {
     fn set_active_layer(&mut self, layer: u32) -> engine::Result<Result<(), String>> {
         let layer = live_layer(layer)?;
         Ok(layer.and_then(|layer| self.app.push(Request::SetActiveLayer(layer))))
+    }
+
+    fn set_active_object(&mut self, object: ObjectRef) -> engine::Result<Result<(), String>> {
+        let object = crate::object::from_wit(&object);
+        Ok(object.and_then(|object| self.app.push(Request::SetActiveObject(object))))
     }
 
     fn move_camera(&mut self, camera_move: String) -> engine::Result<Result<(), String>> {
@@ -184,6 +191,7 @@ pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
         Request::Notify(notice, message) => ctx.notify(notice, message),
         Request::SetTool(name) => ctx.set_tool(name.as_deref()),
         Request::SetActiveLayer(layer) => ctx.set_active_layer(layer),
+        Request::SetActiveObject(object) => ctx.set_active_object(object),
         Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
         Request::CommitTransform(delta, label) => ctx.commit_transform(delta, label),
     }
