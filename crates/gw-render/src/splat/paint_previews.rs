@@ -57,11 +57,11 @@ impl SplatRenderer {
     }
 
     /// Records Stamp's preview passes (`crate::stamp`) if a paint stroke
-    /// stamps, and returns whether it did. A stroke that doesn't stamp lets
-    /// go of its cells; one whose cells don't fit ([`StampGrid::new`]) has
-    /// no preview, and no cells for its edit. Stamp copies from the splats the selection's surface
-    /// image shows, drawn here for `surface`'s key if it isn't yet (made
-    /// only then: it copies the layer table).
+    /// stamps, and returns whether it did. A stroke that doesn't stamp lets go
+    /// of its cells; one whose cells don't fit ([`StampGrid::new`]) has no
+    /// preview, and no cells for its edit. Stamp copies from the splats the
+    /// selection's surface image shows, drawn here for `surface`'s key if it
+    /// isn't yet (made only then: it copies the layer table).
     pub(super) fn encode_stamp(
         &self,
         device: &wgpu::Device,

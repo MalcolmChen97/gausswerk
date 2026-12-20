@@ -94,8 +94,9 @@ impl Default for ContactShadowSettings {
 /// What a layer holds.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LayerContent {
-    /// The splats in [`Snapshot::splats`](crate::Snapshot::splats) whose [`Snapshot::layer_of`](crate::Snapshot::layer_of) entry
-    /// points at this layer.
+    /// The splats in [`Snapshot::splats`](crate::Snapshot::splats) whose
+    /// [`Snapshot::layer_of`](crate::Snapshot::layer_of) entry points at this
+    /// layer.
     Splats,
     /// A mesh scene; the layer has no splats.
     Mesh(MeshScene),

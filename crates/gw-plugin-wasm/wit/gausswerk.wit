@@ -62,11 +62,12 @@ interface types {
         intersect,
     }
 
-    // Splats named by what they are rather than by index, worked out when
-    // the request is acted on: every one of the active layer, the selected
-    // ones, the active layer's unselected ones, those of a layer (an index as `document.layer` takes), or those
-    // whose bit is set in a mask (bit `i % 32` of word `i / 32` for splat `i`;
-    // bits past the last splat are left out).
+    // Splats named by what they are rather than by index, worked out when the
+    // request is acted on: every one of the active layer, the selected ones,
+    // the active layer's unselected ones, those of a layer (an index as
+    // `document.layer` takes), or those whose bit is set in a mask
+    // (bit `i % 32` of word `i / 32` for splat `i`; bits past the last
+    // splat are left out).
     variant splat-set {
         all,
         selected,

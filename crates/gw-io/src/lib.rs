@@ -314,8 +314,8 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
     None
 }
 
-/// Writes `cloud` in `format`, if it [`Format::can_write`]. `antialiased` is recorded where the format
-/// can store it (SPZ, SOG, compressed PLY).
+/// Writes `cloud` in `format`, if it [`Format::can_write`]. `antialiased` is
+/// recorded where the format can store it (SPZ, SOG, compressed PLY).
 pub fn write(
     format: Format,
     cloud: &SplatCloud,

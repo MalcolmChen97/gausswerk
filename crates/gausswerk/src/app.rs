@@ -1145,8 +1145,8 @@ impl GausswerkApp {
         // Edits that only set splats' values (each revision since the last
         // sync bumped the splats' too, and no state, layer or splat came or
         // went: adding a mesh layer bumps both) leave counts and faces as
-        // they were. A live Paint stroke makes one every few frames:
-        // recounting every splat after each would cost as much as the edit.
+        // they were. A Paint stroke ends in one: recounting every splat
+        // after it would cost as much as the edit.
         let splats = (
             doc.layers().len(),
             doc.splats().len(),

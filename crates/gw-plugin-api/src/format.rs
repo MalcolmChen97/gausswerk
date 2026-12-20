@@ -1,10 +1,11 @@
-//! File formats: what File → Open, Import and dropped files read splats,
-//! meshes and whole scenes with, and what File → "Save visible splat layers
-//! as", "Save visible mesh layers as" and "Export scene as" offer. The
-//! built-in PLY, SPZ, `.splat`, SOG, compressed PLY and `.ksplat` splats, glTF (with its splats), OBJ and PLY meshes and
-//! `.gwproj` projects are registered this way too. Environment maps aren't;
-//! the app reads those itself. Which format reads a given file is decided
-//! on these traits' methods alone, in the kit (`gw_plugin_kit::formats`).
+//! File formats: what File → Open, Import and dropped files read splats, meshes
+//! and whole scenes with, and what File → "Save visible splat layers as", "Save
+//! visible mesh layers as" and "Export scene as" offer. The built-in PLY, SPZ,
+//! `.splat`, SOG, compressed PLY and `.ksplat` splats, glTF (with its splats),
+//! OBJ and PLY meshes and `.gwproj` projects are registered this way too.
+//! Environment maps aren't; the app reads those itself. Which format reads a
+//! given file is decided on these traits' methods alone, in the kit
+//! (`gw_plugin_kit::formats`).
 
 use std::path::Path;
 use std::sync::Arc;

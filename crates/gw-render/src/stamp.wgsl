@@ -2,7 +2,7 @@
 // reaches moves toward the SH coefficients of another splat, its source:
 // the splat seen `params.stamp.xy` pixels away on screen. The Paint tool's
 // edit copies from the same sources: the cells this reads come back to it
-// (`gw_core::paint::StampCells`, whose `source_at` `source_at` here
+// (`gw_core::paint::StampCells`, whose `source_at` the `source_at` here
 // mirrors). A cell is a viewport pixel, holding the splat the selection's
 // surface image shows there (`fs_surface_ids` in `splat.wgsl`: of the
 // fragments at least `SURFACE_ALPHA` opaque, the nearest), copied in before

@@ -24,12 +24,12 @@ use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
 //
-// A `Store<T>` must own its data (`T: 'static`), so it can't hold a
-// borrowed document. Instead the call is made inside `DOCUMENT.set(doc, ..)`, which lends the reference to this
-// thread until the closure returns; the host functions below, which run on
-// the same thread during the call, read it with `DOCUMENT.with`. Outside a
-// call there is no document, and the borrow checker still sees the
-// reference end with `set`.
+// A `Store<T>` must own its data (`T: 'static`), so it can't hold a borrowed
+// document. Instead the call is made inside `DOCUMENT.set(doc, ..)`, which
+// lends the reference to this thread until the closure returns; the host
+// functions below, which run on the same thread during the call, read it with
+// `DOCUMENT.with`. Outside a call there is no document, and the borrow checker
+// still sees the reference end with `set`.
 //
 // It's a `Snapshot`: each call and job lends the one it took.
 scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
