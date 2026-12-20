@@ -8,6 +8,11 @@ only.
 
 ## Unreleased
 
+### Added
+
+- Help → Plugins has a Reload button per sandboxed plugin: it starts the plugin again from
+  its file, asking first if the file changed, so a rebuild can be tried without a restart.
+
 ### Changed
 
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
@@ -21,7 +26,13 @@ only.
   object's own properties, so a build without Measure still sets the scene's units.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 - A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather
-  than at the next start; allowed again, it starts from its file.
+  than at the next start; allowed again, it starts from its file. An update of a running one
+  takes its place as soon as it's allowed, and its tool stays active.
+
+### Added
+
+- Help → Plugins has a Reload button per sandboxed plugin: it starts the plugin again from
+  its file, asking first if the file changed, so a rebuild can be tried without a restart.
 - The app's Cargo features for plugins are the plugin crates' names: `gw-plugin-crop` rather
   than `plugin-crop`, `gw-plugin-example` rather than `example-plugin`, and so on.
 

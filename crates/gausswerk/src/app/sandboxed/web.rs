@@ -53,6 +53,12 @@ pub(super) enum Event {
         bytes: Vec<u8>,
         prepared: Result<Prepared, String>,
     },
+    /// The plugin at this index read again from storage, prepared, or why
+    /// not (Reload).
+    Reread {
+        index: usize,
+        prepared: Result<Prepared, String>,
+    },
     /// Starting the plugin at this index came to this.
     Started {
         index: usize,
@@ -74,6 +80,8 @@ pub(super) enum Cause {
     Allowed,
     /// It was just installed (and allowed before as this very file).
     Installed,
+    /// The user reloaded it (the file allowed).
+    Reloaded,
 }
 
 /// The futures' channel, and the context they wake.
@@ -256,6 +264,24 @@ impl SandboxedPlugins {
         });
     }
 
+    /// Reads the plugin at `i` again from storage and prepares it, in the
+    /// background, for [`SandboxedPlugins::reloaded`].
+    fn spawn_reread(&mut self, i: usize) -> Result<(), String> {
+        let host = self.host()?;
+        let reply = self.reply();
+        let file = self.plugins.get(i).ok_or("It's gone.")?.file.clone();
+        spawn_local(async move {
+            let prepared = async {
+                let bytes = storage::read_one(&file).await?;
+                let prepared = host.prepare_bytes_async(Path::new(&file), &bytes).await;
+                prepared.map_err(|e| cant_load(&file, &e))
+            };
+            let prepared = prepared.await;
+            reply.send(Event::Reread { index: i, prepared });
+        });
+        Ok(())
+    }
+
     /// Starts the built-in plugin `file`, which `prepared` holds, in the
     /// background.
     fn spawn_start_built_in(&self, file: &'static str, prepared: Prepared) {
@@ -368,6 +394,12 @@ impl GausswerkApp {
     pub(in crate::app) fn decide_plugin(&mut self, decision: super::Decision) {
         if let super::Decision::Remove(i) = decision {
             self.remove_plugin(i);
+            return;
+        }
+        if let super::Decision::Reload(i) = decision {
+            if let Err(why) = self.plugins.sandboxed.spawn_reread(i) {
+                self.report_reloaded(Err(why));
+            }
             return;
         }
         let plugins = &mut self.plugins.sandboxed;
@@ -489,6 +521,17 @@ impl GausswerkApp {
                     Err(why) => self.report_installed(Err(why)),
                 }
             }
+            Event::Reread { index, prepared } => {
+                let plugins = &mut self.plugins.sandboxed;
+                let approvals = &self.plugins.approvals;
+                match prepared.and_then(|p| plugins.reloaded(index, p, approvals)) {
+                    Ok(Installing::Start(i, prepared)) => {
+                        plugins.spawn_start(i, *prepared, Cause::Reloaded);
+                    }
+                    Ok(Installing::Done(installed)) => self.report_reloaded(Ok(installed)),
+                    Err(why) => self.report_reloaded(Err(why)),
+                }
+            }
             Event::Started {
                 index,
                 started,
@@ -514,12 +557,16 @@ impl GausswerkApp {
                     (Cause::AtStartUp, Ok(started)) => self.register_sandboxed(started),
                     (Cause::AtStartUp, Err(_)) => {}
                     (Cause::Allowed, started) => self.report_started(started),
-                    (Cause::Installed, started) => {
+                    (Cause::Installed | Cause::Reloaded, started) => {
                         let name = &self.plugins.sandboxed.plugins[index].name;
                         let installed = started
                             .map(|plugin| Installed::Started(Box::new(plugin)))
                             .map_err(|why| couldnt_start(name, &why));
-                        self.report_installed(installed);
+                        if matches!(cause, Cause::Reloaded) {
+                            self.report_reloaded(installed);
+                        } else {
+                            self.report_installed(installed);
+                        }
                     }
                 }
             }

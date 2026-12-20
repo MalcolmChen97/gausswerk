@@ -501,6 +501,53 @@ fn a_plugin_removed_or_no_longer_allowed_is_taken_out_at_once() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A sandboxed plugin reloaded in the Plugins window takes the running
+/// one's place at once, and its tool, active, stays active.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_plugin_reloaded_takes_the_running_ones_place_at_once() {
+    use super::sandboxed::Decision;
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(harness());
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/sandboxed-tests/reloaded-in-app");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(component, dir.join("example.wasm")).unwrap();
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.plugins.sandboxed = super::sandboxed::SandboxedPlugins::load(
+        host,
+        &[],
+        Some(dir.clone()),
+        &mut app.registry,
+        &mut app.plugins.approvals,
+    );
+    app.decide_plugin(Decision::Allow(0));
+    let name = "WebAssembly Example";
+    let keys = |app: &GausswerkApp| -> Vec<_> {
+        let plugins = app.registry.plugins().filter(|p| p.name == name);
+        plugins.map(|p| p.key).collect()
+    };
+    let before = keys(app);
+    assert_eq!(before.len(), 1);
+    let brush = (app.registry.tools_mut().iter()).position(|t| t.about().name == "Erase Brush");
+    app.set_tool(brush);
+    step_answered(&mut harness, 2);
+
+    harness.state_mut().decide_plugin(Decision::Reload(0));
+    step_answered(&mut harness, 2);
+    let app = harness.state_mut();
+    let after = keys(app);
+    assert_eq!(after.len(), 1);
+    assert_ne!(after, before, "another instance");
+    assert_eq!(app.active_tool_name().as_deref(), Some("Erase Brush"));
+    assert_eq!(app.toasts.status, format!("Reloaded the plugin {name}."));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The example sandboxed plugin, registered in the app, with the loader
 /// told about its formats (the app does that once at start-up, after
 /// loading plugins).

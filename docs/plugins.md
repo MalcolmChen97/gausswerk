@@ -1022,7 +1022,10 @@ macOS in `~/Library/Application Support/Gausswerk/plugins`, outside the signed a
 on the web, in the browser's storage for the site). A component that doesn't load is
 skipped, with the reason in the log. Users install a plugin with Help → Plugins →
 Install plugin…, or by dropping its `.wasm` on the window; one with the id of a plugin
-already there replaces it. The host's tests (`cargo test -p gw-plugin-wasm`) build the
+already there replaces it once allowed, the one running staying until then. Reload, in the
+same window, reads a plugin's file again: copy a rebuild over the installed file and reload
+it to try it without restarting the app (a changed file is asked about, as an update is).
+The host's tests (`cargo test -p gw-plugin-wasm`) build the
 example and skip without the `wasm32-wasip2` target; they run the Go example from its
 build kept in `crates/gw-plugin-wasm/tests/fixtures/`.
 

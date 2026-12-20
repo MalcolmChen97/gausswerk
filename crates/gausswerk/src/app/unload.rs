@@ -15,11 +15,13 @@ impl GausswerkApp {
     /// panels, menu items, frame hooks and formats. Its tool, if active,
     /// gives way to the one the app starts on without applying what it had
     /// pending (the plugin is going), and its command or page closes; what
-    /// it asked for is dropped when it comes.
-    pub(super) fn forget_plugin(&mut self, key: PluginKey) {
-        let Some(gone) = self.registry.unregister(key) else {
-            return;
-        };
+    /// it asked for is dropped when it comes. Its settings are kept, for a
+    /// version of it registered later. Returns the name of its tool that
+    /// was active, if one was.
+    pub(super) fn forget_plugin(&mut self, key: PluginKey) -> Option<String> {
+        let active_name = self.active_tool_name();
+        (self.plugins.settings).extend(self.registry.save_settings());
+        let gone = self.registry.unregister(key)?;
         let was_active = self.tool.active.is_some();
         self.tool.active = self.tool.active.and_then(|i| gone.tool(i));
         self.tool.last_on_key.retain(|_, i| match gone.tool(*i) {
@@ -60,12 +62,14 @@ impl GausswerkApp {
             });
         self.loader
             .set_formats(crate::loader::Formats::of(&self.registry));
-        if was_active && self.tool.active.is_none() {
-            self.shared.active_tool = None;
-            match self.rest_tool() {
-                Some(rest) => self.set_tool(Some(rest)),
-                None => self.events.push(AppEvent::ToolChanged { tool: None }),
-            }
+        if !(was_active && self.tool.active.is_none()) {
+            return None;
         }
+        self.shared.active_tool = None;
+        match self.rest_tool() {
+            Some(rest) => self.set_tool(Some(rest)),
+            None => self.events.push(AppEvent::ToolChanged { tool: None }),
+        }
+        active_name
     }
 }
