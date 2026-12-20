@@ -76,6 +76,9 @@ jobs:
         run: cargo check -p gausswerk --no-default-features
       - name: Clippy, the guests in plugins/
         run: for m in plugins/*/Cargo.toml; do cargo clippy --manifest-path "$m" --target wasm32-wasip2 -- -D warnings; done
+      # Built for the runner: what doesn't call the app runs without it.
+      - name: Tests, the guests in plugins/
+        run: for m in plugins/*/Cargo.toml; do cargo test --quiet --manifest-path "$m"; done
       - name: Generated files are current
         run: scripts/sync.sh --check
       - name: Docs' links

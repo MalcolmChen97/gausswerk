@@ -1,0 +1,24 @@
+[package]
+name = "gw-starter"
+description = "The least a sandboxed Gausswerk plugin can be: a menu item, a panel and a tool, to copy and start from"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+# Not part of the app's workspace: it's built for another target
+# (wasm32-wasip2), and depends on nothing of the app but the plugin SDK.
+[workspace]
+
+[lib]
+# A dynamic library is what becomes a `.wasm` component.
+crate-type = ["cdylib"]
+
+[dependencies]
+# Outside this repository:
+# gausswerk-plugin = { git = "https://github.com/Mistale/gausswerk" }
+gausswerk-plugin = { path = "../sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

@@ -813,6 +813,11 @@ What of it isn't UI is the `gw-maths` crate's, which the kit re-exports (`plane:
   `crates/gausswerk/src/app/tests/`. Put yours behind your feature, as
   `the_example_plugins_panels_and_menu_item_work` does, and run them with
   `cargo test -p gausswerk --features gw-plugin-my-plugin`. See `docs/notes/testing.md`.
+- A sandboxed plugin's crate builds for the computer you're on too, where `cargo test` in
+  its folder runs the tests of what doesn't call the app (`plugins/starter`'s `is_faint`):
+  keep the plugin's logic in functions on plain values, and the calls to the app (which
+  panic there) around them. What calls the app is tried in the app, run with
+  `GAUSSWERK_PLUGIN_DIR` (see [Sandboxed plugins](#sandboxed-plugins)).
 - `cargo clippy --workspace --all-targets --features gausswerk/gw-plugin-my-plugin` and
   `scripts/fmt.sh` before you send it in.
 
@@ -837,7 +842,9 @@ what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`
 things by calling it, on handles the app lends or returns, never by returning records: so
 the contract can grow without breaking plugins built for it (see [Versions](#versions)).
 In Rust, write one with the `gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate
-implementing its `Plugin` trait, whose methods all have defaults but `name`:
+implementing its `Plugin` trait, whose methods all have defaults but `name`. To start,
+copy `plugins/starter`: one file with a menu item, a panel and a tool, each the least it
+can be, and a test. In short:
 
 ```rust
 use gausswerk_plugin::prelude::*;
@@ -995,6 +1002,7 @@ call returns, the selections and edits as undoable edits.
   each part (`painter.scene-text`: text at a point of the scene, which follows it as the
   camera moves, where `text`, in pixels, stays put).
 
+`plugins/starter` is the least of a menu item, a panel and a tool, to copy and start from.
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
 `plugins/wasm-go` is one in Go (see [Other languages](#other-languages)). `plugins/measure`
@@ -1009,7 +1017,7 @@ cd plugins/wasm-example && cargo build --release --target wasm32-wasip2
 GAUSSWERK_PLUGIN_DIR=plugins/wasm-example/target/wasm32-wasip2/release cargo run --features wasm-plugins
 ```
 
-Without `GAUSSWERK_PLUGIN_DIR` the app looks in `crates/plugins/` next to its executable (on
+Without `GAUSSWERK_PLUGIN_DIR` the app looks in `plugins/` next to its executable (on
 macOS in `~/Library/Application Support/Gausswerk/plugins`, outside the signed app bundle;
 on the web, in the browser's storage for the site). A component that doesn't load is
 skipped, with the reason in the log. Users install a plugin with Help → Plugins →

@@ -50,6 +50,14 @@ clippy_guests() {
   done
 }
 step "Clippy, the guests in plugins/" clippy_guests
+# Their tests, built for this computer: what doesn't call the app runs without it.
+test_guests() {
+  local manifest
+  for manifest in plugins/*/Cargo.toml; do
+    cargo test --quiet --manifest-path "$manifest" || return
+  done
+}
+step "Tests, the guests in plugins/" test_guests
 # Linux-only dependencies (Wayland's window decorations, say) that a Windows or
 # macOS build never compiles, as CI does. A check, not clippy, and without the
 # default features: it builds no C, so it needs no Linux compiler, which

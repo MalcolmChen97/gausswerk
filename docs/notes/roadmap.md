@@ -105,9 +105,6 @@ Docs: `docs/plugins.md`.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
   - Sandboxed Measure (`plugins/measure`): setters for a tool's keywords and description
     and a panel's icon, hint and keywords, which it lost.
-  - A one-file starter plugin on the SDK for authors to copy (a menu item, a panel and a
-    tool, each the least it can be), beside `plugins/wasm-example`, which shows everything
-    and is too big to start from.
   - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
     `--disable all`, using the host's `log`, as `console` makes jco import an
     interface of its own) but carry a JavaScript engine of over 10 MB, slow to load

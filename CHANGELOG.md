@@ -133,6 +133,9 @@ only.
   `gw-maths`, which gw-core and the kit re-export) gives `Plane` (through points, distance,
   angles), `format_length`, `format_count` and Euler angles, and `gausswerk_plugin::glam` the
   vector types they take, so a plugin needn't copy them or depend on a glam of its own.
+- **A plugin to start from**: `plugins/starter`, one file with a menu item, a panel and a
+  tool, each the least it can be, and a test that runs with `cargo test` on the computer
+  it's built on, as a plugin's logic can when it doesn't call the app.
 
 ### Fixed
 
