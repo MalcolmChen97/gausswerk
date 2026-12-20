@@ -318,8 +318,16 @@ fn surface(fit: &SurfaceFit, eye: Point, up: Point) -> String {
     let (normal, point) = (fit.normal(), fit.point());
     let tilt = dot(normal, up).abs().min(1.0).acos().to_degrees();
     let to_eye = (eye.0 - point.0, eye.1 - point.1, eye.2 - point.2);
-    let side = if dot(to_eye, up) >= 0.0 { "above" } else { "below" };
-    let what = if fit.on_mesh() { "mesh faces" } else { "splats" };
+    let side = if dot(to_eye, up) >= 0.0 {
+        "above"
+    } else {
+        "below"
+    };
+    let what = if fit.on_mesh() {
+        "mesh faces"
+    } else {
+        "splats"
+    };
     format!(
         "On a surface {tilt:.1}° from level, seen from {side}: {} {what} within {:.2}",
         fit.samples(),

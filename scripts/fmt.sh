@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Formats the workspace as `cargo fmt --all` does, then groups each block of imports
+# Formats the workspace as `cargo fmt --all` does, and the guests outside it
+# (`plugins/*`, sandboxed plugins built for wasm32-wasip2), then groups each block of imports
 # (std, other crates, then this crate's `self::`, `super::` and `crate::`) and merges
 # them per module. Those two options are nightly-only, so they're passed here rather than
 # in a rustfmt.toml, where stable rustfmt would warn about them on every run. rustfmt can't
@@ -31,3 +32,7 @@ if ! rustup run "$nightly" rustfmt --version >/dev/null 2>&1; then
 fi
 cargo fmt --all "${check[@]}"
 cargo "+$nightly" fmt --all "${check[@]}" -- --config "$imports"
+for manifest in plugins/*/Cargo.toml; do
+  cargo fmt --manifest-path "$manifest" "${check[@]}"
+  cargo "+$nightly" fmt --manifest-path "$manifest" "${check[@]}" -- --config "$imports"
+done

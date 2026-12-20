@@ -33,7 +33,10 @@ thread_local! {
 }
 
 pub fn register(app: &Registrar) -> Result<(), String> {
-    let applies_to = [names::applies_to::SPLAT_LAYER, names::applies_to::MESH_LAYER];
+    let applies_to = [
+        names::applies_to::SPLAT_LAYER,
+        names::applies_to::MESH_LAYER,
+    ];
     let applies_to = applies_to.map(String::from);
     app.add_panel(ID, "Layer Note")?
         .set_section(names::section_group::INFORMATION, &applies_to, 50)
@@ -82,7 +85,12 @@ pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
         return Ok(());
     }
     let at = format!("{x} {y} {z}");
-    set_plugin_data(AT_KEY, Some(doc.active_layer()), Some(&at), "Move Layer Note")
+    set_plugin_data(
+        AT_KEY,
+        Some(doc.active_layer()),
+        Some(&at),
+        "Move Layer Note",
+    )
 }
 
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
@@ -109,7 +117,11 @@ pub fn row(row: &SectionRow, doc: &Document) -> Result<(), String> {
         return Ok(());
     };
     let short: String = note.chars().take(SHORT).collect();
-    let more = if note.chars().count() > SHORT { "…" } else { "" };
+    let more = if note.chars().count() > SHORT {
+        "…"
+    } else {
+        ""
+    };
     row.set_summary(&format!("{short}{more}"));
     row.set_edited(true);
     row.set_resettable(true);

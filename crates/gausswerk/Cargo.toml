@@ -49,8 +49,9 @@ plugin-align = ["dep:gw-plugin-align"]
 plugin-crop = ["dep:gw-plugin-crop"]
 plugin-lattice = ["dep:gw-plugin-lattice"]
 plugin-paint = ["dep:gw-plugin-paint"]
-# A sandboxed plugin built into the app (`plugins/measure`, built by its
-# build.sh into `plugins/measure.wasm`), so on with the sandbox it runs in.
+# A sandboxed plugin built into the app (`plugins/measure`, built by
+# scripts/sync.sh into `plugins/measure.wasm`), so on with the sandbox it
+# runs in.
 plugin-measure = ["wasm-plugins"]
 plugin-level = ["dep:gw-plugin-level"]
 plugin-layers = ["dep:gw-plugin-layers"]

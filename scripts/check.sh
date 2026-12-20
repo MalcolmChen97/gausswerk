@@ -42,6 +42,14 @@ step "Clippy, the web build" \
 step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
   cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features
+# The sandboxed plugins outside the workspace: the SDK, the built-in ones, the examples.
+clippy_guests() {
+  local manifest
+  for manifest in plugins/*/Cargo.toml; do
+    cargo clippy --manifest-path "$manifest" --target wasm32-wasip2 -- -D warnings || return
+  done
+}
+step "Clippy, the guests in plugins/" clippy_guests
 # Linux-only dependencies (Wayland's window decorations, say) that a Windows or
 # macOS build never compiles, as CI does. A check, not clippy, and without the
 # default features: it builds no C, so it needs no Linux compiler, which
@@ -54,6 +62,7 @@ if [ "$(uname -s)" != Linux ]; then
 fi
 # Links in doc comments to items that were renamed or moved.
 step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin
+step "Generated files are current" scripts/sync.sh --check
 if command -v cargo-deny >/dev/null; then
   step "Dependency licenses, bans and sources" cargo deny check licenses bans sources
   # A warning on CI too, so a new advisory doesn't block every change.

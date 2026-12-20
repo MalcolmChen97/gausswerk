@@ -1,9 +1,7 @@
 # cargo-about: generates the third-party notices that ship inside the app
 # (Help → Licenses embeds the file). Install with
-# `cargo install --locked cargo-about --features cli`, and regenerate whenever
-# the dependencies change:
-#
-#   cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt
+# `cargo install --locked cargo-about --features cli`; `scripts/sync.sh` remakes
+# the notices with it, and `scripts/check.sh` and CI fail while they're stale.
 #
 # Keep `accepted` in step with `deny.toml`.
 

@@ -73,8 +73,9 @@ Clippy also stops some calls `clippy.toml` lists, such as `std::thread::spawn` (
 has none), each with its reason. Code that has to make one says why with
 `#[expect(clippy::disallowed_methods, reason = "...")]`.
 
-If you changed dependencies, also regenerate the notices the app shows:
-`cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt`.
+If you changed dependencies, also remake the notices the app shows with `scripts/sync.sh`
+(`check.sh` fails until you do). It also builds the sandboxed plugins built into the app,
+which the pre-commit hook does for you when their files change.
 
 ## Tests
 

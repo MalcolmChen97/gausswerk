@@ -44,7 +44,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (also gwcli), `gw-op-collision` (the app's walk mode). |
 | `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `example-plugin`). |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK), `plugins/wasm-minimal` (raw wit-bindgen) and `plugins/wasm-go` (Go, componentize-go; tested from its build in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `plugin-measure`) are embedded from `crates/gausswerk/plugins/`, where their `build.sh` puts them with the list of sources a test checks. |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/wasm-example` (on the SDK), `plugins/wasm-minimal` (raw wit-bindgen) and `plugins/wasm-go` (Go, componentize-go; tested from its build in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `plugin-measure`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core`, `gw-io` and `ops/*`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
@@ -79,6 +79,13 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   The crates without UI also turn on `excessive_nesting` at their roots. A function over
   `clippy.toml`'s complexity thresholds says why in an `#[expect(.., reason = "..")]`:
   lower a threshold once the functions over it are split.
+- Nothing made from other files is kept by hand. A list the code implies is worked out
+  from it (a glob, a build script) rather than written beside it. A file a tool makes and
+  the repo keeps (the built-in sandboxed plugins, the license notices) is remade by
+  `scripts/sync.sh`, and the check that finds it stale says to run it. Kept by hand is
+  only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a release,
+  `wit/names.txt`. A change that would add a step to remember adds it to `sync.sh` or
+  a build script instead.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
@@ -115,8 +122,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 MIT (`LICENSE`, `license = "MIT"` in the workspace manifest). New dependencies must be
 permissive: `cargo deny check licenses` enforces the allowlist in `deny.toml` (keep
 `about.toml`'s `accepted` in step). Their notices are embedded in the app (Help → Licenses,
-`app/licenses.rs`, `include_str!` of `crates/gausswerk/THIRD_PARTY_LICENSES.txt`): regenerate
-that file with `cargo about` when dependencies change. The one exception is wcmp (MPL-2.0, a file-level
+`app/licenses.rs`, `include_str!` of `crates/gausswerk/THIRD_PARTY_LICENSES.txt`):
+`scripts/sync.sh` remakes that file (with cargo-about), and `check.sh` and CI fail while it's stale. The one exception is wcmp (MPL-2.0, a file-level
 copyleft, for the web's sandboxed plugins: per-crate exceptions in `deny.toml`). No GPL/LGPL/AGPL crates, and never copy code from the
 original Inria 3DGS repos (graphdeco-inria/gaussian-splatting, diff-gaussian-rasterization)
 or their forks (e.g. Mip-Splatting): their license is non-commercial research only. Using
@@ -144,7 +151,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt   # after dependency changes
+scripts/sync.sh                   # remakes the generated files: built-in sandboxed plugins (the pre-commit hook does too), license notices
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)

@@ -122,5 +122,4 @@ any contribution you submit for inclusion is licensed under the same terms.
 
 Dependencies must stay MIT-compatible: `cargo deny check licenses` enforces the allowlist in
 [deny.toml](deny.toml). The dependencies' notices are shown in the app (Help → Licenses);
-regenerate them when dependencies change with
-`cargo about generate about.hbs -o crates/gausswerk/THIRD_PARTY_LICENSES.txt`.
+`scripts/sync.sh` remakes them when dependencies change.

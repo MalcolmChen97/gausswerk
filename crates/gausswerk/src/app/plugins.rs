@@ -93,9 +93,9 @@ pub(super) struct BuiltIn {
 }
 
 /// The sandboxed plugins built into the app, each behind its feature as
-/// [`registry`]'s crates are, each built from `plugins/<name>` by its
-/// `build.sh` (which the test `built_in_plugins_are_built_from_their_sources`
-/// checks was run since its sources changed).
+/// [`registry`]'s crates are, each built from `plugins/<name>` by
+/// `scripts/sync.sh` (which the test `built_in_plugins_are_built_from_their_sources`
+/// checks was run since its files changed).
 #[cfg(feature = "wasm-plugins")]
 pub(super) fn built_in_sandboxed() -> Vec<BuiltIn> {
     Vec::from([
@@ -198,16 +198,16 @@ impl GausswerkApp {
     }
 }
 
-#[cfg(all(test, feature = "plugin-measure", not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    /// The sources `plugins/measure/build.sh` listed beside the component
-    /// it built are the sources as they are: a change to the plugin, the SDK
-    /// or the WIT file is in the component the app embeds. Compared by their
-    /// git blob hashes, as the script lists them (the component's own bytes
-    /// differ from one rustc to the next); skipped without git.
+    /// Each sandboxed plugin built into the app (a `plugins/<name>` whose
+    /// Cargo.toml says `built-in = true`) was built from its files as they
+    /// are: the list `scripts/sync.sh` wrote beside the component holds
+    /// their git blob hashes (the component's own bytes differ from one
+    /// rustc to the next). Skipped without git.
     #[test]
     fn built_in_plugins_are_built_from_their_sources() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -216,29 +216,52 @@ mod tests {
             let out = out.ok().filter(|out| out.status.success())?;
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
         };
-        let dirs = [
-            "plugins/measure",
-            "plugins/sdk",
-            "crates/gw-plugin-wasm/wit",
-        ];
-        let listing = [&["ls-files", "-co", "--exclude-standard", "--"][..], &dirs].concat();
-        let Some(files) = git(&listing) else {
+        if git(&["--version"]).is_none() {
             eprintln!("no git: the built-in plugins' sources aren't checked");
             return;
-        };
-        // In bytes' order, as `LC_ALL=C sort` sorts them.
-        let mut files: Vec<&str> = files.lines().collect();
-        files.sort_unstable();
-        let hashes = git(&[&["hash-object", "--"][..], &files].concat()).expect("git hash-object");
-        let now: Vec<String> = (hashes.lines().zip(&files))
-            .map(|(hash, file)| format!("{hash} {file}"))
-            .collect();
-        let listed = std::fs::read_to_string(root.join("crates/gausswerk/plugins/measure.sources"))
-            .expect("crates/gausswerk/plugins/measure.sources");
-        assert_eq!(
-            listed.lines().collect::<Vec<_>>(),
-            now,
-            "Measure's sources changed since it was built: run plugins/measure/build.sh"
-        );
+        }
+        let mut checked = 0;
+        for entry in std::fs::read_dir(root.join("plugins")).expect("plugins/") {
+            let dir = entry.expect("a folder in plugins/").path();
+            let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap_or_default();
+            if !manifest
+                .lines()
+                .any(|line| line.trim() == "built-in = true")
+            {
+                continue;
+            }
+            let name = dir
+                .file_name()
+                .and_then(|name| name.to_str())
+                .expect("a name");
+            let own = format!("plugins/{name}");
+            let listing = [
+                "ls-files",
+                "-co",
+                "--exclude-standard",
+                "--",
+                &own,
+                "plugins/sdk",
+            ];
+            let files = git(&[&listing[..], &["crates/gw-plugin-wasm/wit"]].concat())
+                .expect("git ls-files");
+            // In bytes' order, as `LC_ALL=C sort` sorts them.
+            let mut files: Vec<&str> = files.lines().collect();
+            files.sort_unstable();
+            let hashes =
+                git(&[&["hash-object", "--"][..], &files].concat()).expect("git hash-object");
+            let now: Vec<String> = (hashes.lines().zip(&files))
+                .map(|(hash, file)| format!("{hash} {file}"))
+                .collect();
+            let listed = format!("crates/gausswerk/plugins/{name}.sources");
+            let listed = std::fs::read_to_string(root.join(listed)).unwrap_or_default();
+            assert_eq!(
+                listed.lines().collect::<Vec<_>>(),
+                now,
+                "{name}'s files changed since it was built: run scripts/sync.sh"
+            );
+            checked += 1;
+        }
+        assert!(checked > 0, "no built-in plugin in plugins/");
     }
 }

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# Remakes what the repo keeps that's made from other files, so nobody keeps it
+# by hand:
+# - Each sandboxed plugin built into the app: a `plugins/<name>` whose
+#   Cargo.toml says `built-in = true` under `[package.metadata.gausswerk]`.
+#   Its component goes to `crates/gausswerk/plugins/<name>.wasm`, and beside
+#   it `<name>.sources`, the git blob hash of each file it's built from (the
+#   plugin, the SDK, the WIT files). The app's test
+#   `built_in_plugins_are_built_from_their_sources` compares that list with
+#   the files as they are; the component isn't compared, as its bytes differ
+#   from one rustc to the next.
+# - `crates/gausswerk/THIRD_PARTY_LICENSES.txt`, the dependencies' notices the
+#   app shows (cargo about, configured in `about.toml`), when cargo-about is
+#   installed.
+#
+#   scripts/sync.sh                     # all of it
+#   scripts/sync.sh --check             # fails while the notices are stale (check.sh, CI)
+#   scripts/sync.sh built-in --staged   # the built-in plugins whose files are staged,
+#                                       # built and staged (the pre-commit hook)
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+what=all
+staged=false
+check=false
+for arg in "$@"; do
+  case "$arg" in
+    built-in) what=built-in ;;
+    --staged) staged=true ;;
+    --check) check=true ;;
+    *) echo "usage: scripts/sync.sh [built-in [--staged] | --check]" >&2; exit 2 ;;
+  esac
+done
+
+# The files a built-in plugin is made from, in bytes' order (the test sorts
+# them the same way).
+sources() {
+  git ls-files -co --exclude-standard -- "plugins/$1" plugins/sdk crates/gw-plugin-wasm/wit \
+    | LC_ALL=C sort
+}
+
+build() {
+  local name=$1 crate out=crates/gausswerk/plugins
+  crate=$(sed -n 's/^name = "\(.*\)"/\1/p' "plugins/$name/Cargo.toml" | head -n 1 | tr - _)
+  cargo build --quiet --release --target wasm32-wasip2 --manifest-path "plugins/$name/Cargo.toml"
+  mkdir -p "$out"
+  cp "plugins/$name/target/wasm32-wasip2/release/$crate.wasm" "$out/$name.wasm"
+  sources "$name" | while read -r f; do echo "$(git hash-object "$f") $f"; done > "$out/$name.sources"
+  echo "sync: built $name into $out/$name.wasm"
+  if $staged; then
+    git add "$out/$name.wasm" "$out/$name.sources"
+  fi
+}
+
+built_in() {
+  local manifest name
+  for manifest in plugins/*/Cargo.toml; do
+    grep -qx 'built-in = true' "$manifest" || continue
+    name=$(basename "$(dirname "$manifest")")
+    if $staged && ! git diff --cached --name-only \
+        | grep -qE "^(plugins/$name/|plugins/sdk/|crates/gw-plugin-wasm/wit/)"; then
+      continue
+    fi
+    build "$name"
+  done
+}
+
+licenses() {
+  local file=crates/gausswerk/THIRD_PARTY_LICENSES.txt made
+  if ! command -v cargo-about >/dev/null; then
+    echo "sync: cargo-about not installed, so the license notices aren't remade" >&2
+    return
+  fi
+  made=$(mktemp)
+  cargo about generate about.hbs -o "$made" 2>/dev/null
+  # Line endings aside: cargo about writes the platform's, git keeps LF.
+  if cmp -s <(tr -d '\r' <"$made") <(tr -d '\r' <"$file"); then
+    rm "$made"
+  elif $check; then
+    rm "$made"
+    echo "sync: $file is stale (the dependencies changed): run scripts/sync.sh" >&2
+    return 1
+  else
+    mv "$made" "$file"
+    echo "sync: remade $file"
+  fi
+}
+
+if $check; then
+  licenses
+elif [ "$what" = built-in ]; then
+  built_in
+else
+  built_in
+  licenses
+fi

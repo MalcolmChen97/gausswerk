@@ -45,14 +45,16 @@ jobs:
         run: scripts/fmt.sh --check
       - name: Linux system libraries
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
-      # For the sandboxed-plugin tests, which build the example guest (they skip without it).
+      # For the sandboxed-plugin tests, which build the example guest (they skip without
+      # it), and the guests' clippy.
       - run: rustup target add wasm32-wasip2
       - uses: Swatinem/rust-cache@v2
         with:
           # Pull requests read main's cache but don't write their own over it.
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@v2
-        with: { tool: "cargo-deny,cargo-semver-checks" }
+        # cargo-about pinned: another version may write the notices differently.
+        with: { tool: "cargo-deny,cargo-semver-checks,cargo-about@0.9.2" }
       - name: Dependency licenses, bans and sources
         run: cargo deny check licenses bans sources
       # A new advisory against a dependency shows as a warning here rather than failing
@@ -72,6 +74,10 @@ jobs:
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features
         run: cargo check -p gausswerk --no-default-features
+      - name: Clippy, the guests in plugins/
+        run: for m in plugins/*/Cargo.toml; do cargo clippy --manifest-path "$m" --target wasm32-wasip2 -- -D warnings; done
+      - name: Generated files are current
+        run: scripts/sync.sh --check
       - name: Docs' links
         run: cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/example-plugin
         env:

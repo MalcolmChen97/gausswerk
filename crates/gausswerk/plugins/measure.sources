@@ -2,13 +2,12 @@ e4ebbec1248fe7f03299ebc7c06079b9b3dd9fd6 crates/gw-plugin-wasm/wit/gausswerk.wit
 25436e493a6b606cfc1238db1e34c8c655894470 crates/gw-plugin-wasm/wit/names.txt
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/measure/.gitignore
 741c0f44abdd25ef0dabffd22fd94a33c3b5f51b plugins/measure/Cargo.lock
-6392726644b3623e8253df7a4f2de268f877b09e plugins/measure/Cargo.toml
-ebb660b17924cb5c064050559511c48bac9c78ac plugins/measure/build.sh
+4fbc905e5ae1311a85d44aeba9d9e182f1d53db5 plugins/measure/Cargo.toml
 a4bcf82db678b370a13671259af8ccaa50ecbbb7 plugins/measure/gausswerk.json
 49c55afce2868de535928f1dae43f0e55e836029 plugins/measure/src/draw.rs
 9e6255c2cb5c58964c17c1d5b305e2e96462cc35 plugins/measure/src/geometry.rs
 d946fb75cb0861f0ac5d71dde3e7cb900dbb49c4 plugins/measure/src/kept.rs
-c04848bd6de7c6cba2177dd0f72b2e757432938d plugins/measure/src/lib.rs
+906b57f0e356d21527804aacbb18362af67713e9 plugins/measure/src/lib.rs
 8bd0e5894bf7b63c637a90aa60dafb5b8e5afd20 plugins/measure/src/measurement.rs
 c2fccbbadf4427be4c1ada9497f905a77c39225e plugins/measure/src/tool.rs
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
