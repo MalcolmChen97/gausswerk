@@ -107,7 +107,7 @@ fn cs_bake_light(@builtin(global_invocation_id) gid: vec3<u32>) {
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    let placed = place_splat(u.place, layer, flags, center.xyz, cov);
+    let placed = place_splat(u.place, layer, word, center.xyz, cov);
 
     // The splat's frame in layer space: Z along its thinnest axis, towards
     // the open sky if that's known and clearly on one side.

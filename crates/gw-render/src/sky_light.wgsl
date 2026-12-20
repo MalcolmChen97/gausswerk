@@ -167,7 +167,7 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgr
             covs[b + 1u], covs[b + 3u], covs[b + 4u],
             covs[b + 2u], covs[b + 4u], covs[b + 5u],
         );
-        let placed = place_splat(params.place, layer, flags, centers[i].xyz, cov3d);
+        let placed = place_splat(params.place, layer, word, centers[i].xyz, cov3d);
         let axis = thinnest_axis(placed.cov);
         for (var j = 0u; j < params.counts.x; j++) {
             let dir = params.dirs[j];

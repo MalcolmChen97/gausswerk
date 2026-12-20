@@ -250,7 +250,8 @@ struct Placement {
     preview: mat4x4<f32>,
     preview_inv: mat4x4<f32>,
     // x: 1 while a transform preview is active, y: 1 while a lattice one is,
-    // z: 1 while the transform is soft (see `soft_deform`).
+    // z: 1 while the transform is soft (see `soft_deform`), w: the layer
+    // it moves splats of besides the selection.
     flags: vec4<u32>,
     // The lattice's box: world-space minimum corner and 1 / size.
     lattice_origin: vec4<f32>,
@@ -446,16 +447,18 @@ fn soft_deform(p: Placement, x: vec3<f32>) -> Deformed {
     return out;
 }
 
-// Whether a splat with state `flags` moves with the selection by soft
-// weights: unselected, and not hidden or locked (as `SoftField::band`).
-fn moves_softly(p: Placement, flags: u32) -> bool {
-    return p.flags.x != 0u && p.flags.z != 0u && (flags & 7u) == 0u;
+// Whether a splat with state word `word` moves with the selection by soft
+// weights: in the selection's layer, unselected, and not hidden or locked
+// (as `SoftField::band`).
+fn moves_softly(p: Placement, word: u32) -> bool {
+    return p.flags.x != 0u && p.flags.z != 0u && (state_flags(word) & 7u) == 0u
+        && state_layer(word) == p.flags.w;
 }
 
 // Moves a splat (center and covariance) from its layer's space into the
-// world; `flags` is its state (`state_flags`).
-fn place_splat(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
-    let selected = (flags & 1u) != 0u;
+// world; `word` is its state word (`state_flags`, `state_layer`).
+fn place_splat(p: Placement, layer: LayerGpu, word: u32, center: vec3<f32>, cov: mat3x3<f32>) -> Placed {
+    let selected = (state_flags(word) & 1u) != 0u;
     var m = layer.model;
     var inv = layer.model_inv;
     if p.flags.x != 0u && selected {
@@ -466,7 +469,7 @@ fn place_splat(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>, cov
     var out: Placed;
     out.center = (m * vec4<f32>(center, 1.0)).xyz;
     out.to_local = upper3(inv);
-    if moves_softly(p, flags) {
+    if moves_softly(p, word) {
         let d = soft_deform(p, out.center);
         out.center = d.center;
         a = d.jacobian * a;
@@ -483,14 +486,14 @@ fn place_splat(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>, cov
 }
 
 // Where a splat's center ends up in the world; `place_splat` without the shape.
-fn place_center(p: Placement, layer: LayerGpu, flags: u32, center: vec3<f32>) -> vec3<f32> {
-    let selected = (flags & 1u) != 0u;
+fn place_center(p: Placement, layer: LayerGpu, word: u32, center: vec3<f32>) -> vec3<f32> {
+    let selected = (state_flags(word) & 1u) != 0u;
     var m = layer.model;
     if p.flags.x != 0u && selected {
         m = p.preview * m;
     }
     let world = (m * vec4<f32>(center, 1.0)).xyz;
-    if moves_softly(p, flags) {
+    if moves_softly(p, word) {
         return soft_deform(p, world).center;
     }
     if p.flags.y != 0u && selected {

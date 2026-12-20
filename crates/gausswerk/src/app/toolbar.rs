@@ -651,8 +651,8 @@ fn soft_selection_row(
     ui.horizontal(|ui| {
         ui.toggle_value(&mut settings.soft, "Soft").on_hover_text(
             "Soft selection: moving, turning or scaling the selection also moves the \
-                 splats and mesh vertices near it, less the farther they are, so it stays \
-                 joined to what's around it.",
+                 splats and mesh vertices near it in its layer, less the farther they are, so \
+                 it stays joined to what's around it.",
         );
         ui.add_enabled(
             settings.soft,

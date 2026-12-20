@@ -277,6 +277,8 @@ fn move_layer_faces(
         .filter(|(p, _)| p.key.layer == layer)
         .map(|(p, bits)| ((p.key.node, p.key.primitive), bits.as_ref()))
         .collect();
+    // Soft selection moves only the selection's layer.
+    let soft = soft.filter(|f| f.layer == layer);
     if selected.is_empty() && soft.is_none() {
         return None;
     }

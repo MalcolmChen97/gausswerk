@@ -150,6 +150,39 @@ fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
 }
 
 #[test]
+fn soft_moves_leave_other_layers_alone() {
+    use crate::Layer;
+    use crate::layer::AddLayer;
+    use crate::soft::SoftField;
+    use crate::transform::transform_command_soft;
+    // Two ground grids, one per layer, lying on each other.
+    let mut doc = doc(vec![grid(8, 0.0)]);
+    let other = doc.layers()[0].mesh_scene().unwrap().clone();
+    let h = &mut History::default();
+    h.execute(
+        &mut doc,
+        Box::new(AddLayer::mesh("Import", Layer::mesh("other", other))),
+    );
+    doc.set_active_layer(0);
+    let ground = doc.placed_primitives()[0].key;
+    assert_eq!(ground.layer, 0);
+    edit(h, &mut doc, select_only(ground, vec![0, 0b11 << 22, 0, 0]));
+
+    let field = Arc::new(SoftField::around_selection(&doc, 1.2).unwrap());
+    let preview = FaceMove::new(&doc, Some(Arc::clone(&field)));
+    let up = Mat4::from_translation(Vec3::Z);
+    assert!(preview.parts(up).iter().all(|p| p.key.layer == 0));
+    let before = doc.layers()[1].clone();
+    let command = transform_command_soft(&doc, up, "Move", Some(&field)).unwrap();
+    crate::assert_undoes(&mut doc, command);
+    assert_eq!(
+        doc.layers()[1].mesh_scene(),
+        before.mesh_scene(),
+        "the other layer stays put"
+    );
+}
+
+#[test]
 fn soft_moves_bend_the_faces_around_the_selection() {
     use crate::soft::SoftField;
     use crate::transform::transform_command_soft;

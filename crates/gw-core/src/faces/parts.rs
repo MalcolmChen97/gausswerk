@@ -142,10 +142,11 @@ impl FaceMove {
             .into_iter()
             .filter_map(|placed| {
                 let bits = selected.get(&placed.key).copied();
-                // Soft selection also reaches primitives near the selection.
-                let field = soft
-                    .as_deref()
-                    .filter(|f| overlaps(f, placed.primitive, placed.matrix));
+                // Soft selection also reaches primitives near the selection,
+                // in its layer.
+                let field = soft.as_deref().filter(|f| {
+                    f.layer == placed.key.layer && overlaps(f, placed.primitive, placed.matrix)
+                });
                 if bits.is_none() && field.is_none() {
                     return None;
                 }

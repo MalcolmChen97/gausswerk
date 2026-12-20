@@ -49,6 +49,11 @@ only.
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 
+### Fixed
+
+- Soft selection moves only the splats and mesh vertices of the selection's layer, not those
+  of every layer near it.
+
 ## 0.8.0
 
 ### Added

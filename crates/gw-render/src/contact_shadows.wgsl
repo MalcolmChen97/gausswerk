@@ -133,7 +133,7 @@ fn placed_splat(i: u32, placed: ptr<function, Placed>, contact: ptr<function, u3
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    *placed = place_splat(sky.place, layer, flags, centers[i].xyz, cov3d);
+    *placed = place_splat(sky.place, layer, word, centers[i].xyz, cov3d);
     return true;
 }
 
@@ -375,7 +375,7 @@ fn pool(@builtin(global_invocation_id) gid: vec3<u32>, @builtin(num_workgroups) 
     if sky.pool.x > 0.0 {
         let word = state[i];
         let layer = layers[min(state_layer(word), arrayLength(&layers) - 1u)];
-        let center = place_center(sky.place, layer, state_flags(word), centers[i].xyz);
+        let center = place_center(sky.place, layer, word, centers[i].xyz);
         let captured = (layer_contact(layer) & CONTACT_CAPTURED) != 0u;
         let sum = read_cells(center, captured);
         if sum.y > POOL_MIN {

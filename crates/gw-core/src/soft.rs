@@ -16,7 +16,9 @@
 //! by its Jacobian `J = I + w (A − I) + (D p − p) ⊗ ∇w` (`A`: the linear part
 //! of `D`): its last term stretches and tilts the splats in the falloff, so
 //! the slope up to a raised patch is covered by splats lying along it.
-//! The selection itself moves rigidly, as without soft selection.
+//! The selection itself moves rigidly, as without soft selection. What
+//! moves with it lies in the selection's layer alone, as selection tools
+//! work in the active layer only (`docs/ux-grammar.md`).
 //!
 //! `project.wgsl` in gw-render evaluates the same field and deformation for
 //! the live preview; keep the two in sync.
@@ -64,15 +66,19 @@ pub struct SoftField {
     pub dims: [usize; 3],
     /// The radius the weights fall off over, in world units.
     pub radius: f32,
+    /// The layer the selection is in: the splats and mesh vertices the
+    /// field moves besides the selection are this layer's alone.
+    pub layer: usize,
     /// `u` at each cell's center (see the module docs), x fastest, then y,
     /// then z.
     pub values: Vec<f32>,
 }
 
 impl SoftField {
-    /// The field around world points `seeds` (the selection), weighting
-    /// points within `radius` of them. `None` without seeds or radius.
-    pub fn new(seeds: &[Vec3], radius: f32) -> Option<Self> {
+    /// The field around world points `seeds` (the selection, in layer
+    /// `layer`), weighting points within `radius` of them. `None` without
+    /// seeds or radius.
+    pub fn new(seeds: &[Vec3], radius: f32, layer: usize) -> Option<Self> {
         if seeds.is_empty()
             || radius.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater)
             || !radius.is_finite()
@@ -132,6 +138,7 @@ impl SoftField {
             cell,
             dims,
             radius,
+            layer,
             values,
         })
     }
@@ -140,7 +147,8 @@ impl SoftField {
     /// selected mesh faces (sampled finer than a cell). `None` if nothing
     /// is selected.
     pub fn around_selection(doc: &Document, radius: f32) -> Option<Self> {
-        Self::new(&selection_points(doc, radius / CELLS_PER_RADIUS), radius)
+        let points = selection_points(doc, radius / CELLS_PER_RADIUS);
+        Self::new(&points, radius, doc.active_layer())
     }
 
     /// The world-space box the field covers; it reads 1 (no weight)
@@ -214,19 +222,19 @@ impl SoftField {
         (p + v * w, Mat3::IDENTITY + a * w + outer)
     }
 
-    /// The unselected splats `doc` would let selection tools change (so not
-    /// hidden, locked or deleted) that have some weight: what a soft
-    /// transform moves besides the selection.
+    /// The unselected splats of the field's layer that `doc` would let
+    /// selection tools change (so not hidden, locked or deleted) that have
+    /// some weight: what a soft transform moves besides the selection.
     pub fn band(&self, doc: &Document) -> Vec<u32> {
-        let matrices: Vec<Mat4> = (0..doc.layers().len())
-            .map(|l| doc.layer_matrix(l))
-            .collect();
+        let m = doc.layer_matrix(self.layer);
         let (lo, hi) = self.bounds();
         doc.indices_where(|i| {
-            if doc.states()[i].is_selected() || !doc.is_selectable(i) {
+            if doc.layer_of()[i] as usize != self.layer
+                || doc.states()[i].is_selected()
+                || !doc.is_selectable(i)
+            {
                 return false;
             }
-            let m = matrices[doc.layer_of()[i] as usize];
             let p = m.transform_point3(doc.splats().positions[i].into());
             p.cmpge(lo).all() && p.cmple(hi).all() && self.weight(p).0 > 0.0
         })
@@ -399,7 +407,7 @@ mod tests {
     #[test]
     fn levels_follow_euclidean_distance() {
         let seeds = [Vec3::ZERO, Vec3::new(3.0, 0.0, 0.0)];
-        let field = SoftField::new(&seeds, 2.0).unwrap();
+        let field = SoftField::new(&seeds, 2.0, 0).unwrap();
         let cells = field.radius / field.cell;
         // Seeds stand for their cells, so distances are off by up to half
         // a cell's diagonal.
@@ -432,14 +440,14 @@ mod tests {
         .into_iter()
         .enumerate()
         {
-            let field = SoftField::new(&[p], 1.0).unwrap();
+            let field = SoftField::new(&[p], 1.0, 0).unwrap();
             assert_eq!(field.weight(p).0, 1.0, "seed {i} at {p}");
         }
     }
 
     #[test]
     fn gradient_matches_differences() {
-        let field = SoftField::new(&[Vec3::ZERO, Vec3::new(0.3, 0.1, 0.0)], 1.0).unwrap();
+        let field = SoftField::new(&[Vec3::ZERO, Vec3::new(0.3, 0.1, 0.0)], 1.0, 0).unwrap();
         let p = Vec3::new(0.41, 0.37, -0.29);
         let (_, g) = field.weight(p);
         let h = 1e-3;
@@ -454,7 +462,7 @@ mod tests {
 
     #[test]
     fn deformation_fades_out() {
-        let field = SoftField::new(&[Vec3::ZERO], 1.0).unwrap();
+        let field = SoftField::new(&[Vec3::ZERO], 1.0, 0).unwrap();
         let up = Mat4::from_translation(Vec3::Y);
         // At the selection: moved all the way.
         let (q, _) = field.deform(up, Vec3::ZERO);
@@ -472,6 +480,10 @@ mod tests {
 
     /// Flat splats (thin along y) in a row along x, from 0 to 2.
     fn row() -> Document {
+        Document::new(row_cloud(), "row")
+    }
+
+    fn row_cloud() -> SplatCloud {
         let mut cloud = SplatCloud::with_capacity(21, 0);
         for i in 0..=20 {
             cloud.positions.push([i as f32 * 0.1, 0.0, 0.0]);
@@ -482,7 +494,32 @@ mod tests {
             cloud.opacities.push(0.0);
             cloud.sh_dc.push([0.0; 3]);
         }
-        Document::new(cloud, "row")
+        cloud
+    }
+
+    #[test]
+    fn soft_moves_stay_in_the_selections_layer() {
+        use crate::transform::transform_command_soft;
+        use crate::{Layer, SelectionChange, SplatState, assert_undoes};
+        // The same row again in a second layer, lying on the first.
+        let mut doc = row();
+        doc.add_layer(Layer::new("copy"), row_cloud(), SplatState::default(), 1);
+        doc.set_active_layer(0);
+        let mut select = SelectionChange::from_fn("t", &doc, |i, _| i == 0).unwrap();
+        select.apply(&mut doc);
+        let field = Arc::new(SoftField::around_selection(&doc, 1.0).unwrap());
+        let band = field.band(&doc);
+        assert!(
+            band.contains(&5) && band.iter().all(|&i| i < 21),
+            "{band:?}"
+        );
+
+        let up = Mat4::from_translation(Vec3::Y);
+        let command = transform_command_soft(&doc, up, "Move", Some(&field)).unwrap();
+        assert_undoes(&mut doc, command);
+        let y = |i: usize| doc.splats().positions[i][1];
+        assert!(y(5) > 0.0, "{}", y(5));
+        assert!((21..42).all(|i| y(i) == 0.0), "the other layer stays put");
     }
 
     #[test]
@@ -527,9 +564,9 @@ mod tests {
     #[test]
     fn coarser_cells_for_big_selections() {
         let seeds = [Vec3::ZERO, Vec3::new(1000.0, 1000.0, 1000.0)];
-        let field = SoftField::new(&seeds, 0.1).unwrap();
+        let field = SoftField::new(&seeds, 0.1, 0).unwrap();
         assert!(field.values.len() <= MAX_CELLS);
-        let long = SoftField::new(&[Vec3::ZERO, Vec3::new(1000.0, 0.0, 0.0)], 0.1).unwrap();
+        let long = SoftField::new(&[Vec3::ZERO, Vec3::new(1000.0, 0.0, 0.0)], 0.1, 0).unwrap();
         assert!(long.dims.iter().all(|&n| n <= MAX_AXIS), "{:?}", long.dims);
         assert!(field.cell > 0.1 / CELLS_PER_RADIUS);
     }

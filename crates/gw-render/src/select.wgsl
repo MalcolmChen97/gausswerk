@@ -347,7 +347,7 @@ fn main(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: ve
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
     let center = centers[i];
-    let placed = place_splat(params.place, layer, flags, center.xyz, cov3d);
+    let placed = place_splat(params.place, layer, word, center.xyz, cov3d);
     let rings = (params.projection & PROJECT_RINGS) != 0u;
     let f = project_splat(
         params.view,

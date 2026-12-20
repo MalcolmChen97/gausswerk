@@ -561,7 +561,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         covs[b + 1u], covs[b + 3u], covs[b + 4u],
         covs[b + 2u], covs[b + 4u], covs[b + 5u],
     );
-    let placed = place_splat(u.place, layer, flags, center.xyz, cov3d);
+    let placed = place_splat(u.place, layer, word, center.xyz, cov3d);
     let f = project_splat(u.view, u.proj, u.viewport, vec4<f32>(placed.center, center.w), placed.cov, u.flags.w != 0u, select(MIN_OPACITY, 0.0, (u.selection.w & RINGS) != 0u));
     if !f.visible {
         return s;

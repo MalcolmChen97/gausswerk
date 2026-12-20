@@ -189,7 +189,7 @@ impl Placement {
                 selection_transform.is_some() as u32,
                 0,
                 soft.is_some() as u32,
-                0,
+                soft.map_or(0, |f| f.layer as u32),
             ],
             lattice_origin: [0.0; 4],
             lattice_inv_size: [0.0; 4],
