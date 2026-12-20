@@ -74,6 +74,8 @@ only.
 - A section's overlay can draw handles (`painter.scene-handle`), which the user drags with
   any tool while the section applies to the active object, onto the surface or across the
   screen; `sections.handle-moved` hears the press, each move and the let-go.
+- `painter.scene-text`: a label at a point of the scene, which follows it as the camera
+  moves (marks in pixels stay where they were drawn until the next call draws them).
 
 ### Fixed
 

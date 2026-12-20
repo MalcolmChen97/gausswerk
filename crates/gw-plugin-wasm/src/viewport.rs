@@ -91,6 +91,15 @@ pub struct Marker {
     pub color: Rgba,
 }
 
+/// Text labelling a point in the scene, `offset` points from it on screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SceneText {
+    pub at: Point,
+    pub offset: (f32, f32),
+    pub text: String,
+    pub color: Rgba,
+}
+
 /// A handle in the scene, drawn as a dot over it, `radius` in points,
 /// which a section's handles drag (see `panel.rs`).
 #[derive(Clone, Debug, PartialEq)]
@@ -109,6 +118,7 @@ pub enum Mark {
     Text((Pixel, String, Rgba)),
     SceneLine(Line),
     SceneMarker(Marker),
+    SceneText(SceneText),
     Handle(Handle),
 }
 
@@ -305,6 +315,12 @@ pub(crate) fn draw_marks(
             Mark::SceneMarker(marker) => {
                 scene.marker(point(marker.center), marker.radius, color32(marker.color));
             }
+            Mark::SceneText(text) => {
+                if let Some(at) = to_screen(view, rect, point(text.at)) {
+                    let at = at + egui::vec2(text.offset.0, text.offset.1);
+                    scene_label(painter, at, &text.text, color32(text.color));
+                }
+            }
             Mark::Handle(handle) => {
                 if let Some(at) = to_screen(view, rect, point(handle.at)) {
                     painter.circle_filled(at, handle.radius, color32(handle.color));
@@ -312,6 +328,16 @@ pub(crate) fn draw_marks(
             }
         }
     }
+}
+
+/// `text` in `color` centred at `at`, on a dark box, as the built-in
+/// tools label points (`gw_plugin_kit::overlay::label`).
+fn scene_label(painter: &egui::Painter, at: Pos2, text: &str, color: Color32) {
+    let font = egui::FontId::proportional(13.0);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let rect = egui::Align2::CENTER_CENTER.anchor_size(at, galley.size());
+    painter.rect_filled(rect.expand(3.0), 3.0, Color32::from_black_alpha(170));
+    painter.galley(rect.min, galley, color);
 }
 
 /// Whether `marks` can be drawn: not too many, numbers finite and sizes in
@@ -353,6 +379,14 @@ pub(crate) fn check_marks(marks: &[Mark]) -> Result<(), String> {
         Mark::Text((at, text, c)) => pixel(*at) && text.len() <= 1000 && color(*c),
         Mark::SceneLine(l) => point(l.a) && point(l.b) && size(l.width) && color(l.color),
         Mark::SceneMarker(m) => point(m.center) && size(m.radius) && color(m.color),
+        Mark::SceneText(t) => {
+            let (x, y) = t.offset;
+            point(t.at)
+                && finite(&[x, y])
+                && x.abs().max(y.abs()) <= 1000.0
+                && t.text.len() <= 1000
+                && color(t.color)
+        }
         Mark::Handle(h) => point(h.at) && size(h.radius) && color(h.color),
     });
     if ok {
@@ -504,6 +538,21 @@ impl HostPainter for State {
         }))
     }
 
+    fn scene_text(
+        &mut self,
+        _: Resource<LentPainter>,
+        at: Point,
+        offset: (f32, f32),
+        text: String,
+    ) -> engine::Result<Resource<MarkHandle>> {
+        self.view.painting.add(Mark::SceneText(SceneText {
+            at,
+            offset,
+            text,
+            color: WHITE,
+        }))
+    }
+
     fn scene_handle(
         &mut self,
         _: Resource<LentPainter>,
@@ -541,6 +590,7 @@ impl HostMark for State {
                 | Mark::Text((_, _, c))
                 | Mark::SceneLine(Line { color: c, .. })
                 | Mark::SceneMarker(Marker { color: c, .. })
+                | Mark::SceneText(SceneText { color: c, .. })
                 | Mark::Handle(Handle { color: c, .. }) => *c = color,
             }
         }

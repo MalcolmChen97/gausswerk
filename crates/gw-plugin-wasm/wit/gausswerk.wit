@@ -661,6 +661,12 @@ interface viewport {
         // A round dot in the scene facing the camera, `radius` in points,
         // 0 to 100.
         scene-marker: func(center: point, radius: f32) -> mark;
+        // Text labelling a point in the scene, on a dark box drawn over the
+        // scene: centred `offset` points (right, down; each within 1000) from
+        // where the camera sees `at`, so it follows `at` as the camera
+        // moves, where `text` stays put. Not drawn while `at` is behind the
+        // camera.
+        scene-text: func(at: point, offset: tuple<f32, f32>, text: string) -> mark;
         // A handle at `at` in the scene: a round dot, `radius` in points (0
         // to 100), drawn over the scene. Drawn by a section's overlay
         // (`panels.overlay` of a panel made a section), the user can drag it

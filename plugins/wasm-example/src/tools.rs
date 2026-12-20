@@ -338,7 +338,7 @@ pub(crate) fn marks(tool: String, camera: &Camera, painter: &Painter) -> Result<
             Ok(())
         }
         "band" => band_marks(&BAND.lock().unwrap(), painter),
-        "tape" => tape_marks(&TAPE.lock().unwrap(), camera, painter),
+        "tape" => tape_marks(&TAPE.lock().unwrap(), painter),
         box_select::ID => box_select::marks(camera, painter),
         "marks" => mark_test_marks(painter),
         _ => Ok(()),
@@ -538,37 +538,35 @@ fn keep(points: &[Point]) -> Result<(), String> {
 }
 
 /// The points as dots, the path between them with each part's length by
-/// its middle and the whole length by the last point, and the surface
-/// under the pointer (a faint line to it from the last point).
-fn tape_marks(tape: &Tape, camera: &Camera, painter: &Painter) -> Result<(), String> {
+/// its middle and the whole length above the last point, and the surface
+/// under the pointer (a faint line to it from the last point). The labels
+/// are scene text, which follows its point as the camera moves.
+fn tape_marks(tape: &Tape, painter: &Painter) -> Result<(), String> {
     let faint = (1.0, 0.8, 0.1, 0.6);
     for &p in &tape.points {
         painter.scene_marker(p, 5.0).set_color(YELLOW);
     }
-    let label = |at: Point, text: &str, color: Rgba| {
-        if let Some((x, y)) = to_pixel(camera, at) {
-            painter.text((x + 8.0, y + 8.0), text).set_color(color);
-        }
-    };
     for pair in tape.points.windows(2) {
         let (a, b) = (pair[0], pair[1]);
         scene_line(painter, a, b, 2.0, YELLOW)?;
-        label(middle(a, b), &format!("{:.3}", distance(a, b)), YELLOW);
+        let length = format!("{:.3}", distance(a, b));
+        painter
+            .scene_text(middle(a, b), (0.0, 0.0), &length)
+            .set_color(YELLOW);
     }
     if let [_, _, _, ..] = tape.points[..] {
         let last = tape.points[tape.points.len() - 1];
-        if let Some((x, y)) = to_pixel(camera, last) {
-            let total = format!("total {:.3}", length(&tape.points));
-            painter.text((x + 8.0, y - 22.0), &total).set_color(YELLOW);
-        }
+        let total = format!("total {:.3}", length(&tape.points));
+        painter
+            .scene_text(last, (0.0, -18.0), &total)
+            .set_color(YELLOW);
     }
     if let (Some(&last), Some(hover)) = (tape.points.last(), tape.hover) {
         scene_line(painter, last, hover, 1.0, faint)?;
-        label(
-            middle(last, hover),
-            &format!("{:.3}", distance(last, hover)),
-            faint,
-        );
+        let length = format!("{:.3}", distance(last, hover));
+        painter
+            .scene_text(middle(last, hover), (0.0, 0.0), &length)
+            .set_color(faint);
     }
     if let Some(p) = tape.hover {
         painter.scene_marker(p, 3.0).set_color((1.0, 1.0, 1.0, 0.8));

@@ -153,7 +153,7 @@ pub use self::loading::{Limits, PluginHost, Prepared};
 pub use self::manifest::Manifest;
 pub use self::rights::{INTERFACES, Right};
 pub use self::viewport::{
-    Camera, Circle, InputEvent, Line, Mark, Marker, Path as PathMark, Pixel, Point, Rgba,
+    Camera, Circle, InputEvent, Line, Mark, Marker, Path as PathMark, Pixel, Point, Rgba, SceneText,
 };
 pub use self::widget::{
     Choice, Event, Image, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Number, Plot, Rgb, Series,

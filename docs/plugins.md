@@ -938,8 +938,9 @@ call returns, the selections and edits as undoable edits.
   takes the app's undo, redo, Escape and Enter while it has some (`set-takes` on its kept
   handle, heard in `command`): the Tape Measure measures a path, where undo takes its last
   point back, Escape clears it and Enter (or its Keep button) keeps it as a measurement;
-  `deactivate`, when another tool is picked, keeps what's pending, and text marks label
-  each part.
+  `deactivate`, when another tool is picked, keeps what's pending, and scene text labels
+  each part (`painter.scene-text`: text at a point of the scene, which follows it as the
+  camera moves, where `text`, in pixels, stays put).
 
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
