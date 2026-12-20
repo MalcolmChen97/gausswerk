@@ -5,14 +5,16 @@ What stops each built-in plugin from being written as a sandboxed one against co
 
 ## The finding
 
-None of the plugins in `crates/plugins/` but measure can be written against the WIT with
-the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+Measure is written against it: `plugins/measure`, a sandboxed plugin built into the app
+(what it needed is below). None of the plugins in `crates/plugins/` can be, with the same
+behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions.rs` lists with what they wait for.
 
-One more holds for every plugin: `gw-plugin-kit` is on egui, so what it gives
-(`fit_surface`, `PlanePicker`, `format_length`) needs copies in the SDK. What 0.3 hands
+One more holds for every plugin: `gw-plugin-kit` is on egui, so what it gives needs copies
+in a guest: Measure's has `format_length` and the plane through points (`fit_surface` is
+the host's, through `surface-pick.fit`). What 0.3 hands
 over and takes back is resources with methods and names checked when called (the WIT
 file's header has the rules), so most of what follows can come within 0.3.
 
@@ -35,7 +37,6 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated | design |
 | level | The up axis; the surface fit on meshes | design |
-| measure | Nothing found: its undo, Escape and Apply inside the tool are 0.3's `set-takes` (the example's Tape Measure) | none |
 | lattice | The preview | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
@@ -48,6 +49,25 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
 | output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
+
+## What Measure's port needed
+
+Its undo, Escape and Apply inside the tool were 0.3's `set-takes` already. The rest came in
+0.3.0 with the port: the scene's up direction (`document.up`), the active object
+(`document.active-object`, `app-control.set-active-object`), the plane around a pick
+(`surface-pick.fit`, `surface-pick.eye`), panels as sections of an object
+(`panel.set-section`, the `sections` export), handles a section's overlay draws and the
+user drags with any tool (`painter.scene-handle`, `sections.handle-moved`), labels
+anchored in the scene (`painter.scene-text`: marks are asked for again when the plugin or
+the document changes, not when the camera moves), and a click's pick counting as a change,
+so the tool's options show what it measured.
+
+Lost on the way, for want of setters: the tool's keywords and description, and the
+sections' icons, hints and keywords. The Units section is reset from its header, not from
+a reset button beside its value. Set length checks the layers' transforms itself, as the
+app refuses a move that leaves one uninvertible only after the call. Its plane through
+three or more points is a copy of gw-core's `plane_through` and the Jacobi rotations
+behind it.
 
 ## Keeping seams general
 
@@ -99,12 +119,12 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 1. **Mesh layers:** `document.mesh-scene(layer)`, a `mesh-builder` for new layers, a
    node's visibility and transform; then faces, hit by strokes and picks, selected,
    tinted in a preview. Design. Users: layers, outer-shell, primitives, mesh-to-splats,
-   splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard, level and measure.
+   splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard and level.
 2. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
 3. **What the app knows, as resources:** the camera's focus (on `camera`; panels'
    `view` and menu items get none), a layer's crop and color as shown (on `layer`), and
    the transform target (pivot, axes, what's selected, faces). Additive.
-   Users: transform, align, level, measure, lattice, primitives, fill, similar,
+   Users: transform, align, level, lattice, primitives, fill, similar,
    attributes, decimate, lighting.
 4. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
 5. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
@@ -139,8 +159,8 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
    Properties placement, their selection bar buttons (`Panel::selection_bar`), icon,
    keywords, and modifier keys in events. Users: edit-menu, view-menu, clipboard,
    attributes, layers, every dialog.
-6. **Marks:** text anchored in the scene and lines over the cloud, as `painter` methods;
-   anchored marks need no call when the camera moves.
+6. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
+   `scene-text`).
 7. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
    menus, images that hear clicks, slider formatters.
 

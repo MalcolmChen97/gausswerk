@@ -103,6 +103,9 @@ Docs: `docs/plugins.md`.
   - The engine adds to every visitor's bundle: a second bundle fetched with the first
     plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
+  - Sandboxed Measure (`plugins/measure`): setters for a tool's keywords and description
+    and a panel's icon, hint and keywords, which it lost; the kit's maths for guests (the
+    plane through points, `format_length`) rather than its copies.
   - A one-file starter plugin on the SDK for authors to copy (a menu item, a panel and a
     tool, each the least it can be), beside `plugins/wasm-example`, which shows everything
     and is too big to start from.
