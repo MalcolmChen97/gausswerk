@@ -1,0 +1,15 @@
+[package]
+name = "gw-maths"
+description = "Gausswerk's shared maths: planes, covariances, rotations, and lengths and counts as text"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# On glam alone: the sandboxed plugins' SDK (plugins/sdk, outside the
+# workspace) builds it for wasm32-wasip2 too.
+[dependencies]
+glam.workspace = true
+
+[lints]
+workspace = true

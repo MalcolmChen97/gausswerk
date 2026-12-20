@@ -5,7 +5,7 @@
 #   Cargo.toml says `built-in = true` under `[package.metadata.gausswerk]`.
 #   Its component goes to `crates/gausswerk/plugins/<name>.wasm`, and beside
 #   it `<name>.sources`, the git blob hash of each file it's built from (the
-#   plugin, the SDK, the WIT files). The app's test
+#   plugin, the SDK and the gw-maths it builds on, the WIT files). The app's test
 #   `built_in_plugins_are_built_from_their_sources` compares that list with
 #   the files as they are; the component isn't compared, as its bytes differ
 #   from one rustc to the next.
@@ -35,7 +35,8 @@ done
 # The files a built-in plugin is made from, in bytes' order (the test sorts
 # them the same way).
 sources() {
-  git ls-files -co --exclude-standard -- "plugins/$1" plugins/sdk crates/gw-plugin-wasm/wit \
+  git ls-files -co --exclude-standard -- "plugins/$1" plugins/sdk crates/gw-maths \
+    crates/gw-plugin-wasm/wit \
     | LC_ALL=C sort
 }
 
@@ -58,7 +59,7 @@ built_in() {
     grep -qx 'built-in = true' "$manifest" || continue
     name=$(basename "$(dirname "$manifest")")
     if $staged && ! git diff --cached --name-only \
-        | grep -qE "^(plugins/$name/|plugins/sdk/|crates/gw-plugin-wasm/wit/)"; then
+        | grep -qE "^(plugins/$name/|plugins/sdk/|crates/gw-maths/|crates/gw-plugin-wasm/wit/)"; then
       continue
     fi
     build "$name"

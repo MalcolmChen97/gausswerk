@@ -4,74 +4,9 @@
 
 use glam::{Mat3, Vec3};
 use gw_core::Snapshot;
-use gw_core::scene_setup::{SceneMove, flat_normal, plane_through};
+use gw_core::scene_setup::flat_normal;
+pub use gw_maths::Plane;
 use rayon::prelude::*;
-
-/// An infinite plane: a point on it and its unit normal.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Plane {
-    pub point: Vec3,
-    pub normal: Vec3,
-}
-
-impl Plane {
-    /// The plane through `point` square to `normal` (any length but zero).
-    pub fn new(point: Vec3, normal: Vec3) -> Self {
-        Self {
-            point,
-            normal: normal.normalize(),
-        }
-    }
-
-    /// The least-squares plane through three or more points, as
-    /// [`plane_through`]; `None` if they don't make one.
-    pub fn through(points: &[Vec3]) -> Option<Self> {
-        let (point, normal) = plane_through(points)?;
-        Some(Self::new(point, normal))
-    }
-
-    /// How far `p` is from the plane, positive on the normal's side.
-    pub fn distance(&self, p: Vec3) -> f32 {
-        (p - self.point).dot(self.normal)
-    }
-
-    /// The point of the plane nearest `p` (the foot of the perpendicular).
-    pub fn project(&self, p: Vec3) -> Vec3 {
-        p - self.normal * self.distance(p)
-    }
-
-    /// The angle between the two planes in degrees, 0 to 90 (the normals'
-    /// signs don't matter).
-    pub fn angle_degrees(&self, other: &Plane) -> f32 {
-        self.normal
-            .dot(other.normal)
-            .abs()
-            .min(1.0)
-            .acos()
-            .to_degrees()
-    }
-
-    /// The same plane with its normal on `side`'s side (unchanged if square
-    /// to it).
-    pub fn facing(self, side: Vec3) -> Self {
-        if self.normal.dot(side) < 0.0 {
-            Self {
-                normal: -self.normal,
-                ..self
-            }
-        } else {
-            self
-        }
-    }
-
-    /// Where `scene_move` takes the plane.
-    pub fn moved(&self, scene_move: &SceneMove) -> Self {
-        Self {
-            point: scene_move.point(self.point),
-            normal: (scene_move.rotation * self.normal).normalize(),
-        }
-    }
-}
 
 /// The plane of the surface around a point ([`fit_surface`]).
 #[derive(Clone, Copy, Debug, PartialEq)]

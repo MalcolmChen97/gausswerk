@@ -48,7 +48,8 @@
 //! work, [`widgets`] and [`viewport`] for what panels and tools show)
 //! are the generated ones, documented in the WIT file. The helpers here
 //! ([`chunks`], [`Reader`], [`to_pixel`] and the rest) are plain Rust on
-//! top of them. Where the WIT file names a set by strings (menus, roles,
+//! top of them, and [`maths`] is what native plugins share for planes and
+//! lengths. Where the WIT file names a set by strings (menus, roles,
 //! icons, keys, commands, ...), [`names`] has a constant for each name.
 
 /// The generated bindings: `gausswerk::plugin::*` for what the app
@@ -94,6 +95,13 @@ pub use bindings::gausswerk::plugin::{
     app_control, editing, files, host, job_control, mesh_io, registry, requests, selecting,
     splat_io, tool_control, types, viewport, widgets,
 };
+/// The maths native plugins have through the kit, so a plugin needn't copy
+/// it: planes through points, lengths and counts as text, rotations as Euler
+/// angles (the app's `gw-maths` crate).
+pub use gw_maths as maths;
+/// The vector types [`maths`] takes; a plugin uses this one rather than a
+/// glam of its own, whose version could differ.
+pub use gw_maths::glam;
 
 /// What most plugins use: the [`Plugin`] trait, the document, the
 /// registry's handles, widgets, the viewport's camera, input and painter,

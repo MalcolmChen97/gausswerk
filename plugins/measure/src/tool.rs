@@ -14,15 +14,14 @@
 use std::cell::RefCell;
 
 use gausswerk_plugin::editing::{add_measurement, move_scene, open_step, set_units};
+use gausswerk_plugin::glam::Vec3;
+use gausswerk_plugin::maths::{Plane, format_length};
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::tool_control::{SurfacePick, pick_surface, redraw};
 use gausswerk_plugin::types::ObjectRef;
-use glam::Vec3;
 
 use crate::draw::{Canvas, LINE, PLANE, faded};
-use crate::geometry::{
-    Plane, SurfacePoint, format_deltas, format_length, format_signed, plane_of, scaled, vec3,
-};
+use crate::geometry::{SurfacePoint, format_deltas, format_signed, plane_of, scaled, vec3};
 use crate::measurement::{Kept, Kind};
 
 pub const ID: &str = "measure";

@@ -413,7 +413,7 @@ fn builtin_plugins_keep_to_the_plugin_api() {
     let root = root();
     let plugin = ["gw-plugin-api", "gw-plugin-kit", "gw-io", "gw-op-*"];
     let op = ["gw-core", "gw-io", "gw-op-*"];
-    let kit = ["gw-plugin-api", "gw-core"];
+    let kit = ["gw-plugin-api", "gw-core", "gw-maths"];
     let mut checked = BTreeMap::<&str, usize>::new();
     for (name, dir) in crates() {
         let (kind, allowed): (_, &[&str]) = if dir.parent() == Some(&root.join("crates/plugins")) {

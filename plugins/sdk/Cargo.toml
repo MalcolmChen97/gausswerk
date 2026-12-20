@@ -8,8 +8,10 @@ edition = "2024"
 license = "MIT"
 
 # Not part of the app's workspace: plugins are built for another target
-# (wasm32-wasip2), and it depends on nothing of the app but its WIT file.
+# (wasm32-wasip2), and it depends on nothing of the app but its WIT file and
+# gw-maths, the maths native plugins have too (on glam alone).
 [workspace]
 
 [dependencies]
+gw-maths = { path = "../../crates/gw-maths" }
 wit-bindgen = "0.63.0"

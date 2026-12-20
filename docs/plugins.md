@@ -801,6 +801,10 @@ In `gw-plugin-kit`:
   `cameras_closer` in, outside a `Surface` (`of_mesh`, `of_points`), `close_distance`
   from them.
 
+What of it isn't UI is the `gw-maths` crate's, which the kit re-exports (`plane::Plane`,
+`widgets::format_count`, `format_length`, `euler_degrees`) and sandboxed plugins have as
+`gausswerk_plugin::maths`.
+
 ## Testing
 
 - Unit-test your edits on a `Document` built in the test (`thin_out_panel.rs`,

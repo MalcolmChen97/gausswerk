@@ -2,10 +2,11 @@
 //! lines and dots in the scene, labelled with scene text, which follows
 //! the camera between the calls that draw.
 
+use gausswerk_plugin::glam::Vec3;
+use gausswerk_plugin::maths::format_length;
 use gausswerk_plugin::prelude::*;
-use glam::Vec3;
 
-use crate::geometry::{format_length, format_signed, point};
+use crate::geometry::{format_signed, point};
 use crate::measurement::{Kept, Kind};
 
 /// The measured lines and points.

@@ -37,6 +37,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | Crate | Responsibility |
 |---|---|
 | `gw-core` | Data model: `SplatCloud` (structure-of-arrays), layers, selection, commands/undo, and what several crates share (bounds, transforms, k-d tree, parallel loops). No feature's algorithms. **No GPU/UI deps.** |
+| `gw-maths` | The maths plugins of both kinds share, on glam alone: planes, a covariance's axes, Euler angles, lengths and counts as text. gw-core and the kit re-export it, and so does the sandboxed plugins' SDK, which builds it for wasm32-wasip2. |
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |

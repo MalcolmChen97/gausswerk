@@ -1,9 +1,9 @@
 //! A kept measurement, as `document.measurements` lists them, in the
 //! scene's space: a chain of points, or points' distances from a plane.
 
+use gausswerk_plugin::glam::Vec3;
 use gausswerk_plugin::host::Measurement;
 use gausswerk_plugin::names;
-use glam::Vec3;
 
 use crate::geometry::{point, vec3};
 

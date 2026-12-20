@@ -2300,6 +2300,7 @@ version = "0.8.0"
 dependencies = [
  "bytemuck",
  "glam 0.34.3",
+ "gw-maths",
  "rayon",
  "serde",
 ]
@@ -2327,6 +2328,13 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "zip",
+]
+
+[[package]]
+name = "gw-maths"
+version = "0.8.0"
+dependencies = [
+ "glam 0.34.3",
 ]
 
 [[package]]
@@ -2461,6 +2469,7 @@ dependencies = [
  "egui",
  "glam 0.34.3",
  "gw-core",
+ "gw-maths",
  "gw-plugin-api",
  "mint",
  "rayon",

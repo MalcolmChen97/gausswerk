@@ -9,12 +9,13 @@
 use std::cell::RefCell;
 
 use gausswerk_plugin::editing::change_measurement;
+use gausswerk_plugin::glam::Vec3;
+use gausswerk_plugin::maths::format_length;
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::ObjectRef;
-use glam::Vec3;
 
 use crate::draw::{Canvas, handle_of};
-use crate::geometry::{format_length, format_signed, vec3};
+use crate::geometry::{format_signed, vec3};
 use crate::measurement::{Kept, Kind};
 
 pub const ID: &str = "measurement";

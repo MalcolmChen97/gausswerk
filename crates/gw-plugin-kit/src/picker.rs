@@ -167,7 +167,7 @@ impl SurfacePoint {
         Self {
             point: scene_move.point(self.point),
             fit: self.fit.map(|f| SurfaceFit {
-                plane: f.plane.moved(scene_move),
+                plane: scene_move.plane(f.plane),
                 radius: f.radius * scene_move.scale,
                 ..f
             }),

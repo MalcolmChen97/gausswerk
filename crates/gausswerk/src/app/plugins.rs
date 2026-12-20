@@ -184,6 +184,7 @@ mod tests {
                 "--",
                 &own,
                 "plugins/sdk",
+                "crates/gw-maths",
             ];
             let files = git(&[&listing[..], &["crates/gw-plugin-wasm/wit"]].concat())
                 .expect("git ls-files");

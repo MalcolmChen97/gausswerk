@@ -12,6 +12,7 @@ repository.workspace = true
 [dependencies]
 gw-plugin-api.workspace = true
 gw-core.workspace = true
+gw-maths.workspace = true
 glam.workspace = true
 egui = { version = "0.36.2", default-features = false }
 mint = "0.5"

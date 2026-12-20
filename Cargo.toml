@@ -9,6 +9,7 @@ members = [
     "crates/gw-cli",
     "crates/gw-core",
     "crates/gw-io",
+    "crates/gw-maths",
     "crates/gw-plugin-api",
     "crates/gw-plugin-kit",
     "crates/gw-plugin-example",
@@ -25,6 +26,7 @@ default-members = [
     "crates/gausswerk",
     "crates/gw-core",
     "crates/gw-io",
+    "crates/gw-maths",
     "crates/gw-plugin-api",
     "crates/gw-plugin-kit",
     "crates/gw-plugin-example",
@@ -87,6 +89,7 @@ private_intra_doc_links = "allow"
 [workspace.dependencies]
 gw-core = { path = "crates/gw-core" }
 gw-io = { path = "crates/gw-io" }
+gw-maths = { path = "crates/gw-maths" }
 gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
 gw-plugin-kit = { path = "crates/gw-plugin-kit" }

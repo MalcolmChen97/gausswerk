@@ -5,21 +5,8 @@ use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
 use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
 use gw_core::{Document, Layer};
+pub use gw_maths::{euler_degrees, format_count, format_length, from_euler_degrees};
 use gw_plugin_api::{JobHandle, Orientation, TransformSettings, icons};
-
-/// The Euler angles (XYZ, in degrees) a rotation's fields show it as.
-pub fn euler_degrees(rotation: glam::Quat) -> glam::Vec3 {
-    let (x, y, z) = rotation.to_euler(glam::EulerRot::XYZ);
-    // `+ 0.0` turns -0.0 into 0.0, which would show as "-0.0°".
-    glam::Vec3::new(x, y, z) * (180.0 / std::f32::consts::PI) + glam::Vec3::ZERO
-}
-
-/// The rotation that fields of Euler angles (XYZ, in degrees) stand for:
-/// [`euler_degrees`] the other way.
-pub fn from_euler_degrees(degrees: glam::Vec3) -> glam::Quat {
-    let r = degrees * (std::f32::consts::PI / 180.0);
-    glam::Quat::from_euler(glam::EulerRot::XYZ, r.x, r.y, r.z)
-}
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -50,21 +37,6 @@ pub fn axis_stripe(ui: &Ui, field: &Response, axis: usize) {
     };
     ui.painter()
         .rect_filled(stripe, corners, AXIS_COLORS[axis % 3]);
-}
-
-/// A count of splats, triangles or faces in groups of three digits:
-/// 1234567 → "1 234 567". The gaps are no-break spaces (egui's default font
-/// has no thin space), so a count never wraps across lines.
-pub fn format_count(n: usize) -> String {
-    let digits = n.to_string();
-    let mut out = String::with_capacity(digits.len() * 2);
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            out.push('\u{a0}');
-        }
-        out.push(digit);
-    }
-    out
 }
 
 /// Adds `widget`, disabled if there's a reason it can't be used now; the
@@ -361,24 +333,6 @@ impl PanelJob {
                 false
             }
         }
-    }
-}
-
-/// A length in the scene's units as meters or centimeters, if the scene's
-/// scale is known (`units_per_meter`, [`gw_core::Snapshot::units_per_meter`]),
-/// else in units: "25.0 cm", "2.500 m", "0.1234 units".
-pub fn format_length(length: f32, units_per_meter: Option<f32>) -> String {
-    match units_per_meter {
-        Some(u) => {
-            let meters = length / u;
-            // Where it would round to "100.0 cm", meters instead.
-            if meters.abs() < 0.9995 {
-                format!("{:.1} cm", meters * 100.0)
-            } else {
-                format!("{meters:.3} m")
-            }
-        }
-        None => format!("{length:.4} units"),
     }
 }
 
@@ -1144,14 +1098,5 @@ mod tests {
         }
         assert_eq!(value, 3.0);
         assert!(changed);
-    }
-
-    #[test]
-    fn counts_are_grouped_in_thousands() {
-        assert_eq!(format_count(0), "0");
-        assert_eq!(format_count(999), "999");
-        assert_eq!(format_count(1_000), "1\u{a0}000");
-        assert_eq!(format_count(65_536), "65\u{a0}536");
-        assert_eq!(format_count(1_234_567), "1\u{a0}234\u{a0}567");
     }
 }

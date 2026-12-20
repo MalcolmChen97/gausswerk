@@ -69,6 +69,10 @@ only.
 - The kit's `plane::fit_surface` takes a `&Snapshot` (a `&Document` still converts), so it
   also fits the document a sandboxed plugin's call is lent.
 
+- **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
+  `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
+  knows nothing of a scene's moves.
+
 ### Sandboxed plugins
 
 - **Breaking: the plugin contract is now version 0.3.** Plugins built for 0.2 no longer
@@ -125,6 +129,10 @@ only.
   for still aren't changes.
 - `painter.scene-text`: a label at a point of the scene, which follows it as the camera
   moves (marks in pixels stay where they were drawn until the next call draws them).
+- **The SDK has the native plugins' maths**: `gausswerk_plugin::maths` (the new crate
+  `gw-maths`, which gw-core and the kit re-export) gives `Plane` (through points, distance,
+  angles), `format_length`, `format_count` and Euler angles, and `gausswerk_plugin::glam` the
+  vector types they take, so a plugin needn't copy them or depend on a glam of its own.
 
 ### Fixed
 

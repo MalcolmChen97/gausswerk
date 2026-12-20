@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 bytemuck.workspace = true
 glam.workspace = true
+gw-maths.workspace = true
 rayon.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 

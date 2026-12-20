@@ -12,9 +12,9 @@ a guest); what's missing is the seam around them: reads, edits, previews, UI and
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions.rs` lists with what they wait for.
 
-One more holds for every plugin: `gw-plugin-kit` is on egui, so what it gives needs copies
-in a guest: Measure's has `format_length` and the plane through points (`fit_surface` is
-the host's, through `surface-pick.fit`). What 0.3 hands
+One more holds for every plugin: `gw-plugin-kit` is on egui, so a guest can't use it.
+What it shares that isn't UI is in `gw-maths`, which the SDK re-exports as `maths` (planes,
+lengths as text); `fit_surface` is the host's, through `surface-pick.fit`. What 0.3 hands
 over and takes back is resources with methods and names checked when called (the WIT
 file's header has the rules), so most of what follows can come within 0.3.
 
@@ -65,9 +65,7 @@ so the tool's options show what it measured.
 Lost on the way, for want of setters: the tool's keywords and description, and the
 Measurement section's icon, hint and keywords. (The Scene's Units section stayed native, in
 the Scene plugin: it describes the scene, which Measure's Set length only writes to.) Set length checks the layers' transforms itself, as the
-app refuses a move that leaves one uninvertible only after the call. Its plane through
-three or more points is a copy of gw-core's `plane_through` and the Jacobi rotations
-behind it.
+app refuses a move that leaves one uninvertible only after the call.
 
 ## Keeping seams general
 
