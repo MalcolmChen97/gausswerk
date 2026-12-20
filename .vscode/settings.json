@@ -4,6 +4,15 @@
   // wait while clippy runs on save, and its proc-macro server holds the
   // macros' DLLs open, so a build that relinks them fails (LNK1104).
   "rust-analyzer.cargo.targetDir": true,
+  // The plugins in plugins/ are workspaces of their own, which rust-analyzer
+  // doesn't find from the root: listing projects turns its search off, so the
+  // root is listed too.
+  "rust-analyzer.linkedProjects": [
+    "Cargo.toml",
+    "plugins/sdk/Cargo.toml",
+    "plugins/wasm-example/Cargo.toml",
+    "plugins/wasm-minimal/Cargo.toml"
+  ],
   "[rust]": {
     "editor.formatOnSave": true,
     "editor.defaultFormatter": "rust-lang.rust-analyzer"
