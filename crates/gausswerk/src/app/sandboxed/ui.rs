@@ -87,13 +87,12 @@ impl SandboxedPlugins {
         let mut any = false;
         for (i, plugin) in listed {
             let adds = (plugin.running()).and_then(|key| registry.plugins().find(|p| p.key == key));
-            let manifest = plugin.manifest.as_ref();
             let own = [
                 Some(plugin.name.as_str()),
                 Some(plugin.file.as_str()),
                 Some(plugin.id.as_str()),
             ];
-            let description = manifest.and_then(|m| m.description.as_deref());
+            let description = plugin.manifest.description.as_deref();
             let texts = own.into_iter().chain([description]).flatten();
             if !found(search, texts.chain(adds.iter().flat_map(names))) {
                 continue;
@@ -127,12 +126,10 @@ impl Sandboxed {
         adds: Option<&PluginInfo<'_>>,
     ) -> Option<Decision> {
         let mut decision = None;
-        let manifest = self.manifest.as_ref();
+        let manifest = &self.manifest;
         ui.horizontal(|ui| {
             ui.strong(&self.name);
-            if let Some(manifest) = manifest {
-                ui.weak(&manifest.version);
-            }
+            ui.weak(&manifest.version);
             // On is allowed: a switch for the states the user can turn
             // either way (one waiting asks below, and one starting, failed
             // or left out has nothing to switch).
@@ -157,7 +154,7 @@ impl Sandboxed {
                 }
             });
         });
-        if let Some(description) = manifest.and_then(|m| m.description.as_ref()) {
+        if let Some(description) = &manifest.description {
             ui.label(description);
         }
         if let Some(change) = &self.change {
@@ -237,7 +234,7 @@ impl Sandboxed {
             .id_salt(("plugin details", &self.file))
             .show(ui, |ui| {
                 ui.weak(format!("{} · {}", self.id, self.file));
-                if let Some(homepage) = manifest.and_then(|m| m.homepage.as_ref()) {
+                if let Some(homepage) = &manifest.homepage {
                     // The address itself, not a label over it: it's the
                     // plugin's word, so the user sees where it goes.
                     ui.hyperlink(homepage);
@@ -265,9 +262,7 @@ impl Sandboxed {
         if let Some(change) = &self.change {
             ui.strong(change);
         }
-        let Some(manifest) = &self.manifest else {
-            return;
-        };
+        let manifest = &self.manifest;
         ui.weak(format!("{} {}", manifest.id, manifest.version));
         if let Some(description) = &manifest.description {
             ui.label(description);
@@ -290,8 +285,7 @@ impl Sandboxed {
                     ui.strong("(new)");
                 }
             });
-            let reason = self.manifest.as_ref().and_then(|m| m.reasons.get(right));
-            if let Some(reason) = reason {
+            if let Some(reason) = self.manifest.reasons.get(right) {
                 ui.indent(right.key(), |ui| {
                     ui.weak(format!("Why: {reason}"));
                 });

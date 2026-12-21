@@ -99,6 +99,10 @@ fn is_faint(opacity: f32, below: f32) -> bool {
 
 gausswerk_plugin::export!(Starter);
 
+// Who the plugin is. Its `id` (`author.plugin`) keeps its settings and
+// data, so choose your own before anyone uses it, and never change it.
+gausswerk_plugin::manifest!("gausswerk.json");
+
 #[cfg(test)]
 mod tests {
     use super::is_faint;

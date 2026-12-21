@@ -96,8 +96,10 @@ impl Host for State {
         Ok(self.edit.push_action(Action::SetSplatColors(None), 0))
     }
 
-    fn set_tool(&mut self, name: Option<String>) -> engine::Result<Result<(), String>> {
-        Ok(self.app.push(Request::SetTool(name)))
+    fn set_tool(&mut self, id: Option<String>) -> engine::Result<Result<(), String>> {
+        // One of its own tools' ids has no slash (`check_item_id`).
+        let id = id.map(|id| if id.contains('/') { id } else { self.own(&id) });
+        Ok(self.app.push(Request::SetTool(id)))
     }
 
     fn set_active_layer(&mut self, layer: u32) -> engine::Result<Result<(), String>> {
@@ -189,10 +191,34 @@ pub(crate) fn take(store: &mut Store<State>) -> Vec<Request> {
 pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
     match request {
         Request::Notify(notice, message) => ctx.notify(notice, message),
-        Request::SetTool(name) => ctx.set_tool(name.as_deref()),
+        Request::SetTool(id) => ctx.set_tool(id.as_deref()),
         Request::SetActiveLayer(layer) => ctx.set_active_layer(layer),
         Request::SetActiveObject(object) => ctx.set_active_object(object),
         Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
         Request::CommitTransform(delta, label) => ctx.commit_transform(delta, label),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instance::new_state;
+
+    #[test]
+    fn a_tool_is_the_plugins_own_unless_its_id_names_another_plugin() {
+        let mut state = new_state("trees.wasm", "you.trees", Default::default(), false);
+        state.app.open = true;
+        for id in [Some("find"), Some("gausswerk.paint/paint"), None] {
+            state.set_tool(id.map(str::to_owned)).unwrap().unwrap();
+        }
+        let tool = |id: &str| Request::SetTool(Some(id.into()));
+        assert_eq!(
+            state.app.asked,
+            [
+                tool("you.trees/find"),
+                tool("gausswerk.paint/paint"),
+                Request::SetTool(None)
+            ]
+        );
     }
 }

@@ -74,8 +74,7 @@ pub(super) struct Approval {
     pub(super) version: Option<String>,
 }
 
-/// Each sandboxed plugin's [`Approval`], by its id: its manifest's, or its
-/// file name if it has none.
+/// Each sandboxed plugin's [`Approval`], by its id: its manifest's.
 pub(super) type Approvals = BTreeMap<String, Approval>;
 
 /// What the app keeps about plugins beyond the registry.

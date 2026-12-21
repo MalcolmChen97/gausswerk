@@ -92,8 +92,8 @@ Docs: `docs/plugins.md`.
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
     app, repositories (a catalog, after Blender's extensions: an index URL listing id,
     version, contract version, download URL, SHA-256, size and rights; a default one and
-    others users add). Open: whether an id belongs to (repository, id), and who keeps the
-    default repository. Installing from a file works everywhere.
+    others users add). Ids are global (`author.plugin`), whatever the repository. Open: who
+    keeps the default repository. Installing from a file works everywhere.
   - Web: menus, panels and tools run on the page, where a call can't be stopped (only
     marked, so a plugin that hung the page is switched off at the next start); the
     single-threaded build runs formats and jobs there too. The threaded build's worker

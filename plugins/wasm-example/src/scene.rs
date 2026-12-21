@@ -26,7 +26,7 @@ use crate::menu;
 
 /// Where Hide Other Layers keeps the layers it hid: their indices, by
 /// commas.
-const HIDDEN: &str = "wasm-example/hidden";
+const HIDDEN: &str = "hidden";
 
 /// The events heard, oldest first, as `Debug` prints what they say.
 static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -158,7 +158,7 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
 /// says why a camera move it doesn't know fails.
 pub(crate) fn ask_app() -> Result<(), String> {
     set_active_layer(0)?;
-    set_tool(Some("Box Select"))?;
+    set_tool(Some(names::tool::GAUSSWERK_SELECT_BOX_SELECT))?;
     move_camera(names::camera_move::FRAME_SELECTION)?;
     let mut delta = [0.0f32; 16];
     for i in [0, 5, 10, 15] {

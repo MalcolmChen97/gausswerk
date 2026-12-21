@@ -92,14 +92,14 @@ fn a_plugin_shows_and_hides_layers_and_keeps_data_in_the_scene() {
     let mut actions = run_in_app(&mut registry, "Hide Other Layers", &doc).expect("it runs");
     make_edits(&mut actions, &mut doc);
     assert!(!doc.layers()[0].visible && doc.layers()[1].visible);
-    let kept = doc.plugin_data().get("wasm-example/hidden");
+    let kept = doc.plugin_data().get("gausswerk.example/hidden");
     assert_eq!(kept.map(String::as_str), Some("0"));
     assert_eq!(notices(&actions), [(Notice::Done, "Hid 1 layers")]);
 
     let mut actions = run_in_app(&mut registry, "Show Hidden Layers", &doc).expect("it runs");
     make_edits(&mut actions, &mut doc);
     assert!(doc.layers()[0].visible);
-    assert!(doc.plugin_data().get("wasm-example/hidden").is_none());
+    assert!(doc.plugin_data().get("gausswerk.example/hidden").is_none());
     assert!(
         actions
             .iter()
@@ -142,7 +142,7 @@ fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
         [
             "no camera move \"spin\"",
             "layer 0",
-            "tool Some(\"Box Select\")",
+            "tool Some(\"gausswerk.select/box-select\")",
             "camera FrameSelection",
             "Move Right by [1, 0, 0]",
             "Info: Asked the app",

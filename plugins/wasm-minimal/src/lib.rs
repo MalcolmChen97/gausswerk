@@ -61,3 +61,11 @@ impl menus::Guest for Minimal {
 }
 
 export!(Minimal);
+
+/// The plugin's manifest, which the app reads without running it: a static
+/// with a section of its own becomes a custom section of the module, and
+/// `used` keeps the linker from dropping it, as nothing reads it.
+#[unsafe(link_section = "gausswerk:manifest")]
+#[used]
+static MANIFEST: [u8; include_bytes!("../gausswerk.json").len()] =
+    *include_bytes!("../gausswerk.json");

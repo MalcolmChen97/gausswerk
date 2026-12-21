@@ -461,6 +461,7 @@ impl GausswerkApp {
                     plugins.host.get_or_insert(host);
                 }
                 // Before those kept, whose ids they keep.
+                plugins.reserve(&self.registry);
                 for (file, prepared) in built_in {
                     if let Some(prepared) = plugins.add_built_in(file, prepared) {
                         plugins.spawn_start_built_in(file, prepared);

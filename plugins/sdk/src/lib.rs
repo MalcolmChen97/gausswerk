@@ -29,7 +29,11 @@
 //! }
 //!
 //! gausswerk_plugin::export!(Hello);
+//! gausswerk_plugin::manifest!("gausswerk.json");
 //! ```
+//!
+//! The manifest ([`manifest!`]) says who the plugin is: the app doesn't load
+//! one without it.
 //!
 //! [`Plugin::register`] adds the plugin's menu items, panels, tools and
 //! formats, once, when it loads. Each `add_` returns a handle: dropped, the
@@ -482,7 +486,8 @@ pub enum Happened {
     /// The scene was saved as a project: natively its path, on the web its
     /// file name.
     Saved(String),
-    /// Another tool became the active one: its name, or `None` for none.
+    /// Another tool became the active one: its id, with its plugin's before
+    /// it (`names::tool` has the built-in ones), or `None` for none.
     ToolChanged(Option<String>),
     /// A kind of event this SDK doesn't know, and its name if any.
     Other(String, Option<String>),
@@ -511,10 +516,11 @@ impl AppEvent {
 /// `Cargo.toml` is) in the component as its manifest: a custom section
 /// named `gausswerk:manifest`, which the app reads without running the
 /// plugin. It says who the plugin is (an `id` such as `"you.trees"`, the
-/// same for every version), its `version`, and optionally its `name`,
+/// same for every version: its settings and its data in projects are kept by
+/// it), its `version`, and optionally its `name`,
 /// `description`, `homepage` and why it wants each right (`rights`: right
 /// keys to reasons). See `docs/plugins.md`, "Manifest". Once per plugin,
-/// at the top level of its crate:
+/// at the top level of its crate; a plugin without one isn't loaded:
 ///
 /// ```ignore
 /// gausswerk_plugin::manifest!("gausswerk.json");

@@ -5,6 +5,11 @@
 // crate in plugins/sdk, or wit-bindgen; Go: componentize-go; JS/TS:
 // ComponentizeJS + jco).
 //
+// This is how others extend the app without their users having to build or
+// download another one, so it covers what a plugin compiled in can do
+// (tools, panels, menu items, edits, formats, jobs) rather than some kinds
+// of plugin: what's missing is a gap to close, unless the sandbox is why.
+//
 // A plugin can't touch anything the host doesn't hand it: it reads the
 // document through the `document` resource and asks for everything else by
 // calling the host (`editing`, `selecting`, `app-control`, ...), which checks
@@ -31,7 +36,8 @@
 // - What the host hands the plugin and may grow is a resource, with a
 //   method per fact.
 // - Sets that grow are names, checked when called (an unknown one fails, so
-//   a typo shows): menus, panel categories, roles, icons, keys, commands.
+//   a typo shows): menus, panel categories, roles, icons, keys, commands,
+//   the built-in tools.
 //   `names.txt`, beside this file, lists each set's names.
 //   Enums are for closed sets; one the host hands over that may still grow
 //   has an `other` case and a method naming the kind.
@@ -226,8 +232,8 @@ interface host {
         // kind's, with what finds it. In a job, as it was when the job was
         // asked for.
         active-object: func() -> object-ref;
-        // A plugin's value under `key`: the scene's with no `layer`, else
-        // that layer's (none for a layer that isn't there). See
+        // The plugin's own value under `key`: the scene's with no `layer`,
+        // else that layer's (none for a layer that isn't there). See
         // `editing.set-plugin-data`.
         plugin-data: func(key: string, layer: option<u32>) -> option<string>;
         // The measurements kept in the scene, in the order the Measurements
@@ -270,7 +276,8 @@ interface host {
         // - "saved": the scene was saved as a project; `name`, natively its
         //   path, on the web its file name.
         // - "tool-changed": another tool became the active one; `name`, its
-        //   name, or none for no tool.
+        //   id, as `app-control.set-tool` takes another plugin's, or none
+        //   for no tool.
         kind: func() -> string;
         name: func() -> option<string>;
     }
@@ -288,6 +295,12 @@ interface host {
 // category, a format's magic bytes and axes) is set during `register`
 // only: later, those setters fail, and `set-magic` is ignored, with a
 // line in the app's log.
+//
+// Each item's `id` is the plugin's own name for it: 1 to 64 lowercase
+// letters, digits, `-` and `_`, else its `add-` fails. With the plugin's id
+// (its manifest's) before it, it names the item to the app, which keeps a
+// tool's or panel's settings by it: keep each the same in every version,
+// whatever the item's name becomes.
 interface registry {
     resource registrar {
         // A menu item, named `label`, in `menu`: "file", "edit" or "view", or
@@ -1151,9 +1164,8 @@ interface editing {
     // finite numbers.
     commit-transform: func(delta: list<f32>, label: string) -> result<_, string>;
     // Sets the plugin's value under `key` (or with `none`, removes it):
-    // the scene's with no `layer`, else that layer's. Projects save it.
-    // Start keys with the plugin's name (`"my-plugin/note"`), so plugins'
-    // keys don't meet.
+    // the scene's with no `layer`, else that layer's. Projects save it, by
+    // the plugin's id and `key`, so no other plugin's values meet it.
     set-plugin-data: func(key: string, layer: option<u32>, value: option<string>, label: string) -> result<_, string>;
 
     // Edits of a whole layer, `layer` an index as `document.layer`
@@ -1334,10 +1346,12 @@ interface app-control {
     show-splat-colors: func(shader: borrow<shader>) -> result<_, string>;
     // Draws the splats as they are again.
     clear-splat-colors: func() -> result<_, string>;
-    // Picks the tool named `name` (as the tools rail names it), or with
-    // `none` no tool, as the user would. A name no tool has picks none
-    // and is logged.
-    set-tool: func(name: option<string>) -> result<_, string>;
+    // Picks a tool, or with `none` no tool, as the user would: one of the
+    // plugin's own by the `id` it was added with, or any plugin's by its
+    // plugin's id and its own ("gausswerk.select/box-select";
+    // `names.txt` lists the built-in ones). An id no tool has changes
+    // nothing and is logged.
+    set-tool: func(id: option<string>) -> result<_, string>;
     // Makes layer `layer` the active one (not an edit: it isn't undone).
     // Fails for a layer that isn't there or was removed.
     set-active-layer: func(layer: u32) -> result<_, string>;

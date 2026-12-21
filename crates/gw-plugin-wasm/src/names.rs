@@ -10,6 +10,10 @@ use crate::WIT_VERSION;
 
 const NAMES: &str = include_str!("../wit/names.txt");
 
+/// The built-in tools' ids, a line each: from the plugins, which this crate
+/// doesn't know, so the app's `feature_list.rs` makes the file.
+const BUILT_IN_TOOLS: &str = include_str!("built_in_tools.txt");
+
 /// A names file's sets: each one's names in order, with the identifier
 /// given after a name that isn't one.
 type Sets<'a> = BTreeMap<&'a str, Vec<(&'a str, Option<&'a str>)>>;
@@ -208,6 +212,11 @@ fn made_sets() -> Vec<Set> {
             "command",
             "A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.",
             plain(strs(&Command::ALL.map(Command::name))),
+        ),
+        (
+            "tool",
+            "A built-in tool: `app-control.set-tool`, `app-event.name`.",
+            plain(BUILT_IN_TOOLS.lines().map(str::to_owned).collect()),
         ),
         (
             "paint-mode",

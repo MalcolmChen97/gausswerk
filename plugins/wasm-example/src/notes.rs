@@ -13,11 +13,11 @@ use gausswerk_plugin::prelude::*;
 pub const ID: &str = "note";
 
 /// Where the note is kept in a layer's plugin data.
-const KEY: &str = "wasm-example/note";
+const KEY: &str = "note";
 
 /// Where the note is pinned in the scene, in the layer's plugin data, as
 /// "x y z": at the origin until its handle is dragged.
-const AT_KEY: &str = "wasm-example/note-at";
+const AT_KEY: &str = "note-at";
 
 /// The longest summary shown, in characters.
 const SHORT: usize = 24;

@@ -10,7 +10,7 @@
 //! grants nothing.
 //!
 //! The answers are kept with the UI state ([`Approvals`]) by the plugin's
-//! id (its manifest's, or its file name if it has none), with the SHA-256
+//! id (its manifest's), with the SHA-256
 //! of the file allowed. An id is only the plugin's word, so a plugin loads
 //! without a question only as the very file the user allowed: an update,
 //! or another file saying it's that plugin, is asked about again, with what
@@ -44,9 +44,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eframe::egui;
-#[cfg(not(target_arch = "wasm32"))]
-use gw_plugin_api::Registry;
-use gw_plugin_api::{Plugin, PluginKey};
+use gw_plugin_api::{Plugin, PluginKey, Registry};
 use gw_plugin_wasm::{Manifest, PluginHost, Prepared, Right, WasmPlugin, why};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -87,14 +85,14 @@ impl Approval {
 
     /// What changed since the user allowed the plugin, if it's another
     /// file than they allowed (of `version`, if its manifest says).
-    fn change(&self, sha256: &str, version: Option<&str>) -> Option<String> {
+    fn change(&self, sha256: &str, version: &str) -> Option<String> {
         let allowed = self.sha256.as_deref()?;
         if allowed == sha256 || self.allowed.is_empty() {
             return None;
         }
-        Some(match (self.version.as_deref(), version) {
-            (Some(was), Some(now)) if was != now => {
-                format!("Updated from {was} to {now} since you allowed it.")
+        Some(match self.version.as_deref() {
+            Some(was) if was != version => {
+                format!("Updated from {was} to {version} since you allowed it.")
             }
             // The same version in another file: a rebuild, or a file that
             // only says it's this plugin.
@@ -105,8 +103,7 @@ impl Approval {
 
 /// A sandboxed plugin found at start-up.
 struct Sandboxed {
-    /// Its id, which its approval is kept by: its manifest's, or its file
-    /// name.
+    /// Its id, which its approval is kept by: its manifest's.
     id: String,
     file: String,
     /// The file's SHA-256.
@@ -115,8 +112,8 @@ struct Sandboxed {
     /// name.
     name: String,
     rights: BTreeSet<Right>,
-    /// What it says about itself, if anything.
-    manifest: Option<Manifest>,
+    /// What it says about itself.
+    manifest: Manifest,
     /// The rights allowed before (an update asking for more): the others
     /// are marked as new.
     allowed_before: BTreeSet<String>,
@@ -192,9 +189,10 @@ enum Decided {
 #[derive(Default)]
 pub(super) struct SandboxedPlugins {
     plugins: Vec<Sandboxed>,
-    /// The ids of the plugins built into the app
-    /// ([`super::plugins::BuiltIn`]): a plugin
-    /// found or installed with one of them isn't loaded.
+    /// The ids of the plugins built into the app, compiled in
+    /// ([`Self::reserve`]) or sandboxed ([`super::plugins::BuiltIn`]): a
+    /// plugin found or installed with one of them isn't loaded, as it would
+    /// have the other's settings and data.
     built_in: BTreeSet<String>,
     /// The start-up dialog is shown: until no plugin waits for a decision,
     /// or the user puts it off.
@@ -297,7 +295,7 @@ fn cant_load(name: &str, error: &gw_plugin_wasm::Error) -> String {
     format!("{name} isn't a plugin the app can load: {}", why(error))
 }
 
-/// The id a plugin's approval is kept by: its manifest's, or its file name.
+/// The id a plugin's approval is kept by: its manifest's.
 fn id_of(prepared: &Prepared) -> String {
     prepared.id().to_owned()
 }
@@ -334,10 +332,14 @@ impl SandboxedPlugins {
         let any = !built_in.is_empty() || dir.as_ref().is_some_and(|d| d.is_dir());
         match any.then(new_host).flatten() {
             Some(host) => Self::load(host, built_in, dir, registry, approvals),
-            None => Self {
-                dir,
-                ..Self::default()
-            },
+            None => {
+                let mut plugins = Self {
+                    dir,
+                    ..Self::default()
+                };
+                plugins.reserve(registry);
+                plugins
+            }
         }
     }
 
@@ -359,6 +361,7 @@ impl SandboxedPlugins {
             host: Some(Rc::clone(&host)),
             ..Self::default()
         };
+        plugins.reserve(registry);
         for built_in in built_in {
             let path = built_in_path(built_in.file);
             let prepared = host.prepare_bytes(&path, built_in.bytes);
@@ -561,6 +564,13 @@ impl SandboxedPlugins {
             self.host = new_host().map(Rc::new);
         }
         (self.host.clone()).ok_or_else(|| "Sandboxed plugins can't run here: see the log.".into())
+    }
+
+    /// Keeps the ids of the plugins in `registry`, those compiled into the
+    /// app, from the plugins found and installed.
+    fn reserve(&mut self, registry: &Registry) {
+        self.built_in
+            .extend(registry.plugins().map(|p| p.id.to_owned()));
     }
 
     /// Notes the built-in plugin `file`, prepared (or why not): its id is
@@ -859,7 +869,7 @@ impl SandboxedPlugins {
             approval.allowed = wanted.clone();
             approval.refused = None;
             approval.sha256 = Some(plugin.sha256.clone());
-            approval.version = plugin.manifest.as_ref().map(|m| m.version.clone());
+            approval.version = Some(plugin.manifest.version.clone());
             plugin.change = None;
         };
         let mut outcome = None;
@@ -909,17 +919,16 @@ impl Sandboxed {
     /// yet judged (said to be starting).
     fn new(prepared: &Prepared, approval: &Approval) -> Self {
         let file = prepared.file_name().to_owned();
-        let manifest = prepared.manifest().cloned();
-        let named = manifest.as_ref().and_then(|m| m.name.clone());
+        let manifest = prepared.manifest().clone();
+        let named = manifest.name.clone();
         let sha256 = prepared.sha256().to_owned();
-        let version = manifest.as_ref().map(|m| m.version.as_str());
         Sandboxed {
             name: match (approval.name.is_empty(), named) {
                 (false, _) => approval.name.clone(),
                 (true, Some(name)) => name,
                 (true, None) => file.clone(),
             },
-            change: approval.change(&sha256, version),
+            change: approval.change(&sha256, &manifest.version),
             id: id_of(prepared),
             file,
             sha256,
@@ -1194,28 +1203,24 @@ mod tests {
             version: Some("1.0.0".into()),
             ..Approval::default()
         };
-        assert_eq!(approval.change("allowed", Some("1.0.0")), None);
+        assert_eq!(approval.change("allowed", "1.0.0"), None);
         assert_eq!(
-            approval.change("another", Some("1.1.0")).as_deref(),
+            approval.change("another", "1.1.0").as_deref(),
             Some("Updated from 1.0.0 to 1.1.0 since you allowed it.")
         );
         let changed = Some("Its file changed since you allowed it.");
-        assert_eq!(
-            approval.change("another", Some("1.0.0")).as_deref(),
-            changed
-        );
-        assert_eq!(approval.change("another", None).as_deref(), changed);
+        assert_eq!(approval.change("another", "1.0.0").as_deref(), changed);
         // Nothing to compare with: no file's hash, or never allowed.
         let unhashed = Approval {
             sha256: None,
             ..approval.clone()
         };
-        assert_eq!(unhashed.change("another", None), None);
+        assert_eq!(unhashed.change("another", "1.1.0"), None);
         let refused = Approval {
             allowed: BTreeSet::new(),
             ..approval
         };
-        assert_eq!(refused.change("another", None), None);
+        assert_eq!(refused.change("another", "1.1.0"), None);
     }
 
     /// A folder of its own for a test, holding the example plugin.
@@ -1310,6 +1315,38 @@ mod tests {
         let key = registry.register(started.plugin);
         plugins.registered(started.index, key);
         key
+    }
+
+    /// A plugin compiled into the app keeps its id from the plugins
+    /// folder's too.
+    #[test]
+    fn a_sandboxed_plugin_cant_take_a_compiled_in_plugins_id() {
+        struct Compiled;
+        impl gw_plugin_api::Plugin for Compiled {
+            fn id(&self) -> &str {
+                "gausswerk.example"
+            }
+            fn name(&self) -> &str {
+                "Compiled"
+            }
+            fn register(&self, _: &mut Registry) {}
+        }
+        let Some(dir) = folder_with_example("compiled-in") else {
+            return;
+        };
+        let mut registry = Registry::default();
+        registry.register(Compiled);
+        let plugins = SandboxedPlugins::load(
+            host(),
+            &[],
+            Some(dir.clone()),
+            &mut registry,
+            &mut Approvals::new(),
+        );
+        assert!(!plugins.asking);
+        let state = &plugins.plugins[0].state;
+        assert!(matches!(state, super::State::Clash(with) if with == BUILT_IN));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A plugin built into the app starts without a question, and keeps

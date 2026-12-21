@@ -20,6 +20,7 @@ use crate::bindings::gausswerk::plugin::registry::{
 };
 use crate::engine::{self, Resource, format_err};
 use crate::host::State;
+use crate::manifest::check_item_id;
 
 /// A menu item the plugin added.
 #[derive(Clone, Debug)]
@@ -508,6 +509,9 @@ impl HostRegistrar for State {
         menu: String,
     ) -> engine::Result<Result<Resource<MenuItemHandle>, String>> {
         self.registry.check_open()?;
+        if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
         let items = &mut self.registry.registered.menu_items;
         if items.iter().any(|m| m.id == id) {
             return Ok(Err(format!("two menu items named {id}")));
@@ -541,6 +545,9 @@ impl HostRegistrar for State {
         title: String,
     ) -> engine::Result<Result<Resource<PanelHandle>, String>> {
         self.registry.check_open()?;
+        if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
         let panels = &mut self.registry.registered.panels;
         if panels.iter().any(|p| p.id == id) {
             return Ok(Err(format!("two panels named {id}")));
@@ -563,6 +570,9 @@ impl HostRegistrar for State {
         name: String,
     ) -> engine::Result<Result<Resource<ToolHandle>, String>> {
         self.registry.check_open()?;
+        if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
         let tools = &mut self.registry.registered.tools;
         if tools.iter().any(|t| t.id == id) {
             return Ok(Err(format!("two tools named {id}")));
@@ -591,6 +601,9 @@ impl HostRegistrar for State {
         writes: bool,
     ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
         self.registry.check_open()?;
+        if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
         let formats = &mut self.registry.registered.formats;
         if formats.iter().any(|f| f.id == id) {
             return Ok(Err(format!("two splat formats named {id}")));
@@ -613,6 +626,9 @@ impl HostRegistrar for State {
         writes: bool,
     ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
         self.registry.check_open()?;
+        if let Err(why) = check_item_id(&id) {
+            return Ok(Err(why));
+        }
         let formats = &mut self.registry.registered.mesh_formats;
         if formats.iter().any(|f| f.id == id) {
             return Ok(Err(format!("two mesh formats named {id}")));

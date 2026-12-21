@@ -58,12 +58,13 @@ impl Seed {
         let engine = engine::engine()?;
         let linker = crate::loading::linker(&engine)?;
         let component = wcmp::Component::new(&engine, &self.bytes).await?;
-        let (name, limits, jobs) = (self.name.clone(), self.limits, self.jobs);
+        let (name, id) = (self.name.clone(), self.id.clone());
+        let (limits, jobs) = (self.limits, self.jobs);
         Ok(Source {
             engine,
             linker: Rc::new(linker),
             component,
-            state: Box::new(move || crate::instance::new_state(&name, limits, jobs)),
+            state: Box::new(move || crate::instance::new_state(&name, &id, limits, jobs)),
             marking: Marking::new(&self.id, None),
         })
     }

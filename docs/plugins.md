@@ -980,11 +980,17 @@ impl Plugin for Hello {
 }
 
 gausswerk_plugin::export!(Hello);
+gausswerk_plugin::manifest!("gausswerk.json");
 ```
 
+`gausswerk.json`, beside `Cargo.toml`, is the plugin's [manifest](#manifest), which it must
+have: `{ "id": "you.hello", "version": "0.1.0" }` is enough.
+
 `register` runs once, when the plugin loads: each `add-` (menu items, panels, tools, splat
-and mesh formats) returns a handle to set the item up with (a hint, a role and an icon on
-the rail, a tool's keys and shortcut, a format's first bytes). A dropped handle leaves the
+and mesh formats) takes the item's id and returns a handle to set the item up with (a hint, a role and an icon on
+the rail, a tool's keys and shortcut, a format's first bytes). The id is the plugin's own
+name for the item, 1 to 64 lowercase letters, digits, `-` and `_`: a tool's and a panel's
+settings are saved by it and the plugin's id, so keep it when the item's name changes. A dropped handle leaves the
 item as registered; one kept (in a static) changes it in the plugin's later calls, as
 `set-enabled`, `set-checked` or a tool's `set-takes` do. An error from `register` refuses
 the plugin, with the error in the log. A menu item names its menu (`"file"`, `"edit"`,
@@ -1069,7 +1075,7 @@ call returns, the selections and edits as undoable edits.
   mask (`select-set`, `change-set-states`).
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
-  `plugin-data`), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
+  `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
   `move-scene`, `set-units`, `set-setting` (the lighting by name, read with the
   document's `setting`; settings with one label in a row are one undo step, as Golden
@@ -1086,7 +1092,8 @@ call returns, the selections and edits as undoable edits.
   Apply Crop where a crop is on (the layer's `cropped`).
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `status`,
   `show-splat-colors`, `set-tool`, `set-active-layer`, `move-camera`), done once the call
-  returns. A plugin that exports `events` hears what happens (`on-event`, once for each: a
+  returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
+  with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an
   `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
   `AppEvent::happened` saying what it is. It can't ask the app for anything there but
@@ -1208,8 +1215,8 @@ again, with any new rights marked.
 
 ### Manifest
 
-A plugin says who it is, and why it wants its rights, in a custom section of its
-component named `gausswerk:manifest`, holding JSON, which the app reads without running
+A plugin says who it is, and why it wants its rights, in its manifest: a custom section of
+its component named `gausswerk:manifest`, holding JSON, which the app reads without running
 it:
 
 ```json
@@ -1227,15 +1234,17 @@ it:
 ```
 
 - `id` (required): `author.plugin`, two or more parts of lowercase letters, digits, `-`
-  and `_` joined by dots, at most 64 characters, the same for every version of the plugin.
+  and `_` joined by dots, at most 64 characters, the same for every version of the plugin and
+  no other plugin's: its settings, its data in projects and what the user allowed are kept
+  by it. A plugin with the id of one built into the app isn't loaded.
 - `version` (required): letters, digits, `.`, `-` and `+` (semver suits).
 - `name`, `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown
   before the plugin has run.
 - `rights`: a reason for some or all of its rights, by key (`scene`, `edit`, `jobs`,
   `files`; 300 characters each). It explains a right; it can't grant one.
 
-Unknown fields are skipped; a manifest that's wrong keeps the plugin from loading, with
-why in the log. Without one, a plugin is named by its file. In Rust,
+Unknown fields are skipped; a plugin without a manifest, or with one that's wrong, isn't
+loaded, with why in the log. In Rust,
 `gausswerk_plugin::manifest!("gausswerk.json")` adds the section, as the example does;
 in another language, use your linker or `wasm-tools`, or append it after the build, as
 `plugins/wasm-go/cmd/add-manifest` does.

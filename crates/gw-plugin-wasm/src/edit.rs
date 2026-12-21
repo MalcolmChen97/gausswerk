@@ -412,6 +412,7 @@ impl Host for State {
             Some(Ok(layer)) => Some(layer),
             None => None,
         };
+        let key = self.own(&key);
         let bytes = key.len() + value.as_ref().map_or(0, String::len) + label.len();
         let edit = Edit::SetPluginData { key, layer, value };
         Ok(self.edit.push(label, edit, bytes))

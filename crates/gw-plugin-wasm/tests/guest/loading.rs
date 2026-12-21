@@ -4,8 +4,8 @@
 use super::*;
 
 /// What a plugin says about itself (its `gausswerk:manifest` section) is
-/// read before it runs, as its rights are. One without a manifest has
-/// none; one whose manifest isn't right isn't loaded, with why.
+/// read before it runs, as its rights are. One without a manifest, or
+/// whose manifest isn't right, isn't loaded, with why.
 #[test]
 fn a_plugins_manifest_is_read_before_it_starts() {
     let Some(component) = component() else {
@@ -13,7 +13,7 @@ fn a_plugins_manifest_is_read_before_it_starts() {
     };
     let host = PluginHost::new(limits()).unwrap();
     let prepared = host.prepare(component).expect("it's prepared");
-    let manifest = prepared.manifest().expect("a manifest");
+    let manifest = prepared.manifest();
     assert_eq!(manifest.id, "gausswerk.example");
     assert_eq!(manifest.version, "0.1.0");
     assert_eq!(manifest.name.as_deref(), Some("WebAssembly Example"));
@@ -23,9 +23,7 @@ fn a_plugins_manifest_is_read_before_it_starts() {
         BTreeSet::from([Right::Edit, Right::Jobs, Right::Files])
     );
     let plugin = prepared.start().expect("it starts");
-    let id = plugin.manifest().map(|m| m.id.as_str());
-    assert_eq!(id, Some("gausswerk.example"));
-    assert!(host.prepare(&minimal()).unwrap().manifest().is_none());
+    assert_eq!(plugin.manifest().id, "gausswerk.example");
 
     // The same component with an id that isn't one in its section (as
     // long, so the rest of the file stays as it was).
@@ -49,6 +47,16 @@ fn a_plugins_manifest_is_read_before_it_starts() {
         "{why}"
     );
     assert!(why.contains("isn't `author.plugin`"), "{why}");
+
+    // With the section by another name, it has none.
+    let mut without = bytes.clone();
+    let at = find(b"gausswerk:manifest", 0);
+    without[at..at + 9].copy_from_slice(b"something");
+    let Err(e) = host.prepare_bytes(&dir.join("without.wasm"), &without) else {
+        panic!("loaded without a manifest");
+    };
+    let why = format!("{e:#}");
+    assert!(why.contains("it has no manifest"), "{why}");
 }
 
 #[test]

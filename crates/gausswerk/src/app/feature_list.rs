@@ -1,7 +1,9 @@
 //! `docs/features.md`, the list of features for users, made from what the
 //! built-in plugins say of themselves (each `about()`'s `help`, or its
 //! `description`), so it can't fall behind them. `scripts/sync.sh` writes
-//! it, by the test here that otherwise fails while it's stale.
+//! it, by the test here that otherwise fails while it's stale. Also the
+//! built-in tools' ids, for the sandboxed plugins' contract to name
+//! (`wit/names.txt`), made here as gw-plugin-wasm doesn't know the plugins.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -235,20 +237,38 @@ or open Help → Controls for every shortcut.
     out
 }
 
-/// `scripts/sync.sh` runs this with `GW_SYNC=1`, which writes the file.
-#[test]
-fn features_md_is_made_from_the_plugins() {
-    let (mut registry, _sandboxed) = built_in();
-    let made = page(&mut registry);
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/features.md");
+/// Checks that `file` (from the repository's root) holds `made`, or with
+/// `GW_SYNC=1`, as `scripts/sync.sh` runs the tests here, writes it.
+fn keep(file: &str, made: &str) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .join(file);
     if std::env::var_os("GW_SYNC").is_some() {
-        std::fs::write(&path, &made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+        std::fs::write(&path, made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
         return;
     }
     let kept = std::fs::read_to_string(&path).unwrap_or_default();
     assert!(
         kept.replace('\r', "") == made,
-        "docs/features.md isn't what the plugins say of themselves: run scripts/sync.sh"
+        "{file} isn't what the plugins say of themselves: run scripts/sync.sh"
+    );
+}
+
+#[test]
+fn features_md_is_made_from_the_plugins() {
+    let (mut registry, _sandboxed) = built_in();
+    keep("docs/features.md", &page(&mut registry));
+}
+
+#[test]
+fn the_built_in_tools_are_listed_for_the_contract() {
+    let (mut registry, _sandboxed) = built_in();
+    let tools = 0..registry.tools_mut().len();
+    let mut ids: Vec<String> = tools.map(|i| registry.tool_id(i) + "\n").collect();
+    ids.sort_unstable();
+    keep(
+        "crates/gw-plugin-wasm/src/built_in_tools.txt",
+        &ids.concat(),
     );
 }
 

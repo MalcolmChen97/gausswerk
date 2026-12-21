@@ -565,7 +565,7 @@ fn a_section_says_what_its_row_shows_and_resets() {
     // A note longer than the row shows, kept as the section keeps it.
     let app = harness.state_mut();
     let note = Edit::SetPluginData {
-        key: "wasm-example/note".into(),
+        key: "gausswerk.example/note".into(),
         layer: Some(app.doc.active_layer()),
         value: Some("Taken at dusk from the north bank".into()),
     };
@@ -652,7 +652,7 @@ fn a_sections_handle_is_dragged_and_the_plugin_hears_where_to() {
     };
     let mut app = App::new(plugin, "Layer Note");
     let note = Edit::SetPluginData {
-        key: "wasm-example/note".into(),
+        key: "gausswerk.example/note".into(),
         layer: Some(app.doc.active_layer()),
         value: Some("North bank".into()),
     };
@@ -695,7 +695,7 @@ fn a_sections_handle_is_dragged_and_the_plugin_hears_where_to() {
     assert_eq!(edits.collect::<Vec<_>>(), ["Move Layer Note"]);
     state.app.apply_edits();
     let layer = &state.app.doc.layers()[state.app.doc.active_layer()];
-    let pinned = &layer.plugin_data["wasm-example/note-at"];
+    let pinned = &layer.plugin_data["gausswerk.example/note-at"];
     let xyz: Vec<f32> = pinned.split(' ').map(|v| v.parse().unwrap()).collect();
     let x = 2.0 * 20.0 / state.viewport.width();
     assert!(

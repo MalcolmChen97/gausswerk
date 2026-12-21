@@ -5,9 +5,9 @@
 //! The rights themselves still come from its imports (see `rights.rs`):
 //! the manifest only explains them.
 //!
-//! The section is optional: a plugin without one is named by its file.
-//! One that's there must be right, or the plugin isn't loaded: a typo in
-//! an id would otherwise go unnoticed until it mattered.
+//! A plugin without the section, or whose section isn't right, isn't
+//! loaded: its settings and its data in projects are kept by the id, so
+//! one without (known by its file name, say) would lose them to a rename.
 
 use std::collections::BTreeMap;
 
@@ -129,6 +129,20 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Manifest, String> {
     })
 }
 
+/// Fails unless `id` can name what a plugin registers: lowercase letters,
+/// digits, `-` and `_`, 64 characters at most. The host puts the plugin's id
+/// and a slash before it, and saves settings under both.
+pub(crate) fn check_item_id(id: &str) -> Result<(), String> {
+    let fits = |c: char| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_');
+    if (1..=64).contains(&id.len()) && id.chars().all(fits) {
+        Ok(())
+    } else {
+        Err(format!(
+            "id {id:?} isn't 1 to 64 lowercase letters, digits, `-` and `_`"
+        ))
+    }
+}
+
 /// `author.plugin`: two or more parts of lowercase letters, digits, `-`
 /// and `_`, joined by dots, 64 characters at most.
 fn check_id(id: &str) -> Result<(), String> {
@@ -205,6 +219,24 @@ mod tests {
             (None, None, None)
         );
         assert!(least.reasons.is_empty());
+    }
+
+    #[test]
+    fn an_items_id_is_one_part_without_the_plugins() {
+        for id in ["faint", "box-select", "a_2", &"x".repeat(64)] {
+            assert_eq!(check_item_id(id), Ok(()), "{id}");
+        }
+        for id in [
+            "",
+            "Faint",
+            "you.trees/faint",
+            "a b",
+            "a.b",
+            "é",
+            &"x".repeat(65),
+        ] {
+            assert!(check_item_id(id).is_err(), "{id}");
+        }
     }
 
     #[test]

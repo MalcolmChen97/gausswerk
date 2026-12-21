@@ -65,9 +65,7 @@ fn faint() -> Vec<u32> {
 fn a_go_plugin_loads_with_its_manifest_and_only_reads() {
     let host = PluginHost::new(Limits::default()).unwrap();
     let prepared = host.prepare(&fixture()).unwrap();
-    let manifest = prepared
-        .manifest()
-        .expect("a manifest, added after the build");
+    let manifest = prepared.manifest();
     assert_eq!(manifest.id, "gausswerk.go-example");
     assert_eq!(manifest.name.as_deref(), Some("Go Example"));
     // Starting runs Go's runtime, which asks for secure random numbers.

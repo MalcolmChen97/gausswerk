@@ -4,11 +4,13 @@
 # followed by one, in kebab case, for bindings' constants (the Rust SDK's
 # `names` module).
 #
+# Made from the host's tables by scripts/sync.sh (gw-plugin-wasm's
+# src/names.rs says where each set comes from): change those, not this.
+#
 # Within a minor version a set only grows: a name stays once released
 # (each release's copy is kept as wit-released/names-<version>.txt), and a
 # change here bumps the contract's patch version as one to the WIT file
-# does. The host's tests (src/names.rs) check both, and that it takes or
-# gives exactly these.
+# does. The host's tests (src/names.rs) check both.
 
 [menu] A menu or submenu a menu item goes in: `registrar.add-menu-item`.
 file
@@ -112,6 +114,21 @@ undo
 redo
 cancel
 apply
+
+[tool] A built-in tool: `app-control.set-tool`, `app-event.name`.
+gausswerk.align/align
+gausswerk.lattice/lattice
+gausswerk.level/level
+gausswerk.linked/separate
+gausswerk.measure/measure
+gausswerk.paint/paint
+gausswerk.select/box-select
+gausswerk.select/brush-select
+gausswerk.select/lasso-select
+gausswerk.similar/select-similar
+gausswerk.transform/move
+gausswerk.transform/rotate
+gausswerk.transform/scale
 
 [paint-mode] How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.
 paint

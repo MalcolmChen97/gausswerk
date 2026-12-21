@@ -63,6 +63,8 @@ pub(crate) fn app_event(event: &gw_plugin_api::AppEvent) -> Option<(String, Opti
 pub(crate) struct Template {
     /// The plugin's file name, to tag its log lines.
     pub(crate) name: String,
+    /// The plugin's id ([`crate::Manifest::id`]).
+    pub(crate) id: String,
     /// The component, compiled and linked.
     #[cfg(not(wcmp))]
     pub(crate) pre: InstancePre<State>,
@@ -84,11 +86,12 @@ pub(crate) struct Template {
     pub(crate) lane: Option<crate::lane::Lane>,
 }
 
-/// The data of a store for one instance of plugin `name`, which exports
-/// `jobs` if `jobs`.
-pub(crate) fn new_state(name: &str, limits: Limits, jobs: bool) -> State {
+/// The data of a store for one instance of the plugin `id` in the file
+/// `name`, which exports `jobs` if `jobs`.
+pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> State {
     State {
         name: name.to_owned(),
+        id: id.to_owned(),
         // Its stderr goes to the log, so a guest's panic message shows
         // tagged with its name.
         stderr: crate::stderr::StderrLines::new(name),
@@ -119,7 +122,7 @@ impl Template {
         let jobs = self.jobs.is_some();
         #[cfg(wcmp)]
         let jobs = self.jobs;
-        new_state(&self.name, self.limits, jobs)
+        new_state(&self.name, &self.id, self.limits, jobs)
     }
 
     /// A store for one instance, with the plugin's limits.

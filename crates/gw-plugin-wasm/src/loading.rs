@@ -287,12 +287,6 @@ impl PluginHost {
         #[cfg(wcmp)] component: wcmp::Component,
         cached: bool,
     ) -> crate::engine::Result<Prepared> {
-        let manifest = crate::manifest::read(bytes).map_err(|why| {
-            crate::engine::format_err!(
-                "its manifest (`{}`) isn't right: {why}",
-                crate::manifest::SECTION
-            )
-        })?;
         let file_name = path.file_name().unwrap_or_default().to_string_lossy();
         let (imports, exports) = self.interfaces(&component);
         // Said before linking, which would fail with the first import it
@@ -305,6 +299,15 @@ impl PluginHost {
                  plugins built for 0.3 (up to {WIT_VERSION})"
             );
         }
+        // After the version, as an older contract's plugins may have none.
+        let section = crate::manifest::SECTION;
+        let manifest = crate::manifest::read(bytes)
+            .map_err(|why| {
+                crate::engine::format_err!("its manifest (`{section}`) isn't right: {why}")
+            })?
+            .ok_or_else(|| {
+                crate::engine::format_err!("it has no manifest (`{section}`), which says who it is")
+            })?;
         let rights = crate::rights::rights_of(imports);
         // Linked first, then started: the linked component also says which
         // exports it has, so the optional ones can be looked for.
@@ -313,6 +316,7 @@ impl PluginHost {
             let pre = self.linker.instantiate_pre(&component)?;
             Template {
                 name: file_name.into_owned(),
+                id: manifest.id.clone(),
                 formats: formats::GuestIndices::new(&pre).ok(),
                 jobs: jobs::GuestIndices::new(&pre).ok(),
                 pre,
@@ -323,6 +327,7 @@ impl PluginHost {
         #[cfg(wcmp)]
         let template = Template {
             name: file_name.into_owned(),
+            id: manifest.id.clone(),
             limits: self.limits,
             jobs: exports
                 .iter()
@@ -389,7 +394,7 @@ pub struct Prepared {
     path: PathBuf,
     cached: bool,
     rights: BTreeSet<Right>,
-    manifest: Option<Manifest>,
+    manifest: Manifest,
     sha256: String,
 }
 
@@ -418,9 +423,9 @@ impl Prepared {
         &self.path
     }
 
-    /// What it says about itself, if it says anything.
-    pub fn manifest(&self) -> Option<&Manifest> {
-        self.manifest.as_ref()
+    /// What it says about itself.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
     }
 
     /// The file's name, without its folder.
@@ -428,13 +433,9 @@ impl Prepared {
         &self.template.name
     }
 
-    /// What the plugin is known by: its manifest's id, or its file name if
-    /// it has none.
+    /// What the plugin is known by: its manifest's id.
     pub fn id(&self) -> &str {
-        match &self.manifest {
-            Some(manifest) => &manifest.id,
-            None => &self.template.name,
-        }
+        &self.manifest.id
     }
 
     /// The same plugin, as if read from `path`: an update installed into
@@ -510,12 +511,13 @@ impl Prepared {
         #[cfg(not(web_threads))]
         if side {
             let template = &self.template;
-            let (name, limits, jobs) = (template.name.clone(), template.limits, template.jobs);
+            let (name, id) = (template.name.clone(), template.id.clone());
+            let (limits, jobs) = (template.limits, template.jobs);
             let source = crate::side::Source {
                 engine: linked.engine.clone(),
                 linker: Rc::clone(&linked.linker),
                 component: linked.component.clone(),
-                state: Box::new(move || new_state(&name, limits, jobs)),
+                state: Box::new(move || new_state(&name, &id, limits, jobs)),
                 marking: Marking::new(self.id(), linked.marks.clone()),
             };
             crate::side::start(&self.template.side, source).await;
@@ -536,7 +538,6 @@ impl Prepared {
         let marking = Marking::new(self.id(), self.linked.marks.clone());
         #[cfg(wcmp)]
         let marked = marking.begin();
-        let id = self.id().to_owned();
         let Self {
             template,
             path,
@@ -614,7 +615,6 @@ impl Prepared {
             .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
         let outbox = RefCell::default();
         Ok(WasmPlugin {
-            id,
             name,
             path,
             cached,

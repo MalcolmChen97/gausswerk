@@ -131,6 +131,14 @@ only.
     handle that sets it up (hint, role and icon on the rail, a tool's keys and shortcut, a
     format's first bytes); the functions that listed them (`menu-items`, `panels`, `tools`,
     `formats`, `mesh-formats`) and the `roles` and `tool-marks` exports are gone.
+  - A plugin must have a manifest (`gausswerk:manifest`, in the SDK
+    `manifest!("gausswerk.json")`) with its `id`, `author.plugin`, which its settings and
+    data are kept by; one without isn't loaded, nor one with a built-in plugin's id.
+  - The ids items are added with are 1 to 64 lowercase letters, digits, `-` and `_`.
+  - `set-plugin-data` and `plugin-data` keep each plugin's keys apart, by its id: drop the
+    plugin's name from yours. Values saved under the old keys aren't read.
+  - `app-control.set-tool` takes an id, one of the plugin's own tools' or another's in full
+    (`"gausswerk.select/box-select"`), and a `tool-changed` event gives one.
   - Calls return nothing but an error: selections are `selecting`'s, and the status line,
     splat colors and the rest of what actions did are `app-control`'s.
   - Panels and tools' options build their widgets with a lent `ui` (each a `widget` handle
@@ -155,7 +163,8 @@ only.
   own axes (`set-y-up(false)`).
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
   panel categories, roles, icons, keys, commands, paint modes, camera moves, gizmo handles,
-  settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
+  settings, measurement kinds, app events, input kinds, layer kinds, rights and the
+  built-in tools' ids. Within 0.3
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-set-states` too.

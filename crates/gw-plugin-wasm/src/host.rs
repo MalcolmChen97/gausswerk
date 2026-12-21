@@ -372,6 +372,8 @@ pub struct LentDocument;
 pub(crate) struct State {
     /// The plugin's file name, to tag its log lines.
     pub name: String,
+    /// The plugin's id ([`crate::Manifest::id`]).
+    pub id: String,
     /// Its stderr, logged a line at a time (`wasi.rs` writes it).
     pub stderr: crate::stderr::StderrLines,
     pub table: ResourceTable,
@@ -423,6 +425,13 @@ pub struct LentLayer;
 pub struct LentAppEvent;
 
 impl State {
+    /// The full id of what `id` names within the plugin: a tool, or a key
+    /// of its data in the document. Others' names start with their ids, so
+    /// no two plugins' meet.
+    pub(crate) fn own(&self, id: &str) -> String {
+        format!("{}/{id}", self.id)
+    }
+
     fn app_event(&self) -> engine::Result<&(String, Option<String>)> {
         self.event
             .as_ref()
@@ -767,6 +776,7 @@ impl HostDocument for State {
         key: String,
         layer: Option<u32>,
     ) -> engine::Result<Option<String>> {
+        let key = self.own(&key);
         with_document(|doc| {
             doc.plugin_data(layer.map(|l| l as usize))
                 .and_then(|data| data.get(&key).cloned())

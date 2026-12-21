@@ -33,7 +33,7 @@
 //! What a plugin can do (its [`Right`]s) is read from what it imports,
 //! before it starts ([`PluginHost::prepare`]), so the app can ask the user
 //! first (see `rights.rs`), with what it says about itself in its
-//! [`Manifest`], if it has one (see `manifest.rs`).
+//! [`Manifest`] (see `manifest.rs`).
 //!
 //! Why components: a native library (`libloading`) would run with all of
 //! the app's rights and needs a stable ABI, which Rust doesn't have; a
@@ -320,14 +320,12 @@ fn deadline(store: &mut Store<State>, ticks: u64) {
 
 /// A component loaded by [`PluginHost::load`] or [`Prepared::start`].
 pub struct WasmPlugin {
-    /// [`Prepared::id`].
-    id: String,
     name: String,
     path: PathBuf,
     /// Its compiled code came from the cache.
     cached: bool,
     rights: BTreeSet<Right>,
-    manifest: Option<Manifest>,
+    manifest: Manifest,
     instance: Rc<Instance>,
     /// What it registered.
     registered: registry::Registered,
@@ -350,9 +348,9 @@ impl WasmPlugin {
         &self.rights
     }
 
-    /// What it says about itself, if it says anything.
-    pub fn manifest(&self) -> Option<&Manifest> {
-        self.manifest.as_ref()
+    /// What it says about itself.
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
     }
 
     /// Runs menu item `id` on `doc`, for the actions it returns (the
@@ -423,7 +421,7 @@ impl WasmPlugin {
 
 impl Plugin for WasmPlugin {
     fn id(&self) -> &str {
-        &self.id
+        &self.manifest.id
     }
 
     fn name(&self) -> &str {
