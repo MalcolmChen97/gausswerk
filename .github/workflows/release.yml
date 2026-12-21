@@ -88,8 +88,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install trunk
         run: curl -sL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.cargo/bin
-      - name: Install nightly (for the threaded build)
-        run: rustup toolchain install nightly --profile minimal --component rust-src --target wasm32-unknown-unknown
       # The threaded build at the top, the single-threaded one in `single-thread/`:
       # the threaded page opens that one where it can't be cross-origin isolated
       # (crates/gausswerk/web/isolation.js). A relative public URL lets the builds

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Runs trunk on the threaded web build: Web Workers sharing the wasm memory
 # run background jobs, file reading and saving, and their parallel loops
-# (the gw-threads crate). It needs a
-# nightly toolchain with rust-src, to rebuild std with atomics:
-#
-#   rustup toolchain install nightly --component rust-src --target wasm32-unknown-unknown
+# (the gw-threads crate). It needs a nightly toolchain with rust-src, to
+# rebuild std with atomics: the one scripts/nightly.sh pins, which it installs
+# on first use, with clippy for CI's check of this build.
 #
 # Use it like trunk (in Git Bash on Windows); it runs from the repository
 # root, whose Trunk.toml sends the isolation headers:
@@ -18,7 +17,15 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-export RUSTUP_TOOLCHAIN=nightly
+source scripts/nightly.sh
+installed=$(rustup component list --toolchain "$nightly" --installed 2>/dev/null) || installed=
+if [[ "$installed" != *clippy-* || "$installed" != *rust-src* ||
+  "$installed" != *rust-std-wasm32-unknown-unknown* ]]; then
+  echo "trunk-threads.sh: installing $nightly with rust-src, to rebuild std" >&2
+  rustup toolchain install "$nightly" --profile minimal --component rust-src,clippy \
+    --target wasm32-unknown-unknown --no-self-update >&2
+fi
+export RUSTUP_TOOLCHAIN="$nightly"
 export CARGO_UNSTABLE_BUILD_STD=std,panic_abort
 # These replace .cargo/config.toml's flags for the target, so its getrandom
 # setting is repeated. The linker arguments make the memory shared, imported

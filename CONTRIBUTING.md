@@ -15,8 +15,8 @@ docs, and comments where the reason for a choice isn't obvious. Open work is in
   `wasm32-unknown-unknown` target, the first time you run `cargo`.
 - For the sandboxed-plugin tests: `rustup target add wasm32-wasip2` (without it those tests
   skip themselves).
-- For the web build: [trunk](https://trunkrs.dev). The threaded web build also needs nightly
-  with `rust-src` (`crates/gausswerk/trunk-threads.sh`).
+- For the web build: [trunk](https://trunkrs.dev). The threaded web build
+  (`crates/gausswerk/trunk-threads.sh`) installs the nightly it needs on first use.
 - On Windows, a full build can run out of virtual memory ("paging file too small", os
   error 1455): build with fewer jobs (`cargo build -j 4`).
 

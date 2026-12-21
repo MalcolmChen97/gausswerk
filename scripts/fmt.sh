@@ -10,13 +10,12 @@
 #   scripts/fmt.sh --check   # what CI, check.sh and the pre-commit hook check
 #
 # Both rustfmts run: editors format with the stable one, which has to leave the nightly's
-# output as it is. The nightly is pinned, as rust-toolchain.toml pins stable, so a new
-# nightly's rustfmt can't fail CI on code that passed here; it's installed on first use
+# output as it is. The nightly is the one scripts/nightly.sh pins, installed on first use
 # (rustc, cargo and rustfmt only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-nightly=nightly-2026-10-29
+source scripts/nightly.sh
 imports=group_imports=StdExternalCrate,imports_granularity=Module
 
 check=()
@@ -28,7 +27,7 @@ esac
 
 if ! rustup run "$nightly" rustfmt --version >/dev/null 2>&1; then
   echo "fmt.sh: installing $nightly's rustfmt, for the imports' grouping" >&2
-  rustup toolchain install "$nightly" --profile minimal --component rustfmt >&2
+  rustup toolchain install "$nightly" --profile minimal --component rustfmt --no-self-update >&2
 fi
 cargo fmt --all "${check[@]}"
 cargo "+$nightly" fmt --all "${check[@]}" -- --config "$imports"
