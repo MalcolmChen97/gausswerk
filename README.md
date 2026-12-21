@@ -105,11 +105,13 @@ trunk serve --open
 
 ## Writing a plugin
 
-Tools, panels, menu commands, file formats and GPU filters are all added through the
-plugin API. [docs/plugins.md](docs/plugins.md) explains how, starting from
-`crates/gw-plugin-example`. Plugins can also be sandboxed WebAssembly components, loaded
-at run time and written in any language with WIT tooling: Rust (`plugins/wasm-example`)
-or Go (`plugins/wasm-go`), for example.
+To make a plugin others can install in the Gausswerk they have, write a sandboxed one: a
+WebAssembly component with tools, panels, menu commands, file formats or jobs, in any
+language with WIT tooling. Start from `plugins/starter` (Rust), or `plugins/wasm-go` (Go).
+
+The app's own tools are plugins compiled in, written against the Rust plugin API; start one
+from `crates/gw-plugin-example`. [docs/plugins.md](docs/plugins.md) explains both, and which
+to choose.
 
 ## Contributing
 

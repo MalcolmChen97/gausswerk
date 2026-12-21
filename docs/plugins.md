@@ -16,14 +16,41 @@ you, and it goes into the API for everyone.
   that seems to need more than the API offers is a sign of a missing seam: add the seam
   to the API first, then the helper.
 
+**For a plugin others will install, write a sandboxed one** ([Compiled in or
+sandboxed](#compiled-in-or-sandboxed)); most of this guide is about compiled-in ones,
+whose ideas (tools, panels, edits, answers that come later) the two share.
+
 This guide gives the overview. Each trait method and request is described in its doc
 comment (`cargo doc -p gw-plugin-api --open`). Start from `crates/gw-plugin-example`, a
 small plugin with a tool, panels, a menu item and formats of each kind, plus GPU filters,
 a background job, settings and plugin data; for what it doesn't show, this guide names a built-in plugin to read.
 
+## Compiled in or sandboxed
+
+There are two kinds, and both can add tools, panels, menu items, formats, jobs and edits:
+
+| | Sandboxed | Compiled in |
+|---|---|---|
+| Who can use it | Anyone with Gausswerk, desktop or web: they install its `.wasm` in Help → Plugins | People who build the app with it, or download a build someone made with it |
+| Written in | Rust, Go, or another language with WebAssembly component tools | Rust |
+| Across releases | One build keeps working while the contract's minor version does | Built again for each release |
+| What it can touch | What the app lends it, and the user allows | All the app's process can |
+| UI | Widgets it lists and the app draws | egui |
+| Speed | One thread, on data copied in; the GPU through the app's rules | Every core, on the document itself |
+
+- **Sandboxed** is the way to extend Gausswerk for others: nobody has to build or download
+  another app to use your plugin. See [Sandboxed plugins](#sandboxed-plugins).
+- **Compiled in** is for what becomes a part of the app (the built-in plugins), for an app of
+  your own, and for what the sandbox can't do yet.
+
+The sandbox's contract isn't kept to some kinds of plugin: what a compiled-in plugin can do
+and a sandboxed one can't is a gap to close, unless the sandbox itself is the reason
+(threads, files). `docs/design/sandboxed-plugin-gaps.md` lists the gaps and which come
+first. If one stops your plugin, open an issue.
+
 ## The shape of a plugin
 
-A plugin is a crate:
+A compiled-in plugin is a crate:
 
 ```toml
 # crates/plugins/my-plugin/Cargo.toml
@@ -1214,8 +1241,8 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
 
 - Render passes of a plugin's own: plugins can't run shaders on meshes or the image, nor
   compute passes with buffers of their own (the roadmap's "Plugin API" has what they'd take).
-- Sandboxed plugins have no project formats, splat formats can't fetch other files,
-  and tools can't use Escape.
+- Sandboxed plugins have no project formats, and their splat formats can't fetch other
+  files (`docs/design/sandboxed-plugin-gaps.md` has the rest).
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

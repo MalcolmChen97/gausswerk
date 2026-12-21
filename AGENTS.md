@@ -104,7 +104,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   under CHANGELOG.md's Unreleased, Plugin API, saying what to change.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly
-  components loaded at start-up (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
+  components loaded at start-up, which are how others extend the app without their users
+  needing a build of their own: keep the contract as broad as the native API, and a gap
+  between the two one to close or to give the sandbox as the reason for
+  (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
   menu items, panels, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
   the browser's storage, with calls not stopped at their limit, and formats and jobs on
   the page's thread, or in the threaded build on a worker apart of the plugin's own,

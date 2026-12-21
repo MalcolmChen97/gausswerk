@@ -89,6 +89,9 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 Docs: `docs/plugins.md`.
 
 - Sandboxed plugins, what's left:
+  - The gaps between what they and compiled-in plugins can do
+    (`docs/design/sandboxed-plugin-gaps.md`, "Where to start"): the step kept open for
+    previews first, then the transform target and the camera's focus.
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
     app, repositories (a catalog, after Blender's extensions: an index URL listing id,
     version, contract version, download URL, SHA-256, size and rights; a default one and

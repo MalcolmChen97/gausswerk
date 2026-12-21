@@ -27,6 +27,7 @@ docs, and comments where the reason for a choice isn't obvious. Open work is in
 
 | You're adding | It goes in |
 |---|---|
+| A plugin for others to install, not a part of the app | A repository of your own: a sandboxed plugin, started from a copy of `plugins/starter` ("Compiled in or sandboxed" in `docs/plugins.md`). |
 | A tool, panel, menu item, file format or GPU filter | A plugin crate of its own in `crates/plugins/` (`gw-plugin-<name>`, also its Cargo feature), an optional dependency of `crates/gausswerk` listed in its `builtin-plugins` (a test says what a new one lacks), which its build script registers. Start from `crates/gw-plugin-example`. |
 | Its algorithm | A module of that plugin crate that doesn't use egui (like `plugins/fill/src/fill.rs`). |
 | An algorithm more than one crate runs (the CLI, the app, another crate's tests) | A crate of its own in `crates/ops/` (`gw-op-<name>`), on `gw-core` alone. |

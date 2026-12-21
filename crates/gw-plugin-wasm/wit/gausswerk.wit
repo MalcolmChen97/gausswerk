@@ -5,6 +5,11 @@
 // crate in plugins/sdk, or wit-bindgen; Go: componentize-go; JS/TS:
 // ComponentizeJS + jco).
 //
+// This is how others extend the app without their users having to build or
+// download another one, so it covers what a plugin compiled in can do
+// (tools, panels, menu items, edits, formats, jobs) rather than some kinds
+// of plugin: what's missing is a gap to close, unless the sandbox is why.
+//
 // A plugin can't touch anything the host doesn't hand it: it reads the
 // document through the `document` resource and asks for everything else by
 // calling the host (`editing`, `selecting`, `app-control`, ...), which checks

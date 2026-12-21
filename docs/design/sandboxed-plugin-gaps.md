@@ -3,6 +3,10 @@
 What stops each built-in plugin from being written as a sandboxed one against contract
 0.3.0. How sandboxed plugins work is in `gw-plugin-wasm`'s crate docs.
 
+They're a main way for others to extend the app, whose users then needn't build or download
+another one, so the contract isn't kept to formats or other simple kinds: each gap here is
+one to close, or to give the sandbox as the reason for. "Where to start" has the order.
+
 ## The finding
 
 Measure is written against it: `plugins/measure`, a sandboxed plugin built into the app
