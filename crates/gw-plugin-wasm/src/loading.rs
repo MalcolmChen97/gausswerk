@@ -19,7 +19,7 @@ use crate::TICK;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, events, formats, menus, panels, sections, tools,
+    about, answering, commands, events, formats, menus, panels, sections, tools,
 };
 #[cfg(wcmp)]
 use crate::calls::CallMarks;
@@ -572,6 +572,7 @@ impl Prepared {
         let menus = export!(menus);
         let panels = export!(panels);
         let sections = export!(sections);
+        let commands = export!(commands);
         let tools = export!(tools);
         let events = export!(events);
         let hears_events = events.is_some();
@@ -603,6 +604,7 @@ impl Prepared {
             menus,
             panels,
             sections,
+            commands,
             tools,
             events,
             answering,
@@ -640,6 +642,7 @@ impl Prepared {
                 watching: RefCell::default(),
                 after_jobs: crate::job::AfterJobs::new(),
                 panel_titles: RefCell::default(),
+                runs: RefCell::default(),
                 panel_colors: RefCell::default(),
             }),
             registered,

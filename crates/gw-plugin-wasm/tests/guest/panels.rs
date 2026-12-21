@@ -2,7 +2,7 @@
 //! and plots, slow work, drawing in the scene, settings.
 
 use gw_plugin_api::gw_core::Edit;
-use gw_plugin_api::{AppliesTo, PanelKind, SectionGroup};
+use gw_plugin_api::{AppliesTo, CommandAction, Panel, PanelKind, RunState, SectionGroup};
 
 use super::*;
 
@@ -22,12 +22,6 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     harness.get_by_label("Where the splats below are");
     assert_eq!(textures(&harness, "Opacity Filter").len(), 1);
 
-    harness.get_by_label("Select").click();
-    harness.run();
-    let app = harness.state_mut();
-    app.apply_edits();
-    assert_eq!(app.doc.selected_count(), 49_999);
-
     harness.get_by_label("Show").click();
     harness.run();
     let colors = harness.state().actions.iter().find_map(|a| match a {
@@ -36,6 +30,70 @@ fn a_panel_is_drawn_from_the_widgets_the_plugin_lists() {
     });
     let colors = colors.flatten().expect("the preview's colors");
     assert_eq!(colors.params[0][0], 0.1);
+}
+
+/// Runs `f` on the Opacity Filter, with the context the app lends it.
+fn with_filter<R>(app: &mut App, f: impl FnOnce(&mut dyn Panel, &mut EditorContext<'_>) -> R) -> R {
+    let App {
+        registry,
+        doc,
+        actions,
+        ..
+    } = app;
+    let mut panels = registry.panels_mut().iter_mut();
+    let filter = panels.find(|p| p.about().name == "Opacity Filter").unwrap();
+    with_context(doc, actions, |mut ctx| f(filter.as_mut(), &mut ctx))
+}
+
+/// Its main action, as the app asks for it.
+fn filter_action(app: &mut App) -> Option<CommandAction> {
+    with_filter(app, |filter, ctx| filter.action(ctx))
+}
+
+#[test]
+fn a_command_says_its_action_and_runs_it() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    let kind = with_filter(harness.state_mut(), |filter, _| filter.about().kind);
+    assert_eq!(kind, PanelKind::Command(Role::Select));
+    harness.run();
+    let action = filter_action(harness.state_mut()).expect("an action");
+    assert_eq!(action.label, "Select");
+    assert_eq!(action.outcome, "49,999 splats");
+    assert_eq!(action.why_not, None);
+
+    // Its answer comes to the frame hook: the app waits for it.
+    let app = harness.state_mut();
+    with_filter(app, |filter, ctx| filter.run_action(ctx));
+    let state = |app: &mut App| with_filter(app, |filter, _| filter.run_state());
+    assert_eq!(state(app), RunState::Working);
+    harness.run();
+    let app = harness.state_mut();
+    assert_eq!(state(app), RunState::Made);
+    app.apply_edits();
+    assert_eq!(app.doc.selected_count(), 49_999);
+
+    // With none that faint it says why not, but for a document it wasn't
+    // drawn with (Update's, its result undone) only running it can tell.
+    with_filter(app, |filter, _| {
+        filter.load_settings("1 0.001 0 0 1 0 0");
+    });
+    harness.run();
+    let app = harness.state_mut();
+    let why_not = filter_action(app).unwrap().why_not;
+    assert_eq!(
+        why_not.as_deref(),
+        Some("No splat is less opaque than this.")
+    );
+    let other = Edit::SetPluginData {
+        key: "test/other".into(),
+        layer: None,
+        value: Some("changed".into()),
+    };
+    make(Named::new("Other", other, &app.doc), &mut app.doc);
+    assert_eq!(filter_action(app).unwrap().why_not, None);
 }
 
 /// Whether `widget` is the Opacity Filter's count.

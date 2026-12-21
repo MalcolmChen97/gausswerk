@@ -58,6 +58,16 @@ pub trait Panel {
     /// edit, or a job making one), which Update can replace.
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
 
+    /// Where the last [`Self::run_action`] is, for a command that works
+    /// its result out elsewhere without a job the app sees (a sandboxed
+    /// plugin's call runs on a thread of its own): the app waits for the
+    /// result while it's [`RunState::Working`]. Asked every frame from a
+    /// run until its result is in the history. [`RunState::Made`] by
+    /// default: an edit or a job was asked for in the call.
+    fn run_state(&self) -> RunState {
+        RunState::Made
+    }
+
     /// For a command that works on the selection (Decimate, Fill Holes): a
     /// button in the selection bar while the selection is one it works on
     /// (splats, say), after the menu items' buttons, which opens it. The
@@ -263,6 +273,19 @@ impl CommandAction {
             ..Self::default()
         }
     }
+}
+
+/// Where a command's run is ([`Panel::run_state`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum RunState {
+    /// What it makes has been asked of the app: an edit, a job, or nothing.
+    #[default]
+    Made,
+    /// It's still being worked out: its button is disabled meanwhile.
+    Working,
+    /// It failed, changing nothing, for this reason, which its panel shows;
+    /// its button then reads Try again.
+    Failed(String),
 }
 
 /// Which group a section ([`PanelKind::Section`]) is drawn in and which

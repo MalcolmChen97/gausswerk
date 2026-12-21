@@ -1,5 +1,6 @@
-//! The Opacity Filter panel: a panel's widgets, drawn with the `ui` its
-//! view is lent. A slider (whose events say when it's let go, so the count
+//! The Opacity Filter, a command: a panel whose main action (`action`,
+//! `run`) the app draws at its bottom, under the widgets its view draws
+//! with the `ui` it's lent. A slider (whose events say when it's let go, so the count
 //! waits for that), a choice, a checkbox and a color, a histogram (`plot`)
 //! and a map seen from above (a `picture`, made once per count and kept)
 //! that the panel works out from the document, a box drawn in the scene
@@ -118,12 +119,8 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         ui.button("recount", "Count");
     }
     ui.end();
-    ui.begin_row();
     let modes: Vec<String> = MODES.iter().map(|(name, _)| name.to_string()).collect();
-    ui.choice("mode", "", &modes, filter.mode);
-    let select = ui.button("select", "Select");
-    select.set_hint("Selects the splats below, combined with the selection as the mode says.");
-    ui.end();
+    ui.choice("mode", "Selection", &modes, filter.mode);
     ui.begin_collapsing("preview-group", "Preview", true);
     let show = ui.checkbox("preview", "Show", filter.preview);
     show.set_hint("Draws the splats below in the color, while the slider moves.");
@@ -145,6 +142,27 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The command's main action: the app draws its button, with why it can't
+/// run or what it would select. It takes what `view`, asked first, counted:
+/// not known yet (a large cloud, a drag), the button works, saying nothing.
+pub fn action(action: &CommandAction, doc: &Document) {
+    let filter = FILTER.lock().unwrap();
+    action.set_label("Select");
+    action.set_hint("Selects the splats below, combined with the selection as Selection says.");
+    let fresh = |c: &&Count| c.revision == doc.revision() && c.threshold == filter.threshold;
+    match filter.count.as_ref().filter(fresh) {
+        Some(c) if c.below == 0 => action.set_why_not("No splat is less opaque than this."),
+        Some(c) => action.set_outcome(&format!("{} splats", thousands(c.below))),
+        None => {}
+    }
+}
+
+/// Selects the splats below, as one undo step: Update undoes it and calls
+/// this again with the settings as they are then.
+pub fn run(doc: &Document) -> Result<(), String> {
+    FILTER.lock().unwrap().select(doc)
 }
 
 /// The histogram's bars as a stepped line, and the threshold as an
@@ -199,7 +217,6 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
             filter.color = event.color().ok_or("not a color")?;
             true
         }
-        "select" => return filter.select(doc),
         _ => return Err(format!("no widget {id}")),
     };
     // Recolored on every event, even mid-drag: cheap, since the GPU

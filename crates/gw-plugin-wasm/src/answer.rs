@@ -26,7 +26,7 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use gw_plugin_api::gw_core::{Base, Document, Named};
-use gw_plugin_api::{EditorContext, FrameHook, Request, RequestId, egui};
+use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 
 use crate::engine::Store;
 use crate::host::State;
@@ -93,6 +93,8 @@ pub(crate) struct Answer {
     /// Its edits and selections are made as one undo step, as a tool's
     /// hits are.
     pub one_step: bool,
+    /// It's a command panel's run ([`Instance::ask_run`]).
+    pub run: bool,
 }
 
 /// The answers the frame hook hasn't done yet, in the order their calls
@@ -120,6 +122,23 @@ impl Answers {
         from: &str,
         one_step: bool,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
+        self.deliver_as(from, one_step, false)
+    }
+
+    /// As [`Self::deliver`], for command `title`'s run.
+    pub(crate) fn deliver_run(
+        &self,
+        title: &str,
+    ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
+        self.deliver_as(title, false, true)
+    }
+
+    fn deliver_as(
+        &self,
+        from: &str,
+        one_step: bool,
+        run: bool,
+    ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
         let (send, from) = (self.send.clone(), from.to_owned());
         move |reply| {
             // Dropped if the instance has gone meanwhile.
@@ -127,6 +146,7 @@ impl Answers {
                 from,
                 reply,
                 one_step,
+                run,
             });
         }
     }
@@ -311,6 +331,16 @@ impl FrameHook for WasmFrameHook {
         while ctx.can_edit()
             && let Some(answer) = instance.answers.next()
         {
+            if answer.run {
+                let failed = answer.reply.as_ref().err();
+                // As the app words a command's failed job.
+                let failed =
+                    failed.map(|e| format!("{} failed; nothing was changed. {e}", answer.from));
+                if let Some(why) = &failed {
+                    ctx.notify(Notice::Error, why.clone());
+                }
+                instance.run_answered(&answer.from, failed);
+            }
             match answer.reply {
                 Ok(reply) if !reply.is_for(doc) => {
                     log::info!("{}: dropped an answer for a closed document", answer.from);
@@ -354,6 +384,7 @@ impl FrameHook for WasmFrameHook {
                         break;
                     }
                 }
+                Err(_) if answer.run => {}
                 Err(e) => ctx.say(format!("{}: {e}", answer.from)),
             }
         }

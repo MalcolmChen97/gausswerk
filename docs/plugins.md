@@ -400,10 +400,12 @@ and is a command's button on the commands rail.
   `save_settings()` with its value at the run, so a command that keeps none has Update
   all along. So the panel draws only its settings: no buttons to run or close it, no
   progress, nothing about what a run made. A run whose job fails shows why in the panel,
-  whose button then reads Try again. A command that works on the selection gives
-  `selection_bar(ctx)` a `BarButton` while the selection is one it takes (Decimate's,
-  for selected splats): the selection bar suggests it after the menu items' buttons, and
-  a click opens it. A live command, whose result follows its settings as they change
+  whose button then reads Try again. A command that works its result out elsewhere, without
+  a job, says so with `run_state()` (`RunState::Working`, then `Made` or `Failed` with why),
+  as a sandboxed plugin's does: the app waits for the result meanwhile. A command that works
+  on the selection gives `selection_bar(ctx)` a `BarButton` while the selection is one it
+  takes (Decimate's, for selected splats): the selection bar suggests it after the menu
+  items' buttons, and a click opens it. A live command, whose result follows its settings as they change
   (Select by Attributes), has no `action()`.
 - `PanelKind::Outliner` is the tree of the scene's objects at the column's top: the
   built-in Layers panel.
@@ -1020,8 +1022,8 @@ ones, or a layer's.
   (`set-needs-selection`); Show Hidden Layers (`scene.rs`) is greyed, saying why, until
   Hide Other Layers runs. Delete Faint Splats is on the rail too, in Clean up (`set-role`,
   `set-icon`).
-- **Panels** (Opacity Filter, in `opacity_filter.rs`): a plugin can't draw with egui, so
-  `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
+- **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
+  egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
   `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
   it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, ...), and `update` hears
   the user's `event`s (the Elm architecture). The plugin owns every value; an event's
@@ -1037,6 +1039,14 @@ ones, or a layer's.
   `values` (in the SDK, `Plugin::answered`, `read_hits` and `read_values`). Menu items and
   tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes
   whether or not the panel that asked is still shown, or the tool still active.
+- **Commands** (Opacity Filter): a panel made a command (`panel.set-command`, with its role
+  on the commands rail) opens over the viewport, as the built-in ones do, and the
+  `commands` export says its main action: `action` sets the button's label on the
+  `command-action` it's lent, with a tooltip, why it can't run now and what running it
+  would make, asked again whenever the document or the plugin changes. `run-action` does
+  it, as one undo step or a job, and the app shows the result, offers Update once a setting
+  changes, and shows in the panel why a run failed. Without a label it's a live command,
+  whose result follows its settings. The view draws only the settings.
 - **Sections** (Layer Note, in `notes.rs`): a panel made a section (`panel.set-section`:
   its group and the kinds of objects it applies to) is shown among the active
   object's sections rather than as a page of its own. What its row says while it's closed

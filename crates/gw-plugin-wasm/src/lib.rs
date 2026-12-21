@@ -195,6 +195,7 @@ mod bindings {
             "gausswerk:plugin/widgets.picture": crate::widget::Picture,
             "gausswerk:plugin/widgets.event": crate::widget::LentEvent,
             "gausswerk:plugin/widgets.section-row": crate::widget::LentRow,
+            "gausswerk:plugin/widgets.command-action": crate::widget::LentAction,
             "gausswerk:plugin/viewport.camera": crate::viewport::LentCamera,
             "gausswerk:plugin/viewport.input-event": crate::viewport::LentInput,
             "gausswerk:plugin/viewport.painter": crate::viewport::LentPainter,
@@ -571,7 +572,7 @@ impl MenuItem for WasmMenuItem {
 /// them.
 macro_rules! asking_calls {
     () => {
-        "`run-menu-item`, `update`, `answered`"
+        "`run-menu-item`, `update`, a command's `run-action`, `answered`"
     };
 }
 pub(crate) use asking_calls;

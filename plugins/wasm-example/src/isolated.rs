@@ -13,8 +13,8 @@
 //! 3. `answered` asks the GPU for every splat's brightness
 //!    (`ask-values`), whose answer comes to `answered` again, and the
 //!    panel plots the found splats' among it.
-//! 4. Select Them and Delete Them name the found splats by a mask
-//!    (`select-set`, `change-set-states`), worked out when the edit is
+//! 4. Select Them and Delete Them name the found splats by a mask (a
+//!    `splat-set`, for `select` and `change-states`), worked out when the edit is
 //!    made. Indices hold until the scene is saved, so the mask still names
 //!    them after other edits.
 

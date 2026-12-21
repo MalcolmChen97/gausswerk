@@ -5,8 +5,10 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use gw_plugin_api::CommandAction;
+
 use crate::bindings::gausswerk::plugin::widgets::{
-    Host, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
+    Host, HostCommandAction, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
 };
 use crate::engine::{self, Resource, format_err};
 use crate::host::State;
@@ -208,6 +210,8 @@ pub(crate) struct Building {
     series: usize,
     /// The row lent to `sections.row`, as the call has set it so far.
     row: Option<Row>,
+    /// The action lent to `commands.action`, as the call has set it so far.
+    action: Option<CommandAction>,
 }
 
 /// What a section's row says while it's closed (`sections.row`).
@@ -225,6 +229,13 @@ const MAX_SUMMARY: usize = 200;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentRow;
 
+/// The longest text of a command's action, in characters.
+const MAX_ACTION_TEXT: usize = 300;
+
+/// The host's side of a `command-action` handle ([`Building::lend_action`]).
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct LentAction;
+
 impl Building {
     /// Lends a row to `sections.row`, empty.
     pub(crate) fn lend_row(&mut self) {
@@ -240,6 +251,22 @@ impl Building {
         self.row
             .as_mut()
             .ok_or_else(|| format_err!("a `section-row` is only lent during `sections.row`"))
+    }
+
+    /// Lends an action to `commands.action`, without a label.
+    pub(crate) fn lend_action(&mut self) {
+        self.action = Some(CommandAction::default());
+    }
+
+    /// Takes the action lent, as the call left it: none without a label.
+    pub(crate) fn take_action(&mut self) -> Option<CommandAction> {
+        self.action.take().filter(|a| !a.label.is_empty())
+    }
+
+    fn lent_action(&mut self) -> engine::Result<&mut CommandAction> {
+        self.action
+            .as_mut()
+            .ok_or_else(|| format_err!("a `command-action` is only lent during `commands.action`"))
     }
 
     /// Starts a view: the widgets drawn from here on are its.
@@ -964,13 +991,43 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     Ok(())
 }
 
+/// `text`, cut to its first `max` characters.
+fn cut(text: String, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text,
+    }
+}
+
+impl HostCommandAction for State {
+    fn set_label(&mut self, _: Resource<LentAction>, label: String) -> engine::Result<()> {
+        self.ui.lent_action()?.label = cut(label, MAX_ACTION_TEXT);
+        Ok(())
+    }
+
+    fn set_hint(&mut self, _: Resource<LentAction>, hint: String) -> engine::Result<()> {
+        self.ui.lent_action()?.hint = cut(hint, MAX_ACTION_TEXT);
+        Ok(())
+    }
+
+    fn set_why_not(&mut self, _: Resource<LentAction>, why: String) -> engine::Result<()> {
+        self.ui.lent_action()?.why_not = Some(cut(why, MAX_ACTION_TEXT));
+        Ok(())
+    }
+
+    fn set_outcome(&mut self, _: Resource<LentAction>, outcome: String) -> engine::Result<()> {
+        self.ui.lent_action()?.outcome = cut(outcome, MAX_ACTION_TEXT);
+        Ok(())
+    }
+
+    fn drop(&mut self, _: Resource<LentAction>) -> engine::Result<()> {
+        Ok(())
+    }
+}
+
 impl HostSectionRow for State {
     fn set_summary(&mut self, _: Resource<LentRow>, summary: String) -> engine::Result<()> {
-        let summary = match summary.chars().count() > MAX_SUMMARY {
-            true => summary.chars().take(MAX_SUMMARY).collect(),
-            false => summary,
-        };
-        self.ui.lent_row()?.summary = Some(summary);
+        self.ui.lent_row()?.summary = Some(cut(summary, MAX_SUMMARY));
         Ok(())
     }
 

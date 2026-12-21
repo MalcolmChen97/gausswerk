@@ -13,8 +13,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   selection (`AppliesTo` has no way to say so).
 - Create's commands named by what they make first ("Mesh from Splats", "Splats from Mesh"), and
   Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
-- Sandboxed panels as commands (dialogs) with a role of their own: they're pages today, so
-  only sandboxed tools and menu items pick their role (`set-role`).
 - Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),
   and Details under warnings and errors for what the headline leaves out (an error's code, the
   file's path).

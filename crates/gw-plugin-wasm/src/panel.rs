@@ -2,7 +2,8 @@
 //! `wit/gausswerk.wit`. A plugin
 //! describes its widgets as data (`view`); [`WasmPanel`] checks them, draws
 //! them with egui (see `widget.rs`) and sends what the user did back as
-//! events (`update`), then asks for the widgets again. Its marks in the
+//! events (`update`), then asks for the widgets again. A command's main
+//! action is the app's to draw, from what `commands.action` says. Its marks in the
 //! viewport (`overlay`) are data too; a section's handles among them are
 //! dragged here, and the drags told to the plugin (`handle-moved`).
 
@@ -12,8 +13,8 @@ use gw_plugin_api::egui::{Pos2, Rect};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId, SectionRow,
-    ToolContext, ViewInfo, egui,
+    Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId,
+    RunState, SectionRow, ToolContext, ViewInfo, egui,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
@@ -73,6 +74,13 @@ pub(crate) struct WasmPanel {
     row: Row,
     /// `row`, asked for again when the document or the plugin changes.
     asking_row: Asking<Key, Result<Row, CallError>>,
+    /// A command's main action, as `action` last said.
+    action: Option<CommandAction>,
+    /// `action`, asked for again when the document or the plugin changes.
+    asking_action: Asking<Key, Result<Option<CommandAction>, CallError>>,
+    /// The state ([`host::revision`]) of the document it was last drawn
+    /// with, which `action` is about.
+    drawn: u64,
     /// The handle being dragged, by its id, and where it was last told
     /// it's dragged to.
     dragging: Option<(u64, Vec3)>,
@@ -102,6 +110,9 @@ impl WasmPanel {
             colors: None,
             row: Row::default(),
             asking_row: Asking::default(),
+            action: None,
+            asking_action: Asking::default(),
+            drawn: 0,
             dragging: None,
             picker: SurfacePicker::default(),
         }
@@ -151,6 +162,26 @@ impl WasmPanel {
                 self.row = Row::default();
             }
             Some(Err(CallError::Trapped(_))) => self.row = Row::default(),
+            None => {}
+        }
+    }
+
+    /// For a command: asks for its main action again if it's out of date,
+    /// and takes the answer once it has come.
+    fn refresh_action(&mut self, doc: &Document) {
+        if !matches!(self.kind, PanelKind::Command(_)) {
+            return;
+        }
+        self.drawn = host::revision(doc);
+        let key = self.key(doc);
+        let ask = || self.instance.ask_action(&self.id);
+        self.asking_action.ask_for(key, ask);
+        match self.asking_action.answer() {
+            Some(Ok(action)) => self.action = action,
+            Some(Err(e)) => {
+                log::warn!("{}: action not shown: {e}", self.title);
+                self.action = None;
+            }
             None => {}
         }
     }
@@ -217,6 +248,7 @@ impl Panel for WasmPanel {
         }
         self.show_colors(ctx);
         self.refresh(ui, ctx.document());
+        self.refresh_action(ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
         // widgets, which an answer from the plugin replaces.
         let mut events = Vec::new();
@@ -241,6 +273,29 @@ impl Panel for WasmPanel {
         }
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
+        self.refresh_action(ctx.document());
+    }
+
+    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
+        if self.instance.broken().is_some() {
+            return None;
+        }
+        let mut action = self.action.clone()?;
+        // Asked right after Update undid the result: whether it can run on
+        // that document isn't known until the plugin runs it, which fails
+        // if it can't.
+        if host::revision(ctx.document()) != self.drawn {
+            action.why_not = None;
+        }
+        Some(action)
+    }
+
+    fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.instance.ask_run(&self.title, &self.id);
+    }
+
+    fn run_state(&self) -> RunState {
+        self.instance.run_state(&self.title)
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {

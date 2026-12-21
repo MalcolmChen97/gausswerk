@@ -438,6 +438,62 @@ impl gw_plugin_api::Panel for Failing {
     fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
 }
 
+/// A command that works its result out elsewhere, as a sandboxed plugin's
+/// does: where its run is, set by the test.
+struct Elsewhere(std::rc::Rc<std::cell::RefCell<gw_plugin_api::RunState>>);
+
+impl gw_plugin_api::Panel for Elsewhere {
+    fn about(&self) -> gw_plugin_api::PanelAbout<'_> {
+        gw_plugin_api::PanelAbout {
+            kind: gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More),
+            ..gw_plugin_api::PanelAbout::new("elsewhere", "Elsewhere")
+        }
+    }
+
+    fn action(
+        &self,
+        _ctx: &gw_plugin_api::EditorContext<'_>,
+    ) -> Option<gw_plugin_api::CommandAction> {
+        Some(gw_plugin_api::CommandAction::new("Try"))
+    }
+
+    fn run_action(&mut self, _ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        *self.0.borrow_mut() = gw_plugin_api::RunState::Working;
+    }
+
+    fn run_state(&self) -> gw_plugin_api::RunState {
+        self.0.borrow().clone()
+    }
+
+    fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut gw_plugin_api::EditorContext<'_>) {}
+}
+
+/// A run worked out elsewhere is waited for, however many frames it takes,
+/// with its button disabled; failed, its panel says why and its button
+/// reads Try again.
+#[test]
+fn a_run_worked_out_elsewhere_is_waited_for() {
+    use egui_kittest::kittest::NodeT as _;
+    let mut harness = or_skip!(harness());
+    let state = std::rc::Rc::default();
+    (harness.state_mut().registry).register_panel(Elsewhere(std::rc::Rc::clone(&state)));
+    open_panel(&mut harness, "Elsewhere");
+    harness.get_by_label("Try Enter").click();
+    harness.run_steps(6);
+    assert!(harness.state().command_panel.has_run());
+    assert!(
+        harness
+            .get_by_label("Try Enter")
+            .accesskit_node()
+            .is_disabled()
+    );
+    *state.borrow_mut() = gw_plugin_api::RunState::Failed("Nothing to try.".into());
+    harness.run_steps(2);
+    assert!(!harness.state().command_panel.has_run());
+    harness.get_by_label("Nothing to try.");
+    harness.get_by_label("Try again Enter");
+}
+
 /// A command's failed run says so in a red toast, which stays, and in its
 /// panel, whose button reads Try again; Help → Messages keeps it. Failed
 /// once its panel is closed, its toast offers Adjust, which opens it.

@@ -9,7 +9,7 @@
 //! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting`), measurements, edits as one undo step (`open-step`) |
-//! | `opacity_filter.rs` | the Opacity Filter panel | widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
+//! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
@@ -82,7 +82,8 @@ impl Plugin for Example {
     fn register(app: &Registrar) -> Result<(), String> {
         menu::register(app)?;
         let edit = |id, title| app.add_panel(id, title).map(drop);
-        edit("filter", "Opacity Filter")?;
+        app.add_panel("filter", "Opacity Filter")?
+            .set_command(names::role::SELECT)?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
         app.add_panel("layers", "Layers (Example)")?
@@ -158,6 +159,20 @@ impl Plugin for Example {
         match panel.as_str() {
             notes::ID => notes::handle_moved(drag, doc),
             _ => Err(format!("section {panel} has no handles")),
+        }
+    }
+
+    fn action(panel: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
+        if panel == "filter" {
+            opacity_filter::action(action, doc);
+        }
+        Ok(())
+    }
+
+    fn run_action(panel: String, doc: &Document) -> Result<(), String> {
+        match panel.as_str() {
+            "filter" => opacity_filter::run(doc),
+            _ => Err(format!("command {panel} has no action")),
         }
     }
 

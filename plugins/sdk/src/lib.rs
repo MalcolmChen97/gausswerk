@@ -111,7 +111,7 @@ pub mod prelude {
     pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
     pub use crate::viewport::{Camera, HandleDrag, InputEvent, InputKind, Mark, Painter};
-    pub use crate::widgets::{Event, Picture, SectionRow, Ui, Widget, make_picture};
+    pub use crate::widgets::{CommandAction, Event, Picture, SectionRow, Ui, Widget, make_picture};
     pub use crate::{
         CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
         read_job_result, read_values, selecting, to_pixel,
@@ -127,7 +127,7 @@ use splat_io::{Cloud, CloudBuilder, Output, Source};
 use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 use types::{Pixel, Point};
 use viewport::{Camera, HandleDrag, InputEvent, Painter};
-use widgets::{Event, SectionRow, Ui};
+use widgets::{CommandAction, Event, SectionRow, Ui};
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
 /// WIT file's exported functions (see there for when each is called, and
@@ -212,6 +212,25 @@ pub trait Plugin {
     fn handle_moved(panel: String, drag: &HandleDrag, doc: &Document) -> Result<(), String> {
         let _ = (panel, drag, doc);
         Ok(())
+    }
+
+    // `commands`: panels made commands (`Panel::set_command`).
+
+    /// Command `panel`'s main action, set on `action`: a label for its
+    /// button, why it can't run now and what running it would make. None by
+    /// default: a live command, whose result follows its settings. Keep it
+    /// quick, as [`Plugin::view`].
+    fn action(panel: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
+        let _ = (panel, action, doc);
+        Ok(())
+    }
+
+    /// Does command `panel`'s main action, as one undo step or a job, which
+    /// Update undoes to run it again. Fail if it can't run on `doc`: Update
+    /// hasn't asked [`Plugin::action`] about it.
+    fn run_action(panel: String, doc: &Document) -> Result<(), String> {
+        let _ = doc;
+        Err(format!("command {panel} has no action"))
     }
 
     // `tools`.
@@ -555,7 +574,7 @@ macro_rules! export {
             use $crate::splat_io::{Cloud, CloudBuilder, Output, Source};
             use $crate::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
             use $crate::viewport::{Camera, HandleDrag, InputEvent, Painter};
-            use $crate::widgets::{Event, SectionRow, Ui};
+            use $crate::widgets::{CommandAction, Event, SectionRow, Ui};
             use $crate::{Plugin, files, job_control, mesh_io, registry};
 
             /// What wit-bindgen's export macro is handed: each interface's
@@ -612,6 +631,19 @@ macro_rules! export {
                     doc: &Document,
                 ) -> Result<(), String> {
                     <P as Plugin>::handle_moved(panel, drag, doc)
+                }
+            }
+
+            impl e::commands::Guest for Exports {
+                fn action(
+                    panel: String,
+                    action: &CommandAction,
+                    doc: &Document,
+                ) -> Result<(), String> {
+                    <P as Plugin>::action(panel, action, doc)
+                }
+                fn run_action(panel: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::run_action(panel, doc)
                 }
             }
 

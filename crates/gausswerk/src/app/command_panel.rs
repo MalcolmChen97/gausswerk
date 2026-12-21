@@ -22,7 +22,9 @@
 
 use eframe::egui;
 use gw_core::StepId;
-use gw_plugin_api::{ActiveObject, Asker, CommandAction, EditorContext, Panel, PanelKind, icons};
+use gw_plugin_api::{
+    ActiveObject, Asker, CommandAction, EditorContext, Panel, PanelKind, RunState, icons,
+};
 
 use super::column::{self, Page};
 use super::viewport_area::{EDGE_MARGIN, show_pivoted};
@@ -97,6 +99,8 @@ struct Run {
     /// Frames it has waited for its result with no job running: one that
     /// hasn't come two frames after the run made nothing.
     waited: u32,
+    /// The plugin is still working its result out ([`RunState::Working`]).
+    working: bool,
     /// The command's settings when it ran ([`Panel::save_settings`]).
     settings: Option<String>,
     /// Its result, for the header: what it said running would make, until
@@ -220,6 +224,11 @@ impl CommandPanel {
     /// Whether the open command has a run, landed or not.
     pub(super) fn has_run(&self) -> bool {
         self.run.is_some()
+    }
+
+    /// Whether the plugin is still working out the open command's result.
+    fn working(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| run.working)
     }
 
     /// Whether the open command's run has landed in the history.
@@ -365,9 +374,23 @@ impl GausswerkApp {
         let last = self.session.history().last_step();
         let active = self.session.document().map(|doc| doc.active_layer());
         let job = self.jobs.running().is_some();
+        let state = self.run_state();
+        let next = self.session.history().next_step();
         let Some(run) = &mut self.command_panel.run else {
             return;
         };
+        run.working = state == RunState::Working;
+        if run.working {
+            // Edits made meanwhile (another layer renamed, say) come before
+            // its result's step.
+            run.step = next;
+            return;
+        }
+        if let RunState::Failed(why) = state {
+            self.drop_run();
+            self.command_panel.failed = Some(why);
+            return;
+        }
         if run.landed {
             if last != Some(run.step) || run.layer != active {
                 // Set up again, its settings showing.
@@ -386,12 +409,29 @@ impl GausswerkApp {
             if run.waited < 2 {
                 run.waited += 1;
             } else {
-                let replaced = run.replaced.take();
-                self.command_panel.run = replaced.map(|run| *run);
-                if self.command_panel.run.is_some() {
-                    self.redo_document();
-                }
+                self.drop_run();
             }
+        }
+    }
+
+    /// Where the open command's run is ([`Panel::run_state`]), while its
+    /// result isn't in the history.
+    fn run_state(&mut self) -> RunState {
+        let waiting = (self.command_panel.run.as_ref()).is_some_and(|run| !run.landed);
+        let panel = (self.command_panel.command().filter(|_| waiting))
+            .and_then(|id| self.registry.panel_with_id(id));
+        panel.map_or(RunState::Made, |i| {
+            self.registry.panels_mut()[i].run_state()
+        })
+    }
+
+    /// Forgets the open command's run, which made nothing: back to setting
+    /// up, or to the run an Update was replacing, whose result comes back.
+    fn drop_run(&mut self) {
+        let replaced = self.command_panel.run.take().and_then(|run| run.replaced);
+        self.command_panel.run = replaced.map(|run| *run);
+        if self.command_panel.run.is_some() {
+            self.redo_document();
         }
     }
 
@@ -416,7 +456,7 @@ impl GausswerkApp {
                         ui.add_space(4.0);
                         // Its settings can't change the run going on: only
                         // Cancel is left to press.
-                        let running = app.command_running();
+                        let running = app.command_running() || app.command_panel.working();
                         egui::ScrollArea::vertical()
                             .id_salt(("command", &id))
                             .max_height(rect.height() * MAX_SHARE)
@@ -649,7 +689,7 @@ impl GausswerkApp {
         let main = main.as_ref().map(|(label, hint)| Main {
             label,
             hint,
-            can: why_not.is_none() && !running,
+            can: why_not.is_none() && !running && !self.command_panel.working(),
             why_not: why_not.as_deref(),
         });
         let (cancel, run) = footer_buttons(ui, leave, main.as_ref(), enter);
@@ -693,6 +733,7 @@ impl GausswerkApp {
             landed: false,
             layer: None,
             waited: 0,
+            working: false,
             settings: self.panel_settings(id),
             asked: outcome.clone(),
             outcome,

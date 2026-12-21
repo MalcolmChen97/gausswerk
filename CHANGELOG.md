@@ -116,6 +116,8 @@ only.
 - **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
   `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
   knows nothing of a scene's moves.
+- `Panel::run_state`: a command that works its result out elsewhere without a job says it's
+  still working, or why it failed, with a `RunState`; the app waits for it meanwhile.
 - **Longer help**: `ToolAbout`, `PanelAbout` and `MenuAbout` have an optional `help`, a few
   sentences on what the feature is for and how to use it, beside the tooltip's
   `description`. `docs/features.md` is made from them for the built-in plugins.
@@ -140,8 +142,8 @@ only.
     plugin's name from yours. Values saved under the old keys aren't read.
   - `app-control.set-tool` takes an id, one of the plugin's own tools' or another's in full
     (`"gausswerk.select/box-select"`), and a `tool-changed` event gives one.
-  - A panel is a page, a section or a command (`panel.set-command`, with its role on the
-    commands rail), with an icon of its own (`set-icon`); `set-category` is gone.
+  - A panel is a page, a section or a command, with an icon of its own (`set-icon`);
+    `set-category` is gone.
   - `select` and `change-states` take a `splat-set`, whose `indices` are the list they took
     (`selecting::select(&SplatSet::Indices(faint), ..)`).
   - `set-layer-transform`, `move-scene` and `deform` take vectors and quaternions as tuples
@@ -184,6 +186,10 @@ only.
 - `surface-pick.fit`: the plane of the surface around a picked point, fitted by the app as
   the built-in tools fit it (a `surface-fit`: point, normal, radius, samples, on a mesh or
   not); `surface-pick.eye`, where the camera was.
+- **Panels can be commands** (`panel.set-command`), opened over the viewport from the
+  commands rail: the new `commands` export's `action` says what their button does, why it
+  can't now and what it would make, and `run-action` does it. The app shows the result,
+  Update and why a run failed, as for the built-in commands.
 - Panels can be sections of the active object (`panel.set-section`: a group and the
   objects it applies to), whose closed row says what the new `sections` export's
   `row` sets (a summary, the edited dot, Reset) and which `reset` resets.

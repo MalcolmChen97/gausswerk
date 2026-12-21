@@ -380,24 +380,38 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let after = pixels_near(&mut harness, red);
     assert!(after > before + 200, "{before} → {after} red pixels");
     shot(&mut harness, "sandboxed_panel_preview");
-    // A sandboxed page's colors go when it closes too, and come back when
+    // A sandboxed panel's colors go when it closes too, and come back when
     // it opens.
-    harness.state_mut().command_panel.close_page();
+    harness.state_mut().command_panel.close_command();
     harness.run_steps(2);
     assert!(harness.state().session.shared.splat_colors.is_none());
     harness.state_mut().show_panel("gausswerk.example/filter");
     step_answered(&mut harness, 2);
     assert!(harness.state().session.shared.splat_colors.is_some());
 
-    harness.get_by_label("Select").click();
-    step_answered(&mut harness, 2);
+    // Its main action is the app's button; once its answer has come, the
+    // panel folds to its result.
+    harness.get_by_label("Select Enter").click();
+    step_answered(&mut harness, 4);
     assert_eq!(doc(&harness).selected_count(), 5_000);
+    let applied = format!("{} Opacity Filter", gw_plugin_api::icons::CHECK);
+    harness.get_by_label(&applied).click();
+    step_answered(&mut harness, 12);
+    // A changed setting offers Update, which replaces the result.
+    harness.get_by_label("Show").click();
+    step_answered(&mut harness, 3);
+    let steps = |harness: &Harness<'_, GausswerkApp>| {
+        harness.state().session.history().done_names().count()
+    };
+    let before = steps(&harness);
+    harness.get_by_label("Update Enter").click();
+    step_answered(&mut harness, 4);
+    assert_eq!(doc(&harness).selected_count(), 5_000);
+    assert_eq!(steps(&harness), before);
+    harness.get_by_label(&applied);
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).selected_count(), 0);
-
-    harness.get_by_label("Show").click();
-    step_answered(&mut harness, 3);
     assert!(harness.state().session.shared.splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }

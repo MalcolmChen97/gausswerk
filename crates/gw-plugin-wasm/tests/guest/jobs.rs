@@ -304,9 +304,9 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
     assert_eq!(
         texts[1..],
         [
-            "jobs can only be started from `run-menu-item`, `update`, `answered` and a tool's \
+            "jobs can only be started from `run-menu-item`, `update`, a command's `run-action`, `answered` and a tool's \
              `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`",
-            "edits can only be made during `run-menu-item`, `update`, `answered`, a tool's \
+            "edits can only be made during `run-menu-item`, `update`, a command's `run-action`, `answered`, a tool's \
              `input`, `picked`, `gizmo-moved`, `command`, `set-option` or `deactivate`, \
              `hits` and `run-job`",
             "no answer to request 12345 in this call",

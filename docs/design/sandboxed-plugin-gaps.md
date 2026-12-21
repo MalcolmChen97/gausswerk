@@ -202,7 +202,8 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 - Sandboxed menu items are disabled whenever edits can't be made (a job, a selection
   worked out, a save, another command's preview), those that don't edit too.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
-- A job's progress and cancel show in the top bar only, not in its panel.
+- A job's progress and cancel show in its panel only when a command's `run-action` started it;
+  another panel's, in the top bar.
 
 ## Where to start
 

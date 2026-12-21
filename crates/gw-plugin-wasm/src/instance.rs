@@ -9,7 +9,7 @@ use std::sync::{Arc, mpsc};
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Document, Named, ShaderColors};
-use gw_plugin_api::{EditorContext, JobHandle};
+use gw_plugin_api::{CommandAction, EditorContext, JobHandle, RunState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimitsBuilder;
 #[cfg(not(wcmp))]
@@ -21,7 +21,7 @@ use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    answering, events, menus, panels, sections, tools,
+    answering, commands, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
 #[cfg(wcmp)]
@@ -290,6 +290,9 @@ pub(crate) struct Instance {
     /// for one sets (an event's, an answer's to what it asked) are the
     /// panel's (`panel_colors`).
     pub(crate) panel_titles: RefCell<BTreeSet<String>>,
+    /// Where the last run of each command panel is, by its title: none
+    /// before its first.
+    pub(crate) runs: RefCell<BTreeMap<String, RunState>>,
     /// The colors (`set-splat-colors`) its panels' calls set, by the
     /// panel's title, for the panel to set with its own context: the app
     /// keeps a panel's colors only while it's open, and tells them by the
@@ -305,6 +308,7 @@ pub(crate) struct Running {
     pub(crate) menus: Option<menus::Guest>,
     pub(crate) panels: Option<panels::Guest>,
     pub(crate) sections: Option<sections::Guest>,
+    pub(crate) commands: Option<commands::Guest>,
     pub(crate) tools: Option<tools::Guest>,
     pub(crate) events: Option<events::Guest>,
     pub(crate) answering: Option<answering::Guest>,
@@ -603,6 +607,64 @@ impl Instance {
         self.call_editing(call, self.answers.deliver(title, false));
     }
 
+    /// What command `panel`'s main action is, whose answer is to come: none
+    /// from a plugin without `commands`.
+    pub(crate) fn ask_action(
+        &self,
+        panel: &str,
+    ) -> Pending<Result<Option<CommandAction>, CallError>> {
+        let panel = panel.to_owned();
+        self.ask_flat(self.view_ticks, true, move |running, doc| {
+            let Running {
+                store, commands, ..
+            } = running;
+            let Some(commands) = commands.as_ref() else {
+                return Ok(Ok(None));
+            };
+            store.data_mut().ui.lend_action();
+            let said = crate::engine::now(commands.call_action(
+                &mut *store,
+                &panel,
+                Resource::new_borrow(0),
+                doc,
+            ));
+            let action = store.data_mut().ui.take_action();
+            Ok(said?.map(|()| action).map_err(CallError::Plugin))
+        })
+    }
+
+    /// Runs command `panel`'s main action, and sends what it asks for to
+    /// the frame hook; `title` tags a failure, and finds its
+    /// [`Self::run_state`].
+    pub(crate) fn ask_run(&self, title: &str, panel: &str) {
+        let panel = panel.to_owned();
+        let call = move |Running {
+                             store, commands, ..
+                         }: &mut Running,
+                         doc| {
+            let Some(commands) = commands.as_ref() else {
+                return Ok(Err("the plugin doesn't export `commands`".into()));
+            };
+            allowing(store, |store| {
+                crate::engine::now(commands.call_run_action(store, &panel, doc))
+            })
+        };
+        (self.runs.borrow_mut()).insert(title.to_owned(), RunState::Working);
+        self.call_editing(call, self.answers.deliver_run(title));
+    }
+
+    /// Where command `title`'s last run is.
+    pub(crate) fn run_state(&self, title: &str) -> RunState {
+        self.runs.borrow().get(title).cloned().unwrap_or_default()
+    }
+
+    /// Notes that the frame hook has done the answer of `title`'s run, or
+    /// why it failed.
+    pub(crate) fn run_answered(&self, title: &str, failed: Option<String>) {
+        let state = failed.map_or(RunState::Made, RunState::Failed);
+        self.runs.borrow_mut().insert(title.to_owned(), state);
+    }
+
     /// Tells section `panel` where the drag of one of its handles took it,
     /// and sends what it asks for to the frame hook; `title` tags a
     /// failure.
@@ -887,6 +949,7 @@ impl Instance {
                 from: name.clone(),
                 reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
                 one_step: false,
+                run: false,
             });
             false
         });
