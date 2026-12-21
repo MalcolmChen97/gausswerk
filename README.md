@@ -98,6 +98,7 @@ trunk serve --open
 | `ops/*` | Headless algorithms more than their plugin runs (meshing, decimation, collision). |
 | `gw-plugin-example` | A small plugin to start new ones from (`cargo run -p gausswerk --example with_plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
+| `gw-session` | The editing session: the open document, its undo history and what happened to it, without a window. |
 | `gw-threads` | Background work on threads, or Web Workers on the web. |
 | `gausswerk` | The app shell (native + web entry points). |
 | `gw-cli` | `gwcli`: inspect, convert and process splat files from the command line. |

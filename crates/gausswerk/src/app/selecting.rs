@@ -12,7 +12,7 @@ use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
-use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
+use gw_core::{Base, Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{
     Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeResult, StrokeUse,
 };
@@ -30,8 +30,8 @@ pub(super) struct Selecting {
     /// (see `finish_frame`).
     pub(super) unsent: Option<SelectionRequest>,
     /// The last edit, if it is a selection made with a key (see
-    /// `SelectionStep::amend`): the key and the document state it made.
-    pub(super) amendable: Option<(SelectionKey, Id, u64)>,
+    /// `SelectionStep::amend`): the key and the document as it made it.
+    pub(super) amendable: Option<(SelectionKey, Base)>,
     /// The faces of the last selection stroke, for the next one to reuse.
     pub(super) last_face_stroke: Option<FaceStroke>,
     /// Soft selection's field around the selection, and what it was made
@@ -145,8 +145,8 @@ impl GausswerkApp {
             });
         let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
         let doc = self
-            .document
-            .as_ref()
+            .session
+            .document()
             .filter(|_| settings.soft && uses && selected);
         let Some(doc) = doc else {
             self.selecting.soft_field = None;
@@ -197,7 +197,7 @@ impl GausswerkApp {
                 StrokeUse::Select => Some(step.whole_gaussian),
                 StrokeUse::Tool { faces, .. } => faces.then_some(true),
             };
-            let faces = match (&self.document, whole) {
+            let faces = match (self.session.document(), whole) {
                 (Some(doc), Some(whole))
                     if !by_attributes && !doc.placed_primitives().is_empty() =>
                 {
@@ -225,7 +225,7 @@ impl GausswerkApp {
             };
             // Selections and tools' strokes (a brush painting) work in the
             // active layer, as commands do.
-            let layer = match &self.document {
+            let layer = match self.session.document() {
                 Some(doc) if answer_to.is_none() && click.is_none() => Some(doc.active_layer()),
                 _ => None,
             };
@@ -267,7 +267,7 @@ impl GausswerkApp {
             {
                 pending.paint = Some(*preview);
             }
-            if let (Some(faces), Some(doc)) = (&mut pending.faces, &self.document) {
+            if let (Some(faces), Some(doc)) = (&mut pending.faces, self.session.document()) {
                 if faces.needs_seen(&step.shape, step.depth)
                     && let Some(seen) =
                         gpu_sync::render_face_ids(self.render_state.as_ref(), doc, faces)
@@ -310,7 +310,7 @@ impl GausswerkApp {
     /// Applies a finished selection once the GPU has read its hits back.
     pub(super) fn receive_selection(&mut self) {
         // It's applied once a project save has let go of the document.
-        if self.is_saving() {
+        if self.session.is_saving() {
             return;
         }
         self.receive_live_hits();
@@ -330,7 +330,7 @@ impl GausswerkApp {
             self.answer(asker, id, Answer::Hits(hits));
             return;
         }
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         self.selecting.amendable = None;
@@ -392,8 +392,8 @@ impl GausswerkApp {
                 }
             }
         };
-        if made && let (Some(key), Some(doc)) = (pending.amend, &self.document) {
-            self.selecting.amendable = Some((key, doc.id(), doc.revision()));
+        if made && let (Some(key), Some(doc)) = (pending.amend, self.session.document()) {
+            self.selecting.amendable = Some((key, Base::of(doc)));
         }
         // The next stroke may take its geometry (see `FaceStroke::reusable`).
         self.selecting.last_face_stroke = pending.faces;
@@ -416,7 +416,7 @@ impl GausswerkApp {
         else {
             return;
         };
-        let (Some(pending), Some(doc)) = (&self.selecting.pending, &self.document) else {
+        let (Some(pending), Some(doc)) = (&self.selecting.pending, self.session.document()) else {
             return;
         };
         let faces = pending.faces.as_ref();
@@ -431,17 +431,12 @@ impl GausswerkApp {
     /// nothing changed since: a selection made again with other settings
     /// replaces it (see `SelectionStep::amend`).
     fn undo_amendable(&mut self, key: Option<SelectionKey>) {
-        let Some((last, id, revision)) = self.selecting.amendable.take() else {
+        let Some((last, made)) = self.selecting.amendable.take() else {
             return;
         };
-        if !self.can_edit() || Some(last) != key {
-            return;
-        }
-        if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut)
-            && doc.id() == id
-            && doc.revision() == revision
-        {
-            super::undo_in(&mut self.history, doc, &mut self.events);
+        let unchanged = self.session.document().map(|doc| Base::of(doc)) == Some(made);
+        if unchanged && self.can_edit() && Some(last) == key {
+            self.session.undo();
         }
     }
 }

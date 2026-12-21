@@ -270,7 +270,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
         .set_document("tri.obj".into(), Document::with_layer(layer));
     harness.step();
     let app = harness.state();
-    let d = app.document.as_ref().unwrap();
+    let d = app.session.document().unwrap();
     assert_eq!((d.splats().len(), d.layers().len()), (0, 1));
     assert!(
         app.toasts.status.contains("1 triangles"),
@@ -280,7 +280,7 @@ fn opening_a_mesh_file_replaces_the_scene() {
     // The Layers panel counts the new document's layer, not the old one's.
     assert!(harness.query_by_label("tri 1 triangle").is_some());
     let app = harness.state();
-    let d = app.document.as_ref().unwrap();
+    let d = app.session.document().unwrap();
     // Framed: the triangle's center is the camera's target, wherever the
     // scene's up axis turned it.
     let (lo, hi) = d.mesh_bounds(None).unwrap();
@@ -316,7 +316,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let mut layer = app.mesh_layer("tri.obj", scene);
     layer.visible = false;
     app.import_mesh_layer("tri.obj".into(), layer);
-    let doc = Arc::get_mut(app.document.as_mut().unwrap()).unwrap();
+    let doc = app.session.document_mut().unwrap();
     let states = doc.edit_states(0..5100);
     for s in &mut states[..5000] {
         s.set(gw_core::SplatState::DELETED, true);
@@ -328,17 +328,17 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     app.camera.yaw = 0.25;
     light(app, |l| l.exposure = 1.5);
     app.project.path = Some(path.clone());
-    assert!(app.has_unsaved_changes());
+    assert!(app.session.has_unsaved_changes());
     // A save shares the document: no edits until it has let go of it.
-    let held = app.document.clone();
-    assert!(app.is_saving() && !app.can_edit() && !app.save_project(&ctx, false));
+    let held = app.session.share();
+    assert!(app.session.is_saving() && !app.can_edit() && !app.save_project(&ctx, false));
     drop(held);
     assert!(app.can_edit());
     assert!(app.save_project(&ctx, false));
     finish_files(&mut harness);
     let status = &harness.state().toasts.status;
     assert!(status.starts_with("Saved"), "{status}");
-    assert!(!harness.state().has_unsaved_changes() && !harness.state().is_saving());
+    assert!(!harness.state().session.has_unsaved_changes() && !harness.state().session.is_saving());
 
     // Something else, then the project again.
     let app = harness.state_mut();
@@ -350,7 +350,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     std::fs::remove_file(&path).ok();
 
     let app = harness.state();
-    let doc = app.document.as_ref().unwrap();
+    let doc = app.session.document().unwrap();
     // The deleted splats are gone for good; the hidden ones are still hidden.
     assert_eq!(doc.splats().len(), 5000);
     assert_eq!(app.shared.counts.hidden, 100);
@@ -361,7 +361,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert_eq!(app.camera.yaw, 0.25);
     assert_eq!(app.lighting().exposure, 1.5);
     assert_eq!(app.project.path.as_ref(), Some(&path));
-    assert!(app.history.undo_name().is_none());
+    assert!(app.session.history().undo_name().is_none());
     // The splats made it to the GPU.
     assert!(lit_pixels(&mut harness) > 1000);
 }
@@ -377,7 +377,7 @@ fn a_save_that_ends_after_another_scene_opened_is_not_its_file() {
     app.project.path = Some(path.clone());
     assert!(app.save_project(&ctx, false));
     app.set_cloud("other".into(), grid_cloud());
-    app.events.clear();
+    app.session.events.clear();
     finish_files(&mut harness);
     std::fs::remove_file(&path).ok();
 
@@ -385,7 +385,7 @@ fn a_save_that_ends_after_another_scene_opened_is_not_its_file() {
     assert!(app.toasts.status.starts_with("Saved"));
     assert_eq!(app.project.path, None);
     assert_eq!(app.project.file_name, "other");
-    assert!(!app.has_unsaved_changes());
+    assert!(!app.session.has_unsaved_changes());
 }
 
 /// An opened splat file sets the mip filter as it says it was trained; an
@@ -419,7 +419,7 @@ fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
     let mut harness = or_skip!(harness());
     let closed = |h: &Harness<'_, GausswerkApp>| {
         let app = h.state();
-        app.document.is_none() && app.project.unsaved_prompt.is_none()
+        app.session.document().is_none() && app.project.unsaved_prompt.is_none()
     };
     // Unchanged: it closes at once, back to the welcome screen.
     key(&mut harness, Key::W, Modifiers::COMMAND);
@@ -445,7 +445,7 @@ fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
     // Changed: File → Close asks, and Cancel keeps the scene.
     harness.state_mut().run_menu_item("Select All");
     harness.step();
-    assert!(harness.state().has_unsaved_changes());
+    assert!(harness.state().session.has_unsaved_changes());
     harness.get_by_label("File").click();
     harness.run_steps(2);
     // Its label ends with the shortcut.
@@ -454,7 +454,7 @@ fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
     assert!(harness.state().project.unsaved_prompt.is_some());
     harness.get_by_label("Cancel").click();
     harness.step();
-    assert!(harness.state().document.is_some());
+    assert!(harness.state().session.document().is_some());
     assert!(harness.state().project.unsaved_prompt.is_none());
 
     // Don't save closes it, and its undo history goes with it.
@@ -463,7 +463,7 @@ fn closing_the_scene_asks_about_unsaved_changes_and_drops_then_open() {
     harness.get_by_label("Don't save").click();
     harness.step();
     assert!(closed(&harness));
-    assert_eq!(harness.state().history.undo_name(), None);
+    assert_eq!(harness.state().session.history().undo_name(), None);
 }
 
 /// Writes the grid as a PLY in the temp folder, for opening.
@@ -481,7 +481,7 @@ fn opening_over_unsaved_changes_asks_first() {
     let ctx = harness.ctx.clone();
     let other = grid_file("other.ply");
     // Unchanged: opening just replaces.
-    assert!(!harness.state().has_unsaved_changes());
+    assert!(!harness.state().session.has_unsaved_changes());
     harness
         .state_mut()
         .loader
@@ -493,7 +493,7 @@ fn opening_over_unsaved_changes_asks_first() {
     // Changed: the prompt comes up, and the scene stays until it's answered.
     harness.state_mut().run_menu_item("Select All");
     harness.step();
-    assert!(harness.state().has_unsaved_changes());
+    assert!(harness.state().session.has_unsaved_changes());
     harness.state_mut().set_cloud("edited".into(), grid_cloud());
     harness.state_mut().run_menu_item("Select All");
     harness.step();
@@ -524,7 +524,7 @@ fn opening_over_unsaved_changes_asks_first() {
     harness.step();
     assert!(harness.state().project.unsaved_prompt.is_none());
     assert!(harness.state().project.file_name.ends_with("other.ply"));
-    assert!(!harness.state().has_unsaved_changes());
+    assert!(!harness.state().session.has_unsaved_changes());
 
     // Save: the project is written first, then the file opens.
     let project = temp_path(&format!("prompt.{}", gw_io::project::EXTENSION));

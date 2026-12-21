@@ -96,8 +96,11 @@ fn the_example_plugins_panels_and_menu_item_work() {
         data.get("example/note").cloned()
     };
     assert_eq!(note(&harness).as_deref(), Some("the porch"));
-    assert_eq!(harness.state().history.undo_name(), Some("Edit Note"));
-    assert!(harness.state().has_unsaved_changes());
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Edit Note")
+    );
+    assert!(harness.state().session.has_unsaved_changes());
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(note(&harness), None);
     key(&mut harness, Key::Y, Modifiers::COMMAND);
@@ -163,7 +166,10 @@ fn the_example_plugins_panels_and_menu_item_work() {
     harness.step();
     let kept = selected(&harness);
     assert!((2_200..2_800).contains(&kept), "kept {kept}");
-    assert_eq!(harness.state().history.undo_name(), Some("Halve Selection"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Halve Selection")
+    );
 }
 
 /// The example's Height Filter panel: a WGSL rule run on the GPU, counting
@@ -184,7 +190,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     settle(harness);
     assert_eq!(selected(harness), 5000);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Select Above Height")
     );
     for i in 0..10_000 {
@@ -309,7 +315,7 @@ layer Blue
     );
     // Not a Gausswerk project: Save Project asks where.
     assert!(app.project.path.is_none());
-    assert!(!app.has_unsaved_changes());
+    assert!(!app.session.has_unsaved_changes());
 
     harness.get_by_label("File").click();
     harness.run_steps(2);
@@ -696,7 +702,7 @@ fn a_sandboxed_plugins_job_and_gpu_work_chain_in_the_app() {
     assert!(doc(&harness).states()[0].is_deleted());
     assert_eq!(doc(&harness).state_counts().deleted, 1);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Delete Isolated Splats")
     );
     key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -773,7 +779,7 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     assert_eq!(doc(&harness).selected_count(), 1_000);
     assert!(doc(&harness).states()[1].is_selected() && !doc(&harness).states()[2].is_selected());
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Select Brightest 10%")
     );
     key(&mut harness, Key::Z, Modifiers::COMMAND);
@@ -815,7 +821,7 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     // With a thousands separator from the plugin.
     let status = harness.state().toasts.status.replace(',', "");
     assert_eq!(status, format!("{erased} splats erased"));
-    assert_eq!(harness.state().history.undo_name(), Some("Erase"));
+    assert_eq!(harness.state().session.history().undo_name(), Some("Erase"));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).state_counts().deleted, 0);
@@ -836,7 +842,10 @@ fn a_sandboxed_plugins_tools_erase_and_select_in_the_app() {
     settle(&mut harness);
     let band = selected(&harness);
     assert!(band > 100 && band < total / 2, "{band} of {total}");
-    assert_eq!(harness.state().history.undo_name(), Some("Band Select"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Band Select")
+    );
 }
 
 /// A sandboxed plugin's tool settings are saved with the UI state, as the

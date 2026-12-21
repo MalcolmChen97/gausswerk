@@ -155,7 +155,7 @@ impl GausswerkApp {
     pub(super) fn bar_items_ui(&mut self, ui: &mut egui::Ui, menu: Menu) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let mut editor = match (&self.document, self.target.frame) {
+        let mut editor = match (self.session.document(), self.target.frame) {
             (Some(doc), Some(target)) => {
                 Some(
                     self.shared
@@ -181,7 +181,7 @@ impl GausswerkApp {
         ui.separator();
         let camera = self.camera_focus();
         let busy = self.busy();
-        let mut editor = match (&self.document, self.target.frame) {
+        let mut editor = match (self.session.document(), self.target.frame) {
             (Some(doc), Some(target)) => {
                 Some(
                     self.shared
@@ -240,7 +240,7 @@ impl GausswerkApp {
         });
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         let mut editor = self
@@ -310,7 +310,7 @@ impl GausswerkApp {
         let camera = self.camera_focus();
         let busy = self.busy();
         let target = self.transform_target();
-        let (Some(doc), Some(target)) = (&self.document, target) else {
+        let (Some(doc), Some(target)) = (self.session.document(), target) else {
             return;
         };
         let mut editor = self

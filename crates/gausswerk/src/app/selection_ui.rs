@@ -67,8 +67,8 @@ impl GausswerkApp {
         };
         // A single splat has no extent: keep some distance.
         let scene = self
-            .document
-            .as_ref()
+            .session
+            .document()
             .and_then(|doc| framing::scene_sphere(doc, None))
             .map_or(1.0, |(_, radius)| radius);
         let radius = ((stats.max - stats.min).length() * 0.5).max(scene * 0.01);
@@ -86,7 +86,7 @@ impl GausswerkApp {
         }
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         let home = self
@@ -211,7 +211,7 @@ impl GausswerkApp {
         }
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         let object = super::shared::Shared::active_object(self.shared.active_object, doc);

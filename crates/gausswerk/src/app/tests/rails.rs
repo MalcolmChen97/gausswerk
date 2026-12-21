@@ -256,7 +256,9 @@ fn the_commands_rail_folds_in_a_short_window() {
 #[test]
 fn the_command_panel_shows_the_result_and_update_replaces_it() {
     let mut harness = or_skip!(harness());
-    let steps = |harness: &Harness<'_, GausswerkApp>| harness.state().history.done_names().count();
+    let steps = |harness: &Harness<'_, GausswerkApp>| {
+        harness.state().session.history().done_names().count()
+    };
     let applied = format!("{} Primitives", gw_plugin_api::icons::CHECK);
     open_panel(&mut harness, "Primitives");
     let panel = harness.state().viewport.command_panel().expect("the panel");
@@ -279,7 +281,10 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(header.contains_rect(close), "{close:?} in {header:?}");
     let toasts = harness.state().toasts.texts().join(" | ");
     assert!(!toasts.contains("Plane"), "{toasts}");
-    let before = (steps(&harness), harness.state().history.last_step());
+    let before = (
+        steps(&harness),
+        harness.state().session.history().last_step(),
+    );
     shot(&mut harness, "command_applied");
 
     // Unfolded by a click anywhere else on its header, its arrow at the
@@ -298,7 +303,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     harness.run_steps(3);
     assert_eq!(doc(&harness).layers().len(), 2);
     assert_eq!(steps(&harness), before.0);
-    assert_ne!(harness.state().history.last_step(), before.1);
+    assert_ne!(harness.state().session.history().last_step(), before.1);
     harness.get_by_label(&applied);
 
     // Undone, its result is gone: it's set up again, its settings showing.

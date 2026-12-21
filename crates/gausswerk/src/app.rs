@@ -1,4 +1,4 @@
-//! [`GausswerkApp`]: the document and its history, the plugins, the
+//! [`GausswerkApp`]: the editing session (gw-session), the plugins, the
 //! renderers, and the frame that lays the panels out around the viewport.
 //! Each module below holds one part of it.
 
@@ -52,11 +52,12 @@ use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::lighting::LightingSettings;
-use gw_core::{Base, DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
+use gw_core::{DepthLimit, Document, Edit, SplatCloud, StateCounts};
 use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
+use gw_session::Session;
 
 use self::toasts::Notice;
 use crate::lighting;
@@ -74,10 +75,9 @@ pub(crate) struct GausswerkApp {
     loader: Loader,
     /// The background job (filling holes, baking a mesh), if one runs.
     jobs: jobs::Jobs,
-    /// Shared with a project save while one is written (see
-    /// [`GausswerkApp::is_saving`]); edits take it with `Arc::get_mut`.
-    document: Option<Arc<Document>>,
-    history: History,
+    /// The document open, its history, and what happened to it since the
+    /// plugins were last told ([`Self::deliver_events`]).
+    session: Session,
     camera: OrbitCamera,
     /// Right-drag walking (Tab): its options and its collision grid.
     walk: Walk,
@@ -117,9 +117,6 @@ pub(crate) struct GausswerkApp {
     viewport: viewport_area::ViewportArea,
     /// What [`Self::sync_gpu`] last worked out from the document.
     synced: gpu_sync::Synced,
-    /// What happened since the plugins were last told
-    /// ([`Self::deliver_events`]).
-    events: Vec<AppEvent>,
     /// What the GPU's mesh cache and the face highlights were last made
     /// from.
     meshes: frame::MeshCaches,
@@ -297,8 +294,7 @@ impl GausswerkApp {
             render_state,
             loader,
             jobs: jobs::Jobs::default(),
-            document: None,
-            history: History::default(),
+            session: Session::default(),
             camera: OrbitCamera::default(),
             walk: Walk::default(),
             navigation: Navigation::default(),
@@ -317,7 +313,6 @@ impl GausswerkApp {
             target: target::Target::default(),
             viewport: viewport_area::ViewportArea::default(),
             synced: gpu_sync::Synced::default(),
-            events: Vec::new(),
             meshes: frame::MeshCaches::default(),
             project: project::ProjectState::default(),
             windows: about::HelpWindows::default(),
@@ -366,7 +361,7 @@ impl GausswerkApp {
             match result {
                 FileResult::Loaded(Ok(loaded)) => {
                     // Replacing unsaved work waits for the user's answer.
-                    if self.replaces_scene(&loaded) && self.has_unsaved_changes() {
+                    if self.replaces_scene(&loaded) && self.session.has_unsaved_changes() {
                         self.ask_about_unsaved(project::AfterPrompt::Open(loaded));
                     } else {
                         self.apply_loaded(*loaded);
@@ -392,14 +387,14 @@ impl GausswerkApp {
             Content::Environment(_) => false,
             Content::Project { .. } => true,
             Content::Splats { .. } | Content::Mesh(_) => {
-                loaded.mode != LoadMode::Import || self.document.is_none()
+                loaded.mode != LoadMode::Import || self.session.document().is_none()
             }
         }
     }
 
     /// Opens or imports a loaded file.
     fn apply_loaded(&mut self, loaded: Loaded) {
-        let import = loaded.mode == LoadMode::Import && self.document.is_some();
+        let import = loaded.mode == LoadMode::Import && self.session.document().is_some();
         if !import
             && !matches!(loaded.content, Content::Environment(_))
             && let Some(path) = &loaded.path
@@ -455,8 +450,8 @@ impl GausswerkApp {
     /// The scene's lighting, as the document has it (or, without one, as a
     /// new scene would start).
     pub(super) fn scene_lighting(&self) -> &LightingSettings {
-        self.document
-            .as_ref()
+        self.session
+            .document()
             .map_or(&self.new_scene.lighting, |doc| doc.lighting())
     }
 
@@ -472,8 +467,8 @@ impl GausswerkApp {
     /// The scene's environment map, as the document has it (or, without
     /// one, as a new scene would start); `None`: the default sky.
     pub(super) fn scene_environment(&self) -> Option<&Arc<HdrImage>> {
-        self.document
-            .as_ref()
+        self.session
+            .document()
             .map_or(self.new_scene.environment.as_ref(), |doc| doc.environment())
     }
 
@@ -490,7 +485,7 @@ impl GausswerkApp {
         if let Some(path) = path {
             self.environment.file = Some((image.id, path));
         }
-        if reloaded || self.document.is_none() {
+        if reloaded || self.session.document().is_none() {
             self.toasts.status = format!("Environment: {}", image.name);
             self.new_scene.environment = Some(image);
         } else if let Some(why) = self.busy().why_no_edit() {
@@ -527,15 +522,9 @@ impl GausswerkApp {
         if let Some((center, radius)) = framing::scene_sphere(&doc, None) {
             self.camera.frame_sphere(center, radius);
         }
-        if let Some(old) = &self.document {
-            self.new_scene.keep_from(old);
-        }
         // Before the new scene is uploaded, so the GPU doesn't hold both.
         self.forget_scene();
-        // Just opened: nothing to save yet.
-        self.project.saved = Some(Base::of(&doc));
-        self.document = Some(Arc::new(doc));
-        self.events.push(AppEvent::Opened { name: name.clone() });
+        self.session.open(name.clone(), doc);
         self.project.file_name = name;
         // There's no GPU copy now, so `sync_gpu` uploads all of it.
         self.sync_gpu();
@@ -544,25 +533,22 @@ impl GausswerkApp {
     /// Closes the scene, back to the welcome screen, without asking (File →
     /// Close asks about unsaved changes first: [`Self::close_scene`]).
     fn clear_scene(&mut self) {
-        if self.document.is_some() {
-            self.events.push(AppEvent::Closed);
-        }
         self.forget_scene();
-        if let Some(doc) = self.document.take() {
-            self.new_scene.keep_from(&doc);
-        }
-        self.project.saved = None;
+        self.session.close();
         self.project.file_name.clear();
         self.toasts.status = "No file open.".into();
     }
 
-    /// Lets go of what the app keeps about the scene: its jobs, undo
-    /// history, GPU copy and what was worked out from it.
+    /// Lets go of what the app keeps about the scene, before another
+    /// replaces it or it's closed: its jobs, GPU copy and what was worked
+    /// out from it. How it's lit is kept, for the next one.
     fn forget_scene(&mut self) {
+        if let Some(doc) = self.session.document() {
+            self.new_scene.keep_from(doc);
+        }
         // A job's edit wouldn't fit another scene.
         self.jobs.cancel();
         gpu_sync::drop_gpu_copy(self.render_state.as_ref());
-        self.history.clear();
         self.selecting.clear();
         self.shared.histograms = None;
         self.target.clear();
@@ -576,7 +562,7 @@ impl GausswerkApp {
     /// Applies an edit through the undo history, or says why it couldn't.
     /// Returns whether it changed the document.
     fn apply_edit(&mut self, named: gw_core::Named) -> bool {
-        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+        let Some(doc) = self.session.document() else {
             return false;
         };
         let name = named.name.clone();
@@ -592,23 +578,10 @@ impl GausswerkApp {
             let layer = object.layer().unwrap_or(doc.active_layer());
             self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));
         }
-        let applied = self.history.apply(doc, named);
-        self.applied(applied, name)
-    }
-
-    /// Notes an edit `History` applied, or says why it didn't.
-    fn applied(&mut self, result: Result<bool, gw_core::EditError>, name: String) -> bool {
-        match result {
-            Ok(true) => {
-                self.events.push(AppEvent::Edited { name });
-                true
-            }
-            Ok(false) => false,
-            Err(e) => {
-                self.notify(Notice::Error, format!("{name} not done: {e}"));
-                false
-            }
-        }
+        self.session.apply(named).unwrap_or_else(|e| {
+            self.notify(Notice::Error, format!("{name} not done: {e}"));
+            false
+        })
     }
 
     /// [`Self::apply_edit`] if edits can run now; else the instructions
@@ -625,7 +598,7 @@ impl GausswerkApp {
     /// Applies `edit`, made against the document as it is now, as one undo
     /// step named `name` (see [`Self::apply_edit`]).
     fn edit(&mut self, name: impl Into<String>, edit: Edit) -> bool {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return false;
         };
         let named = gw_core::Named::new(name, edit, doc);
@@ -640,7 +613,10 @@ impl GausswerkApp {
             return false;
         }
         let new = Some(self.walk.settings.units_per_meter);
-        let old = self.document.as_ref().and_then(|doc| doc.units_per_meter());
+        let old = self
+            .session
+            .document()
+            .and_then(|doc| doc.units_per_meter());
         if old != new {
             self.edit("Set Units", Edit::SetUnits { per_meter: new });
         }
@@ -651,7 +627,7 @@ impl GausswerkApp {
     /// current state, and for a background job, whose edit will be made
     /// against the document it started from.
     fn can_edit(&self) -> bool {
-        self.document.is_some() && self.busy().allows_edits()
+        self.session.document().is_some() && self.busy().allows_edits()
     }
 
     /// What keeps edits from running now, for the plugins'
@@ -660,7 +636,7 @@ impl GausswerkApp {
         Busy {
             selection: self.selecting.pending.is_some(),
             job: self.jobs.running().map(|(name, _)| name.to_owned()),
-            saving: self.is_saving(),
+            saving: self.session.is_saving(),
             preview: self.viewport.preview.clone(),
         }
     }
@@ -679,7 +655,7 @@ impl GausswerkApp {
     /// came from the tool, as the others' contexts drop theirs meanwhile
     /// ([`gw_plugin_api::Busy::preview`]).
     fn tool_can_edit(&self) -> bool {
-        self.document.is_some() && self.tool_busy().allows_edits()
+        self.session.document().is_some() && self.tool_busy().allows_edits()
     }
 
     /// The lighting the viewport renders with: the scene's, on the theme's
@@ -697,11 +673,12 @@ impl GausswerkApp {
     /// is being saved (not the moment a selection takes, nor a command's
     /// preview, whose panel says so). The instructions say it.
     fn paused(&self) -> Option<String> {
-        self.document.as_ref()?;
+        self.session.document()?;
         if let Some((name, _)) = self.jobs.running() {
             Some(format!("Editing is paused while {name} runs."))
         } else {
-            self.is_saving()
+            self.session
+                .is_saving()
                 .then(|| "Editing is paused while the project is saved.".to_owned())
         }
     }
@@ -723,19 +700,11 @@ impl GausswerkApp {
 
     /// Why [`Self::can_edit`] is false, for disabled items' tooltips.
     fn why_no_edit(&self) -> Option<String> {
-        if self.document.is_none() {
+        if self.session.document().is_none() {
             Some("Open a file first.".into())
         } else {
             self.busy().why_no_edit()
         }
-    }
-
-    /// Whether a project save is writing the document, which then can't
-    /// change until it's done.
-    fn is_saving(&self) -> bool {
-        self.document
-            .as_ref()
-            .is_some_and(|doc| Arc::strong_count(doc) > 1)
     }
 
     /// Advances the running job; once it has ended, makes its edit, then
@@ -743,7 +712,7 @@ impl GausswerkApp {
     fn poll_job(&mut self, ctx: &egui::Context) -> Option<JobEnd> {
         // A finished job's edit waits until a project save has let go of
         // the document.
-        if self.is_saving() {
+        if self.session.is_saving() {
             return None;
         }
         // The job running while the open command's run waits for its result
@@ -758,7 +727,7 @@ impl GausswerkApp {
         if let Some(named) = finished.edit
             && self.apply_edit(named)
         {
-            edited = self.document.as_ref().map(|doc| doc.revision());
+            edited = self.session.document().map(|doc| doc.revision());
         }
         if let Some(hand_back) = finished.hand_back {
             hand_back();
@@ -907,7 +876,7 @@ impl GausswerkApp {
         let target = self.transform_target();
         let busy = self.busy();
         let active = self.tool.active;
-        let (Some(doc), Some(target)) = (&self.document, target) else {
+        let (Some(doc), Some(target)) = (self.session.document(), target) else {
             return;
         };
         let mut ctx = self
@@ -939,7 +908,7 @@ impl GausswerkApp {
     fn run_frame_hooks(&mut self, ui: &egui::Context) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         let mut editor = self
@@ -968,8 +937,8 @@ impl GausswerkApp {
     fn undo_document(&mut self) {
         if !self.can_edit() {
             self.refused_edit();
-        } else if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
-            undo_in(&mut self.history, doc, &mut self.events);
+        } else {
+            self.session.undo();
             self.follow_selection();
         }
     }
@@ -977,13 +946,8 @@ impl GausswerkApp {
     fn redo_document(&mut self) {
         if !self.can_edit() {
             self.refused_edit();
-        } else if let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) {
-            let name = self.history.redo_name().map(str::to_owned);
-            if self.history.redo(doc)
-                && let Some(name) = name
-            {
-                self.events.push(AppEvent::Redone { name });
-            }
+        } else {
+            self.session.redo();
             self.follow_selection();
         }
     }
@@ -991,10 +955,10 @@ impl GausswerkApp {
     /// Tells every frame hook what happened since the last call
     /// ([`AppEvent`]).
     fn deliver_events(&mut self, ctx: &egui::Context) {
-        if self.events.is_empty() {
+        if self.session.events.is_empty() {
             return;
         }
-        let events = std::mem::take(&mut self.events);
+        let events = std::mem::take(&mut self.session.events);
         for hook in self.registry.frame_hooks_mut() {
             hook.on_events(&events);
         }
@@ -1010,7 +974,7 @@ impl GausswerkApp {
     }
 
     fn frame_scene(&mut self) {
-        if let Some(doc) = &self.document
+        if let Some(doc) = self.session.document()
             && let Some((center, radius)) = framing::scene_sphere(doc, None)
         {
             self.camera.frame_sphere(center, radius);
@@ -1038,7 +1002,7 @@ impl GausswerkApp {
             self.command_panel.tool_before = self.tool.active;
         }
         // A handle on the document, so the tool can read it while borrowed.
-        let doc = self.document.clone();
+        let doc = self.session.share();
         if let Some(old) = self.active_tool_mut() {
             // Apply what the tool had pending rather than lose it; it can be undone.
             let pending = doc.and_then(|doc| old.take_pending(&doc));
@@ -1055,7 +1019,7 @@ impl GausswerkApp {
         self.tool.active = tool;
         self.shared.active_tool =
             tool.map(|i| self.registry.tools_mut()[i].about().name.to_owned());
-        self.events.push(AppEvent::ToolChanged {
+        self.session.events.push(AppEvent::ToolChanged {
             tool: self.shared.active_tool.clone(),
         });
         if let Some(i) = tool {
@@ -1140,7 +1104,7 @@ impl GausswerkApp {
 
     /// Mirrors edited document data to the GPU.
     fn sync_gpu(&mut self) {
-        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+        let Some(doc) = self.session.document_mut() else {
             return;
         };
         let dirty = doc.take_dirty();
@@ -1227,7 +1191,7 @@ impl GausswerkApp {
         // too. Not while flying, where the letters move the camera, nor
         // while the axes editor has the tool's place.
         let flying = ctx.input(|i| i.pointer.secondary_down());
-        if self.document.is_some()
+        if self.session.document().is_some()
             && !flying
             && !self.target.editing_axes
             && let Some(tool) = self.active_tool_mut()
@@ -1307,7 +1271,7 @@ impl GausswerkApp {
         // Letter shortcuts, but not while flying (WASD/QE are movement keys,
         // Shift and Ctrl change speed), nor with no scene, where the rails
         // that would show the tool picked are hidden.
-        if flying || self.document.is_none() {
+        if flying || self.session.document().is_none() {
             return;
         }
         // Each key with the tools on it, in rail order.
@@ -1353,16 +1317,6 @@ type FolderPicker = dyn FnMut(&str) -> Option<std::path::PathBuf>;
 #[cfg(not(target_arch = "wasm32"))]
 type SavePicker = dyn FnMut(&str, (&str, &str)) -> Option<std::path::PathBuf>;
 
-/// Undoes the last edit in `history`, noting it in `events`.
-fn undo_in(history: &mut History, doc: &mut Document, events: &mut Vec<AppEvent>) {
-    let name = history.undo_name().map(str::to_owned);
-    if history.undo(doc)
-        && let Some(name) = name
-    {
-        events.push(AppEvent::Undone { name });
-    }
-}
-
 /// The native folder dialog. The web has no folders to read thousands of
 /// files from.
 fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
@@ -1401,7 +1355,7 @@ impl eframe::App for GausswerkApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         // Dropping files onto an open scene adds them as layers.
-        let drop_mode = if self.document.is_some() {
+        let drop_mode = if self.session.document().is_some() {
             LoadMode::Import
         } else {
             LoadMode::Open
@@ -1428,7 +1382,7 @@ impl eframe::App for GausswerkApp {
         let job_message = self.poll_job(&ctx);
         self.answer_ended_jobs();
         self.sync_gpu();
-        if let Some(doc) = self.document.as_deref()
+        if let Some(doc) = self.session.document()
             && self.shared.sh_usage.update(doc)
         {
             ctx.request_repaint();
@@ -1469,7 +1423,7 @@ impl eframe::App for GausswerkApp {
 
         self.page_window_ui(&ctx);
         self.jobs_tray(&ctx);
-        let revision = self.document.as_ref().map(|doc| doc.revision());
+        let revision = self.session.document().map(|doc| doc.revision());
         let anchor = self.viewport.toasts_anchor(toasts::WIDTH);
         match self.toasts.ui(&ctx, anchor, self.viewport.rect, revision) {
             Some(toasts::Clicked::Undo) => self.undo_document(),
@@ -1492,11 +1446,11 @@ impl eframe::App for GausswerkApp {
         // they asked of their plugins this frame can be finished this frame.
         self.run_frame_hooks(&ctx);
         self.finish_frame(&ctx);
-        let doc = self.document.as_deref();
+        let doc = self.session.document();
         for hook in self.registry.frame_hooks_mut() {
             hook.after_frame(&ctx, doc);
         }
-        if !self.events.is_empty() {
+        if !self.session.events.is_empty() {
             // For the next frame to tell the plugins.
             ctx.request_repaint();
         }

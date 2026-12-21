@@ -160,7 +160,7 @@ impl GausswerkApp {
     /// What a pass draws from, past the selection: when it changes, what
     /// the pass drew is out of date.
     fn drawn_state(&self) -> (Option<u64>, Option<ActiveObject>) {
-        let revision = self.document.as_ref().map(|doc| doc.revision());
+        let revision = self.session.document().map(|doc| doc.revision());
         (revision, self.shared.active_object)
     }
 
@@ -229,7 +229,7 @@ impl GausswerkApp {
             lattice,
         } = previews;
         let soft = preview.and_then(|_| self.soft_field());
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         let faces_selected = self.shared.face_counts.selected > 0;
@@ -317,7 +317,7 @@ impl GausswerkApp {
             splat_exposure: settings.splat_exposure(),
             relight,
             histograms: self.readbacks.take_histograms().map(|request| {
-                let layer = self.document.as_ref().map(|d| d.active_layer());
+                let layer = self.session.document().map(|d| d.active_layer());
                 (request, layer.and_then(|l| u16::try_from(l).ok()))
             }),
             values: self.readbacks.next_values(),
@@ -367,7 +367,7 @@ impl GausswerkApp {
         request: &gw_plugin_api::ViewRequest,
         transparent: bool,
     ) -> (gw_render::FrameParams, gw_render::SceneFrame) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             let frame = gw_render::FrameParams::still(Vec::new(), 0, false, false);
             let scene = gw_render::SceneFrame {
                 view: Mat4::IDENTITY,

@@ -68,7 +68,10 @@ impl GausswerkApp {
         self.shared.active_tool = None;
         match self.rest_tool() {
             Some(rest) => self.set_tool(Some(rest)),
-            None => self.events.push(AppEvent::ToolChanged { tool: None }),
+            None => self
+                .session
+                .events
+                .push(AppEvent::ToolChanged { tool: None }),
         }
         active_name
     }

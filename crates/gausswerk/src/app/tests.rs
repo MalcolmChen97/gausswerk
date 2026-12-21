@@ -311,13 +311,13 @@ fn finish_job(harness: &mut Harness<'_, GausswerkApp>) {
 /// Changes the scene's lighting in place, not as an edit: for setting a
 /// test up. A saved scene stays saved.
 fn light(app: &mut GausswerkApp, change: impl FnOnce(&mut gw_plugin_api::LightingSettings)) {
-    let doc = Arc::get_mut(app.document.as_mut().expect("a scene")).expect("not shared");
-    let saved = app.project.saved == Some(Base::of(doc));
+    let saved = !app.session.has_unsaved_changes();
+    let doc = app.session.document_mut().expect("a scene, not shared");
     let mut lighting = doc.lighting().clone();
     change(&mut lighting);
     doc.set_lighting(lighting);
     if saved {
-        app.project.saved = Some(Base::of(doc));
+        app.session.mark_saved();
     }
 }
 
@@ -461,7 +461,7 @@ fn release(harness: &mut Harness<'_, GausswerkApp>, at: Pos2) {
 /// `'a` ties the returned document to the borrow of `harness` (the harness
 /// has its own lifetime too, so Rust can't pick one on its own).
 fn doc<'a>(harness: &'a Harness<'_, GausswerkApp>) -> &'a Document {
-    harness.state().document.as_ref().unwrap()
+    harness.state().session.document().unwrap()
 }
 
 /// Makes `edit` as one undo step named `name`, and checks it changed

@@ -573,7 +573,7 @@ fn paint_brush_recolors_previews_and_picks_up_colors() {
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_1_stroke");
-    assert_eq!(harness.state().history.undo_name(), Some("Paint"));
+    assert_eq!(harness.state().session.history().undo_name(), Some("Paint"));
     // The preview showed what the stroke made, its soft edge included.
     let painted = harness.render().expect("render");
     let off = differing_pixels(&harness, &previewed, &painted);
@@ -705,7 +705,7 @@ fn paint_blend_smooths_an_edge_and_previews_what_it_makes() {
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_blend");
-    assert_eq!(harness.state().history.undo_name(), Some("Blend"));
+    assert_eq!(harness.state().session.history().undo_name(), Some("Blend"));
     let blended = harness.render().expect("render");
     let off = differing_pixels(&harness, &previewed, &blended);
     assert!(off < 50, "{off} pixels differ");
@@ -891,7 +891,7 @@ fn paint_stamp_copies_from_its_source_and_previews_what_it_makes() {
     release(&mut harness, b);
     settle(&mut harness);
     shot(&mut harness, "paint_stamp");
-    assert_eq!(harness.state().history.undo_name(), Some("Stamp"));
+    assert_eq!(harness.state().session.history().undo_name(), Some("Stamp"));
     let mut stamped = harness.render().expect("render");
     assert!(differing_pixels(&harness, &unstamped, &stamped) > 1000);
     // The crosshair moves from what the stroke copied last to the source,
@@ -1008,7 +1008,7 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     let faded = harness.render().expect("render");
     let off = differing_pixels(&harness, &previewed, &faded);
     assert!(off < 50, "{off} pixels differ");
-    assert_eq!(harness.state().history.undo_name(), Some("Fade"));
+    assert_eq!(harness.state().session.history().undo_name(), Some("Fade"));
     let opacity = |harness: &Harness<'_, GausswerkApp>, x: f32, y: f32| {
         let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;
         let o = doc(harness).splats().opacities[index(y) * 100 + index(x)];
@@ -1025,7 +1025,12 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     // Escape mid-stroke leaves the document as it was, with no undo step,
     // and the view unfaded.
     let before = doc(&harness).splats().opacities.clone();
-    let undo = harness.state().history.undo_name().map(str::to_owned);
+    let undo = harness
+        .state()
+        .session
+        .history()
+        .undo_name()
+        .map(str::to_owned);
     press_and_move(&mut harness, a, b);
     for _ in 0..4 {
         harness.step();
@@ -1036,7 +1041,10 @@ fn paint_brush_fades_and_escape_takes_a_stroke_back() {
     release(&mut harness, b);
     settle(&mut harness);
     assert_eq!(doc(&harness).splats().opacities, before);
-    assert_eq!(harness.state().history.undo_name(), undo.as_deref());
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        undo.as_deref()
+    );
     let after = lit_pixels(&mut harness);
     assert!(after > faded + 100, "{after}, faded {faded}");
 }

@@ -41,10 +41,10 @@ impl GausswerkApp {
             } else {
                 self.menus(ui, ctx);
             }
-            if self.document.is_some() {
+            if self.session.document().is_some() {
                 ui.separator();
                 self.undo_redo_buttons(ui);
-                let dot = if self.has_unsaved_changes() {
+                let dot = if self.session.has_unsaved_changes() {
                     " •"
                 } else {
                     ""
@@ -79,8 +79,8 @@ impl GausswerkApp {
                 .clone()
                 .or_else(|| name.is_none().then(|| nothing.to_owned()))
         };
-        let undo_name = self.history.undo_name().map(str::to_owned);
-        let redo_name = self.history.redo_name().map(str::to_owned);
+        let undo_name = self.session.history().undo_name().map(str::to_owned);
+        let redo_name = self.session.history().redo_name().map(str::to_owned);
         let hint = |verb: &str, name: Option<&str>, keys: &str| match name {
             Some(name) => format!("{verb} {name} · {keys}"),
             None => format!("{verb} · {keys}"),

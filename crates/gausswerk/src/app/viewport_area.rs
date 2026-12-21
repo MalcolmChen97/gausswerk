@@ -268,11 +268,11 @@ impl GausswerkApp {
         self.viewport.rail_right = bars.rail_right;
         self.viewport.track_press(ui, &response);
         self.viewport.paint_background(ui, self.theme);
-        if self.render_state.is_some() && self.document.is_none() {
+        if self.render_state.is_some() && self.session.document().is_none() {
             self.welcome(ui, rect);
             return;
         }
-        if self.render_state.is_none() || self.document.is_none() {
+        if self.render_state.is_none() || self.session.document().is_none() {
             ui.painter().text(
                 rect.center(),
                 egui::Align2::CENTER_CENTER,
@@ -296,7 +296,7 @@ impl GausswerkApp {
             tool_active,
             &mut self.navigation,
             &mut self.walk,
-            self.document.as_deref(),
+            self.session.document(),
         );
         self.viewport_menu(&response);
         self.instructions(ui.ctx(), rect);
@@ -343,7 +343,7 @@ impl GausswerkApp {
         let busy = self.busy();
         let camera = self.camera_focus();
         let view = self.view_info(response.rect);
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         let object = super::shared::Shared::active_object(self.shared.active_object, doc);
@@ -412,7 +412,7 @@ impl GausswerkApp {
             return None;
         }
         let pos = response.hover_pos()?;
-        let doc = self.document.as_ref()?;
+        let doc = self.session.document()?;
         let rect = response.rect;
         let painter = ui.painter_at(rect);
         let view = self.view_info(rect);
@@ -441,7 +441,7 @@ impl GausswerkApp {
         let busy = self.tool_busy();
         self.viewport.preview = None;
         let camera = self.camera_focus();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return;
         };
         if self.tool.active.is_none() && !self.target.editing_axes {
@@ -545,7 +545,7 @@ impl GausswerkApp {
     /// viewport ([`gw_plugin_api::Panel::viewport_overlay`],
     /// [`gw_plugin_api::Tool::viewport_overlay`]).
     fn plugin_overlays(&mut self, ui: &egui::Ui, rect: egui::Rect) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         let painter = ui.painter_at(rect);

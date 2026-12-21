@@ -260,7 +260,7 @@ impl GausswerkApp {
     /// Makes active an object the section `title` applies to, unless the
     /// active one is: the active layer, else the Scene.
     fn activate_object_with(&mut self, title: &str) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         let panels = self.registry.panels_mut();
@@ -368,8 +368,8 @@ impl GausswerkApp {
     /// replacing (whose result it brings back); once its result is no
     /// longer there to adjust, goes back to setting up.
     fn settle_run(&mut self) {
-        let last = self.history.last_step();
-        let active = self.document.as_ref().map(|doc| doc.active_layer());
+        let last = self.session.history().last_step();
+        let active = self.session.document().map(|doc| doc.active_layer());
         let job = self.jobs.running().is_some();
         let Some(run) = &mut self.command_panel.run else {
             return;
@@ -699,7 +699,7 @@ impl GausswerkApp {
     fn run_command(&mut self, title: &str, outcome: String, replaced: Option<Box<Run>>) {
         self.command_panel.failed = None;
         self.command_panel.run = Some(Run {
-            step: self.history.next_step(),
+            step: self.session.history().next_step(),
             landed: false,
             layer: None,
             waited: 0,
@@ -764,7 +764,7 @@ impl GausswerkApp {
     ) -> Option<R> {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             return None;
         };
         let mut ctx = self

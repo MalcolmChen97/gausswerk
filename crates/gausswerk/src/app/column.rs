@@ -158,7 +158,8 @@ impl GausswerkApp {
     /// a scene or a page is open. With neither, it would only say to open a
     /// file, which the welcome screen says better with the room.
     pub(super) fn column_shown(&self) -> bool {
-        !self.panels_hidden && (self.document.is_some() || self.command_panel.page().is_some())
+        !self.panels_hidden
+            && (self.session.document().is_some() || self.command_panel.page().is_some())
     }
 
     /// The column: the outliner part, the divider, the context area.
@@ -332,8 +333,18 @@ impl GausswerkApp {
     /// The undo history, oldest first: a click on a step undoes or redoes
     /// up to it. Whether one was clicked.
     pub(super) fn history_list(&mut self, ui: &mut egui::Ui) -> bool {
-        let done: Vec<String> = self.history.done_names().map(str::to_owned).collect();
-        let undone: Vec<String> = self.history.undone_names().map(str::to_owned).collect();
+        let done: Vec<String> = self
+            .session
+            .history()
+            .done_names()
+            .map(str::to_owned)
+            .collect();
+        let undone: Vec<String> = self
+            .session
+            .history()
+            .undone_names()
+            .map(str::to_owned)
+            .collect();
         let why_not = self.why_no_edit();
         // Clicking an entry undoes or redoes up to and including it.
         let mut target: Option<isize> = None;
@@ -370,7 +381,7 @@ impl GausswerkApp {
     pub(super) fn plugin_panel_ui(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };

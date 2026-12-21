@@ -286,7 +286,7 @@ impl GausswerkApp {
     /// The tools, and the commands with handles (tools with a main
     /// action), where their rail has them.
     fn tool_entries(&mut self, out: &mut Vec<Entry>) {
-        let has_doc = self.document.is_some();
+        let has_doc = self.session.document().is_some();
         let commands: Vec<bool> = (0..self.registry.tools_mut().len())
             .map(|i| self.tool_action(i).is_some())
             .collect();
@@ -394,10 +394,10 @@ impl GausswerkApp {
     /// The plugins' menu items, enabled and checked as their menus would
     /// show them.
     fn menu_item_entries(&mut self, ctx: &egui::Context, out: &mut Vec<Entry>) {
-        let has_doc = self.document.is_some();
+        let has_doc = self.session.document().is_some();
         let camera = self.camera_focus();
         let busy = self.busy();
-        let editor = match (&self.document, self.target.frame) {
+        let editor = match (self.session.document(), self.target.frame) {
             (Some(doc), Some(target)) => {
                 Some(
                     self.shared
@@ -644,7 +644,7 @@ impl GausswerkApp {
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
                 let busy = self.busy();
-                let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+                let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
                     return;
                 };
                 let mut editor =

@@ -238,7 +238,7 @@ fn edit_menu_items_and_their_shortcuts() {
     harness.run_steps(2);
     assert_eq!(hidden(&harness), 0);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Unhide All"),
         "one undo step"
     );
@@ -364,7 +364,7 @@ fn the_top_bar_has_undo_the_history_and_the_file() {
     harness.get_by_label("Original").click();
     harness.run_steps(2);
     assert_eq!(hidden(&harness), 0);
-    assert_eq!(harness.state().history.undo_name(), None);
+    assert_eq!(harness.state().session.history().undo_name(), None);
 
     key(&mut harness, Key::Comma, Modifiers::COMMAND);
     harness.run_steps(2);

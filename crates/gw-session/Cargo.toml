@@ -1,0 +1,17 @@
+[package]
+name = "gw-session"
+description = "A Gausswerk editing session without a window: the open document, its history and events"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# Neither the window (eframe) nor the GPU (gw-render): what editing means is
+# decided here, and can be tested with neither. The plugin API is here for
+# what the session hands plugins.
+[dependencies]
+gw-core.workspace = true
+gw-plugin-api.workspace = true
+
+[lints]
+workspace = true

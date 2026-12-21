@@ -20,7 +20,7 @@ impl GausswerkApp {
             self.tool_busy(),
             self.transform_target(),
         );
-        let (Some(doc), Some(target)) = (&self.document, target) else {
+        let (Some(doc), Some(target)) = (self.session.document(), target) else {
             return None;
         };
         let mut actions = Vec::new();
@@ -104,7 +104,7 @@ impl GausswerkApp {
             // Folded, its handles still work, and Enter and Escape.
             let open = !app.command_panel.folded;
             super::folding::fold_body(ui, egui::Id::new(("tool command body", i)), open, |ui| {
-                let Some(doc) = &app.document else {
+                let Some(doc) = app.session.document() else {
                     return;
                 };
                 ui.add_space(4.0);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use gw_core::Base;
-use gw_plugin_api::{AppEvent, ProjectFormat, Scene, SceneCamera};
+use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::toasts::Notice;
@@ -25,7 +25,7 @@ pub(super) enum AfterPrompt {
     Quit,
 }
 
-/// The scene's file and whether it's saved, and quitting with unsaved work.
+/// The scene's file, and quitting with unsaved work.
 #[derive(Default)]
 pub(super) struct ProjectState {
     /// What the scene was opened as, for the top bar.
@@ -33,9 +33,6 @@ pub(super) struct ProjectState {
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
     pub(super) path: Option<std::path::PathBuf>,
-    /// The document as it is saved in a project or is
-    /// as it was opened.
-    pub(super) saved: Option<Base>,
     /// Asking whether to save unsaved work before replacing it or quitting.
     pub(super) unsaved_prompt: Option<UnsavedPrompt>,
     /// The user chose to quit without saving: let the window close.
@@ -105,25 +102,17 @@ fn apply_camera(saved: &SceneCamera, camera: &mut OrbitCamera) {
 }
 
 impl GausswerkApp {
-    /// Whether the document has changed since it was opened or saved as a
-    /// project.
-    pub(super) fn has_unsaved_changes(&self) -> bool {
-        self.document
-            .as_ref()
-            .is_some_and(|doc| self.project.saved != Some(Base::of(doc)))
-    }
-
     /// The whole scene, for a project format to write. Edits wait until
     /// it's written: it shares the document instead of copying it.
     fn scene_to_save(&mut self) -> Option<Scene> {
-        if self.is_saving() {
+        if self.session.is_saving() {
             return None;
         }
         // Mirror edits marked since the last sync now: the document can't
         // change (not even its dirty marks) while it's shared.
         self.sync_gpu();
         Some(Scene {
-            document: Arc::clone(self.document.as_ref()?),
+            document: self.session.share()?,
             camera: Some(scene_camera(&self.camera)),
             view: Some(self.shared.view_settings.clone()),
         })
@@ -187,22 +176,14 @@ impl GausswerkApp {
 
     /// A project save has finished, of the document as it was at `base`.
     pub(super) fn project_saved(&mut self, base: Base, result: Result<String, String>) {
-        // Another scene may have been opened, or this one closed, while the
-        // file was written: it isn't that scene's file.
-        let open = self
-            .document
-            .as_ref()
-            .is_some_and(|doc| doc.id() == base.document);
         match result {
             Ok(path) => {
                 #[cfg(not(target_arch = "wasm32"))]
                 self.remember_file(path.clone().into());
                 self.notify(Notice::Done, format!("Saved {path}"));
-                if !open {
+                if !self.session.saved_as(base, path.clone()) {
                     return;
                 }
-                self.project.saved = Some(base);
-                self.events.push(AppEvent::Saved { path: path.clone() });
                 // Natively that's the full path: Save Project writes there next.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -216,7 +197,7 @@ impl GausswerkApp {
             Err(msg) => {
                 self.save_failed(msg);
                 // Ask again.
-                if open && let Some(prompt) = &mut self.project.unsaved_prompt {
+                if let Some(prompt) = &mut self.project.unsaved_prompt {
                     prompt.saving = false;
                 }
             }
@@ -250,10 +231,10 @@ impl GausswerkApp {
     /// Closes the scene (File → Close), asking first if that would lose
     /// unsaved changes.
     pub(super) fn close_scene(&mut self) {
-        if self.document.is_none() {
+        if self.session.document().is_none() {
             return;
         }
-        if self.has_unsaved_changes() {
+        if self.session.has_unsaved_changes() {
             self.ask_about_unsaved(AfterPrompt::CloseScene);
         } else {
             self.clear_scene();
@@ -275,7 +256,7 @@ impl GausswerkApp {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.project.unsaved_prompt = None;
                 self.project.close_after_saves = true;
-            } else if self.has_unsaved_changes() {
+            } else if self.session.has_unsaved_changes() {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.ask_about_unsaved(AfterPrompt::Quit);
             }
@@ -283,7 +264,7 @@ impl GausswerkApp {
         // The saves are done (a failed one stops the wait).
         if self.project.close_after_saves && self.loader.saves().is_empty() {
             self.project.close_after_saves = false;
-            if self.has_unsaved_changes() {
+            if self.session.has_unsaved_changes() {
                 // An export doesn't save the changes.
                 self.ask_about_unsaved(AfterPrompt::Quit);
             } else {
@@ -332,11 +313,11 @@ impl GausswerkApp {
 
     /// The window title: the file, marked while there are unsaved changes.
     pub(super) fn update_title(&mut self, ctx: &egui::Context) {
-        let mut title = match &self.document {
+        let mut title = match self.session.document() {
             Some(_) => format!(
                 "{}{} — ",
                 self.project.file_name,
-                if self.has_unsaved_changes() {
+                if self.session.has_unsaved_changes() {
                     " •"
                 } else {
                     ""

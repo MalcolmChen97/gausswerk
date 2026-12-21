@@ -407,13 +407,15 @@ const TEST_ONLY: &[&str] = &["gw-render"];
 /// (its `widgets`, say) instead, which itself builds on the plugin API
 /// alone, so it can't grow into a second API reaching into the app. The
 /// ops crates are headless: on gw-core (and other ops crates) alone, gw-io
-/// only for their examples.
+/// only for their examples. The session is on the API and gw-core alone:
+/// without the window and the renderer, a test can edit with neither.
 #[test]
 fn builtin_plugins_keep_to_the_plugin_api() {
     let root = root();
     let plugin = ["gw-plugin-api", "gw-plugin-kit", "gw-io", "gw-op-*"];
     let op = ["gw-core", "gw-io", "gw-op-*"];
     let kit = ["gw-plugin-api", "gw-core", "gw-maths"];
+    let session = ["gw-plugin-api", "gw-core"];
     let mut checked = BTreeMap::<&str, usize>::new();
     for (name, dir) in crates() {
         let (kind, allowed): (_, &[&str]) = if dir.parent() == Some(&root.join("crates/plugins")) {
@@ -422,6 +424,8 @@ fn builtin_plugins_keep_to_the_plugin_api() {
             ("ops", &op)
         } else if name == "gw-plugin-kit" {
             ("kit", &kit)
+        } else if name == "gw-session" {
+            ("session", &session)
         } else {
             continue;
         };
@@ -444,7 +448,7 @@ fn builtin_plugins_keep_to_the_plugin_api() {
     }
     assert_eq!(
         checked.len(),
-        3,
+        4,
         "not all kinds of crate found: {checked:?}"
     );
 
@@ -533,6 +537,9 @@ fn plugins_link_only_listed_libraries() {
             PLUGIN_LIBRARIES
         } else if name == "gw-plugin-kit" {
             KIT_LIBRARIES
+        } else if name == "gw-session" {
+            // None: a window (eframe) or a GPU (wgpu) would come this way.
+            &[]
         } else {
             continue;
         };

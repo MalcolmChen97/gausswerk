@@ -106,7 +106,7 @@ fn box_and_brush_selection_with_modes_and_undo() {
 
     // Delete removes the selection; undo restores it.
     key(&mut harness, Key::Delete, Modifiers::NONE);
-    let doc = harness.state().document.as_ref().unwrap();
+    let doc = harness.state().session.document().unwrap();
     assert_eq!(doc.live_count(), 10_000 - intersected);
     assert_eq!(selected(&harness), 0);
     shot(&mut harness, "5_deleted");
@@ -165,7 +165,7 @@ fn escape_cancels_the_drag_first_and_alternative_keys() {
     assert_eq!(selected(&harness), 0);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     key(&mut harness, Key::Backspace, Modifiers::NONE);
-    assert_eq!(harness.state().document.as_ref().unwrap().live_count(), 0);
+    assert_eq!(harness.state().session.document().unwrap().live_count(), 0);
 }
 
 /// A layer's "Select contents" replaces the selection, splats and mesh
@@ -189,7 +189,7 @@ fn select_contents_of_mesh_and_splat_layers() {
     make_edit(&mut harness, "Import", add);
     harness.step();
     let faces =
-        |h: &Harness<'_, GausswerkApp>| h.state().document.as_ref().unwrap().selected_face_count();
+        |h: &Harness<'_, GausswerkApp>| h.state().session.document().unwrap().selected_face_count();
     // The ⋯ menu acts on the active layer.
     let select_contents = |h: &mut Harness<'_, GausswerkApp>| {
         open_layer_menu(h);
@@ -791,8 +791,11 @@ fn select_similar_takes_the_color_clicked_and_adjusts_in_place() {
     shot(&mut harness, "similar_1_reds");
     assert_eq!(selected(&harness), 5000);
     assert_eq!(selected_where(&harness, |i| !is_left(i)), 0);
-    assert_eq!(harness.state().history.undo_name(), Some("Select Similar"));
-    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Select Similar")
+    );
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     assert_eq!(steps(&harness), 1);
 
     // A tighter tolerance (dragging the options bar's field left) keeps
@@ -870,10 +873,10 @@ fn select_by_attributes_combines_rules_live() {
     let large = selected(&harness);
     assert!((400..=600).contains(&large), "{large}");
     assert_eq!(selected_where(&harness, |i| i % 100 < 90), 0);
-    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     assert_eq!(steps(&harness), 1);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Select by Attributes")
     );
 

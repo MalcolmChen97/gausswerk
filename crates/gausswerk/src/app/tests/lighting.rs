@@ -479,10 +479,10 @@ fn the_environment_section_captures_from_the_splats() {
     // Lit with it in one undo step, which marks the scene unsaved.
     let app = harness.state_mut();
     assert_eq!(
-        app.history.undo_name(),
+        app.session.history().undo_name(),
         Some("Light with Captured Environment")
     );
-    assert!(app.has_unsaved_changes());
+    assert!(app.session.has_unsaved_changes());
     app.undo_document();
     assert!(app.scene_environment().is_none());
     app.redo_document();
@@ -492,7 +492,7 @@ fn the_environment_section_captures_from_the_splats() {
     harness.run_steps(2);
     let app = harness.state();
     assert!(app.scene_environment().is_none());
-    assert_eq!(app.history.undo_name(), Some("Use Default Sky"));
+    assert_eq!(app.session.history().undo_name(), Some("Use Default Sky"));
 }
 
 /// A 2 × 1 Radiance file named `name`, in a folder of the test's own.
@@ -523,8 +523,8 @@ fn a_loaded_environment_map_is_an_undo_step() {
     let app = harness.state_mut();
     let env = app.scene_environment().cloned().expect("loaded");
     assert_eq!(env.name, "undo.hdr");
-    assert_eq!(app.history.undo_name(), Some("Load Environment"));
-    assert!(app.has_unsaved_changes());
+    assert_eq!(app.session.history().undo_name(), Some("Load Environment"));
+    assert!(app.session.has_unsaved_changes());
     assert_eq!(app.environment.uploaded, Some(Some(env.id)));
     app.undo_document();
     harness.step();
@@ -639,9 +639,9 @@ fn the_environment_map_is_read_again_next_session() {
     assert_eq!(app.environment_file(), Some(path.clone()));
     // A file opened as a new scene is lit with it, with nothing to undo.
     app.set_cloud("splats.ply".into(), gw_core::SplatCloud::default());
-    let doc = app.document.as_ref().unwrap();
+    let doc = app.session.document().unwrap();
     assert!(doc.environment().is_some_and(|e| e.name == "sky.hdr"));
-    assert!(!app.has_unsaved_changes());
+    assert!(!app.session.has_unsaved_changes());
 
     // Lit without a file (the default sky, a capture), it's forgotten.
     app.edit(
@@ -708,7 +708,7 @@ fn a_dragged_lighting_slider_is_one_undo_step() {
     let edited = app.scene_lighting().exposure;
     assert!(edited > shown, "{edited} vs {shown}");
     assert_eq!(
-        app.history.done_names().collect::<Vec<_>>(),
+        app.session.history().done_names().collect::<Vec<_>>(),
         ["Change Exposure"]
     );
     app.undo_document();
@@ -738,7 +738,7 @@ fn the_sun_is_dragged_on_its_dome() {
         light(app, |l| l.point_sun(toward_camera, focus.up_frame));
     }
     harness.step();
-    assert!(!harness.state().has_unsaved_changes());
+    assert!(!harness.state().session.has_unsaved_changes());
     let center = screen_pos(&harness, focus.target);
     let right = center + egui::vec2(60.0, 0.0);
     let pointed = harness.state().lighting().clone();
@@ -751,8 +751,8 @@ fn the_sun_is_dragged_on_its_dome() {
     );
     // The drag is one undo step, which marks the scene unsaved.
     let app = harness.state_mut();
-    assert_eq!(app.history.undo_name(), Some("Move Sun"));
-    assert!(app.has_unsaved_changes());
+    assert_eq!(app.session.history().undo_name(), Some("Move Sun"));
+    assert!(app.session.has_unsaved_changes());
     app.undo_document();
     assert_eq!(*app.lighting(), pointed);
     app.redo_document();
@@ -847,7 +847,7 @@ fn a_section_resets_from_its_dot() {
     assert_eq!(lighting.sun_intensity, defaults.sun_intensity);
     assert_eq!(lighting.exposure, 1.0, "Exposure isn't the Sun's");
     assert_eq!(
-        harness.state().history.done_names().last(),
+        harness.state().session.history().done_names().last(),
         Some("Reset Sun")
     );
     // At its defaults, the dot is gone.

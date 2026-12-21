@@ -145,7 +145,8 @@ fn frame_hooks_hear_what_happens() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     let name = harness
         .state_mut()
-        .history
+        .session
+        .history()
         .undo_name()
         .expect("Select All is an edit")
         .to_owned();

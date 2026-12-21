@@ -72,7 +72,7 @@ impl GausswerkApp {
         }
         .why_no_edit();
         let reveal = self.open_sections.reveal.take();
-        let (Some(doc), Some(target)) = (&self.document, self.target.frame) else {
+        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };

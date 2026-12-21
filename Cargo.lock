@@ -1997,6 +1997,7 @@ dependencies = [
  "gw-plugin-view-menu",
  "gw-plugin-wasm",
  "gw-render",
+ "gw-session",
  "gw-threads",
  "image",
  "js-sys",
@@ -2666,6 +2667,14 @@ dependencies = [
  "web-time",
  "wgpu",
  "windows",
+]
+
+[[package]]
+name = "gw-session"
+version = "0.8.0"
+dependencies = [
+ "gw-core",
+ "gw-plugin-api",
 ]
 
 [[package]]

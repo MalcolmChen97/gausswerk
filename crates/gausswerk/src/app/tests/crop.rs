@@ -120,7 +120,10 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     key(&mut harness, Key::C, Modifiers::NONE);
     harness.run_steps(2);
     assert_eq!(selected(&harness), 0);
-    assert_eq!(harness.state().history.undo_name(), Some("Add Crop Volume"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Add Crop Volume")
+    );
 
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.run_steps(2);
@@ -168,7 +171,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     );
     assert!(after.scale.abs_diff_eq(before.scale, 1e-4));
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Move Crop Volume")
     );
     assert_eq!(doc(&harness).live_count(), 10_000);
@@ -264,7 +267,10 @@ fn a_cut_volume_fits_from_its_menu_and_hides_no_selection() {
     harness.run_steps(3);
     harness.get_by_label("Fit to selection").click();
     harness.run_steps(2);
-    assert_eq!(harness.state().history.undo_name(), Some("Fit Crop Volume"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Fit Crop Volume")
+    );
     let (lo, hi) = gw_core::crop::fit_box(doc(&harness), 0, true).expect("a selection");
     let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
     let center = crop.volumes[0].volume.translation;

@@ -223,7 +223,10 @@ fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
         "the other node stays"
     );
     assert_eq!(doc(&harness).layers()[1].transform, gw_core::Trs::IDENTITY);
-    assert_eq!(harness.state().history.undo_name(), Some("Move Node"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Move Node")
+    );
 
     // Undo puts it back, redo moves it again.
     harness.state_mut().undo_document();
@@ -292,7 +295,10 @@ fn a_nodes_menu_selects_its_faces() {
         .collect();
     assert_eq!(selected, [(1, 2)]);
     assert_eq!(d.selected_count(), 0, "the splats selected before are not");
-    assert_eq!(harness.state().history.undo_name(), Some("Select Node"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Select Node")
+    );
 }
 
 #[test]
@@ -533,7 +539,7 @@ fn a_mesh_of_the_selection_updates() {
             "the selected splats are hidden, not the layer"
         );
         assert_eq!(d.selected_count(), 0, "the mesh is active");
-        harness.state().history.last_step()
+        harness.state().session.history().last_step()
     };
     let before = made(&harness);
 
@@ -620,7 +626,7 @@ fn face_images(
     width: Option<f32>,
 ) -> Option<(Vec<u32>, Vec<u32>, std::time::Duration, std::time::Duration)> {
     let app = harness.state();
-    let doc = app.document.as_ref().unwrap();
+    let doc = app.session.document().unwrap();
     let rect = app.viewport.rect;
     let size = match width {
         Some(w) => rect.size() * (w / rect.width()),
@@ -1285,7 +1291,7 @@ fn a_scene_exported_as_gltf_opens_as_its_layers() {
         .expect("the File Formats plugin registers it")
         .clone();
     let scene = Scene {
-        document: std::sync::Arc::clone(harness.state().document.as_ref().unwrap()),
+        document: harness.state().session.share().unwrap(),
         camera: Some(SceneCamera {
             target: Vec3::ZERO,
             yaw: 0.0,

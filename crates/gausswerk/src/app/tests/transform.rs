@@ -17,7 +17,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
         center + egui::vec2(-110.0, 0.0),
     );
     shot(&mut harness, "6_moved_cloud");
-    let doc = harness.state().document.as_ref().unwrap();
+    let doc = harness.state().session.document().unwrap();
     let moved = doc.layers()[0].transform.translation;
     assert!(
         moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
@@ -30,7 +30,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     );
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    let doc = harness.state().document.as_ref().unwrap();
+    let doc = harness.state().session.document().unwrap();
     assert_eq!(doc.layers()[0].transform, gw_core::Trs::IDENTITY);
 
     // Select the left half, then move only that.
@@ -53,7 +53,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
         center + egui::vec2(-100.0, 0.0),
     );
     shot(&mut harness, "7_moved_selection");
-    let doc = harness.state().document.as_ref().unwrap();
+    let doc = harness.state().session.document().unwrap();
     assert_eq!(
         doc.layers()[0].transform,
         gw_core::Trs::IDENTITY,
@@ -74,7 +74,7 @@ fn gizmo_moves_whole_cloud_or_selection() {
     );
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    let doc = harness.state().document.as_ref().unwrap();
+    let doc = harness.state().session.document().unwrap();
     for (a, b) in doc.splats().positions.iter().zip(&original.positions) {
         assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
     }
@@ -93,7 +93,7 @@ fn gizmo_scales_whole_cloud() {
         center + egui::vec2(160.0, 0.0),
     );
     shot(&mut harness, "8_scaled_cloud");
-    let scale = harness.state().document.as_ref().unwrap().layers()[0]
+    let scale = harness.state().session.document().unwrap().layers()[0]
         .transform
         .scale;
     assert!(
@@ -103,7 +103,7 @@ fn gizmo_scales_whole_cloud() {
 }
 
 fn cloud_scale(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
-    harness.state().document.as_ref().unwrap().layers()[0]
+    harness.state().session.document().unwrap().layers()[0]
         .transform
         .scale
 }
@@ -128,7 +128,7 @@ fn transform_panel_follows_the_gizmo() {
     release(&mut harness, b);
     assert!(harness.query_by_label("Gizmo in use…").is_none());
     // The committed transform is what was previewed.
-    let committed = harness.state().document.as_ref().unwrap().layers()[0]
+    let committed = harness.state().session.document().unwrap().layers()[0]
         .transform
         .matrix();
     assert!(
@@ -286,7 +286,7 @@ fn lattice_bends_the_selection() {
         harness.state_mut().active_tool_name().as_deref(),
         Some("Lattice")
     );
-    let edits = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let edits = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     let before = edits(&harness);
 
     let row = bend_top_row(&mut harness);
@@ -315,7 +315,10 @@ fn lattice_bends_the_selection() {
     shot(&mut harness, "lattice_applied");
     assert_eq!(edits(&harness), before + 1);
     assert_eq!(harness.state_mut().active_tool_name(), start);
-    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Lattice Deform")
+    );
     let bent = positions(&harness);
     // How far grid row `j` (at y = -1 + 2j/99) moved; only y may change.
     let shift = |j: usize| {
@@ -360,7 +363,10 @@ fn lattice_bends_the_selection() {
     bend_top_row(&mut harness);
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    assert_eq!(harness.state().history.undo_name(), Some("Lattice Deform"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Lattice Deform")
+    );
     let reapplied = positions(&harness);
     for (a, b) in reapplied.iter().zip(&bent) {
         assert!((glam::Vec3::from(*a) - glam::Vec3::from(*b)).length() < 1e-5);
@@ -535,7 +541,7 @@ fn scale_fields_mirror_past_zero_without_flattening() {
         .expect("the X column heading")
         .x;
     let field = pos2(column, row);
-    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     let before = steps(&harness);
 
     // Dragging far left takes the scale through zero: it mirrors, and no
@@ -584,7 +590,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
     assert!(selected(&harness) > 4000);
     open_panel(&mut harness, "Placement");
     harness.run_steps(2);
-    let steps = |h: &Harness<'_, GausswerkApp>| h.state().history.done_names().count();
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     let before = steps(&harness);
     let pivot_before = pivot(&harness);
 
@@ -601,7 +607,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
     harness.run_steps(2);
     assert_eq!(steps(&harness), before + 1, "one undo step for the drag");
     assert_eq!(
-        harness.state().history.done_names().last(),
+        harness.state().session.history().done_names().last(),
         Some("Transform Selection")
     );
     let moved = pivot(&harness) - pivot_before;
@@ -625,7 +631,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
     harness.get_by_label("Mirror X").click();
     harness.run_steps(2);
     assert_eq!(
-        harness.state().history.done_names().last(),
+        harness.state().session.history().done_names().last(),
         Some("Mirror Selection")
     );
     let mirrored = doc(&harness).splats().positions[i];
@@ -685,7 +691,7 @@ fn mirror_row_mirrors_the_layer_in_place() {
         "{before:?} → {after:?} through {p}"
     );
     assert_eq!(
-        harness.state().history.done_names().last(),
+        harness.state().session.history().done_names().last(),
         Some("Mirror Layer")
     );
 }
@@ -770,7 +776,7 @@ fn placement_resets_a_row_or_the_whole_transform() {
     harness.run_steps(2);
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
     assert_eq!(
-        harness.state().history.done_names().last(),
+        harness.state().session.history().done_names().last(),
         Some("Reset Placement")
     );
     assert!(harness.query_by_label("Reset Placement section").is_none());

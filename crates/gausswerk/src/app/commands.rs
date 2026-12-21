@@ -143,7 +143,7 @@ impl GausswerkApp {
     )]
     pub(super) fn listing(&self, command: AppCommand) -> Listing {
         use AppCommand as C;
-        let no_doc = self.document.is_none().then(|| NO_DOC.to_owned());
+        let no_doc = self.session.document().is_none().then(|| NO_DOC.to_owned());
         let view = &self.shared.view_settings;
         let keys = KeyboardShortcut::new;
         match command {
@@ -218,7 +218,7 @@ impl GausswerkApp {
                 }
             }
             C::Undo => {
-                let step = self.history.undo_name();
+                let step = self.session.history().undo_name();
                 Listing {
                     keywords: &["back", "revert"],
                     keys: Some(keys(Modifiers::COMMAND, Key::Z)),
@@ -234,7 +234,7 @@ impl GausswerkApp {
                 }
             }
             C::Redo => {
-                let step = self.history.redo_name();
+                let step = self.session.history().redo_name();
                 Listing {
                     keywords: &["again"],
                     keys: Some(keys(Modifiers::COMMAND, Key::Y)),

@@ -71,6 +71,7 @@ gw-render.workspace = true
 gw-op-collision.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
+gw-session.workspace = true
 gw-threads.workspace = true
 # The built-in plugins, a feature each (see `[features]`).
 gw-plugin-align = { path = "../plugins/align", optional = true }

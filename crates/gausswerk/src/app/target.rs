@@ -2,8 +2,6 @@
 //! axes (or the active layer's), worked out again only when the document
 //! changes, and the axes remembered per selection and turned by hand.
 
-use std::sync::Arc;
-
 use eframe::egui;
 use glam::{Mat3, Mat4, Quat, Vec3};
 use gw_core::transform::rotation_part;
@@ -64,7 +62,7 @@ impl GausswerkApp {
             .filter(|t| t.is_selection())
             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
         let moved = self.edit(name, Edit::MoveSelection { delta, soft });
-        if moved && let (Some(frame), Some(doc)) = (frame, &self.document) {
+        if moved && let (Some(frame), Some(doc)) = (frame, self.session.document()) {
             self.target.hint = Some((doc.revision(), frame.normalize()));
         }
     }
@@ -78,7 +76,7 @@ impl GausswerkApp {
     /// document is being saved, the active layer stays, saying why
     /// ([`Self::refused_edit`]). Whether it's `layer` now.
     pub(super) fn set_active_layer(&mut self, layer: usize) -> bool {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return false;
         };
         if !doc.layers().get(layer).is_some_and(|l| !l.removed) {
@@ -93,7 +91,7 @@ impl GausswerkApp {
             return false;
         }
         self.clear_selection();
-        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+        let Some(doc) = self.session.document_mut() else {
             self.refused_edit();
             return false;
         };
@@ -132,8 +130,8 @@ impl GausswerkApp {
 
     /// Whether any splat or face is selected.
     fn has_selection(&self) -> bool {
-        self.document
-            .as_ref()
+        self.session
+            .document()
             .is_some_and(|doc| doc.selected_count() > 0 || doc.selected_face_count() > 0)
     }
 
@@ -159,7 +157,7 @@ impl GausswerkApp {
     /// redo brought a selection back: the selection lies in the active
     /// layer, and an active part lets go of it, as when selecting.
     pub(super) fn follow_selection(&mut self) {
-        let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
+        let Some(doc) = self.session.document_mut() else {
             return;
         };
         let splat = doc
@@ -188,7 +186,7 @@ impl GausswerkApp {
             && ctx.input(|i| {
                 i.key_down(egui::Key::D) && i.modifiers.is_none() && !i.pointer.secondary_down()
             });
-        self.target.editing_axes = self.document.is_some()
+        self.target.editing_axes = self.session.document().is_some()
             && has_selection
             && (self.shared.transform_settings.edit_axes || hold_d);
         if self.target.editing_axes {
@@ -220,7 +218,7 @@ impl GausswerkApp {
     /// The selection's center (or the active layer's), recomputed only when
     /// the document changed: both scan every splat.
     pub(super) fn transform_target(&mut self) -> Option<TransformTarget> {
-        let doc = self.document.as_ref()?;
+        let doc = self.session.document()?;
         if let Some((revision, target)) = self.target.cache
             && revision == doc.revision()
         {

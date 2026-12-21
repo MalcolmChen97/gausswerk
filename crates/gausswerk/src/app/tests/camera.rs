@@ -585,7 +585,15 @@ fn camera_buttons_work_while_a_gizmo_tool_is_active() {
             "{tool:?}: Alt + left drag didn't orbit"
         );
         // ...and didn't edit anything.
-        assert!(harness.state().history.done_names().next().is_none());
+        assert!(
+            harness
+                .state()
+                .session
+                .history()
+                .done_names()
+                .next()
+                .is_none()
+        );
 
         harness.event(Event::PointerMoved(a));
         harness.step();

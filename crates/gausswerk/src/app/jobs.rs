@@ -376,7 +376,7 @@ impl super::GausswerkApp {
     /// Starts a plugin's job ([`gw_plugin_api::ToolAction::RunJob`]), if a
     /// scene is open.
     pub(super) fn run_job(&mut self, ctx: &egui::Context, job: Job) {
-        if let Some(doc) = &self.document {
+        if let Some(doc) = self.session.document() {
             self.jobs.start(ctx, job, Base::of(doc));
         } else {
             job.handle.finish(no_scene());
@@ -386,7 +386,7 @@ impl super::GausswerkApp {
     /// Asks for a folder, then starts the job on it
     /// ([`gw_plugin_api::ToolAction::RunFolderJob`]).
     pub(super) fn run_folder_job(&mut self, ctx: &egui::Context, job: FolderJob) {
-        if let Some(doc) = &self.document {
+        if let Some(doc) = self.session.document() {
             let base = Base::of(doc);
             let folder = (self.pickers.folder)(&job.title);
             self.jobs.start_folder(ctx, job, folder, base);
@@ -398,7 +398,7 @@ impl super::GausswerkApp {
     /// Draws a job's views, then runs it on them
     /// ([`gw_plugin_api::ToolAction::RunViewJob`]).
     pub(super) fn run_view_job(&mut self, job: ViewJob) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             job.handle.finish(no_scene());
             return;
         };
@@ -423,7 +423,7 @@ impl super::GausswerkApp {
         finish: Option<BakeFinish>,
         handle: JobHandle,
     ) {
-        match &self.document {
+        match self.session.document() {
             Some(doc) => {
                 let lighting = Lighting {
                     // The sun's maps reach out to the splats, as the
@@ -453,7 +453,7 @@ impl super::GausswerkApp {
         request: &gw_plugin_api::BakeLightRequest,
         handle: JobHandle,
     ) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             handle.finish(JobOutcome::Failed("Nothing to bake.".into()));
             return;
         };

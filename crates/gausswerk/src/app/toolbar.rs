@@ -30,7 +30,7 @@ impl GausswerkApp {
     /// With no scene open, none: their tools, commands and settings would
     /// all wait for one, and the welcome screen says how to open it.
     pub(super) fn toolbars(&mut self, ctx: &egui::Context, rect: egui::Rect) -> Bars {
-        if self.document.is_none() {
+        if self.session.document().is_none() {
             return Bars {
                 view_bar_bottom: rect.top(),
                 rail_right: rect.left(),
@@ -198,7 +198,7 @@ impl GausswerkApp {
         // end of the frame. A command with handles draws its own in the
         // command panel.
         let in_panel = self.command_panel.tool_command() == Some(i);
-        if let (Some(doc), Some(target)) = (&self.document, target)
+        if let (Some(doc), Some(target)) = (self.session.document(), target)
             && !in_panel
         {
             let mut editor =

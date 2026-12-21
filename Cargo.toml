@@ -15,6 +15,7 @@ members = [
     "crates/gw-plugin-example",
     "crates/gw-plugin-wasm",
     "crates/gw-render",
+    "crates/gw-session",
     "crates/gw-threads",
     "crates/plugins/*",
     "crates/ops/*",
@@ -32,6 +33,7 @@ default-members = [
     "crates/gw-plugin-example",
     "crates/gw-plugin-wasm",
     "crates/gw-render",
+    "crates/gw-session",
     "crates/gw-threads",
     # The built-in plugins, a crate each (see `crates/plugins/`).
     "crates/plugins/*",
@@ -94,6 +96,7 @@ gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
 gw-plugin-kit = { path = "crates/gw-plugin-kit" }
 gw-plugin-wasm = { path = "crates/gw-plugin-wasm" }
+gw-session = { path = "crates/gw-session" }
 gw-threads = { path = "crates/gw-threads" }
 # The headless algorithms.
 gw-op-collision = { path = "crates/ops/collision" }

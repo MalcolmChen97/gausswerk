@@ -140,7 +140,10 @@ fn a_saved_view_becomes_a_key() {
         path.keys[1].time
     );
     assert_eq!(path.keys[1].pose, view);
-    assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Add Key")
+    );
     // The camera went to it (but for rounding: the camera keeps angles, not
     // the eye), and the menu updates that key.
     let camera = harness.state().camera.pose();
@@ -190,7 +193,7 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     let here = harness.state().camera.pose();
     assert_eq!(doc(&harness).views()[0].pose, here);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Set View from Viewport")
     );
     harness.state_mut().undo_document();
@@ -245,7 +248,10 @@ fn a_saved_views_camera_is_moved_by_its_handles() {
     let moved = doc(&harness).views()[0].pose;
     assert!(moved.eye.distance(saved.eye) > 1e-3, "{moved:?}");
     assert_eq!(moved.target, saved.target);
-    assert_eq!(harness.state().history.undo_name(), Some("Move View"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Move View")
+    );
 
     let at = screen_pos(&harness, moved.target);
     press_and_move(&mut harness, at, at + egui::vec2(25.0, 20.0));
@@ -255,7 +261,10 @@ fn a_saved_views_camera_is_moved_by_its_handles() {
     assert_eq!(aimed.eye, moved.eye);
     assert!(aimed.target.distance(moved.target) > 1e-3, "{aimed:?}");
     assert!(aimed.target.z.abs() < 0.01, "on the grid: {aimed:?}");
-    assert_eq!(harness.state().history.undo_name(), Some("Aim View"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Aim View")
+    );
     assert_eq!(doc(&harness).selected_count(), 0, "the tool had none of it");
     shot(&mut harness, "saved_view_handles");
 }
@@ -351,7 +360,10 @@ fn a_keys_camera_is_moved_by_its_handles() {
     let moved = path(&harness).keys[0].pose;
     assert!(moved.eye.distance(first.eye) > 1e-3, "{moved:?}");
     assert_eq!(moved.target, first.target);
-    assert_eq!(harness.state().history.undo_name(), Some("Move Key Camera"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Move Key Camera")
+    );
     shot(&mut harness, "camera_path_handles");
 
     // Its ring, where it looks: dragged, it aims the camera at the surface
@@ -364,7 +376,10 @@ fn a_keys_camera_is_moved_by_its_handles() {
     assert_eq!(aimed.eye, moved.eye);
     assert!(aimed.target.distance(moved.target) > 1e-3, "{aimed:?}");
     assert!(aimed.target.z.abs() < 0.01, "on the grid: {aimed:?}");
-    assert_eq!(harness.state().history.undo_name(), Some("Aim Key Camera"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Aim Key Camera")
+    );
     assert_eq!(doc(&harness).selected_count(), 0, "the tool had none of it");
 }
 
@@ -450,7 +465,10 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     assert!((keys[1].time - 4.0).abs() < 0.05, "{}", keys[1].time);
     assert_eq!(keys[1].pose, second);
     assert_eq!(path(&harness).duration, 10.0, "the length stays");
-    assert_eq!(harness.state().history.undo_name(), Some("Add Key"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Add Key")
+    );
     shot(&mut harness, "camera_path");
 
     // On that key now: Update key gives it the camera as it is.
@@ -465,7 +483,10 @@ fn a_camera_path_is_keyed_on_its_timeline() {
         (path(&harness).keys.len(), path(&harness).keys[1].pose),
         (2, third)
     );
-    assert_eq!(harness.state().history.undo_name(), Some("Update Key"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Update Key")
+    );
 
     // A shot framed before the playhead is moved stays: once the camera
     // has moved, the playhead moves alone.
@@ -502,7 +523,10 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     release(&mut harness, to);
     let moved = path(&harness).keys[1].time;
     assert!((moved - 6.0).abs() < 0.05, "{moved}");
-    assert_eq!(harness.state().history.undo_name(), Some("Move Key"));
+    assert_eq!(
+        harness.state().session.history().undo_name(),
+        Some("Move Key")
+    );
 
     // Right-clicking the key: how the camera moves through it.
     let at = on_timeline(&harness, moved, 10.0, true);
@@ -512,7 +536,7 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     harness.run_steps(2);
     assert_eq!(path(&harness).keys[1].motion, KeyMotion::Stop);
     assert_eq!(
-        harness.state().history.undo_name(),
+        harness.state().session.history().undo_name(),
         Some("Change Key Motion")
     );
 

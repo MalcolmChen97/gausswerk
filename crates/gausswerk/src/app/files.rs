@@ -154,7 +154,7 @@ impl GausswerkApp {
         ctx: &egui::Context,
         format: std::sync::Arc<dyn gw_plugin_api::SplatFormat>,
     ) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         let mut cloud = flatten(doc);
@@ -191,7 +191,7 @@ impl GausswerkApp {
         ctx: &egui::Context,
         format: std::sync::Arc<dyn gw_plugin_api::MeshFormat>,
     ) {
-        let Some(doc) = &self.document else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         // Most formats are Y-up; some keep the scene's axes, to line up
