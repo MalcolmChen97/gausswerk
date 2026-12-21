@@ -44,10 +44,10 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (also gwcli), `gw-op-collision` (the app's walk mode). |
-| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit` (feature `gw-plugin-example`). |
+| `gw-plugin-example` | A small plugin written only against `gw-plugin-api` and `gw-plugin-kit`, which the app runs with in `cargo run -p gausswerk --example with_plugin`. |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components (WIT; wasmtime on the desktop, wcmp on the web), feature `wasm-plugins`. Guest SDK `gausswerk-plugin` in `plugins/sdk`, guests in `plugins/starter` (the least, to copy), `plugins/wasm-example` (on the SDK, everything), `plugins/wasm-minimal` (raw wit-bindgen) and `plugins/wasm-go` (Go, componentize-go; tested from its build in `tests/fixtures/`), all outside the workspace. Built-in sandboxed plugins (`plugins/measure`, feature `gw-plugin-measure`) are embedded from `crates/gausswerk/plugins/`, where `scripts/sync.sh` builds them (with the list of sources a test checks) when their Cargo.toml says `built-in = true`. |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
-| `gausswerk` | App shell: native `main` + wasm entry (`#[cfg(target_arch = "wasm32")]`). |
+| `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
 | `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core`, `gw-io` and `ops/*`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
 
 ## Architecture rules

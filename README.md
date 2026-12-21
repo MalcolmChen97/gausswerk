@@ -96,7 +96,7 @@ trunk serve --open
 | `gw-plugin-kit` | Helpers for plugins, built on the API: widgets, pickers, gizmo and overlay helpers. |
 | `plugins/*` | The built-in tools and panels: a plugin crate each, written against the plugin API only. |
 | `ops/*` | Headless algorithms more than their plugin runs (meshing, decimation, collision). |
-| `gw-plugin-example` | A small plugin to start new ones from (`--features gw-plugin-example`). |
+| `gw-plugin-example` | A small plugin to start new ones from (`cargo run -p gausswerk --example with_plugin`). |
 | `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
 | `gw-threads` | Background work on threads, or Web Workers on the web. |
 | `gausswerk` | The app shell (native + web entry points). |

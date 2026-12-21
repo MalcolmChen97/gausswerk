@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compares what plugins build against with the last release's: the plugin API
-# (gw-plugin-api, gw-plugin-kit) and the crates of ours it re-exports (gw-core, gw-maths),
+# (gw-plugin-api, gw-plugin-kit), the app as a library (gausswerk) and the crates of ours it re-exports (gw-core, gw-maths),
 # each checked itself as cargo-semver-checks (`cargo install cargo-semver-checks --locked`)
 # doesn't look into re-exports, and the versions of the others it re-exports (egui, glam,
 # ...), whose types plugins' code uses. While at 0.x a
@@ -17,10 +17,10 @@ tag=$(git describe --tags --abbrev=0 --match 'v*')
 report=$(mktemp)
 trap 'rm -f "$report"' EXIT
 
-# A crate newer than the release has nothing to compare with.
+# A library newer than the release has nothing to compare with.
 packages=()
-for crate in gw-plugin-api gw-plugin-kit gw-core gw-maths; do
-  if git cat-file -e "$tag:crates/$crate/Cargo.toml" 2>/dev/null; then
+for crate in gausswerk gw-plugin-api gw-plugin-kit gw-core gw-maths; do
+  if git cat-file -e "$tag:crates/$crate/src/lib.rs" 2>/dev/null; then
     packages+=(--package "$crate")
   fi
 done

@@ -71,7 +71,7 @@ impl Plugin for MyPlugin {
 Each kind has its `register_*`: besides those three, `register_format` (splats),
 `register_mesh_format`, `register_project_format` and `register_frame_hook`.
 
-To load it:
+To load it in this repository (or see [In a repository of your own](#in-a-repository-of-your-own)):
 
 1. Name the crate `gw-plugin-<name>` (here `gw-plugin-my-plugin`), and hand the app
    the plugin from its root:
@@ -91,6 +91,48 @@ To load it:
    one lacks).
 
 Then `cargo run --features gw-plugin-my-plugin`. Help → Plugins lists what each plugin added.
+
+### In a repository of your own
+
+The app is a library too, so a plugin needs no fork: a small program runs the app with it.
+There the plugin's crate can have any name, or be a module of the program:
+
+```toml
+# Cargo.toml
+[dependencies]
+gausswerk = { git = "https://github.com/Mistale/gausswerk", tag = "vX.Y.Z" }
+gw-plugin-api = { git = "https://github.com/Mistale/gausswerk", tag = "vX.Y.Z" }
+gw-plugin-kit = { git = "https://github.com/Mistale/gausswerk", tag = "vX.Y.Z" }  # if you use its helpers
+
+# Splats are slow to work through unoptimized.
+[profile.dev.package."*"]
+opt-level = 2
+```
+
+```rust
+// src/main.rs
+// No console window beside a release build on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    gausswerk::Gausswerk::default() // with the built-in plugins
+        .plugin(my_plugin::plugin())
+        .run()
+}
+```
+
+`crates/gausswerk/examples/with_plugin.rs` is such a program (`cargo run -p gausswerk
+--example with_plugin`). Name the same tag for each crate: the plugin's API has to be the
+app's. The built-in plugins are the app's Cargo features: `default-features = false` leaves
+them out, and `features` adds back the ones you name. The program shares its settings and
+sandboxed plugins with an installed Gausswerk. Its executable has no icon of its own on
+Windows until your build script gives it one, as `crates/gausswerk/build.rs` does.
+
+Cargo takes some settings from your repository only, so copy `.cargo/config.toml` (the web's
+random numbers, and Windows programs that need no Visual C++ runtime installed). For the web,
+copy `crates/gausswerk/index.html` and `assets/icon.ico` too, and run `trunk serve`. The
+threaded web build also needs `index-threads.html`, the `web` folder and the settings
+`trunk-threads.sh` makes.
 
 ### Across releases
 
@@ -814,8 +856,8 @@ What of it isn't UI is the `gw-maths` crate's, which the kit re-exports (`plane:
 - Unit-test your edits on a `Document` built in the test (`thin_out_panel.rs`,
   `xyz_format.rs`): no GPU or UI needed.
 - End-to-end tests run the real app with `egui_kittest`, in
-  `crates/gausswerk/src/app/tests/`. Put yours behind your feature, as
-  `the_example_plugins_panels_and_menu_item_work` does, and run them with
+  `crates/gausswerk/src/app/tests/`, as `the_example_plugins_panels_and_menu_item_work`
+  does. Put yours behind your feature, and run them with
   `cargo test -p gausswerk --features gw-plugin-my-plugin`. See `docs/notes/testing.md`.
 - A sandboxed plugin's crate builds for the computer you're on too, where `cargo test` in
   its folder runs the tests of what doesn't call the app (`plugins/starter`'s `is_faint`):

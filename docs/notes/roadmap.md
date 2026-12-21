@@ -105,6 +105,8 @@ Docs: `docs/plugins.md`.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
   - Sandboxed Measure (`plugins/measure`): setters for a tool's keywords and description
     and a panel's icon, hint and keywords, which it lost.
+  - Where a sandboxed tool, menu item or page goes: a `set-order` on each handle, as native
+    ones have `order` in their `about()`. They come last today (sections have an order).
   - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
     `--disable all`, using the host's `log`, as `console` makes jco import an
     interface of its own) but carry a JavaScript engine of over 10 MB, slow to load

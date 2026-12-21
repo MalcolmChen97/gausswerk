@@ -34,7 +34,7 @@ thread_local! {
 
 /// Turns on the AccessKit tree, hooks into `ctx`'s frames and puts the API on
 /// `window.gausswerk`. Call once at start-up.
-pub fn install(ctx: &egui::Context) {
+pub(crate) fn install(ctx: &egui::Context) {
     ctx.enable_accesskit();
     ctx.add_plugin(Hooks);
     BRIDGE.with_borrow_mut(|bridge| bridge.ctx = Some(ctx.clone()));

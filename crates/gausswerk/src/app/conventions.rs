@@ -449,8 +449,15 @@ fn builtin_plugins_keep_to_the_plugin_api() {
     );
 
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    // The registry, and these tests, which say the crates' prefix.
-    let named = [src.join("app/plugins.rs"), src.join("app/conventions.rs")];
+    // The registry, and these tests, which say the crates' prefix; and the
+    // tests that give the app the example plugin, as a program of its own
+    // does.
+    let named = [
+        "app/plugins.rs",
+        "app/conventions.rs",
+        "app/tests/third_party_plugins.rs",
+    ]
+    .map(|f| src.join(f));
     // `gw_plugin_wasm` is the sandbox host, not a plugin.
     let not_plugins = ["gw_plugin_api", "gw_plugin_kit", "gw_plugin_wasm"];
     for file in rust_files(&src).into_iter().filter(|f| !named.contains(f)) {

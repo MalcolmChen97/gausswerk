@@ -15,7 +15,7 @@
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }
     #gausswerk_canvas { width: 100%; height: 100%; display: block; }
-    /* Shown until the app starts (main.rs removes it), since nothing else
+    /* Shown until the app starts (src/lib.rs removes it), since nothing else
        shows while the wasm file downloads. */
     #gausswerk_loading {
       position: fixed; inset: 0; display: flex; flex-direction: column;
@@ -44,7 +44,7 @@
   </div>
   <script>
     // If the app fails before it starts (the wasm file doesn't load, or it
-    // traps), say so instead of spinning forever. main.rs calls this too
+    // traps), say so instead of spinning forever. src/lib.rs calls this too
     // when eframe can't start, e.g. without WebGPU.
     window.gausswerkLoadFailed = function (reason) {
       var box = document.getElementById("gausswerk_loading");

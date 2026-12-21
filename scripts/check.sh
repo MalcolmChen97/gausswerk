@@ -36,9 +36,9 @@ step "Clippy" cargo clippy --workspace --all-targets -- -D warnings
 [ "$mode" = quick ] && { echo; echo "quick checks passed"; exit 0; }
 
 step "Clippy, the app with its optional features" \
-  cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,gw-plugin-example -- -D warnings
+  cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
 step "Clippy, the web build" \
-  cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+  cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins,automation -- -D warnings
 # What only the threaded web build compiles (`cfg(threads)` on the web, gw-plugin-wasm's
 # `web_threads`), which no other step lints.
 step "Clippy, the threaded web build" \
@@ -73,7 +73,7 @@ if [ "$(uname -s)" != Linux ]; then
     cargo check -p gausswerk --target x86_64-unknown-linux-gnu --no-default-features
 fi
 # Links in doc comments to items that were renamed or moved.
-step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins,gausswerk/gw-plugin-example
+step "Docs' links" env RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --document-private-items --features gausswerk/wasm-plugins
 step "Generated files are current" scripts/sync.sh --check
 if command -v cargo-deny >/dev/null; then
   step "Dependency licenses, bans and sources" cargo deny check licenses bans sources
@@ -87,7 +87,7 @@ if command -v cargo-semver-checks >/dev/null; then
 else
   echo; echo "== cargo-semver-checks not installed: skipping the plugin API's check"
 fi
-step "Tests" cargo test --workspace --features gausswerk/wasm-plugins,gausswerk/gw-plugin-example
+step "Tests" cargo test --workspace --features gausswerk/wasm-plugins
 step "Tests, sandboxed plugins on the web's engine (wcmp, natively)" \
   cargo test -p gw-plugin-wasm --features wcmp
 echo

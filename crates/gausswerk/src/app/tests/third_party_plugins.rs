@@ -1,14 +1,20 @@
-//! Plugins in the app: the example plugin, and sandboxed plugins (panels, formats, jobs,
+//! Plugins in the app: the example plugin, given to the app as a program of its own
+//! gives it one ([`crate::Gausswerk::plugin`]), and sandboxed plugins (panels, formats, jobs,
 //! tools, keys, settings, installing).
 
 use super::*;
 
+/// The app over the grid, with the example plugin.
+fn example_harness() -> Option<Harness<'static, GausswerkApp>> {
+    let app = crate::Gausswerk::default().plugin(gw_plugin_example::plugin());
+    harness_of(app, grid_cloud())
+}
+
 /// The example Probe tool's pins stay drawn after switching away from it
 /// ([`gw_plugin_api::Tool::viewport_overlay`]).
-#[cfg(feature = "gw-plugin-example")]
 #[test]
 fn an_inactive_tool_draws_its_overlay() {
-    let mut harness = or_skip!(harness_with(grid_cloud()));
+    let mut harness = or_skip!(example_harness());
     let at = screen_pos(&harness, glam::Vec3::new(0.5, 0.5, 0.0));
     // The pin's color (`probe_tool::PIN`) just around `at`: while the tool
     // is active, the hover ring darkens its very center.
@@ -51,12 +57,10 @@ fn an_inactive_tool_draws_its_overlay() {
 }
 
 /// The example plugin's panels and menu item, end to end: commands and a
-/// Properties section like built-in ones, their edits undoable. (`cargo test --features
-/// gw-plugin-example`.)
-#[cfg(feature = "gw-plugin-example")]
+/// Properties section like built-in ones, their edits undoable.
 #[test]
 fn the_example_plugins_panels_and_menu_item_work() {
-    let mut harness = or_skip!(harness_with(grid_cloud()));
+    let mut harness = or_skip!(example_harness());
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let panels = panel_infos(&mut harness.state_mut().registry);
@@ -165,7 +169,6 @@ fn the_example_plugins_panels_and_menu_item_work() {
 /// The example's Height Filter panel: a WGSL rule run on the GPU, counting
 /// without selecting, then selecting; values worked out per splat; colors
 /// drawn by them; and a plane drawn in the scene while the command is open.
-#[cfg(feature = "gw-plugin-example")]
 fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     // The grid is the plane z = 0,
     // y from -1 to 1; the default up axis is -Y.
@@ -273,10 +276,9 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
 
 /// The example plugin's project format: a file of two layers and a camera
 /// opens as a scene, and File → "Export scene as" offers it.
-#[cfg(feature = "gw-plugin-example")]
 #[test]
 fn the_example_project_format_opens_a_scene() {
-    let mut harness = or_skip!(harness());
+    let mut harness = or_skip!(example_harness());
     let path = temp_path("scene.xyzs");
     let scene = "XYZ scene
 camera 0 -2 5 0 0 0 +Z

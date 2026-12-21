@@ -72,10 +72,7 @@ gw-op-collision.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 gw-threads.workspace = true
-# The plugins, a feature each (see `[features]`). Plugins beyond the
-# built-in tools, each a crate of its own (see docs/plugins.md), are turned on
-# by name: `cargo run --features gw-plugin-example`.
-gw-plugin-example = { path = "../gw-plugin-example", optional = true }
+# The built-in plugins, a feature each (see `[features]`).
 gw-plugin-align = { path = "../plugins/align", optional = true }
 gw-plugin-attributes = { path = "../plugins/attributes", optional = true }
 gw-plugin-capture = { path = "../plugins/capture", optional = true }
@@ -168,6 +165,8 @@ js-sys = "0.3"
 kittest = { version = "0.4.0", optional = true }
 
 [dev-dependencies]
+# A plugin from outside the app, for its tests and `examples/with_plugin.rs`.
+gw-plugin-example = { path = "../gw-plugin-example" }
 # The real-scene tests of meshing and decimating run them directly (and a
 # bake test merges with decimating, as Mesh to Splats does).
 gw-op-meshing.workspace = true

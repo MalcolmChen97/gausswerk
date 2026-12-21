@@ -29,13 +29,18 @@ only.
   than at the next start; allowed again, it starts from its file. An update of a running one
   takes its place as soon as it's allowed, and its tool stays active.
 - The app's Cargo features for plugins are the plugin crates' names: `gw-plugin-crop` rather
-  than `plugin-crop`, `gw-plugin-example` rather than `example-plugin`, and so on.
+  than `plugin-crop`, and so on.
 - Help → Plugins has two tabs, Installed (where it opens) and Built-in, a search field, and a
   card per plugin: an On switch allowing a sandboxed plugin or taking it back, Reload and
   Remove…, and under Details its rights and what it adds.
 
 ### Plugin API
 
+- **A plugin can live in a repository of its own, without a fork**: the app is a library
+  too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
+  yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").
+- The example plugin is no longer a feature of the app: `cargo run -p gausswerk --example
+  with_plugin` runs the app with it.
 - **Breaking: the app finds a plugin crate by its name**: name it `gw-plugin-<name>`, give
   its root a `pub fn plugin() -> impl Plugin`, and make it an optional dependency of
   `crates/gausswerk`. The app's build script registers it when its feature, the crate's

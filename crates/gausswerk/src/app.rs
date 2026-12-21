@@ -53,7 +53,7 @@ use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::lighting::LightingSettings;
 use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
-use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, RequestId, ToolAction};
+use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
@@ -197,7 +197,18 @@ struct JobEnd {
 }
 
 impl GausswerkApp {
-    pub(crate) fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    /// The app with `registry`'s plugins, and the sandboxed ones it finds.
+    pub(crate) fn new(
+        cc: &eframe::CreationContext<'_>,
+        #[cfg_attr(
+            not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
+            expect(
+                unused_mut,
+                reason = "only the native app registers sandboxed plugins before it starts"
+            )
+        )]
+        mut registry: Registry,
+    ) -> Self {
         // The welcome screen says how to open one.
         let mut status = String::from("No file open.");
 
@@ -244,14 +255,6 @@ impl GausswerkApp {
             .as_mut()
             .and_then(|s| s.plugin_approvals.0.take())
             .unwrap_or_default();
-        #[cfg_attr(
-            not(all(feature = "wasm-plugins", not(target_arch = "wasm32"))),
-            expect(
-                unused_mut,
-                reason = "only the native app registers sandboxed plugins before it starts"
-            )
-        )]
-        let mut registry = plugins::registry();
         #[cfg(all(feature = "wasm-plugins", not(target_arch = "wasm32")))]
         let sandboxed = sandboxed::SandboxedPlugins::load_from_folder(
             &plugins::built_in_sandboxed(),

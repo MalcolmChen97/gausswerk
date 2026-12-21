@@ -65,7 +65,6 @@ mod rails;
 mod sections;
 mod selection;
 mod shell;
-#[cfg(any(feature = "gw-plugin-example", feature = "wasm-plugins"))]
 mod third_party_plugins;
 mod tools;
 mod transform;
@@ -228,16 +227,26 @@ fn shared_gpu() -> Option<eframe::egui_wgpu::WgpuSetup> {
 /// button scrolled out of sight still has its rect, and a click there lands
 /// on what covers it.
 fn empty_harness() -> Option<Harness<'static, GausswerkApp>> {
+    empty_harness_of(crate::Gausswerk::default())
+}
+
+/// [`empty_harness`], with `app`'s plugins.
+fn empty_harness_of(app: crate::Gausswerk) -> Option<Harness<'static, GausswerkApp>> {
     let mut harness = Harness::builder()
         .with_size([1200.0, 800.0])
         .wgpu_setup(shared_gpu()?)
-        .build_eframe(|cc| GausswerkApp::new(cc));
+        .build_eframe(|cc| GausswerkApp::new(cc, app.registry));
     harness.set_render_every_step(true);
     Some(harness)
 }
 
 fn harness_with(cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
-    let mut harness = empty_harness()?;
+    harness_of(crate::Gausswerk::default(), cloud)
+}
+
+/// [`harness_with`], with `app`'s plugins.
+fn harness_of(app: crate::Gausswerk, cloud: SplatCloud) -> Option<Harness<'static, GausswerkApp>> {
+    let mut harness = empty_harness_of(app)?;
     harness.state_mut().set_cloud("test".into(), cloud);
     // The grid and orientation overlays would show up in pixel checks (and
     // the view cube take clicks); their own tests turn them on.

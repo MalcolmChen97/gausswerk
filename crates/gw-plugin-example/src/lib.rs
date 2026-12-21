@@ -6,8 +6,7 @@
 //! three file formats (splats, a mesh and whole scenes).
 //! See `docs/plugins.md`.
 //!
-//! The app loads it with its Cargo feature, the crate's name:
-//! `cargo run --features gw-plugin-example`.
+//! `cargo run -p gausswerk --example with_plugin` runs the app with it.
 
 mod halve_menu_item;
 mod height_panel;
