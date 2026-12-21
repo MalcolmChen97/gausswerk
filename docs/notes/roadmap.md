@@ -406,3 +406,7 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 - `clippy.toml`'s complexity thresholds hold the code where it stands; lower one once the
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).
+
+- Kept by hand still, against AGENTS.md's rule: the shaders `fxc_tests` lists (a glob over
+  `gw-render`'s `.wgsl` files could find them), and, until 0.3 of the plugin contract is
+  released, its snapshot in `wit-released/`, which changes with each change to the WIT file.
