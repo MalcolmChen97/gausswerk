@@ -1169,105 +1169,17 @@ fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo>
 }
 
 impl eframe::App for GausswerkApp {
+    /// The phases of a frame. `app/frame.rs` has each, and why it comes where
+    /// it does.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        // Dropping files onto an open scene adds them as layers.
-        let drop_mode = if self.session.document().is_some() {
-            LoadMode::Import
-        } else {
-            LoadMode::Open
-        };
-        // Plugins dropped are installed; the other files, loaded.
-        #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
-        self.receive_sandboxed();
-        #[cfg(feature = "wasm-plugins")]
-        self.install_dropped_plugins(&ctx);
-        self.loader.handle_dropped_files(&ctx, drop_mode);
-        self.receive_files();
-        self.receive_selection();
-        self.receive_filter_error();
-        self.receive_histograms(&ctx);
-        self.receive_values(&ctx);
-        self.receive_pick(ctx.pixels_per_point());
-        self.animate_focus(&ctx);
-        // The unsaved-changes dialog and the command palette take the
-        // keyboard (Escape, Enter).
-        if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
-            self.handle_shortcuts(&ctx);
-        }
-        self.update_axes_editing(&ctx);
-        let job_message = self.poll_job(&ctx);
-        self.answer_ended_jobs();
-        self.sync_gpu();
-        if self.session.count_sh_usage() {
-            ctx.request_repaint();
-        }
-        // After what this frame opened or edited so far, before the tools
-        // and panels run.
-        self.deliver_events(&ctx);
-        for item in self.registry.menu_items_mut() {
-            item.refresh();
-        }
-        // After the sync, which shows the scene summary when splats change.
-        if let Some(end) = job_message {
-            self.report_job(end);
-        }
-        self.session.shared.tool_preview = self.tool.next_preview.take();
-        if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
-            self.menu_shortcuts(&ctx);
-        }
-        // Before the panels, so the keys it takes (arrows, Enter) don't reach
-        // them, and what it runs shows this frame.
-        if self.project.unsaved_prompt.is_none() {
-            self.palette_ui(&ctx);
-        }
-
-        // Before any panel, so they draw over it.
-        self.viewport.reserve_backdrop(ui, self.theme.floating());
-
-        if self.panels_hidden {
-            // The viewport alone, to the window's edges: what floats over it
-            // keeps its own gap.
-            egui::CentralPanel::default()
-                .frame(egui::Frame::NONE)
-                .show(ui, |ui| self.viewport_ui(ui));
-        } else {
-            self.panels_ui(ui, &ctx);
-        }
-
-        self.page_window_ui(&ctx);
-        self.jobs_tray(&ctx);
-        let revision = self.session.document().map(|doc| doc.revision());
-        let anchor = self.viewport.toasts_anchor(toasts::WIDTH);
-        match self.toasts.ui(&ctx, anchor, self.viewport.rect, revision) {
-            Some(toasts::Clicked::Undo) => self.undo_document(),
-            Some(toasts::Clicked::Adjust(title)) => self.show_panel(&title),
-            None => {}
-        }
-        self.controls_window(&ctx);
-        self.messages_window(&ctx);
-        self.licenses_window(&ctx);
-        self.about_window(&ctx);
-        self.plugins_window(&ctx);
-        self.preferences_window(&ctx);
-        #[cfg(feature = "wasm-plugins")]
-        self.plugin_rights_ui(&ctx);
-        self.unsaved_prompt_ui(&ctx);
-        self.close_after_saves_ui(&ctx);
-        self.check_close(&ctx);
-        self.update_title(&ctx);
-        // After everything that runs tools, panels and menu items, so what
-        // they asked of their plugins this frame can be finished this frame.
-        self.run_frame_hooks(&ctx);
+        self.receive(&ctx);
+        self.app_keys(&ctx);
+        self.settle(&ctx);
+        self.tell_plugins(&ctx);
+        self.command_keys(&ctx);
+        self.draw(ui, &ctx);
         self.finish_frame(&ctx);
-        let doc = self.session.document();
-        for hook in self.registry.frame_hooks_mut() {
-            hook.after_frame(&ctx, doc);
-        }
-        if !self.session.events.is_empty() {
-            // For the next frame to tell the plugins.
-            ctx.request_repaint();
-        }
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {

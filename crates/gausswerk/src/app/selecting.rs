@@ -27,7 +27,7 @@ pub(super) struct Selecting {
     /// The selection stroke being gathered on the GPU or read back from it.
     pub(super) pending: Option<PendingSelection>,
     /// A step of it that a discarded pass couldn't send, for the next pass
-    /// (see `finish_frame`).
+    /// (see `act_and_paint`).
     pub(super) unsent: Option<SelectionRequest>,
     /// The last edit, if it is a selection made with a key (see
     /// `SelectionStep::amend`): the key and the document as it made it.

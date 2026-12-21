@@ -1,8 +1,26 @@
-//! The end of each frame: what tools, panels and menu items asked for this
-//! frame ([`ToolAction`]s) is done, then the viewport's paint is queued with
-//! everything the renderer needs: the selection step, previews, mesh draws
-//! and face highlights (`meshes.rs`), lighting and the GPU requests going out
-//! with it.
+//! A frame, from start to end: the phases `GausswerkApp::ui` calls, in the
+//! order they're in here.
+//!
+//! 1. [`receive`](GausswerkApp::receive): what came in since the last frame.
+//! 2. [`app_keys`](GausswerkApp::app_keys): the active tool's keys and the
+//!    app's own.
+//! 3. [`settle`](GausswerkApp::settle): a finished job's edit, then the
+//!    counts and the GPU's copy follow the document.
+//! 4. [`tell_plugins`](GausswerkApp::tell_plugins): what happened.
+//! 5. [`command_keys`](GausswerkApp::command_keys): menu items' shortcuts
+//!    and the command palette.
+//! 6. [`draw`](GausswerkApp::draw): the panels, the viewport, the windows.
+//!    Tools, panels and menu items run here, and ask for what they want done
+//!    ([`ToolAction`]s).
+//! 7. [`finish_frame`](GausswerkApp::finish_frame): what they asked for is
+//!    done, and the viewport's paint is queued with everything the renderer
+//!    needs: the selection step, previews, mesh draws and face highlights
+//!    (`meshes.rs`), lighting and the GPU requests going out with it.
+//!
+//! What plugins ask for waits for the last phase, so that one's edit doesn't
+//! change the document under the next one drawn. The app's own buttons (Undo,
+//! a step of the history) act at once, while drawing: the counts and the
+//! GPU's copy follow in the last phase.
 
 use std::sync::Arc;
 
@@ -18,7 +36,7 @@ use gw_session::framing;
 
 use super::selecting::masks_faces;
 use super::viewport_area::ViewportSlot;
-use super::{GausswerkApp, gpu_sync};
+use super::{GausswerkApp, gpu_sync, toasts};
 use crate::lighting;
 use crate::loader::LoadMode;
 use crate::viewport::{self, FrameExtras};
@@ -42,9 +60,148 @@ struct Previews {
 }
 
 impl GausswerkApp {
+    /// Takes what came in since the last frame: files dropped or loaded, and
+    /// what the GPU worked out. First, so the whole frame shows it.
+    pub(super) fn receive(&mut self, ctx: &egui::Context) {
+        #[cfg(all(feature = "wasm-plugins", target_arch = "wasm32"))]
+        self.receive_sandboxed();
+        // Before the loader, which takes every file dropped that's left.
+        #[cfg(feature = "wasm-plugins")]
+        self.install_dropped_plugins(ctx);
+        // Dropping files onto an open scene adds them as layers.
+        let drop_mode = if self.session.document().is_some() {
+            LoadMode::Import
+        } else {
+            LoadMode::Open
+        };
+        self.loader.handle_dropped_files(ctx, drop_mode);
+        self.receive_files();
+        self.receive_selection();
+        self.receive_filter_error();
+        self.receive_histograms(ctx);
+        self.receive_values(ctx);
+        self.receive_pick(ctx.pixels_per_point());
+        // After the pick, which may start it.
+        self.animate_focus(ctx);
+    }
+
+    /// Acts on the active tool's keys and the app's own (undo, save, tools'
+    /// letters). Before [`Self::settle`], so what they change is counted and
+    /// on the GPU when the frame is drawn, and before any widget, so that a
+    /// key acts once.
+    pub(super) fn app_keys(&mut self, ctx: &egui::Context) {
+        if self.keys_free() {
+            self.handle_shortcuts(ctx);
+        }
+        self.update_axes_editing(ctx);
+    }
+
+    /// Whether shortcuts work: the unsaved-changes dialog and the command
+    /// palette take the keyboard (Escape, Enter).
+    fn keys_free(&self) -> bool {
+        self.project.unsaved_prompt.is_none() && !self.palette.is_open()
+    }
+
+    /// Makes a finished job's edit, then brings what's worked out from the
+    /// document (the counts, the GPU's copy) up to date with it.
+    pub(super) fn settle(&mut self, ctx: &egui::Context) {
+        // After the keys: Undo pressed as a job ends would otherwise undo an
+        // edit that was never shown.
+        let job_end = self.poll_job(ctx);
+        self.answer_ended_jobs();
+        self.sync_gpu();
+        if self.session.count_sh_usage() {
+            ctx.request_repaint();
+        }
+        // After the sync, which shows the scene summary when splats change.
+        if let Some(end) = job_end {
+            self.report_job(end);
+        }
+    }
+
+    /// Tells plugins what this frame opened or edited so far, before their
+    /// tools, panels and menu items run.
+    pub(super) fn tell_plugins(&mut self, ctx: &egui::Context) {
+        self.deliver_events(ctx);
+        for item in self.registry.menu_items_mut() {
+            item.refresh();
+        }
+        self.session.shared.tool_preview = self.tool.next_preview.take();
+    }
+
+    /// Runs the menu items whose shortcuts were pressed, and the command
+    /// palette. After [`Self::settle`], as whether an item is enabled goes by
+    /// the counts; before the panels, so the keys the palette takes (arrows,
+    /// Enter) don't reach them, and what it runs shows this frame.
+    pub(super) fn command_keys(&mut self, ctx: &egui::Context) {
+        if self.keys_free() {
+            self.menu_shortcuts(ctx);
+        }
+        if self.project.unsaved_prompt.is_none() {
+            self.palette_ui(ctx);
+        }
+    }
+
+    /// Lays out the window: the panels around the viewport, then what floats
+    /// over them. What tools, panels and menu items ask for waits in
+    /// `frame_actions` for [`Self::finish_frame`].
+    pub(super) fn draw(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        // Before any panel, so they draw over it.
+        self.viewport.reserve_backdrop(ui, self.theme.floating());
+        if self.panels_hidden {
+            // The viewport alone, to the window's edges: what floats over it
+            // keeps its own gap.
+            egui::CentralPanel::default()
+                .frame(egui::Frame::NONE)
+                .show(ui, |ui| self.viewport_ui(ui));
+        } else {
+            self.panels_ui(ui, ctx);
+        }
+
+        self.page_window_ui(ctx);
+        self.jobs_tray(ctx);
+        let revision = self.session.document().map(|doc| doc.revision());
+        let anchor = self.viewport.toasts_anchor(toasts::WIDTH);
+        match self.toasts.ui(ctx, anchor, self.viewport.rect, revision) {
+            Some(toasts::Clicked::Undo) => self.undo_document(),
+            Some(toasts::Clicked::Adjust(title)) => self.show_panel(&title),
+            None => {}
+        }
+        self.controls_window(ctx);
+        self.messages_window(ctx);
+        self.licenses_window(ctx);
+        self.about_window(ctx);
+        self.plugins_window(ctx);
+        self.preferences_window(ctx);
+        #[cfg(feature = "wasm-plugins")]
+        self.plugin_rights_ui(ctx);
+        self.unsaved_prompt_ui(ctx);
+        self.close_after_saves_ui(ctx);
+    }
+
+    /// Does what was asked for while drawing, and queues the viewport's
+    /// paint.
+    pub(super) fn finish_frame(&mut self, ctx: &egui::Context) {
+        // After the dialogs, whose answer may be to quit.
+        self.check_close(ctx);
+        self.update_title(ctx);
+        // After everything that runs tools, panels and menu items, so what
+        // they asked of their plugins this frame can be finished this frame.
+        self.run_frame_hooks(ctx);
+        self.act_and_paint(ctx);
+        let doc = self.session.document();
+        for hook in self.registry.frame_hooks_mut() {
+            hook.after_frame(ctx, doc);
+        }
+        if !self.session.events.is_empty() {
+            // For the next frame to tell the plugins.
+            ctx.request_repaint();
+        }
+    }
+
     /// Applies what tools and panels asked for this frame, then queues the
     /// splat rendering into the viewport's reserved slot.
-    pub(super) fn finish_frame(&mut self, ctx: &egui::Context) {
+    fn act_and_paint(&mut self, ctx: &egui::Context) {
         let tint_selected = self.axes.editing
             || self
                 .tool
