@@ -25,6 +25,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for AlignPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.align"
+    }
+
     fn name(&self) -> &str {
         "Align"
     }
@@ -364,7 +368,7 @@ impl Tool for AlignTool {
                   preview shows the fit before it's applied.",
             keywords: &["register", "match", "point pairs", "fit"],
             order: 30,
-            ..ToolAbout::new("Align")
+            ..ToolAbout::new("align", "Align")
         }
     }
 

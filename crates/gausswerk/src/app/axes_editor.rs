@@ -62,7 +62,7 @@ pub(super) struct AxesEditor {
 
 impl Tool for AxesEditor {
     fn about(&self) -> ToolAbout<'_> {
-        ToolAbout::new("Edit Axes")
+        ToolAbout::new("edit-axes", "Edit Axes")
     }
 
     fn update(&mut self, ctx: &mut ToolContext<'_>) {

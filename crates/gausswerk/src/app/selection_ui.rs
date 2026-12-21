@@ -11,7 +11,7 @@ use gw_plugin_api::{ActiveObject, Asker, Menu, PanelKind};
 use gw_plugin_kit::widgets::{self, format_count};
 use gw_session::framing;
 
-use super::{GausswerkApp, palette};
+use super::{GausswerkApp, palette, panel_infos};
 
 /// "1,234 splats selected", with faces too if any are.
 fn selected_text(splats: usize, faces: usize) -> String {
@@ -159,6 +159,7 @@ impl GausswerkApp {
                         }
                     }
                     // The commands that fit the selection: the next step.
+                    let infos = panel_infos(&mut self.registry);
                     let panels = self.registry.panels_mut();
                     let mut commands: Vec<(i32, usize)> = panels
                         .iter()
@@ -183,13 +184,14 @@ impl GausswerkApp {
                         let title = panel.about().name;
                         let help = panel.about().description;
                         // Selected while its panel is open, as on the rail.
-                        let shown = self.command_panel.is_open(title);
+                        let id = &infos[k].id;
+                        let shown = self.command_panel.is_open(id);
                         if ui
                             .add(egui::Button::new(text).selected(shown))
                             .on_hover_ui(widgets::help_tooltip(title, help))
                             .clicked()
                         {
-                            open = Some(title.to_owned());
+                            open = Some(id.clone());
                         }
                     }
                 });
@@ -201,8 +203,8 @@ impl GausswerkApp {
         if let Some(object) = go_home {
             self.set_active_object(object);
         }
-        if let Some(title) = open {
-            self.show_panel(&title);
+        if let Some(id) = open {
+            self.show_panel(&id);
         }
     }
 

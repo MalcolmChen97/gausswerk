@@ -50,6 +50,12 @@ pub trait MenuItem {
 /// `MenuAbout { shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::H)), ..MenuAbout::new("Hide Selected", Menu::Edit) }`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MenuAbout<'a> {
+    /// What it's known by among its plugin's menu items: lowercase letters,
+    /// digits, `-` and `_`, as "box-select". With the plugin's id before it
+    /// ([`crate::Plugin::id`], "gausswerk.select/box-select") it names the
+    /// item to what the app keeps about it, so it's the same in every version, whatever
+    /// [`Self::name`] becomes.
+    pub id: &'a str,
     /// The menu label.
     pub name: &'a str,
     /// The menu it's in.
@@ -117,9 +123,11 @@ pub struct MenuAbout<'a> {
 }
 
 impl<'a> MenuAbout<'a> {
-    /// An item named `name` in `menu`, the rest at its defaults.
-    pub const fn new(name: &'a str, menu: Menu) -> Self {
+    /// An item known by `id` and named `name` in `menu`, the rest at its
+    /// defaults.
+    pub const fn new(id: &'a str, name: &'a str, menu: Menu) -> Self {
         Self {
+            id,
             name,
             menu,
             group: "",

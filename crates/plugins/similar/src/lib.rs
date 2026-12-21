@@ -32,6 +32,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for SimilarPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.similar"
+    }
+
     fn name(&self) -> &str {
         "Select Similar"
     }
@@ -158,7 +162,7 @@ impl Tool for SimilarSelect {
                 ..SharedOptions::SELECTION
             },
             order: 30,
-            ..ToolAbout::new("Select Similar")
+            ..ToolAbout::new("select-similar", "Select Similar")
         }
     }
 

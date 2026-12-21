@@ -36,6 +36,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for LatticePlugin {
+    fn id(&self) -> &str {
+        "gausswerk.lattice"
+    }
+
     fn name(&self) -> &str {
         "Lattice"
     }
@@ -480,7 +484,7 @@ impl Tool for LatticeTool {
                 ..SharedOptions::NONE
             },
             order: 40,
-            ..ToolAbout::new("Lattice")
+            ..ToolAbout::new("lattice", "Lattice")
         }
     }
 

@@ -28,6 +28,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for FormatsPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.formats"
+    }
+
     fn name(&self) -> &str {
         "File Formats"
     }

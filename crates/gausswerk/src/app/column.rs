@@ -34,15 +34,21 @@ const GRIP: f32 = 8.0;
 pub(super) enum Page {
     /// The undo history.
     History,
-    /// A plugin panel, by title: a command or a page of its own.
+    /// A plugin panel, by id ([`gw_plugin_api::Registry::panel_id`]): a
+    /// command or a page of its own.
     Panel(String),
 }
 
 impl Page {
-    pub(super) fn title(&self) -> &str {
+    /// Its title, given the `panels` there are: a panel's id if its plugin
+    /// isn't loaded.
+    pub(super) fn title<'a>(&'a self, panels: &'a [PanelInfo]) -> &'a str {
         match self {
             Self::History => "History",
-            Self::Panel(title) => title,
+            Self::Panel(id) => panels
+                .iter()
+                .find(|p| p.id == *id)
+                .map_or(id, |p| p.title.as_str()),
         }
     }
 
@@ -50,17 +56,19 @@ impl Page {
     pub(super) fn icon<'a>(&self, panels: &'a [PanelInfo]) -> &'a str {
         match self {
             Self::History => icons::CLOCK_COUNTER_CLOCKWISE,
-            Self::Panel(title) => panels
+            Self::Panel(id) => panels
                 .iter()
-                .find(|p| p.title == *title)
+                .find(|p| p.id == *id)
                 .map_or(icons::PUZZLE_PIECE, |p| p.icon.as_str()),
         }
     }
 }
 
-/// A plugin panel's title and what it is.
+/// A plugin panel's id, title and what it is.
 #[derive(Clone, Debug)]
 pub(super) struct PanelInfo {
+    /// [`gw_plugin_api::Registry::panel_id`].
+    pub id: String,
     pub title: String,
     /// [`gw_plugin_api::PanelAbout::kind`].
     pub kind: PanelKind,
@@ -92,25 +100,23 @@ impl PanelInfo {
     }
 }
 
-/// Whether `title` is a panel that opens as a command.
-pub(super) fn is_command(panels: &[PanelInfo], title: &str) -> bool {
-    panels
-        .iter()
-        .any(|p| p.title == title && p.command().is_some())
+/// Whether `id` is a panel that opens as a command.
+pub(super) fn is_command(panels: &[PanelInfo], id: &str) -> bool {
+    panels.iter().any(|p| p.id == id && p.command().is_some())
 }
 
-/// Whether `title` is a panel shown as a section.
-pub(super) fn is_section(panels: &[PanelInfo], title: &str) -> bool {
-    panels.iter().any(|p| p.title == title && p.is_section())
+/// Whether `id` is a panel shown as a section.
+pub(super) fn is_section(panels: &[PanelInfo], id: &str) -> bool {
+    panels.iter().any(|p| p.id == id && p.is_section())
 }
 
-/// The panel at the column's top: the first that says it's the outliner
-/// (the Layers panel).
+/// The panel at the column's top, by id: the first that says it's the
+/// outliner (the Layers panel).
 pub(super) fn outliner(panels: &[PanelInfo]) -> Option<&str> {
     panels
         .iter()
         .find(|p| p.kind == PanelKind::Outliner)
-        .map(|p| p.title.as_str())
+        .map(|p| p.id.as_str())
 }
 
 /// The panels, as indices into `panels`, by their place: their
@@ -132,8 +138,8 @@ pub(super) fn pages(panels: &[PanelInfo]) -> Vec<Page> {
     pages.extend(
         (panel_order(panels).into_iter())
             .map(|i| &panels[i])
-            .filter(|p| p.is_page() && Some(p.title.as_str()) != outliner)
-            .map(|p| Page::Panel(p.title.clone())),
+            .filter(|p| p.is_page() && Some(p.id.as_str()) != outliner)
+            .map(|p| Page::Panel(p.id.clone())),
     );
     pages
 }
@@ -285,7 +291,7 @@ impl GausswerkApp {
     /// The open page in the context area, under its title and with × to
     /// close it.
     fn page_ui(&mut self, ui: &mut egui::Ui, page: &Page) {
-        let title = page.title().to_owned();
+        let title = page.title(&panel_infos(&mut self.registry)).to_owned();
         let mut close = false;
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(&title).strong());
@@ -314,7 +320,7 @@ impl GausswerkApp {
             Page::History => {
                 self.history_list(ui);
             }
-            Page::Panel(title) => self.plugin_panel_ui(ui, title),
+            Page::Panel(id) => self.plugin_panel_ui(ui, id),
         }
     }
 
@@ -377,25 +383,19 @@ impl GausswerkApp {
         target.is_some()
     }
 
-    /// Draws the plugin panel `title`, in the column or a window.
-    pub(super) fn plugin_panel_ui(&mut self, ui: &mut egui::Ui, title: &str) {
+    /// Draws the plugin panel `id`, in the column or a window.
+    pub(super) fn plugin_panel_ui(&mut self, ui: &mut egui::Ui, id: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
         let Some(mut ctx) = self.session.context(busy, camera, &mut self.frame_actions) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let Some((i, panel)) = self
-            .registry
-            .panels_mut()
-            .iter_mut()
-            .enumerate()
-            .find(|(_, p)| p.about().name == title)
-        else {
+        let Some(i) = self.registry.panel_with_id(id) else {
             ui.label(egui::RichText::new("This panel's plugin is not loaded.").weak());
             return;
         };
         ctx.set_asker(Some(Asker::Panel(i)));
-        panel.ui(ui, &mut ctx);
+        self.registry.panels_mut()[i].ui(ui, &mut ctx);
     }
 }

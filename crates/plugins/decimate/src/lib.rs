@@ -28,6 +28,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for DecimatePlugin {
+    fn id(&self) -> &str {
+        "gausswerk.decimate"
+    }
+
     fn name(&self) -> &str {
         "Decimate"
     }
@@ -231,7 +235,7 @@ impl Panel for DecimatePanel {
                 "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
             ],
             order: 10,
-            ..PanelAbout::new("Decimate")
+            ..PanelAbout::new("decimate", "Decimate")
         }
     }
 

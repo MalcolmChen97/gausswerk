@@ -789,7 +789,10 @@ fn rail_pick(harness: &mut Harness<'_, GausswerkApp>, label: &str) {
 /// Shows the panel `title`: a section unfolds, a page or a command opens
 /// (whose first frame is a sizing pass, so two steps).
 fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
-    harness.state_mut().show_panel(title);
+    let app = harness.state_mut();
+    let panels = panel_infos(&mut app.registry);
+    let panel = panels.iter().find(|p| p.title == title);
+    app.show_panel(&panel.unwrap_or_else(|| panic!("no panel {title}")).id);
     harness.run_steps(2);
 }
 
@@ -882,10 +885,10 @@ fn project_harness(path: &str) -> Option<Harness<'static, GausswerkApp>> {
     Some(harness)
 }
 
-/// Closes the command `title` if it's open, bringing the sections back.
-fn close_command(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
+/// Closes the command `id` if it's open, bringing the sections back.
+fn close_command(harness: &mut Harness<'_, GausswerkApp>, id: &str) {
     let panel = &mut harness.state_mut().command_panel;
-    if panel.command() == Some(title) {
+    if panel.command() == Some(id) {
         panel.close_command();
     }
     harness.step();

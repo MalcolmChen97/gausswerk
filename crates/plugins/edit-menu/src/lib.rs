@@ -21,6 +21,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for EditMenuPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.edit-menu"
+    }
+
     fn name(&self) -> &str {
         "Edit Menu"
     }
@@ -32,6 +36,7 @@ impl gw_plugin_api::Plugin for EditMenuPlugin {
 
 /// A menu item that runs one document edit.
 struct EditCommand {
+    id: &'static str,
     name: &'static str,
     group: &'static str,
     /// Its place in the menu ([`MenuAbout::order`]).
@@ -60,7 +65,7 @@ impl MenuItem for EditCommand {
             selection_bar: self.bar,
             description: self.description,
             why_disabled: self.disabled_hint.unwrap_or_default(),
-            ..MenuAbout::new(self.name, Menu::Edit)
+            ..MenuAbout::new(self.id, self.name, Menu::Edit)
         }
     }
 
@@ -135,7 +140,7 @@ pub(crate) fn register(registry: &mut Registry) {
 /// A menu item running `edit`, at `order` in menu group `group`,
 /// enabled where `applies`.
 fn edit(
-    name: &'static str,
+    (id, name): (&'static str, &'static str),
     description: &'static str,
     order: i32,
     group: &'static str,
@@ -144,6 +149,7 @@ fn edit(
     edit: fn() -> (&'static str, Edit),
 ) -> EditCommand {
     EditCommand {
+        id,
         name,
         description,
         order,
@@ -186,7 +192,7 @@ fn bar(icon: &'static str, label: &'static str, order: i32) -> Option<BarButton<
 fn register_select(registry: &mut Registry) {
     let select = "select";
     registry.register_menu_item(edit(
-        "Select All",
+        ("select-all", "Select All"),
         "Selects every splat and face of the active layer.",
         100,
         select,
@@ -207,7 +213,7 @@ fn register_select(registry: &mut Registry) {
         }],
         bar: bar(icons::X, "", -1),
         ..edit(
-            "Select None",
+            ("select-none", "Select None"),
             "Deselects everything.",
             110,
             select,
@@ -219,7 +225,7 @@ fn register_select(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         bar: bar(icons::SELECTION_INVERSE, "", -2),
         ..edit(
-            "Invert Selection",
+            ("invert-selection", "Invert Selection"),
             "Selects what isn't selected in the active layer, in place of what is.",
             120,
             select,
@@ -244,7 +250,7 @@ fn register_delete(registry: &mut Registry) {
         }],
         bar: bar(icons::TRASH, "Delete", -3),
         ..edit(
-            "Delete Selected",
+            ("delete-selected", "Delete Selected"),
             "Deletes the selected splats and faces.",
             200,
             delete,
@@ -261,7 +267,7 @@ fn register_delete(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         disabled_hint: Some("Select some mesh faces first."),
         ..edit(
-            "Split Off Selected Faces",
+            ("split-off-selected-faces", "Split Off Selected Faces"),
             "Moves the selected mesh faces to a new layer of their own.",
             210,
             delete,
@@ -280,7 +286,7 @@ fn register_hide(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         bar: bar(icons::EYE_SLASH, "Hide", -5),
         ..edit(
-            "Hide Selected",
+            ("hide-selected", "Hide Selected"),
             "Hides the selected splats and faces.",
             300,
             hide,
@@ -296,7 +302,7 @@ fn register_hide(registry: &mut Registry) {
     });
     registry.register_menu_item(EditCommand {
         ..edit(
-            "Hide Unselected",
+            ("hide-unselected", "Hide Unselected"),
             "Hides the active layer's splats and faces that aren't selected.",
             310,
             hide,
@@ -311,7 +317,7 @@ fn register_hide(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         disabled_hint: Some("Nothing in the active layer is hidden."),
         ..edit(
-            "Unhide All",
+            ("unhide-all", "Unhide All"),
             "Shows the active layer's hidden splats and faces again.",
             320,
             hide,
@@ -332,7 +338,7 @@ fn register_lock(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         bar: bar(icons::LOCK_SIMPLE, "Lock", -4),
         ..edit(
-            "Lock Selected",
+            ("lock-selected", "Lock Selected"),
             "Locks the selected splats and faces, so that they can't be selected or changed.",
             400,
             lock,
@@ -349,7 +355,7 @@ fn register_lock(registry: &mut Registry) {
     registry.register_menu_item(EditCommand {
         disabled_hint: Some("Nothing in the active layer is locked."),
         ..edit(
-            "Unlock All",
+            ("unlock-all", "Unlock All"),
             "Unlocks the active layer's locked splats and faces.",
             410,
             lock,

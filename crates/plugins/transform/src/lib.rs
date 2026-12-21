@@ -41,6 +41,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for TransformPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.transform"
+    }
+
     fn name(&self) -> &str {
         "Transform"
     }
@@ -213,11 +217,11 @@ impl Tool for TransformTool {
                 TransformKind::Rotate => 10,
                 TransformKind::Scale => 20,
             },
-            ..ToolAbout::new(match self.kind {
-                TransformKind::Move => "Move",
-                TransformKind::Rotate => "Rotate",
-                TransformKind::Scale => "Scale",
-            })
+            ..match self.kind {
+                TransformKind::Move => ToolAbout::new("move", "Move"),
+                TransformKind::Rotate => ToolAbout::new("rotate", "Rotate"),
+                TransformKind::Scale => ToolAbout::new("scale", "Scale"),
+            }
         }
     }
 
@@ -616,7 +620,7 @@ impl Panel for TransformPanel {
                 "pivot",
             ],
             order: 0,
-            ..PanelAbout::new("Placement")
+            ..PanelAbout::new("placement", "Placement")
         }
     }
 

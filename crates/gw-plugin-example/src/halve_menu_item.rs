@@ -27,7 +27,7 @@ impl MenuItem for HalveSelection {
             shortcut: Some(KeyboardShortcut::new(Modifiers::ALT, Key::T)),
             description: "Keeps a random half of the selected splats selected.",
             why_disabled: "Select some splats first.",
-            ..MenuAbout::new("Halve Selection", Menu::Edit)
+            ..MenuAbout::new("halve-selection", "Halve Selection", Menu::Edit)
         }
     }
 

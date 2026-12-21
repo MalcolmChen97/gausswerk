@@ -64,9 +64,18 @@ fn the_example_plugins_panels_and_menu_item_work() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(column::is_command(&panels, "Thin Out"));
-    assert!(column::is_command(&panels, "Height Filter"));
-    assert!(column::is_section(&panels, "Notes"));
+    assert!(column::is_command(
+        &panels,
+        "gausswerk.example-native/thin-out"
+    ));
+    assert!(column::is_command(
+        &panels,
+        "gausswerk.example-native/height-filter"
+    ));
+    assert!(column::is_section(
+        &panels,
+        "gausswerk.example-native/notes"
+    ));
     open_panel(&mut harness, "Thin Out");
     // A background job, whose message is the result line once it ends.
     harness.get_by_label("Thin out selection Enter").click();
@@ -77,7 +86,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     harness.get_by_label_contains("Kept about 50 % of 10\u{a0}000 splats.");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
-    close_command(&mut harness, "Thin Out");
+    close_command(&mut harness, "gausswerk.example-native/thin-out");
 
     // Its Notes section of Properties keeps a note on the layer, as one
     // undo step.
@@ -93,7 +102,7 @@ fn the_example_plugins_panels_and_menu_item_work() {
     let note = |h: &Harness<'_, GausswerkApp>| {
         let data = &doc(h).layers()[0].plugin_data;
         // The example plugin's `NOTE_KEY`, as it's saved in projects.
-        data.get("example/note").cloned()
+        data.get("gausswerk.example-native/note").cloned()
     };
     assert_eq!(note(&harness).as_deref(), Some("the porch"));
     assert_eq!(
@@ -230,7 +239,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     assert!(b > 100 && b > 3 * r, "low: {r}, {b}");
     // A panel's colors are a preview: they go when it closes, which undo
     // couldn't do, and come back when it opens, the box still ticked.
-    close_command(harness, "Height Filter");
+    close_command(harness, "gausswerk.example-native/height-filter");
     harness.run_steps(2);
     assert!(harness.state().session.shared.splat_colors.is_none());
     open_panel(harness, "Height Filter");
@@ -266,7 +275,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
         "outline: {r}, {g}, {b}"
     );
     // Drawn only while the dialog is open.
-    close_command(harness, "Height Filter");
+    close_command(harness, "gausswerk.example-native/height-filter");
     harness.run_steps(2);
     let image = harness.render().expect("render");
     let [r, g, b, _] = image.get_pixel(at.x as u32, at.y as u32).0;
@@ -277,7 +286,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     open_panel(harness, "Height Filter");
     harness.get_by_label("Show the plane").click_accesskit();
     harness.run_steps(2);
-    close_command(harness, "Height Filter");
+    close_command(harness, "gausswerk.example-native/height-filter");
 }
 
 /// The example plugin's project format: a file of two layers and a camera
@@ -355,7 +364,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let app = harness.state_mut();
     app.registry
         .register(host.load(component).expect("it loads"));
-    app.show_panel("Opacity Filter");
+    app.show_panel("gausswerk.example/filter");
     step_answered(&mut harness, 2);
     harness.get_by_label("5,000 of 10,000 splats below");
     // An image the plugin made, uploaded through the app's renderer.
@@ -376,7 +385,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     harness.state_mut().command_panel.close_page();
     harness.run_steps(2);
     assert!(harness.state().session.shared.splat_colors.is_none());
-    harness.state_mut().show_panel("Opacity Filter");
+    harness.state_mut().show_panel("gausswerk.example/filter");
     step_answered(&mut harness, 2);
     assert!(harness.state().session.shared.splat_colors.is_some());
 
@@ -669,7 +678,7 @@ fn a_sandboxed_plugins_job_and_gpu_work_chain_in_the_app() {
     let mut harness = or_skip!(harness_with(cloud));
     let app = harness.state_mut();
     register_wasm_example(app, component);
-    app.show_panel("Isolated Splats");
+    app.show_panel("gausswerk.example/isolated");
     // The panel draws once the plugin has answered, on its thread.
     step_answered(&mut harness, 2);
     harness.get_by_label("Find Isolated").click();
@@ -873,8 +882,8 @@ fn a_sandboxed_plugins_tool_settings_are_saved_with_the_ui_state() {
     let mut storage = MemoryStorage::default();
     eframe::App::save(harness.state_mut(), &mut storage);
     let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
-    let settings = saved.plugin_settings.0.expect("settings");
-    assert_eq!(settings["tool/Erase Brush"], "1 50 1");
+    let settings = saved.item_settings.0.expect("settings");
+    assert_eq!(settings["tool/gausswerk.example/erase"], "1 50 1");
 }
 
 /// A sandboxed tool's keys in the real app: ] grows the Erase Brush, while

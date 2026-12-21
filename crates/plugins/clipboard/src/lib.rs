@@ -25,6 +25,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for ClipboardPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.clipboard"
+    }
+
     fn name(&self) -> &str {
         "Clipboard"
     }
@@ -150,15 +154,14 @@ impl MenuItem for ClipboardItem {
                 Action::Paste => 20,
                 Action::Duplicate => 30,
             },
-            ..MenuAbout::new(
-                match self.action {
-                    Action::Cut => "Cut",
-                    Action::Copy => "Copy",
-                    Action::Paste => "Paste as New Layer",
-                    Action::Duplicate => "Duplicate to New Layer",
-                },
-                Menu::Edit,
-            )
+            ..match self.action {
+                Action::Cut => MenuAbout::new("cut", "Cut", Menu::Edit),
+                Action::Copy => MenuAbout::new("copy", "Copy", Menu::Edit),
+                Action::Paste => MenuAbout::new("paste", "Paste as New Layer", Menu::Edit),
+                Action::Duplicate => {
+                    MenuAbout::new("duplicate", "Duplicate to New Layer", Menu::Edit)
+                }
+            }
         }
     }
 

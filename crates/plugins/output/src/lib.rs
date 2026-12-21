@@ -32,6 +32,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for OutputPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.output"
+    }
+
     fn name(&self) -> &str {
         "Output"
     }
@@ -241,7 +245,7 @@ impl Panel for RenderImagePanel {
                 "jpeg",
             ],
             order: 0,
-            ..PanelAbout::new("Render Image")
+            ..PanelAbout::new("render-image", "Render Image")
         }
     }
 

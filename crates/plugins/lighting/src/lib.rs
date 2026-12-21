@@ -30,6 +30,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for LightingPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.lighting"
+    }
+
     fn name(&self) -> &str {
         "Lighting"
     }
@@ -221,7 +225,7 @@ impl Panel for EnvironmentSection {
                           the default sky.",
             keywords: &["sky", "hdri", "background", "lighting", "capture"],
             order: 0,
-            ..PanelAbout::new("Environment")
+            ..PanelAbout::new("environment", "Environment")
         }
     }
 
@@ -294,7 +298,7 @@ impl Panel for SunSection {
             description: "The sun's direction, strength and color, and its shadows.",
             keywords: &["light", "shadows", "azimuth", "elevation", "lighting"],
             order: 10,
-            ..PanelAbout::new("Sun")
+            ..PanelAbout::new("sun", "Sun")
         }
     }
 
@@ -353,7 +357,7 @@ impl Panel for RelightSection {
                   them.",
             keywords: &["relight", "splats", "bake", "sky occlusion", "lighting"],
             order: 20,
-            ..PanelAbout::new("Relight")
+            ..PanelAbout::new("relight", "Relight")
         }
     }
 
@@ -416,7 +420,7 @@ impl Panel for ContactShadowsSection {
             description: "Soft shadows from the sky between meshes and splats.",
             keywords: &["ambient occlusion", "ao", "shadows", "lighting"],
             order: 30,
-            ..PanelAbout::new("Contact Shadows")
+            ..PanelAbout::new("contact-shadows", "Contact Shadows")
         }
     }
 
@@ -459,7 +463,7 @@ impl Panel for ExposureSection {
             description: "How bright the lit picture is, and its tone mapping.",
             keywords: &["brightness", "ev", "tone mapping", "output", "lighting"],
             order: 40,
-            ..PanelAbout::new("Exposure")
+            ..PanelAbout::new("exposure", "Exposure")
         }
     }
 

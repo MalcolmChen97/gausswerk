@@ -27,6 +27,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.mesh-to-splats"
+    }
+
     fn name(&self) -> &str {
         "Mesh to Splats"
     }
@@ -101,7 +105,7 @@ impl Panel for BakePanel {
                   the mesh, which sharpens edges.",
             keywords: &["bake", "convert"],
             order: 10,
-            ..PanelAbout::new("Mesh to Splats")
+            ..PanelAbout::new("mesh-to-splats", "Mesh to Splats")
         }
     }
 

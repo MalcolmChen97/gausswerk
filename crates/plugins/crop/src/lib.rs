@@ -19,6 +19,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for CropPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.crop"
+    }
+
     fn name(&self) -> &str {
         "Crop"
     }

@@ -15,7 +15,7 @@ struct DeleteTaker {
 
 impl gw_plugin_api::Tool for DeleteTaker {
     fn about(&self) -> gw_plugin_api::ToolAbout<'_> {
-        gw_plugin_api::ToolAbout::new("Delete Taker")
+        gw_plugin_api::ToolAbout::new("delete-taker", "Delete Taker")
     }
 
     fn keys(&self) -> Vec<gw_plugin_api::ToolKey> {
@@ -75,14 +75,14 @@ struct HandOff {
 
 impl gw_plugin_api::Tool for HandOff {
     fn about(&self) -> gw_plugin_api::ToolAbout<'_> {
-        gw_plugin_api::ToolAbout::new("Hand Off")
+        gw_plugin_api::ToolAbout::new("hand-off", "Hand Off")
     }
 
     fn options_ui(&mut self, ui: &mut egui::Ui, ctx: &mut gw_plugin_api::EditorContext<'_>) {
         *self.seen.borrow_mut() = ctx.active_tool().map(str::to_owned);
         if ui.button("Hand off").clicked() {
             ctx.notify(gw_plugin_api::Notice::Info, "Handed off");
-            ctx.set_tool(Some("Box Select"));
+            ctx.set_tool(Some("gausswerk.select/box-select"));
         }
     }
 
@@ -90,7 +90,7 @@ impl gw_plugin_api::Tool for HandOff {
 }
 
 /// A button in a tool's options bar can act through its context: here it
-/// shows a notice and picks another tool by name, at the end of the frame.
+/// shows a notice and picks another tool by id, at the end of the frame.
 #[test]
 fn the_options_bar_can_notify_and_pick_another_tool() {
     let mut harness = or_skip!(harness());
@@ -101,7 +101,7 @@ fn the_options_bar_can_notify_and_pick_another_tool() {
     let hand_off = app.registry.tools_mut().len() - 1;
     app.set_tool(Some(hand_off));
     harness.step();
-    assert_eq!(seen.borrow().as_deref(), Some("Hand Off"));
+    assert_eq!(seen.borrow().as_deref(), Some("hand-off"));
     harness.get_by_label("Hand off").click();
     harness.step();
     harness.step();
@@ -179,7 +179,7 @@ fn frame_hooks_hear_what_happens() {
         ]
     );
     assert!(heard.contains(&AppEvent::ToolChanged {
-        tool: Some("Lattice".into())
+        tool: Some("gausswerk.lattice/lattice".into())
     }));
 }
 

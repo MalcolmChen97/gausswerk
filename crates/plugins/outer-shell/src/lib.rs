@@ -30,6 +30,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for OuterShellPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.outer-shell"
+    }
+
     fn name(&self) -> &str {
         "Outer Shell"
     }
@@ -125,7 +129,7 @@ impl Panel for ShellPanel {
                   inside of a scanned building, to delete them or split them off.",
             keywords: &["interior", "inside", "hidden faces", "clean up"],
             order: 0,
-            ..PanelAbout::new("Outer Shell")
+            ..PanelAbout::new("outer-shell", "Outer Shell")
         }
     }
 

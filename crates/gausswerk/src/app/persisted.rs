@@ -47,16 +47,14 @@ pub(super) struct Persisted {
     pub(super) lighting: Lenient<LightingSettings>,
     pub(super) walk: Lenient<WalkSettings>,
     pub(super) navigation: Lenient<NavigationSettings>,
-    /// Tools', panels' and menu items' own settings (`Registry::save_settings`).
-    pub(super) plugin_settings: Lenient<BTreeMap<String, String>>,
+    /// Tools' and panels' own settings, by id (`Registry::save_settings`).
+    pub(super) item_settings: Lenient<BTreeMap<String, String>>,
     /// The rights the user allowed sandboxed plugins, by plugin id
     /// ([`super::plugins::Approvals`]).
     pub(super) plugin_approvals: Lenient<plugins::Approvals>,
     /// The commands last run from the command palette, most recent first.
     pub(super) palette_recent: Lenient<Vec<String>>,
-    /// The titles of the commands opened last, most recent first.
-    /// Its key is `dialogs_recent`, which settings already saved use.
-    #[serde(rename = "dialogs_recent")]
+    /// The ids of the commands opened last, most recent first.
     pub(super) recent_commands: Lenient<Vec<String>>,
     /// The height the column's divider was dragged to (`None`: it fits the
     /// outliner).
@@ -137,7 +135,7 @@ impl GausswerkApp {
             lighting,
             walk,
             navigation,
-            plugin_settings,
+            item_settings,
             plugin_approvals: _,
             palette_recent,
             recent_commands,
@@ -181,7 +179,7 @@ impl GausswerkApp {
         if let Some(navigation) = navigation.0 {
             self.navigation.settings = navigation;
         }
-        if let Some(settings) = plugin_settings.0 {
+        if let Some(settings) = item_settings.0 {
             self.registry.load_settings(&settings);
             self.plugins.settings = settings;
         }
@@ -195,8 +193,8 @@ impl GausswerkApp {
 
     /// The state to save.
     pub(super) fn persisted(&mut self) -> Persisted {
-        let mut plugin_settings = self.plugins.settings.clone();
-        plugin_settings.extend(self.registry.save_settings());
+        let mut item_settings = self.plugins.settings.clone();
+        item_settings.extend(self.registry.save_settings());
         let up_axis = UpAxis::ALL.iter().position(|a| *a == self.camera.up);
         Persisted {
             theme: self.theme.into(),
@@ -208,7 +206,7 @@ impl GausswerkApp {
             lighting: self.scene_lighting().clone().into(),
             walk: self.walk.settings.clone().into(),
             navigation: self.navigation.settings.clone().into(),
-            plugin_settings: plugin_settings.into(),
+            item_settings: item_settings.into(),
             plugin_approvals: self.plugins.approvals.clone().into(),
             palette_recent: self.palette.recent.clone().into(),
             recent_commands: self.command_panel.recent.clone().into(),
@@ -231,9 +229,9 @@ mod tests {
         up_axis: 2,
         fly_speed: 3.5,
         fov_degrees: 40.0,
-        plugin_settings: {"tool/Brush Select": "40"},
+        item_settings: {"tool/gausswerk.select/brush-select": "40"},
         palette_recent: ["Invert Selection"],
-        dialogs_recent: ["Decimate"],
+        recent_commands: ["gausswerk.decimate/decimate"],
         something_from_a_newer_build: (a: 1),
     )"#;
 
@@ -244,13 +242,16 @@ mod tests {
         assert_eq!(saved.up_axis.0, Some(2));
         assert_eq!(saved.fly_speed.0, Some(3.5));
         assert_eq!(saved.fov_degrees.0, Some(40.0));
-        let settings = saved.plugin_settings.0.expect("settings");
-        assert_eq!(settings["tool/Brush Select"], "40");
+        let settings = saved.item_settings.0.expect("settings");
+        assert_eq!(settings["tool/gausswerk.select/brush-select"], "40");
         assert_eq!(
             saved.palette_recent.0.expect("recent"),
             ["Invert Selection"]
         );
-        assert_eq!(saved.recent_commands.0.expect("recent"), ["Decimate"]);
+        assert_eq!(
+            saved.recent_commands.0.expect("recent"),
+            ["gausswerk.decimate/decimate"]
+        );
         // Missing parts are `None`, not their type's default.
         assert!(saved.orthographic.0.is_none());
         assert!(saved.recent_files.0.is_none());

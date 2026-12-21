@@ -508,7 +508,7 @@ fn splats_convert_to_a_mesh_layer() {
     let stats = scene.stats();
     assert!(stats.triangles > 1000, "{stats:?}");
     // The mesh covers the sphere, in the splats' color.
-    close_command(&mut harness, "Splats to Mesh");
+    close_command(&mut harness, "gausswerk.splats-to-mesh/splats-to-mesh");
     shot(&mut harness, "61_mesh_sphere");
     assert!(is_red(pixel_at(&mut harness, center)));
 

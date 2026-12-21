@@ -1105,7 +1105,7 @@ impl GausswerkApp {
             .set_formats(crate::loader::Formats::of(&self.registry));
         let panels = panel_infos(&mut self.registry);
         if let Some(page) = panels[before..].iter().find(|p| p.is_page()) {
-            self.show_panel(&page.title.clone());
+            self.show_panel(&page.id.clone());
         }
         key
     }
@@ -1118,13 +1118,9 @@ impl GausswerkApp {
         let active = older.and_then(|older| self.forget_plugin(older));
         let key = self.register_late(started.plugin);
         self.plugins.sandboxed.registered(started.index, key);
-        // Its tool stays active in the new version, as long as it has it
-        // (the last of that name: the new version's are registered last).
-        if let Some(name) = active {
-            let mut tools = self.registry.tools_mut().iter();
-            if let Some(i) = tools.rposition(|t| t.about().name == name) {
-                self.set_tool(Some(i));
-            }
+        // Its tool stays active in the new version, as long as it has it.
+        if let Some(i) = active.and_then(|id| self.registry.tool_with_id(&id)) {
+            self.set_tool(Some(i));
         }
     }
 }

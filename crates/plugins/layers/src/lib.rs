@@ -36,6 +36,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for LayersPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.layers"
+    }
+
     fn name(&self) -> &str {
         "Layers"
     }
@@ -690,7 +694,7 @@ impl Panel for LayersPanel {
                 "nodes",
                 "tree",
             ],
-            ..PanelAbout::new("Layers")
+            ..PanelAbout::new("layers", "Layers")
         }
     }
 

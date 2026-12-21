@@ -9,7 +9,7 @@ use eframe::egui;
 use gw_core::Document;
 use gw_plugin_api::{ActiveObject, Busy, EditorContext, Panel, PanelKind, icons};
 
-use super::GausswerkApp;
+use super::{GausswerkApp, column, panel_infos};
 
 /// The section open for each kind of object: switching between a splat
 /// layer, a mesh layer, a node, a crop volume, a measurement, a saved view,
@@ -25,7 +25,7 @@ pub(super) struct OpenSections {
     views: Open,
     paths: Open,
     scene: Open,
-    /// A section to unfold next frame, by title: it was asked for (from the
+    /// A section to unfold next frame, by id: it was asked for (from the
     /// palette or a plugin).
     pub(super) reveal: Option<String>,
 }
@@ -36,7 +36,7 @@ enum Open {
     /// None picked yet: the first one is open.
     #[default]
     First,
-    /// The one with this title, or none (all folded).
+    /// The one with this id, or none (all folded).
     Picked(Option<String>),
 }
 
@@ -80,6 +80,7 @@ impl GausswerkApp {
         if reveal.is_some() {
             *open = Open::Picked(reveal);
         }
+        let infos = panel_infos(&mut self.registry);
         let panels = self.registry.panels_mut();
         let mut sections: Vec<_> = panels
             .iter()
@@ -98,9 +99,7 @@ impl GausswerkApp {
             return;
         };
         if let Open::First = open {
-            let first = sections
-                .first()
-                .map(|&(i, _)| panels[i].about().name.to_owned());
+            let first = sections.first().map(|&(i, _)| infos[i].id.clone());
             *open = Open::Picked(first);
         }
         // Picked just above.
@@ -110,24 +109,19 @@ impl GausswerkApp {
         for (row, (i, _)) in sections.into_iter().enumerate() {
             let panel = panels[i].as_mut();
             ctx.set_asker(Some(gw_plugin_api::Asker::Panel(i)));
-            // `title()` borrows the panel, which `ui` needs mutably.
-            let title = panel.about().name.to_owned();
-            let is_open = open.as_ref() == Some(&title);
+            let column::PanelInfo {
+                id: section, title, ..
+            } = &infos[i];
+            let is_open = open.as_ref() == Some(section);
             let line = row > 0;
-            if section_row(
-                ui,
-                (&title, is_open, line),
-                held.as_deref(),
-                panel,
-                &mut ctx,
-            ) {
-                *open = (!is_open).then(|| title.clone());
+            if section_row(ui, (title, is_open, line), held.as_deref(), panel, &mut ctx) {
+                *open = (!is_open).then(|| section.clone());
             }
             // A section of another object's opens as it was, not animated.
-            let id = ui.id().with(("section", &title, object));
-            super::folding::fold_body(ui, id, open.as_ref() == Some(&title), |ui| {
+            let id = ui.id().with(("section", section, object));
+            super::folding::fold_body(ui, id, open.as_ref() == Some(section), |ui| {
                 let body = ui.add_enabled_ui(held.is_none(), |ui| {
-                    ui.indent(("section", &title), |ui| panel.ui(ui, &mut ctx));
+                    ui.indent(("section", section), |ui| panel.ui(ui, &mut ctx));
                 });
                 if let Some(why) = &held {
                     body.response.on_disabled_hover_text(why);

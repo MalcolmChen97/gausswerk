@@ -35,8 +35,18 @@ only.
   card per plugin: an On switch allowing a sandboxed plugin or taking it back, Reload and
   Remove…, and under Details its rights and what it adds.
 
+- The tools' and panels' own settings (brush sizes, a command's values) start at their
+  defaults once, and so do the recent commands: they're now kept under ids rather than names,
+  so a later rename won't lose them.
+
 ### Plugin API
 
+- **Breaking: plugins, tools, panels and menu items have ids**, which stay the same when a
+  name changes. Give your `Plugin` an `id` (`author.plugin`), and pass each item's own first:
+  `ToolAbout::new(id, name)`, `PanelAbout::new(id, name)`, `MenuAbout::new(id, name, menu)`.
+- **Breaking: `set_tool`, `active_tool`, `show_panel` and `AppEvent::ToolChanged` go by id**,
+  the plugin's and the item's: `ctx.set_tool(Some("gausswerk.select/box-select"))` rather
+  than `Some("Box Select")`. Settings are saved by id too: those saved by name are dropped.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").

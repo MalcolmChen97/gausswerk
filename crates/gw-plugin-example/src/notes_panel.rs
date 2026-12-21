@@ -10,7 +10,7 @@ use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::{EditorContext, Panel, PanelAbout, PanelKind, Section, SectionRow, egui};
 
 /// Where the note is kept in a layer's plugin data.
-pub const NOTE_KEY: &str = "example/note";
+pub const NOTE_KEY: &str = "gausswerk.example-native/note";
 
 #[derive(Default)]
 pub struct NotesPanel {
@@ -29,7 +29,7 @@ impl Panel for NotesPanel {
             // built-in ones, for every layer.
             kind: PanelKind::Section(Section::default()),
             icon: gw_plugin_api::icons::NOTEPAD,
-            ..PanelAbout::new("Notes")
+            ..PanelAbout::new("notes", "Notes")
         }
     }
 

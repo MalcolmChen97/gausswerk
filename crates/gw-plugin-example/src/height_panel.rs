@@ -235,7 +235,7 @@ impl Panel for HeightPanel {
             // A selection operation: a command, on the commands rail in Select.
             kind: PanelKind::Command(Role::Select),
             icon: icons::SLIDERS_HORIZONTAL,
-            ..PanelAbout::new("Height Filter")
+            ..PanelAbout::new("height-filter", "Height Filter")
         }
     }
 

@@ -83,6 +83,10 @@ use gw_plugin_api::{Plugin, Registry};
 pub struct MyPlugin;
 
 impl Plugin for MyPlugin {
+    fn id(&self) -> &str {
+        "someone.my-plugin"
+    }
+
     fn name(&self) -> &str {
         "My plugin"
     }
@@ -94,6 +98,15 @@ impl Plugin for MyPlugin {
     }
 }
 ```
+
+`id` is what the plugin is known by, as `author.plugin` (lowercase letters, digits, `-` and
+`_`, in parts joined by dots). Each tool, panel and menu item has an id too, its own within
+the plugin, and both together name it: `someone.my-plugin/my-lasso`. Settings, a plugin's
+data in projects and other plugins go by these ids, so never change one, even when you
+rename what it names. `Registry::tool_id`, `Registry::panel_id` and
+`Registry::menu_item_id` give the full id of the item at an index, and
+`Registry::tool_with_id` and `Registry::panel_with_id` find one by it, for a test that
+looks for yours.
 
 Each kind has its `register_*`: besides those three, `register_format` (splats),
 `register_mesh_format`, `register_project_format` and `register_frame_hook`.
@@ -196,7 +209,7 @@ when the API only grows:
 
 What a tool, panel or menu item is, as the app shows it (its name, icon, role or kind,
 key, description, keywords), is one struct its `about()` returns: `ToolAbout`,
-`PanelAbout` or `MenuAbout`. Build it from its `new` with `..`, so only what differs
+`PanelAbout` or `MenuAbout`. Build it from its `new` (its id, then its name) with `..`, so only what differs
 from the defaults is written, and a field added later keeps its default:
 
 ```rust
@@ -209,7 +222,7 @@ impl Tool for MyTool {
             role: Role::Select,
             description: "Selects the splats inside a loop drawn around them.",
             keywords: &["freehand"],
-            ..ToolAbout::new("My Lasso")
+            ..ToolAbout::new("my-lasso", "My Lasso")
         }
     }
     // ...
@@ -587,7 +600,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts the active layer's attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `say` says something in passing, in one notice the next replaces |
-| `ctx.set_tool(Some(name))` | Picks the tool with that name (`None`: no tool), as the rail does; `ctx.active_tool()` is the active one's name |
+| `ctx.set_tool(Some(id))` | Picks the tool with that id, any plugin's (`"gausswerk.select/box-select"`; `None`: no tool), as the rail does; `ctx.active_tool()` is the active one's id |
 | `ctx.open_dialog(mode)`, `show_panel`, `move_camera`, `copy_text`, `say`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
 ### Answers that come later
@@ -847,8 +860,8 @@ Saved settings may come from an older version of your plugin, so `default` fills
 missing fields, and check values before using them.
 
 **Data in the document**: `Layer::plugin_data` and `Document::plugin_data` hold strings
-by key, saved in projects and covered by undo. Start keys with your plugin's name
-(`"example/note"`) and change them with `Edit::SetPluginData` (`notes_panel.rs`). Don't keep
+by key, saved in projects and covered by undo. Start keys with your plugin's id
+(`"someone.my-plugin/note"`) and change them with `Edit::SetPluginData` (`notes_panel.rs`). Don't keep
 splat indices there: the app puts the splats of every file it opens in Morton order
 (`Document::morton_order`, `permute_splats`), so they draw fast, and a project opened
 again may number them differently. Indices hold for as long as the document is open.

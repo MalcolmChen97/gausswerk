@@ -536,6 +536,7 @@ impl Prepared {
         let marking = Marking::new(self.id(), self.linked.marks.clone());
         #[cfg(wcmp)]
         let marked = marking.begin();
+        let id = self.id().to_owned();
         let Self {
             template,
             path,
@@ -613,6 +614,7 @@ impl Prepared {
             .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
         let outbox = RefCell::default();
         Ok(WasmPlugin {
+            id,
             name,
             path,
             cached,

@@ -31,6 +31,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for LevelPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.level"
+    }
+
     fn name(&self) -> &str {
         "Level"
     }
@@ -332,7 +336,7 @@ impl Tool for LevelTool {
                 "square up",
             ],
             order: 50,
-            ..ToolAbout::new("Level")
+            ..ToolAbout::new("level", "Level")
         }
     }
 

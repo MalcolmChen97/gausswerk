@@ -322,7 +322,7 @@ mod tests {
             MenuAbout {
                 group: self.group,
                 order: self.order,
-                ..MenuAbout::new(self.name, Menu::Edit)
+                ..MenuAbout::new(self.name, self.name, Menu::Edit)
             }
         }
 

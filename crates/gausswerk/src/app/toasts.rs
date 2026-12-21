@@ -66,16 +66,16 @@ pub(super) enum Offer {
     /// Undo, for the edit that left the document at this revision: shown
     /// while nothing else has changed the document.
     Undo(u64),
-    /// Adjust, which opens the command panel of this title: for a run that
-    /// failed after its panel closed.
-    Adjust(String),
+    /// Adjust, which opens the panel of the command `id`, titled `title`:
+    /// for a run that failed after its panel closed.
+    Adjust { id: String, title: String },
 }
 
 /// What a click on a toast's button asks for.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Clicked {
     Undo,
-    /// Open the command panel of this title.
+    /// Open the panel of the command with this id.
     Adjust(String),
 }
 
@@ -293,11 +293,11 @@ fn offer_ui(ui: &mut egui::Ui, toast: &Toast, revision: Option<u64>) -> Option<C
         Some(Offer::Undo(made)) if Some(*made) == revision => {
             ui.button("Undo").clicked().then_some(Clicked::Undo)
         }
-        Some(Offer::Adjust(title)) => ui
+        Some(Offer::Adjust { id, title }) => ui
             .button("Adjust")
             .on_hover_text(format!("Open {title} to change its settings and try again"))
             .clicked()
-            .then(|| Clicked::Adjust(title.clone())),
+            .then(|| Clicked::Adjust(id.clone())),
         _ => None,
     }
 }

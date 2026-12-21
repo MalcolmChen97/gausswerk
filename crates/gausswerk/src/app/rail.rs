@@ -194,10 +194,10 @@ impl GausswerkApp {
                         .map(|&i| (&panels[i], &hints[i]))
                         .filter(|(p, _)| p.command() == Some(role))
                         .map(|(p, hint)| Button {
-                            member: Member::Command(p.title.clone()),
+                            member: Member::Command(p.id.clone()),
                             icon: p.icon.clone(),
                             label: command_name(&p.title),
-                            active: open == Some(p.title.as_str()),
+                            active: open == Some(p.id.as_str()),
                             command: true,
                             hint: hint.clone(),
                             role,

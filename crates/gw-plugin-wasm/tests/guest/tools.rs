@@ -525,7 +525,7 @@ impl Tool for BoxSelect {
     fn about(&self) -> ToolAbout<'_> {
         ToolAbout {
             shortcut: Some(egui::Key::Q),
-            ..ToolAbout::new("Box Select")
+            ..ToolAbout::new("box-select", "Box Select")
         }
     }
 
@@ -1162,12 +1162,15 @@ fn a_tools_settings_are_kept_between_sessions() {
     first.get_by_label("Hide instead").click();
     first.run();
     let mut saved = first.state().registry.save_settings();
-    assert_eq!(saved["tool/Erase Brush"], "1 20 1");
-    assert!(!saved.contains_key("tool/Mark Test"), "too large to keep");
+    assert_eq!(saved["tool/gausswerk.example/erase"], "1 20 1");
+    assert!(
+        !saved.contains_key("tool/gausswerk.example/marks"),
+        "too large to keep"
+    );
 
     // The next session: a new instance of the plugin, with the settings
     // (and a larger brush).
-    saved.insert("tool/Erase Brush".into(), "1 50 1".into());
+    saved.insert("tool/gausswerk.example/erase".into(), "1 50 1".into());
     let mut registry = Registry::default();
     registry.register(load(limits()).unwrap());
     registry.load_settings(&saved);
@@ -1197,7 +1200,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     // switch it off.
     let mut registry = Registry::default();
     registry.register(load(limits()).unwrap());
-    let garbled = [("tool/Erase Brush".to_owned(), "9 x".to_owned())].into();
+    let garbled = [("tool/gausswerk.example/erase".to_owned(), "9 x".to_owned())].into();
     registry.load_settings(&garbled);
     // Asked for, then read once answered (no frame hook runs here).
     let brush = |registry: &mut Registry| -> Option<String> {
@@ -1216,7 +1219,7 @@ fn a_tools_settings_are_kept_between_sessions() {
         brush.save_settings()
     };
     assert_eq!(brush(&mut registry).as_deref(), Some("1 20 0"));
-    let crashing = [("tool/Mark Test".to_owned(), String::new())].into();
+    let crashing = [("tool/gausswerk.example/marks".to_owned(), String::new())].into();
     registry.load_settings(&crashing);
     send_calls(&mut registry, &egui::Context::default(), None);
     let tools = registry.tools_mut();

@@ -37,6 +37,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for AttributesPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.attributes"
+    }
+
     fn name(&self) -> &str {
         "Select by Attributes"
     }
@@ -404,7 +408,7 @@ impl Panel for AttributePanel {
                 "transparent",
             ],
             order: 10,
-            ..PanelAbout::new(TITLE)
+            ..PanelAbout::new("attributes", TITLE)
         }
     }
 

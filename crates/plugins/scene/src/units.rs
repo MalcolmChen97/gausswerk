@@ -39,7 +39,7 @@ impl Panel for UnitsSection {
             description: "How many scene units make a meter: the scene's real-world size.",
             keywords: &["scale", "meters", "size", "units per meter", "real world"],
             order: 0,
-            ..PanelAbout::new("Units")
+            ..PanelAbout::new("units", "Units")
         }
     }
 

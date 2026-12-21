@@ -27,6 +27,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for SplatsToMeshPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.splats-to-mesh"
+    }
+
     fn name(&self) -> &str {
         "Splats to Mesh"
     }
@@ -379,7 +383,7 @@ impl Panel for MeshPanel {
                   simplify it.",
             keywords: &["mesh", "surface", "reconstruct", "convert", "meshing"],
             order: 20,
-            ..PanelAbout::new("Splats to Mesh")
+            ..PanelAbout::new("splats-to-mesh", "Splats to Mesh")
         }
     }
 

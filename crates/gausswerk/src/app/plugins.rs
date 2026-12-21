@@ -239,6 +239,45 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
+    /// Settings, project files and other plugins hold the ids, so each is
+    /// well formed and no two are the same.
+    #[test]
+    fn built_in_ids_are_well_formed_and_unique() {
+        let part = |p: &str| {
+            !p.is_empty()
+                && p.chars()
+                    .all(|c| matches!(c, 'a'..='z' | '0'..='9' | '-' | '_'))
+        };
+        let mut registry = super::registry();
+        let plugins: Vec<String> = registry.plugins().map(|p| p.id.to_owned()).collect();
+        let tools = registry.tools_mut().len();
+        let panels = registry.panels_mut().len();
+        let items = registry.menu_items_mut().len();
+        let lists: [(&str, Vec<String>); 4] = [
+            ("plugin", plugins),
+            ("tool", (0..tools).map(|i| registry.tool_id(i)).collect()),
+            ("panel", (0..panels).map(|i| registry.panel_id(i)).collect()),
+            (
+                "menu item",
+                (0..items).map(|i| registry.menu_item_id(i)).collect(),
+            ),
+        ];
+        for (kind, ids) in lists {
+            let mut seen = BTreeSet::new();
+            for id in ids {
+                let (plugin, item) = match id.split_once('/') {
+                    Some((plugin, item)) => (plugin, Some(item)),
+                    None => (id.as_str(), None),
+                };
+                let name = plugin.strip_prefix("gausswerk.");
+                assert!(name.is_some_and(part), "{kind} {id}: not gausswerk.<name>");
+                assert_eq!(item.is_some(), kind != "plugin", "{kind} {id}");
+                assert!(item.is_none_or(part), "{kind} {id}: not a well-formed id");
+                assert!(seen.insert(id.clone()), "two {kind}s have the id {id}");
+            }
+        }
+    }
+
     /// No component the repo keeps names the home folder of whoever built it:
     /// panic messages hold their source files' full paths, unless the build
     /// maps them (`remap` in `scripts/sync.sh`). Only the builder's own run

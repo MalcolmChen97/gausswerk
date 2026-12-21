@@ -16,10 +16,10 @@ impl GausswerkApp {
     /// gives way to the one the app starts on without applying what it had
     /// pending (the plugin is going), and its command or page closes; what
     /// it asked for is dropped when it comes. Its settings are kept, for a
-    /// version of it registered later. Returns the name of its tool that
+    /// version of it registered later. Returns the id of its tool that
     /// was active, if one was.
     pub(super) fn forget_plugin(&mut self, key: PluginKey) -> Option<String> {
-        let active_name = self.active_tool_name();
+        let active_id = self.session.shared.active_tool.clone();
         (self.plugins.settings).extend(self.registry.save_settings());
         let gone = self.registry.unregister(key)?;
         let was_active = self.tool.active.is_some();
@@ -32,14 +32,14 @@ impl GausswerkApp {
             None => false,
         });
         self.command_panel.forget(&gone);
-        let titles: Vec<String> = (panel_infos(&mut self.registry).into_iter())
-            .map(|p| p.title)
+        let ids: Vec<String> = (panel_infos(&mut self.registry).into_iter())
+            .map(|p| p.id)
             .collect();
-        let here = |title: &str| titles.iter().any(|t| t == title);
-        if self.command_panel.command().is_some_and(|t| !here(t)) {
+        let here = |id: &str| ids.iter().any(|p| p == id);
+        if self.command_panel.command().is_some_and(|id| !here(id)) {
             self.command_panel.close_command();
         }
-        if matches!(self.command_panel.page(), Some(Page::Panel(t)) if !here(t)) {
+        if matches!(self.command_panel.page(), Some(Page::Panel(id)) if !here(id)) {
             self.command_panel.close_page();
         }
         if let Some(i) = self.session.shared.splat_colors_panel {
@@ -73,6 +73,6 @@ impl GausswerkApp {
                 .events
                 .push(AppEvent::ToolChanged { tool: None }),
         }
-        active_name
+        active_id
     }
 }

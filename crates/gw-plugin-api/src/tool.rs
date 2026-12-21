@@ -209,9 +209,15 @@ pub enum StrokeResult<'a> {
 /// What a tool is ([`Tool::about`]): how the app names and shows it.
 /// Build it from [`ToolAbout::new`] with `..`, so a field added later
 /// keeps its default:
-/// `ToolAbout { icon: icons::LASSO, role: Role::Select, ..ToolAbout::new("Lasso Select") }`.
+/// `ToolAbout { icon: icons::LASSO, role: Role::Select, ..ToolAbout::new("lasso-select", "Lasso Select") }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolAbout<'a> {
+    /// What it's known by among its plugin's tools: lowercase letters,
+    /// digits, `-` and `_`, as "box-select". With the plugin's id before it
+    /// ([`crate::Plugin::id`], "gausswerk.select/box-select") it names the
+    /// tool to [`crate::EditorContext::set_tool`] and its saved settings, so it's the same in every version, whatever
+    /// [`Self::name`] becomes.
+    pub id: &'a str,
     /// Its name, shown in the UI and used as the undo label of its edits.
     pub name: &'a str,
     /// Its button's icon on the rail: one of [`icons`]. A wrench by
@@ -256,9 +262,10 @@ pub struct ToolAbout<'a> {
 }
 
 impl<'a> ToolAbout<'a> {
-    /// A tool named `name`, the rest at its defaults.
-    pub const fn new(name: &'a str) -> Self {
+    /// A tool known by `id` and named `name`, the rest at its defaults.
+    pub const fn new(id: &'a str, name: &'a str) -> Self {
         Self {
+            id,
             name,
             icon: icons::WRENCH,
             description: "",

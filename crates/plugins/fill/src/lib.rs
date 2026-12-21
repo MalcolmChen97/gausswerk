@@ -24,6 +24,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for FillPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.fill"
+    }
+
     fn name(&self) -> &str {
         "Fill Holes"
     }
@@ -114,7 +118,7 @@ impl Panel for FillPanel {
                   filled, unless you choose to fill along the edges too.",
             keywords: &["gaps", "patch", "repair", "inpaint"],
             order: 0,
-            ..PanelAbout::new("Fill Holes")
+            ..PanelAbout::new("fill-holes", "Fill Holes")
         }
     }
 

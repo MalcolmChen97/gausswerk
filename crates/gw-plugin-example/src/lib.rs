@@ -39,6 +39,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl Plugin for Example {
+    fn id(&self) -> &str {
+        "gausswerk.example-native"
+    }
+
     fn name(&self) -> &str {
         "Example plugin"
     }

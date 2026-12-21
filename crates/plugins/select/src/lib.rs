@@ -23,6 +23,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for SelectPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.select"
+    }
+
     fn name(&self) -> &str {
         "Selection Tools"
     }
@@ -160,7 +164,7 @@ impl Tool for BoxSelect {
             keywords: &["rectangle", "marquee"],
             shared_options: SharedOptions::SELECTION,
             order: 0,
-            ..ToolAbout::new("Box Select")
+            ..ToolAbout::new("box-select", "Box Select")
         }
     }
 
@@ -265,7 +269,7 @@ impl Tool for BrushSelect {
             keywords: &["circle", "paint selection"],
             shared_options: SharedOptions::SELECTION,
             order: 10,
-            ..ToolAbout::new("Brush Select")
+            ..ToolAbout::new("brush-select", "Brush Select")
         }
     }
 
@@ -394,7 +398,7 @@ impl Tool for LassoSelect {
             keywords: &["freehand", "polygon", "outline"],
             shared_options: SharedOptions::SELECTION,
             order: 20,
-            ..ToolAbout::new("Lasso Select")
+            ..ToolAbout::new("lasso-select", "Lasso Select")
         }
     }
 

@@ -25,6 +25,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for PrimitivesPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.primitives"
+    }
+
     fn name(&self) -> &str {
         "Primitives"
     }
@@ -435,7 +439,7 @@ impl Panel for PrimitivesPanel {
                 "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
             ],
             order: 0,
-            ..PanelAbout::new("Primitives")
+            ..PanelAbout::new("primitives", "Primitives")
         }
     }
 

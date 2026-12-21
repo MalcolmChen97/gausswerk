@@ -91,7 +91,15 @@ pub fn add_icons(fonts: &mut egui::FontDefinitions) {
 /// A bundle of features: the unit the app loads (each one behind a Cargo
 /// feature of the `gausswerk` crate) and lists in Help → Plugins.
 pub trait Plugin {
-    /// Human-readable name shown in the UI.
+    /// What it's known by, as `author.plugin`: lowercase letters, digits,
+    /// `-` and `_`, in two or more parts joined by dots (the built-in
+    /// plugins' are `gausswerk.crop` and so on). The ids of what it
+    /// registers start with it (`gausswerk.crop/volume`), and its settings
+    /// and its data in projects are kept by it, so it's the same in every
+    /// version of the plugin and no other plugin's.
+    fn id(&self) -> &str;
+
+    /// Human-readable name shown in the UI. It may change between versions.
     fn name(&self) -> &str;
 
     /// Adds the plugin's tools, panels, menu items and formats to `registry`.
@@ -158,7 +166,8 @@ pub enum AppEvent {
     /// on the web its file name. (An export leaves it unsaved, so it isn't
     /// one of these.)
     Saved { path: String },
-    /// Another tool became the active one, or none: `tool`, its name.
+    /// Another tool became the active one, or none: `tool`, its id, as
+    /// [`EditorContext::set_tool`] takes it.
     ToolChanged { tool: Option<String> },
 }
 

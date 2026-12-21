@@ -132,16 +132,31 @@ fn pages_open_in_place_of_the_sections() {
     // A command opens over the viewport, and the sections stay; a page
     // asked for then opens beside it, a section brings the sections back.
     open_panel(&mut harness, "Decimate");
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     harness.get_by_label("Uniform scale");
     shot(&mut harness, "command_panel");
     harness.state_mut().show_page(column::Page::History);
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     run_from_palette(&mut harness, "relit");
     harness.run_steps(2);
     assert!(harness.state().command_panel.page().is_none());
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     harness.get_by_label("Light baked in");
 
     // Hidden panels: the page floats.
@@ -262,19 +277,18 @@ fn the_divider_resizes_the_outliner() {
 fn pages_leave_out_sections_commands_and_the_outliner() {
     let mut registry = plugins::registry();
     let panels = panel_infos(&mut registry);
-    assert_eq!(column::outliner(&panels), Some("Layers"));
+    assert_eq!(column::outliner(&panels), Some("gausswerk.layers/layers"));
     let pages = column::pages(&panels);
     assert_eq!(pages[0], column::Page::History);
-    let has = |title: &str| pages.contains(&column::Page::Panel(title.into()));
-    assert!(column::is_command(&panels, "Decimate"));
-    assert!(!has("Decimate"));
-    assert!(column::is_section(&panels, "Placement"));
-    assert!(!has("Placement"));
-    assert!(!has("Layers"));
+    let has = |id: &str| pages.contains(&column::Page::Panel(id.into()));
+    assert!(column::is_command(&panels, "gausswerk.decimate/decimate"));
+    assert!(!has("gausswerk.decimate/decimate"));
+    assert!(column::is_section(&panels, "gausswerk.transform/placement"));
+    assert!(!has("gausswerk.transform/placement"));
+    assert!(!has("gausswerk.layers/layers"));
     // The Scene's lighting is sections of the Scene.
-    assert!(column::is_section(&panels, "Sun"));
-    assert!(!has("Sun"));
-    assert!(!has("Lighting"));
+    assert!(column::is_section(&panels, "gausswerk.lighting/sun"));
+    assert!(!has("gausswerk.lighting/sun"));
 }
 
 /// The options bar holds only the active tool's options; the view bar,

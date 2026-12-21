@@ -118,7 +118,7 @@ impl GausswerkApp {
     fn pick(&mut self, picked: Option<Member>) {
         match picked {
             Some(Member::Tool(i)) => self.set_tool(Some(i)),
-            Some(Member::Command(title)) => self.show_panel(&title),
+            Some(Member::Command(id)) => self.show_panel(&id),
             Some(Member::Action(name)) => self.run_rail_action(&name),
             None => {}
         }

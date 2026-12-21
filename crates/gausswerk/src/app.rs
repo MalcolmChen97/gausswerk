@@ -603,7 +603,7 @@ impl GausswerkApp {
         let failed_here = end
             .failed_command
             .as_deref()
-            .is_some_and(|title| self.command_panel.command() == Some(title));
+            .is_some_and(|id| self.command_panel.command() == Some(id));
         if failed_here {
             self.command_panel.failed = Some(end.message.clone());
         }
@@ -622,8 +622,10 @@ impl GausswerkApp {
         }
         if let Some(revision) = end.edited {
             self.toasts.offer(toasts::Offer::Undo(revision));
-        } else if let Some(title) = end.failed_command.filter(|_| !failed_here) {
-            self.toasts.offer(toasts::Offer::Adjust(title));
+        } else if let Some(id) = end.failed_command.filter(|_| !failed_here) {
+            let panels = panel_infos(&mut self.registry);
+            let title = column::Page::Panel(id.clone()).title(&panels).to_owned();
+            self.toasts.offer(toasts::Offer::Adjust { id, title });
         }
     }
 
@@ -832,8 +834,7 @@ impl GausswerkApp {
             }
         }
         self.tool.active = tool;
-        self.session.shared.active_tool =
-            tool.map(|i| self.registry.tools_mut()[i].about().name.to_owned());
+        self.session.shared.active_tool = tool.map(|i| self.registry.tool_id(i));
         self.session.events.push(AppEvent::ToolChanged {
             tool: self.session.shared.active_tool.clone(),
         });
@@ -845,20 +846,15 @@ impl GausswerkApp {
         }
     }
 
-    /// Picks the tool named `name` (`EditorContext::set_tool`), or none.
-    fn set_tool_named(&mut self, name: Option<&str>) {
-        let Some(name) = name else {
+    /// Picks the tool `id` (`EditorContext::set_tool`), or none.
+    fn set_tool_with_id(&mut self, id: Option<&str>) {
+        let Some(id) = id else {
             self.set_tool(None);
             return;
         };
-        match self
-            .registry
-            .tools_mut()
-            .iter()
-            .position(|t| t.about().name == name)
-        {
+        match self.registry.tool_with_id(id) {
             Some(i) => self.set_tool(Some(i)),
-            None => log::warn!("no tool is named {name:?}: the active tool stays"),
+            None => log::warn!("no tool has the id {id:?}: the active tool stays"),
         }
     }
 
@@ -1158,10 +1154,12 @@ fn pick_save(name: &str, (description, extension): (&str, &str)) -> Option<std::
 }
 
 fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo> {
-    registry
-        .panels_mut()
-        .iter()
-        .map(|p| column::PanelInfo {
+    let ids: Vec<String> = (0..registry.panels_mut().len())
+        .map(|i| registry.panel_id(i))
+        .collect();
+    (registry.panels_mut().iter().zip(ids))
+        .map(|(p, id)| column::PanelInfo {
+            id,
             title: p.about().name.to_owned(),
             kind: p.about().kind,
             order: p.about().order,

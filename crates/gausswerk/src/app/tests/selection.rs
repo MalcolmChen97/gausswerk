@@ -276,7 +276,12 @@ fn the_selection_bar_suggests_the_commands_that_fit() {
     shot(&mut harness, "selection_bar_commands");
     harness.get_by_label(decimate).click();
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     // Nothing selected: no bar, no suggestions.
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.run_steps(2);
@@ -856,7 +861,10 @@ fn select_by_attributes_combines_rules_live() {
     }
     let mut harness = or_skip!(harness_with(cloud));
     let panels = panel_infos(&mut harness.state_mut().registry);
-    assert!(column::is_command(&panels, "Select by Attributes"));
+    assert!(column::is_command(
+        &panels,
+        "gausswerk.attributes/attributes"
+    ));
     open_panel(&mut harness, "Select by Attributes");
     // The histograms are counted on the GPU and narrowed in a few rounds.
     for _ in 0..20 {

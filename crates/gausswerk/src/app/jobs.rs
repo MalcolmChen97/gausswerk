@@ -102,7 +102,7 @@ enum Task {
 struct Running {
     name: String,
     handle: JobHandle,
-    /// The command whose run started it, by title ([`Jobs::note_command`]).
+    /// The command whose run started it, by id ([`Jobs::note_command`]).
     command: Option<String>,
     task: Task,
     /// The document as it was when the job started, which its edit is made
@@ -127,7 +127,7 @@ pub(super) struct Finished {
     pub message: String,
     /// Whether it was done, failed or was cancelled.
     pub notice: super::toasts::Notice,
-    /// The command whose run it was, by title, if it failed.
+    /// The command whose run it was, by id, if it failed.
     pub failed_command: Option<String>,
 }
 
@@ -137,11 +137,11 @@ impl Jobs {
         self.running.as_ref().map(|r| (r.name.as_str(), &r.handle))
     }
 
-    /// Notes that the running job is the run of the command `title`, if no
+    /// Notes that the running job is the run of the command `id`, if no
     /// command was noted for it yet.
-    pub(super) fn note_command(&mut self, title: &str) {
+    pub(super) fn note_command(&mut self, id: &str) {
         if let Some(running) = &mut self.running {
-            running.command.get_or_insert_with(|| title.to_owned());
+            running.command.get_or_insert_with(|| id.to_owned());
         }
     }
 

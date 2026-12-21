@@ -1,7 +1,7 @@
 //! Data plugins keep in the document: per layer ([`crate::Layer::plugin_data`])
 //! and for the whole scene ([`Snapshot::plugin_data`](crate::Snapshot::plugin_data)). Each value is
 //! a string the plugin encodes as it likes (plain text, JSON, ...), under a
-//! key that starts with the plugin's name, such as `"example/note"`.
+//! key that starts with the plugin's id, such as `"someone.notes/note"`.
 //! Projects save it, and [`Edit::SetPluginData`](crate::Edit::SetPluginData)
 //! changes it as an undoable edit.
 

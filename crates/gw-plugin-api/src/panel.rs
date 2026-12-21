@@ -150,10 +150,16 @@ pub struct SectionRow {
 /// What a panel is ([`Panel::about`]): how the app names and shows it,
 /// and where. Build it from [`PanelAbout::new`] with `..`, so a field added
 /// later keeps its default:
-/// `PanelAbout { kind: PanelKind::Command(Role::CleanUp), ..PanelAbout::new("Fill Holes") }`.
+/// `PanelAbout { kind: PanelKind::Command(Role::CleanUp), ..PanelAbout::new("fill", "Fill Holes") }`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PanelAbout<'a> {
-    /// Its title, which also names it to [`crate::ToolAction::ShowPanel`].
+    /// What it's known by among its plugin's panels: lowercase letters,
+    /// digits, `-` and `_`, as "box-select". With the plugin's id before it
+    /// ([`crate::Plugin::id`], "gausswerk.select/box-select") it names the
+    /// panel to [`crate::EditorContext::show_panel`] and its saved settings, so it's the same in every version, whatever
+    /// [`Self::name`] becomes.
+    pub id: &'a str,
+    /// Its title.
     pub name: &'a str,
     /// What it is, which says where the app shows it. A page by default.
     pub kind: PanelKind,
@@ -183,9 +189,10 @@ pub struct PanelAbout<'a> {
 }
 
 impl<'a> PanelAbout<'a> {
-    /// A page titled `name`, the rest at its defaults.
-    pub const fn new(name: &'a str) -> Self {
+    /// A page known by `id` and titled `name`, the rest at its defaults.
+    pub const fn new(id: &'a str, name: &'a str) -> Self {
         Self {
+            id,
             name,
             kind: PanelKind::Page,
             order: i32::MAX,

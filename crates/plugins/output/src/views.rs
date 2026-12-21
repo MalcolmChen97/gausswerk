@@ -43,7 +43,7 @@ impl MenuItem for SaveView {
                           render from.",
             keywords: &["bookmark", "camera", "viewpoint", "shot", "remember"],
             order: 300,
-            ..MenuAbout::new("Save View", Menu::View)
+            ..MenuAbout::new("save-view", "Save View", Menu::View)
         }
     }
 
@@ -204,7 +204,7 @@ impl Panel for ViewSection {
                 "perspective",
             ],
             order: 0,
-            ..PanelAbout::new("Viewpoint")
+            ..PanelAbout::new("viewpoint", "Viewpoint")
         }
     }
 

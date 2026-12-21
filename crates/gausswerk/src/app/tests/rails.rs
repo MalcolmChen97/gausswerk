@@ -49,7 +49,12 @@ fn every_tool_and_command_has_a_button_on_its_rail() {
     harness.run_steps(2);
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     assert_eq!(
         harness.state_mut().active_tool_name().as_deref(),
         Some("Lasso Select")
@@ -235,7 +240,12 @@ fn the_commands_rail_folds_in_a_short_window() {
     shot(&mut harness, "commands_folded");
     harness.get_by_label("Decimate…").click();
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     assert!(harness.query_by_label("Fill Holes…").is_none());
     harness.get_by_label(rail::COMMANDS).click();
     harness.run_steps(2);
@@ -243,7 +253,12 @@ fn the_commands_rail_folds_in_a_short_window() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     assert!(harness.query_by_label("Fill Holes…").is_none());
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
 }
 
 /// The command panel at the viewport's lower left, right of the rail:
@@ -309,7 +324,12 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     // Undone, its result is gone: it's set up again, its settings showing.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.run_steps(3);
-    assert!(harness.state().command_panel.is_open("Primitives"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.primitives/primitives")
+    );
     assert_eq!(doc(&harness).layers().len(), 1);
     assert!(harness.query_by_label(&applied).is_none());
     harness.get_by_label("Create Plane Enter");
@@ -320,25 +340,53 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(harness.query_by_label("Create Plane Enter").is_none());
     harness.get_by_label("Close Esc").click();
     harness.run_steps(2);
-    assert!(!harness.state().command_panel.is_open("Primitives"));
+    assert!(
+        !harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.primitives/primitives")
+    );
 
     // Opening another command closes the open one.
     open_panel(&mut harness, "Primitives");
     open_panel(&mut harness, "Decimate");
-    assert!(!harness.state().command_panel.is_open("Primitives"));
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        !harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.primitives/primitives")
+    );
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
 
     // Escape closes it (the tool has nothing to cancel), F4 opens it again,
     // and the palette offers it first, then the commands opened last.
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
-    assert!(!harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        !harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     key(&mut harness, Key::F4, Modifiers::NONE);
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     assert_eq!(
         harness.state().command_panel.recent,
-        ["Decimate", "Primitives"]
+        [
+            "gausswerk.decimate/decimate",
+            "gausswerk.primitives/primitives"
+        ]
     );
     key(&mut harness, Key::K, Modifiers::COMMAND);
     harness.run_steps(3);
@@ -349,7 +397,12 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     key(&mut harness, Key::Escape, Modifiers::NONE);
     harness.run_steps(2);
     assert!(!harness.state().palette.is_open());
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
 }
 
 /// A command whose run fails once `gate` lets it.
@@ -361,7 +414,7 @@ impl gw_plugin_api::Panel for Failing {
     fn about(&self) -> gw_plugin_api::PanelAbout<'_> {
         gw_plugin_api::PanelAbout {
             kind: gw_plugin_api::PanelKind::Command(gw_plugin_api::Role::More),
-            ..gw_plugin_api::PanelAbout::new("Failing")
+            ..gw_plugin_api::PanelAbout::new("failing", "Failing")
         }
     }
 
@@ -418,10 +471,15 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
     gate.wait();
     finish_job(&mut harness);
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Primitives"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.primitives/primitives")
+    );
     harness.get_by_label("Adjust").click();
     harness.run_steps(2);
-    assert!(harness.state().command_panel.is_open("Failing"));
+    assert!(harness.state().command_panel.is_open("failing"));
     harness.get_by_label("Fail Enter");
     assert_eq!(harness.state().toasts.messages().len(), 2);
 

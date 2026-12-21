@@ -320,6 +320,8 @@ fn deadline(store: &mut Store<State>, ticks: u64) {
 
 /// A component loaded by [`PluginHost::load`] or [`Prepared::start`].
 pub struct WasmPlugin {
+    /// [`Prepared::id`].
+    id: String,
     name: String,
     path: PathBuf,
     /// Its compiled code came from the cache.
@@ -420,6 +422,10 @@ impl WasmPlugin {
 }
 
 impl Plugin for WasmPlugin {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
     fn name(&self) -> &str {
         &self.name
     }
@@ -437,8 +443,8 @@ impl Plugin for WasmPlugin {
             });
         }
         for info in &registered.panels {
-            // The app tells panels apart by title, so one already taken
-            // (by the app or another plugin) gets the plugin's name.
+            // Lists show a panel's title alone, so one already taken (by the
+            // app or another plugin) gets the plugin's name.
             let taken = |registry: &mut Registry, title: &str| {
                 registry
                     .panels_mut()
@@ -534,7 +540,7 @@ impl MenuItem for WasmMenuItem {
                 self.instance.broken().or(why)
             }
             .unwrap_or_default(),
-            ..MenuAbout::new(&self.spec.look.label, self.spec.menu)
+            ..MenuAbout::new(&self.spec.id, &self.spec.look.label, self.spec.menu)
         }
     }
 

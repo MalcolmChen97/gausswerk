@@ -4,11 +4,12 @@
 
 use eframe::egui;
 use gw_plugin_api::{
-    Asker, OverlayContext, Panel, PanelKind, ScenePainter, ToolAction, ToolContext, ViewInfo,
+    Asker, OverlayContext, PanelKind, ScenePainter, ToolAction, ToolContext, ViewInfo,
 };
 
-use super::GausswerkApp;
+use super::column::PanelInfo;
 use super::command_panel::CommandPanel;
+use super::{GausswerkApp, panel_infos};
 use crate::theme::Theme;
 use crate::viewport;
 
@@ -532,10 +533,9 @@ impl GausswerkApp {
             return;
         };
         let sections_shown = self.sections_shown();
-        let open =
-            self.registry.panels_mut().get(i).is_some_and(|panel| {
-                panel_open(panel.as_ref(), sections_shown, &self.command_panel)
-            });
+        let open = panel_infos(&mut self.registry)
+            .get(i)
+            .is_some_and(|panel| panel_open(panel, sections_shown, &self.command_panel));
         if !open {
             self.session.shared.splat_colors = None;
             self.session.shared.splat_colors_panel = None;
@@ -560,8 +560,9 @@ impl GausswerkApp {
             (view, camera),
         );
         let sections_shown = self.sections_shown();
-        for panel in self.registry.panels_mut() {
-            let open = panel_open(panel.as_ref(), sections_shown, &self.command_panel);
+        let infos = panel_infos(&mut self.registry);
+        for (panel, info) in self.registry.panels_mut().iter_mut().zip(&infos) {
+            let open = panel_open(info, sections_shown, &self.command_panel);
             // `with_open` takes the context by value; the assignment hands
             // it back to `ctx`.
             ctx = ctx.with_open(open);
@@ -766,10 +767,10 @@ fn shadowed(ui: &mut egui::Ui, text: impl Into<egui::WidgetText>, wrap: bool) ->
 /// Whether `panel` is open ([`OverlayContext::is_open`]): a section while
 /// the sections show, a page while it's open in their place, a command
 /// while its panel shows.
-fn panel_open(panel: &dyn Panel, sections_shown: bool, command_panel: &CommandPanel) -> bool {
-    if matches!(panel.about().kind, PanelKind::Section(_)) {
+fn panel_open(panel: &PanelInfo, sections_shown: bool, command_panel: &CommandPanel) -> bool {
+    if panel.is_section() {
         sections_shown
     } else {
-        command_panel.is_open(panel.about().name)
+        command_panel.is_open(&panel.id)
     }
 }

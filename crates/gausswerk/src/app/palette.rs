@@ -290,10 +290,14 @@ impl GausswerkApp {
         let commands: Vec<bool> = (0..self.registry.tools_mut().len())
             .map(|i| self.tool_action(i).is_some())
             .collect();
+        let ids: Vec<String> = (0..commands.len())
+            .map(|i| self.registry.tool_id(i))
+            .collect();
         let tools = self.registry.tools_mut();
         for i in rail::tool_order(tools) {
             let tool = &tools[i];
             let name = tool.about().name;
+            let id = &ids[i];
             out.push(
                 Entry {
                     keys: tool.about().shortcut.map(|k| k.name().to_owned()),
@@ -302,7 +306,7 @@ impl GausswerkApp {
                         .map(str::to_owned)
                         .or_else(|| tool.instructions()),
                     ..Entry::new(
-                        format!("tool/{name}"),
+                        format!("tool/{id}"),
                         name,
                         rail::place(tool.about().role, commands[i]),
                         tool.about().icon,
@@ -338,18 +342,22 @@ impl GausswerkApp {
                     Some("The undo history: click a step to go back to it".to_owned()),
                     vec!["undo".into(), "redo".into(), "steps".into()],
                 ),
-                Page::Panel(title) => panels
+                Page::Panel(id) => panels
                     .iter()
-                    .position(|p| p.title == *title)
+                    .position(|p| p.id == *id)
                     .map(|i| hints[i].clone())
                     .unwrap_or_default(),
             };
-            let title = page.title().to_owned();
+            let title = page.title(&panels).to_owned();
+            let id = match &page {
+                Page::History => "history",
+                Page::Panel(id) => id,
+            };
             out.push(Entry {
                 hint,
                 keywords,
                 ..Entry::new(
-                    format!("panel/{title}"),
+                    format!("panel/{id}"),
                     title,
                     "Page",
                     page.icon(&panels),
@@ -365,11 +373,11 @@ impl GausswerkApp {
                 hint: hint.clone(),
                 keywords: keywords.clone(),
                 ..Entry::new(
-                    format!("panel/{}", panel.title),
+                    format!("panel/{}", panel.id),
                     panel.title.clone(),
                     "Section",
                     &panel.icon,
-                    Action::Page(Page::Panel(panel.title.clone())),
+                    Action::Page(Page::Panel(panel.id.clone())),
                 )
             });
         }
@@ -381,11 +389,11 @@ impl GausswerkApp {
                 hint: hint.clone(),
                 keywords: keywords.clone(),
                 ..Entry::new(
-                    format!("panel/{}", panel.title),
+                    format!("panel/{}", panel.id),
                     panel.title.clone(),
                     rail::place(role, true),
                     &panel.icon,
-                    Action::Page(Page::Panel(panel.title.clone())),
+                    Action::Page(Page::Panel(panel.id.clone())),
                 )
             });
         }
@@ -398,6 +406,9 @@ impl GausswerkApp {
         let camera = self.camera_focus();
         let busy = self.busy();
         let editor = self.session.context(busy, camera, &mut self.frame_actions);
+        let ids: Vec<String> = (0..self.registry.menu_items_mut().len())
+            .map(|i| self.registry.menu_item_id(i))
+            .collect();
         let items = self.registry.menu_items_mut();
         for i in super::menus::item_order(items) {
             let item = &items[i];
@@ -411,6 +422,7 @@ impl GausswerkApp {
                 ),
             };
             let name = item.about().name.trim_end_matches('…');
+            let id = &ids[i];
             let enabled = editor.as_ref().is_some_and(|e| item.enabled(e));
             let mut entry = Entry {
                 keys: super::menus::item_shortcut(item.as_ref()).map(|s| ctx.format_shortcut(&s)),
@@ -418,13 +430,7 @@ impl GausswerkApp {
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned),
                 checked: editor.as_ref().and_then(|e| item.checked(e)),
-                ..Entry::new(
-                    format!("menu/{name}"),
-                    name,
-                    place,
-                    icon,
-                    Action::MenuItem(i),
-                )
+                ..Entry::new(format!("menu/{id}"), name, place, icon, Action::MenuItem(i))
             }
             .keywords(item.about().keywords);
             if !enabled {
@@ -614,12 +620,11 @@ impl GausswerkApp {
         if !self.palette.query.trim().is_empty() {
             return None;
         }
-        let title = self.last_command()?;
+        let page = Page::Panel(self.last_command()?);
         let panels = panel_infos(&mut self.registry);
-        let page = Page::Panel(title.clone());
         let entry = Entry::new(
             REPEAT_ID.to_owned(),
-            format!("Repeat {title}"),
+            format!("Repeat {}", page.title(&panels)),
             "Last command",
             page.icon(&panels),
             Action::Page(page),

@@ -61,7 +61,7 @@ impl MenuItem for NewPath {
                 "video",
             ],
             order: 310,
-            ..MenuAbout::new("New Camera Path", Menu::View)
+            ..MenuAbout::new("new-camera-path", "New Camera Path", Menu::View)
         }
     }
 
@@ -647,7 +647,7 @@ impl Panel for PathSection {
                 "fly-through",
             ],
             order: 0,
-            ..PanelAbout::new("Keys")
+            ..PanelAbout::new("keys", "Keys")
         }
     }
 

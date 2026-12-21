@@ -20,6 +20,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for ViewMenuPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.view-menu"
+    }
+
     fn name(&self) -> &str {
         "View Menu"
     }
@@ -31,6 +35,7 @@ impl gw_plugin_api::Plugin for ViewMenuPlugin {
 
 pub(crate) fn register(registry: &mut Registry) {
     registry.register_menu_item(CameraItem {
+        id: "frame-selection",
         name: "Frame Selection",
         group: "frame",
         order: 0,
@@ -47,6 +52,7 @@ pub(crate) fn register(registry: &mut Registry) {
         }),
     });
     registry.register_menu_item(CameraItem {
+        id: "frame-scene",
         name: "Frame Scene",
         group: "frame",
         order: 10,
@@ -63,6 +69,7 @@ pub(crate) fn register(registry: &mut Registry) {
     });
     registry.register_menu_item(Orthographic);
     registry.register_menu_item(Toggle {
+        id: "mip-splatting-filter",
         name: "Mip-Splatting Filter",
         order: 110,
         key: Key::M,
@@ -70,6 +77,7 @@ pub(crate) fn register(registry: &mut Registry) {
         setting: |view| &mut view.mip_filter,
     });
     registry.register_menu_item(Toggle {
+        id: "splat-rings",
         name: "Splat Rings",
         order: 120,
         key: Key::O,
@@ -78,6 +86,7 @@ pub(crate) fn register(registry: &mut Registry) {
     });
     for (k, side) in (0..).zip(StandardView::ALL) {
         registry.register_menu_item(CameraItem {
+            id: view_id(side),
             name: side.label(),
             group: "views",
             order: 200 + 10 * k,
@@ -89,6 +98,18 @@ pub(crate) fn register(registry: &mut Registry) {
             camera_move: CameraMove::Look(side),
             bar: None,
         });
+    }
+}
+
+/// The id of the item for `side`.
+fn view_id(side: StandardView) -> &'static str {
+    match side {
+        StandardView::Front => "front",
+        StandardView::Back => "back",
+        StandardView::Left => "left",
+        StandardView::Right => "right",
+        StandardView::Top => "top",
+        StandardView::Bottom => "bottom",
     }
 }
 
@@ -106,6 +127,7 @@ fn looks_from(side: StandardView) -> &'static str {
 
 /// Moves the camera.
 struct CameraItem {
+    id: &'static str,
     name: &'static str,
     group: &'static str,
     /// Its place in the menu ([`MenuAbout::order`]).
@@ -133,7 +155,7 @@ impl MenuItem for CameraItem {
             selection_bar: self.bar,
             description: self.description,
             keywords: self.keywords,
-            ..MenuAbout::new(self.name, Menu::View)
+            ..MenuAbout::new(self.id, self.name, Menu::View)
         }
     }
 
@@ -157,7 +179,7 @@ impl MenuItem for Orthographic {
             order: 100,
             shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num5)),
             description: "Shows the scene without perspective: things farther away aren't smaller.",
-            ..MenuAbout::new("Orthographic", Menu::View)
+            ..MenuAbout::new("orthographic", "Orthographic", Menu::View)
         }
     }
 
@@ -176,6 +198,7 @@ impl MenuItem for Orthographic {
 
 /// Turns one of the [`ViewSettings`] on and off.
 struct Toggle {
+    id: &'static str,
     name: &'static str,
     /// Its place in the menu ([`MenuAbout::order`]).
     order: i32,
@@ -194,7 +217,7 @@ impl MenuItem for Toggle {
             order: self.order,
             shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, self.key)),
             description: self.hint,
-            ..MenuAbout::new(self.name, Menu::View)
+            ..MenuAbout::new(self.id, self.name, Menu::View)
         }
     }
 

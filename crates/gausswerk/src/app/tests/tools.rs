@@ -65,7 +65,9 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
 
     // With nothing selected, a box goes to the camera's target. (The
     // command opened again makes another rather than updating the plane.)
-    harness.state_mut().show_panel("Primitives");
+    harness
+        .state_mut()
+        .show_panel("gausswerk.primitives/primitives");
     harness.run_steps(2);
     harness.get_by_label("Box").click();
     harness.step();
@@ -430,7 +432,7 @@ fn real_splats_decimate() {
         }
         harness.step();
         eprintln!("{:.2?}: {}", t.elapsed(), harness.state().toasts.status);
-        close_command(&mut harness, "Decimate");
+        close_command(&mut harness, "gausswerk.decimate/decimate");
         // The job's notice lies over the viewport the views are measured in.
         let notices: Vec<String> = harness
             .state()

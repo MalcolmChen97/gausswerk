@@ -39,7 +39,7 @@ impl Panel for LookSection {
             description: "The active layer's hue, saturation, brightness and opacity.",
             keywords: &["color", "hue", "saturation", "brightness", "opacity"],
             order: 0,
-            ..PanelAbout::new("Look")
+            ..PanelAbout::new("look", "Look")
         }
     }
 
@@ -136,7 +136,7 @@ impl Panel for LightSection {
             icon: icons::LIGHTBULB,
             description: "How the active layer takes part in lighting: contact shadows and relighting.",
             keywords: &["shadows", "relit", "relight", "baked", "contact shadows"],
-            ..PanelAbout::new("Light")
+            ..PanelAbout::new("light", "Light")
         }
     }
 

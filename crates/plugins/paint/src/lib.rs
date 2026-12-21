@@ -44,6 +44,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for PaintPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.paint"
+    }
+
     fn name(&self) -> &str {
         "Paint"
     }
@@ -654,7 +658,7 @@ impl Tool for PaintTool {
             // The highlight would hide the colors being painted.
             shows_selection: false,
             order: 0,
-            ..ToolAbout::new("Paint")
+            ..ToolAbout::new("paint", "Paint")
         }
     }
 

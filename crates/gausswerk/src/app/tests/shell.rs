@@ -79,7 +79,7 @@ fn tools_settings_are_saved_with_the_ui_state() {
     // Settings of a plugin this build doesn't have stay for when it's back.
     app.plugins
         .settings
-        .insert("panel/Elsewhere".into(), "kept".into());
+        .insert("panel/some.one/elsewhere".into(), "kept".into());
     let brush = app
         .registry
         .tools_mut()
@@ -90,10 +90,10 @@ fn tools_settings_are_saved_with_the_ui_state() {
     let mut storage = MemoryStorage::default();
     eframe::App::save(app, &mut storage);
     let saved: Persisted = eframe::get_value(&storage, STORAGE_KEY).expect("saved");
-    let settings = saved.plugin_settings.0.expect("settings");
-    assert_eq!(settings["tool/Brush Select"], "40");
-    assert_eq!(settings["panel/Elsewhere"], "kept");
-    assert!(settings.contains_key("tool/Paint"));
+    let settings = saved.item_settings.0.expect("settings");
+    assert_eq!(settings["tool/gausswerk.select/brush-select"], "40");
+    assert_eq!(settings["panel/some.one/elsewhere"], "kept");
+    assert!(settings.contains_key("tool/gausswerk.paint/paint"));
 }
 
 /// Before a file is open, the viewport says how to open one and lists the
@@ -174,11 +174,19 @@ fn the_command_palette_finds_tools_panels_and_menu_items() {
         Some(&column::Page::History)
     );
     run_from_palette(&mut harness, "reduce");
-    assert!(harness.state().command_panel.is_open("Decimate"));
+    assert!(
+        harness
+            .state()
+            .command_panel
+            .is_open("gausswerk.decimate/decimate")
+    );
     // A menu item, by words of its name; it's remembered as recent.
     run_from_palette(&mut harness, "select all");
     assert_eq!(selected(&harness), 10_000);
-    assert_eq!(harness.state().palette.recent[0], "menu/Select All");
+    assert_eq!(
+        harness.state().palette.recent[0],
+        "menu/gausswerk.edit-menu/select-all"
+    );
     // Escape closes it without running anything, and the tool stays.
     key(&mut harness, Key::K, Modifiers::COMMAND);
     harness.event(Event::Text("invert".into()));

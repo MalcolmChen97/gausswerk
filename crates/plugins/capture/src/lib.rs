@@ -35,6 +35,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for CapturePlugin {
+    fn id(&self) -> &str {
+        "gausswerk.capture"
+    }
+
     fn name(&self) -> &str {
         "Capture"
     }
@@ -312,7 +316,7 @@ impl Panel for CapturePanel {
                   attaches one, in the desktop app.",
             keywords: &["colmap", "cameras", "images", "photos", "dataset"],
             order: 0,
-            ..PanelAbout::new("Capture")
+            ..PanelAbout::new("capture", "Capture")
         }
     }
 
@@ -540,7 +544,7 @@ impl MenuItem for AttachCapture {
                           sparse points, depth and normal priors.",
             why_disabled: "Make a splat layer active (desktop app only).",
             order: 0,
-            ..MenuAbout::new("Attach Capture (COLMAP)…", Menu::File)
+            ..MenuAbout::new("attach-capture", "Attach Capture (COLMAP)…", Menu::File)
         }
     }
 

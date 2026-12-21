@@ -15,6 +15,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for ScenePlugin {
+    fn id(&self) -> &str {
+        "gausswerk.scene"
+    }
+
     fn name(&self) -> &str {
         "Scene"
     }

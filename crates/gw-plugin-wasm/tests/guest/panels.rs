@@ -276,7 +276,7 @@ fn a_panels_settings_are_kept_between_sessions() {
     first.get_by_label("Show").click();
     first.run();
     let saved = first.state().registry.save_settings();
-    let mine = &saved["panel/Opacity Filter"];
+    let mine = &saved["panel/gausswerk.example/filter"];
     assert!(mine.starts_with("1 0.1 0 1 "), "{mine}");
 
     // The next session: a new instance of the plugin, with the settings.
@@ -294,7 +294,11 @@ fn a_panels_settings_are_kept_between_sessions() {
     let plugin = load(limits()).unwrap();
     let mut registry = Registry::default();
     registry.register(plugin);
-    let garbled = [("panel/Opacity Filter".to_owned(), "9 x".to_owned())].into();
+    let garbled = [(
+        "panel/gausswerk.example/filter".to_owned(),
+        "9 x".to_owned(),
+    )]
+    .into();
     registry.load_settings(&garbled);
     let mut other = harness(App {
         registry,

@@ -320,7 +320,7 @@ impl Panel for RenderVideoPanel {
                 "flythrough",
             ],
             order: 10,
-            ..PanelAbout::new("Render Video")
+            ..PanelAbout::new("render-video", "Render Video")
         }
     }
 

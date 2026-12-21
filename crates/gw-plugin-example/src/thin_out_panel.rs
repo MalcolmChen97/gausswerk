@@ -60,7 +60,7 @@ impl Panel for ThinOutPanel {
             // command panel over the viewport.
             kind: PanelKind::Command(Role::CleanUp),
             icon: icons::MAGIC_WAND,
-            ..PanelAbout::new("Thin Out")
+            ..PanelAbout::new("thin-out", "Thin Out")
         }
     }
 

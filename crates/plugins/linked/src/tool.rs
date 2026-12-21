@@ -282,7 +282,7 @@ impl Tool for SeparateTool {
                 "foreground",
             ],
             order: 40,
-            ..ToolAbout::new("Separate")
+            ..ToolAbout::new("separate", "Separate")
         }
     }
 

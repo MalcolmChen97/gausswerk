@@ -197,7 +197,8 @@ pub enum ToolAction {
         colors: Option<ShaderColors>,
         by: Option<Asker>,
     },
-    /// Open the panel with this title and bring it to the front.
+    /// Open the panel with this id ([`EditorContext::show_panel`]) and bring
+    /// it to the front.
     ShowPanel(String),
     /// Show a file dialog and open the file chosen.
     OpenDialog(OpenMode),
@@ -208,8 +209,8 @@ pub enum ToolAction {
     Say(String),
     /// Show a notice at the viewport's bottom (a toast).
     Notify(Notice, String),
-    /// Make the tool with this name the active one (`None`: no tool), as
-    /// picking it on the tools rail does.
+    /// Make the tool with this id ([`EditorContext::set_tool`]) the active
+    /// one (`None`: no tool), as picking it on the tools rail does.
     SetTool(Option<String>),
     /// Move the camera.
     MoveCamera(CameraMove),
@@ -391,10 +392,10 @@ impl<'a> EditorContext<'a> {
         self
     }
 
-    /// For the app: the active tool's name ([`Self::active_tool`]).
+    /// For the app: the active tool's id ([`Self::active_tool`]).
     #[must_use]
-    pub fn with_active_tool(mut self, name: Option<&'a str>) -> Self {
-        self.active_tool = name;
+    pub fn with_active_tool(mut self, id: Option<&'a str>) -> Self {
+        self.active_tool = id;
         self
     }
 
@@ -522,7 +523,7 @@ impl<'a> EditorContext<'a> {
         self.pasted
     }
 
-    /// The name of the active tool, if any ([`Self::set_tool`]).
+    /// The id of the active tool, if any, as [`Self::set_tool`] takes it.
     pub fn active_tool(&self) -> Option<&'a str> {
         self.active_tool
     }
@@ -695,9 +696,11 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::RequestHistograms(request));
     }
 
-    /// Opens the panel titled `title` (any plugin's), or brings it to the front.
-    pub fn show_panel(&mut self, title: impl Into<String>) {
-        self.actions.push(ToolAction::ShowPanel(title.into()));
+    /// Opens the panel `id` (any plugin's), or brings it to the front: its
+    /// plugin's id and its own, as "gausswerk.fill/fill". One no panel
+    /// has is ignored (and logged).
+    pub fn show_panel(&mut self, id: impl Into<String>) {
+        self.actions.push(ToolAction::ShowPanel(id.into()));
     }
 
     /// Shows a file dialog; the file chosen is opened as `mode` says.
@@ -742,13 +745,14 @@ impl<'a> EditorContext<'a> {
             .push(ToolAction::Notify(notice, message.into()));
     }
 
-    /// Makes the tool named `name` the active one (`None`: no tool) at the
-    /// end of the frame, as picking it on the tools rail does: the tool that
-    /// was active applies what it had pending and is deactivated. A name no
-    /// tool has is ignored (and logged).
-    pub fn set_tool(&mut self, name: Option<&str>) {
+    /// Makes the tool `id` (any plugin's) the active one (`None`: no tool) at
+    /// the end of the frame, as picking it on the tools rail does: the tool
+    /// that was active applies what it had pending and is deactivated. The
+    /// id is its plugin's and its own, as "gausswerk.select/box-select";
+    /// one no tool has is ignored (and logged).
+    pub fn set_tool(&mut self, id: Option<&str>) {
         self.actions
-            .push(ToolAction::SetTool(name.map(str::to_owned)));
+            .push(ToolAction::SetTool(id.map(str::to_owned)));
     }
 
     /// Moves the camera (at the end of the frame).

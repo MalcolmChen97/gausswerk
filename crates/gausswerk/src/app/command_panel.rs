@@ -48,7 +48,7 @@ pub(super) const MAX_SHARE: f32 = 0.6;
 /// A command open in the command panel.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Command {
-    /// A command with a panel, by title.
+    /// A command with a panel, by id.
     Panel(String),
     /// A command with handles: the tool at this index in the registry,
     /// while it's active ([`gw_plugin_api::Tool::action`]).
@@ -65,7 +65,7 @@ pub(super) struct CommandPanel {
     pub(super) tool_before: Option<usize>,
     /// The page open in the context area.
     page: Option<Page>,
-    /// The titles of the commands opened last, most recent first, kept
+    /// The ids of the commands opened last, most recent first, kept
     /// between sessions; one whose plugin isn't loaded stays for when it's
     /// back.
     pub recent: Vec<String>,
@@ -111,16 +111,15 @@ struct Run {
 }
 
 impl CommandPanel {
-    /// Whether the panel `title` is open, as the command or the page.
-    pub(super) fn is_open(&self, title: &str) -> bool {
-        self.command() == Some(title)
-            || matches!(&self.page, Some(Page::Panel(open)) if open == title)
+    /// Whether the panel `id` is open, as the command or the page.
+    pub(super) fn is_open(&self, id: &str) -> bool {
+        self.command() == Some(id) || matches!(&self.page, Some(Page::Panel(open)) if open == id)
     }
 
-    /// The open command's title, if one with a panel is open.
+    /// The open command's id, if one with a panel is open.
     pub(super) fn command(&self) -> Option<&str> {
         match &self.command {
-            Some(Command::Panel(title)) => Some(title),
+            Some(Command::Panel(id)) => Some(id),
             _ => None,
         }
     }
@@ -171,16 +170,16 @@ impl CommandPanel {
         self.page.take().is_some()
     }
 
-    /// Opens the command `title` afresh, unfolded, noting it among the
+    /// Opens the command `id` afresh, unfolded, noting it among the
     /// recent commands.
-    fn open_command(&mut self, title: &str) {
+    fn open_command(&mut self, id: &str) {
         self.run = None;
         self.failed = None;
         self.folded = false;
-        self.recent.retain(|r| r != title);
-        self.recent.insert(0, title.to_owned());
+        self.recent.retain(|r| r != id);
+        self.recent.insert(0, id.to_owned());
         self.recent.truncate(RECENT_LEN);
-        self.command = Some(Command::Panel(title.to_owned()));
+        self.command = Some(Command::Panel(id.to_owned()));
     }
 
     /// Opens the command with handles of the tool at `i`, in place of the
@@ -235,44 +234,41 @@ fn layer(id: egui::Id) -> egui::LayerId {
 }
 
 impl GausswerkApp {
-    /// Shows the panel `title`: a section unfolds among the sections (and
+    /// Shows the panel `id`: a section unfolds among the sections (and
     /// the page open in their place closes), made active with an object it
     /// applies to if the active one has no such section; a command opens
     /// afresh; a page opens (or comes to the front).
-    pub(super) fn show_panel(&mut self, title: &str) {
+    pub(super) fn show_panel(&mut self, id: &str) {
         let panels = panel_infos(&mut self.registry);
-        if column::is_section(&panels, title) {
-            self.open_sections.reveal = Some(title.to_owned());
+        if column::is_section(&panels, id) {
+            self.open_sections.reveal = Some(id.to_owned());
             self.command_panel.close_page();
-            self.activate_object_with(title);
-        } else if column::is_command(&panels, title) {
+            self.activate_object_with(id);
+        } else if column::is_command(&panels, id) {
             // One command at a time: a command with handles is left (keeping
             // its work), its tool going back to the one before.
             if self.command_panel.tool_command().is_some() {
                 self.leave_tool_command(false);
             }
-            self.command_panel.open_command(title);
+            self.command_panel.open_command(id);
         } else {
-            self.command_panel.open_page(Page::Panel(title.to_owned()));
+            self.command_panel.open_page(Page::Panel(id.to_owned()));
         }
     }
 
-    /// Makes active an object the section `title` applies to, unless the
+    /// Makes active an object the section `id` applies to, unless the
     /// active one is: the active layer, else the Scene.
-    fn activate_object_with(&mut self, title: &str) {
+    fn activate_object_with(&mut self, id: &str) {
         let (Some(doc), Some(active)) = (self.session.document(), self.session.active_object())
         else {
             return;
         };
-        let panels = self.registry.panels_mut();
-        let Some(applies) = panels
-            .iter()
-            .find(|p| p.about().name == title)
-            .and_then(|p| match p.about().kind {
+        let Some(applies) = (self.registry.panel_with_id(id)).and_then(|i| {
+            match self.registry.panels_mut()[i].about().kind {
                 PanelKind::Section(section) => Some(section.applies_to),
                 _ => None,
-            })
-        else {
+            }
+        }) else {
             return;
         };
         let layer = ActiveObject::Layer(doc.active_layer());
@@ -290,25 +286,25 @@ impl GausswerkApp {
     /// the context area.
     pub(super) fn show_page(&mut self, page: Page) {
         match page {
-            Page::Panel(title) => self.show_panel(&title),
+            Page::Panel(id) => self.show_panel(&id),
             Page::History => self.command_panel.open_page(Page::History),
         }
     }
 
-    /// The command opened last whose plugin is loaded, by title.
+    /// The command opened last whose plugin is loaded, by id.
     pub(super) fn last_command(&mut self) -> Option<String> {
         let panels = panel_infos(&mut self.registry);
         let recent = &self.command_panel.recent;
         recent
             .iter()
-            .find(|t| column::is_command(&panels, t))
+            .find(|id| column::is_command(&panels, id))
             .cloned()
     }
 
     /// Opens the command opened last again, with the settings it kept.
     pub(super) fn repeat_command(&mut self) {
-        if let Some(title) = self.last_command() {
-            self.show_panel(&title);
+        if let Some(id) = self.last_command() {
+            self.show_panel(&id);
         }
     }
 
@@ -347,20 +343,18 @@ impl GausswerkApp {
         }
     }
 
-    /// The main action of the panel `title`, if it's a command
+    /// The main action of the panel `id`, if it's a command
     /// ([`Panel::action`]).
-    pub(super) fn panel_action(&mut self, title: &str) -> Option<CommandAction> {
-        self.with_panel(title, |panel, ctx| panel.action(ctx))
+    pub(super) fn panel_action(&mut self, id: &str) -> Option<CommandAction> {
+        self.with_panel(id, |panel, ctx| panel.action(ctx))
             .flatten()
     }
 
-    /// The settings the panel `title` keeps ([`Panel::save_settings`]).
-    fn panel_settings(&mut self, title: &str) -> Option<String> {
+    /// The settings the panel `id` keeps ([`Panel::save_settings`]).
+    fn panel_settings(&mut self, id: &str) -> Option<String> {
         self.registry
-            .panels_mut()
-            .iter()
-            .find(|p| p.about().name == title)
-            .and_then(|p| p.save_settings())
+            .panel_with_id(id)
+            .and_then(|i| self.registry.panels_mut()[i].save_settings())
     }
 
     /// Follows the open command's run: notes when its result lands; when it
@@ -410,26 +404,26 @@ impl GausswerkApp {
         self.settle_run();
         let shown = match self.command_panel.command.clone() {
             None => return egui::Rect::NOTHING,
-            Some(Command::Panel(title)) => {
+            Some(Command::Panel(id)) => {
                 let (mut close, mut left) = (false, false);
                 let shown = self.command_area(ctx, rect, |app, ui| {
                     let panels = panel_infos(&mut app.registry);
-                    let icon = Page::Panel(title.clone()).icon(&panels).to_owned();
-                    left = app.command_header(ui, &icon, &title);
-                    let id = egui::Id::new(("command body", &title));
+                    let page = Page::Panel(id.clone());
+                    left = app.command_header(ui, page.icon(&panels), page.title(&panels));
+                    let body = egui::Id::new(("command body", &id));
                     let open = !app.command_panel.folded;
-                    super::folding::fold_body(ui, id, open, |ui| {
+                    super::folding::fold_body(ui, body, open, |ui| {
                         ui.add_space(4.0);
                         // Its settings can't change the run going on: only
                         // Cancel is left to press.
                         let running = app.command_running();
                         egui::ScrollArea::vertical()
-                            .id_salt(("command", &title))
+                            .id_salt(("command", &id))
                             .max_height(rect.height() * MAX_SHARE)
                             .show(ui, |ui| {
-                                ui.add_enabled_ui(!running, |ui| app.plugin_panel_ui(ui, &title))
+                                ui.add_enabled_ui(!running, |ui| app.plugin_panel_ui(ui, &id))
                             });
-                        close = app.command_footer(ui, &title);
+                        close = app.command_footer(ui, &id);
                     });
                 });
                 if left {
@@ -595,13 +589,13 @@ impl GausswerkApp {
     /// setting changes the result line and Update. A command without an
     /// action draws its own buttons: it has Close alone. True when it's to
     /// close.
-    fn command_footer(&mut self, ui: &mut egui::Ui, title: &str) -> bool {
-        let action = self.panel_action(title);
+    fn command_footer(&mut self, ui: &mut egui::Ui, id: &str) -> bool {
+        let action = self.panel_action(id);
         let enter = std::mem::take(&mut self.command_panel.apply_key);
         let running = self.command_running();
         let applied = self.command_panel.applied();
         let changed = applied && {
-            let now = self.panel_settings(title);
+            let now = self.panel_settings(id);
             let run = self.command_panel.run.as_ref();
             run.is_some_and(|run| run.settings.is_none() || run.settings != now)
         };
@@ -665,9 +659,9 @@ impl GausswerkApp {
         }
         if run && let Some(a) = action {
             if applied {
-                self.update_command(title);
+                self.update_command(id);
             } else {
-                self.run_command(title, a.outcome, None);
+                self.run_command(id, a.outcome, None);
             }
         }
         cancel
@@ -677,11 +671,11 @@ impl GausswerkApp {
     /// again, on the document as it was before. If the action can't run
     /// there (its settings now say why not), the result comes back and the
     /// reason shows.
-    fn update_command(&mut self, title: &str) {
+    fn update_command(&mut self, id: &str) {
         self.undo_document();
         let replaced = self.command_panel.run.take().map(Box::new);
-        match self.panel_action(title) {
-            Some(a) if a.why_not.is_none() => self.run_command(title, a.outcome, replaced),
+        match self.panel_action(id) {
+            Some(a) if a.why_not.is_none() => self.run_command(id, a.outcome, replaced),
             a => {
                 self.redo_document();
                 self.command_panel.run = replaced.map(|run| *run);
@@ -692,19 +686,19 @@ impl GausswerkApp {
 
     /// Runs the open command's action, noting the run: what it said it
     /// would make (`outcome`), and the run it replaces, if any.
-    fn run_command(&mut self, title: &str, outcome: String, replaced: Option<Box<Run>>) {
+    fn run_command(&mut self, id: &str, outcome: String, replaced: Option<Box<Run>>) {
         self.command_panel.failed = None;
         self.command_panel.run = Some(Run {
             step: self.session.history().next_step(),
             landed: false,
             layer: None,
             waited: 0,
-            settings: self.panel_settings(title),
+            settings: self.panel_settings(id),
             asked: outcome.clone(),
             outcome,
             replaced,
         });
-        self.with_panel(title, |panel, ctx| panel.run_action(ctx));
+        self.with_panel(id, |panel, ctx| panel.run_action(ctx));
     }
 
     /// Draws the open page as a window while the column is hidden.
@@ -715,7 +709,7 @@ impl GausswerkApp {
         let Some(page) = self.command_panel.page.clone() else {
             return;
         };
-        let title = page.title().to_owned();
+        let title = page.title(&panel_infos(&mut self.registry)).to_owned();
         let id = egui::Id::new(("page", &title));
         if std::mem::take(&mut self.command_panel.raise) {
             ctx.move_to_top(layer(id));
@@ -751,11 +745,11 @@ impl GausswerkApp {
         }
     }
 
-    /// Calls `f` with the panel titled `title` and a context for it, if a
+    /// Calls `f` with the panel `id` and a context for it, if a
     /// document is open and the panel's plugin is loaded.
     fn with_panel<R>(
         &mut self,
-        title: &str,
+        id: &str,
         f: impl FnOnce(&mut dyn Panel, &mut EditorContext<'_>) -> R,
     ) -> Option<R> {
         let camera = self.camera_focus();
@@ -763,14 +757,9 @@ impl GausswerkApp {
         let mut ctx = self
             .session
             .context(busy, camera, &mut self.frame_actions)?;
-        let (i, panel) = self
-            .registry
-            .panels_mut()
-            .iter_mut()
-            .enumerate()
-            .find(|(_, p)| p.about().name == title)?;
+        let i = self.registry.panel_with_id(id)?;
         ctx.set_asker(Some(Asker::Panel(i)));
-        Some(f(panel.as_mut(), &mut ctx))
+        Some(f(self.registry.panels_mut()[i].as_mut(), &mut ctx))
     }
 }
 

@@ -29,6 +29,10 @@ pub fn plugin() -> impl gw_plugin_api::Plugin {
 }
 
 impl gw_plugin_api::Plugin for LinkedPlugin {
+    fn id(&self) -> &str {
+        "gausswerk.linked"
+    }
+
     fn name(&self) -> &str {
         "Linked Selection"
     }
@@ -60,6 +64,15 @@ enum Walk {
 }
 
 impl Walk {
+    /// Its menu item's id.
+    fn id(self) -> &'static str {
+        match self {
+            Self::Linked => "select-linked",
+            Self::Grow => "grow-selection",
+            Self::Shrink => "shrink-selection",
+        }
+    }
+
     fn name(self) -> &'static str {
         match self {
             Self::Linked => "Select Linked",
@@ -211,7 +224,7 @@ impl MenuItem for WalkCommand {
                 Walk::Grow => 140,
                 Walk::Shrink => 150,
             },
-            ..MenuAbout::new(self.walk.name(), Menu::Edit)
+            ..MenuAbout::new(self.walk.id(), self.walk.name(), Menu::Edit)
         }
     }
 

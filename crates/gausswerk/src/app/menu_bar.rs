@@ -236,7 +236,7 @@ impl GausswerkApp {
                 continue;
             }
             let open = self.command_panel.page() == Some(&page);
-            if ui.selectable_label(open, page.title()).clicked() {
+            if ui.selectable_label(open, page.title(&panels)).clicked() {
                 if open {
                     self.command_panel.close_page();
                 } else {

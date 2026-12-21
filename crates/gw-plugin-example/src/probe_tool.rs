@@ -35,7 +35,7 @@ impl Tool for ProbeTool {
             icon: icons::CROSSHAIR,
             role: Role::More,
             description: "Shows the coordinates of the surface under the cursor.",
-            ..ToolAbout::new("Probe")
+            ..ToolAbout::new("probe", "Probe")
         }
     }
 

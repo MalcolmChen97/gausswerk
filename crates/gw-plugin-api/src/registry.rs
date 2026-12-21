@@ -99,6 +99,7 @@ fn moved(removed: &Range<usize>, i: usize) -> Option<usize> {
 /// What one plugin added, for listing it.
 pub struct PluginInfo<'a> {
     pub key: PluginKey,
+    pub id: &'a str,
     pub name: &'a str,
     pub tools: Vec<&'a str>,
     pub panels: Vec<&'a str>,
@@ -222,6 +223,7 @@ impl Registry {
     pub fn plugins(&self) -> impl Iterator<Item = PluginInfo<'_>> {
         self.plugins.iter().map(|p| PluginInfo {
             key: p.key,
+            id: p.plugin.id(),
             name: p.plugin.name(),
             tools: self.tools[p.tools.clone()]
                 .iter()
@@ -278,17 +280,50 @@ impl Registry {
         &mut self.frame_hooks
     }
 
+    /// The id of the tool at `i`: its plugin's and its own
+    /// ("gausswerk.select/box-select"). One registered outside a plugin's
+    /// [`Plugin::register`] has its own alone. Panics if there's no tool at
+    /// `i`, as indexing does.
+    pub fn tool_id(&self, i: usize) -> String {
+        self.full_id(|p| &p.tools, i, self.tools[i].about().id)
+    }
+
+    /// The id of the panel at `i`, as [`Self::tool_id`].
+    pub fn panel_id(&self, i: usize) -> String {
+        self.full_id(|p| &p.panels, i, self.panels[i].about().id)
+    }
+
+    /// The id of the menu item at `i`, as [`Self::tool_id`].
+    pub fn menu_item_id(&self, i: usize) -> String {
+        self.full_id(|p| &p.menu_items, i, self.menu_items[i].about().id)
+    }
+
+    /// Where the tool `id` ([`Self::tool_id`]) is, if it's registered.
+    pub fn tool_with_id(&self, id: &str) -> Option<usize> {
+        (0..self.tools.len()).find(|&i| self.tool_id(i) == id)
+    }
+
+    /// Where the panel `id` ([`Self::panel_id`]) is, if it's registered.
+    pub fn panel_with_id(&self, id: &str) -> Option<usize> {
+        (0..self.panels.len()).find(|&i| self.panel_id(i) == id)
+    }
+
+    /// The id of an item that is `item` within its plugin, at `i` in the
+    /// list whose range `of` gives.
+    fn full_id(&self, of: impl Fn(&Registered) -> &Range<usize>, i: usize, item: &str) -> String {
+        match self.plugins.iter().find(|p| of(p).contains(&i)) {
+            Some(p) => format!("{}/{item}", p.plugin.id()),
+            None => item.to_owned(),
+        }
+    }
+
     /// Every tool's and panel's settings to keep between sessions
-    /// ([`Tool::save_settings`]), by a key naming its owner.
+    /// ([`Tool::save_settings`]), by its kind and id.
     pub fn save_settings(&self) -> BTreeMap<String, String> {
-        let tools = self
-            .tools
-            .iter()
-            .map(|t| (settings_key("tool", t.about().name), t.save_settings()));
-        let panels = self
-            .panels
-            .iter()
-            .map(|p| (settings_key("panel", p.about().name), p.save_settings()));
+        let tools = (0..self.tools.len())
+            .map(|i| (tool_key(&self.tool_id(i)), self.tools[i].save_settings()));
+        let panels = (0..self.panels.len())
+            .map(|i| (panel_key(&self.panel_id(i)), self.panels[i].save_settings()));
         tools
             .chain(panels)
             .filter_map(|(key, saved)| Some((key, saved?)))
@@ -317,21 +352,28 @@ impl Registry {
         panels: Range<usize>,
         saved: &BTreeMap<String, String>,
     ) {
-        for tool in &mut self.tools[tools] {
-            if let Some(s) = saved.get(&settings_key("tool", tool.about().name)) {
-                tool.load_settings(s);
+        for i in tools {
+            if let Some(s) = saved.get(&tool_key(&self.tool_id(i))) {
+                self.tools[i].load_settings(s);
             }
         }
-        for panel in &mut self.panels[panels] {
-            if let Some(s) = saved.get(&settings_key("panel", panel.about().name)) {
-                panel.load_settings(s);
+        for i in panels {
+            if let Some(s) = saved.get(&panel_key(&self.panel_id(i))) {
+                self.panels[i].load_settings(s);
             }
         }
     }
 }
 
-fn settings_key(kind: &str, name: &str) -> String {
-    format!("{kind}/{name}")
+/// What the settings of the tool `id` are saved under. A plugin's tool and
+/// panel may have the same id, so their kind comes first.
+fn tool_key(id: &str) -> String {
+    format!("tool/{id}")
+}
+
+/// What the settings of the panel `id` are saved under.
+fn panel_key(id: &str) -> String {
+    format!("panel/{id}")
 }
 
 #[cfg(test)]
@@ -343,7 +385,7 @@ mod tests {
 
     impl Tool for Named {
         fn about(&self) -> ToolAbout<'_> {
-            ToolAbout::new(self.0)
+            ToolAbout::new(self.0, "A tool")
         }
 
         fn update(&mut self, _ctx: &mut ToolContext<'_>) {}
@@ -351,7 +393,7 @@ mod tests {
 
     impl Panel for Named {
         fn about(&self) -> PanelAbout<'_> {
-            PanelAbout::new(self.0)
+            PanelAbout::new(self.0, "A panel")
         }
 
         fn ui(&mut self, _ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {}
@@ -359,7 +401,7 @@ mod tests {
 
     impl MenuItem for Named {
         fn about(&self) -> MenuAbout<'_> {
-            MenuAbout::new(self.0, Menu::Edit)
+            MenuAbout::new(self.0, "An item", Menu::Edit)
         }
 
         fn run(&mut self, _ctx: &mut EditorContext<'_>) {}
@@ -369,6 +411,10 @@ mod tests {
     struct Adds(&'static str, usize);
 
     impl Plugin for Adds {
+        fn id(&self) -> &str {
+            self.0
+        }
+
         fn name(&self) -> &str {
             self.0
         }
@@ -392,7 +438,7 @@ mod tests {
         let tools: Vec<_> = registry
             .tools_mut()
             .iter()
-            .map(|t| t.about().name)
+            .map(|t| t.about().id.to_owned())
             .collect();
         assert_eq!(tools, ["a", "c"]);
         // a's tool stays, b's two go, c's moves down from 3 to 1.
@@ -407,7 +453,54 @@ mod tests {
             .plugins()
             .map(|p| (p.key, p.name, p.tools))
             .collect();
-        assert_eq!(names, [(a, "a", vec!["a"])]);
+        assert_eq!(names, [(a, "a", vec!["A tool"])]);
         assert_eq!(registry.menu_items_mut().len(), 1);
+        assert_eq!(registry.tool_id(0), "a/a");
+    }
+
+    /// Two plugins may give their items the same id, and name them alike.
+    #[test]
+    fn items_are_found_and_keep_their_settings_by_their_plugins_id_and_their_own() {
+        /// Registers a tool "brush" that keeps `size`.
+        struct Brushes(&'static str, &'static str);
+
+        struct Brush(&'static str);
+
+        impl Tool for Brush {
+            fn about(&self) -> ToolAbout<'_> {
+                ToolAbout::new("brush", "Brush")
+            }
+
+            fn update(&mut self, _ctx: &mut ToolContext<'_>) {}
+
+            fn save_settings(&self) -> Option<String> {
+                Some(self.0.to_owned())
+            }
+        }
+
+        impl Plugin for Brushes {
+            fn id(&self) -> &str {
+                self.0
+            }
+
+            fn name(&self) -> &str {
+                "Brushes"
+            }
+
+            fn register(&self, registry: &mut Registry) {
+                registry.register_tool(Brush(self.1));
+            }
+        }
+
+        let mut registry = Registry::default();
+        registry.register(Brushes("some.one", "10"));
+        registry.register(Brushes("another.one", "20"));
+        assert_eq!(registry.tool_id(1), "another.one/brush");
+        assert_eq!(registry.tool_with_id("another.one/brush"), Some(1));
+        assert_eq!(registry.tool_with_id("brush"), None);
+        assert_eq!(registry.panel_with_id("another.one/brush"), None);
+        let saved: Vec<_> = registry.save_settings().into_iter().collect();
+        let kept = |id: &str, size: &str| (format!("tool/{id}/brush"), size.to_owned());
+        assert_eq!(saved, [kept("another.one", "20"), kept("some.one", "10")]);
     }
 }

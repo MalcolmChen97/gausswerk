@@ -648,7 +648,7 @@ impl Tool for WasmTool {
             } else {
                 SharedOptions::NONE
             },
-            ..ToolAbout::new(&self.spec.name)
+            ..ToolAbout::new(&self.spec.id, &self.spec.name)
         }
     }
 

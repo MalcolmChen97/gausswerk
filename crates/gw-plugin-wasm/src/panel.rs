@@ -202,7 +202,7 @@ impl Panel for WasmPanel {
             icon: self.icon,
             description: &self.description,
             help: &self.help,
-            ..PanelAbout::new(&self.title)
+            ..PanelAbout::new(&self.id, &self.title)
         }
     }
 
