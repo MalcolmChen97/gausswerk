@@ -321,6 +321,11 @@ interface registry {
         set-label: func(label: string);
         // Its tooltip: a sentence, with its full stop.
         set-hint: func(hint: string);
+        // What it's for and how to get the most out of it, in a few plain
+        // sentences with full stops that stand on their own, for lists of
+        // features and help. Until set, the hint stands in. Fails after
+        // `about.register`.
+        set-help: func(help: string) -> result<_, string>;
         // Greys it out while off (it's on at first), with `why` in its
         // tooltip.
         set-enabled: func(on: bool, why: option<string>);
@@ -343,6 +348,15 @@ interface registry {
     }
 
     resource panel {
+        // What it is for, in a sentence with its full stop: its tooltip, and
+        // what the command palette (Ctrl+K) says of it. Fails after
+        // `about.register`.
+        set-description: func(description: string) -> result<_, string>;
+        // What it's for and how to get the most out of it, in a few plain
+        // sentences with full stops that stand on their own, for lists of
+        // features and help. Until set, the description stands in. Fails after
+        // `about.register`.
+        set-help: func(help: string) -> result<_, string>;
         // What the panel is for, which gives it its icon: "scene", "edit",
         // "setup", "generate", "process" or "other" (as at first). Fails for
         // a category the app doesn't have.
@@ -362,6 +376,15 @@ interface registry {
     // While a tool is active it has the left mouse button in the viewport
     // (Alt + left still orbits), and the keys it asked for.
     resource tool {
+        // What it does, in a sentence with its full stop: its tooltip, and
+        // what the command palette (Ctrl+K) says of it. Fails after
+        // `about.register`.
+        set-description: func(description: string) -> result<_, string>;
+        // What it's for and how to get the most out of it, in a few plain
+        // sentences with full stops that stand on their own, for lists of
+        // features and help. Until set, the description stands in. Fails after
+        // `about.register`.
+        set-help: func(help: string) -> result<_, string>;
         // The group its button is in on the tools rail, by the user's task
         // (the app's docs/ux-grammar.md, "Roles"): "select", "transform",
         // "clean-up", "color", "measure", "create", "output", or "more" (as

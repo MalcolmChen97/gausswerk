@@ -307,7 +307,9 @@ impl Panel for RenderVideoPanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Output),
             icon: icons::FILM_STRIP,
-            description: "Save a camera path's flight through the scene as a video file.",
+            description: "Saves a camera path's flight through the scene as a video file.",
+            help: "Flies the camera along a camera path and saves what it sees as an MP4 \
+                  video. Make the path first, with New Camera Path.",
             keywords: &[
                 "movie",
                 "animation",

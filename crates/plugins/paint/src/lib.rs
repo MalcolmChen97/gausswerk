@@ -642,6 +642,10 @@ impl Tool for PaintTool {
             icon: icons::PAINT_BRUSH,
             role: Role::Color,
             description: "Paints color or opacity onto splats and mesh faces with a brush.",
+            help: "Paints or tints splats and mesh faces, or changes how opaque splats are. \
+                  Blend smooths blotches and seams, and Stamp copies colors from elsewhere \
+                  in the scene. Ctrl+click picks up the color under the brush, or sets \
+                  where Stamp copies from.",
             keywords: &["color", "tint", "brush"],
             shared_options: SharedOptions {
                 depth_limit: true,

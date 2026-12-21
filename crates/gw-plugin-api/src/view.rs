@@ -35,7 +35,7 @@ impl ViewSettings {
                                        faint with it on.";
 
     /// What [`Self::rings`] shows, for its toggles' tooltips.
-    pub const RINGS_HELP: &str = "Draw a ring at the edge of every splat, faint ones too: \
+    pub const RINGS_HELP: &str = "Draws a ring at the edge of every splat, faint ones too: \
                                   shows where splats reach, e.g. those poking through a roof.";
 }
 

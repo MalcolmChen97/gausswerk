@@ -37,7 +37,7 @@ pub(crate) fn register(registry: &mut Registry) {
         submenu: None,
         shortcut: KeyboardShortcut::new(Modifiers::NONE, Key::F),
         alt_shortcuts: &[],
-        hint: Some("Fit the selection in view; the whole scene when nothing is selected"),
+        description: "Fits the selection in view, or the whole scene when nothing is selected.",
         keywords: &["zoom", "focus", "fit", "view selected"],
         camera_move: CameraMove::FrameSelection,
         // First in the selection bar, before the Edit Menu's buttons.
@@ -56,7 +56,7 @@ pub(crate) fn register(registry: &mut Registry) {
             modifiers: Modifiers::SHIFT,
             logical_key: Key::F,
         }],
-        hint: Some("Fit the whole scene in view"),
+        description: "Fits the whole scene in view.",
         keywords: &["zoom", "fit", "view all", "home"],
         camera_move: CameraMove::FrameScene,
         bar: None,
@@ -84,11 +84,23 @@ pub(crate) fn register(registry: &mut Registry) {
             submenu: Some("Standard Views"),
             shortcut: side.shortcut(),
             alt_shortcuts: &[],
-            hint: None,
+            description: looks_from(side),
             keywords: &[],
             camera_move: CameraMove::Look(side),
             bar: None,
         });
+    }
+}
+
+/// What the item for `side` does.
+fn looks_from(side: StandardView) -> &'static str {
+    match side {
+        StandardView::Front => "Looks at the scene from the front.",
+        StandardView::Back => "Looks at the scene from the back.",
+        StandardView::Left => "Looks at the scene from the left.",
+        StandardView::Right => "Looks at the scene from the right.",
+        StandardView::Top => "Looks at the scene from above.",
+        StandardView::Bottom => "Looks at the scene from below.",
     }
 }
 
@@ -102,7 +114,7 @@ struct CameraItem {
     shortcut: KeyboardShortcut,
     /// More keys that do the same.
     alt_shortcuts: &'static [KeyboardShortcut],
-    hint: Option<&'static str>,
+    description: &'static str,
     /// More words the command palette finds it by.
     keywords: &'static [&'static str],
     camera_move: CameraMove,
@@ -119,7 +131,7 @@ impl MenuItem for CameraItem {
             alt_shortcuts: self.alt_shortcuts,
             submenu: self.submenu,
             selection_bar: self.bar,
-            description: self.hint.unwrap_or_default(),
+            description: self.description,
             keywords: self.keywords,
             ..MenuAbout::new(self.name, Menu::View)
         }
@@ -144,7 +156,7 @@ impl MenuItem for Orthographic {
             group: "toggles",
             order: 100,
             shortcut: Some(KeyboardShortcut::new(Modifiers::NONE, Key::Num5)),
-            description: "Off: perspective.",
+            description: "Shows the scene without perspective: things farther away aren't smaller.",
             ..MenuAbout::new("Orthographic", Menu::View)
         }
     }

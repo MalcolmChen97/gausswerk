@@ -427,7 +427,10 @@ impl Panel for PrimitivesPanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Create),
             icon: gw_plugin_api::icons::SHAPES,
-            description: "Add planes, discs, boxes, spheres and cylinders.",
+            description: "Adds planes, discs, boxes, spheres and cylinders.",
+            help: "Adds a plane, disc, box, sphere or cylinder, made of splats or \
+                  triangles, as a new layer. Splats patch holes, such as ground that no \
+                  photo saw; meshes make simple stand-ins, such as blockers over windows.",
             keywords: &[
                 "cube", "box", "sphere", "plane", "cylinder", "shape", "add", "create",
             ],

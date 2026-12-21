@@ -133,6 +133,12 @@ impl MenuItem for ClipboardItem {
                 Action::Paste => Some(ClipboardCommand::Paste),
                 Action::Duplicate => None,
             },
+            description: match self.action {
+                Action::Cut => "Copies the selected splats and faces, then deletes them.",
+                Action::Copy => "Copies the selected splats and faces.",
+                Action::Paste => "Adds the copied splats and faces as new layers.",
+                Action::Duplicate => "Copies the selected splats and faces to new layers.",
+            },
             why_disabled: match self.action {
                 Action::Paste => Some("Copy some splats or faces first."),
                 _ => Some("Select some splats or faces first."),

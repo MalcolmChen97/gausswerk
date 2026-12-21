@@ -31,6 +31,8 @@ pub(crate) struct MenuItemSpec {
     /// Its role and icon on the tools rail, if it's there too.
     pub rail: Option<Role>,
     pub icon: &'static str,
+    /// More than its tooltip says ([`gw_plugin_api::MenuAbout::help`]).
+    pub help: String,
     pub look: MenuLook,
 }
 
@@ -62,6 +64,9 @@ pub(crate) enum Category {
 pub(crate) struct PanelSpec {
     pub id: String,
     pub title: String,
+    /// What it's for, in a sentence, and in a few ([`gw_plugin_api::PanelAbout::help`]).
+    pub description: String,
+    pub help: String,
     pub category: Category,
     /// Where it goes as a section of the active object, and its order
     /// there ([`gw_plugin_api::PanelAbout::order`]); none for a page.
@@ -98,6 +103,9 @@ impl Command {
 pub(crate) struct ToolSpec {
     pub id: String,
     pub name: String,
+    /// What it's for, in a sentence, and in a few ([`gw_plugin_api::ToolAbout::help`]).
+    pub description: String,
+    pub help: String,
     pub role: Role,
     pub icon: &'static str,
     pub shortcut: Option<egui::Key>,
@@ -285,6 +293,32 @@ impl Registering {
     }
 
     /// Tool `handle`'s spec, during `register` only.
+    /// The menu item of `handle`, while the plugin registers.
+    fn menu_spec(
+        &mut self,
+        handle: &Resource<MenuItemHandle>,
+    ) -> engine::Result<Result<&mut MenuItemSpec, String>> {
+        if !self.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let i = handle.rep() as usize;
+        let item = self.registered.menu_items.get_mut(i);
+        Ok(Ok(item.ok_or_else(|| format_err!("no menu item {i}"))?))
+    }
+
+    /// The panel of `handle`, while the plugin registers.
+    fn panel_spec(
+        &mut self,
+        handle: &Resource<PanelHandle>,
+    ) -> engine::Result<Result<&mut PanelSpec, String>> {
+        if !self.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let i = handle.rep() as usize;
+        let panel = self.registered.panels.get_mut(i);
+        Ok(Ok(panel.ok_or_else(|| format_err!("no panel {i}"))?))
+    }
+
     fn tool_spec(
         &mut self,
         handle: &Resource<ToolHandle>,
@@ -487,6 +521,7 @@ impl HostRegistrar for State {
             submenu,
             rail: None,
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
+            help: String::new(),
             look: MenuLook {
                 label,
                 hint: None,
@@ -513,6 +548,8 @@ impl HostRegistrar for State {
         panels.push(PanelSpec {
             id,
             title,
+            description: String::new(),
+            help: String::new(),
             category: Category::Other,
             section: None,
         });
@@ -533,6 +570,8 @@ impl HostRegistrar for State {
         tools.push(ToolSpec {
             id,
             name,
+            description: String::new(),
+            help: String::new(),
             role: Role::More,
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
             shortcut: None,
@@ -592,6 +631,15 @@ impl HostRegistrar for State {
 }
 
 impl HostMenuItem for State {
+    fn set_help(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        help: String,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.map(|spec| spec.help = help))
+    }
+
     fn set_label(&mut self, item: Resource<MenuItemHandle>, label: String) -> engine::Result<()> {
         self.registry.menu_item(&item, |look| look.label = label)
     }
@@ -634,21 +682,11 @@ impl HostMenuItem for State {
         item: Resource<MenuItemHandle>,
         role: String,
     ) -> engine::Result<Result<(), String>> {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
         let Some(role) = role_named(&role) else {
             return Ok(Err(format!("no role {role:?}")));
         };
-        let i = item.rep() as usize;
-        let item = self
-            .registry
-            .registered
-            .menu_items
-            .get_mut(i)
-            .ok_or_else(|| format_err!("no menu item {i}"))?;
-        item.rail = Some(role);
-        Ok(Ok(()))
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.map(|spec| spec.rail = Some(role)))
     }
 
     fn set_icon(
@@ -656,21 +694,11 @@ impl HostMenuItem for State {
         item: Resource<MenuItemHandle>,
         icon: String,
     ) -> engine::Result<Result<(), String>> {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
         let Some(icon) = crate::tool::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
-        let i = item.rep() as usize;
-        let item = self
-            .registry
-            .registered
-            .menu_items
-            .get_mut(i)
-            .ok_or_else(|| format_err!("no menu item {i}"))?;
-        item.icon = icon;
-        Ok(Ok(()))
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.map(|spec| spec.icon = icon))
     }
 
     fn drop(&mut self, _: Resource<MenuItemHandle>) -> engine::Result<()> {
@@ -679,26 +707,34 @@ impl HostMenuItem for State {
 }
 
 impl HostPanel for State {
+    fn set_description(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        description: String,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.description = description))
+    }
+
+    fn set_help(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        help: String,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.help = help))
+    }
+
     fn set_category(
         &mut self,
         panel: Resource<PanelHandle>,
         category: String,
     ) -> engine::Result<Result<(), String>> {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
         let Some(category) = category_named(&category) else {
             return Ok(Err(format!("no panel category {category:?}")));
         };
-        let i = panel.rep() as usize;
-        let panel = self
-            .registry
-            .registered
-            .panels
-            .get_mut(i)
-            .ok_or_else(|| format_err!("no panel {i}"))?;
-        panel.category = category;
-        Ok(Ok(()))
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.category = category))
     }
 
     fn set_section(
@@ -708,22 +744,12 @@ impl HostPanel for State {
         applies_to: Vec<String>,
         order: i32,
     ) -> engine::Result<Result<(), String>> {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
         let section = match section_named(&group, &applies_to) {
             Ok(section) => section,
             Err(why) => return Ok(Err(why)),
         };
-        let i = panel.rep() as usize;
-        let panel = self
-            .registry
-            .registered
-            .panels
-            .get_mut(i)
-            .ok_or_else(|| format_err!("no panel {i}"))?;
-        panel.section = Some((section, order));
-        Ok(Ok(()))
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.section = Some((section, order))))
     }
 
     fn drop(&mut self, _: Resource<PanelHandle>) -> engine::Result<()> {
@@ -732,6 +758,24 @@ impl HostPanel for State {
 }
 
 impl HostTool for State {
+    fn set_description(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        description: String,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.tool_spec(&tool)?;
+        Ok(spec.map(|spec| spec.description = description))
+    }
+
+    fn set_help(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        help: String,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.tool_spec(&tool)?;
+        Ok(spec.map(|spec| spec.help = help))
+    }
+
     fn set_role(
         &mut self,
         tool: Resource<ToolHandle>,

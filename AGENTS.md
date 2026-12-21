@@ -83,8 +83,8 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   lower a threshold once the functions over it are split.
 - Nothing made from other files is kept by hand. A list the code implies is worked out
   from it (a glob, a build script) rather than written beside it. A file a tool makes and
-  the repo keeps (the contract's names, the built-in sandboxed plugins, the license
-  notices) is remade by `scripts/sync.sh`, and the check that finds it stale says to run
+  the repo keeps (the contract's names, the built-in sandboxed plugins, the list of
+  features, the license notices) is remade by `scripts/sync.sh`, and the check that finds it stale says to run
   it. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
   release. A change that would add a step to remember adds it to `sync.sh` or a build
   script instead.
@@ -157,7 +157,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), docs/features.md, license notices
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (the nightly scripts/nightly.sh pins; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
@@ -226,7 +226,7 @@ are the `code-comments` skill's (`.claude/skills/code-comments/SKILL.md`).
 | Doc | Covers |
 |---|---|
 | `docs/architecture.md` | The crates and how they fit together, on a page, for newcomers: its crate diagram and the README's are checked against the manifests (`app/conventions/diagrams.rs`) |
-| `docs/features.md` | What each tool and command is for, for users: a line or two each, added with a new one |
+| `docs/features.md` | What each tool, command and panel is for, for users: made by `scripts/sync.sh` from the plugins' `about()` (`help`, or `description`), so change it there |
 | `docs/ux-grammar.md` | How the interface is structured and the rules it follows (tools, commands, sections, objects, zones, feedback): read before changing UI, in the shell or a plugin; guidelines, not a complete spec, so apply its principles where it's silent and update it when a rule changes. It names kinds of things, not particular tools or commands |
 | `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |

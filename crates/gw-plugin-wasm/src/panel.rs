@@ -46,6 +46,8 @@ type Key = (u64, u64);
 pub(crate) struct WasmPanel {
     id: String,
     title: String,
+    description: String,
+    help: String,
     /// From the WIT category.
     icon: &'static str,
     instance: Rc<Instance>,
@@ -96,6 +98,8 @@ impl WasmPanel {
         Self {
             id: info.id.clone(),
             title,
+            description: info.description.clone(),
+            help: info.help.clone(),
             icon,
             instance,
             view: Ok(Vec::new()),
@@ -196,6 +200,8 @@ impl Panel for WasmPanel {
             },
             order: self.section.map_or(i32::MAX, |(_, order)| order),
             icon: self.icon,
+            description: &self.description,
+            help: &self.help,
             ..PanelAbout::new(&self.title)
         }
     }

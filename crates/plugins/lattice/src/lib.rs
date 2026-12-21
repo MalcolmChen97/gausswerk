@@ -471,6 +471,9 @@ impl Tool for LatticeTool {
             icon: icons::GRID_NINE,
             role: Role::Transform,
             description: "Bends the selection by moving the points of a cage around it.",
+            help: "Fits a cage of points around the selection; dragging the points bends \
+                  what's inside. Enter applies the result as one step, and Escape drops \
+                  it.",
             keywords: &["deform", "warp", "bend", "cage", "free-form"],
             shared_options: SharedOptions {
                 orientation: true,

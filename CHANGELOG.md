@@ -24,6 +24,7 @@ only.
   under More.
 - The Scene's Units section is the new Scene plugin's (feature `gw-plugin-scene`), the Scene
   object's own properties, so a build without Measure still sets the scene's units.
+- Every tool, command and menu item has a tooltip saying what it does.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 - A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather
   than at the next start; allowed again, it starts from its file. An update of a running one
@@ -105,6 +106,9 @@ only.
 - **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
   `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
   knows nothing of a scene's moves.
+- **Longer help**: `ToolAbout`, `PanelAbout` and `MenuAbout` have an optional `help`, a few
+  sentences on what the feature is for and how to use it, beside the tooltip's
+  `description`. `docs/features.md` is made from them for the built-in plugins.
 
 ### Sandboxed plugins
 
@@ -132,6 +136,9 @@ only.
 - **A tool's own undo, redo, Escape and Apply**: while it holds work in progress, a tool
   takes the app's Ctrl+Z, Ctrl+Y, Escape and Enter (`set-takes`, heard in `command`), and
   hears when another tool is picked (`deactivate`) to keep what's pending.
+- **Tools and panels say what they do**: `set-description` gives them a tooltip and a line in
+  the command palette, and `set-help`, which menu items have too, says more for lists of
+  features and help.
 - **Panels' overlays draw on the screen too**: given the camera, they draw paths, circles
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its

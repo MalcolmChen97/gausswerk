@@ -13,6 +13,9 @@
 #   contract takes and gives by strings, made from the host's tables by a test of
 #   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
 #   First, as the built-in plugins' sources include it.
+# - `docs/features.md`, the list of features, made from what the built-in plugins say of
+#   themselves by a test of the app's (`src/app/feature_list.rs`), which otherwise fails
+#   while it's stale. After the built-in sandboxed plugins, as they're in it.
 # - `crates/gausswerk/THIRD_PARTY_LICENSES.txt`, the dependencies' notices the
 #   app shows (cargo about, configured in `about.toml`), when cargo-about is
 #   installed.
@@ -88,6 +91,12 @@ names() {
   echo "sync: made crates/gw-plugin-wasm/wit/names.txt"
 }
 
+features() {
+  GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
+    feature_list::features_md_is_made_from_the_plugins >/dev/null
+  echo "sync: made docs/features.md"
+}
+
 licenses() {
   local file=crates/gausswerk/THIRD_PARTY_LICENSES.txt made
   if ! command -v cargo-about >/dev/null; then
@@ -116,5 +125,6 @@ elif [ "$what" = built-in ]; then
 else
   names
   built_in
+  features
   licenses
 fi

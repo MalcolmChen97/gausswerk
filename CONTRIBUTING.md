@@ -96,7 +96,7 @@ Some rules are easy to break without noticing:
 | `scripts/check.sh quick` | For each commit: formatting and clippy. |
 | `cargo test -p <crate>` | For each commit: the crates you changed. |
 | `scripts/check.sh` | Before you call it done: everything CI checks, and the GPU tests. |
-| `scripts/sync.sh` | After changing dependencies: remakes the license notices the app shows. |
+| `scripts/sync.sh` | After changing dependencies or what a plugin says of itself: remakes the license notices and the list of features. |
 
 CI has no GPU and skips the GPU tests, so run those yourself. Clippy also stops some calls, such
 as `std::thread::spawn`: `clippy.toml` gives each one's reason.
@@ -120,7 +120,9 @@ with the tests on real scenes.
   `.claude/skills/code-comments/SKILL.md`.
 - **`CHANGELOG.md`** gets a line under "Unreleased", written for users: what they can do, not how
   it's done. A commit that needs none says so in its message: `Changelog: none (why)`.
-- **[docs/features.md](docs/features.md)** gets a line for a new tool or command.
+- **[docs/features.md](docs/features.md)** is made from the plugins' `about()`: give a new tool,
+  panel or menu item a `description` (its tooltip) and, if there's more to say, a `help`. Then
+  run `scripts/sync.sh`.
 - **[docs/plugins.md](docs/plugins.md)** follows the plugin API, and the
   [roadmap](docs/notes/roadmap.md) what your change finishes or leaves open.
 

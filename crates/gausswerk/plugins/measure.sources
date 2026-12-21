@@ -4,7 +4,7 @@ c24dcfca82cb743317d7fa5feeb0ff021ba2daf2 crates/gw-maths/Cargo.toml
 379504fb3795cf95ad4ea0182fe86128023d2a04 crates/gw-maths/src/plane.rs
 5c4806dd153650e342c7782a684598879ac502a1 crates/gw-maths/src/rotation.rs
 806a1fc226fcbd98a4b0564c6f03ba1370d39005 crates/gw-maths/src/text.rs
-b911edd3a3da7ab608320a18e9424f4836017c9e crates/gw-plugin-wasm/wit/gausswerk.wit
+713d79514e8df8fcb13d93693a81b4e0ae95b08e crates/gw-plugin-wasm/wit/gausswerk.wit
 4901bcf46f97aee79a3873b59415dd8c39d0a21d crates/gw-plugin-wasm/wit/names.txt
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/measure/.gitignore
 f310281a5973ce9f06b52c4322c867e905520d37 plugins/measure/Cargo.lock
@@ -12,10 +12,10 @@ f310281a5973ce9f06b52c4322c867e905520d37 plugins/measure/Cargo.lock
 a4bcf82db678b370a13671259af8ccaa50ecbbb7 plugins/measure/gausswerk.json
 7da6349d4ac69a09b05081fd04760661721623a9 plugins/measure/src/draw.rs
 e25d6f0822751ec9f8624571e7739b6935a8b83d plugins/measure/src/geometry.rs
-a1faef34e29f4062f114984c7fc3bca9fa89ba61 plugins/measure/src/kept.rs
+4b1a95de170172a53055bd22796444b69c8c2556 plugins/measure/src/kept.rs
 906b57f0e356d21527804aacbb18362af67713e9 plugins/measure/src/lib.rs
 ae84e86a5db9f27166e79bbbc0a76b50fa20a7eb plugins/measure/src/measurement.rs
-4e49aa31b35e30ba55a7a41c5551baedafee6c1f plugins/measure/src/tool.rs
+9d51e2d091fe4af3baa36600b8ca82d6b4479876 plugins/measure/src/tool.rs
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
 424aca0b5e762a20a7a81493cf7080f26d9824d4 plugins/sdk/Cargo.lock
 f99c66aa4d3659cca8ab3583c135aaae2cdd1637 plugins/sdk/Cargo.toml

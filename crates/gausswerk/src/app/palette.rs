@@ -444,7 +444,7 @@ impl GausswerkApp {
             let name = listing.name.trim_end_matches('…').to_owned();
             out.push(Entry {
                 keys: listing.keys.map(|k| ctx.format_shortcut(&k)),
-                hint: listing.hint.map(str::to_owned),
+                hint: Some(listing.hint.to_owned()),
                 keywords: listing.keywords.iter().map(|k| (*k).to_owned()).collect(),
                 enabled: listing.why_not.is_none(),
                 disabled_hint: listing.why_not,

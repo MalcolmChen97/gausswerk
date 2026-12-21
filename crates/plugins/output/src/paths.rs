@@ -49,7 +49,7 @@ impl MenuItem for NewPath {
             // On the tools rail, with the saved views: paths are made to render.
             role: Some(Role::Output),
             icon: icons::PATH,
-            description: "Start a camera path at the viewport's camera: move the playhead on its \
+            description: "Starts a camera path at the viewport's camera: move the playhead on its \
                           timeline, frame the next view, and add it as a key.",
             keywords: &[
                 "fly-through",

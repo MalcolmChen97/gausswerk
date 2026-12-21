@@ -521,6 +521,7 @@ impl MenuItem for WasmMenuItem {
             role: self.spec.rail,
             icon: self.spec.icon,
             description: self.spec.look.hint.as_deref().unwrap_or_default(),
+            help: &self.spec.help,
             why_disabled: {
                 let look = &self.spec.look;
                 let why = if !look.enabled {

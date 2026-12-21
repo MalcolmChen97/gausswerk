@@ -221,6 +221,11 @@ pub struct ToolAbout<'a> {
     /// the tools rail (under its name) and the command palette. Empty (the
     /// default): none.
     pub description: &'a str,
+    /// What it's for and how to get the most out of it, in a few plain
+    /// sentences with full stops that stand on their own, for lists of
+    /// features and help (`docs/features.md`, for the built-in plugins).
+    /// Empty (the default): [`Self::description`] stands in.
+    pub help: &'a str,
     /// Other words to find it by in the command palette (Ctrl+K), such as
     /// "trim" for Crop. Its name is always searched.
     pub keywords: &'a [&'a str],
@@ -257,6 +262,7 @@ impl<'a> ToolAbout<'a> {
             name,
             icon: icons::WRENCH,
             description: "",
+            help: "",
             keywords: &[],
             shortcut: None,
             role: Role::More,

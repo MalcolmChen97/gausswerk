@@ -11,6 +11,8 @@ mod commands;
 mod conventions;
 mod editing;
 mod environment;
+#[cfg(all(test, feature = "builtin-plugins"))]
+mod feature_list;
 mod files;
 mod folding;
 mod frame;

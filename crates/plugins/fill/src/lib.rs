@@ -108,7 +108,10 @@ impl Panel for FillPanel {
         PanelAbout {
             kind: PanelKind::Command(Role::CleanUp),
             icon: gw_plugin_api::icons::BANDAIDS,
-            description: "Patch holes in a selected, roughly flat surface.",
+            description: "Patches holes in a selected, roughly flat surface.",
+            help: "Patches holes in a selected, roughly flat surface, such as a floor or a \
+                  wall, as a new layer. Only holes with surface all around them are \
+                  filled, unless you choose to fill along the edges too.",
             keywords: &["gaps", "patch", "repair", "inpaint"],
             order: 0,
             ..PanelAbout::new("Fill Holes")

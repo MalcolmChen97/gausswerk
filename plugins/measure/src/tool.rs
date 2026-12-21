@@ -115,6 +115,12 @@ fn with<R>(f: impl FnOnce(&mut MeasureTool) -> R) -> R {
 
 pub fn register(app: &Registrar) -> Result<(), String> {
     let tool = app.add_tool(ID, "Measure")?;
+    tool.set_description("Measures between points on the surface, or square to a plane.")?;
+    tool.set_help(
+        "Click points on the surface to measure between them, or measure square to a plane, such \
+         as the height between two floors. Set length scales the scene from one length you know, \
+         and Keep saves a measurement with the project.",
+    )?;
     tool.set_role(names::role::MEASURE)?;
     tool.set_icon(names::icon::RULER)?;
     tool.set_shortcut("u")?;

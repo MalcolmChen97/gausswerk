@@ -373,7 +373,10 @@ impl Panel for MeshPanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Create),
             icon: gw_plugin_api::icons::POLYGON,
-            description: "Turn splats into a smooth, closed mesh layer.",
+            description: "Turns splats into a smooth, closed mesh layer.",
+            help: "Turns the selected splats, or the active layer's, into a smooth, closed \
+                  mesh as a new layer. You choose how fine the mesh is and how much to \
+                  simplify it.",
             keywords: &["mesh", "surface", "reconstruct", "convert", "meshing"],
             order: 20,
             ..PanelAbout::new("Splats to Mesh")

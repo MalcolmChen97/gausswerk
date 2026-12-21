@@ -97,6 +97,8 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     // On the rail with cleaning up, though it paints.
     erase.set_role(names::role::CLEAN_UP)?;
     erase.set_icon(names::icon::ERASER)?;
+    erase.set_description("Deletes the splats painted over with a round brush.")?;
+    erase.set_help("Paint over splats to delete them, or to hide them until you decide.")?;
     erase.set_hint("Drag: delete the splats (or hide them)");
     erase.set_shortcut("x")?;
     erase.add_key(names::key::OPEN_BRACKET, "smaller")?;

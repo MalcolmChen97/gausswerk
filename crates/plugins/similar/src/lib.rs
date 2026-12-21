@@ -148,6 +148,10 @@ impl Tool for SimilarSelect {
             icon: icons::MAGIC_WAND,
             role: Role::Select,
             description: "Selects every splat like the one clicked: by color, and optionally size, opacity and distance.",
+            help: "Click a splat to select every splat like it: one click on the sky takes \
+                  all of it. It goes by color, and optionally by size, opacity and \
+                  distance. Changing the tolerances afterwards selects again around the \
+                  same spot.",
             keywords: &["color", "magic wand", "sky", "like this"],
             shared_options: SharedOptions {
                 whole_gaussian: false,

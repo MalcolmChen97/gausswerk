@@ -484,7 +484,7 @@ fn view_toggles(ui: &mut egui::Ui, view: &mut ViewSettings, camera: &mut OrbitCa
 }
 
 /// The camera's controls, before the View menu's keys.
-const CAMERA_CONTROLS: &[(&str, &str)] = &[
+pub(super) const CAMERA_CONTROLS: &[(&str, &str)] = &[
     ("Middle drag", "Orbit, whatever tool is active"),
     ("Shift + middle drag", "Pan"),
     ("Ctrl + middle drag", "Zoom"),

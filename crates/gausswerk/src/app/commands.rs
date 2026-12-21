@@ -56,7 +56,8 @@ pub(super) struct Listing {
     /// its name ("PLY…" under "Save visible splat layers as").
     pub short: Option<String>,
     pub icon: &'static str,
-    pub hint: Option<&'static str>,
+    /// Its tooltip: what it does, as a sentence.
+    pub hint: &'static str,
     pub keywords: &'static [&'static str],
     pub keys: Option<KeyboardShortcut>,
     /// Why it can't run now; `None` when it can.
@@ -66,14 +67,19 @@ pub(super) struct Listing {
 }
 
 impl Listing {
-    fn new(name: impl Into<String>, menu: &'static str, icon: &'static str) -> Self {
+    fn new(
+        name: impl Into<String>,
+        hint: &'static str,
+        menu: &'static str,
+        icon: &'static str,
+    ) -> Self {
         Self {
             name: name.into(),
             menu,
             within: None,
             short: None,
             icon,
-            hint: None,
+            hint,
             keywords: &[],
             keys: None,
             why_not: None,
@@ -148,73 +154,108 @@ impl GausswerkApp {
         let keys = KeyboardShortcut::new;
         match command {
             C::Open => Listing {
-                hint: Some("Replace the scene with a splat, mesh or project file."),
                 keywords: &["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"],
                 keys: Some(OPEN),
-                ..Listing::new("Open…", "File", icons::FOLDER_OPEN)
+                ..Listing::new(
+                    "Open…",
+                    "Replaces the scene with a splat, mesh or project file.",
+                    "File",
+                    icons::FOLDER_OPEN,
+                )
             },
             C::Close => Listing {
-                hint: Some("Close the scene, back to the welcome screen."),
                 keywords: &["new", "clear", "empty", "unload", "scene"],
                 keys: close_shortcut(),
                 why_not: no_doc,
-                ..Listing::new("Close", "File", icons::FILE_X)
+                ..Listing::new(
+                    "Close",
+                    "Closes the scene, back to the welcome screen.",
+                    "File",
+                    icons::FILE_X,
+                )
             },
             C::Import => Listing {
-                hint: Some("Add a file to the scene as a new layer."),
                 keywords: &["add", "layer", "load", "merge"],
                 why_not: no_doc,
-                ..Listing::new("Import…", "File", icons::FILE_PLUS)
+                ..Listing::new(
+                    "Import…",
+                    "Adds a file to the scene as a new layer.",
+                    "File",
+                    icons::FILE_PLUS,
+                )
             },
             C::EnvironmentMap => Listing {
-                hint: Some("Light meshes with an HDRI (.hdr, .exr)"),
                 keywords: &["hdri", "sky", "lighting", "ibl"],
-                ..Listing::new("Environment Map…", "File", icons::GLOBE_HEMISPHERE_WEST)
+                ..Listing::new(
+                    "Environment Map…",
+                    "Lights meshes with an HDRI (.hdr, .exr).",
+                    "File",
+                    icons::GLOBE_HEMISPHERE_WEST,
+                )
             },
             C::SaveProject => Listing {
-                hint: Some(
-                    "Save all layers, splat states, camera and lighting as a .gwproj file, \
-                     to carry on later.",
-                ),
                 keywords: &["gwproj", "write", "store"],
                 keys: Some(SAVE_PROJECT),
                 why_not: no_doc,
-                ..Listing::new("Save Project", "File", icons::FLOPPY_DISK)
+                ..Listing::new(
+                    "Save Project",
+                    "Saves all layers, splat states, camera and lighting as a .gwproj file, \
+                     to carry on later.",
+                    "File",
+                    icons::FLOPPY_DISK,
+                )
             },
             C::SaveProjectAs => Listing {
                 keywords: &["gwproj", "write", "copy"],
                 keys: Some(SAVE_PROJECT_AS),
                 why_not: no_doc,
-                ..Listing::new("Save Project As…", "File", icons::FLOPPY_DISK_BACK)
+                ..Listing::new(
+                    "Save Project As…",
+                    "Saves the project as another file.",
+                    "File",
+                    icons::FLOPPY_DISK_BACK,
+                )
             },
             C::SaveSplats(i) => {
                 let format = self.registry.formats()[i].name();
                 Listing {
                     short: Some(format!("{format}…")),
-                    hint: Some("Save the visible splat layers in this format."),
                     keywords: SAVE_KEYWORDS,
                     why_not: no_doc,
-                    ..Listing::new(format!("Save Splats as {format}…"), "File", icons::EXPORT)
+                    ..Listing::new(
+                        format!("Save Splats as {format}…"),
+                        "Saves the visible splat layers in this format.",
+                        "File",
+                        icons::EXPORT,
+                    )
                 }
             }
             C::SaveMeshes(i) => {
                 let format = self.registry.mesh_formats()[i].name();
                 Listing {
                     short: Some(format!("{format}…")),
-                    hint: Some("Save the visible mesh layers in this format."),
                     keywords: SAVE_KEYWORDS,
                     why_not: no_doc,
-                    ..Listing::new(format!("Save Meshes as {format}…"), "File", icons::EXPORT)
+                    ..Listing::new(
+                        format!("Save Meshes as {format}…"),
+                        "Saves the visible mesh layers in this format.",
+                        "File",
+                        icons::EXPORT,
+                    )
                 }
             }
             C::ExportScene(i) => {
                 let format = self.registry.project_formats()[i].name();
                 Listing {
                     short: Some(format!("{format}…")),
-                    hint: Some("The whole scene, in another program's format."),
                     keywords: SAVE_KEYWORDS,
                     why_not: no_doc,
-                    ..Listing::new(format!("Export Scene as {format}…"), "File", icons::EXPORT)
+                    ..Listing::new(
+                        format!("Export Scene as {format}…"),
+                        "Saves the whole scene, in another program's format.",
+                        "File",
+                        icons::EXPORT,
+                    )
                 }
             }
             C::Undo => {
@@ -228,6 +269,7 @@ impl GausswerkApp {
                     }),
                     ..Listing::new(
                         step.map_or("Undo".to_owned(), |s| format!("Undo {s}")),
+                        "Takes back the last change.",
                         "Edit",
                         icons::ARROW_COUNTER_CLOCKWISE,
                     )
@@ -244,40 +286,64 @@ impl GausswerkApp {
                     }),
                     ..Listing::new(
                         step.map_or("Redo".to_owned(), |s| format!("Redo {s}")),
+                        "Makes the change taken back last again.",
                         "Edit",
                         icons::ARROW_CLOCKWISE,
                     )
                 }
             }
             C::Preferences => Listing {
-                hint: Some("The theme, and how the camera moves."),
                 keywords: &["settings", "options", "camera", "theme"],
                 keys: Some(PREFERENCES),
-                ..Listing::new("Preferences", "Edit", icons::GEAR)
+                ..Listing::new(
+                    "Preferences",
+                    "The theme, and how the camera moves.",
+                    "Edit",
+                    icons::GEAR,
+                )
             },
             C::Theme(theme) => Listing {
                 within: Some("Preferences"),
                 keywords: &["colors", "appearance", "dark", "light"],
                 checked: Some(self.theme == theme),
-                ..Listing::new(format!("Theme: {}", theme.label()), "Edit", icons::PALETTE)
+                ..Listing::new(
+                    format!("Theme: {}", theme.label()),
+                    "Changes the app's colors.",
+                    "Edit",
+                    icons::PALETTE,
+                )
             },
             C::Grid => Listing {
                 keywords: &["floor", "show", "hide"],
                 checked: Some(view.grid),
-                ..Listing::new("Grid", "View", icons::GRID_FOUR)
+                ..Listing::new(
+                    "Grid",
+                    "Shows a grid on the ground.",
+                    "View",
+                    icons::GRID_FOUR,
+                )
             },
             C::OriginAxes => Listing {
                 keywords: &["xyz", "show", "hide"],
                 checked: Some(view.origin_axes),
-                ..Listing::new("Origin Axes", "View", icons::VECTOR_THREE)
+                ..Listing::new(
+                    "Origin Axes",
+                    "Shows the scene's axes at its origin.",
+                    "View",
+                    icons::VECTOR_THREE,
+                )
             },
             C::ViewCube => Listing {
                 keywords: &["navigation", "show", "hide"],
                 checked: Some(view.view_cube),
-                ..Listing::new("View Cube", "View", icons::CUBE_FOCUS)
+                ..Listing::new(
+                    "View Cube",
+                    "Shows the cube that turns the view, at the top right.",
+                    "View",
+                    icons::CUBE_FOCUS,
+                )
             },
             C::HidePanels => Listing {
-                hint: Some("Leave only the viewport, or bring the panels back."),
                 keywords: &["fullscreen", "focus", "maximize", "column", "show", "hide"],
                 keys: Some(HIDE_PANELS),
                 ..Listing::new(
@@ -286,34 +352,56 @@ impl GausswerkApp {
                     } else {
                         "Hide Panels"
                     },
+                    "Leaves only the viewport, or brings the panels back.",
                     "View",
                     icons::CORNERS_OUT,
                 )
             },
             C::Controls => Listing {
-                hint: Some("Every mouse and keyboard control."),
                 keywords: &["keys", "shortcuts", "keyboard", "mouse", "help"],
                 keys: Some(keys(Modifiers::NONE, Key::F1)),
-                ..Listing::new("Controls", "Help", icons::QUESTION)
+                ..Listing::new(
+                    "Controls",
+                    "Every mouse and keyboard control.",
+                    "Help",
+                    icons::QUESTION,
+                )
             },
             C::Messages => Listing {
-                hint: Some("The errors so far, closed ones too."),
                 keywords: &["errors", "log", "notices"],
-                ..Listing::new("Messages", "Help", icons::WARNING_CIRCLE)
+                ..Listing::new(
+                    "Messages",
+                    "The errors so far, closed ones too.",
+                    "Help",
+                    icons::WARNING_CIRCLE,
+                )
             },
             C::Plugins => Listing {
-                hint: Some("The plugins in this build and what they add."),
                 keywords: &["extensions", "addons"],
-                ..Listing::new("Plugins", "Help", icons::PUZZLE_PIECE)
+                ..Listing::new(
+                    "Plugins",
+                    "The plugins in this build and what they add.",
+                    "Help",
+                    icons::PUZZLE_PIECE,
+                )
             },
             C::Licenses => Listing {
                 keywords: &["legal", "third party", "notices"],
-                ..Listing::new("Licenses", "Help", icons::SCALES)
+                ..Listing::new(
+                    "Licenses",
+                    "The licenses of the libraries the app is built with.",
+                    "Help",
+                    icons::SCALES,
+                )
             },
             C::About => Listing {
-                hint: Some("The version, and where to find more."),
                 keywords: &["version", "release", "build"],
-                ..Listing::new("About Gausswerk", "Help", icons::INFO)
+                ..Listing::new(
+                    "About Gausswerk",
+                    "The version, and where to find more.",
+                    "Help",
+                    icons::INFO,
+                )
             },
         }
     }
@@ -346,9 +434,7 @@ impl GausswerkApp {
                 widgets::add_unless(ui, listing.why_not.as_deref(), button)
             }
         };
-        if let Some(hint) = listing.hint {
-            response = response.on_hover_text(hint);
-        }
+        response = response.on_hover_text(listing.hint);
         if response.clicked() {
             // A setting's menu stays open, to set the others too.
             if listing.checked.is_none() {

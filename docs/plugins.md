@@ -226,6 +226,11 @@ nothing. The built-in ones number theirs 0, 10, 20… (a menu's groups a hundred
 Other methods with a default are optional. Tools, panels and menu items are also found by
 the command palette (Ctrl+K), which searches their names and descriptions: give them
 `keywords` too, the words a user who doesn't know the name would type ("trim" for Crop).
+Where a tooltip's one sentence is too little, `help` says more, optionally: what the feature
+is for and how to get the most out of it, in a few plain sentences that stand on their own.
+[features.md](features.md) is made from the built-in plugins' `help`, or their `description`
+where there's none, by `scripts/sync.sh`; a built-in tool, panel or menu item has to have a
+description (a test checks).
 Names and titles have no full stop; what a tool, command or menu item does (its
 `description`), why it's greyed out, and every tooltip are sentences that end with one
 (`app/conventions.rs` checks the built-in plugins).
@@ -1082,8 +1087,9 @@ call returns, the selections and edits as undoable edits.
   document or the plugin, as Box Select 3D shows its count by the box; `painter.keep()`
   keeps those drawn. Box Select 3D's arrow keys nudge what's selected along the box
   (`move-selection`, with Shift a soft falloff), the box with it. Registering, a tool
-  says its role on the rail (`set-role`: an eraser cleans up, though it paints), its keys
-  for the status bar (`add-key`) and its shortcut. A tool that holds work in progress
+  says what it does (`set-description`, and `set-help` for more), its role on the rail
+  (`set-role`: an eraser cleans up, though it paints), its keys for the status bar
+  (`add-key`) and its shortcut. A tool that holds work in progress
   takes the app's undo, redo, Escape and Enter while it has some (`set-takes` on its kept
   handle, heard in `command`): the Tape Measure measures a path, where undo takes its last
   point back, Escape clears it and Enter (or its Keep button) keeps it as a measurement;

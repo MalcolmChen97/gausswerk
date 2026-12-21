@@ -292,6 +292,11 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.run();
     let tool = harness.state_mut().tool();
     assert_eq!(tool.about().icon, icons::ERASER);
+    assert_eq!(
+        tool.about().description,
+        "Deletes the splats painted over with a round brush."
+    );
+    assert!(tool.about().help.starts_with("Paint over splats"));
     assert_eq!(tool.about().shortcut, Some(egui::Key::X));
     // From `roles`: its group, paint, would make it Color.
     assert_eq!(tool.about().role, Role::CleanUp);

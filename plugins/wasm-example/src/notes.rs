@@ -38,8 +38,9 @@ pub fn register(app: &Registrar) -> Result<(), String> {
         names::applies_to::MESH_LAYER,
     ];
     let applies_to = applies_to.map(String::from);
-    app.add_panel(ID, "Layer Note")?
-        .set_section(names::section_group::INFORMATION, &applies_to, 50)
+    let panel = app.add_panel(ID, "Layer Note")?;
+    panel.set_description("A note about the layer, kept in the project.")?;
+    panel.set_section(names::section_group::INFORMATION, &applies_to, 50)
 }
 
 /// The active layer's note, if it has one.

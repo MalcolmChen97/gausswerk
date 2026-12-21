@@ -641,6 +641,8 @@ impl Tool for WasmTool {
             shortcut: self.shortcut,
             icon: self.spec.icon,
             role: self.spec.role,
+            description: &self.spec.description,
+            help: &self.spec.help,
             shared_options: if self.selects() {
                 SharedOptions::SELECTION
             } else {

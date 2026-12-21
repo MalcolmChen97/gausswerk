@@ -153,6 +153,10 @@ impl Tool for BoxSelect {
             icon: icons::SELECTION,
             role: Role::Select,
             description: "Selects the splats inside a dragged rectangle.",
+            help: "Drag a rectangle to select the splats inside it. Shift adds to the \
+                  selection, Ctrl subtracts from it, and both together keep only what's in \
+                  both. A click selects the splat seen there, and another click the one \
+                  behind it. Q switches between Box, Brush and Lasso Select.",
             keywords: &["rectangle", "marquee"],
             shared_options: SharedOptions::SELECTION,
             order: 0,
@@ -256,6 +260,8 @@ impl Tool for BrushSelect {
             icon: icons::CIRCLE_DASHED,
             role: Role::Select,
             description: "Selects the splats painted over with a round brush.",
+            help: "Paint over splats to select them. Shift adds to the selection and Ctrl \
+                  subtracts from it.",
             keywords: &["circle", "paint selection"],
             shared_options: SharedOptions::SELECTION,
             order: 10,
@@ -383,6 +389,8 @@ impl Tool for LassoSelect {
             icon: icons::LASSO,
             role: Role::Select,
             description: "Selects the splats inside a shape drawn around them.",
+            help: "Draw around splats to select them. Shift adds to the selection and Ctrl \
+                  subtracts from it. A click selects the splat seen there.",
             keywords: &["freehand", "polygon", "outline"],
             shared_options: SharedOptions::SELECTION,
             order: 20,

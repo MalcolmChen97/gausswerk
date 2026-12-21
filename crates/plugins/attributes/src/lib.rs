@@ -388,7 +388,12 @@ impl Panel for AttributePanel {
             // rules as they change. Its histograms are there to set it up with.
             kind: PanelKind::Command(Role::Select),
             icon: icons::SLIDERS_HORIZONTAL,
-            description: "Select splats by color, opacity, size, shape or position, with histograms.",
+            description: "Selects splats by color, opacity, size, shape or position, with \
+                          histograms.",
+            help: "Selects the splats that pass every rule you add, on color, opacity, \
+                  size, shape or position. Each rule's range is picked on a histogram, and \
+                  the selection follows as you change it. Good for finding splats that are \
+                  faint, huge or stretched.",
             keywords: &[
                 "filter",
                 "opacity",

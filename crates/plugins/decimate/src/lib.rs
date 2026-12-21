@@ -223,7 +223,10 @@ impl Panel for DecimatePanel {
         PanelAbout {
             kind: PanelKind::Command(Role::CleanUp),
             icon: gw_plugin_api::icons::ARROWS_IN,
-            description: "Reduce the number of splats while keeping the look.",
+            description: "Reduces the number of splats while keeping the look.",
+            help: "Merges neighbouring splats down to the count or percentage you choose, \
+                  while keeping the look. Refine then trains the splats that are left to \
+                  look like the original.",
             keywords: &[
                 "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
             ],

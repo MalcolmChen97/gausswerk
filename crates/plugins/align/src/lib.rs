@@ -359,6 +359,9 @@ impl Tool for AlignTool {
             icon: icons::GIT_DIFF,
             role: Role::Transform,
             description: "Moves, turns and scales one part to fit another, from pairs of matching points.",
+            help: "Fits one scan to another. Click a spot on the part to move, then the \
+                  same spot on the part it should match, for three or more pairs. A \
+                  preview shows the fit before it's applied.",
             keywords: &["register", "match", "point pairs", "fit"],
             order: 30,
             ..ToolAbout::new("Align")

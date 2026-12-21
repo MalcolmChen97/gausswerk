@@ -217,7 +217,8 @@ impl Panel for EnvironmentSection {
         PanelAbout {
             kind: PanelKind::Section(scene_section()),
             icon: icons::GLOBE_HEMISPHERE_WEST,
-            description: "The sky and surroundings that light the meshes: an HDRI, the splats or the default sky",
+            description: "The sky and surroundings that light the meshes: an HDRI, the splats or \
+                          the default sky.",
             keywords: &["sky", "hdri", "background", "lighting", "capture"],
             order: 0,
             ..PanelAbout::new("Environment")
@@ -345,7 +346,11 @@ impl Panel for RelightSection {
         PanelAbout {
             kind: PanelKind::Section(scene_section()),
             icon: icons::SPARKLE,
-            description: "Splats follow the environment and the sun, like the meshes; bake the result into them",
+            description: "Splats follow the environment and the sun, like the meshes; bake the \
+                          result into them.",
+            help: "Lights splats by the environment and the sun, as the meshes are, instead \
+                  of keeping the light they were captured in. The result can be baked into \
+                  them.",
             keywords: &["relight", "splats", "bake", "sky occlusion", "lighting"],
             order: 20,
             ..PanelAbout::new("Relight")

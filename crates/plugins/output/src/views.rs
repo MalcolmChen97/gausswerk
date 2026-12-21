@@ -39,7 +39,8 @@ impl MenuItem for SaveView {
             // On the tools rail, with the paths: views are kept to render from.
             role: Some(Role::Output),
             icon: icons::CAMERA_PLUS,
-            description: "Keep the viewport's camera as a view of the scene, to go back to and render from.",
+            description: "Keeps the viewport's camera as a view of the scene, to go back to and \
+                          render from.",
             keywords: &["bookmark", "camera", "viewpoint", "shot", "remember"],
             order: 300,
             ..MenuAbout::new("Save View", Menu::View)

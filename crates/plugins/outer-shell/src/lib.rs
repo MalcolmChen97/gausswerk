@@ -120,7 +120,9 @@ impl Panel for ShellPanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Select),
             icon: gw_plugin_api::icons::CUBE_TRANSPARENT,
-            description: "Select the faces of a mesh that can't be seen from outside.",
+            description: "Selects the faces of a mesh that can't be seen from outside.",
+            help: "Selects the faces of a mesh that can't be seen from outside, such as the \
+                  inside of a scanned building, to delete them or split them off.",
             keywords: &["interior", "inside", "hidden faces", "clean up"],
             order: 0,
             ..PanelAbout::new("Outer Shell")

@@ -95,7 +95,10 @@ impl Panel for BakePanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Create),
             icon: gw_plugin_api::icons::DROP,
-            description: "Bake a lit mesh layer into a splat layer.",
+            description: "Bakes a lit mesh layer into a splat layer.",
+            help: "Bakes the active mesh layer, lit as the viewport shows it, into splats \
+                  that standard splat viewers can show. Refine then trains them to match \
+                  the mesh, which sharpens edges.",
             keywords: &["bake", "convert"],
             order: 10,
             ..PanelAbout::new("Mesh to Splats")

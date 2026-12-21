@@ -194,6 +194,14 @@ impl Tool for TransformTool {
                 TransformKind::Rotate => "Turns the selection, or the active object, with a gizmo.",
                 TransformKind::Scale => "Scales the selection, or the active object, with a gizmo.",
             },
+            help: match self.kind {
+                TransformKind::Move => {
+                    "Drag the gizmo to move the selection, or the active layer or object when \
+                     nothing is selected. Hold D to change the gizmo's own axes. The Placement \
+                     section takes exact numbers."
+                }
+                TransformKind::Rotate | TransformKind::Scale => "",
+            },
             keywords: match self.kind {
                 TransformKind::Move => &["translate", "grab", "position", "gizmo"],
                 TransformKind::Rotate => &["turn", "orient", "spin", "gizmo"],

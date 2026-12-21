@@ -22,9 +22,12 @@ impl MenuItem for AddCrop {
             )),
             role: Some(Role::CleanUp),
             icon: icons::CROP,
-            description: "Adds a crop volume, which hides the splats outside it until the cut is applied: \
-                          the first around the selection or the layer, keeping what's inside; more cut \
-                          away what's inside them",
+            description: "Adds a crop volume, which hides the splats outside it until the cut is \
+                          applied.",
+            help: "Adds a crop volume, a box or a sphere, to the active layer. The first \
+                  goes around the selection or the layer and keeps what's inside it; more \
+                  of them cut away what's inside. Splats are only hidden until you apply \
+                  the cut, so a volume can be moved, resized or removed until then.",
             keywords: &["trim", "cut", "clip", "bounds", "box", "crop volume"],
             why_disabled: "Make a splat layer active to crop it.",
             order: 500,

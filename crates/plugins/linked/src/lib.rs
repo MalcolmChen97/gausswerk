@@ -187,15 +187,18 @@ impl MenuItem for WalkCommand {
             },
             description: match self.walk {
                 Walk::Linked => {
-                    "Adds every splat linked to the selection through splats that touch: \
-                     select a floater and this selects its whole island, or select the \
-                     scene and invert to select every floater apart from it"
+                    "Adds every splat linked to the selection through splats that touch."
                 }
-                Walk::Grow => "Adds the splats touching the selection",
-                Walk::Shrink => {
-                    "Deselects the selected splats touching unselected ones (a whole \
-                     island has none)"
+                Walk::Grow => "Adds the splats touching the selection.",
+                Walk::Shrink => "Deselects the selected splats that touch unselected ones.",
+            },
+            help: match self.walk {
+                Walk::Linked => {
+                    "Adds every splat that touches the selection, directly or through others. \
+                     Select a floater to get its whole island, or select the scene and invert \
+                     to get every floater apart from it."
                 }
+                Walk::Grow | Walk::Shrink => "",
             },
             keywords: match self.walk {
                 Walk::Linked => &["connected", "island", "floaters", "flood"],

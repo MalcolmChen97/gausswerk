@@ -44,8 +44,9 @@ thread_local! {
 
 pub fn register(app: &Registrar) -> Result<(), String> {
     let applies_to = [names::applies_to::MEASUREMENT.to_owned()];
-    app.add_panel(ID, "Measurement")?
-        .set_section(names::section_group::PLACEMENT, &applies_to, 0)
+    let panel = app.add_panel(ID, "Measurement")?;
+    panel.set_description("What the active measurement measures, and its points.")?;
+    panel.set_section(names::section_group::PLACEMENT, &applies_to, 0)
 }
 
 impl Section {

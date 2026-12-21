@@ -307,6 +307,9 @@ impl Panel for CapturePanel {
             }),
             icon: gw_plugin_api::icons::CAMERA,
             description: "A COLMAP capture's cameras and images, for meshing and alignment.",
+            help: "The COLMAP dataset the layer was trained from: shows its cameras in the \
+                  scene, and checks the splats' depth against it. File → Attach Capture \
+                  attaches one, in the desktop app.",
             keywords: &["colmap", "cameras", "images", "photos", "dataset"],
             order: 0,
             ..PanelAbout::new("Capture")
@@ -533,8 +536,8 @@ struct AttachCapture;
 impl MenuItem for AttachCapture {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
-            description: "Attach the dataset the active splat layer was trained from: \
-                          cameras, sparse points, depth and normal priors",
+            description: "Attaches the dataset the active splat layer was trained from: cameras, \
+                          sparse points, depth and normal priors.",
             why_disabled: "Make a splat layer active (desktop app only).",
             order: 0,
             ..MenuAbout::new("Attach Capture (COLMAP)…", Menu::File)

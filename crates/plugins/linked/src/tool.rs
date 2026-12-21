@@ -270,6 +270,9 @@ impl Tool for SeparateTool {
             role: Role::Select,
             description: "Selects an object apart from what it rests on: paint a stroke on it and one \
                           on its surroundings.",
+            help: "Selects an object apart from what it rests on, such as a chair on its \
+                  floor. Paint a stroke on the object, then one on its surroundings with \
+                  Ctrl held. More strokes correct what was missed or taken wrongly.",
             keywords: &[
                 "segment",
                 "isolate",

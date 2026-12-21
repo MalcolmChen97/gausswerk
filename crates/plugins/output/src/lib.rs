@@ -229,7 +229,8 @@ impl Panel for RenderImagePanel {
         PanelAbout {
             kind: PanelKind::Command(Role::Output),
             icon: icons::IMAGE,
-            description: "Save the view as an image file, as the viewport shows it without its grid and handles.",
+            description: "Saves the view as an image file, as the viewport shows it without its \
+                          grid and handles.",
             keywords: &[
                 "screenshot",
                 "export",

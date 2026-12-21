@@ -316,6 +316,9 @@ impl Tool for LevelTool {
             role: Role::Transform,
             description: "Turns the scene so the floor is level, or about up so a wall faces along an \
                           axis, from points clicked on them.",
+            help: "Turns the scene so that its floor is level: click the floor once, click \
+                  three or more points on it, or select a patch of it first. The Wall mode \
+                  then turns the scene so that a wall faces along an axis.",
             keywords: &[
                 "floor",
                 "ground",

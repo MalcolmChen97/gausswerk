@@ -673,7 +673,12 @@ impl Panel for LayersPanel {
         PanelAbout {
             kind: PanelKind::Outliner,
             icon: icons::STACK,
-            description: "The scene's splat and mesh layers and the meshes' nodes: visibility, order, merging, SH bands",
+            description: "The scene's splat and mesh layers and the meshes' nodes: visibility, \
+                          order, merging, SH bands.",
+            help: "Lists the scene's layers and what belongs to them: mesh nodes, crop \
+                  volumes, measurements, saved views and camera paths. Show, hide, rename, \
+                  reorder and merge layers here, or reduce how much a splat layer's color \
+                  depends on the view (its SH bands).",
             keywords: &[
                 "visibility",
                 "hide",

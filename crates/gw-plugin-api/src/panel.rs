@@ -172,6 +172,11 @@ pub struct PanelAbout<'a> {
     /// commands rail, and its description in the command palette (Ctrl+K).
     /// Empty (the default): none.
     pub description: &'a str,
+    /// What it's for and how to get the most out of it, in a few plain
+    /// sentences with full stops that stand on their own, for lists of
+    /// features and help (`docs/features.md`, for the built-in plugins).
+    /// Empty (the default): [`Self::description`] stands in.
+    pub help: &'a str,
     /// Other words to find it by in the command palette, such as "reduce"
     /// for Decimate. Its title and description are always searched.
     pub keywords: &'a [&'a str],
@@ -186,6 +191,7 @@ impl<'a> PanelAbout<'a> {
             order: i32::MAX,
             icon: icons::PUZZLE_PIECE,
             description: "",
+            help: "",
             keywords: &[],
         }
     }

@@ -102,6 +102,11 @@ pub struct MenuAbout<'a> {
     /// Tooltip: what it does, as a sentence with its full stop. Empty (the
     /// default): none.
     pub description: &'a str,
+    /// What it's for and how to get the most out of it, in a few plain
+    /// sentences with full stops that stand on their own, for lists of
+    /// features and help (`docs/features.md`, for the built-in plugins).
+    /// Empty (the default): [`Self::description`] stands in.
+    pub help: &'a str,
     /// Other words to find it by in the command palette (Ctrl+K). Its name
     /// and description are always searched.
     pub keywords: &'a [&'a str],
@@ -127,6 +132,7 @@ impl<'a> MenuAbout<'a> {
             role: None,
             icon: icons::PUZZLE_PIECE,
             description: "",
+            help: "",
             keywords: &[],
             why_disabled: "",
         }
