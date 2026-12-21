@@ -187,11 +187,17 @@ impl Doc for Snapshot {
 }
 
 /// What a job reads of a document, copied to a worker apart in the
-/// threaded web build: its splats, and what the rest of the document (its
-/// layers, their transforms, crops and visibility) comes to for each.
+/// threaded web build.
 #[cfg(wire)]
 pub(crate) struct Copied {
     splats: SplatCloud,
+    facts: Facts,
+}
+
+/// What the rest of a document (its layers, their transforms, crops and
+/// visibility) comes to for each splat and layer.
+#[cfg(wire)]
+struct Facts {
     layer_of: Vec<u16>,
     matrices: Vec<glam::Mat4>,
     /// Per splat: [`SELECTABLE`], [`SELECTED`] (only if selectable).
@@ -201,7 +207,7 @@ pub(crate) struct Copied {
     /// Per splat, as [`SplatState::bits`].
     states: Vec<u8>,
     layers: Vec<LayerFacts>,
-    active_layer: u32,
+    active_layer: usize,
     layer_order: Vec<u32>,
     units_per_meter: Option<f32>,
     plugin_data: PluginData,
@@ -210,77 +216,12 @@ pub(crate) struct Copied {
 }
 
 #[cfg(wire)]
-fn put_data(out: &mut crate::wire::Out, data: &PluginData) {
-    out.len(data.len());
-    for (key, value) in data {
-        out.str(key);
-        out.str(value);
-    }
-}
-
+crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, cropped, plugin_data });
 #[cfg(wire)]
-fn get_data(input: &mut crate::wire::In<'_>) -> crate::wire::Result<PluginData> {
-    let n = input.len()?;
-    (0..n).map(|_| Ok((input.str()?, input.str()?))).collect()
-}
-
-#[cfg(wire)]
-fn put_layers(out: &mut crate::wire::Out, layers: &[LayerFacts]) {
-    out.len(layers.len());
-    for l in layers {
-        out.str(&l.name);
-        out.bool(l.meshes);
-        out.bool(l.visible);
-        out.bool(l.removed);
-        out.bool(l.cropped);
-        put_data(out, &l.plugin_data);
-    }
-}
-
-#[cfg(wire)]
-fn get_layers(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Vec<LayerFacts>> {
-    let n = input.len()?;
-    (0..n)
-        .map(|_| {
-            Ok(LayerFacts {
-                name: input.str()?,
-                meshes: input.bool()?,
-                visible: input.bool()?,
-                removed: input.bool()?,
-                cropped: input.bool()?,
-                plugin_data: get_data(input)?,
-            })
-        })
-        .collect()
-}
-
-/// The lighting and the measurements.
-#[cfg(wire)]
-fn put_scene(
-    out: &mut crate::wire::Out,
-    lighting: &LightingSettings,
-    measurements: &[Measurement],
-) {
-    put_lighting(out, lighting);
-    out.len(measurements.len());
-    for m in measurements {
-        crate::measure::put(out, m);
-    }
-}
-
-/// The lighting as JSON, as projects save it: its fields cross without a
-/// line here for each.
-#[cfg(wire)]
-pub(crate) fn put_lighting(out: &mut crate::wire::Out, lighting: &LightingSettings) {
-    out.str(&serde_json::to_string(lighting).expect("lighting is plain data"));
-}
-
-#[cfg(wire)]
-pub(crate) fn get_lighting(
-    input: &mut crate::wire::In<'_>,
-) -> crate::wire::Result<LightingSettings> {
-    serde_json::from_str(&input.str()?).map_err(|e| format!("lighting: {e}"))
-}
+crate::wire::wire!(struct Facts {
+    layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
+    units_per_meter, plugin_data, lighting, measurements,
+});
 
 #[cfg(wire)]
 const SELECTABLE: u8 = 1;
@@ -288,17 +229,9 @@ const SELECTABLE: u8 = 1;
 const SELECTED: u8 = 2;
 
 #[cfg(wire)]
-impl Copied {
-    /// Writes what a [`Copied`] of `doc` holds; with `sh_rest`, the higher
-    /// SH coefficients too (else only their count). Works out each splat's
-    /// flags, on this thread.
-    pub(crate) fn put_snapshot(out: &mut crate::wire::Out, doc: &Snapshot, sh_rest: bool) {
-        crate::wire::put_cloud(out, doc.splats(), sh_rest);
-        out.pod(doc.layer_of());
-        let matrices: Vec<[f32; 16]> = (0..doc.layers().len())
-            .map(|l| doc.layer_matrix(l).to_cols_array())
-            .collect();
-        out.pod(&matrices);
+impl Facts {
+    /// Works out each splat's flags, on this thread.
+    fn of(doc: &Snapshot) -> Self {
         let flags: Vec<u8> = (0..doc.states().len())
             .map(|i| match doc.is_selectable(i) {
                 true if doc.states()[i].is_selected() => SELECTABLE | SELECTED,
@@ -306,87 +239,61 @@ impl Copied {
                 false => 0,
             })
             .collect();
-        out.len(flags.iter().filter(|&&f| f & SELECTED != 0).count());
-        out.pod(&flags);
-        out.u64(revision(doc));
-        // A `SplatState` is its byte (`repr(transparent)`).
-        out.pod(doc.states());
-        put_layers(out, &facts_of(doc));
-        out.u32(doc.active_layer() as u32);
-        out.pod(&Doc::layer_order(doc));
-        out.some(doc.units_per_meter().as_ref(), |out, u| out.f32(*u));
-        put_data(out, doc.plugin_data());
-        put_scene(out, Doc::lighting(doc), Doc::measurements(doc));
+        Self {
+            layer_of: doc.layer_of().to_vec(),
+            matrices: (0..doc.layers().len())
+                .map(|l| doc.layer_matrix(l))
+                .collect(),
+            selected: flags.iter().filter(|&&f| f & SELECTED != 0).count(),
+            flags,
+            tag: revision(doc),
+            states: doc.states().iter().map(|s| s.bits()).collect(),
+            layers: facts_of(doc),
+            active_layer: doc.active_layer(),
+            layer_order: Doc::layer_order(doc),
+            units_per_meter: doc.units_per_meter(),
+            plugin_data: doc.plugin_data().clone(),
+            lighting: doc.lighting().clone(),
+            measurements: doc.measurements().to_vec(),
+        }
+    }
+
+    /// Fails unless they agree with each other, for `n` splats.
+    fn check(&self, n: usize) -> crate::wire::Result<()> {
+        if self.layer_of.len() != n || self.flags.len() != n || self.states.len() != n {
+            return Err("a document whose splats and states don't agree".into());
+        }
+        let layers = self.layers.len();
+        if layers != self.matrices.len() || self.active_layer >= layers.max(1) {
+            return Err("a document whose layers don't agree".into());
+        }
+        let mut ordered = self.layer_order.clone();
+        ordered.sort_unstable();
+        if !ordered.iter().copied().eq(0..layers as u32) {
+            return Err("a document whose layer order doesn't list each layer once".into());
+        }
+        if self.layer_of.iter().any(|&l| l as usize >= layers) {
+            return Err("a document with splats in layers it hasn't".into());
+        }
+        Ok(())
     }
 }
 
 #[cfg(wire)]
-impl crate::wire::Wire for Copied {
-    fn put(&self, out: &mut crate::wire::Out) {
-        crate::wire::put_cloud(out, &self.splats, true);
-        out.pod(&self.layer_of);
-        let matrices: Vec<[f32; 16]> = self.matrices.iter().map(|m| m.to_cols_array()).collect();
-        out.pod(&matrices);
-        out.len(self.selected);
-        out.pod(&self.flags);
-        out.u64(self.tag);
-        out.pod(&self.states);
-        put_layers(out, &self.layers);
-        out.u32(self.active_layer);
-        out.pod(&self.layer_order);
-        out.some(self.units_per_meter.as_ref(), |out, u| out.f32(*u));
-        put_data(out, &self.plugin_data);
-        put_scene(out, &self.lighting, &self.measurements);
+impl Copied {
+    /// Writes what a [`Copied`] of `doc` holds, without a copy of its
+    /// splats; with `sh_rest`, the higher SH coefficients too (else only
+    /// their count).
+    pub(crate) fn put(out: &mut crate::wire::Out, doc: &Snapshot, sh_rest: bool) {
+        crate::wire::put_cloud(out, doc.splats(), sh_rest);
+        out.put(&Facts::of(doc));
     }
 
-    fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
+    pub(crate) fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
         let splats = crate::wire::get_cloud(input, true)?;
-        let layer_of: Vec<u16> = input.pod()?;
-        let matrices: Vec<[f32; 16]> = input.pod()?;
-        let selected = input.len()?;
-        let flags: Vec<u8> = input.pod()?;
-        let tag = input.u64()?;
-        let states: Vec<u8> = input.pod()?;
-        let layers = get_layers(input)?;
-        let active_layer = input.u32()?;
-        let layer_order: Vec<u32> = input.pod()?;
-        let units_per_meter = input.some(crate::wire::In::f32)?;
-        let plugin_data = get_data(input)?;
-        let lighting = get_lighting(input)?;
-        let measurements = (0..input.len()?)
-            .map(|_| crate::measure::get(input))
-            .collect::<crate::wire::Result<_>>()?;
-        let n = splats.len();
-        if layer_of.len() != n || flags.len() != n || states.len() != n {
-            return Err("a document whose splats and states don't agree".into());
-        }
-        if layers.len() != matrices.len() || active_layer as usize >= layers.len().max(1) {
-            return Err("a document whose layers don't agree".into());
-        }
-        let mut ordered = layer_order.clone();
-        ordered.sort_unstable();
-        if !ordered.iter().copied().eq(0..layers.len() as u32) {
-            return Err("a document whose layer order doesn't list each layer once".into());
-        }
-        if layer_of.iter().any(|&l| l as usize >= matrices.len()) {
-            return Err("a document with splats in layers it hasn't".into());
-        }
-        Ok(Self {
-            splats,
-            layer_of,
-            matrices: matrices.iter().map(glam::Mat4::from_cols_array).collect(),
-            flags,
-            selected,
-            tag,
-            states,
-            layers,
-            active_layer,
-            layer_order,
-            units_per_meter,
-            plugin_data,
-            lighting,
-            measurements,
-        })
+        let facts: Facts = input.get()?;
+        facts.check(splats.len())?;
+        Ok(Self { splats, facts })
     }
 }
 
@@ -397,62 +304,62 @@ impl Doc for Copied {
     }
 
     fn layer_of(&self) -> &[u16] {
-        &self.layer_of
+        &self.facts.layer_of
     }
 
     fn layer_matrix(&self, layer: usize) -> glam::Mat4 {
-        self.matrices[layer]
+        self.facts.matrices[layer]
     }
 
     fn is_selectable(&self, i: usize) -> bool {
-        self.flags[i] & SELECTABLE != 0
+        self.facts.flags[i] & SELECTABLE != 0
     }
 
     fn is_selected(&self, i: usize) -> bool {
-        self.flags[i] & SELECTED != 0
+        self.facts.flags[i] & SELECTED != 0
     }
 
     fn selected_count(&self) -> usize {
-        self.selected
+        self.facts.selected
     }
 
     fn tag(&self) -> u64 {
-        self.tag
+        self.facts.tag
     }
 
     fn state_bits(&self, i: usize) -> u8 {
-        self.states[i]
+        self.facts.states[i]
     }
 
     fn layer_facts(&self) -> Vec<LayerFacts> {
-        self.layers.clone()
+        self.facts.layers.clone()
     }
 
     fn active_layer(&self) -> usize {
-        self.active_layer as usize
+        self.facts.active_layer
     }
 
     fn layer_order(&self) -> Vec<u32> {
-        self.layer_order.clone()
+        self.facts.layer_order.clone()
     }
 
     fn units_per_meter(&self) -> Option<f32> {
-        self.units_per_meter
+        self.facts.units_per_meter
     }
 
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
         match layer {
-            None => Some(&self.plugin_data),
-            Some(l) => self.layers.get(l).map(|l| &l.plugin_data),
+            None => Some(&self.facts.plugin_data),
+            Some(l) => self.facts.layers.get(l).map(|l| &l.plugin_data),
         }
     }
 
     fn lighting(&self) -> &LightingSettings {
-        &self.lighting
+        &self.facts.lighting
     }
 
     fn measurements(&self) -> &[Measurement] {
-        &self.measurements
+        &self.facts.measurements
     }
 }
 

@@ -7,11 +7,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(wire)]
+use gw_plugin_api::ActiveObject;
 use gw_plugin_api::SplatFile;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
-#[cfg(wire)]
-use gw_plugin_api::{ActiveObject, glam};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(wire)]
@@ -24,7 +24,7 @@ use crate::host::{Seen, State};
 use crate::job::Reporting;
 use crate::side::Side;
 #[cfg(wire)]
-use crate::wire::{In, Out, Result as WireResult, Wire, get_cloud, put_cloud};
+use crate::wire::{In, Out, Result as WireResult, Wire, wire};
 use crate::{Action, Limits};
 
 /// A call to a plugin's formats or jobs, with what it reads.
@@ -53,8 +53,6 @@ pub(crate) enum Call {
     Job {
         job: String,
         input: Vec<u8>,
-        /// It reads the higher SH coefficients.
-        sh_rest: bool,
         /// What the app says about the scene.
         seen: Seen,
         doc: JobDoc,
@@ -62,7 +60,14 @@ pub(crate) enum Call {
 }
 
 /// The document a job reads.
-pub(crate) enum JobDoc {
+pub(crate) struct JobDoc {
+    /// It reads the higher SH coefficients.
+    pub sh_rest: bool,
+    pub splats: JobSplats,
+}
+
+/// A job's document, its splats with what the rest of it comes to.
+pub(crate) enum JobSplats {
     /// The app's, on its side.
     Shared(Snapshot),
     /// What the job reads of it, on a worker apart.
@@ -121,10 +126,9 @@ impl Call {
             Self::Job {
                 job,
                 input,
-                sh_rest,
                 seen,
                 doc,
-            } => crate::job::run_on(side, &job, &input, sh_rest, seen, &doc, reporting)?
+            } => crate::job::run_on(side, &job, &input, seen, &doc, reporting)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
@@ -180,219 +184,74 @@ impl Return {
 /// The encodings of calls and what they come to, for a worker apart.
 #[cfg(wire)]
 mod encodings {
-    use std::path::Path;
-
-    use gw_plugin_api::gw_core::SelectionMode;
-
     use super::*;
     use crate::Shader;
 
-    impl Wire for Call {
+    wire!(enum Call {
+        0 Read { format, data },
+        1 Write { format, cloud, antialiased },
+        2 ReadMesh { format, path, data },
+        3 WriteMesh { format, scene },
+        4 Job { job, input, seen, doc },
+    });
+    wire!(struct Seen { up, active });
+    wire!(struct ObjectRef { kind, at });
+
+    impl Wire for ActiveObject {
         fn put(&self, out: &mut Out) {
-            match self {
-                Self::Read { format, data } => {
-                    out.u8(0);
-                    out.str(format);
-                    out.pod(data);
-                }
-                Self::Write {
-                    format,
-                    cloud,
-                    antialiased,
-                } => {
-                    out.u8(1);
-                    out.str(format);
-                    put_cloud(out, cloud, true);
-                    out.bool(*antialiased);
-                }
-                Self::ReadMesh { format, path, data } => {
-                    out.u8(2);
-                    out.str(format);
-                    out.some(path.as_ref(), |out, path| {
-                        out.str(&path.to_string_lossy());
-                    });
-                    out.pod(data);
-                }
-                Self::WriteMesh { format, scene } => {
-                    out.u8(3);
-                    out.str(format);
-                    out.put(scene);
-                }
-                Self::Job {
-                    job,
-                    input,
-                    sh_rest,
-                    seen,
-                    doc,
-                } => {
-                    out.u8(4);
-                    out.str(job);
-                    out.pod(input);
-                    out.bool(*sh_rest);
-                    out.pod(&seen.up.to_array());
-                    let active = crate::object::to_wit(seen.active);
-                    out.str(&active.kind);
-                    out.pod(&active.at);
-                    match doc {
-                        JobDoc::Shared(doc) => Copied::put_snapshot(out, doc, *sh_rest),
-                        JobDoc::Copied(doc) => out.put(&**doc),
-                    }
-                }
+            out.put(&crate::object::to_wit(*self));
+        }
+
+        fn get(input: &mut In<'_>) -> WireResult<Self> {
+            // A kind this host can't name back is no object the job can ask
+            // about: the scene.
+            Ok(crate::object::from_wit(&input.get()?).unwrap_or(Self::Scene))
+        }
+    }
+
+    impl Wire for JobDoc {
+        fn put(&self, out: &mut Out) {
+            out.put(&self.sh_rest);
+            match &self.splats {
+                JobSplats::Shared(doc) => Copied::put(out, doc, self.sh_rest),
+                JobSplats::Copied(_) => unreachable!("a document crosses once"),
             }
         }
 
         fn get(input: &mut In<'_>) -> WireResult<Self> {
-            Ok(match input.u8()? {
-                0 => Self::Read {
-                    format: input.str()?,
-                    data: Arc::new(input.pod()?),
-                },
-                1 => Self::Write {
-                    format: input.str()?,
-                    cloud: Arc::new(get_cloud(input, false)?),
-                    antialiased: input.bool()?,
-                },
-                2 => Self::ReadMesh {
-                    format: input.str()?,
-                    path: input.some(|input| Ok(Path::new(&input.str()?).to_path_buf()))?,
-                    data: Arc::new(input.pod()?),
-                },
-                3 => Self::WriteMesh {
-                    format: input.str()?,
-                    scene: input.get()?,
-                },
-                4 => Self::Job {
-                    job: input.str()?,
-                    input: input.pod()?,
-                    sh_rest: input.bool()?,
-                    seen: Seen {
-                        up: match input.pod::<f32>()?[..] {
-                            [x, y, z] => glam::Vec3::new(x, y, z),
-                            _ => return Err("an up direction of other than 3 numbers".into()),
-                        },
-                        // A kind this host can't name back is no object the
-                        // job can ask about: the scene.
-                        active: crate::object::from_wit(&ObjectRef {
-                            kind: input.str()?,
-                            at: input.pod()?,
-                        })
-                        .unwrap_or(ActiveObject::Scene),
-                    },
-                    doc: JobDoc::Copied(Box::new(input.get()?)),
-                },
-                n => return Err(format!("call {n}")),
+            Ok(Self {
+                sh_rest: input.get()?,
+                splats: JobSplats::Copied(Box::new(Copied::get(input)?)),
             })
         }
     }
 
-    impl Wire for Return {
-        fn put(&self, out: &mut Out) {
-            match self {
-                Self::Splats(file) => {
-                    out.u8(0);
-                    put_cloud(out, &file.cloud, true);
-                    out.bool(file.antialiased);
-                }
-                Self::Bytes(bytes) => {
-                    out.u8(1);
-                    out.pod(bytes);
-                }
-                Self::Mesh(scene) => {
-                    out.u8(2);
-                    out.put(scene);
-                }
-                Self::Job(actions, edits, result) => {
-                    out.u8(3);
-                    out.put(actions);
-                    out.put(edits);
-                    out.pod(result);
-                }
-            }
-        }
-
-        fn get(input: &mut In<'_>) -> WireResult<Self> {
-            Ok(match input.u8()? {
-                0 => Self::Splats(SplatFile {
-                    cloud: get_cloud(input, false)?,
-                    antialiased: input.bool()?,
-                }),
-                1 => Self::Bytes(input.pod()?),
-                2 => Self::Mesh(input.get()?),
-                3 => Self::Job(input.get()?, input.get()?, input.pod()?),
-                n => return Err(format!("result {n}")),
-            })
-        }
-    }
-
-    fn mode(m: SelectionMode) -> u8 {
-        match m {
-            SelectionMode::Set => 0,
-            SelectionMode::Add => 1,
-            SelectionMode::Subtract => 2,
-            SelectionMode::Intersect => 3,
-        }
-    }
-
-    fn get_mode(input: &mut In<'_>) -> WireResult<SelectionMode> {
-        Ok(match input.u8()? {
-            0 => SelectionMode::Set,
-            1 => SelectionMode::Add,
-            2 => SelectionMode::Subtract,
-            3 => SelectionMode::Intersect,
-            n => return Err(format!("selection mode {n}")),
-        })
-    }
+    wire!(enum Return {
+        0 Splats(file),
+        1 Bytes(bytes),
+        2 Mesh(scene),
+        3 Job(actions, edits, result),
+    });
+    wire!(struct SplatFile { cloud, antialiased });
+    wire!(enum Action {
+        0 SelectByFilter(shader, mode, label),
+        1 SetSplatColors(shader),
+        2 Status(message),
+    });
 
     impl Wire for Shader {
         fn put(&self, out: &mut Out) {
-            out.str(&self.source);
-            let params: Vec<[f32; 4]> = self
-                .params
-                .iter()
-                .map(|&(a, b, c, d)| [a, b, c, d])
-                .collect();
-            out.pod(&params);
+            out.put(&self.source);
+            let params = self.params.iter().map(|&(a, b, c, d)| [a, b, c, d]);
+            out.put(&params.collect::<Vec<_>>());
         }
 
         fn get(input: &mut In<'_>) -> WireResult<Self> {
-            let source = input.str()?;
-            let params: Vec<[f32; 4]> = input.pod()?;
+            let source = input.get()?;
+            let params: Vec<[f32; 4]> = input.get()?;
             Ok(Self {
                 source,
-                params: params
-                    .into_iter()
-                    .map(|[a, b, c, d]| (a, b, c, d))
-                    .collect(),
-            })
-        }
-    }
-
-    impl Wire for Action {
-        fn put(&self, out: &mut Out) {
-            match self {
-                Self::SelectByFilter(shader, m, label) => {
-                    out.u8(1);
-                    out.put(shader);
-                    out.u8(mode(*m));
-                    out.str(label);
-                }
-                Self::SetSplatColors(shader) => {
-                    out.u8(2);
-                    out.some(shader.as_ref(), Out::put);
-                }
-                Self::Status(message) => {
-                    out.u8(3);
-                    out.str(message);
-                }
-            }
-        }
-
-        fn get(input: &mut In<'_>) -> WireResult<Self> {
-            Ok(match input.u8()? {
-                1 => Self::SelectByFilter(input.get()?, get_mode(input)?, input.str()?),
-                2 => Self::SetSplatColors(input.some(In::get)?),
-                3 => Self::Status(input.str()?),
-                n => return Err(format!("action {n}")),
+                params: params.into_iter().map(<_>::from).collect(),
             })
         }
     }

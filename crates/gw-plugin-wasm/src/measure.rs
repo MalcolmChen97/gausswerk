@@ -78,32 +78,6 @@ pub(crate) fn bytes(measurement: &Measurement) -> usize {
     measurement.name.len() + points * size_of::<Vec3>()
 }
 
-/// Measurements cross to a plugin's worker apart (`lane.rs`) as bytes:
-/// as the WIT has them.
-#[cfg(wire)]
-pub(crate) fn put(out: &mut crate::wire::Out, measurement: &Measurement) {
-    let wit = to_wit(measurement);
-    out.str(&wit.name);
-    out.bool(wit.visible);
-    out.str(&wit.kind);
-    let points: Vec<[f32; 3]> = wit.points.iter().map(|&(x, y, z)| [x, y, z]).collect();
-    out.pod(&points);
-}
-
-#[cfg(wire)]
-pub(crate) fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Measurement> {
-    let name = input.str()?;
-    let visible = input.bool()?;
-    let kind = input.str()?;
-    let points: Vec<[f32; 3]> = input.pod()?;
-    from_wit(WitMeasurement {
-        name,
-        visible,
-        kind,
-        points: points.into_iter().map(|[x, y, z]| (x, y, z)).collect(),
-    })
-}
-
 /// The kinds [`to_wit`] gives, for `wit/names.txt`'s `[measurement]` set.
 #[cfg(test)]
 pub(crate) fn kind_names() -> Vec<String> {

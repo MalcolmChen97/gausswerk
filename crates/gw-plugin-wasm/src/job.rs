@@ -266,7 +266,6 @@ pub(crate) fn run_on(
     side: &mut crate::side::Side,
     job: &str,
     input: &[u8],
-    sh_rest: bool,
     seen: Seen,
     doc: &crate::call::JobDoc,
     reporting: Option<Reporting>,
@@ -276,7 +275,7 @@ pub(crate) fn run_on(
         return Ok(Err("the plugin has no jobs".into()));
     };
     store.data_mut().job.progress = reporting;
-    store.data_mut().job.sh_rest = Some(sh_rest);
+    store.data_mut().job.sh_rest = Some(doc.sh_rest);
     store.data_mut().seen = seen;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
     let run = || {
@@ -284,10 +283,10 @@ pub(crate) fn run_on(
             engine::now(guest.call_run_job(store, job, input, doc_handle, progress_handle))
         })
     };
-    let ran = match doc {
-        crate::call::JobDoc::Shared(doc) => host::DOCUMENT.set(doc, run),
+    let ran = match &doc.splats {
+        crate::call::JobSplats::Shared(doc) => host::DOCUMENT.set(doc, run),
         #[cfg(wire)]
-        crate::call::JobDoc::Copied(doc) => host::COPIED.set(doc, run),
+        crate::call::JobSplats::Copied(doc) => host::COPIED.set(doc, run),
     }?;
     Ok(ran.map(|()| (edit::take_actions(store), edit::take(store), handed(store))))
 }
@@ -347,10 +346,12 @@ impl Template {
         let call = crate::call::Call::Job {
             job,
             input,
-            sh_rest,
             seen,
-            // A snapshot of the snapshot, which copies nothing.
-            doc: crate::call::JobDoc::Shared(doc.clone()),
+            doc: crate::call::JobDoc {
+                sh_rest,
+                // A snapshot of the snapshot, which copies nothing.
+                splats: crate::call::JobSplats::Shared(doc.clone()),
+            },
         };
         let asked = self
             .call(call, Some(progress))

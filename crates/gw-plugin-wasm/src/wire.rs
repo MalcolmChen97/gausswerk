@@ -5,16 +5,18 @@
 //! job's call goes through it too, so the tests cover it.
 //!
 //! Each type that crosses implements [`Wire`]: `put` writes it, `get` reads
-//! it back. Numbers are little-endian; lists of plain values (`Pod`: floats,
-//! integers and arrays of them) are copied whole. Both sides are the same
+//! it back. [`wire!`] makes both from one list of a type's fields or
+//! variants. Plain values (`Pod`: numbers, vectors and matrices) are copied
+//! as they lie in memory, lists of them whole. Both sides are the same
 //! build, so there are no versions: reading only checks that the bytes are
 //! whole and the values agree, as data from another memory should be.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-use bytemuck::Pod;
-use gw_plugin_api::glam::{Mat3, Mat4, Vec3};
+use gw_plugin_api::glam::{Mat3, Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::gw_core::mesh::{
     AlphaMode, Filter, Id, Material, Mesh, MeshNode, MeshScene, Primitive, Sampler, Texture,
@@ -28,55 +30,13 @@ pub(crate) type Result<T> = std::result::Result<T, String>;
 pub(crate) struct Out(Vec<u8>);
 
 impl Out {
-    pub(crate) fn u8(&mut self, v: u8) {
-        self.0.push(v);
-    }
-
-    pub(crate) fn bool(&mut self, v: bool) {
-        self.u8(v.into());
-    }
-
-    pub(crate) fn u32(&mut self, v: u32) {
-        self.0.extend_from_slice(&v.to_le_bytes());
-    }
-
-    pub(crate) fn u64(&mut self, v: u64) {
-        self.0.extend_from_slice(&v.to_le_bytes());
-    }
-
-    pub(crate) fn f32(&mut self, v: f32) {
-        self.u32(v.to_bits());
-    }
-
-    /// A count or length.
-    pub(crate) fn len(&mut self, n: usize) {
-        self.u64(n as u64);
-    }
-
-    /// Values of a known number: no length first.
-    pub(crate) fn floats<const N: usize>(&mut self, v: &[f32; N]) {
-        self.0.extend_from_slice(bytemuck::cast_slice(v));
-    }
-
-    /// A list of plain values, copied whole.
-    pub(crate) fn pod<T: Pod>(&mut self, v: &[T]) {
-        self.len(v.len());
-        self.0.extend_from_slice(bytemuck::cast_slice(v));
-    }
-
-    pub(crate) fn str(&mut self, v: &str) {
-        self.pod(v.as_bytes());
-    }
-
     pub(crate) fn put<T: Wire>(&mut self, v: &T) {
         v.put(self);
     }
 
-    pub(crate) fn some<T>(&mut self, v: Option<&T>, put: impl FnOnce(&mut Self, &T)) {
-        self.bool(v.is_some());
-        if let Some(v) = v {
-            put(self, v);
-        }
+    pub(crate) fn list<T: Wire>(&mut self, list: &[T]) {
+        self.put(&list.len());
+        T::put_list(list, self);
     }
 }
 
@@ -99,77 +59,18 @@ impl<'a> In<'a> {
         Ok(taken)
     }
 
-    fn array<const N: usize>(&mut self) -> Result<[u8; N]> {
-        Ok(self.take(N)?.try_into().expect("taken N bytes"))
-    }
-
-    pub(crate) fn u8(&mut self) -> Result<u8> {
-        Ok(self.array::<1>()?[0])
-    }
-
-    pub(crate) fn bool(&mut self) -> Result<bool> {
-        match self.u8()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            n => Err(format!("{n} for a yes or no")),
-        }
-    }
-
-    pub(crate) fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.array()?))
-    }
-
-    pub(crate) fn u64(&mut self) -> Result<u64> {
-        Ok(u64::from_le_bytes(self.array()?))
-    }
-
-    pub(crate) fn f32(&mut self) -> Result<f32> {
-        Ok(f32::from_bits(self.u32()?))
-    }
-
-    pub(crate) fn len(&mut self) -> Result<usize> {
-        let n = self.u64()?;
-        // No more than the bytes left could hold, even of one-byte items: a
-        // bad length mustn't make room for more.
-        match usize::try_from(n) {
-            Ok(n) if n <= self.rest.len() => Ok(n),
-            _ => Err(format!("a length of {n}, past the end")),
-        }
-    }
-
-    pub(crate) fn floats<const N: usize>(&mut self) -> Result<[f32; N]> {
-        let mut out = [0.0; N];
-        for v in &mut out {
-            *v = self.f32()?;
-        }
-        Ok(out)
-    }
-
-    pub(crate) fn pod<T: Pod>(&mut self) -> Result<Vec<T>> {
-        let n = self.len()?;
-        let bytes = n
-            .checked_mul(size_of::<T>())
-            .ok_or_else(|| format!("{n} items, too many"))?;
-        // Copied out: the bytes needn't be aligned for `T`.
-        Ok(bytemuck::pod_collect_to_vec(self.take(bytes)?))
-    }
-
-    pub(crate) fn str(&mut self) -> Result<String> {
-        String::from_utf8(self.pod()?).map_err(|_| "text that isn't UTF-8".into())
-    }
-
     pub(crate) fn get<T: Wire>(&mut self) -> Result<T> {
         T::get(self)
     }
 
-    pub(crate) fn some<T>(
-        &mut self,
-        get: impl FnOnce(&mut Self) -> Result<T>,
-    ) -> Result<Option<T>> {
-        Ok(match self.bool()? {
-            true => Some(get(self)?),
-            false => None,
-        })
+    /// How many items a list has.
+    fn len(&mut self) -> Result<usize> {
+        // No more than the bytes left could hold, even of one-byte items: a
+        // bad length mustn't make room for more.
+        match self.get()? {
+            n if n <= self.rest.len() => Ok(n),
+            n => Err(format!("a length of {n}, past the end")),
+        }
     }
 
     /// Fails unless everything was read.
@@ -185,6 +86,18 @@ impl<'a> In<'a> {
 pub(crate) trait Wire: Sized {
     fn put(&self, out: &mut Out);
     fn get(input: &mut In<'_>) -> Result<Self>;
+
+    /// The items of a list: one by one, but plain values whole, as Rust
+    /// can't choose an implementation of `Wire for Vec<T>` by what `T` is.
+    fn put_list(list: &[Self], out: &mut Out) {
+        for item in list {
+            item.put(out);
+        }
+    }
+
+    fn get_list(n: usize, input: &mut In<'_>) -> Result<Vec<Self>> {
+        (0..n).map(|_| Self::get(input)).collect()
+    }
 }
 
 /// `value` as bytes.
@@ -202,72 +115,261 @@ pub(crate) fn decode<T: Wire>(data: &[u8]) -> Result<T> {
     Ok(value)
 }
 
-impl Wire for String {
+/// Implements [`Wire`] for a struct, from its fields, or an enum, from its
+/// variants, each with the byte that names it and its fields. A struct's
+/// field left out doesn't compile, nor an enum's variant, unless the list
+/// ends with `else` and why the others never cross.
+macro_rules! wire {
+    (struct $type:ident { $($field:ident),* $(,)? }) => {
+        impl $crate::wire::Wire for $type {
+            fn put(&self, out: &mut $crate::wire::Out) {
+                let Self { $($field),* } = self;
+                $(out.put($field);)*
+            }
+
+            fn get(input: &mut $crate::wire::In<'_>) -> $crate::wire::Result<Self> {
+                Ok(Self { $($field: input.get()?),* })
+            }
+        }
+    };
+    (enum $type:ident {
+        $($tag:literal $variant:ident
+            $({ $($field:ident),* $(,)? })?
+            $(( $($item:ident),* ))?
+        ),* $(,)?
+        $(; else $why:literal)?
+    }) => {
+        impl $crate::wire::Wire for $type {
+            fn put(&self, out: &mut $crate::wire::Out) {
+                match self {
+                    $(Self::$variant $({ $($field),* })? $(( $($item),* ))? => {
+                        out.put::<u8>(&$tag);
+                        $($(out.put($field);)*)?
+                        $($(out.put($item);)*)?
+                    })*
+                    $(other => unreachable!("{}: {other:?}", $why),)?
+                }
+            }
+
+            fn get(input: &mut $crate::wire::In<'_>) -> $crate::wire::Result<Self> {
+                Ok(match input.get::<u8>()? {
+                    $($tag => {
+                        $($(let $item = input.get()?;)*)?
+                        Self::$variant
+                            $({ $($field: input.get()?),* })?
+                            $(( $($item),* ))?
+                    })*
+                    n => return Err(format!("{} {n}", stringify!($type))),
+                })
+            }
+        }
+    };
+}
+pub(crate) use wire;
+
+/// Plain values, as they lie in memory. (Not every `Pod`: Rust takes that
+/// for a clash with the types below, which might become `Pod` one day.)
+macro_rules! plain {
+    ($($type:ty),* $(,)?) => {
+        $(impl Wire for $type {
+            fn put(&self, out: &mut Out) {
+                out.0.extend_from_slice(bytemuck::bytes_of(self));
+            }
+
+            fn get(input: &mut In<'_>) -> Result<Self> {
+                Ok(bytemuck::pod_read_unaligned(input.take(size_of::<Self>())?))
+            }
+
+            fn put_list(list: &[Self], out: &mut Out) {
+                out.0.extend_from_slice(bytemuck::cast_slice(list));
+            }
+
+            fn get_list(n: usize, input: &mut In<'_>) -> Result<Vec<Self>> {
+                let bytes = n
+                    .checked_mul(size_of::<Self>())
+                    .ok_or_else(|| format!("{n} items, too many"))?;
+                // Copied out: the bytes needn't be aligned.
+                Ok(bytemuck::pod_collect_to_vec(input.take(bytes)?))
+            }
+        })*
+    };
+}
+plain!(
+    u8,
+    u16,
+    u32,
+    u64,
+    f32,
+    Vec3,
+    Quat,
+    Mat3,
+    Mat4,
+    [f32; 2],
+    [f32; 3],
+    [f32; 4],
+    [[f32; 2]; 3],
+);
+
+impl Wire for usize {
     fn put(&self, out: &mut Out) {
-        out.str(self);
+        out.put(&(*self as u64));
     }
 
     fn get(input: &mut In<'_>) -> Result<Self> {
-        input.str()
+        let n: u64 = input.get()?;
+        n.try_into().map_err(|_| format!("{n}, too large"))
     }
 }
 
 impl Wire for bool {
     fn put(&self, out: &mut Out) {
-        out.bool(*self);
+        out.put(&u8::from(*self));
     }
 
     fn get(input: &mut In<'_>) -> Result<Self> {
-        input.bool()
+        match input.get::<u8>()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            n => Err(format!("{n} for a yes or no")),
+        }
+    }
+}
+
+impl Wire for String {
+    fn put(&self, out: &mut Out) {
+        out.list(self.as_bytes());
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Self::from_utf8(input.get()?).map_err(|_| "text that isn't UTF-8".into())
+    }
+}
+
+impl Wire for PathBuf {
+    fn put(&self, out: &mut Out) {
+        out.put(&self.to_string_lossy().into_owned());
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(input.get::<String>()?.into())
+    }
+}
+
+impl Wire for Duration {
+    fn put(&self, out: &mut Out) {
+        out.put(&u64::try_from(self.as_nanos()).unwrap_or(u64::MAX));
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(Self::from_nanos(input.get()?))
+    }
+}
+
+impl<T: Wire> Wire for Option<T> {
+    fn put(&self, out: &mut Out) {
+        out.put(&self.is_some());
+        if let Some(value) = self {
+            out.put(value);
+        }
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(match input.get()? {
+            true => Some(input.get()?),
+            false => None,
+        })
     }
 }
 
 /// A result whose error is a message, as calls' are.
 impl<T: Wire> Wire for std::result::Result<T, String> {
     fn put(&self, out: &mut Out) {
-        out.bool(self.is_ok());
+        out.put(&self.is_ok());
         match self {
-            Ok(value) => value.put(out),
-            Err(why) => out.str(why),
+            Ok(value) => out.put(value),
+            Err(why) => out.put(why),
         }
     }
 
     fn get(input: &mut In<'_>) -> Result<Self> {
-        Ok(match input.bool()? {
-            true => Ok(T::get(input)?),
-            false => Err(input.str()?),
+        Ok(match input.get()? {
+            true => Ok(input.get()?),
+            false => Err(input.get()?),
         })
     }
 }
 
 impl<T: Wire> Wire for Vec<T> {
     fn put(&self, out: &mut Out) {
-        out.len(self.len());
-        for item in self {
-            item.put(out);
-        }
+        out.list(self);
     }
 
     fn get(input: &mut In<'_>) -> Result<Self> {
         let n = input.len()?;
-        (0..n).map(|_| T::get(input)).collect()
+        T::get_list(n, input)
+    }
+}
+
+/// Its value: what's shared is one per place it's used once read back.
+impl<T: Wire> Wire for Arc<T> {
+    fn put(&self, out: &mut Out) {
+        out.put(&**self);
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(Self::new(input.get()?))
+    }
+}
+
+impl<A: Wire, B: Wire> Wire for (A, B) {
+    fn put(&self, out: &mut Out) {
+        out.put(&self.0);
+        out.put(&self.1);
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok((input.get()?, input.get()?))
+    }
+}
+
+impl<K: Wire + Ord, V: Wire> Wire for BTreeMap<K, V> {
+    fn put(&self, out: &mut Out) {
+        out.put(&self.len());
+        for (key, value) in self {
+            out.put(key);
+            out.put(value);
+        }
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(input.get::<Vec<(K, V)>>()?.into_iter().collect())
     }
 }
 
 /// A cloud; without `values`, the higher SH coefficients are left out but
 /// their count kept (a job that didn't ask for them).
 pub(crate) fn put_cloud(out: &mut Out, cloud: &SplatCloud, values: bool) {
-    out.pod(&cloud.positions);
-    out.pod(&cloud.scales);
-    out.pod(&cloud.rotations);
-    out.pod(&cloud.opacities);
-    out.pod(&cloud.sh_dc);
-    out.len(cloud.sh_rest_count);
-    out.bool(values);
+    let SplatCloud {
+        positions,
+        scales,
+        rotations,
+        opacities,
+        sh_dc,
+        sh_rest_count,
+        sh_rest,
+        filter_3d,
+    } = cloud;
+    out.put(positions);
+    out.put(scales);
+    out.put(rotations);
+    out.put(opacities);
+    out.put(sh_dc);
+    out.put(sh_rest_count);
+    out.put(&values);
     if values {
-        out.pod(&cloud.sh_rest);
+        out.put(sh_rest);
     }
-    out.some(cloud.filter_3d.as_ref(), |out, filter| out.pod(filter));
+    out.put(filter_3d);
 }
 
 /// A cloud [`put_cloud`] wrote. One without its higher SH coefficients
@@ -275,25 +377,26 @@ pub(crate) fn put_cloud(out: &mut Out, cloud: &SplatCloud, values: bool) {
 /// its count says, which everything else would trip on.
 pub(crate) fn get_cloud(input: &mut In<'_>, partial: bool) -> Result<SplatCloud> {
     let cloud = SplatCloud {
-        positions: input.pod()?,
-        scales: input.pod()?,
-        rotations: input.pod()?,
-        opacities: input.pod()?,
-        sh_dc: input.pod()?,
-        sh_rest_count: input.len()?,
-        sh_rest: match input.bool()? {
-            true => input.pod()?,
+        positions: input.get()?,
+        scales: input.get()?,
+        rotations: input.get()?,
+        opacities: input.get()?,
+        sh_dc: input.get()?,
+        sh_rest_count: input.get()?,
+        sh_rest: match input.get()? {
+            true => input.get()?,
             false if partial => Vec::new(),
             false => return Err("a cloud without its higher SH coefficients".into()),
         },
-        filter_3d: input.some(In::pod)?,
+        filter_3d: input.get()?,
     };
     let n = cloud.positions.len();
     let agree = cloud.scales.len() == n
         && cloud.rotations.len() == n
         && cloud.opacities.len() == n
         && cloud.sh_dc.len() == n
-        && (cloud.sh_rest.len() == n * cloud.sh_rest_count || cloud.sh_rest.is_empty() && partial)
+        && (n.checked_mul(cloud.sh_rest_count) == Some(cloud.sh_rest.len())
+            || cloud.sh_rest.is_empty() && partial)
         && cloud.filter_3d.as_ref().is_none_or(|f| f.len() == n);
     if !agree {
         return Err("a cloud whose lists don't agree on how many splats there are".into());
@@ -311,45 +414,10 @@ impl Wire for SplatCloud {
     }
 }
 
-fn put_vec3(out: &mut Out, v: Vec3) {
-    out.floats(&v.to_array());
-}
-
-fn get_vec3(input: &mut In<'_>) -> Result<Vec3> {
-    Ok(Vec3::from_array(input.floats()?))
-}
-
-fn wrap(w: Wrap) -> u8 {
-    match w {
-        Wrap::Repeat => 0,
-        Wrap::MirroredRepeat => 1,
-        Wrap::ClampToEdge => 2,
-    }
-}
-
-fn get_wrap(input: &mut In<'_>) -> Result<Wrap> {
-    Ok(match input.u8()? {
-        0 => Wrap::Repeat,
-        1 => Wrap::MirroredRepeat,
-        2 => Wrap::ClampToEdge,
-        n => return Err(format!("wrap {n}")),
-    })
-}
-
-fn filter(f: Filter) -> u8 {
-    match f {
-        Filter::Nearest => 0,
-        Filter::Linear => 1,
-    }
-}
-
-fn get_filter(input: &mut In<'_>) -> Result<Filter> {
-    Ok(match input.u8()? {
-        0 => Filter::Nearest,
-        1 => Filter::Linear,
-        n => return Err(format!("filter {n}")),
-    })
-}
+wire!(enum Wrap { 0 Repeat, 1 MirroredRepeat, 2 ClampToEdge });
+wire!(enum Filter { 0 Nearest, 1 Linear });
+wire!(struct Sampler { wrap_u, wrap_v, mag, min, mip });
+wire!(enum AlphaMode { 0 Opaque, 1 Mask(cutoff), 2 Blend });
 
 /// A scene's textures, materials and meshes, each once however many use
 /// it, numbered as first met; nodes and primitives name them by number.
@@ -385,84 +453,68 @@ impl Wire for MeshScene {
                 }
             }
         }
-        out.len(textures.len());
+        out.put(&textures.len());
         for texture in &textures {
-            out.str(&texture.name);
-            out.u32(texture.width);
-            out.u32(texture.height);
-            out.pod(&texture.pixels);
+            out.put(&texture.name);
+            out.put(&texture.width);
+            out.put(&texture.height);
+            out.put(&texture.pixels);
         }
         let put_ref = |out: &mut Out, used: Option<&TextureRef>| {
-            out.some(used, |out, used| {
-                out.u32(texture_of[&Arc::as_ptr(&used.texture)]);
-                let s = used.sampler;
-                for v in [
-                    wrap(s.wrap_u),
-                    wrap(s.wrap_v),
-                    filter(s.mag),
-                    filter(s.min),
-                    filter(s.mip),
-                ] {
-                    out.u8(v);
-                }
-                out.u32(used.uv_set);
-                out.floats(bytemuck::cast_ref::<_, [f32; 6]>(&used.transform));
-            });
+            out.put(&used.is_some());
+            if let Some(used) = used {
+                out.put(&texture_of[&Arc::as_ptr(&used.texture)]);
+                out.put(&used.sampler);
+                out.put(&used.uv_set);
+                out.put(&used.transform);
+            }
         };
-        out.len(materials.len());
+        out.put(&materials.len());
         for m in &materials {
-            out.str(&m.name);
-            out.floats(&m.base_color);
+            out.put(&m.name);
+            out.put(&m.base_color);
             put_ref(out, m.base_color_texture.as_ref());
-            out.f32(m.metallic);
-            out.f32(m.roughness);
+            out.put(&m.metallic);
+            out.put(&m.roughness);
             put_ref(out, m.metallic_roughness_texture.as_ref());
             put_ref(out, m.normal_texture.as_ref());
-            out.f32(m.normal_scale);
+            out.put(&m.normal_scale);
             put_ref(out, m.occlusion_texture.as_ref());
-            out.f32(m.occlusion_strength);
-            out.floats(&m.emissive);
+            out.put(&m.occlusion_strength);
+            out.put(&m.emissive);
             put_ref(out, m.emissive_texture.as_ref());
-            match m.alpha_mode {
-                AlphaMode::Opaque => out.u8(0),
-                AlphaMode::Mask(cutoff) => {
-                    out.u8(1);
-                    out.f32(cutoff);
-                }
-                AlphaMode::Blend => out.u8(2),
-            }
-            out.bool(m.double_sided);
-            out.bool(m.unlit);
+            out.put(&m.alpha_mode);
+            out.put(&m.double_sided);
+            out.put(&m.unlit);
         }
-        out.len(meshes.len());
+        out.put(&meshes.len());
         for mesh in &meshes {
-            out.str(&mesh.name);
-            out.len(mesh.primitives.len());
+            out.put(&mesh.name);
+            out.put(&mesh.primitives.len());
             for p in &mesh.primitives {
-                out.pod(&p.positions);
-                out.pod(&p.normals);
+                out.put(&p.positions);
+                out.put(&p.normals);
                 for uvs in &p.uvs {
-                    out.some(uvs.as_ref(), |out, uvs| out.pod(uvs));
+                    out.put(uvs);
                 }
-                out.some(p.colors.as_ref(), |out, colors| out.pod(colors));
-                out.some(p.tangents.as_ref(), |out, tangents| out.pod(tangents));
-                out.pod(&p.indices);
-                out.u32(material_of[&Arc::as_ptr(&p.material)]);
-                put_vec3(out, p.min);
-                put_vec3(out, p.max);
+                out.put(&p.colors);
+                out.put(&p.tangents);
+                out.put(&p.indices);
+                out.put(&material_of[&Arc::as_ptr(&p.material)]);
+                out.put(&p.min);
+                out.put(&p.max);
             }
         }
-        out.len(self.nodes.len());
+        out.put(&self.nodes.len());
         for node in &self.nodes {
-            out.str(&node.name);
-            out.some(node.parent.as_ref(), |out, parent| out.len(*parent));
-            out.floats(&node.local.to_cols_array());
-            out.some(node.mesh.as_ref(), |out, mesh| {
-                out.u32(mesh_of[&Arc::as_ptr(mesh)]);
-            });
-            out.bool(node.visible);
-            out.floats(&node.tint.to_cols_array());
-            out.f32(node.opacity);
+            out.put(&node.name);
+            out.put(&node.parent);
+            out.put(&node.local);
+            let mesh = node.mesh.as_ref();
+            out.put(&mesh.map(|mesh| mesh_of[&Arc::as_ptr(mesh)]));
+            out.put(&node.visible);
+            out.put(&node.tint);
+            out.put(&node.opacity);
         }
     }
 
@@ -475,8 +527,9 @@ impl Wire for MeshScene {
         let n = input.len()?;
         let mut textures = Vec::with_capacity(n);
         for _ in 0..n {
-            let (name, width, height) = (input.str()?, input.u32()?, input.u32()?);
-            let pixels: Vec<u8> = input.pod()?;
+            let (name, width, height): (String, u32, u32) =
+                (input.get()?, input.get()?, input.get()?);
+            let pixels: Vec<u8> = input.get()?;
             if pixels.len() as u64 != u64::from(width) * u64::from(height) * 4 {
                 return Err(format!("texture {name}'s pixels don't fit its size"));
             }
@@ -489,23 +542,14 @@ impl Wire for MeshScene {
             }));
         }
         let get_ref = |input: &mut In<'_>| -> Result<Option<TextureRef>> {
-            input.some(|input| {
-                let texture = item(&textures, input.u32()?, "texture")?;
-                let sampler = Sampler {
-                    wrap_u: get_wrap(input)?,
-                    wrap_v: get_wrap(input)?,
-                    mag: get_filter(input)?,
-                    min: get_filter(input)?,
-                    mip: get_filter(input)?,
-                };
-                let uv_set = input.u32()?;
-                let transform: [f32; 6] = input.floats()?;
-                Ok(TextureRef {
-                    texture,
-                    sampler,
-                    uv_set,
-                    transform: bytemuck::cast(transform),
-                })
+            Ok(match input.get()? {
+                true => Some(TextureRef {
+                    texture: item(&textures, input.get()?, "texture")?,
+                    sampler: input.get()?,
+                    uv_set: input.get()?,
+                    transform: input.get()?,
+                }),
+                false => None,
             })
         };
         let n = input.len()?;
@@ -513,48 +557,43 @@ impl Wire for MeshScene {
         for _ in 0..n {
             materials.push(Arc::new(Material {
                 id: Id::new(),
-                name: input.str()?,
-                base_color: input.floats()?,
+                name: input.get()?,
+                base_color: input.get()?,
                 base_color_texture: get_ref(input)?,
-                metallic: input.f32()?,
-                roughness: input.f32()?,
+                metallic: input.get()?,
+                roughness: input.get()?,
                 metallic_roughness_texture: get_ref(input)?,
                 normal_texture: get_ref(input)?,
-                normal_scale: input.f32()?,
+                normal_scale: input.get()?,
                 occlusion_texture: get_ref(input)?,
-                occlusion_strength: input.f32()?,
-                emissive: input.floats()?,
+                occlusion_strength: input.get()?,
+                emissive: input.get()?,
                 emissive_texture: get_ref(input)?,
-                alpha_mode: match input.u8()? {
-                    0 => AlphaMode::Opaque,
-                    1 => AlphaMode::Mask(input.f32()?),
-                    2 => AlphaMode::Blend,
-                    n => return Err(format!("alpha mode {n}")),
-                },
-                double_sided: input.bool()?,
-                unlit: input.bool()?,
+                alpha_mode: input.get()?,
+                double_sided: input.get()?,
+                unlit: input.get()?,
             }));
         }
         let n = input.len()?;
         let mut meshes = Vec::with_capacity(n);
         for _ in 0..n {
-            let name = input.str()?;
+            let name = input.get()?;
             let count = input.len()?;
             let mut primitives = Vec::with_capacity(count);
             for _ in 0..count {
-                let positions: Vec<[f32; 3]> = input.pod()?;
+                let positions: Vec<[f32; 3]> = input.get()?;
                 let vertices = positions.len();
                 let primitive = Primitive {
                     id: Id::new(),
                     positions,
-                    normals: input.pod()?,
-                    uvs: [input.some(In::pod)?, input.some(In::pod)?],
-                    colors: input.some(In::pod)?,
-                    tangents: input.some(In::pod)?,
-                    indices: input.pod()?,
-                    material: item(&materials, input.u32()?, "material")?,
-                    min: get_vec3(input)?,
-                    max: get_vec3(input)?,
+                    normals: input.get()?,
+                    uvs: [input.get()?, input.get()?],
+                    colors: input.get()?,
+                    tangents: input.get()?,
+                    indices: input.get()?,
+                    material: item(&materials, input.get()?, "material")?,
+                    min: input.get()?,
+                    max: input.get()?,
                 };
                 let fits = |len: Option<usize>| len.is_none_or(|len| len == vertices);
                 let agree = primitive.normals.len() == vertices
@@ -579,19 +618,22 @@ impl Wire for MeshScene {
         let n = input.len()?;
         let mut nodes = Vec::with_capacity(n);
         for at in 0..n {
-            let name = input.str()?;
-            let parent = input.some(In::len)?;
+            let name = input.get()?;
+            let parent: Option<usize> = input.get()?;
             if parent.is_some_and(|parent| parent >= at) {
                 return Err(format!("node {name}'s parent doesn't come before it"));
             }
             nodes.push(MeshNode {
                 name,
                 parent,
-                local: Mat4::from_cols_array(&input.floats()?),
-                mesh: input.some(|input| item(&meshes, input.u32()?, "mesh"))?,
-                visible: input.bool()?,
-                tint: Mat3::from_cols_array(&input.floats()?),
-                opacity: input.f32()?,
+                local: input.get()?,
+                mesh: match input.get()? {
+                    Some(mesh) => Some(item(&meshes, mesh, "mesh")?),
+                    None => None,
+                },
+                visible: input.get()?,
+                tint: input.get()?,
+                opacity: input.get()?,
             });
         }
         Ok(Self { nodes })

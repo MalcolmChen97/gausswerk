@@ -38,7 +38,7 @@ use crate::call::{Call, Return};
 use crate::calls::Marking;
 use crate::job::Reporting;
 use crate::side::{self, Side, Source};
-use crate::wire::{self, In, Out, Wire};
+use crate::wire::{self, wire};
 use crate::{Limits, engine};
 
 /// What a plugin's worker makes its side instance from, sent there as
@@ -69,47 +69,8 @@ impl Seed {
     }
 }
 
-fn put_duration(out: &mut Out, d: Duration) {
-    out.u64(d.as_nanos().try_into().unwrap_or(u64::MAX));
-}
-
-fn get_duration(input: &mut In<'_>) -> wire::Result<Duration> {
-    Ok(Duration::from_nanos(input.u64()?))
-}
-
-impl Wire for Seed {
-    fn put(&self, out: &mut Out) {
-        out.pod(&self.bytes);
-        out.str(&self.name);
-        out.str(&self.id);
-        let l = self.limits;
-        for d in [l.time, l.view_time, l.file_time] {
-            put_duration(out, d);
-        }
-        out.len(l.memory);
-        out.len(l.host_memory);
-        out.bool(self.jobs);
-    }
-
-    fn get(input: &mut In<'_>) -> wire::Result<Self> {
-        let bytes = Arc::new(input.pod()?);
-        let (name, id) = (input.str()?, input.str()?);
-        let limits = Limits {
-            time: get_duration(input)?,
-            view_time: get_duration(input)?,
-            file_time: get_duration(input)?,
-            memory: input.u64()? as usize,
-            host_memory: input.u64()? as usize,
-        };
-        Ok(Self {
-            bytes,
-            name,
-            id,
-            limits,
-            jobs: input.bool()?,
-        })
-    }
-}
+wire!(struct Limits { time, view_time, file_time, memory, host_memory });
+wire!(struct Seed { bytes, name, id, limits, jobs });
 
 /// What a worker apart answers a call with.
 struct Envelope {
@@ -119,19 +80,7 @@ struct Envelope {
     retire: bool,
 }
 
-impl Wire for Envelope {
-    fn put(&self, out: &mut Out) {
-        out.put(&self.made);
-        out.bool(self.retire);
-    }
-
-    fn get(input: &mut In<'_>) -> wire::Result<Self> {
-        Ok(Self {
-            made: input.get()?,
-            retire: input.bool()?,
-        })
-    }
-}
+wire!(struct Envelope { made, retire });
 
 /// A worker whose memory has grown past this after a call is replaced.
 const RETIRE: f64 = 256.0 * 1024.0 * 1024.0;
