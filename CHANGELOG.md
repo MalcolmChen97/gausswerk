@@ -88,6 +88,11 @@ only.
   an `Edit::Batch`.
 - **Breaking: `gw_core::soft::SoftField::new` takes the selection's layer** as its third
   argument, and `SoftField` has it as `layer`: the field moves that layer alone.
+- **A plugin's tests can run its panels, tools and menu items without the app**: with
+  `gw-session`, the app's editing session, as a dev-dependency, `Session::run` lends them
+  the context the app does and makes the edits they ask for, to check and undo
+  (docs/plugins.md, "Testing").
+- `CameraFocus` has a `Default`, to build one from in tests.
 - `Registry::register` returns the plugin's `PluginKey` (also in `PluginInfo::key`), and
   `Registry::unregister(key)` takes the plugin out again with all it registered (frame hooks
   too), returning an `Unregistered` that maps indices kept into the registry's lists, and

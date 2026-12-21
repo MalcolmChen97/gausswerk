@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Compares what plugins build against with the last release's: the plugin API
-# (gw-plugin-api, gw-plugin-kit), the app as a library (gausswerk) and the crates of ours it re-exports (gw-core, gw-maths),
-# each checked itself as cargo-semver-checks (`cargo install cargo-semver-checks --locked`)
+# (gw-plugin-api, gw-plugin-kit), the app as a library (gausswerk), the session their tests
+# run on (gw-session) and the crates of ours the API re-exports (gw-core, gw-maths), each
+# checked itself as cargo-semver-checks (`cargo install cargo-semver-checks --locked`)
 # doesn't look into re-exports, and the versions of the others it re-exports (egui, glam,
-# ...), whose types plugins' code uses. While at 0.x a
-# minor release may break plugins (docs/plugins.md, "Across releases"), but CHANGELOG.md
-# must say so: a breaking change passes only with a "**Breaking: ...**" line under
-# "Unreleased". Run by scripts/check.sh and CI.
+# ...), whose types plugins' code uses. While at 0.x a minor release may break plugins
+# (docs/plugins.md, "Across releases"), but CHANGELOG.md must say so: a breaking change
+# passes only with a "**Breaking: ...**" line under "Unreleased". Run by scripts/check.sh
+# and CI.
 #
 # It can't tell which breaking line goes with which change, so once Unreleased has one,
 # a second breaking change passes too: its report still prints, so read it.
@@ -19,7 +20,7 @@ trap 'rm -f "$report"' EXIT
 
 # A library newer than the release has nothing to compare with.
 packages=()
-for crate in gausswerk gw-plugin-api gw-plugin-kit gw-core gw-maths; do
+for crate in gausswerk gw-plugin-api gw-plugin-kit gw-session gw-core gw-maths; do
   if git cat-file -e "$tag:crates/$crate/src/lib.rs" 2>/dev/null; then
     packages+=(--package "$crate")
   fi

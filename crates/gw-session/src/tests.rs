@@ -1,6 +1,6 @@
 use glam::{Mat4, Quat, Vec3};
 use gw_core::{Edit, SelectionMode, SplatCloud, Splats};
-use gw_plugin_api::ActiveObject;
+use gw_plugin_api::{ActiveObject, JobOutcome, JobOutput};
 
 use super::*;
 
@@ -23,13 +23,16 @@ fn row(n: usize) -> Document {
     Document::new(cloud, "row")
 }
 
-/// Every splat selected, made against the document open.
-fn select_all(session: &Session) -> Named {
-    let edit = Edit::Select {
+fn select_all_edit() -> Edit {
+    Edit::Select {
         splats: Splats::All,
         mode: SelectionMode::Set,
-    };
-    Named::new("Select All", edit, session.document().unwrap())
+    }
+}
+
+/// Every splat selected, made against the document open.
+fn select_all(session: &Session) -> Named {
+    Named::new("Select All", select_all_edit(), session.document().unwrap())
 }
 
 #[test]
@@ -181,4 +184,53 @@ fn a_moved_selection_keeps_its_axes() {
     assert!(session.undo() && session.redo());
     let target = session.transform_target(Quat::IDENTITY).unwrap();
     assert_eq!(target.orientation, by_hand);
+}
+
+#[test]
+fn what_a_plugin_asks_of_the_document_is_done() {
+    let mut session = two_layers(4);
+    let left = session.run(|ctx| {
+        ctx.edit("Select All", select_all_edit());
+        ctx.commit_transform(Mat4::from_translation(Vec3::Y), "Move");
+        ctx.say("Moved.");
+    });
+    assert!(matches!(&left[..], [ToolAction::Say(m)] if m == "Moved."));
+    let doc = session.document().unwrap();
+    assert_eq!(doc.selected_count(), 4);
+    assert!(
+        session
+            .history()
+            .done_names()
+            .eq(["Duplicate Layer", "Select All", "Move"])
+    );
+
+    // The next context has it counted, and what's active follows.
+    let left = session.run(|ctx| {
+        assert_eq!((ctx.counts().selected, ctx.target().selected), (4, 4));
+        ctx.set_active_layer(0);
+    });
+    assert!(left.is_empty());
+    let doc = session.document().unwrap();
+    assert_eq!((doc.active_layer(), doc.selected_count()), (0, 0));
+}
+
+#[test]
+fn a_plugins_job_runs_to_its_end() {
+    let mut session = session(4);
+    let mut handles = Vec::new();
+    let left = session.run(|ctx| {
+        handles.push(ctx.run_job("Select", |_| {
+            Ok(JobOutput {
+                message: "Selected.".into(),
+                ..JobOutput::edit("Select All", select_all_edit())
+            })
+        }));
+        handles.push(ctx.run_job("Fail", |_| Err("No.".into())));
+    });
+    assert!(left.is_empty());
+    let ended: Vec<_> = handles.iter().filter_map(|h| h.outcome()).collect();
+    let (done, failed) = ("Selected.".into(), "No.".into());
+    assert_eq!(ended, [JobOutcome::Done(done), JobOutcome::Failed(failed)]);
+    assert_eq!(session.document().unwrap().selected_count(), 4);
+    assert!(session.undo() && !session.undo());
 }

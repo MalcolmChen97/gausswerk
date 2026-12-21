@@ -853,8 +853,24 @@ What of it isn't UI is the `gw-maths` crate's, which the kit re-exports (`plane:
 
 ## Testing
 
-- Unit-test your edits on a `Document` built in the test (`thin_out_panel.rs`,
-  `xyz_format.rs`): no GPU or UI needed.
+- Run a panel's, tool's or menu item's code on a `gw_session::Session`, the app's own
+  editing session, which needs no window or GPU: `Session::run` lends it the context it gets
+  in the app and makes the edits it asks for, a background job's too, so the test sees what
+  changed and can undo it (`thin_out_panel.rs`). `gw-session` is a dev-dependency, from
+  where `gw-plugin-api` comes:
+  ```rust
+  let mut session = Session::default();
+  session.open("test.ply".into(), document);
+  let left = session.run(|ctx| panel.run_action(ctx));
+  assert_eq!(session.document().unwrap().selected_count(), 1);
+  assert!(session.undo());
+  ```
+  `left` is what only the app can do (a GPU selection, a notice, the camera). For another
+  camera, while something keeps edits from running, or for a tool's `update` (whose
+  `ToolContext` is made from the context), take the two steps apart: `Session::context`,
+  then `Session::perform`.
+- Test what takes no context, like a format, on a `Document` or cloud built in the test
+  (`xyz_format.rs`).
 - End-to-end tests run the real app with `egui_kittest`, in
   `crates/gausswerk/src/app/tests/`, as `the_example_plugins_panels_and_menu_item_work`
   does. Put yours behind your feature, and run them with

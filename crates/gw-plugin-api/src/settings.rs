@@ -158,6 +158,9 @@ impl TransformTarget {
 }
 
 /// Where the camera looks, e.g. for placing new things in view.
+///
+/// Its `Default`, for tests, looks at the origin from 1 away on +Z, in
+/// perspective, with +Y up: build others from it with `..`.
 #[derive(Clone, Copy, Debug)]
 pub struct CameraFocus {
     /// The point the camera orbits around, in world space (a middle click
@@ -173,6 +176,19 @@ pub struct CameraFocus {
     pub orthographic: bool,
     /// The vertical field of view, in radians.
     pub fov_y: f32,
+}
+
+impl Default for CameraFocus {
+    fn default() -> Self {
+        Self {
+            target: Vec3::ZERO,
+            distance: 1.0,
+            up_frame: Quat::IDENTITY,
+            eye: Vec3::Z,
+            orthographic: false,
+            fov_y: 1.0,
+        }
+    }
 }
 
 impl CameraFocus {

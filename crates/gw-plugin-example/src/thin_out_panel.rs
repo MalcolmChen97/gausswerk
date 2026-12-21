@@ -203,11 +203,13 @@ fn hash(mut x: u32) -> u32 {
 
 #[cfg(test)]
 mod tests {
-    use gw_plugin_api::gw_core::{Document, History, Named, SplatCloud};
+    use gw_plugin_api::gw_core::{Document, SplatCloud};
+    use gw_session::Session;
 
     use super::*;
 
-    fn document(n: usize) -> Document {
+    /// `n` splats open, as in the app but without it.
+    fn session(n: usize) -> Session {
         let mut cloud = SplatCloud::with_capacity(n, 0);
         for i in 0..n {
             cloud.positions.push([i as f32, 0.0, 0.0]);
@@ -216,53 +218,73 @@ mod tests {
             cloud.opacities.push(0.0);
             cloud.sh_dc.push([0.0; 3]);
         }
-        Document::new(cloud, "test")
+        let mut session = Session::default();
+        session.open("test.ply".into(), Document::new(cloud, "test"));
+        session
     }
 
-    fn selected(doc: &Document) -> usize {
-        doc.states().iter().filter(|s| s.is_selected()).count()
+    fn select_all(session: &mut Session) {
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        assert_eq!(session.edit("Select All", all), Ok(true));
+    }
+
+    fn selected(session: &Session) -> usize {
+        session.document().unwrap().selected_count()
     }
 
     #[test]
     fn keeps_about_the_share_asked_for_and_undoes() {
-        let mut doc = document(10_000);
-        let mut history = History::default();
-        let all = Edit::Select {
-            splats: Splats::All,
-            mode: SelectionMode::Set,
+        let mut session = session(10_000);
+        select_all(&mut session);
+        let mut panel = ThinOutPanel {
+            keep: 0.25,
+            ..Default::default()
         };
-        let all = Named::new("Select All", all, &doc);
-        assert_eq!(history.apply(&mut doc, all), Ok(true));
-
-        let edit = thin_out(&doc, 0.25, 7, &Progress::default())
-            .unwrap()
-            .unwrap();
-        let named = Named::new("Thin Out Selection", edit, &doc);
-        assert_eq!(history.apply(&mut doc, named), Ok(true));
-        let kept = selected(&doc);
+        // Its button pressed: the job it starts runs, and its edit is made.
+        let left = session.run(|ctx| panel.run_action(ctx));
+        assert!(left.is_empty(), "nothing asked of the app beyond the job");
+        let kept = selected(&session);
         assert!((2_300..2_700).contains(&kept), "kept {kept}");
+        panel.job.poll();
+        assert!(panel.job.status.starts_with("Kept about 25 % of"));
 
-        history.undo(&mut doc);
-        assert_eq!(selected(&doc), 10_000);
+        assert!(session.undo());
+        assert_eq!(selected(&session), 10_000);
+    }
+
+    #[test]
+    fn its_button_waits_for_a_selection() {
+        let mut session = session(100);
+        let panel = ThinOutPanel::default();
+        let why_not = |session: &mut Session| {
+            let mut why_not = None;
+            session.run(|ctx| why_not = panel.action(ctx).unwrap().why_not);
+            why_not
+        };
+        assert_eq!(
+            why_not(&mut session).as_deref(),
+            Some("Select some splats first.")
+        );
+        select_all(&mut session);
+        assert_eq!(why_not(&mut session), None);
     }
 
     #[test]
     fn unselected_splats_stay_unselected() {
-        let doc = document(100);
-        assert_eq!(thin_out(&doc, 0.5, 1, &Progress::default()), Ok(None));
+        let session = session(100);
+        let doc = session.document().unwrap();
+        assert_eq!(thin_out(doc, 0.5, 1, &Progress::default()), Ok(None));
     }
 
     #[test]
     fn a_cancelled_job_stops() {
-        let mut doc = document(100);
-        let all = Edit::Select {
-            splats: Splats::All,
-            mode: SelectionMode::Set,
-        };
-        let all = Named::new("Select All", all, &doc);
-        History::default().apply(&mut doc, all).unwrap();
+        let mut session = session(100);
+        select_all(&mut session);
         let progress = Progress::default();
         progress.cancel();
-        assert!(thin_out(&doc, 0.5, 1, &progress).is_err());
+        assert!(thin_out(session.document().unwrap(), 0.5, 1, &progress).is_err());
     }
 }

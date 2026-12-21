@@ -19,6 +19,7 @@ mod active;
 pub mod framing;
 mod shared;
 mod target;
+mod testing;
 
 /// The document open, if one is, and everything about editing it that
 /// doesn't take a window.

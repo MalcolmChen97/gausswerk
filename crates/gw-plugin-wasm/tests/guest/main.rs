@@ -182,13 +182,9 @@ fn with_busy_context<R>(
         faces: 0,
     };
     let camera = CameraFocus {
-        target: Vec3::ZERO,
-        distance: 1.0,
         // +Z up, as many scans are: a frame whose +Y is +Z.
         up_frame: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        eye: Vec3::Z,
-        orthographic: false,
-        fov_y: 1.0,
+        ..CameraFocus::default()
     };
     let ctx = EditorContext::new(
         doc,
@@ -298,14 +294,7 @@ impl App {
             view: Mat4::IDENTITY,
             proj: Mat4::IDENTITY,
         };
-        let camera = CameraFocus {
-            target: Vec3::ZERO,
-            distance: 1.0,
-            up_frame: Quat::IDENTITY,
-            eye: Vec3::Z,
-            orthographic: false,
-            fov_y: 1.0,
-        };
+        let camera = CameraFocus::default();
         let rect = ui.max_rect();
         let ctx = OverlayContext::new(&self.doc, ui.painter(), &scene, rect, (view, camera));
         for panel in self.registry.panels_mut() {
