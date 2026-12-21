@@ -10,6 +10,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+mod diagrams;
+
 /// The workspace's root folder.
 fn root() -> PathBuf {
     let app = Path::new(env!("CARGO_MANIFEST_DIR"));

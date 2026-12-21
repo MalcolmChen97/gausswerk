@@ -225,6 +225,8 @@ are the `code-comments` skill's (`.claude/skills/code-comments/SKILL.md`).
 
 | Doc | Covers |
 |---|---|
+| `docs/architecture.md` | The crates and how they fit together, on a page, for newcomers: its crate diagram and the README's are checked against the manifests (`app/conventions/diagrams.rs`) |
+| `docs/features.md` | What each tool and command is for, for users: a line or two each, added with a new one |
 | `docs/ux-grammar.md` | How the interface is structured and the rules it follows (tools, commands, sections, objects, zones, feedback): read before changing UI, in the shell or a plugin; guidelines, not a complete spec, so apply its principles where it's silent and update it when a rule changes. It names kinds of things, not particular tools or commands |
 | `docs/plugins.md` | How to write a plugin (for plugin authors): keep it in step when the API changes |
 | `docs/notes/roadmap.md` | Open work by area: add what a change leaves undone, remove what it finishes |
