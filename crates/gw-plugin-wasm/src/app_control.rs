@@ -142,7 +142,7 @@ pub(crate) fn live_layer(layer: u32) -> engine::Result<Result<usize, String>> {
 }
 
 /// The camera moves by name (see `move-camera` in the WIT file).
-const CAMERA_MOVES: [(&str, CameraMove); 9] = [
+pub(crate) const CAMERA_MOVES: [(&str, CameraMove); 9] = [
     ("frame-scene", CameraMove::FrameScene),
     ("frame-selection", CameraMove::FrameSelection),
     ("toggle-projection", CameraMove::ToggleProjection),
@@ -194,17 +194,5 @@ pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
         Request::SetActiveObject(object) => ctx.set_active_object(object),
         Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
         Request::CommitTransform(delta, label) => ctx.commit_transform(delta, label),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_camera_moves_are_names_txt_s() {
-        let named: std::collections::BTreeSet<_> = CAMERA_MOVES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(named, crate::names::set("camera-move"));
-        assert_eq!(camera_move_named("spin"), None);
     }
 }

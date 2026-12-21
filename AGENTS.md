@@ -82,11 +82,11 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   lower a threshold once the functions over it are split.
 - Nothing made from other files is kept by hand. A list the code implies is worked out
   from it (a glob, a build script) rather than written beside it. A file a tool makes and
-  the repo keeps (the built-in sandboxed plugins, the license notices) is remade by
-  `scripts/sync.sh`, and the check that finds it stale says to run it. Kept by hand is
-  only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a release,
-  `wit/names.txt`. A change that would add a step to remember adds it to `sync.sh` or
-  a build script instead.
+  the repo keeps (the contract's names, the built-in sandboxed plugins, the license
+  notices) is remade by `scripts/sync.sh`, and the check that finds it stale says to run
+  it. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
+  release. A change that would add a step to remember adds it to `sync.sh` or a build
+  script instead.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
   registry, contexts, requests). Code two plugins share, or a plugin and the app, goes into
   `gw-plugin-kit`, which builds on the API's public items alone (the same test checks its
@@ -112,9 +112,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
   the change: `tests/compat.rs` checks it against `wit-released/`; its
   module doc has the steps at a release. The names the sets named by strings take
-  (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which only grows
-  within the minor version and bumps the patch version as the WIT file does
-  (`src/names.rs` checks it, and each set's module checks the host against it).
+  (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which `scripts/sync.sh`
+  makes from the host's tables (`src/names.rs`), and which only grows within the minor
+  version and bumps the patch version as the WIT file does.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
   is capped at 4 GB; keep multithreading optional.
 
@@ -152,7 +152,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: built-in sandboxed plugins (the pre-commit hook does too), license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), license notices
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (nightly; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)

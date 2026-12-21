@@ -9,6 +9,10 @@
 #   `built_in_plugins_are_built_from_their_sources` compares that list with
 #   the files as they are; the component isn't compared, as its bytes differ
 #   from one rustc to the next.
+# - `crates/gw-plugin-wasm/wit/names.txt`, the names the sandboxed plugins'
+#   contract takes and gives by strings, made from the host's tables by a test of
+#   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
+#   First, as the built-in plugins' sources include it.
 # - `crates/gausswerk/THIRD_PARTY_LICENSES.txt`, the dependencies' notices the
 #   app shows (cargo about, configured in `about.toml`), when cargo-about is
 #   installed.
@@ -66,6 +70,12 @@ built_in() {
   done
 }
 
+names() {
+  GW_SYNC=1 cargo test --quiet -p gw-plugin-wasm --lib \
+    names::names_txt_is_made_from_the_hosts_tables >/dev/null
+  echo "sync: made crates/gw-plugin-wasm/wit/names.txt"
+}
+
 licenses() {
   local file=crates/gausswerk/THIRD_PARTY_LICENSES.txt made
   if ! command -v cargo-about >/dev/null; then
@@ -92,6 +102,7 @@ if $check; then
 elif [ "$what" = built-in ]; then
   built_in
 else
+  names
   built_in
   licenses
 fi

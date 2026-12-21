@@ -6,9 +6,9 @@ use gw_plugin_api::ActiveObject;
 
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 
-/// The kinds, as `wit/names.txt`'s `[object]` set lists them.
+/// The kinds [`to_wit`] gives, for `wit/names.txt`'s `[object]` set.
 #[cfg(test)]
-const KINDS: [&str; 7] = [
+pub(crate) const KINDS: [&str; 7] = [
     "scene",
     "layer",
     "mesh-node",
@@ -71,14 +71,6 @@ pub(crate) fn from_wit(object: &ObjectRef) -> Result<ActiveObject, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_kinds_are_names_txt_s() {
-        assert_eq!(
-            KINDS.into_iter().collect::<std::collections::BTreeSet<_>>(),
-            crate::names::set("object")
-        );
-    }
 
     #[test]
     fn objects_go_there_and_back() {

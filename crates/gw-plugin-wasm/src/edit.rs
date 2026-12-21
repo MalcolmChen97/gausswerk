@@ -45,7 +45,7 @@ pub(crate) struct Labeled {
 mod wire_impls;
 
 /// The paint modes by name (see `paint.set-mode` in the WIT file).
-const PAINT_MODES: [(&str, PaintMode); 2] =
+pub(crate) const PAINT_MODES: [(&str, PaintMode); 2] =
     [("paint", PaintMode::Paint), ("tint", PaintMode::Tint)];
 
 /// The paint mode named `name`, for `paint` and `hit-preview`, or why
@@ -59,7 +59,7 @@ pub(crate) fn paint_mode_named(name: &str) -> Result<PaintMode, String> {
 }
 
 /// How `deform` bends a lattice, by name.
-const INTERPOLATIONS: [(&str, Interpolation); 2] = [
+pub(crate) const INTERPOLATIONS: [(&str, Interpolation); 2] = [
     ("smooth", Interpolation::Smooth),
     ("linear", Interpolation::Linear),
 ];
@@ -1170,28 +1170,6 @@ mod tests {
     use gw_plugin_api::gw_core::{Document, SplatState, assert_edit_undoes};
 
     use super::*;
-
-    #[test]
-    fn the_paint_modes_and_interpolations_are_names_txt_s() {
-        let of = |table: &[&'static str]| {
-            table
-                .iter()
-                .copied()
-                .collect::<std::collections::BTreeSet<_>>()
-        };
-        assert_eq!(
-            of(&PAINT_MODES.map(|(n, _)| n)),
-            crate::names::set("paint-mode")
-        );
-        assert_eq!(
-            of(&INTERPOLATIONS.map(|(n, _)| n)),
-            crate::names::set("interpolation")
-        );
-        assert_eq!(
-            paint_mode_named("smudge"),
-            Err("no paint mode `smudge`".into())
-        );
-    }
 
     fn splats(n: usize) -> Splats {
         Splats {

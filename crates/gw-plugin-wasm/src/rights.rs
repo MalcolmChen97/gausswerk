@@ -160,12 +160,6 @@ where
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_rights_are_names_txt_s() {
-        let keys: BTreeSet<&str> = Right::ALL.iter().map(|r| r.key()).collect();
-        assert_eq!(keys, crate::names::set("right"));
-    }
-
     /// The rights of a component importing `functions` from `interface`.
     fn rights(interface: &str, functions: &[&str]) -> BTreeSet<Right> {
         rights_of([(interface, functions.to_vec())])

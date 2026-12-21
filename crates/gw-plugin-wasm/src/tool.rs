@@ -38,7 +38,7 @@ mod control;
 /// (the app's, to leave a tool), Tab (egui's, to move the keyboard between
 /// widgets) and D (held, the app's, to edit the selection's axes) aren't
 /// offered.
-const KEYS: &[(&str, egui::Key)] = {
+pub(crate) const KEYS: &[(&str, egui::Key)] = {
     use egui::Key::*;
     &[
         ("enter", Enter),
@@ -1066,22 +1066,6 @@ mod tests {
         assert_eq!(letter_key("XY"), None);
         assert_eq!(letter_key("1"), None);
         assert_eq!(letter_key(""), None);
-    }
-
-    #[test]
-    fn the_icons_and_keys_are_names_txt_s() {
-        use std::collections::BTreeSet;
-        let icons: BTreeSet<String> = icons::ICONS
-            .iter()
-            .map(|(name, _)| name.to_lowercase().replace('_', "-"))
-            .collect();
-        let listed: BTreeSet<String> = crate::names::set("icon")
-            .into_iter()
-            .map(String::from)
-            .collect();
-        assert_eq!(icons, listed);
-        let keys: BTreeSet<&str> = KEYS.iter().map(|(name, _)| *name).collect();
-        assert_eq!(keys, crate::names::set("key"));
     }
 
     #[test]

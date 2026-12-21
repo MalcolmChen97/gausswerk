@@ -104,6 +104,32 @@ pub(crate) fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Measur
     })
 }
 
+/// The kinds [`to_wit`] gives, for `wit/names.txt`'s `[measurement]` set.
+#[cfg(test)]
+pub(crate) fn kind_names() -> Vec<String> {
+    let kinds = [
+        MeasureKind::Distance {
+            points: vec![Vec3::ZERO, Vec3::X],
+        },
+        MeasureKind::FromPlane {
+            point: Vec3::ZERO,
+            normal: Vec3::Y,
+            targets: vec![Vec3::X],
+        },
+    ];
+    kinds
+        .into_iter()
+        .map(|kind| {
+            let m = Measurement {
+                name: String::new(),
+                visible: true,
+                kind,
+            };
+            to_wit(&m).kind
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,36 +169,11 @@ mod tests {
     }
 
     #[test]
-    fn the_kinds_are_names_txt_s() {
+    fn each_kind_comes_back_from_the_wit() {
         let points = [(0.0, 0.0, 0.0), (0.0, 1.0, 0.0), (1.0, 1.0, 1.0)];
-        let listed = crate::names::set("measurement");
-        for kind in &listed {
-            assert!(from_wit(wit(kind, &points)).is_ok(), "{kind}");
+        for kind in kind_names() {
+            assert!(from_wit(wit(&kind, &points)).is_ok(), "{kind}");
         }
-        let given: std::collections::BTreeSet<String> = [
-            MeasureKind::Distance {
-                points: vec![Vec3::ZERO, Vec3::X],
-            },
-            MeasureKind::FromPlane {
-                point: Vec3::ZERO,
-                normal: Vec3::Y,
-                targets: vec![Vec3::X],
-            },
-        ]
-        .into_iter()
-        .map(|kind| {
-            let m = Measurement {
-                name: String::new(),
-                visible: true,
-                kind,
-            };
-            to_wit(&m).kind
-        })
-        .collect();
-        assert!(
-            given.iter().all(|kind| listed.contains(kind.as_str())),
-            "{given:?}"
-        );
     }
 
     #[test]

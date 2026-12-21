@@ -82,7 +82,7 @@ pub(crate) fn check(transform: &GizmoTransform) -> Result<Spec, String> {
 }
 
 /// The gizmo's handles by name (see `gizmo.set-handles` in the WIT file).
-const HANDLES: [(&str, GizmoModeKind); 3] = [
+pub(crate) const HANDLES: [(&str, GizmoModeKind); 3] = [
     ("translate", GizmoModeKind::Translate),
     ("rotate", GizmoModeKind::Rotate),
     ("scale", GizmoModeKind::Scale),
@@ -352,12 +352,6 @@ impl Shown {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_handles_are_names_txt_s() {
-        let named: std::collections::BTreeSet<_> = HANDLES.iter().map(|(n, _)| *n).collect();
-        assert_eq!(named, crate::names::set("gizmo-handle"));
-    }
 
     fn gizmo(
         translation: (f32, f32, f32),

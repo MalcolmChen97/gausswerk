@@ -10,7 +10,7 @@ use gw_plugin_api::gw_core::lighting::LightingSettings;
 use crate::bindings::gausswerk::plugin::host::SettingValue;
 
 /// The tone mappings' names, in [`ToneMapping::ALL`]'s order.
-const TONE_MAPPINGS: [&str; 3] = ["pbr-neutral", "aces", "none"];
+pub(crate) const TONE_MAPPINGS: [&str; 3] = ["pbr-neutral", "aces", "none"];
 
 type Flag = fn(&mut LightingSettings) -> &mut bool;
 type Number = fn(&mut LightingSettings) -> &mut f32;
@@ -131,26 +131,27 @@ pub(crate) fn set(
     Ok(())
 }
 
+/// The names the WIT file lists under `document.setting`, with the
+/// kind each says it is.
+#[cfg(test)]
+pub(crate) fn listed() -> Vec<(String, String)> {
+    let wit = include_str!("../wit/gausswerk.wit");
+    wit.lines()
+        .filter_map(|line| line.trim().strip_prefix("//"))
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let name = words.next()?.strip_prefix("lighting.")?;
+            Some((
+                format!("lighting.{name}"),
+                words.next()?.trim_end_matches([',', ':']).into(),
+            ))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The names the WIT file lists under `document.setting`, with the
-    /// kind each says it is.
-    fn listed() -> Vec<(String, String)> {
-        let wit = include_str!("../wit/gausswerk.wit");
-        wit.lines()
-            .filter_map(|line| line.trim().strip_prefix("//"))
-            .filter_map(|line| {
-                let mut words = line.split_whitespace();
-                let name = words.next()?.strip_prefix("lighting.")?;
-                Some((
-                    format!("lighting.{name}"),
-                    words.next()?.trim_end_matches([',', ':']).into(),
-                ))
-            })
-            .collect()
-    }
 
     #[test]
     fn the_wit_file_lists_each_setting_with_its_kind() {
@@ -168,19 +169,6 @@ mod tests {
             };
             assert_eq!(is, kind, "{name}");
         }
-    }
-
-    #[test]
-    fn the_settings_and_tone_mappings_are_names_txt_s() {
-        use std::collections::BTreeSet;
-        let listed: BTreeSet<String> = listed().into_iter().map(|(name, _)| name).collect();
-        let names: BTreeSet<String> = crate::names::set("setting")
-            .into_iter()
-            .map(String::from)
-            .collect();
-        assert_eq!(listed, names);
-        let tone_mappings: BTreeSet<&str> = TONE_MAPPINGS.into_iter().collect();
-        assert_eq!(tone_mappings, crate::names::set("tone-mapping"));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! The names of the sets the contract names by strings (menus, roles,
-//! icons, keys, commands, ...), as `wit/names.txt` lists them: what each
-//! module's tests check its sets against, and the checks that a set only
-//! grows within a minor version.
+//! icons, keys, commands, ...): `wit/names.txt`, made here from the
+//! host's tables (`scripts/sync.sh` writes it), and the checks that a set
+//! only grows within a minor version.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -42,16 +42,6 @@ fn sets(text: &str) -> Sets<'_> {
         sets.get_mut(set).unwrap().push((name, alias));
     }
     sets
-}
-
-/// The names of set `set` in `wit/names.txt`.
-pub(crate) fn set(set: &str) -> BTreeSet<&'static str> {
-    sets(NAMES)
-        .remove(set)
-        .unwrap_or_else(|| panic!("no set {set} in wit/names.txt"))
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect()
 }
 
 /// A version as numbers, for comparing.
@@ -102,6 +92,221 @@ fn identifier(name: &str) -> Option<String> {
             })
             .collect()
     })
+}
+
+/// What `wit/names.txt` says before its sets.
+const PREAMBLE: &str = "\
+# The names of the sets that the contract (gausswerk.wit) names by
+# strings: a section per set, `[set]` and where the contract takes or gives
+# its names, then a name per line. A name that isn't an identifier is
+# followed by one, in kebab case, for bindings' constants (the Rust SDK's
+# `names` module).
+#
+# Made from the host's tables by scripts/sync.sh (gw-plugin-wasm's
+# src/names.rs says where each set comes from): change those, not this.
+#
+# Within a minor version a set only grows: a name stays once released
+# (each release's copy is kept as wit-released/names-<version>.txt), and a
+# change here bumps the contract's patch version as one to the WIT file
+# does. The host's tests (src/names.rs) check both.
+";
+
+/// A set as `wit/names.txt` has it: its name, what it is and where the
+/// contract takes or gives its names, and its names, each with the
+/// identifier given for one that makes none.
+type Set = (&'static str, &'static str, Vec<(String, Option<String>)>);
+
+/// The first column of a table of names.
+fn names_of<T>(table: &[(&str, T)]) -> Vec<String> {
+    table.iter().map(|(name, _)| name.to_string()).collect()
+}
+
+/// Kebab case of `camel`, a word starting at each capital or run of
+/// digits: `OpenBracket` is `open-bracket`, `Num0` `num-0`.
+fn kebab(camel: &str) -> String {
+    let mut out = String::new();
+    let mut before: Option<char> = None;
+    for c in camel.chars() {
+        let digits = c.is_ascii_digit() && !before.is_some_and(|b| b.is_ascii_digit());
+        if before.is_some() && (c.is_ascii_uppercase() || digits) {
+            out.push('-');
+        }
+        out.push(c.to_ascii_lowercase());
+        before = Some(c);
+    }
+    out
+}
+
+/// The sets in the file's order, each from the table or function the host
+/// takes or gives its names by (the settings from the WIT file, whose
+/// comments list them with their kinds).
+fn made_sets() -> Vec<Set> {
+    use crate::registry::{
+        APPLIES_TO, CATEGORIES, Command, MENUS, ROLES, SECTION_GROUPS, SUBMENUS,
+    };
+    let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
+    let menus = names_of(&MENUS)
+        .into_iter()
+        .chain(
+            SUBMENUS
+                .iter()
+                .map(|(menu, name, _)| format!("{menu}/{name}")),
+        )
+        .collect();
+    // A key named by a symbol or digit takes egui's name for it.
+    let keys = crate::tool::KEYS
+        .iter()
+        .map(|&(name, key)| {
+            let alias = identifier(name)
+                .is_none()
+                .then(|| kebab(&format!("{key:?}")));
+            (name.to_string(), alias)
+        })
+        .collect();
+    let settings = crate::settings::listed()
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    let layer_kinds = [false, true].map(crate::host::layer_kind_name);
+    let icons = gw_plugin_api::icons::ICONS
+        .iter()
+        .map(|(name, _)| name.to_lowercase().replace('_', "-"))
+        .collect();
+    let strs = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
+    vec![
+        (
+            "menu",
+            "A menu or submenu a menu item goes in: `registrar.add-menu-item`.",
+            plain(menus),
+        ),
+        (
+            "category",
+            "What a panel is for: `panel.set-category`.",
+            plain(names_of(&CATEGORIES)),
+        ),
+        (
+            "section-group",
+            "The group a section is in: `panel.set-section`.",
+            plain(names_of(&SECTION_GROUPS)),
+        ),
+        (
+            "applies-to",
+            "The objects a section is shown for: `panel.set-section`.",
+            plain(names_of(&APPLIES_TO)),
+        ),
+        (
+            "role",
+            "The group a tool or menu item is in on the tools rail: `tool.set-role`, `menu-item.set-role`.",
+            plain(names_of(&ROLES)),
+        ),
+        (
+            "key",
+            "A key a tool hears: `tool.add-key`, `input-event.key`.",
+            keys,
+        ),
+        (
+            "command",
+            "A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.",
+            plain(strs(&Command::ALL.map(Command::name))),
+        ),
+        (
+            "paint-mode",
+            "How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.",
+            plain(names_of(&crate::edit::PAINT_MODES)),
+        ),
+        (
+            "interpolation",
+            "How a lattice bends: `editing.deform`.",
+            plain(names_of(&crate::edit::INTERPOLATIONS)),
+        ),
+        (
+            "camera-move",
+            "A move of the camera: `app-control.move-camera`.",
+            plain(names_of(&crate::app_control::CAMERA_MOVES)),
+        ),
+        (
+            "gizmo-handle",
+            "A gizmo's handles: `tool-control.gizmo.set-handles`.",
+            plain(names_of(&crate::gizmo::HANDLES)),
+        ),
+        (
+            "setting",
+            "A scene setting (each one's kind and range are in the WIT file): `document.setting`, `editing.set-setting`.",
+            plain(settings),
+        ),
+        (
+            "tone-mapping",
+            "A choice of setting lighting.tone-mapping: `setting-value.choice`.",
+            plain(strs(&crate::settings::TONE_MAPPINGS)),
+        ),
+        (
+            "measurement",
+            "What a measurement measures: `measurement.kind`.",
+            plain(crate::measure::kind_names()),
+        ),
+        (
+            "object",
+            "A kind of object of the scene: `object-ref.kind`.",
+            plain(strs(&crate::object::KINDS)),
+        ),
+        (
+            "event",
+            "What happened in the app: `app-event.kind`.",
+            plain(crate::instance::event_kinds()),
+        ),
+        (
+            "input",
+            "What a tool hears: `input-event.kind-name`.",
+            plain(strs(&crate::viewport::input_kind_names())),
+        ),
+        (
+            "layer-kind",
+            "What a layer holds: `layer.kind-name`.",
+            plain(strs(&layer_kinds)),
+        ),
+        (
+            "right",
+            "A right a plugin's manifest gives its reason for (`rights`; docs/plugins.md, \"Rights\").",
+            plain(strs(
+                &crate::rights::Right::ALL.map(crate::rights::Right::key),
+            )),
+        ),
+        (
+            "icon",
+            "A Phosphor icon (phosphoricons.com): `tool.set-icon`, `menu-item.set-icon`.",
+            plain(icons),
+        ),
+    ]
+}
+
+/// `wit/names.txt` as the host's tables make it.
+fn made() -> String {
+    let mut text = PREAMBLE.to_string();
+    for (set, about, names) in made_sets() {
+        text.push_str(&format!("\n[{set}] {about}\n"));
+        for (name, alias) in names {
+            match alias {
+                Some(alias) => text.push_str(&format!("{name} {alias}\n")),
+                None => text.push_str(&format!("{name}\n")),
+            }
+        }
+    }
+    text
+}
+
+/// `scripts/sync.sh` runs this with `GW_SYNC=1`, which writes the file.
+#[test]
+fn names_txt_is_made_from_the_hosts_tables() {
+    let made = made();
+    if std::env::var_os("GW_SYNC").is_some() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/names.txt");
+        std::fs::write(&path, &made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+        return;
+    }
+    assert!(
+        NAMES.replace('\r', "") == made,
+        "wit/names.txt isn't what the host's tables make: run scripts/sync.sh"
+    );
 }
 
 #[test]

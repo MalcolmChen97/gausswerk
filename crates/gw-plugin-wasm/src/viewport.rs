@@ -686,18 +686,11 @@ fn input_kind_name(kind: InputKind) -> &'static str {
     }
 }
 
+/// The kinds a tool hears, by name, for `wit/names.txt`'s `[input]` set.
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_input_kinds_are_names_txt_s() {
-        use InputKind::*;
-        let named: std::collections::BTreeSet<_> =
-            [Hover, Press, Drag, Release, Leave, KeyDown, KeyUp]
-                .into_iter()
-                .map(input_kind_name)
-                .collect();
-        assert_eq!(named, crate::names::set("input"));
-    }
+pub(crate) fn input_kind_names() -> Vec<&'static str> {
+    use InputKind::*;
+    [Hover, Press, Drag, Release, Leave, KeyDown, KeyUp]
+        .map(input_kind_name)
+        .to_vec()
 }

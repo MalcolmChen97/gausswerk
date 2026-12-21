@@ -87,7 +87,7 @@ impl Command {
         }
     }
 
-    const ALL: [Self; 4] = [Self::Undo, Self::Redo, Self::Cancel, Self::Apply];
+    pub(crate) const ALL: [Self; 4] = [Self::Undo, Self::Redo, Self::Cancel, Self::Apply];
 
     fn named(name: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|c| c.name() == name)
@@ -330,10 +330,10 @@ const MESH: u32 = 1 << 16;
 
 /// The app's submenus a menu item can be in: the menu, the submenu's name
 /// in a path, and the name the app shows.
-const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
+pub(crate) const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
 
 /// The app's menus a menu item can be in, by name.
-const MENUS: [(&str, Menu); 3] = [
+pub(crate) const MENUS: [(&str, Menu); 3] = [
     ("file", Menu::File),
     ("edit", Menu::Edit),
     ("view", Menu::View),
@@ -355,7 +355,7 @@ fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
 }
 
 /// The app's roles by name (see `tool.set-role` in the WIT file).
-const ROLES: [(&str, Role); 8] = [
+pub(crate) const ROLES: [(&str, Role); 8] = [
     ("select", Role::Select),
     ("transform", Role::Transform),
     ("clean-up", Role::CleanUp),
@@ -375,7 +375,7 @@ pub(crate) fn role_named(name: &str) -> Option<Role> {
 }
 
 /// The panel categories by name (see `panel.set-category`).
-const CATEGORIES: [(&str, Category); 6] = [
+pub(crate) const CATEGORIES: [(&str, Category); 6] = [
     ("scene", Category::Scene),
     ("edit", Category::Edit),
     ("setup", Category::Setup),
@@ -384,13 +384,13 @@ const CATEGORIES: [(&str, Category); 6] = [
     ("other", Category::Other),
 ];
 
-const SECTION_GROUPS: [(&str, SectionGroup); 3] = [
+pub(crate) const SECTION_GROUPS: [(&str, SectionGroup); 3] = [
     ("placement", SectionGroup::Placement),
     ("appearance", SectionGroup::Appearance),
     ("information", SectionGroup::Information),
 ];
 
-const APPLIES_TO: [(&str, AppliesTo); 8] = [
+pub(crate) const APPLIES_TO: [(&str, AppliesTo); 8] = [
     ("scene", AppliesTo::SCENE),
     ("splat-layer", AppliesTo::SPLAT_LAYERS),
     ("mesh-layer", AppliesTo::MESH_LAYERS),
@@ -881,10 +881,7 @@ impl Host for State {}
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
-    use crate::names;
 
     #[test]
     fn menus_are_found_by_path() {
@@ -896,29 +893,5 @@ mod tests {
         assert_eq!(menu_at("splats"), None);
         assert_eq!(menu_at("edit/standard-views"), None);
         assert_eq!(menu_at("view/"), None);
-    }
-
-    #[test]
-    fn the_names_are_names_txt_s() {
-        let submenus = SUBMENUS
-            .iter()
-            .map(|(menu, name, _)| format!("{menu}/{name}"));
-        let menus: BTreeSet<String> = MENUS
-            .iter()
-            .map(|(n, _)| n.to_string())
-            .chain(submenus)
-            .collect();
-        let listed: BTreeSet<String> = names::set("menu").into_iter().map(String::from).collect();
-        assert_eq!(menus, listed);
-        let of = |table: &[&'static str]| table.iter().copied().collect::<BTreeSet<_>>();
-        assert_eq!(of(&ROLES.map(|(n, _)| n)), names::set("role"));
-        assert_eq!(of(&CATEGORIES.map(|(n, _)| n)), names::set("category"));
-        assert_eq!(
-            of(&SECTION_GROUPS.map(|(n, _)| n)),
-            names::set("section-group")
-        );
-        assert_eq!(of(&APPLIES_TO.map(|(n, _)| n)), names::set("applies-to"));
-        assert_eq!(of(&Command::ALL.map(Command::name)), names::set("command"));
-        assert_eq!(role_named("paint"), None);
     }
 }
