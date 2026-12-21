@@ -1,11 +1,12 @@
 //! A job's edits come back from a worker apart (`lane.rs`) as bytes. Only
 //! the kinds `editing` makes cross.
 
+use gw_plugin_api::gw_core::SelectionMode;
 use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
 
 use super::{
     Change, Edit, Interpolation, Labeled, Lattice, LayerChange, LightingSettings, NewLayer, Paint,
-    PaintMode, SceneMove, SelectionMode, SplatValues, Trs, Which,
+    PaintMode, SceneMove, SplatValues, Trs, Which,
 };
 use crate::wire::{In, Out, Result, Wire, wire};
 
