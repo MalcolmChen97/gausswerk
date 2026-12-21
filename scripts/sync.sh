@@ -14,7 +14,8 @@
 # - `crates/gw-plugin-wasm/wit/names.txt`, the names the sandboxed plugins'
 #   contract takes and gives by strings, made from the host's tables by a test of
 #   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
-#   Before the built-in plugins, as their sources include it.
+#   The built-in plugins are built before it, for their tools, and after it, as their
+#   sources include it.
 # - `docs/features.md`, the list of features, made from what the built-in plugins say of
 #   themselves by a test of the app's (`src/app/feature_list.rs`), which otherwise fails
 #   while it's stale. After the built-in sandboxed plugins, as they're in it.
@@ -131,6 +132,9 @@ if $check; then
 elif [ "$what" = built-in ]; then
   built_in
 else
+  # Before the tools, which are read from the built components, and after the names, which
+  # the components are built from.
+  built_in
   tools
   names
   built_in
