@@ -312,12 +312,12 @@ fn finish_job(harness: &mut Harness<'_, GausswerkApp>) {
 /// test up. A saved scene stays saved.
 fn light(app: &mut GausswerkApp, change: impl FnOnce(&mut gw_plugin_api::LightingSettings)) {
     let doc = Arc::get_mut(app.document.as_mut().expect("a scene")).expect("not shared");
-    let saved = app.project.saved == Some((doc.id(), doc.revision()));
+    let saved = app.project.saved == Some(Base::of(doc));
     let mut lighting = doc.lighting().clone();
     change(&mut lighting);
     doc.set_lighting(lighting);
     if saved {
-        app.project.saved = Some((doc.id(), doc.revision()));
+        app.project.saved = Some(Base::of(doc));
     }
 }
 

@@ -52,7 +52,7 @@ use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::lighting::LightingSettings;
-use gw_core::{DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
+use gw_core::{Base, DepthLimit, Document, Edit, History, SplatCloud, StateCounts};
 use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
@@ -373,7 +373,7 @@ impl GausswerkApp {
                     }
                 }
                 FileResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
-                FileResult::ProjectSaved(result) => self.project_saved(result),
+                FileResult::ProjectSaved(base, result) => self.project_saved(base, result),
                 // An empty message means the dialog was cancelled.
                 FileResult::Loaded(Err(msg)) | FileResult::Saved(Err(msg)) if msg.is_empty() => {}
                 FileResult::Saved(Err(msg)) => self.save_failed(msg),
@@ -533,7 +533,7 @@ impl GausswerkApp {
         // Before the new scene is uploaded, so the GPU doesn't hold both.
         self.forget_scene();
         // Just opened: nothing to save yet.
-        self.project.saved = Some((doc.id(), doc.revision()));
+        self.project.saved = Some(Base::of(&doc));
         self.document = Some(Arc::new(doc));
         self.events.push(AppEvent::Opened { name: name.clone() });
         self.project.file_name = name;

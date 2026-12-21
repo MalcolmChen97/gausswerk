@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
-use gw_core::SplatCloud;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{MeshFile, MeshScene};
+use gw_core::{Base, SplatCloud};
 use gw_plugin_api::{MeshFormat, ProjectFormat, Scene, SplatFormat, WriteSeek};
 pub(crate) use gw_plugin_kit::formats::FileFormats as Formats;
 use gw_plugin_kit::formats::Reader;
@@ -61,8 +61,28 @@ pub(crate) enum FileResult {
     // Boxed: a `Loaded` is big, and results wait in a channel.
     Loaded(Result<Box<Loaded>, String>),
     Saved(Result<String, String>),
-    /// A project was saved (natively, the full path).
-    ProjectSaved(Result<String, String>),
+    /// A project was saved (natively, the full path), of the document as it
+    /// was then.
+    ProjectSaved(Base, Result<String, String>),
+}
+
+/// What a file being written holds, which says how its end is told.
+#[derive(Clone, Copy)]
+pub(crate) enum SaveOf {
+    /// An export: the scene has other changes to save, still.
+    Export,
+    /// The project itself, of the document as it is now.
+    Project(Base),
+}
+
+impl SaveOf {
+    /// The end of the save, for [`Loader::poll`] to return.
+    fn done(self, result: Result<String, String>) -> FileResult {
+        match self {
+            Self::Export => FileResult::Saved(result),
+            Self::Project(base) => FileResult::ProjectSaved(base, result),
+        }
+    }
 }
 
 /// A file being written: natively whole or not at all, to a temporary file
@@ -115,7 +135,7 @@ struct Download {
     id: u64,
     name: String,
     bytes: Result<Vec<u8>, String>,
-    done: fn(Result<String, String>) -> FileResult,
+    of: SaveOf,
 }
 
 /// Image formats that can be environment maps (besides the HDR ones).
@@ -361,14 +381,14 @@ impl Loader {
             id,
             name,
             bytes,
-            done,
+            of,
         }) = self.downloads.1.try_recv()
         {
             let result = bytes
                 .and_then(|bytes| download(&name, &bytes))
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
-            let _ = self.tx.send((Some(id), done(result)));
+            let _ = self.tx.send((Some(id), of.done(result)));
         }
         #[cfg(target_arch = "wasm32")]
         while let Ok((name, bytes)) = self.files.1.try_recv() {
@@ -603,7 +623,7 @@ impl Loader {
             let (format, cloud) = (Arc::clone(&format), Arc::new(cloud));
             move |_: &str, out: &mut dyn WriteSeek| format.write_shared(cloud, antialiased, out)
         };
-        self.save_with(ctx, suggested_name, &filters, FileResult::Saved, write)
+        self.save_with(ctx, suggested_name, &filters, SaveOf::Export, write)
     }
 
     /// Asks where to save, then writes `scene` as `format`. Returns whether
@@ -621,14 +641,13 @@ impl Loader {
             let format = Arc::clone(&format);
             move |_: &str, out: &mut dyn WriteSeek| format.write(&scene, out)
         };
-        self.save_with(ctx, suggested_name, &filters, FileResult::Saved, write)
+        self.save_with(ctx, suggested_name, &filters, SaveOf::Export, write)
     }
 
     /// Writes `scene` as `format`: natively to `path` if there is one, else
     /// where the user picks (on the web it's downloaded). Returns whether
-    /// it's being saved (not if the user cancelled); `done(..)` follows then
-    /// ([`FileResult::ProjectSaved`] for Save Project, else
-    /// [`FileResult::Saved`]).
+    /// it's being saved (not if the user cancelled): its end follows then, as
+    /// `of` says.
     pub(crate) fn save_scene(
         &mut self,
         ctx: &egui::Context,
@@ -636,7 +655,7 @@ impl Loader {
         path: Option<std::path::PathBuf>,
         format: Arc<dyn ProjectFormat>,
         scene: Scene,
-        done: fn(Result<String, String>) -> FileResult,
+        of: SaveOf,
     ) -> bool {
         let extension = format.extensions().first().copied().unwrap_or("scene");
         let filters = [(format.name(), extension)];
@@ -646,17 +665,17 @@ impl Loader {
         };
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(path) = path {
-            self.write_to(ctx, path, done, write);
+            self.write_to(ctx, path, of, write);
             return true;
         }
         #[cfg(target_arch = "wasm32")]
         let _ = path;
-        self.save_with(ctx, suggested_name, &filters, done, write)
+        self.save_with(ctx, suggested_name, &filters, of, write)
     }
 
     /// Asks where to save (offering `filters`: description, extension), then
     /// calls `write` with the chosen name and the file, natively on a worker
-    /// thread, and sends the outcome as `done(..)`. Returns whether it's
+    /// thread, and sends the outcome as `of` says. Returns whether it's
     /// being saved (not if the user cancelled).
     #[cfg(not(target_arch = "wasm32"))]
     fn save_with(
@@ -664,7 +683,7 @@ impl Loader {
         ctx: &egui::Context,
         suggested_name: &str,
         filters: &[(&str, &str)],
-        done: fn(Result<String, String>) -> FileResult,
+        of: SaveOf,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) -> bool {
         let mut dialog = rfd::FileDialog::new().set_file_name(suggested_name);
@@ -674,12 +693,12 @@ impl Loader {
         let Some(path) = dialog.save_file() else {
             return false;
         };
-        self.write_to(ctx, path, done, write);
+        self.write_to(ctx, path, of, write);
         true
     }
 
     /// Calls `write` with `path`'s name and the file, on a worker thread, and
-    /// sends the outcome as `done(..)`. `write` is dropped before that. The
+    /// sends the outcome as `of` says. `write` is dropped before that. The
     /// file is written whole or not at all (see [`Saving`]), and is listed in
     /// [`Loader::saves`] meanwhile.
     #[cfg(not(target_arch = "wasm32"))]
@@ -687,7 +706,7 @@ impl Loader {
         &mut self,
         ctx: &egui::Context,
         path: std::path::PathBuf,
-        done: fn(Result<String, String>) -> FileResult,
+        of: SaveOf,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) {
         let name = path.display().to_string();
@@ -713,7 +732,7 @@ impl Loader {
                 .unwrap_or_else(|_| Err("the format failed (it panicked)".into()))
                 .map(|()| name.clone())
                 .map_err(|e| format!("{name}: {e}"));
-            let _ = tx.send((Some(id), done(result)));
+            let _ = tx.send((Some(id), of.done(result)));
             ctx.request_repaint();
         });
     }
@@ -727,7 +746,7 @@ impl Loader {
         ctx: &egui::Context,
         name: &str,
         _filters: &[(&str, &str)],
-        done: fn(Result<String, String>) -> FileResult,
+        of: SaveOf,
         write: impl FnOnce(&str, &mut dyn WriteSeek) -> Result<(), String> + Send + 'static,
     ) -> bool {
         let id = self.next_save;
@@ -739,13 +758,13 @@ impl Loader {
         self.pending += 1;
         let tx = self.downloads.0.clone();
         // A closure is `Clone` when what it captures is (a `Sender`, a `u64`,
-        // a `fn`): the work and the crash report each get one.
+        // a `SaveOf`): the work and the crash report each get one.
         let send = move |name: String, bytes| {
             let _ = tx.send(Download {
                 id,
                 name,
                 bytes,
-                done,
+                of,
             });
         };
         let name = name.to_owned();
@@ -973,7 +992,7 @@ mod tests {
 
         // A save that waits to be let go: listed meanwhile, not loading.
         let (go, wait_for_go) = std::sync::mpsc::channel::<bool>();
-        loader.write_to(&ctx, target.clone(), FileResult::Saved, move |_, out| {
+        loader.write_to(&ctx, target.clone(), SaveOf::Export, move |_, out| {
             out.write_all(&[1; 100_000]).map_err(|e| e.to_string())?;
             if wait_for_go.recv().unwrap() {
                 Ok(())
@@ -993,7 +1012,7 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
 
         // A panicking format ends its save too.
-        loader.write_to(&ctx, target.clone(), FileResult::Saved, |_, _| {
+        loader.write_to(&ctx, target.clone(), SaveOf::Export, |_, _| {
             panic!("format bug")
         });
         assert!(matches!(wait(&mut loader), FileResult::Saved(Err(_))));
@@ -1001,7 +1020,7 @@ mod tests {
 
         // Abandoned (quitting without waiting): the target stays.
         let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
-        loader.write_to(&ctx, target.clone(), FileResult::Saved, move |_, out| {
+        loader.write_to(&ctx, target.clone(), SaveOf::Export, move |_, out| {
             wait_for_go.recv().unwrap();
             out.write_all(&[2; 100_000]).map_err(|e| e.to_string())
         });
@@ -1011,12 +1030,14 @@ mod tests {
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
 
         // A save that works replaces the file, and only it is left.
-        loader.write_to(&ctx, target.clone(), FileResult::ProjectSaved, |_, out| {
+        let base = Base::of(&gw_core::Document::new(SplatCloud::default(), "s"));
+        loader.write_to(&ctx, target.clone(), SaveOf::Project(base), |_, out| {
             out.write_all(b"new").map_err(|e| e.to_string())
         });
-        let FileResult::ProjectSaved(Ok(path)) = wait(&mut loader) else {
+        let FileResult::ProjectSaved(of, Ok(path)) = wait(&mut loader) else {
             panic!("not saved");
         };
+        assert_eq!(of, base);
         assert_eq!(path, target.display().to_string());
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);

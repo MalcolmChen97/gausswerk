@@ -167,6 +167,8 @@ only.
 
 ### Fixed
 
+- A project save that ends after another scene was opened no longer makes the project's file
+  the new scene's, which File → Save Project would then have written over it.
 - Soft selection moves only the splats and mesh vertices of the selection's layer, not those
   of every layer near it.
 

@@ -7,12 +7,13 @@
 use std::sync::Arc;
 
 use eframe::egui;
+use gw_core::Base;
 use gw_plugin_api::{AppEvent, ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::toasts::Notice;
 use super::{GausswerkApp, MAX_FOV_DEGREES, MIN_FOV_DEGREES, files};
-use crate::loader::{FileResult, Loaded, Saving, is_native};
+use crate::loader::{Loaded, SaveOf, Saving, is_native};
 
 /// What to do once the user has answered about unsaved changes.
 pub(super) enum AfterPrompt {
@@ -32,10 +33,9 @@ pub(super) struct ProjectState {
     /// The project file the scene was opened from or last saved as
     /// (natively), where Save Project writes.
     pub(super) path: Option<std::path::PathBuf>,
-    /// The document state (id, revision) that is saved in a project or is
-    /// as it was opened, and the one a project save is writing.
-    pub(super) saved: Option<(gw_core::mesh::Id, u64)>,
-    pub(super) saving: Option<(gw_core::mesh::Id, u64)>,
+    /// The document as it is saved in a project or is
+    /// as it was opened.
+    pub(super) saved: Option<Base>,
     /// Asking whether to save unsaved work before replacing it or quitting.
     pub(super) unsaved_prompt: Option<UnsavedPrompt>,
     /// The user chose to quit without saving: let the window close.
@@ -110,7 +110,7 @@ impl GausswerkApp {
     pub(super) fn has_unsaved_changes(&self) -> bool {
         self.document
             .as_ref()
-            .is_some_and(|doc| self.project.saved != Some((doc.id(), doc.revision())))
+            .is_some_and(|doc| self.project.saved != Some(Base::of(doc)))
     }
 
     /// The whole scene, for a project format to write. Edits wait until
@@ -155,19 +155,15 @@ impl GausswerkApp {
         let Some(scene) = self.scene_to_save() else {
             return false;
         };
-        let state = (scene.document.id(), scene.document.revision());
+        let of = SaveOf::Project(Base::of(&scene.document));
         let name = self.suggested_name(&*format);
         let path = if save_as {
             None
         } else {
             self.project.path.clone()
         };
-        let done = FileResult::ProjectSaved;
-        let started = self
-            .loader
-            .save_scene(ctx, &name, path, format, scene, done);
+        let started = self.loader.save_scene(ctx, &name, path, format, scene, of);
         if started {
-            self.project.saving = Some(state);
             self.toasts.status = "Saving the project…".into();
         }
         started
@@ -183,27 +179,36 @@ impl GausswerkApp {
         let name = self.suggested_name(&*format);
         if self
             .loader
-            .save_scene(ctx, &name, None, format, scene, FileResult::Saved)
+            .save_scene(ctx, &name, None, format, scene, SaveOf::Export)
         {
             self.toasts.status = "Exporting the scene…".into();
         }
     }
 
-    /// A project save has finished.
-    pub(super) fn project_saved(&mut self, result: Result<String, String>) {
-        let saving = self.project.saving.take();
+    /// A project save has finished, of the document as it was at `base`.
+    pub(super) fn project_saved(&mut self, base: Base, result: Result<String, String>) {
+        // Another scene may have been opened, or this one closed, while the
+        // file was written: it isn't that scene's file.
+        let open = self
+            .document
+            .as_ref()
+            .is_some_and(|doc| doc.id() == base.document);
         match result {
             Ok(path) => {
-                self.project.saved = saving;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.remember_file(path.clone().into());
+                self.notify(Notice::Done, format!("Saved {path}"));
+                if !open {
+                    return;
+                }
+                self.project.saved = Some(base);
                 self.events.push(AppEvent::Saved { path: path.clone() });
                 // Natively that's the full path: Save Project writes there next.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     self.project.path = Some(path.clone().into());
-                    self.remember_file(path.clone().into());
                 }
                 self.project.file_name = file_name(&path).to_owned();
-                self.notify(Notice::Done, format!("Saved {path}"));
                 if let Some(prompt) = self.project.unsaved_prompt.take_if(|p| p.saving) {
                     self.after_prompt(prompt.action);
                 }
@@ -211,7 +216,7 @@ impl GausswerkApp {
             Err(msg) => {
                 self.save_failed(msg);
                 // Ask again.
-                if let Some(prompt) = &mut self.project.unsaved_prompt {
+                if open && let Some(prompt) = &mut self.project.unsaved_prompt {
                     prompt.saving = false;
                 }
             }

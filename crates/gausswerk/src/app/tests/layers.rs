@@ -366,6 +366,28 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     assert!(lit_pixels(&mut harness) > 1000);
 }
 
+/// A project save that ends once another scene is open leaves that scene's
+/// file alone: Save Project would write it over the project saved.
+#[test]
+fn a_save_that_ends_after_another_scene_opened_is_not_its_file() {
+    let mut harness = or_skip!(harness());
+    let path = temp_path(&format!("behind.{}", gw_io::project::EXTENSION));
+    let ctx = harness.ctx.clone();
+    let app = harness.state_mut();
+    app.project.path = Some(path.clone());
+    assert!(app.save_project(&ctx, false));
+    app.set_cloud("other".into(), grid_cloud());
+    app.events.clear();
+    finish_files(&mut harness);
+    std::fs::remove_file(&path).ok();
+
+    let app = harness.state();
+    assert!(app.toasts.status.starts_with("Saved"));
+    assert_eq!(app.project.path, None);
+    assert_eq!(app.project.file_name, "other");
+    assert!(!app.has_unsaved_changes());
+}
+
 /// An opened splat file sets the mip filter as it says it was trained; an
 /// imported one turns it on if it needs it, and leaves it on otherwise.
 #[test]
@@ -587,7 +609,7 @@ fn quitting_while_a_file_is_saved_waits_for_it() {
         };
         let app = harness.state_mut();
         app.loader
-            .write_to(&ctx, target.clone(), FileResult::Saved, save);
+            .write_to(&ctx, target.clone(), crate::loader::SaveOf::Export, save);
         go
     };
 
