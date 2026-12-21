@@ -320,7 +320,6 @@ fn deadline(store: &mut Store<State>, ticks: u64) {
 
 /// A component loaded by [`PluginHost::load`] or [`Prepared::start`].
 pub struct WasmPlugin {
-    name: String,
     path: PathBuf,
     /// Its compiled code came from the cache.
     cached: bool,
@@ -425,7 +424,7 @@ impl Plugin for WasmPlugin {
     }
 
     fn name(&self) -> &str {
-        &self.name
+        &self.manifest.name
     }
 
     fn register(&self, registry: &mut Registry) {
@@ -453,8 +452,8 @@ impl Plugin for WasmPlugin {
             let mut n = 1;
             while taken(registry, &title) {
                 title = match n {
-                    1 => format!("{} ({})", info.title, self.name),
-                    n => format!("{} ({} {n})", info.title, self.name),
+                    1 => format!("{} ({})", info.title, self.name()),
+                    n => format!("{} ({} {n})", info.title, self.name()),
                 };
                 n += 1;
             }
@@ -465,7 +464,7 @@ impl Plugin for WasmPlugin {
         for (index, spec) in registered.tools.iter().enumerate() {
             let shortcut = spec.shortcut.filter(|&key| !taken(registry, key));
             if spec.shortcut.is_some() && shortcut.is_none() {
-                log::warn!("{}: the shortcut of {} is taken", self.name, spec.name);
+                log::warn!("{}: the shortcut of {} is taken", self.name(), spec.name);
             }
             let instance = Rc::clone(&self.instance);
             let tool = tool::WasmTool::new(spec.clone(), index, shortcut, instance);
@@ -524,7 +523,8 @@ impl MenuItem for WasmMenuItem {
             submenu: self.spec.submenu,
             role: self.spec.rail,
             icon: self.spec.icon,
-            description: self.spec.look.hint.as_deref().unwrap_or_default(),
+            order: self.spec.order,
+            description: &self.spec.look.description,
             help: &self.spec.help,
             why_disabled: {
                 let look = &self.spec.look;

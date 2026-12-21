@@ -99,7 +99,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     erase.set_icon(names::icon::ERASER)?;
     erase.set_description("Deletes the splats painted over with a round brush.")?;
     erase.set_help("Paint over splats to delete them, or to hide them until you decide.")?;
-    erase.set_hint("Drag: delete the splats (or hide them)");
+    erase.set_instructions("Drag: delete the splats (or hide them)");
     erase.set_shortcut("x")?;
     erase.add_key(names::key::OPEN_BRACKET, "smaller")?;
     erase.add_key(names::key::CLOSE_BRACKET, "larger")?;
@@ -107,14 +107,14 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let band = app.add_tool("band", "Band Select")?;
     band.set_role(names::role::SELECT)?;
     band.set_icon(names::icon::ROWS)?;
-    band.set_hint("Drag up or down: select a band across the view");
+    band.set_instructions("Drag up or down: select a band across the view");
     band.set_selects(true);
 
     // Not "Measure": the app's own tool has that name.
     let tape = app.add_tool("tape", "Tape Measure")?;
     tape.set_role(names::role::MEASURE)?;
     tape.set_icon(names::icon::RULER)?;
-    tape.set_hint("Click: add a point to the path");
+    tape.set_instructions("Click: add a point to the path");
     *TAPE_TOOL.lock().unwrap() = Some(tape);
 
     box_select::register(app)?;
@@ -152,8 +152,8 @@ pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(
         true => (StateChange::Hide, "hidden"),
         false => (StateChange::Delete, "erased"),
     };
-    change_states(&hits, change, "Erase")?;
     let n = thousands(hits.len() as u32);
+    change_states(&SplatSet::Indices(hits), change, "Erase")?;
     app_control::status(&format!("{n} splats {done}"))
 }
 
@@ -644,7 +644,7 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
     let kind = input.kind();
     if let (InputKind::KeyDown | InputKind::KeyUp, Some(key)) = (kind, input.key()) {
         if key == "delete" && kind == InputKind::KeyDown {
-            change_states(&[2], StateChange::Delete, "Delete")?;
+            change_states(&SplatSet::Indices(vec![2]), StateChange::Delete, "Delete")?;
         }
         let way = if kind == InputKind::KeyDown {
             "down"
@@ -666,12 +666,12 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
                 Some(MarkTest::Every(input.position().unwrap_or_default()));
         }
         InputKind::Drag => {
-            change_states(&[1], StateChange::Delete, "Delete")?;
+            change_states(&SplatSet::Indices(vec![1]), StateChange::Delete, "Delete")?;
             *MARK_TEST.lock().unwrap() = Some(MarkTest::NotANumber);
         }
         InputKind::Release => {
             *MARK_TEST.lock().unwrap() = None;
-            change_states(&[3], StateChange::Delete, "Delete")?;
+            change_states(&SplatSet::Indices(vec![3]), StateChange::Delete, "Delete")?;
             return Err("released".into());
         }
         InputKind::Hover => {

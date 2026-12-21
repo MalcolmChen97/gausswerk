@@ -67,7 +67,7 @@ fn a_go_plugin_loads_with_its_manifest_and_only_reads() {
     let prepared = host.prepare(&fixture()).unwrap();
     let manifest = prepared.manifest();
     assert_eq!(manifest.id, "gausswerk.go-example");
-    assert_eq!(manifest.name.as_deref(), Some("Go Example"));
+    assert_eq!(manifest.name, "Go Example");
     // Starting runs Go's runtime, which asks for secure random numbers.
     let plugin = prepared.start().expect("it starts");
     assert_eq!(plugin.rights(), &BTreeSet::from([Right::Scene]));

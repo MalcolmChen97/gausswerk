@@ -641,6 +641,7 @@ impl Tool for WasmTool {
             shortcut: self.shortcut,
             icon: self.spec.icon,
             role: self.spec.role,
+            order: self.spec.order,
             description: &self.spec.description,
             help: &self.spec.help,
             shared_options: if self.selects() {
@@ -655,7 +656,7 @@ impl Tool for WasmTool {
     fn instructions(&self) -> Option<String> {
         match self.instance.broken() {
             Some(why) => Some(format!("The plugin stopped ({why})")),
-            None => self.look(|look| look.hint.clone()),
+            None => self.look(|look| look.instructions.clone()),
         }
     }
 

@@ -383,7 +383,7 @@ impl SandboxedPlugins {
             .map(|(path, prepared)| (path.display().to_string(), prepared.map_err(|e| why(&e))))
             .collect();
         for (i, prepared) in plugins.add_found(found, approvals) {
-            if let Ok(started) = plugins.start(i, prepared, approvals) {
+            if let Ok(started) = plugins.start(i, prepared) {
                 let key = registry.register(started.plugin);
                 plugins.registered(i, key);
             }
@@ -393,14 +393,9 @@ impl SandboxedPlugins {
 
     /// Starts the plugin at `i`, which `prepared` holds: see
     /// [`Self::started`].
-    fn start(
-        &mut self,
-        i: usize,
-        prepared: Prepared,
-        approvals: &mut Approvals,
-    ) -> Result<Started, String> {
+    fn start(&mut self, i: usize, prepared: Prepared) -> Result<Started, String> {
         let started = prepared.start().map_err(|e| why(&e));
-        self.started(i, started, approvals)
+        self.started(i, started)
     }
 
     /// Starts the plugin at `i` that a decision allowed
@@ -409,7 +404,6 @@ impl SandboxedPlugins {
         &mut self,
         i: usize,
         prepared: Option<Box<Prepared>>,
-        approvals: &mut Approvals,
     ) -> Result<Started, String> {
         let prepared = match prepared {
             Some(prepared) => *prepared,
@@ -417,7 +411,7 @@ impl SandboxedPlugins {
                 self.plugins[i].state = State::Failed(why.clone());
             })?,
         };
-        self.start(i, prepared, approvals)
+        self.start(i, prepared)
     }
 
     /// The plugin at `i` prepared again from its file, if that's still the
@@ -477,7 +471,7 @@ impl SandboxedPlugins {
             .map_err(|e| format!("Couldn't copy {name} to {}: {e}", dir.display()))?;
         log::info!("installed {}", path.display());
         let installing = self.installed(prepared, older, approvals);
-        self.finish(installing, approvals)
+        self.finish(installing)
     }
 
     /// Reads the file of the plugin at `i` again ([`Self::reloaded`]):
@@ -494,19 +488,15 @@ impl SandboxedPlugins {
             .prepare(&dir.join(file))
             .map_err(|e| cant_load(file, &e))?;
         let installing = self.reloaded(i, prepared, approvals)?;
-        self.finish(installing, approvals)
+        self.finish(installing)
     }
 
     /// Starts what `installing` says to start, if anything: what
     /// installing (or reloading) a plugin came to.
-    fn finish(
-        &mut self,
-        installing: Installing,
-        approvals: &mut Approvals,
-    ) -> Result<Installed, String> {
+    fn finish(&mut self, installing: Installing) -> Result<Installed, String> {
         match installing {
             Installing::Done(installed) => Ok(installed),
-            Installing::Start(i, prepared) => match self.start(i, *prepared, approvals) {
+            Installing::Start(i, prepared) => match self.start(i, *prepared) {
                 Ok(plugin) => Ok(Installed::Started(Box::new(plugin))),
                 Err(why) => Err(couldnt_start(&self.plugins[i].name, &why)),
             },
@@ -655,20 +645,16 @@ impl SandboxedPlugins {
         (plugin, start)
     }
 
-    /// Notes how starting the plugin at `i` went: started, its name (kept
-    /// in `approvals` too), else why not. Returns it, for registering
-    /// ([`Self::registered`] notes it loaded).
+    /// Notes how starting the plugin at `i` went: why not, if it didn't.
+    /// Returns it, for registering ([`Self::registered`] notes it loaded).
     fn started(
         &mut self,
         i: usize,
         started: Result<WasmPlugin, String>,
-        approvals: &mut Approvals,
     ) -> Result<Started, String> {
         let plugin = &mut self.plugins[i];
         match started {
             Ok(started) => {
-                plugin.name = started.name().to_owned();
-                approvals.entry(plugin.id.clone()).or_default().name = plugin.name.clone();
                 log::info!(
                     "loaded {} ({})",
                     started.path().display(),
@@ -920,14 +906,9 @@ impl Sandboxed {
     fn new(prepared: &Prepared, approval: &Approval) -> Self {
         let file = prepared.file_name().to_owned();
         let manifest = prepared.manifest().clone();
-        let named = manifest.name.clone();
         let sha256 = prepared.sha256().to_owned();
         Sandboxed {
-            name: match (approval.name.is_empty(), named) {
-                (false, _) => approval.name.clone(),
-                (true, Some(name)) => name,
-                (true, None) => file.clone(),
-            },
+            name: manifest.name.clone(),
             change: approval.change(&sha256, &manifest.version),
             id: id_of(prepared),
             file,
@@ -1002,7 +983,7 @@ impl GausswerkApp {
         }
         match plugins.decided(decision, approvals) {
             Some(Decided::Start(i, prepared)) => {
-                let started = plugins.start_decided(i, prepared, approvals);
+                let started = plugins.start_decided(i, prepared);
                 self.report_started(started);
             }
             Some(Decided::Unload(key, name)) => self.report_revoked(key, &name),
@@ -1297,7 +1278,7 @@ mod tests {
             approvals: &mut Approvals,
         ) -> Option<Result<Started, String>> {
             match self.decided(decision, approvals)? {
-                Decided::Start(i, prepared) => Some(self.start_decided(i, prepared, approvals)),
+                Decided::Start(i, prepared) => Some(self.start_decided(i, prepared)),
                 Decided::Unload(..) => None,
             }
         }
@@ -1428,7 +1409,6 @@ mod tests {
         let approval = &approvals[ID];
         assert_eq!(approval.allowed, keys(&BTreeSet::from(Right::ALL)));
         assert_eq!(approval.refused, None);
-        assert_eq!(approval.name, NAME);
         assert_eq!(approval.sha256.as_ref().map(String::len), Some(64));
         assert_eq!(approval.version.as_deref(), Some("0.1.0"));
 
@@ -1474,7 +1454,6 @@ mod tests {
         let mut approvals = Approvals::from([(
             ID.to_owned(),
             Approval {
-                name: NAME.into(),
                 allowed: set(&["scene"]),
                 refused: None,
                 sha256: Some("an earlier file".into()),

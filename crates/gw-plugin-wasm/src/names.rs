@@ -145,9 +145,7 @@ fn kebab(camel: &str) -> String {
 /// takes or gives its names by (the settings from the WIT file, whose
 /// comments list them with their kinds).
 fn made_sets() -> Vec<Set> {
-    use crate::registry::{
-        APPLIES_TO, CATEGORIES, Command, MENUS, ROLES, SECTION_GROUPS, SUBMENUS,
-    };
+    use crate::registry::{APPLIES_TO, Command, MENUS, ROLES, SECTION_GROUPS, SUBMENUS};
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
     let menus = names_of(&MENUS)
         .into_iter()
@@ -184,11 +182,6 @@ fn made_sets() -> Vec<Set> {
             plain(menus),
         ),
         (
-            "category",
-            "What a panel is for: `panel.set-category`.",
-            plain(names_of(&CATEGORIES)),
-        ),
-        (
             "section-group",
             "The group a section is in: `panel.set-section`.",
             plain(names_of(&SECTION_GROUPS)),
@@ -200,7 +193,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "role",
-            "The group a tool or menu item is in on the tools rail: `tool.set-role`, `menu-item.set-role`.",
+            "The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`.",
             plain(names_of(&ROLES)),
         ),
         (
@@ -227,6 +220,11 @@ fn made_sets() -> Vec<Set> {
             "interpolation",
             "How a lattice bends: `editing.deform`.",
             plain(names_of(&crate::edit::INTERPOLATIONS)),
+        ),
+        (
+            "notice",
+            "How a notice looks: `app-control.notify`.",
+            plain(names_of(&crate::app_control::NOTICES)),
         ),
         (
             "camera-move",
@@ -282,7 +280,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "icon",
-            "A Phosphor icon (phosphoricons.com): `tool.set-icon`, `menu-item.set-icon`.",
+            "A Phosphor icon (phosphoricons.com): `tool.set-icon`, `panel.set-icon`, `menu-item.set-icon`.",
             plain(icons),
         ),
     ]

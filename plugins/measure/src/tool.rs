@@ -211,7 +211,7 @@ impl MeasureTool {
         }
     }
 
-    fn hint(&self) -> &'static str {
+    fn instructions(&self) -> &'static str {
         match self.mode {
             Mode::Distance => {
                 "Click: place a point to measure between · Shift+click: add a point to the chain"
@@ -234,7 +234,7 @@ impl MeasureTool {
         let Some(tool) = &self.handle else {
             return Ok(());
         };
-        tool.set_hint(self.hint());
+        tool.set_instructions(self.instructions());
         tool.set_takes(
             names::command::UNDO,
             (self.steps > 0).then_some("last point"),
@@ -300,7 +300,7 @@ impl MeasureTool {
         let label = "Keep Measurement";
         let step = open_step(label)?;
         add_measurement(&measurement.to_wit(), label)?;
-        selecting::select(&[], SelectionMode::Set, label)?;
+        selecting::select(&SplatSet::Indices(vec![]), SelectionMode::Set, label)?;
         drop(step);
         let object = ObjectRef {
             kind: names::object::MEASUREMENT.into(),
@@ -336,8 +336,8 @@ impl MeasureTool {
         }
         let label = "Set Length";
         let step = open_step(label)?;
-        let translation = (center * (1.0 - factor)).to_array();
-        move_scene(&[1.0, 0.0, 0.0, 0.0], factor, &translation, label)?;
+        let translation = (center * (1.0 - factor)).into();
+        move_scene((1.0, 0.0, 0.0, 0.0), factor, translation, label)?;
         set_units(Some(1.0), label)?;
         drop(step);
         // The measurement moves with the scene.

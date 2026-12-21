@@ -24,7 +24,7 @@ use std::sync::Mutex;
 use gausswerk_plugin::prelude::*;
 
 use crate::brightness::LUMINANCE;
-use crate::gausswerk::plugin::editing::{StateChange, change_set_states};
+use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, hand_back, start_job};
 use crate::gausswerk::plugin::requests::{JobEnd, ask_values, job_ended};
 use crate::thousands;
@@ -176,7 +176,7 @@ pub fn update(event: &Event) -> Result<(), String> {
             };
         }
         "select-found" => {
-            selecting::select_set(
+            selecting::select(
                 &mask(&state.found),
                 SelectionMode::Set,
                 "Select Isolated Splats",
@@ -184,7 +184,7 @@ pub fn update(event: &Event) -> Result<(), String> {
         }
         "delete-found" => {
             let found = mask(&state.found);
-            change_set_states(&found, StateChange::Delete, "Delete Isolated Splats")?;
+            change_states(&found, StateChange::Delete, "Delete Isolated Splats")?;
             state.found.clear();
             state.bars = None;
         }

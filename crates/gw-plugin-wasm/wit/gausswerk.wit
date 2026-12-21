@@ -36,7 +36,7 @@
 // - What the host hands the plugin and may grow is a resource, with a
 //   method per fact.
 // - Sets that grow are names, checked when called (an unknown one fails, so
-//   a typo shows): menus, panel categories, roles, icons, keys, commands,
+//   a typo shows): menus, roles, icons, keys, commands, kinds of notice,
 //   the built-in tools.
 //   `names.txt`, beside this file, lists each set's names.
 //   Enums are for closed sets; one the host hands over that may still grow
@@ -54,6 +54,11 @@ interface types {
     // A position in the viewport, in pixels from its top-left corner, y
     // down.
     type pixel = tuple<f32, f32>;
+    // x, y and z of an offset, a size or a scale.
+    type vector = tuple<f32, f32, f32>;
+    // A rotation: a quaternion, w, x, y, z. One the host is given needn't
+    // be unit length, as it normalizes it, but not zero.
+    type quaternion = tuple<f32, f32, f32, f32>;
     // sRGB-encoded red, green and blue, 0 to 1.
     type rgb = tuple<f32, f32, f32>;
     // sRGB-encoded red, green, blue, and alpha (below 1 is see-through), 0
@@ -68,13 +73,14 @@ interface types {
         intersect,
     }
 
-    // Splats named by what they are rather than by index, worked out when the
-    // request is acted on: every one of the active layer, the selected ones,
-    // the active layer's unselected ones, those of a layer (an index as
-    // `document.layer` takes), or those whose bit is set in a mask
-    // (bit `i % 32` of word `i / 32` for splat `i`; bits past the last
-    // splat are left out).
+    // Some of the document's splats: those at a list of indices, those whose
+    // bit is set in a mask (bit `i % 32` of word `i / 32` for splat `i`),
+    // or those that are something when the request is acted on: every one of
+    // the active layer, the selected ones, the active layer's unselected
+    // ones, or those of a layer (an index as `document.layer` takes).
+    // Indices and bits past the last splat are left out.
     variant splat-set {
+        indices(list<u32>),
         all,
         selected,
         unselected,
@@ -291,10 +297,9 @@ interface host {
 // stays when the handle is dropped, and a plugin that keeps the handle can
 // change the item in its later calls. A change made through a handle is
 // taken with the answer of the call it was made in, so it shows once that
-// call has returned. What places an item (a role, icon, shortcut, key or
-// category, a format's magic bytes and axes) is set during `register`
-// only: later, those setters fail, and `set-magic` is ignored, with a
-// line in the app's log.
+// call has returned. What places an item (a role, order, icon, shortcut or
+// key, what a panel is, a format's magic bytes and axes) is set during
+// `register` only: later, those setters fail.
 //
 // Each item's `id` is the plugin's own name for it: 1 to 64 lowercase
 // letters, digits, `-` and `_`, else its `add-` fails. With the plugin's id
@@ -332,11 +337,12 @@ interface registry {
 
     resource menu-item {
         set-label: func(label: string);
-        // Its tooltip: a sentence, with its full stop.
-        set-hint: func(hint: string);
+        // What it does, in a sentence with its full stop: its tooltip, and
+        // what the command palette (Ctrl+K) says of it.
+        set-description: func(description: string);
         // What it's for and how to get the most out of it, in a few plain
         // sentences with full stops that stand on their own, for lists of
-        // features and help. Until set, the hint stands in. Fails after
+        // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
         // Greys it out while off (it's on at first), with `why` in its
@@ -358,8 +364,16 @@ interface registry {
         set-role: func(role: string) -> result<_, string>;
         // Its icon on the rail, as `tool.set-icon`.
         set-icon: func(icon: string) -> result<_, string>;
+        // Its place in its menu, and among its role's actions on the rail,
+        // lower first. Items that set none come last, by label. The built-in
+        // items number theirs 0, 10, 20..., a hundred for each group of a
+        // menu.
+        set-order: func(order: s32) -> result<_, string>;
     }
 
+    // A page, unless `set-section` or `set-command` makes it something else:
+    // it's opened from the View menu or the command palette, for what's
+    // looked at or changed now and then on its own.
     resource panel {
         // What it is for, in a sentence with its full stop: its tooltip, and
         // what the command palette (Ctrl+K) says of it. Fails after
@@ -370,20 +384,28 @@ interface registry {
         // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
-        // What the panel is for, which gives it its icon: "scene", "edit",
-        // "setup", "generate", "process" or "other" (as at first). Fails for
-        // a category the app doesn't have.
-        set-category: func(category: string) -> result<_, string>;
+        // Its icon in the View menu, the command palette and on the commands
+        // rail, as `tool.set-icon`.
+        set-icon: func(icon: string) -> result<_, string>;
+        // Its place among the panels it's shown with (the pages, its group of
+        // sections, its role's commands), lower first. Panels that set none
+        // come last, by title. The built-in ones number theirs 0, 10, 20...
+        set-order: func(order: s32) -> result<_, string>;
         // Makes it a section of the active object rather than a page (the
         // app's docs/ux-grammar.md, "Sections"): a row among the sections
         // of the objects `applies-to` names ("scene", "splat-layer",
         // "mesh-layer", "mesh-node", "crop-volume", "measurement", "view",
         // "path"), shown while one of them is the active object, in
-        // `group` ("placement", "appearance" or "information") at `order`
-        // (lower first; the built-in sections number theirs 0, 10, 20...).
-        // What its row says while it's closed is `sections.row`'s. Fails
-        // for a name the app doesn't have, or no objects.
-        set-section: func(group: string, applies-to: list<string>, order: s32) -> result<_, string>;
+        // `group` ("placement", "appearance" or "information"). What its
+        // row says while it's closed is `sections.row`'s. Fails for a name
+        // the app doesn't have, or no objects.
+        set-section: func(group: string, applies-to: list<string>) -> result<_, string>;
+        // Makes it a command rather than a page (the app's
+        // docs/ux-grammar.md, "Commands"), for an operation that's set up, run
+        // and closed: a button on the commands rail, in role `role`'s group
+        // (see `tool.set-role`), opens it over the viewport, one command at a
+        // time. Fails for a role the app doesn't have.
+        set-command: func(role: string) -> result<_, string>;
     }
 
     // While a tool is active it has the left mouse button in the viewport
@@ -398,6 +420,10 @@ interface registry {
         // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
+        // Its place among its role's tools on the rail, lower first. Tools
+        // that set none come last, by name. The built-in ones number theirs
+        // 0, 10, 20...
+        set-order: func(order: s32) -> result<_, string>;
         // The group its button is in on the tools rail, by the user's task
         // (the app's docs/ux-grammar.md, "Roles"): "select", "transform",
         // "clean-up", "color", "measure", "create", "output", or "more" (as
@@ -412,7 +438,7 @@ interface registry {
         // while it's active: parts split by " · ", each "gesture: what it
         // does" ("Drag: select in a box"); a part without ": " says the
         // tool's state.
-        set-hint: func(hint: string);
+        set-instructions: func(instructions: string);
         // A letter, "a" to "z", that picks the tool. Fails for one the app
         // or an earlier tool has.
         set-shortcut: func(key: string) -> result<_, string>;
@@ -457,7 +483,7 @@ interface registry {
         // The bytes every file of this format starts with, which finds it
         // for a file whose extension doesn't say; none at first, going by
         // extension alone.
-        set-magic: func(bytes: list<u8>);
+        set-magic: func(bytes: list<u8>) -> result<_, string>;
         // For a mesh format: its files are Y up, as most formats' are, so
         // the app turns the scene to +Y up before writing (true at first);
         // false keeps the scene's own axes. Fails for a splat format.
@@ -465,12 +491,11 @@ interface registry {
     }
 }
 
-// Who the plugin is and what it adds. Every plugin exports it.
+// What the plugin adds. Every plugin exports it. Who it is, its id and name
+// among it, is its manifest's to say (docs/plugins.md, "Manifest").
 interface about {
     use registry.{registrar};
 
-    // Shown in Help -> Plugins.
-    name: func() -> string;
     // Registers what the plugin adds, once, when it loads, before any of its
     // other calls. On an error, which Help -> Plugins shows, the plugin
     // isn't loaded.
@@ -1126,7 +1151,7 @@ interface jobs {
 // at once, with an error saying why, and the call can carry on.
 interface editing {
     use splat-io.{splats};
-    use types.{rgb, splat-set};
+    use types.{point, vector, quaternion, rgb, splat-set};
     use host.{measurement, setting-value};
 
     enum state-change {
@@ -1140,7 +1165,8 @@ interface editing {
         unlock,
     }
 
-    change-states: func(indices: list<u32>, change: state-change, label: string) -> result<_, string>;
+    // Changes what is true of `splats`.
+    change-states: func(splats: splat-set, change: state-change, label: string) -> result<_, string>;
     // Sets data of the splats at `indices`: each list in `values` is either
     // empty (kept as it is) or has the values of every splat at `indices`,
     // in that order, as `document` reads them (positions and rotations in
@@ -1159,8 +1185,8 @@ interface editing {
     set-layer-visible: func(layer: u32, visible: bool, label: string) -> result<_, string>;
     // Moves the selected splats (or, with none selected, the active
     // layer) by `delta`, a 4x4 matrix column by column in the scene's
-    // space, as the Transform tool does. Made after the call's other
-    // edits. Fails in a job, and for a matrix that isn't 16
+    // space, as the Transform tool does: with the soft selection the user
+    // set there, if it's on. Made after the call's other edits. Fails in a job, and for a matrix that isn't 16
     // finite numbers.
     commit-transform: func(delta: list<f32>, label: string) -> result<_, string>;
     // Sets the plugin's value under `key` (or with `none`, removes it):
@@ -1185,11 +1211,9 @@ interface editing {
     merge-layer: func(src: u32, dst: u32, label: string) -> result<_, string>;
     // Renames a layer. Fails for an empty name.
     set-layer-name: func(layer: u32, name: string, label: string) -> result<_, string>;
-    // Sets a layer's transform, its local space to the scene's:
-    // `translation` x, y, z, `rotation` a quaternion w, x, y, z
-    // (normalized), `scale` x, y, z. Fails for values that aren't finite
-    // or a scale of zero.
-    set-layer-transform: func(layer: u32, translation: list<f32>, rotation: list<f32>, scale: list<f32>, label: string) -> result<_, string>;
+    // Sets a layer's transform, its local space to the scene's. Fails for
+    // values that aren't finite, or a rotation or scale of zero.
+    set-layer-transform: func(layer: u32, translation: vector, rotation: quaternion, scale: vector, label: string) -> result<_, string>;
     // Lights a layer with the scene's lights (its relit look) or not.
     set-layer-relit: func(layer: u32, relit: bool, label: string) -> result<_, string>;
     // Deletes the splats a splat layer's crop leaves out.
@@ -1197,10 +1221,9 @@ interface editing {
     // Keeps the first `keep` SH bands (0 to 3) of a splat layer's splats.
     reduce-sh: func(layer: u32, keep: u8, label: string) -> result<_, string>;
 
-    // Moves the whole scene, every layer's transform: turned by `rotation`
-    // (w, x, y, z), scaled by `scale` (positive), then moved by
-    // `translation` (x, y, z).
-    move-scene: func(rotation: list<f32>, scale: f32, translation: list<f32>, label: string) -> result<_, string>;
+    // Moves the whole scene, every layer's transform: turned by `rotation`,
+    // scaled by `scale` (positive), then moved by `translation`.
+    move-scene: func(rotation: quaternion, scale: f32, translation: vector, label: string) -> result<_, string>;
     // Sets the scene's units in a meter (`none`: not known), as measuring
     // a known length does.
     set-units: func(per-meter: option<f32>, label: string) -> result<_, string>;
@@ -1278,19 +1301,15 @@ interface editing {
     paint-splats: func(splats: list<u32>, weights: list<f32>, paint: borrow<paint>, label: string) -> result<_, string>;
 
     // Bends the selected splats by a lattice, as the Lattice tool does. The
-    // lattice is a box in the scene, turned by `rotation` (w, x, y, z),
-    // with its minimum corner at `origin` (x, y, z) and `size` (x, y, z,
-    // each positive) long along its own axes. It has `resolution` (x, y, z)
-    // control points along its axes, 2 to 6 each, which at rest are spread
-    // evenly over the box; `points` are where they are moved to, x, y, z
-    // each, in the scene, x varying fastest, then y, then z.
+    // lattice is a box in the scene, turned by `rotation`, with its minimum
+    // corner at `origin` and `size` (each positive) long along its own
+    // axes. It has `resolution` control points along its axes, 2 to 6 each,
+    // which at rest are spread evenly over the box; `points` are where they
+    // are moved to, in the scene, x varying fastest, then y, then z.
     // `interpolation` is `smooth` (every point pulls on the whole box) or
     // `linear` (a point moves only the cells around it). More may come: an
     // unknown one fails.
-    deform: func(origin: list<f32>, rotation: list<f32>, size: list<f32>, resolution: list<u32>, points: list<f32>, interpolation: string, label: string) -> result<_, string>;
-
-    // `change-states` for a set of splats.
-    change-set-states: func(splats: splat-set, change: state-change, label: string) -> result<_, string>;
+    deform: func(origin: point, rotation: quaternion, size: vector, resolution: tuple<u32, u32, u32>, points: list<point>, interpolation: string, label: string) -> result<_, string>;
 }
 
 // Changes to the selection, which a plugin can make without the right to
@@ -1301,14 +1320,11 @@ interface editing {
 interface selecting {
     use types.{selection-mode, splat-set, shader};
 
-    // Combines the splats at `indices` with the selection as `mode` says.
-    // Indices past the end are ignored.
-    select: func(indices: list<u32>, mode: selection-mode, label: string) -> result<_, string>;
     // Combines `splats` with the selection as `mode` says: `all` with `set`
     // selects everything there is to select, `subtract` nothing, and
     // `unselected` with `set` inverts the selection. Fails for a layer that
     // isn't there or was removed.
-    select-set: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
+    select: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
     // Combines the splats `filter` keeps (`fn keep(i: u32) -> bool`) with
     // the selection: GPU work, done after the call's edits, as an undo step
     // of its own. A filter that doesn't compile keeps none.
@@ -1323,18 +1339,12 @@ interface selecting {
 interface app-control {
     use types.{shader, object-ref};
 
-    // How a notice looks: `done` for work finished, `info` for anything
-    // else worth knowing, `error` for what went wrong (shown longest).
-    enum notice {
-        done,
-        info,
-        error,
-    }
-
     // A notice at the viewport's corner: for what the user should see
-    // even while looking elsewhere.
-    // Fails for a message over 1000 characters.
-    notify: func(notice: notice, message: string) -> result<_, string>;
+    // even while looking elsewhere. Its `kind` says how it looks: `done` for
+    // work finished, `info` for anything else worth knowing, `error` for
+    // what went wrong (shown longest). More may come: an unknown one fails,
+    // as does a message over 1000 characters.
+    notify: func(kind: string, message: string) -> result<_, string>;
     // A message said in passing, in a notice at the viewport's bottom; the
     // call's last counts. Fails for a message over 1000 characters.
     status: func(message: string) -> result<_, string>;
@@ -1375,7 +1385,7 @@ interface app-control {
 // once the call returns, as `start-job` is. Asked for at any other time,
 // they fail. With what the tool is lent about its strokes, picks and gizmo.
 interface tool-control {
-    use types.{point, pixel, rgb, selection-mode};
+    use types.{point, pixel, vector, quaternion, rgb, selection-mode};
 
     // Asks the GPU for the surface seen at `at`: the nearest splat or mesh
     // there. The answer comes to `tools.picked` with `tag` (the tool's to
@@ -1502,13 +1512,11 @@ interface tool-control {
     // Where a gizmo is: something of this scale, turned by this rotation,
     // then moved to this translation, in the scene (world space).
     record gizmo-transform {
-        translation: tuple<f32, f32, f32>,
-        // A quaternion, w, x, y, z (as `document.rotations`); not zero,
-        // and normalized by the host.
-        rotation: tuple<f32, f32, f32, f32>,
+        translation: point,
+        rotation: quaternion,
         // Along its own axes; none of them zero, nor within a millionth of
         // it: a flattened transform can't be dragged back out.
-        scale: tuple<f32, f32, f32>,
+        scale: vector,
     }
 
     // Which axes a gizmo's handles follow.

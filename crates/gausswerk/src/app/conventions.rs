@@ -700,7 +700,7 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "Splats",
-        "indices or a mask as `list<u32>`; the rest a function each",
+        "the `splat-set` variant `change-states` and `select` take",
     ),
     (
         "Faces",
@@ -729,7 +729,7 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     ("MeshScene", "the `mesh-builder` mesh formats build with"),
     ("LayerChange", "a function per part, as `set-layer-visible`"),
-    ("Trs", "translation, rotation and scale as `list<f32>`"),
+    ("Trs", "translation, rotation and scale as tuples of `f32`"),
     ("Mat4", "`list<f32>` of 16, as `commit-transform`'s delta"),
     (
         "ColorAdjust",
@@ -747,7 +747,7 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "SceneMove",
-        "rotation and translation as `list<f32>`, scale as `f32`",
+        "rotation and translation as tuples of `f32`, scale as `f32`",
     ),
     ("Paint", "a `paint` resource with a setter per field"),
     (
@@ -783,7 +783,7 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "Lattice",
-        "its box, resolution and points as lists, `interpolation` by name",
+        "its box, resolution and points as tuples, `interpolation` by name",
     ),
     ("String", "`string`"),
     ("Vec", "`list`"),
@@ -874,9 +874,9 @@ fn every_edit_has_its_wit_function() {
         (
             "Edit",
             &[
-                ("Select", Ok("select-set")),
+                ("Select", Ok("select")),
                 ("SelectFaces", Err(MESHES)),
-                ("SetStates", Ok("change-set-states")),
+                ("SetStates", Ok("change-states")),
                 ("SetFaceStates", Err(MESHES)),
                 ("SplitOffFaces", Err(MESHES)),
                 ("SetSplats", Ok("set-splats")),

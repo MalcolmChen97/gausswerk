@@ -13,10 +13,6 @@
 //! struct Hello;
 //!
 //! impl Plugin for Hello {
-//!     fn name() -> String {
-//!         "Hello".into()
-//!     }
-//!
 //!     fn register(app: &Registrar) -> Result<(), String> {
 //!         app.add_menu_item("hello", "Say Hello", names::menu::EDIT)?;
 //!         Ok(())
@@ -71,7 +67,7 @@ pub mod bindings {
 }
 
 /// The names of the sets the WIT file names by strings: a module per set
-/// (menus, panel categories, roles, icons, keys, commands, camera moves,
+/// (menus, roles, icons, keys, commands, kinds of notice, camera moves,
 /// app events, input kinds, ...), a constant per name, made from
 /// `wit/names.txt` beside the WIT file. A misspelled constant doesn't
 /// compile, where a misspelled string fails only when the app is asked:
@@ -141,9 +137,6 @@ use widgets::{Event, SectionRow, Ui};
 ///
 /// Make it the component's exports with [`export!`].
 pub trait Plugin {
-    /// Shown in Help -> Plugins.
-    fn name() -> String;
-
     /// Adds the plugin's menu items, panels, tools and formats, once, when
     /// it loads. An error refuses the plugin, with the error as the reason.
     fn register(app: &Registrar) -> Result<(), String> {
@@ -517,8 +510,7 @@ impl AppEvent {
 /// named `gausswerk:manifest`, which the app reads without running the
 /// plugin. It says who the plugin is (an `id` such as `"you.trees"`, the
 /// same for every version: its settings and its data in projects are kept by
-/// it), its `version`, and optionally its `name`,
-/// `description`, `homepage` and why it wants each right (`rights`: right
+/// it), its `version` and `name`, and optionally its `description`, `homepage` and why it wants each right (`rights`: right
 /// keys to reasons). See `docs/plugins.md`, "Manifest". Once per plugin,
 /// at the top level of its crate; a plugin without one isn't loaded:
 ///
@@ -573,9 +565,6 @@ macro_rules! export {
             type P = $plugin;
 
             impl e::about::Guest for Exports {
-                fn name() -> String {
-                    <P as Plugin>::name()
-                }
                 fn register(app: &registry::Registrar) -> Result<(), String> {
                     <P as Plugin>::register(app)
                 }

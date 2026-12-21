@@ -53,9 +53,6 @@ pub(super) fn built_in_sandboxed() -> Vec<BuiltIn> {
 /// too, so running one doesn't forget them.
 #[derive(Clone, Default, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(super) struct Approval {
-    /// The plugin's name when it last ran; empty if it never has.
-    #[serde(default)]
-    pub(super) name: String,
     /// The rights the user allowed (`gw_plugin_wasm::Right::key`s).
     #[serde(default)]
     pub(super) allowed: BTreeSet<String>,

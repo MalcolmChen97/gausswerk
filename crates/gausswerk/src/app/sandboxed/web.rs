@@ -549,10 +549,7 @@ impl GausswerkApp {
                     }
                     return;
                 }
-                let started =
-                    self.plugins
-                        .sandboxed
-                        .started(index, started, &mut self.plugins.approvals);
+                let started = self.plugins.sandboxed.started(index, started);
                 match (cause, started) {
                     // Why not is in the Plugins window, as on the desktop.
                     (Cause::AtStartUp, Ok(started)) => self.register_sandboxed(started),

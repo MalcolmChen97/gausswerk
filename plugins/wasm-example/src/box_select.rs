@@ -73,7 +73,7 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     let tool = app.add_tool(ID, "Box Select 3D")?;
     tool.set_role(names::role::SELECT)?;
     tool.set_icon(names::icon::CUBE)?;
-    tool.set_hint("Click the surface: place a box · Drag the gizmo: move, turn or size it");
+    tool.set_instructions("Click the surface: place a box · Drag the gizmo: move, turn or size it");
     tool.set_selects(true);
     tool.add_key(names::key::ENTER, "select what's inside")?;
     tool.add_key(names::key::C, "count it")?;

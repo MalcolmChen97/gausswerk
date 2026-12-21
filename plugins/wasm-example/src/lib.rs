@@ -79,10 +79,6 @@ const MISBEHAVING: [&str; 6] = [
 struct Example;
 
 impl Plugin for Example {
-    fn name() -> String {
-        "WebAssembly Example".into()
-    }
-
     fn register(app: &Registrar) -> Result<(), String> {
         menu::register(app)?;
         let edit = |id, title| app.add_panel(id, title).map(drop);
@@ -90,7 +86,7 @@ impl Plugin for Example {
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
         app.add_panel("layers", "Layers (Example)")?
-            .set_category(names::category::SCENE)?;
+            .set_icon(names::icon::STACK)?;
         notes::register(app)?;
         if cfg!(feature = "misbehave") {
             misbehave::register(app)?;

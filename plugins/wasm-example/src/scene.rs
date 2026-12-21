@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 
 use gausswerk_plugin::app_control::{
-    Notice, move_camera, notify, set_active_layer, set_active_object, set_tool,
+    move_camera, notify, set_active_layer, set_active_object, set_tool,
 };
 use gausswerk_plugin::editing::{
     add_measurement, change_measurement, commit_transform, move_scene, open_step,
@@ -56,7 +56,12 @@ pub(crate) fn scale_to_meters(doc: &Document) -> Result<(), String> {
     // Bound to a name: `let _ = ..` would drop the handle, and close the
     // step, at once. Dropping it closes the step, as the call's end would.
     let step = open_step("Scale to Meters")?;
-    move_scene(&[1.0, 0.0, 0.0, 0.0], 1.0 / per_meter, &[0.0; 3], "Scale")?;
+    move_scene(
+        (1.0, 0.0, 0.0, 0.0),
+        1.0 / per_meter,
+        (0.0, 0.0, 0.0),
+        "Scale",
+    )?;
     set_units(Some(1.0), "Units")?;
     drop(step);
     Ok(())
@@ -124,11 +129,11 @@ pub(crate) fn hide_others(doc: &Document) -> Result<(), String> {
         }
     }
     if hidden.is_empty() {
-        notify(Notice::Info, "No other layer is shown")?;
+        notify(names::notice::INFO, "No other layer is shown")?;
         return Ok(());
     }
     set_plugin_data(HIDDEN, None, Some(&hidden.join(",")), label)?;
-    notify(Notice::Done, &format!("Hid {} layers", hidden.len()))?;
+    notify(names::notice::DONE, &format!("Hid {} layers", hidden.len()))?;
     menu::can_show_hidden(true);
     Ok(())
 }
@@ -137,7 +142,7 @@ pub(crate) fn hide_others(doc: &Document) -> Result<(), String> {
 pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
     let label = "Show Hidden Layers";
     let Some(hidden) = doc.plugin_data(HIDDEN, None) else {
-        notify(Notice::Info, "Hide Other Layers hid nothing")?;
+        notify(names::notice::INFO, "Hide Other Layers hid nothing")?;
         menu::can_show_hidden(false);
         return Ok(());
     };
@@ -148,7 +153,7 @@ pub(crate) fn show_hidden(doc: &Document) -> Result<(), String> {
     }
     set_plugin_data(HIDDEN, None, None, label)?;
     move_camera(names::camera_move::FRAME_SCENE)?;
-    notify(Notice::Done, "Showed the hidden layers")?;
+    notify(names::notice::DONE, "Showed the hidden layers")?;
     menu::can_show_hidden(false);
     Ok(())
 }
@@ -166,7 +171,7 @@ pub(crate) fn ask_app() -> Result<(), String> {
     }
     delta[12] = 1.0;
     commit_transform(&delta, "Move Right")?;
-    notify(Notice::Info, "Asked the app")?;
+    notify(names::notice::INFO, "Asked the app")?;
     let spin = move_camera("spin").err().unwrap_or_default();
     app_control::status(&spin)
 }

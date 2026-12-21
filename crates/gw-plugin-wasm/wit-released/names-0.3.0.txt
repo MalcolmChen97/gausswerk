@@ -18,14 +18,6 @@ edit
 view
 view/standard-views
 
-[category] What a panel is for: `panel.set-category`.
-scene
-edit
-setup
-generate
-process
-other
-
 [section-group] The group a section is in: `panel.set-section`.
 placement
 appearance
@@ -41,7 +33,7 @@ measurement
 view
 path
 
-[role] The group a tool or menu item is in on the tools rail: `tool.set-role`, `menu-item.set-role`.
+[role] The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`.
 select
 transform
 clean-up
@@ -138,6 +130,11 @@ tint
 smooth
 linear
 
+[notice] How a notice looks: `app-control.notify`.
+done
+info
+error
+
 [camera-move] A move of the camera: `app-control.move-camera`.
 frame-scene
 frame-selection
@@ -221,7 +218,7 @@ edit
 jobs
 files
 
-[icon] A Phosphor icon (phosphoricons.com): `tool.set-icon`, `menu-item.set-icon`.
+[icon] A Phosphor icon (phosphoricons.com): `tool.set-icon`, `panel.set-icon`, `menu-item.set-icon`.
 acorn
 address-book
 address-book-tabs

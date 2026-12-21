@@ -32,7 +32,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let stl = app.add_mesh_format("stl", "STL (ASCII)", &["stl".into()], true, true)?;
     // Binary STL files may start with "solid" too: read as text, they fail
     // with a message saying binary STL isn't read.
-    stl.set_magic(b"solid");
+    stl.set_magic(b"solid")?;
     // STL says nothing of which way is up (printers' files are Z up): the
     // scene is written with its own axes.
     stl.set_y_up(false)?;
@@ -43,12 +43,12 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         true,
         false,
     )?;
-    list.set_magic(b"gwlist");
+    list.set_magic(b"gwlist")?;
     if cfg!(feature = "misbehave") {
         let extensions = ["misbehave-mesh".into()];
         let misbehaving =
             app.add_mesh_format("misbehave", "Misbehaving mesh", &extensions, true, false)?;
-        misbehaving.set_magic(b"misbehave-mesh:");
+        misbehaving.set_magic(b"misbehave-mesh:")?;
     }
     Ok(())
 }

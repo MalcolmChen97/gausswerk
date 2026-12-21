@@ -8,12 +8,12 @@
 //! sent to the UI's side through a channel (never a lock the UI would wait
 //! on), where the menu items and tools read them ([`Looks`]). What the app
 //! fixes when the plugin is registered (a tool's role, icon, shortcut and
-//! keys, a panel's category, a format's magic bytes) can only be set during
+//! keys, what a panel is, a format's magic bytes) can only be set during
 //! `register`.
 
 use std::collections::BTreeMap;
 
-use gw_plugin_api::{AppliesTo, Menu, Role, Section, SectionGroup, egui};
+use gw_plugin_api::{AppliesTo, Menu, PanelKind, Role, Section, SectionGroup, egui};
 
 use crate::bindings::gausswerk::plugin::registry::{
     Host, HostFormat, HostMenuItem, HostPanel, HostRegistrar, HostTool,
@@ -32,6 +32,8 @@ pub(crate) struct MenuItemSpec {
     /// Its role and icon on the tools rail, if it's there too.
     pub rail: Option<Role>,
     pub icon: &'static str,
+    /// Its place in its menu and on the rail ([`gw_plugin_api::MenuAbout::order`]).
+    pub order: i32,
     /// More than its tooltip says ([`gw_plugin_api::MenuAbout::help`]).
     pub help: String,
     pub look: MenuLook,
@@ -41,24 +43,13 @@ pub(crate) struct MenuItemSpec {
 #[derive(Clone, Debug)]
 pub(crate) struct MenuLook {
     pub label: String,
-    pub hint: Option<String>,
+    pub description: String,
     pub enabled: bool,
     /// Why it's off, for its tooltip.
     pub why: Option<String>,
     /// Why it's off while no splat is selected, if it needs a selection.
     pub needs_selection: Option<String>,
     pub checked: Option<bool>,
-}
-
-/// What a panel is for, which gives it its icon.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Category {
-    Scene,
-    Edit,
-    Setup,
-    Generate,
-    Process,
-    Other,
 }
 
 #[derive(Clone, Debug)]
@@ -68,10 +59,11 @@ pub(crate) struct PanelSpec {
     /// What it's for, in a sentence, and in a few ([`gw_plugin_api::PanelAbout::help`]).
     pub description: String,
     pub help: String,
-    pub category: Category,
-    /// Where it goes as a section of the active object, and its order
-    /// there ([`gw_plugin_api::PanelAbout::order`]); none for a page.
-    pub section: Option<(Section, i32)>,
+    pub icon: &'static str,
+    /// A page, a section or a command.
+    pub kind: PanelKind,
+    /// Its place among the panels of its kind ([`gw_plugin_api::PanelAbout::order`]).
+    pub order: i32,
 }
 
 /// A command a tool can take in place of the app (`tool.set-takes`).
@@ -108,6 +100,8 @@ pub(crate) struct ToolSpec {
     pub description: String,
     pub help: String,
     pub role: Role,
+    /// Its place among its role's tools ([`gw_plugin_api::ToolAbout::order`]).
+    pub order: i32,
     pub icon: &'static str,
     pub shortcut: Option<egui::Key>,
     /// The keys it hears while active: the key, its name, and what it
@@ -119,7 +113,7 @@ pub(crate) struct ToolSpec {
 /// What a tool's handle can change after `register`.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ToolLook {
-    pub hint: Option<String>,
+    pub instructions: Option<String>,
     /// Shows the shared selection options with it.
     pub selects: bool,
     /// The commands it takes, with their labels.
@@ -293,7 +287,6 @@ impl Registering {
         Ok(r)
     }
 
-    /// Tool `handle`'s spec, during `register` only.
     /// The menu item of `handle`, while the plugin registers.
     fn menu_spec(
         &mut self,
@@ -320,6 +313,7 @@ impl Registering {
         Ok(Ok(panel.ok_or_else(|| format_err!("no panel {i}"))?))
     }
 
+    /// The tool of `handle`, while the plugin registers.
     fn tool_spec(
         &mut self,
         handle: &Resource<ToolHandle>,
@@ -409,16 +403,6 @@ pub(crate) fn role_named(name: &str) -> Option<Role> {
         .map(|&(_, role)| role)
 }
 
-/// The panel categories by name (see `panel.set-category`).
-pub(crate) const CATEGORIES: [(&str, Category); 6] = [
-    ("scene", Category::Scene),
-    ("edit", Category::Edit),
-    ("setup", Category::Setup),
-    ("generate", Category::Generate),
-    ("process", Category::Process),
-    ("other", Category::Other),
-];
-
 pub(crate) const SECTION_GROUPS: [(&str, SectionGroup); 3] = [
     ("placement", SectionGroup::Placement),
     ("appearance", SectionGroup::Appearance),
@@ -458,13 +442,6 @@ fn section_named(group: &str, applies_to: &[String]) -> Result<Section, String> 
         applies_to: set,
         ..Section::new(group)
     })
-}
-
-fn category_named(name: &str) -> Option<Category> {
-    CATEGORIES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|&(_, category)| category)
 }
 
 /// A format's spec, checked.
@@ -525,10 +502,11 @@ impl HostRegistrar for State {
             submenu,
             rail: None,
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
+            order: i32::MAX,
             help: String::new(),
             look: MenuLook {
                 label,
-                hint: None,
+                description: String::new(),
                 enabled: true,
                 why: None,
                 needs_selection: None,
@@ -557,8 +535,9 @@ impl HostRegistrar for State {
             title,
             description: String::new(),
             help: String::new(),
-            category: Category::Other,
-            section: None,
+            icon: gw_plugin_api::icons::PUZZLE_PIECE,
+            kind: PanelKind::Page,
+            order: i32::MAX,
         });
         Ok(Ok(Resource::new_own(panels.len() as u32 - 1)))
     }
@@ -583,6 +562,7 @@ impl HostRegistrar for State {
             description: String::new(),
             help: String::new(),
             role: Role::More,
+            order: i32::MAX,
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
             shortcut: None,
             keys: Vec::new(),
@@ -660,9 +640,13 @@ impl HostMenuItem for State {
         self.registry.menu_item(&item, |look| look.label = label)
     }
 
-    fn set_hint(&mut self, item: Resource<MenuItemHandle>, hint: String) -> engine::Result<()> {
+    fn set_description(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        description: String,
+    ) -> engine::Result<()> {
         self.registry
-            .menu_item(&item, |look| look.hint = Some(hint))
+            .menu_item(&item, |look| look.description = description)
     }
 
     fn set_enabled(
@@ -717,6 +701,15 @@ impl HostMenuItem for State {
         Ok(spec.map(|spec| spec.icon = icon))
     }
 
+    fn set_order(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        order: i32,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.map(|spec| spec.order = order))
+    }
+
     fn drop(&mut self, _: Resource<MenuItemHandle>) -> engine::Result<()> {
         Ok(())
     }
@@ -741,16 +734,37 @@ impl HostPanel for State {
         Ok(spec.map(|spec| spec.help = help))
     }
 
-    fn set_category(
+    fn set_icon(
         &mut self,
         panel: Resource<PanelHandle>,
-        category: String,
+        icon: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some(category) = category_named(&category) else {
-            return Ok(Err(format!("no panel category {category:?}")));
+        let Some(icon) = crate::tool::icon_named(&icon) else {
+            return Ok(Err(format!("no icon {icon:?}")));
         };
         let spec = self.registry.panel_spec(&panel)?;
-        Ok(spec.map(|spec| spec.category = category))
+        Ok(spec.map(|spec| spec.icon = icon))
+    }
+
+    fn set_order(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        order: i32,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.order = order))
+    }
+
+    fn set_command(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        role: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(role) = role_named(&role) else {
+            return Ok(Err(format!("no role {role:?}")));
+        };
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.map(|spec| spec.kind = PanelKind::Command(role)))
     }
 
     fn set_section(
@@ -758,14 +772,13 @@ impl HostPanel for State {
         panel: Resource<PanelHandle>,
         group: String,
         applies_to: Vec<String>,
-        order: i32,
     ) -> engine::Result<Result<(), String>> {
         let section = match section_named(&group, &applies_to) {
             Ok(section) => section,
             Err(why) => return Ok(Err(why)),
         };
         let spec = self.registry.panel_spec(&panel)?;
-        Ok(spec.map(|spec| spec.section = Some((section, order))))
+        Ok(spec.map(|spec| spec.kind = PanelKind::Section(section)))
     }
 
     fn drop(&mut self, _: Resource<PanelHandle>) -> engine::Result<()> {
@@ -803,6 +816,15 @@ impl HostTool for State {
         Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.role = role))
     }
 
+    fn set_order(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        order: i32,
+    ) -> engine::Result<Result<(), String>> {
+        let spec = self.registry.tool_spec(&tool)?;
+        Ok(spec.map(|spec| spec.order = order))
+    }
+
     fn set_icon(
         &mut self,
         tool: Resource<ToolHandle>,
@@ -814,9 +836,13 @@ impl HostTool for State {
         Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.icon = icon))
     }
 
-    fn set_hint(&mut self, tool: Resource<ToolHandle>, hint: String) -> engine::Result<()> {
+    fn set_instructions(
+        &mut self,
+        tool: Resource<ToolHandle>,
+        instructions: String,
+    ) -> engine::Result<()> {
         self.registry
-            .tool_look(&tool, |look| look.hint = Some(hint))
+            .tool_look(&tool, |look| look.instructions = Some(instructions))
     }
 
     fn set_shortcut(
@@ -890,17 +916,16 @@ impl HostTool for State {
 }
 
 impl HostFormat for State {
-    fn set_magic(&mut self, format: Resource<FormatHandle>, bytes: Vec<u8>) -> engine::Result<()> {
+    fn set_magic(
+        &mut self,
+        format: Resource<FormatHandle>,
+        bytes: Vec<u8>,
+    ) -> engine::Result<Result<(), String>> {
         if !self.registry.open {
-            log::warn!(
-                "[{}] a format's magic bytes can only be set during `register`",
-                self.name
-            );
-            return Ok(());
+            return Ok(Err(ONLY_IN_REGISTER.into()));
         }
-        let spec = format_of(&mut self.registry.registered, &format)?;
-        spec.magic = bytes;
-        Ok(())
+        format_of(&mut self.registry.registered, &format)?.magic = bytes;
+        Ok(Ok(()))
     }
 
     fn set_y_up(

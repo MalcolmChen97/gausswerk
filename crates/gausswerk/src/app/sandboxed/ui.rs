@@ -254,11 +254,7 @@ impl Sandboxed {
     /// manifest says about it: its id and version, what it does and where
     /// to read more.
     fn title_ui(&self, ui: &mut egui::Ui) {
-        if self.name == self.file {
-            ui.strong(&self.name);
-        } else {
-            ui.strong(format!("{} ({})", self.name, self.file));
-        }
+        ui.strong(format!("{} ({})", self.name, self.file));
         if let Some(change) = &self.change {
             ui.strong(change);
         }

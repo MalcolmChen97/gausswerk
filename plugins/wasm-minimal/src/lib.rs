@@ -17,20 +17,16 @@ wit_bindgen::generate!({
 use exports::gausswerk::plugin::{about, menus};
 use gausswerk::plugin::host::Document;
 use gausswerk::plugin::registry::Registrar;
-use gausswerk::plugin::types::SelectionMode;
+use gausswerk::plugin::types::{SelectionMode, SplatSet};
 use gausswerk::plugin::{app_control, selecting};
 
 struct Minimal;
 
 impl about::Guest for Minimal {
-    fn name() -> String {
-        "Minimal Example".into()
-    }
-
     fn register(app: &Registrar) -> Result<(), String> {
         // The handle isn't kept: the item stays as registered.
         let item = app.add_menu_item("faint", "Select Faint Splats", "edit")?;
-        item.set_hint("Selects splats less than 10% opaque.");
+        item.set_description("Selects splats less than 10% opaque.");
         Ok(())
     }
 }
@@ -56,7 +52,11 @@ impl menus::Guest for Minimal {
             }
         }
         app_control::status(&format!("{} faint splats", faint.len()))?;
-        selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
+        selecting::select(
+            &SplatSet::Indices(faint),
+            SelectionMode::Set,
+            "Select Faint Splats",
+        )
     }
 }
 

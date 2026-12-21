@@ -33,7 +33,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     if cfg!(feature = "misbehave") {
         let extensions = ["misbehave".into()];
         let misbehaving = app.add_format("misbehave", "Misbehaving", &extensions, true, false)?;
-        misbehaving.set_magic(b"misbehave:");
+        misbehaving.set_magic(b"misbehave:")?;
     }
     Ok(())
 }

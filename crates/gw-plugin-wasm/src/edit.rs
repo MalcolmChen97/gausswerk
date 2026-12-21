@@ -20,15 +20,17 @@ use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
-    Edit, LayerChange, NewLayer, SelectionMode, SplatCloud, SplatValues, Splats as Which,
-    StateChange as Change, Trs,
+    Edit, LayerChange, NewLayer, SplatCloud, SplatValues, Splats as Which, StateChange as Change,
+    Trs,
 };
 
 use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, HostStep, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::selecting;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
-use crate::bindings::gausswerk::plugin::types::{SelectionMode as WitMode, SplatSet};
+use crate::bindings::gausswerk::plugin::types::{
+    Quaternion, SelectionMode as WitMode, SplatSet, Vector,
+};
 use crate::engine::{Resource, Store};
 use crate::format::too_large;
 use crate::host::{State, with_document};
@@ -316,16 +318,16 @@ impl Host for State {
 
     fn change_states(
         &mut self,
-        indices: Vec<u32>,
+        splats: SplatSet,
         change: StateChange,
         label: String,
     ) -> engine::Result<Result<(), String>> {
-        let bytes = size_of_val(&indices[..]);
-        let edit = Edit::SetStates {
-            splats: Which::Indices(within(indices, self.edit.splats()?)),
+        let bytes = set_size(&splats) + label.len();
+        let edit = self.which(splats)?.map(|splats| Edit::SetStates {
+            splats,
             change: change.into(),
-        };
-        Ok(self.edit.push(label, edit, bytes))
+        });
+        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
     }
 
     fn set_splats(
@@ -473,19 +475,19 @@ impl Host for State {
     fn set_layer_transform(
         &mut self,
         layer: u32,
-        translation: Vec<f32>,
-        rotation: Vec<f32>,
-        scale: Vec<f32>,
+        translation: Vector,
+        rotation: Quaternion,
+        scale: Vector,
         label: String,
     ) -> engine::Result<Result<(), String>> {
         self.layer_edit(layer, label, |layer| {
-            let scale = Vec3::from(floats::<3>("scale", &scale)?);
+            let scale = vector("scale", scale)?;
             if scale.cmpeq(Vec3::ZERO).any() {
                 return Err("a scale of zero".into());
             }
             let trs = Trs {
-                translation: floats::<3>("translation", &translation)?.into(),
-                rotation: rotation_from(&rotation)?,
+                translation: vector("translation", translation)?,
+                rotation: rotation_from(rotation)?,
                 scale,
             };
             Ok(Edit::ChangeLayer {
@@ -527,9 +529,9 @@ impl Host for State {
 
     fn move_scene(
         &mut self,
-        rotation: Vec<f32>,
+        rotation: Quaternion,
         scale: f32,
-        translation: Vec<f32>,
+        translation: Vector,
         label: String,
     ) -> engine::Result<Result<(), String>> {
         let scene_move = || -> Result<Edit, String> {
@@ -538,9 +540,9 @@ impl Host for State {
             }
             Ok(Edit::MoveScene {
                 scene_move: SceneMove {
-                    rotation: rotation_from(&rotation)?,
+                    rotation: rotation_from(rotation)?,
                     scale,
-                    translation: floats::<3>("translation", &translation)?.into(),
+                    translation: vector("translation", translation)?,
                 },
             })
         };
@@ -647,76 +649,41 @@ impl Host for State {
 
     fn deform(
         &mut self,
-        origin: Vec<f32>,
-        rotation: Vec<f32>,
-        size: Vec<f32>,
-        resolution: Vec<u32>,
-        points: Vec<f32>,
+        origin: Vector,
+        rotation: Quaternion,
+        size: Vector,
+        (x, y, z): (u32, u32, u32),
+        points: Vec<Vector>,
         interpolation: String,
         label: String,
     ) -> engine::Result<Result<(), String>> {
         let bytes = size_of_val(&points[..]) + label.len();
         let edit = || -> Result<Edit, String> {
-            let resolution = resolution
+            let points = points
                 .iter()
-                .map(|&n| n as usize)
-                .collect::<Vec<_>>()
-                .try_into()
-                .map_err(|_| format!("{} values in `resolution` (3 expected)", resolution.len()))?;
-            if !points.len().is_multiple_of(3) || !points.iter().all(|v| v.is_finite()) {
-                return Err("`points` needs x, y and z, finite, per point".into());
-            }
+                .map(|&p| vector("points", p))
+                .collect::<Result<_, _>>()?;
             let interpolation = INTERPOLATIONS
                 .iter()
                 .find(|(name, _)| *name == interpolation)
                 .map(|&(_, i)| i)
                 .ok_or_else(|| format!("no interpolation `{interpolation}`"))?;
             let lattice = Lattice::from_parts(
-                floats::<3>("origin", &origin)?.into(),
-                rotation_from(&rotation)?,
-                floats::<3>("size", &size)?.into(),
-                resolution,
+                vector("origin", origin)?,
+                rotation_from(rotation)?,
+                vector("size", size)?,
+                [x, y, z].map(|n| n as usize),
                 interpolation,
-                points
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|&p| p.into())
-                    .collect(),
+                points,
             )?;
             Ok(Edit::Deform { lattice })
         };
         Ok(edit().and_then(|edit| self.edit.push(label, edit, bytes)))
     }
-
-    fn change_set_states(
-        &mut self,
-        splats: SplatSet,
-        change: StateChange,
-        label: String,
-    ) -> engine::Result<Result<(), String>> {
-        let bytes = set_size(&splats) + label.len();
-        let edit = self.which(splats)?.map(|splats| Edit::SetStates {
-            splats,
-            change: change.into(),
-        });
-        Ok(edit.and_then(|edit| self.edit.push(label, edit, bytes)))
-    }
 }
 
 impl selecting::Host for State {
     fn select(
-        &mut self,
-        indices: Vec<u32>,
-        mode: WitMode,
-        label: String,
-    ) -> engine::Result<Result<(), String>> {
-        let bytes = 4 * indices.len() + label.len();
-        let edit = select(indices, mode.into(), label, self.edit.splats()?);
-        Ok(self.edit.push(edit.label, edit.edit, bytes))
-    }
-
-    fn select_set(
         &mut self,
         splats: SplatSet,
         mode: WitMode,
@@ -859,6 +826,7 @@ impl State {
     /// The splats `set` names, but those past the end of the document.
     fn which(&self, set: SplatSet) -> engine::Result<Result<Which, String>> {
         Ok(Ok(match set {
+            SplatSet::Indices(indices) => Which::Indices(within(indices, self.edit.splats()?)),
             SplatSet::All => Which::All,
             SplatSet::Selected => Which::Selected,
             SplatSet::Unselected => Which::Unselected,
@@ -896,9 +864,17 @@ fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> 
     }
 }
 
-/// The rotation `wxyz` is, w, x, y, z, normalized.
-fn rotation_from(wxyz: &[f32]) -> Result<Quat, String> {
-    let [w, x, y, z] = floats::<4>("rotation", wxyz)?;
+/// `v`, if it's finite; named `name` in what's wrong.
+fn vector(name: &str, v: Vector) -> Result<Vec3, String> {
+    let v = Vec3::from(v);
+    match v.is_finite() {
+        true => Ok(v),
+        false => Err(format!("`{name}` has values that aren't finite")),
+    }
+}
+
+/// The rotation a quaternion w, x, y, z is, normalized.
+fn rotation_from((w, x, y, z): Quaternion) -> Result<Quat, String> {
     let q = Quat::from_xyzw(x, y, z, w);
     let length = q.length();
     if !(length > 1e-12 && length.is_finite()) {
@@ -928,7 +904,7 @@ fn within(mut indices: Vec<u32>, len: usize) -> Vec<u32> {
 /// The bytes `set` holds.
 fn set_size(set: &SplatSet) -> usize {
     match set {
-        SplatSet::Mask(words) => size_of_val(&words[..]),
+        SplatSet::Indices(list) | SplatSet::Mask(list) => size_of_val(&list[..]),
         _ => 0,
     }
 }
@@ -1121,16 +1097,6 @@ fn flat(edits: &[Labeled]) -> Vec<&Edit> {
     all
 }
 
-/// A `select` action's edit: the splats at `indices` but those past `len`
-/// combined with the selection as `mode` says.
-pub(crate) fn select(indices: Vec<u32>, mode: SelectionMode, label: String, len: usize) -> Labeled {
-    let edit = Edit::Select {
-        splats: Which::Indices(within(indices, len)),
-        mode,
-    };
-    Labeled { label, edit }
-}
-
 /// What a finished job or a tool's hits come to: `edits` as one undoable
 /// edit, and the GPU work to do after it.
 pub(crate) struct Outcome {
@@ -1168,7 +1134,7 @@ pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>)
 
 #[cfg(test)]
 mod tests {
-    use gw_plugin_api::gw_core::{Document, SplatState, assert_edit_undoes};
+    use gw_plugin_api::gw_core::{Document, SelectionMode, SplatState, assert_edit_undoes};
 
     use super::*;
 

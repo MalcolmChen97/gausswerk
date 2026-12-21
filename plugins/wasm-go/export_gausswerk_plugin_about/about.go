@@ -1,16 +1,11 @@
-// Package export_gausswerk_plugin_about is the plugin's `about` export: its
-// name, and what it adds.
+// Package export_gausswerk_plugin_about is the plugin's `about` export: what
+// it adds.
 package export_gausswerk_plugin_about
 
 import (
 	registry "wit_component/gausswerk_plugin_registry"
 	"wit_component/reply"
 )
-
-// Name is the plugin's name, as the app lists it.
-func Name() string {
-	return "Go Example"
-}
 
 // Register adds Edit → Select Faint Splats (Go) and the Faint Splats (Go)
 // panel, once, when the plugin loads.
@@ -30,7 +25,7 @@ func Register(app *registry.Registrar) reply.Result {
 	// them once they're set up.
 	menuItem := item.Ok()
 	defer menuItem.Drop()
-	menuItem.SetHint("Selects splats less than 10% opaque.")
+	menuItem.SetDescription("Selects splats less than 10% opaque.")
 
 	added := app.AddPanel("faint", "Faint Splats (Go)")
 	if added.IsErr() {
@@ -38,5 +33,5 @@ func Register(app *registry.Registrar) reply.Result {
 	}
 	panel := added.Ok()
 	defer panel.Drop()
-	return panel.SetCategory("edit")
+	return panel.SetIcon("sliders-horizontal")
 }

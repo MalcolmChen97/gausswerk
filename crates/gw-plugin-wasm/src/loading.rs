@@ -579,10 +579,8 @@ impl Prepared {
         let takes_answers = answering.is_some();
         store.data_mut().requests.answering = takes_answers;
         deadline(&mut store, ticks.0);
-        let name = crate::engine::now(about.call_name(&mut store))?;
         // What it adds, through the registrar lent to `register`.
         store.data_mut().registry.begin();
-        deadline(&mut store, ticks.0);
         let registering = crate::engine::now(
             about.call_register(&mut store, crate::engine::Resource::new_borrow(0)),
         );
@@ -615,7 +613,6 @@ impl Prepared {
             .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
         let outbox = RefCell::default();
         Ok(WasmPlugin {
-            name,
             path,
             cached,
             rights,

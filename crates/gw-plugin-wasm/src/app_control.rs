@@ -8,7 +8,7 @@
 use gw_plugin_api::glam::Mat4;
 use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Notice, StandardView};
 
-use crate::bindings::gausswerk::plugin::app_control::{Host, Notice as WitNotice};
+use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::engine::{Resource, Store};
 use crate::host::{State, with_document};
@@ -26,6 +26,13 @@ const NOT_NOW: &str = concat!(
     crate::tool_calls!(),
     " and `hits` (not in a job)"
 );
+
+/// The kinds of notice by name (see `app-control.notify`).
+pub(crate) const NOTICES: [(&str, Notice); 3] = [
+    ("done", Notice::Done),
+    ("info", Notice::Info),
+    ("error", Notice::Error),
+];
 
 /// Something asked of the app, checked.
 #[derive(Debug, PartialEq)]
@@ -61,15 +68,13 @@ impl AppState {
 }
 
 impl Host for State {
-    fn notify(&mut self, notice: WitNotice, message: String) -> engine::Result<Result<(), String>> {
+    fn notify(&mut self, kind: String, message: String) -> engine::Result<Result<(), String>> {
+        let Some(&(_, notice)) = NOTICES.iter().find(|(name, _)| *name == kind) else {
+            return Ok(Err(format!("no kind of notice {kind:?}")));
+        };
         if message.chars().count() > MAX_NOTICE {
             return Ok(Err(format!("a notice over {MAX_NOTICE} characters")));
         }
-        let notice = match notice {
-            WitNotice::Done => Notice::Done,
-            WitNotice::Info => Notice::Info,
-            WitNotice::Error => Notice::Error,
-        };
         Ok(self.app.push(Request::Notify(notice, message)))
     }
 

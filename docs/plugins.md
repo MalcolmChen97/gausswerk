@@ -949,7 +949,7 @@ what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`
 things by calling it, on handles the app lends or returns, never by returning records: so
 the contract can grow without breaking plugins built for it (see [Versions](#versions)).
 In Rust, write one with the `gausswerk-plugin` SDK (`plugins/sdk`): a `cdylib` crate
-implementing its `Plugin` trait, whose methods all have defaults but `name`. To start,
+implementing its `Plugin` trait, whose methods all have defaults. To start,
 copy `plugins/starter`: one file with a menu item, a panel and a tool, each the least it
 can be, and a test. In short:
 
@@ -959,13 +959,9 @@ use gausswerk_plugin::prelude::*;
 struct Hello;
 
 impl Plugin for Hello {
-    fn name() -> String {
-        "Hello".into()
-    }
-
     fn register(app: &Registrar) -> Result<(), String> {
         let item = app.add_menu_item("faint", "Select Faint Splats", names::menu::EDIT)?;
-        item.set_hint("Below 10%");
+        item.set_description("Selects the splats below 10% opacity.");
         Ok(())
     }
 
@@ -975,7 +971,7 @@ impl Plugin for Hello {
             let opacities = doc.opacities(start, count); // before the sigmoid
             // ...
         }
-        selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
+        selecting::select(&SplatSet::Indices(faint), SelectionMode::Set, "Select Faint Splats")
     }
 }
 
@@ -984,11 +980,11 @@ gausswerk_plugin::manifest!("gausswerk.json");
 ```
 
 `gausswerk.json`, beside `Cargo.toml`, is the plugin's [manifest](#manifest), which it must
-have: `{ "id": "you.hello", "version": "0.1.0" }` is enough.
+have: `{ "id": "you.hello", "version": "0.1.0", "name": "Hello" }` is enough.
 
 `register` runs once, when the plugin loads: each `add-` (menu items, panels, tools, splat
-and mesh formats) takes the item's id and returns a handle to set the item up with (a hint, a role and an icon on
-the rail, a tool's keys and shortcut, a format's first bytes). The id is the plugin's own
+and mesh formats) takes the item's id and returns a handle to set the item up with (a description, a role, an
+order and an icon on the rail, a tool's keys and shortcut, a format's first bytes). The id is the plugin's own
 name for the item, 1 to 64 lowercase letters, digits, `-` and `_`: a tool's and a panel's
 settings are saved by it and the plugin's id, so keep it when the item's name changes. A dropped handle leaves the
 item as registered; one kept (in a static) changes it in the plugin's later calls, as
@@ -997,7 +993,7 @@ the plugin, with the error in the log. A menu item names its menu (`"file"`, `"e
 `"view"`), and a submenu the app has in one after it, as a path (`"view/standard-views"`); `set-needs-selection` greys it
 while nothing is selected, saying why.
 
-Where the contract names a set by strings (menus, roles, icons, keys, commands, camera
+Where the contract names a set by strings (menus, roles, icons, keys, commands, kinds of notice, camera
 moves, app events, input kinds, ...), `wit/names.txt` beside the WIT file lists each set's
 names, and the SDK's `names` module has a constant for each (`names::role::CLEAN_UP`,
 `names::key::OPEN_BRACKET`): a misspelled constant doesn't compile, where a misspelled
@@ -1009,10 +1005,12 @@ The document is lent for one call and read by range, in chunks (`positions`, `sc
 `opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layer`s, the
 `active-layer`, `units-per-meter`, the scene's `up` direction and the `active-object`
 whole. While a call runs, the plugin selects
-(`selecting`: `select`, `select-set`, `select-by-filter` with a WGSL rule as in [Running a
+(`selecting`: `select`, `select-by-filter` with a WGSL rule as in [Running a
 rule on the GPU](#running-a-rule-on-the-gpu)), edits (`editing`), and asks for what isn't
 an edit (`app-control`: `status`, `show-splat-colors`, ...); the app does it all once the
-call returns, the selections and edits as undoable edits.
+call returns, the selections and edits as undoable edits. `select` and `change-states` take a
+`splat-set`: indices, a mask, every splat of the active layer, the selected or unselected
+ones, or a layer's.
 
 `plugins/wasm-example` shows every area, and calls every function of the WIT file (its
 `lib.rs` has a table of which module shows what):
@@ -1040,7 +1038,7 @@ call returns, the selections and edits as undoable edits.
   tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes
   whether or not the panel that asked is still shown, or the tool still active.
 - **Sections** (Layer Note, in `notes.rs`): a panel made a section (`panel.set-section`:
-  its group, the kinds of objects it applies to, its order) is shown among the active
+  its group and the kinds of objects it applies to) is shown among the active
   object's sections rather than as a page of its own. What its row says while it's closed
   comes from the `sections` export: `row` sets a summary, the dot of a section changed
   from its default and whether it offers Reset on the row it's lent, asked again whenever
@@ -1072,7 +1070,7 @@ call returns, the selections and edits as undoable edits.
   and `ask-values` work, or call `select-by-filter` from `run-job`. Isolated Splats
   (`isolated.rs`) chains all of it: its job hands back the splats it found, `answered` asks
   the GPU how bright they are and plots that, and its buttons select or delete them by a
-  mask (`select-set`, `change-set-states`).
+  mask.
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
@@ -1080,10 +1078,10 @@ call returns, the selections and edits as undoable edits.
   `move-scene`, `set-units`, `set-setting` (the lighting by name, read with the
   document's `setting`; settings with one label in a row are one undo step, as Golden
   Hour's in `scene.rs`), `add-`, `change-` and `remove-measurement` (read with
-  `measurements`), `move-selection` and `commit-transform`, `paint-splats`
-  (with a `paint` made and set up by the plugin), `deform` (by a lattice), and
-  `change-set-states` (of a `splat-set`: all, the selected or unselected, a layer's, or a
-  mask), called while a call runs, each made an undoable edit once it returns: the same
+  `measurements`), `move-selection` and `commit-transform` (with the
+  user's soft selection), `paint-splats`
+  (with a `paint` made and set up by the plugin) and `deform` (by a lattice), called while a
+  call runs, each made an undoable edit once it returns: the same
   `gw_core::Edit`s a compiled-in plugin makes. Edits asked for while a step is open
   (`open-step`, named by its label) are one undo step instead, as Scale to Meters' move
   and units are; the step closes when its handle is dropped or the call returns, and
@@ -1107,9 +1105,9 @@ call returns, the selections and edits as undoable edits.
   document or the plugin, as Box Select 3D shows its count by the box; `painter.keep()`
   keeps those drawn. Box Select 3D's arrow keys nudge what's selected along the box
   (`move-selection`, with Shift a soft falloff), the box with it. Registering, a tool
-  says what it does (`set-description`, and `set-help` for more), its role on the rail
-  (`set-role`: an eraser cleans up, though it paints), its keys for the status bar
-  (`add-key`) and its shortcut. A tool that holds work in progress
+  says what it does (`set-description`, and `set-help` for more) and how to use it
+  (`set-instructions`), its role on the rail (`set-role`: an eraser cleans up, though it
+  paints), its keys (`add-key`) and its shortcut. A tool that holds work in progress
   takes the app's undo, redo, Escape and Enter while it has some (`set-takes` on its kept
   handle, heard in `command`): the Tape Measure measures a path, where undo takes its last
   point back, Escape clears it and Enter (or its Keep button) keeps it as a measurement;
@@ -1238,8 +1236,9 @@ it:
   no other plugin's: its settings, its data in projects and what the user allowed are kept
   by it. A plugin with the id of one built into the app isn't loaded.
 - `version` (required): letters, digits, `.`, `-` and `+` (semver suits).
-- `name`, `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown
-  before the plugin has run.
+- `name` (required): what the app calls it, 64 characters at most.
+- `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown in Help →
+  Plugins.
 - `rights`: a reason for some or all of its rights, by key (`scene`, `edit`, `jobs`,
   `files`; 300 characters each). It explains a right; it can't grant one.
 

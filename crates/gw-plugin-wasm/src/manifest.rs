@@ -31,9 +31,8 @@ pub struct Manifest {
     pub id: String,
     /// Its version, as its author numbers them (semver, say).
     pub version: String,
-    /// Its name, for the app to show before it has run (when it says its
-    /// name itself).
-    pub name: Option<String>,
+    /// Its name, as the app shows it.
+    pub name: String,
     /// What it does, in a sentence or two.
     pub description: Option<String>,
     /// Where to read more about it: an `https://` or `http://` URL.
@@ -48,8 +47,7 @@ pub struct Manifest {
 struct Raw {
     id: String,
     version: String,
-    #[serde(default)]
-    name: Option<String>,
+    name: String,
     #[serde(default)]
     description: Option<String>,
     #[serde(default)]
@@ -97,9 +95,7 @@ pub(crate) fn parse(bytes: &[u8]) -> Result<Manifest, String> {
             raw.version
         ));
     }
-    if let Some(name) = &raw.name {
-        line("name", name, 64)?;
-    }
+    line("name", &raw.name, 64)?;
     if let Some(description) = &raw.description {
         text("description", description, 500)?;
     }
@@ -203,7 +199,7 @@ mod tests {
         let manifest = parse(full).unwrap();
         assert_eq!(manifest.id, "someone.trees");
         assert_eq!(manifest.version, "1.2.0-beta+3");
-        assert_eq!(manifest.name.as_deref(), Some("Trees"));
+        assert_eq!(manifest.name, "Trees");
         assert_eq!(
             manifest.homepage.as_deref(),
             Some("https://example.com/trees")
@@ -213,11 +209,8 @@ mod tests {
             [Right::Edit, Right::Jobs]
         );
 
-        let least = parse(br#"{"id": "a.b", "version": "1"}"#).unwrap();
-        assert_eq!(
-            (least.name, least.description, least.homepage),
-            (None, None, None)
-        );
+        let least = parse(br#"{"id": "a.b", "version": "1", "name": "B"}"#).unwrap();
+        assert_eq!((least.description, least.homepage), (None, None));
         assert!(least.reasons.is_empty());
     }
 
@@ -243,7 +236,8 @@ mod tests {
     fn a_manifest_that_isnt_right_says_why() {
         let error = |json: &str| parse(json.as_bytes()).unwrap_err();
         assert!(error("{").contains("EOF"));
-        assert!(error(r#"{"version": "1"}"#).contains("missing field `id`"));
+        assert!(error(r#"{"version": "1", "name": "B"}"#).contains("missing field `id`"));
+        assert!(error(r#"{"id": "a.b", "version": "1"}"#).contains("missing field `name`"));
         for id in [
             "trees",
             "Someone.trees",
@@ -251,25 +245,27 @@ mod tests {
             "some one.trees",
             ".a.b",
         ] {
-            let e = error(&format!(r#"{{"id": "{id}", "version": "1"}}"#));
+            let e = error(&format!(r#"{{"id": "{id}", "version": "1", "name": "B"}}"#));
             assert!(e.contains("isn't `author.plugin`"), "{id}: {e}");
         }
-        assert!(error(r#"{"id": "a.b", "version": ""}"#).contains("version is empty"));
-        assert!(error(r#"{"id": "a.b", "version": "1 2"}"#).contains("only letters"));
+        assert!(error(r#"{"id": "a.b", "version": "", "name": "B"}"#).contains("version is empty"));
+        assert!(error(r#"{"id": "a.b", "version": "1 2", "name": "B"}"#).contains("only letters"));
         assert!(error(r#"{"id": "a.b", "version": "1", "name": "A\nB"}"#).contains("one line"));
-        let homepage = error(r#"{"id": "a.b", "version": "1", "homepage": "file:///etc"}"#);
+        let homepage =
+            error(r#"{"id": "a.b", "version": "1", "name": "B", "homepage": "file:///etc"}"#);
         assert!(homepage.contains("isn't an http(s) URL"), "{homepage}");
-        let right = error(r#"{"id": "a.b", "version": "1", "rights": {"edti": "x"}}"#);
+        let right = error(r#"{"id": "a.b", "version": "1", "name": "B", "rights": {"edti": "x"}}"#);
         assert!(right.contains(r#"no right "edti" (there are scene, edit, jobs, files)"#));
         let long = "x".repeat(301);
         let reason = error(&format!(
-            r#"{{"id": "a.b", "version": "1", "rights": {{"edit": "{long}"}}}}"#
+            r#"{{"id": "a.b", "version": "1", "name": "B", "rights": {{"edit": "{long}"}}}}"#
         ));
         assert!(reason.contains("longer than 300"), "{reason}");
-        let control = error(r#"{"id": "a.b", "version": "1", "description": "a\u0007b"}"#);
+        let control =
+            error(r#"{"id": "a.b", "version": "1", "name": "B", "description": "a\u0007b"}"#);
         assert!(control.contains("control characters"));
         let big = format!(
-            r#"{{"id": "a.b", "version": "1", "x": "{}"}}"#,
+            r#"{{"id": "a.b", "version": "1", "name": "B", "x": "{}"}}"#,
             "x".repeat(MAX_BYTES)
         );
         assert!(error(&big).contains("larger than 16 kB"));

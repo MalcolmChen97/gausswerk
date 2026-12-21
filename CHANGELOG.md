@@ -128,17 +128,25 @@ only.
   it on handles rather than by returning records, so the contract can grow within 0.3
   without breaking plugins built for it:
   - `about.register` adds menu items, panels, tools and formats, each `add-` returning a
-    handle that sets it up (hint, role and icon on the rail, a tool's keys and shortcut, a
-    format's first bytes); the functions that listed them (`menu-items`, `panels`, `tools`,
+    handle that sets it up (description, role, order and icon on the rail, a tool's
+    instructions, keys and shortcut, a format's first bytes); the functions that listed them (`menu-items`, `panels`, `tools`,
     `formats`, `mesh-formats`) and the `roles` and `tool-marks` exports are gone.
   - A plugin must have a manifest (`gausswerk:manifest`, in the SDK
     `manifest!("gausswerk.json")`) with its `id`, `author.plugin`, which its settings and
-    data are kept by; one without isn't loaded, nor one with a built-in plugin's id.
+    data are kept by, its `version` and its `name`, in place of `about.name`; one without
+    isn't loaded, nor one with a built-in plugin's id.
   - The ids items are added with are 1 to 64 lowercase letters, digits, `-` and `_`.
   - `set-plugin-data` and `plugin-data` keep each plugin's keys apart, by its id: drop the
     plugin's name from yours. Values saved under the old keys aren't read.
   - `app-control.set-tool` takes an id, one of the plugin's own tools' or another's in full
     (`"gausswerk.select/box-select"`), and a `tool-changed` event gives one.
+  - A panel is a page, a section or a command (`panel.set-command`, with its role on the
+    commands rail), with an icon of its own (`set-icon`); `set-category` is gone.
+  - `select` and `change-states` take a `splat-set`, whose `indices` are the list they took
+    (`selecting::select(&SplatSet::Indices(faint), ..)`).
+  - `set-layer-transform`, `move-scene` and `deform` take vectors and quaternions as tuples
+    rather than lists.
+  - `app-control.notify` takes its kind of notice by name (`"done"`, `"info"`, `"error"`).
   - Calls return nothing but an error: selections are `selecting`'s, and the status line,
     splat colors and the rest of what actions did are `app-control`'s.
   - Panels and tools' options build their widgets with a lent `ui` (each a `widget` handle
@@ -149,25 +157,25 @@ only.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
     from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
 - **Menu items change after they're registered**, through their kept handles: their name,
-  hint, a check mark, greyed with why, or greyed until something is selected
+  description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).
 - **A tool's own undo, redo, Escape and Apply**: while it holds work in progress, a tool
   takes the app's Ctrl+Z, Ctrl+Y, Escape and Enter (`set-takes`, heard in `command`), and
   hears when another tool is picked (`deactivate`) to keep what's pending.
 - **Tools and panels say what they do**: `set-description` gives them a tooltip and a line in
   the command palette, and `set-help`, which menu items have too, says more for lists of
-  features and help.
+  features and help. `set-order` places tools, panels and menu items among the others.
 - **Panels' overlays draw on the screen too**: given the camera, they draw paths, circles
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its
   own axes (`set-y-up(false)`).
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
-  panel categories, roles, icons, keys, commands, paint modes, camera moves, gizmo handles,
+  roles, icons, keys, commands, kinds of notice, paint modes, camera moves, gizmo handles,
   settings, measurement kinds, app events, input kinds, layer kinds, rights and the
   built-in tools' ids. Within 0.3
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
-- `splat-set`'s `all` and `unselected` are the active layer's, in `change-set-states` too.
+- `splat-set`'s `all` and `unselected` are the active layer's, in `change-states` too.
 - `document.up`: the scene's up direction, as the user set its up axis (in a job, as it was
   when the job was asked for).
 - `document.active-object` and `app-control.set-active-object`: the object whose sections
@@ -176,8 +184,8 @@ only.
 - `surface-pick.fit`: the plane of the surface around a picked point, fitted by the app as
   the built-in tools fit it (a `surface-fit`: point, normal, radius, samples, on a mesh or
   not); `surface-pick.eye`, where the camera was.
-- Panels can be sections of the active object (`panel.set-section`: a group, the objects
-  it applies to and an order), whose closed row says what the new `sections` export's
+- Panels can be sections of the active object (`panel.set-section`: a group and the
+  objects it applies to), whose closed row says what the new `sections` export's
   `row` sets (a summary, the edited dot, Reset) and which `reset` resets.
 - A section's overlay can draw handles (`painter.scene-handle`), which the user drags with
   any tool while the section applies to the active object, onto the surface or across the

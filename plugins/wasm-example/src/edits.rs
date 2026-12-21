@@ -5,8 +5,8 @@
 use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{
-    Paint, StateChange, add_layer, change_set_states, change_states, deform, duplicate_layer,
-    merge_splats, move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_relit,
+    Paint, StateChange, add_layer, change_states, deform, duplicate_layer, merge_splats,
+    move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_relit,
     set_layer_transform, set_splats, set_units,
 };
 use crate::gausswerk::plugin::splat_io::Splats;
@@ -16,7 +16,11 @@ use crate::thousands;
 pub fn delete_faint(doc: &Document) -> Result<(), String> {
     let faint = faint(doc);
     let n = faint.len() as u32;
-    change_states(&faint, StateChange::Delete, "Delete Faint Splats")?;
+    change_states(
+        &SplatSet::Indices(faint),
+        StateChange::Delete,
+        "Delete Faint Splats",
+    )?;
     app_control::status(&format!("{} faint splats deleted", thousands(n)))
 }
 
@@ -118,8 +122,16 @@ pub fn bad_edit() -> Result<(), String> {
 /// Deletes splats 3 and 4, then adds 3, 4 and 5 to the selection: the
 /// selection is made after the delete, so only 5 is selected.
 pub fn delete_then_select() -> Result<(), String> {
-    change_states(&[3, 4], StateChange::Delete, "Delete Two")?;
-    selecting::select(&[3, 4, 5], SelectionMode::Add, "Select Three")
+    change_states(
+        &SplatSet::Indices(vec![3, 4]),
+        StateChange::Delete,
+        "Delete Two",
+    )?;
+    selecting::select(
+        &SplatSet::Indices(vec![3, 4, 5]),
+        SelectionMode::Add,
+        "Select Three",
+    )
 }
 
 /// Renames layer 0, moves it, relights it and copies it, keeps none of
@@ -130,15 +142,20 @@ pub fn layer_edits() -> Result<(), String> {
     set_layer_name(0, "Renamed", "Rename Layer")?;
     set_layer_transform(
         0,
-        &[1.0, 0.0, 0.0],
-        &[1.0, 0.0, 0.0, 0.0],
-        &[1.0; 3],
+        (1.0, 0.0, 0.0),
+        (1.0, 0.0, 0.0, 0.0),
+        (1.0, 1.0, 1.0),
         "Move Layer",
     )?;
     set_layer_relit(0, true, "Relight Layer")?;
     duplicate_layer(0, "Duplicate Layer")?;
     reduce_sh(0, 0, "Reduce SH")?;
-    move_scene(&[1.0, 0.0, 0.0, 0.0], 2.0, &[0.0; 3], "Double the Scene")?;
+    move_scene(
+        (1.0, 0.0, 0.0, 0.0),
+        2.0,
+        (0.0, 0.0, 0.0),
+        "Double the Scene",
+    )?;
     set_units(Some(1.0), "Set Units")?;
     let failed = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
     app_control::status(&failed)
@@ -150,12 +167,12 @@ pub fn layer_edits() -> Result<(), String> {
 /// are the status.
 pub fn step_edits() -> Result<(), String> {
     let grouped = open_step("Hide and Lock")?;
-    change_states(&[1], StateChange::Hide, "Hide")?;
-    change_states(&[2], StateChange::Lock, "Lock")?;
+    change_states(&SplatSet::Indices(vec![1]), StateChange::Hide, "Hide")?;
+    change_states(&SplatSet::Indices(vec![2]), StateChange::Lock, "Lock")?;
     let nested = open_step("Inside").err().unwrap_or_default();
     drop(grouped);
     let cancelled = open_step("Delete")?;
-    change_states(&[3], StateChange::Delete, "Delete")?;
+    change_states(&SplatSet::Indices(vec![3]), StateChange::Delete, "Delete")?;
     cancelled.cancel()?;
     let closed = cancelled.cancel().unwrap_err();
     app_control::status(&format!("{nested}; {closed}"))
@@ -183,7 +200,7 @@ pub fn merge_two(doc: &Document) -> Result<(), String> {
 /// step. Asks for a paint mode that isn't there on the way, which fails:
 /// its error is the status.
 pub fn paint_and_bend(doc: &Document) -> Result<(), String> {
-    selecting::select_set(&SplatSet::All, SelectionMode::Set, "Select All")?;
+    selecting::select(&SplatSet::All, SelectionMode::Set, "Select All")?;
     let paint = Paint::new();
     paint.set_color(Some((1.0, 0.0, 0.0)))?;
     paint.set_strength(1.0)?;
@@ -209,25 +226,25 @@ pub fn paint_and_bend(doc: &Document) -> Result<(), String> {
     let mut points = Vec::new();
     for corner in 0..8 {
         let at = [0, 1, 2].map(|k| min[k] + size[k] * ((corner >> k) & 1) as f32);
-        points.extend([at[0], at[1] + 1.0, at[2]]);
+        points.push((at[0], at[1] + 1.0, at[2]));
     }
-    let still = [1.0, 0.0, 0.0, 0.0];
+    let still = (1.0, 0.0, 0.0, 0.0);
     deform(
-        &min,
-        &still,
-        &size,
-        &[2, 2, 2],
+        min.into(),
+        still,
+        size.into(),
+        (2, 2, 2),
         &points,
         names::interpolation::LINEAR,
         "Lift",
     )?;
 
-    selecting::select_set(
+    selecting::select(
         &SplatSet::Mask(vec![0b10]),
         SelectionMode::Subtract,
         "Deselect One",
     )?;
-    change_set_states(&SplatSet::Unselected, StateChange::Lock, "Lock the Rest")?;
+    change_states(&SplatSet::Unselected, StateChange::Lock, "Lock the Rest")?;
     app_control::status(&failed)
 }
 

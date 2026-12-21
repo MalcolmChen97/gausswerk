@@ -12,14 +12,14 @@ use gw_plugin_api::egui::{Pos2, Rect};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{
-    Answer, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Section,
-    SectionRow, ToolContext, ViewInfo, egui, icons,
+    Answer, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId, SectionRow,
+    ToolContext, ViewInfo, egui,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
 use crate::answer::Asking;
-use crate::registry::{Category, PanelSpec};
+use crate::registry::PanelSpec;
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
 use crate::widget::{Images, Row, Widget, draw};
 use crate::{CallError, Instance, Owner, host};
@@ -48,8 +48,10 @@ pub(crate) struct WasmPanel {
     title: String,
     description: String,
     help: String,
-    /// From the WIT category.
     icon: &'static str,
+    /// A page, a section or a command.
+    kind: PanelKind,
+    order: i32,
     instance: Rc<Instance>,
     /// What the last `view` gave, checked: the widgets, or why they can't
     /// be shown.
@@ -67,8 +69,6 @@ pub(crate) struct WasmPanel {
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
     colors: Option<ShaderColors>,
-    /// Where it goes as a section, and its order there; none for a page.
-    section: Option<(Section, i32)>,
     /// What its row says while it's closed, as `row` last said.
     row: Row,
     /// `row`, asked for again when the document or the plugin changes.
@@ -84,23 +84,15 @@ impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
     pub(crate) fn new(info: &PanelSpec, title: String, instance: Rc<Instance>) -> Self {
-        // A sandboxed panel is a page (`PanelKind::Page`, the default), so
-        // it has no role on the rails.
-        let icon = match info.category {
-            Category::Scene => icons::STACK,
-            Category::Edit => icons::SLIDERS_HORIZONTAL,
-            Category::Setup => icons::SUN,
-            Category::Generate => icons::SPARKLE,
-            Category::Process => icons::MAGIC_WAND,
-            Category::Other => icons::PUZZLE_PIECE,
-        };
         instance.panel_titles.borrow_mut().insert(title.clone());
         Self {
             id: info.id.clone(),
             title,
             description: info.description.clone(),
             help: info.help.clone(),
-            icon,
+            icon: info.icon,
+            kind: info.kind,
+            order: info.order,
             instance,
             view: Ok(Vec::new()),
             asking_view: Asking::default(),
@@ -108,7 +100,6 @@ impl WasmPanel {
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
             colors: None,
-            section: info.section,
             row: Row::default(),
             asking_row: Asking::default(),
             dragging: None,
@@ -136,6 +127,10 @@ impl WasmPanel {
         }
     }
 
+    fn is_section(&self) -> bool {
+        matches!(self.kind, PanelKind::Section(_))
+    }
+
     fn key(&self, doc: &Document) -> Key {
         (host::revision(doc), self.instance.changes.get())
     }
@@ -143,7 +138,7 @@ impl WasmPanel {
     /// For a section: asks for what its row says again if it's out of
     /// date, and takes the answer once it has come.
     fn refresh_row(&mut self, doc: &Document) {
-        if self.section.is_none() || self.instance.broken().is_some() {
+        if !self.is_section() || self.instance.broken().is_some() {
             return;
         }
         let key = self.key(doc);
@@ -194,11 +189,8 @@ impl WasmPanel {
 impl Panel for WasmPanel {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
-            kind: match self.section {
-                Some((section, _)) => PanelKind::Section(section),
-                None => PanelKind::Page,
-            },
-            order: self.section.map_or(i32::MAX, |(_, order)| order),
+            kind: self.kind,
+            order: self.order,
             icon: self.icon,
             description: &self.description,
             help: &self.help,
@@ -282,7 +274,7 @@ impl Panel for WasmPanel {
     /// pointer, else the plane facing the camera through where the handle
     /// was; the plugin hears of the press, each move and the let-go.
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
-        if self.section.is_none() || self.instance.broken().is_some() {
+        if !self.is_section() || self.instance.broken().is_some() {
             self.dragging = None;
             return false;
         }

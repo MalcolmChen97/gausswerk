@@ -44,7 +44,11 @@ pub(crate) fn run_job(job: &str) -> Result<(), String> {
         },
         // The GPU work is done after the edit, in order.
         "gpu" => {
-            change_states(&[3], StateChange::Delete, "Delete Splat 3")?;
+            change_states(
+                &SplatSet::Indices(vec![3]),
+                StateChange::Delete,
+                "Delete Splat 3",
+            )?;
             app_control::show_splat_colors(&Shader::new(crate::BY_OPACITY))?;
             crate::menu::select_above(0.5, "Select Brighter than Grey")?;
             app_control::status("GPU work asked for")
@@ -126,7 +130,7 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
         "views" => {
             let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
             let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
-            let edit = change_states(&[1], StateChange::Delete, "Delete")
+            let edit = change_states(&SplatSet::Indices(vec![1]), StateChange::Delete, "Delete")
                 .err()
                 .unwrap_or_default();
             let ended = job_ended(12345).err().unwrap_or_default();

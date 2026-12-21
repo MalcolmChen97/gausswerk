@@ -286,7 +286,7 @@ impl Filter {
         for_each_below(doc, self.threshold, |i| below.push(i));
         let (_, mode) = MODES[self.mode as usize];
         app_control::status(&format!("{} splats below", thousands(below.len() as u32)))?;
-        selecting::select(&below, mode, "Select by Opacity")
+        selecting::select(&SplatSet::Indices(below), mode, "Select by Opacity")
     }
 }
 

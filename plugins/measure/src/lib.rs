@@ -21,10 +21,6 @@ gausswerk_plugin::manifest!("gausswerk.json");
 struct Measure;
 
 impl Plugin for Measure {
-    fn name() -> String {
-        "Measure".into()
-    }
-
     fn register(app: &Registrar) -> Result<(), String> {
         tool::register(app)?;
         kept::register(app)

@@ -16,7 +16,7 @@ fn a_plugins_manifest_is_read_before_it_starts() {
     let manifest = prepared.manifest();
     assert_eq!(manifest.id, "gausswerk.example");
     assert_eq!(manifest.version, "0.1.0");
-    assert_eq!(manifest.name.as_deref(), Some("WebAssembly Example"));
+    assert_eq!(manifest.name, "WebAssembly Example");
     let reasons: BTreeSet<_> = manifest.reasons.keys().copied().collect();
     assert_eq!(
         reasons,
@@ -80,6 +80,29 @@ fn a_menu_item_can_be_on_the_tools_rail_too() {
         rail("Select Faint Splats"),
         (None, icons::PUZZLE_PIECE.to_owned())
     );
+}
+
+#[test]
+fn a_panel_says_what_it_is_and_where_it_goes() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut about = |id: &str| {
+        let panel = (registry.panels_mut().iter())
+            .find(|p| p.about().id == id)
+            .expect(id);
+        let about = panel.about();
+        (about.kind, about.order, about.icon.to_owned())
+    };
+    assert_eq!(
+        about("layers"),
+        (PanelKind::Page, i32::MAX, icons::STACK.to_owned())
+    );
+    let (kind, order, _) = about("note");
+    assert!(matches!(kind, PanelKind::Section(_)), "{kind:?}");
+    assert_eq!(order, 50);
 }
 
 #[test]

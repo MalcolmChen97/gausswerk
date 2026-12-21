@@ -40,7 +40,8 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     let applies_to = applies_to.map(String::from);
     let panel = app.add_panel(ID, "Layer Note")?;
     panel.set_description("A note about the layer, kept in the project.")?;
-    panel.set_section(names::section_group::INFORMATION, &applies_to, 50)
+    panel.set_order(50)?;
+    panel.set_section(names::section_group::INFORMATION, &applies_to)
 }
 
 /// The active layer's note, if it has one.

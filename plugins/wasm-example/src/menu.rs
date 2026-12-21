@@ -221,9 +221,9 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     } else {
         &[]
     };
-    for &(id, label, menu, hint) in ITEMS.iter().chain(misbehaving) {
+    for &(id, label, menu, description) in ITEMS.iter().chain(misbehaving) {
         let item = app.add_menu_item(id, label, menu)?;
-        item.set_hint(hint);
+        item.set_description(description);
         match id {
             "by-opacity" => {
                 item.set_checked(Some(false));
@@ -358,7 +358,11 @@ fn select_faint(doc: &Document) -> Result<(), String> {
     let faint = faint(doc);
     log(&format!("{} faint splats", faint.len()));
     app_control::status(&format!("{} faint splats", faint.len()))?;
-    selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
+    selecting::select(
+        &SplatSet::Indices(faint),
+        SelectionMode::Set,
+        "Select Faint Splats",
+    )
 }
 
 /// Works out the average brightness here, then lets the GPU compare each

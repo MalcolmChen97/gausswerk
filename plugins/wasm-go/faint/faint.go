@@ -43,6 +43,6 @@ func Select(doc *host.Document, threshold float64) reply.Result {
 	found := Splats(doc, threshold)
 	return reply.First(
 		app.Status(fmt.Sprintf("%d faint splats", len(found))),
-		selecting.Select(found, types.SelectionMode_Set, "Select Faint Splats"),
+		selecting.Select(types.MakeSplatSetIndices(found), types.SelectionMode_Set, "Select Faint Splats"),
 	)
 }

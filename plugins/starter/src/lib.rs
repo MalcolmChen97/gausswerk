@@ -28,18 +28,14 @@ static FAINT: Mutex<f64> = Mutex::new(0.1);
 struct Starter;
 
 impl Plugin for Starter {
-    fn name() -> String {
-        "Starter".into()
-    }
-
     fn register(app: &Registrar) -> Result<(), String> {
         let item = app.add_menu_item("faint", "Select Faint Splats", names::menu::EDIT)?;
-        item.set_hint("Selects the splats fainter than the Faint Splats panel says.");
+        item.set_description("Selects the splats fainter than the Faint Splats panel says.");
         app.add_panel("faint", "Faint Splats")?;
         let tool = app.add_tool("click", "Click Select")?;
         tool.set_role(names::role::SELECT)?;
         tool.set_icon(names::icon::CURSOR_CLICK)?;
-        tool.set_hint("Click: select the splat under the pointer");
+        tool.set_instructions("Click: select the splat under the pointer");
         Ok(())
     }
 
@@ -88,7 +84,11 @@ fn select_faint(doc: &Document) -> Result<(), String> {
             }
         }
     }
-    selecting::select(&faint, SelectionMode::Set, "Select Faint Splats")
+    selecting::select(
+        &SplatSet::Indices(faint),
+        SelectionMode::Set,
+        "Select Faint Splats",
+    )
 }
 
 /// Whether a splat of `opacity` as stored (before the sigmoid, as in 3DGS
