@@ -70,6 +70,12 @@ jobs:
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation,gw-plugin-example -- -D warnings
       - name: Clippy, the web build
         run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins -- -D warnings
+      # What only the threaded web build compiles (`cfg(threads)` on the web, gw-plugin-wasm's
+      # `web_threads`), which no other step lints; on a nightly, as it rebuilds std.
+      - name: Install nightly (for the threaded web build)
+        run: rustup toolchain install nightly --profile minimal --component rust-src,clippy --target wasm32-unknown-unknown
+      - name: Clippy, the threaded web build
+        run: crates/gausswerk/trunk-threads.sh cargo clippy -p gausswerk --target wasm32-unknown-unknown -- -D warnings
       - name: Clippy, sandboxed plugins on the web's engine (wcmp)
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features

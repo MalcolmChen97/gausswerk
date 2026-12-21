@@ -145,7 +145,7 @@ mod web {
     /// Runs `work` on a worker, then `done` on this thread. `job` is true
     /// for [`super::spawn`]'s work, which may reuse a worker a finished job
     /// left idle; false for a pool thread, which always gets a new worker.
-    pub fn spawn(work: Work, done: Done, job: bool) {
+    pub(super) fn spawn(work: Work, done: Done, job: bool) {
         let work = Box::into_raw(Box::new(work)) as usize;
         start_worker(work.into(), done, if job { "job" } else { "pool" });
     }
@@ -212,6 +212,10 @@ mod web {
     /// Runs the work [`spawn`] handed to a worker (`worker.js` calls it);
     /// `false` if it crashed.
     #[wasm_bindgen]
+    #[expect(
+        unreachable_pub,
+        reason = "worker.js calls it by name: wasm-bindgen exports it whatever its path"
+    )]
     pub fn gw_threads_run(work: usize) -> bool {
         // SAFETY: `work` came from `Box::into_raw` in `spawn` and is taken
         // back exactly once, by the one worker it was sent to.
@@ -231,7 +235,7 @@ mod web {
     /// worker, which leaves the pool short and the work waiting on that
     /// worker hanging: `worker.js` then ends the jobs running, as crashed,
     /// and the next one gets a new pool.
-    pub fn background_pool() -> Arc<ThreadPool> {
+    pub(super) fn background_pool() -> Arc<ThreadPool> {
         POOL.with_borrow_mut(|pool| {
             let (_, threads) = pool.get_or_insert_with(|| {
                 let id = POOLS_STARTED.get();
@@ -248,7 +252,7 @@ mod web {
     /// (`web_spin_lock`) instead of trapping. The workers start once the UI
     /// thread is back in its event loop; until then it runs whole loops
     /// alone, as nothing takes its pieces.
-    pub fn start() {
+    pub(super) fn start() {
         let pool = with_workers(
             ThreadPoolBuilder::new()
                 .num_threads(hardware_concurrency().max(1))

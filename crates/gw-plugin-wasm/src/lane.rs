@@ -140,26 +140,26 @@ const RETIRE: f64 = 256.0 * 1024.0 * 1024.0;
 /// the worker's generation.
 mod phase {
     /// No call: a caller may claim it.
-    pub const IDLE: u32 = 0;
+    pub(super) const IDLE: u32 = 0;
     /// A caller is putting its call in.
-    pub const CLAIMED: u32 = 1;
+    pub(super) const CLAIMED: u32 = 1;
     /// The call is in: the worker may take it (or the caller withdraw it).
-    pub const POSTED: u32 = 2;
+    pub(super) const POSTED: u32 = 2;
     /// The worker is copying the call: the caller waits.
-    pub const TAKEN: u32 = 3;
+    pub(super) const TAKEN: u32 = 3;
     /// The worker is running it: the caller may end it.
-    pub const RUNNING: u32 = 4;
+    pub(super) const RUNNING: u32 = 4;
     /// The answer is made, `answer_len` bytes: the caller makes room.
-    pub const READY: u32 = 5;
+    pub(super) const READY: u32 = 5;
     /// The room is at `answer`: the worker is copying the answer there.
-    pub const ROOM: u32 = 6;
+    pub(super) const ROOM: u32 = 6;
     /// The answer is in the room.
-    pub const ANSWERED: u32 = 7;
+    pub(super) const ANSWERED: u32 = 7;
     /// The caller ended it: the keeper is replacing the worker.
-    pub const ENDED: u32 = 8;
+    pub(super) const ENDED: u32 = 8;
     /// The worker stopped (or is to be replaced): the next caller asks the
     /// keeper for another.
-    pub const DEAD: u32 = 9;
+    pub(super) const DEAD: u32 = 9;
 }
 
 const PHASE_BITS: u32 = 4;
@@ -246,7 +246,7 @@ const POLL: Duration = Duration::from_millis(20);
 impl Lane {
     /// Starts the plugin's worker. Call it on the page's thread, which
     /// keeps the worker (and starts another when it's ended).
-    pub fn new(seed: Seed) -> Self {
+    pub(crate) fn new(seed: Seed) -> Self {
         let mailbox: &'static Mailbox = Box::leak(Box::default());
         let (restart, restarts) = async_channel::unbounded();
         let name = seed.name.clone();
@@ -343,7 +343,7 @@ impl Lane {
     /// One running over `limit`, or whose `progress` is cancelled, ends the
     /// worker (another is started) and fails, saying why. The limit counts
     /// from when it starts running, not while it waits its turn.
-    pub fn call(
+    pub(crate) fn call(
         &self,
         name: &str,
         call: &Call,
@@ -580,6 +580,10 @@ const IDLE: Duration = Duration::from_secs(1);
 /// serves generation `generation`'s calls in the mailbox at index
 /// `mailbox` of the app's `memory`, with the plugin's [`Seed`] in `seed`.
 #[wasm_bindgen]
+#[expect(
+    unreachable_pub,
+    reason = "gw-threads' worker.js calls it by name: wasm-bindgen exports it whatever its path"
+)]
 pub fn gw_plugin_wasm_apart(
     memory: WebAssembly::Memory,
     mailbox: u32,

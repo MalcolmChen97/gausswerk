@@ -11,6 +11,10 @@
 #
 #   crates/gausswerk/trunk-threads.sh serve --open
 #   crates/gausswerk/trunk-threads.sh build --release --public-url ./
+#
+# or, with `cargo` in place of trunk's command, runs cargo with its settings:
+#
+#   crates/gausswerk/trunk-threads.sh cargo clippy -p gausswerk --target wasm32-unknown-unknown
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
@@ -39,4 +43,7 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target/web-threads}"
 
 command="$1"
 shift
+if [ "$command" = cargo ]; then
+  exec cargo "$@"
+fi
 exec trunk "$command" crates/gausswerk/index-threads.html "$@"

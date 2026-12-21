@@ -1,8 +1,7 @@
 //! Bounds of point sets.
 
 use glam::{Mat3, Mat4, Quat, Vec3};
-
-use crate::transform::decompose_covariance;
+use gw_maths::decompose_covariance;
 
 /// The corners of the box `min`..`max`. Corner `k` takes `max`'s x when
 /// bit 1 of `k` is set, its y with bit 2 and its z with bit 4, so corners

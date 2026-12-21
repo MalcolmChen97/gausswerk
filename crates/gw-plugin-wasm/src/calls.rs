@@ -147,6 +147,14 @@ impl Calls {
     /// Keeps `running` for plugin `name`'s calls, made as they're sent.
     #[cfg(wcmp)]
     pub(crate) fn start(running: Running, name: String) -> std::io::Result<Self> {
+        #[cfg_attr(
+            web_threads,
+            expect(
+                clippy::arc_with_non_send_sync,
+                reason = "egui's Context is Send and Sync on the web only without atomics; \
+                          these calls stay on the page's thread, and Arc is the desktop's type"
+            )
+        )]
         let shared = Arc::new(Shared {
             name,
             broken: OnceLock::new(),
