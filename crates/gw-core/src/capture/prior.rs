@@ -340,7 +340,7 @@ fn neighbour_mean(factors: &[Option<f32>], n: [u32; 2], x: u32, y: u32) -> Optio
             }
         }
     }
-    (count > 0).then(|| sum / count as f32)
+    (count > 0).then_some(sum / count as f32)
 }
 
 #[cfg(test)]

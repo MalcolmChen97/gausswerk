@@ -312,7 +312,7 @@ impl Capture {
         } else {
             checked
         };
-        (checked > 0).then(|| Alignment {
+        (checked > 0).then_some(Alignment {
             share: near as f32 / checked as f32,
             checked,
         })
