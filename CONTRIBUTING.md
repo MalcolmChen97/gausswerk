@@ -23,6 +23,34 @@ docs, and comments where the reason for a choice isn't obvious. Open work is in
 `cargo run` starts the app, `cargo run -p gw-cli -- --help` the command line, and
 `cd crates/gausswerk && trunk serve --open` the web app.
 
+## Finding your way
+
+You don't need the whole codebase to change a part of it. This much holds everywhere:
+
+1. The document (`gw-core`'s `Document`) is plain data. Everything else reads it, and only
+   an `Edit` changes it, which is what makes every change undoable.
+2. A tool, panel or menu item never edits it directly: it asks the app through the context
+   it's handed (`ctx.edit(name, edit)`), and the app does what was asked at the end of the
+   frame.
+3. The GPU's copy follows the document by itself: a feature that edits splats has nothing
+   to upload.
+
+Then read what your change needs, and leave the rest:
+
+| You're changing | Read first | You can ignore |
+|---|---|---|
+| A tool, panel or menu item | `crates/gw-plugin-example`: `src/probe_tool.rs` (a tool), `src/notes_panel.rs` (a panel), `src/halve_menu_item.rs` (a menu item). Then `docs/ux-grammar.md`, and a built-in: `crates/plugins/select` (tools), `crates/plugins/crop` (a menu item and a section) | The app (`crates/gausswerk`), the renderer, sandboxed plugins |
+| A file format | `crates/gw-io/src/ksplat.rs` (a reader), `crates/gw-io/src/lib.rs` (the list `gwcli` reads too), `crates/plugins/formats` | Undo, the UI, the renderer |
+| A kind of edit | "Editing the document" in `docs/plugins.md`: a `Batch` of those there may do. Then `crates/gw-core/src/edit.rs`. Sandboxed plugins get it too, or a reason why not (a test asks) | The app, the renderer |
+| How splats or meshes look | The module docs of `crates/gw-render/src/lib.rs` and `scene.rs`, and the top of `splat.wgsl` | Plugins of both kinds, but for the panel with its setting |
+| The window, its panels, shortcuts | `crates/gausswerk/src/app/frame.rs` (what a frame does, in order), `docs/ux-grammar.md` | The renderer, sandboxed plugins |
+| What's selected or active, saved or not | `crates/gw-session/src/lib.rs` | The app, but for what it says to the user (`app/editing.rs`) |
+| What sandboxed plugins can do | "Sandboxed plugins" in `docs/plugins.md`, `crates/gw-plugin-wasm/wit/gausswerk.wit`, `docs/design/sandboxed-plugin-gaps.md` | The renderer, the other plugins |
+
+`crates/gw-plugin-wasm` and `crates/gw-render` are among the largest crates, and most
+features need neither. Rules you'd break without knowing are mostly checked by tests, whose
+messages say what to do instead.
+
 ## Where a change goes
 
 | You're adding | It goes in |
@@ -80,8 +108,9 @@ which the pre-commit hook does for you when their files change.
 
 ## Tests
 
-- Unit tests sit next to the code. Most features can be tested on a `Document` with a
-  `History`, with no GPU or UI.
+- Unit tests sit next to the code. Most features can be tested with no GPU or UI: a panel's,
+  tool's or menu item's code on a `gw_session::Session`, the app's own editing session
+  ("Testing" in `docs/plugins.md`), an algorithm on a `Document` or a cloud.
 - End-to-end tests drive the real app with `egui_kittest`. They live in
   `crates/gausswerk/src/app/tests/`, one module per area. Put yours behind your plugin's
   feature.
