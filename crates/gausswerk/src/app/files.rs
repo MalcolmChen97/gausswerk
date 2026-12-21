@@ -176,7 +176,7 @@ impl GausswerkApp {
             ctx,
             &name,
             cloud,
-            self.shared.view_settings.mip_filter,
+            self.session.shared.view_settings.mip_filter,
             format,
         ) {
             self.toasts.status = format!("Saving {} splats…", format_count(count));

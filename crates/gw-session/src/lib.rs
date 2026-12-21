@@ -4,10 +4,21 @@
 //! The app holds one [`Session`] and draws around it. The session never says
 //! anything to the user: it returns what came of a call, for the app to word.
 
+#![warn(clippy::excessive_nesting)]
+
 use std::sync::Arc;
 
-use gw_core::{Base, Document, EditError, History, Named};
-use gw_plugin_api::AppEvent;
+use gw_core::faces::FaceCounts;
+use gw_core::{Base, Dirty, Document, Edit, EditError, History, Named, StateCounts};
+use gw_plugin_api::{AppEvent, Busy, CameraFocus, EditorContext, ToolAction};
+
+pub use self::active::Refused;
+pub use self::shared::Shared;
+
+mod active;
+pub mod framing;
+mod shared;
+mod target;
 
 /// The document open, if one is, and everything about editing it that
 /// doesn't take a window.
@@ -24,6 +35,9 @@ pub struct Session {
     /// session adds what happens to the document; who holds it adds the
     /// rest (another tool picked), and takes them.
     pub events: Vec<AppEvent>,
+    /// What plugins are lent beside the document ([`Self::context`]).
+    pub shared: Shared,
+    target: target::Target,
 }
 
 impl Session {
@@ -50,10 +64,53 @@ impl Session {
         &self.history
     }
 
+    /// The context tools, panels and menu items get. What they ask for goes
+    /// into `actions`. `None` with no scene open.
+    ///
+    /// It borrows the session alone, so the caller can use what else it has
+    /// (its plugins, say) alongside; the document is the context's to hand
+    /// out meanwhile ([`EditorContext::document`]).
+    pub fn context<'a>(
+        &'a mut self,
+        busy: Busy,
+        camera: CameraFocus,
+        actions: &'a mut Vec<ToolAction>,
+    ) -> Option<EditorContext<'a>> {
+        let target = self.transform_target(camera.up_frame)?;
+        let doc = self.document.as_deref()?;
+        Some(self.shared.context(doc, busy, target, camera, actions))
+    }
+
+    /// Takes what changed in the document since the last call, for what
+    /// mirrors it (the GPU) to follow. `None` with no scene open, or while
+    /// it's shared: what changed is kept until it isn't.
+    pub fn take_dirty(&mut self) -> Option<Dirty> {
+        let dirty = self.document_mut()?.take_dirty();
+        self.shared.sh_usage.mark(&dirty);
+        Some(dirty)
+    }
+
+    /// Counts the splats and faces selected, hidden and locked again
+    /// ([`Shared::counts`]).
+    pub fn count_states(&mut self) {
+        if let Some(doc) = self.document.as_deref() {
+            self.shared.counts = doc.state_counts();
+            self.shared.face_counts = doc.face_counts();
+        }
+    }
+
+    /// Counts some of the SH bands the layers use ([`Shared::sh_usage`]).
+    /// Whether there's more to count: call it again next frame.
+    pub fn count_sh_usage(&mut self) -> bool {
+        self.document
+            .as_deref()
+            .is_some_and(|doc| self.shared.sh_usage.update(doc))
+    }
+
     /// Makes `document`, opened as `name`, the one open, in place of the one
     /// before. It has nothing to save yet.
     pub fn open(&mut self, name: String, document: Document) {
-        self.history.clear();
+        self.forget_document();
         self.document = Some(Arc::new(document));
         self.mark_saved();
         self.events.push(AppEvent::Opened { name });
@@ -61,21 +118,48 @@ impl Session {
 
     /// Closes the document, if one is open.
     pub fn close(&mut self) {
-        self.history.clear();
+        self.forget_document();
         self.saved = None;
         if self.document.take().is_some() {
             self.events.push(AppEvent::Closed);
         }
     }
 
+    /// Forgets what was worked out from the document, before another takes
+    /// its place.
+    fn forget_document(&mut self) {
+        self.history.clear();
+        self.target = target::Target::default();
+        self.shared.histograms = None;
+        self.shared.counts = StateCounts::default();
+        self.shared.face_counts = FaceCounts::default();
+    }
+
+    /// Makes `edit`, made against the document as it is now, as one undo
+    /// step named `name` ([`Self::apply`]).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply`].
+    pub fn edit(&mut self, name: impl Into<String>, edit: Edit) -> Result<bool, EditError> {
+        match self.document() {
+            Some(doc) => self.apply(Named::new(name, edit, doc)),
+            None => Ok(false),
+        }
+    }
+
     /// Makes an edit, as one undo step. Whether it changed the document
-    /// (not while that's shared).
+    /// (not while that's shared). One that only selects makes a layer the
+    /// active object again.
     ///
     /// # Errors
     ///
     /// If the edit doesn't fit the document (see [`History::apply`]), which
     /// is then as it was.
     pub fn apply(&mut self, named: Named) -> Result<bool, EditError> {
+        if active::only_selects(&named.edit) && !self.is_saving() {
+            self.hand_back_to_layer();
+        }
         let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
             return Ok(false);
         };
@@ -87,7 +171,8 @@ impl Session {
         Ok(changed)
     }
 
-    /// Undoes the last edit. Whether there was one to undo.
+    /// Undoes the last edit. A selection it brings back has its layer active
+    /// again. Whether there was one to undo.
     pub fn undo(&mut self) -> bool {
         let name = self.history.undo_name().map(str::to_owned);
         let (Some(name), Some(doc)) = (name, self.document.as_mut().and_then(Arc::get_mut)) else {
@@ -96,11 +181,13 @@ impl Session {
         let undone = self.history.undo(doc);
         if undone {
             self.events.push(AppEvent::Undone { name });
+            self.follow_selection();
         }
         undone
     }
 
-    /// Makes the last edit undone again. Whether there was one.
+    /// Makes the last edit undone again, as [`Self::undo`] undoes one.
+    /// Whether there was one.
     pub fn redo(&mut self) -> bool {
         let name = self.history.redo_name().map(str::to_owned);
         let (Some(name), Some(doc)) = (name, self.document.as_mut().and_then(Arc::get_mut)) else {
@@ -109,6 +196,7 @@ impl Session {
         let redone = self.history.redo(doc);
         if redone {
             self.events.push(AppEvent::Redone { name });
+            self.follow_selection();
         }
         redone
     }

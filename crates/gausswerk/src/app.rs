@@ -9,11 +9,11 @@ mod command_panel;
 mod commands;
 #[cfg(test)]
 mod conventions;
+mod editing;
 mod environment;
 mod files;
 mod folding;
 mod frame;
-mod framing;
 mod gpu_sync;
 mod jobs;
 mod licenses;
@@ -33,8 +33,6 @@ mod readbacks;
 mod sandboxed;
 mod selecting;
 mod selection_ui;
-mod shared;
-mod target;
 mod toasts;
 mod tool_commands;
 mod tool_keys;
@@ -50,14 +48,13 @@ use std::sync::Arc;
 use eframe::{egui, egui_wgpu};
 use glam::Mat4;
 use gw_core::environment::HdrImage;
-use gw_core::faces::FaceCounts;
 use gw_core::lighting::LightingSettings;
-use gw_core::{DepthLimit, Document, Edit, SplatCloud, StateCounts};
-use gw_plugin_api::{Answer, AppEvent, Asker, Busy, CameraMove, Registry, RequestId, ToolAction};
+use gw_core::{DepthLimit, Document, Edit, SplatCloud};
+use gw_plugin_api::{Answer, AppEvent, Asker, CameraMove, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
-use gw_session::Session;
+use gw_session::{Session, framing};
 
 use self::toasts::Notice;
 use crate::lighting;
@@ -83,8 +80,6 @@ pub(crate) struct GausswerkApp {
     walk: Walk,
     /// Mouse look smoothing, cursor locking and speed preferences.
     navigation: Navigation,
-    /// What tools and panels see of the app ([`shared::Shared::context`]).
-    shared: shared::Shared,
     /// The environment loaded, one being captured from the splats, and what
     /// relighting with it needs.
     environment: environment::EnvironmentState,
@@ -110,8 +105,7 @@ pub(crate) struct GausswerkApp {
     picking: picking::Picking,
     /// Actions from tools and panels, applied once all panels have been drawn.
     frame_actions: Vec<ToolAction>,
-    /// What transform tools act on this frame, and the selection's axes.
-    target: target::Target,
+    axes: axes_editor::Axes,
     /// The viewport's rectangle, the press held in it, and where the view
     /// and what plugins draw in the scene go this frame.
     viewport: viewport_area::ViewportArea,
@@ -298,7 +292,6 @@ impl GausswerkApp {
             camera: OrbitCamera::default(),
             walk: Walk::default(),
             navigation: Navigation::default(),
-            shared: shared::Shared::default(),
             environment: environment::EnvironmentState::default(),
             new_scene: environment::NewScene::default(),
             theme: Theme::default(),
@@ -310,7 +303,7 @@ impl GausswerkApp {
             readbacks: readbacks::Readbacks::default(),
             picking: picking::Picking::default(),
             frame_actions: Vec::new(),
-            target: target::Target::default(),
+            axes: axes_editor::Axes::default(),
             viewport: viewport_area::ViewportArea::default(),
             synced: gpu_sync::Synced::default(),
             meshes: frame::MeshCaches::default(),
@@ -410,16 +403,16 @@ impl GausswerkApp {
                 if import {
                     // The other layers keep it as they had it, unless the
                     // file needs it.
-                    self.shared.view_settings.mip_filter |= antialiased;
+                    self.session.shared.view_settings.mip_filter |= antialiased;
                     self.import_layer(loaded.name, cloud);
                 } else {
-                    self.shared.view_settings.mip_filter = antialiased;
+                    self.session.shared.view_settings.mip_filter = antialiased;
                     self.set_cloud(loaded.name, cloud);
                 }
             }
             Content::Mesh(file) => {
                 if !import {
-                    self.shared.view_settings.mip_filter = false;
+                    self.session.shared.view_settings.mip_filter = false;
                 }
                 self.load_mesh_file(loaded.name, file, import);
             }
@@ -458,7 +451,8 @@ impl GausswerkApp {
     /// The lighting to draw with: the scene's, or as a section previews it
     /// while one of its sliders is dragged.
     pub(super) fn lighting(&self) -> &LightingSettings {
-        self.shared
+        self.session
+            .shared
             .lighting_preview
             .as_ref()
             .unwrap_or_else(|| self.scene_lighting())
@@ -550,112 +544,9 @@ impl GausswerkApp {
         self.jobs.cancel();
         gpu_sync::drop_gpu_copy(self.render_state.as_ref());
         self.selecting.clear();
-        self.shared.histograms = None;
-        self.target.clear();
-        self.shared.counts = StateCounts::default();
         self.synced = gpu_sync::Synced::default();
         self.meshes.clear();
-        self.shared.face_counts = FaceCounts::default();
         self.project.path = None;
-    }
-
-    /// Applies an edit through the undo history, or says why it couldn't.
-    /// Returns whether it changed the document.
-    fn apply_edit(&mut self, named: gw_core::Named) -> bool {
-        let Some(doc) = self.session.document() else {
-            return false;
-        };
-        let name = named.name.clone();
-        // Selecting (or selecting nothing) hands the active object back to
-        // its layer when it's a part of one, a node or a crop volume, and
-        // a measurement or the Scene to the active layer, where the
-        // selection lies: Move then moves the selection, and the outline
-        // and handles of what it no longer moves go (`docs/ux-grammar.md`).
-        if only_selects(&named.edit)
-            && let Some(object) = self.shared.active_object
-            && !matches!(object, gw_plugin_api::ActiveObject::Layer(_))
-        {
-            let layer = object.layer().unwrap_or(doc.active_layer());
-            self.shared.active_object = Some(gw_plugin_api::ActiveObject::Layer(layer));
-        }
-        self.session.apply(named).unwrap_or_else(|e| {
-            self.notify(Notice::Error, format!("{name} not done: {e}"));
-            false
-        })
-    }
-
-    /// [`Self::apply_edit`] if edits can run now; else the instructions
-    /// flash, if editing is paused. Whether it changed the document.
-    fn edit_if_free(&mut self, named: gw_core::Named) -> bool {
-        if self.can_edit() {
-            self.apply_edit(named)
-        } else {
-            self.refused_edit();
-            false
-        }
-    }
-
-    /// Applies `edit`, made against the document as it is now, as one undo
-    /// step named `name` (see [`Self::apply_edit`]).
-    fn edit(&mut self, name: impl Into<String>, edit: Edit) -> bool {
-        let Some(doc) = self.session.document() else {
-            return false;
-        };
-        let named = gw_core::Named::new(name, edit, doc);
-        self.apply_edit(named)
-    }
-
-    /// Records the walk scale (the slider's or the wheel's) as the document's
-    /// `units_per_meter`, so it's saved with the project and isn't guessed
-    /// again. Returns `false` if it has to wait (see [`Self::can_edit`]).
-    fn commit_units_per_meter(&mut self) -> bool {
-        if !self.can_edit() {
-            return false;
-        }
-        let new = Some(self.walk.settings.units_per_meter);
-        let old = self
-            .session
-            .document()
-            .and_then(|doc| doc.units_per_meter());
-        if old != new {
-            self.edit("Set Units", Edit::SetUnits { per_meter: new });
-        }
-        true
-    }
-
-    /// Edits wait for an in-flight selection, which was computed against the
-    /// current state, and for a background job, whose edit will be made
-    /// against the document it started from.
-    fn can_edit(&self) -> bool {
-        self.session.document().is_some() && self.busy().allows_edits()
-    }
-
-    /// What keeps edits from running now, for the plugins'
-    /// [`gw_plugin_api::EditorContext`].
-    fn busy(&self) -> Busy {
-        Busy {
-            selection: self.selecting.pending.is_some(),
-            job: self.jobs.running().map(|(name, _)| name.to_owned()),
-            saving: self.session.is_saving(),
-            preview: self.viewport.preview.clone(),
-        }
-    }
-
-    /// What keeps the active tool's edits from running: what keeps
-    /// anyone's, but its own preview.
-    fn tool_busy(&self) -> Busy {
-        Busy {
-            preview: None,
-            ..self.busy()
-        }
-    }
-
-    /// Whether the active tool's edits run now: as [`Self::can_edit`], but
-    /// its own preview doesn't stop them. Other edits that get this far
-    /// came from the tool, as the others' contexts drop theirs meanwhile
-    /// ([`gw_plugin_api::Busy::preview`]).
-    fn tool_can_edit(&self) -> bool {
-        self.session.document().is_some() && self.tool_busy().allows_edits()
     }
 
     /// The lighting the viewport renders with: the scene's, on the theme's
@@ -667,44 +558,6 @@ impl GausswerkApp {
         lighting.background_color = srgb(bottom);
         lighting.background_top = srgb(top);
         lighting
-    }
-
-    /// That editing is paused, and why, if it is: a job runs or a project
-    /// is being saved (not the moment a selection takes, nor a command's
-    /// preview, whose panel says so). The instructions say it.
-    fn paused(&self) -> Option<String> {
-        self.session.document()?;
-        if let Some((name, _)) = self.jobs.running() {
-            Some(format!("Editing is paused while {name} runs."))
-        } else {
-            self.session
-                .is_saving()
-                .then(|| "Editing is paused while the project is saved.".to_owned())
-        }
-    }
-
-    /// A key or click that would have changed the scene was held back: the
-    /// instructions, which say editing is paused, flash, if it is; while a
-    /// command's preview holds the scene, a remark says to apply or cancel
-    /// it first. (Not for the moment a GPU selection takes: it ends by
-    /// itself.)
-    fn refused_edit(&mut self) {
-        if self.paused().is_some() {
-            self.viewport.flash = true;
-        } else if self.viewport.preview.is_some()
-            && let Some(why) = self.why_no_edit()
-        {
-            self.say(why);
-        }
-    }
-
-    /// Why [`Self::can_edit`] is false, for disabled items' tooltips.
-    fn why_no_edit(&self) -> Option<String> {
-        if self.session.document().is_none() {
-            Some("Open a file first.".into())
-        } else {
-            self.busy().why_no_edit()
-        }
     }
 
     /// Advances the running job; once it has ended, makes its edit, then
@@ -873,15 +726,11 @@ impl GausswerkApp {
     /// dropped ([`gw_plugin_api::Tool::answered`]).
     fn answer(&mut self, asker: Asker, id: RequestId, answer: Answer) {
         let camera = self.camera_focus();
-        let target = self.transform_target();
         let busy = self.busy();
         let active = self.tool.active;
-        let (Some(doc), Some(target)) = (self.session.document(), target) else {
+        let Some(mut ctx) = self.session.context(busy, camera, &mut self.frame_actions) else {
             return;
         };
-        let mut ctx = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
         ctx.set_asker(Some(asker));
         match asker {
             Asker::Tool(i) if active == Some(i) => {
@@ -908,47 +757,12 @@ impl GausswerkApp {
     fn run_frame_hooks(&mut self, ui: &egui::Context) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions) else {
             return;
         };
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
         for (i, hook) in self.registry.frame_hooks_mut().iter_mut().enumerate() {
             editor.set_asker(Some(Asker::Hook(i)));
             hook.frame(ui, &mut editor);
-        }
-    }
-
-    /// Undoes the active tool's last step if it has a pending edit (like a
-    /// lattice being bent), else the last document edit.
-    fn undo(&mut self) {
-        if !self.active_tool_mut().is_some_and(|t| t.undo()) {
-            self.undo_document();
-        }
-    }
-
-    fn redo(&mut self) {
-        if !self.active_tool_mut().is_some_and(|t| t.redo()) {
-            self.redo_document();
-        }
-    }
-
-    fn undo_document(&mut self) {
-        if !self.can_edit() {
-            self.refused_edit();
-        } else {
-            self.session.undo();
-            self.follow_selection();
-        }
-    }
-
-    fn redo_document(&mut self) {
-        if !self.can_edit() {
-            self.refused_edit();
-        } else {
-            self.session.redo();
-            self.follow_selection();
         }
     }
 
@@ -984,8 +798,7 @@ impl GausswerkApp {
     fn move_camera(&mut self, camera_move: CameraMove) {
         match camera_move {
             CameraMove::FrameScene => self.frame_scene(),
-            CameraMove::FrameSelection if self.target.stats.is_some() => self.frame_selection(),
-            CameraMove::FrameSelection => self.frame_scene(),
+            CameraMove::FrameSelection => self.frame_selection(),
             CameraMove::ToggleProjection => self.camera.toggle_projection(),
             CameraMove::Look(side) => self.camera.look_from(orientation::direction(side)),
             CameraMove::Go(pose) => self.camera.set_pose(&pose),
@@ -1017,10 +830,10 @@ impl GausswerkApp {
             }
         }
         self.tool.active = tool;
-        self.shared.active_tool =
+        self.session.shared.active_tool =
             tool.map(|i| self.registry.tools_mut()[i].about().name.to_owned());
         self.session.events.push(AppEvent::ToolChanged {
-            tool: self.shared.active_tool.clone(),
+            tool: self.session.shared.active_tool.clone(),
         });
         if let Some(i) = tool {
             let tool = &self.registry.tools_mut()[i];
@@ -1091,10 +904,10 @@ impl GausswerkApp {
     /// The Range depth limit to show in the viewport: while a selection tool
     /// that would use it is active (not while editing axes).
     fn shown_depth_range(&mut self) -> Option<[f32; 2]> {
-        let DepthLimit::Range { near, far } = self.shared.selection_settings.depth else {
+        let DepthLimit::Range { near, far } = self.session.shared.selection_settings.depth else {
             return None;
         };
-        let i = self.tool.active.filter(|_| !self.target.editing_axes)?;
+        let i = self.tool.active.filter(|_| !self.axes.editing)?;
         self.registry.tools_mut()[i]
             .about()
             .shared_options
@@ -1104,11 +917,12 @@ impl GausswerkApp {
 
     /// Mirrors edited document data to the GPU.
     fn sync_gpu(&mut self) {
-        let Some(doc) = self.session.document_mut() else {
+        let Some(dirty) = self.session.take_dirty() else {
             return;
         };
-        let dirty = doc.take_dirty();
-        self.shared.sh_usage.mark(&dirty);
+        let Some(doc) = self.session.document() else {
+            return;
+        };
         // Every edit bumps the revision; some (like undoing a paste) change
         // the splat count, or only layers, without marking any splat.
         let edited = self.synced.revision != Some(doc.revision());
@@ -1132,13 +946,16 @@ impl GausswerkApp {
         if !edited && dirty.state.is_empty() && dirty.splats.is_empty() {
             return;
         }
-        if values_only {
-            self.synced.revision = Some(doc.revision());
+        self.synced.revision = Some(doc.revision());
+        let recount = edited && !values_only;
+        if recount {
+            self.session.count_states();
         }
-        if edited && !values_only {
-            self.shared.counts = doc.state_counts();
-            self.shared.face_counts = doc.face_counts();
-            self.synced.revision = Some(doc.revision());
+        // Borrowed again: counting takes the session whole.
+        let Some(doc) = self.session.document() else {
+            return;
+        };
+        if recount {
             self.meshes.drawn_faces = doc
                 .drawn_faces()
                 .into_iter()
@@ -1193,7 +1010,7 @@ impl GausswerkApp {
         let flying = ctx.input(|i| i.pointer.secondary_down());
         if self.session.document().is_some()
             && !flying
-            && !self.target.editing_axes
+            && !self.axes.editing
             && let Some(tool) = self.active_tool_mut()
         {
             tool_keys::claim(ctx, tool);
@@ -1238,14 +1055,14 @@ impl GausswerkApp {
             // One layer per press: the drag in progress, then the tool's
             // pending edit (or the axes editor). The tool stays active, as in
             // Blender or Photoshop.
-            let has_tool = self.target.editing_axes || self.tool.active.is_some();
+            let has_tool = self.axes.editing || self.tool.active.is_some();
             if self.viewport.press && has_tool {
                 // The tool hears of it in `viewport_ui`, which has its context.
                 self.viewport.press_cancelled = true;
                 // A stroke the tool won't finish would keep the selection busy.
                 self.selecting.drop_unfinished();
-            } else if self.shared.transform_settings.edit_axes {
-                self.shared.transform_settings.edit_axes = false;
+            } else if self.session.shared.transform_settings.edit_axes {
+                self.session.shared.transform_settings.edit_axes = false;
             } else if self.command_panel.tool_command().is_some() {
                 // A command with handles: as its Cancel, unless a field
                 // being typed in takes it to stop editing.
@@ -1382,9 +1199,7 @@ impl eframe::App for GausswerkApp {
         let job_message = self.poll_job(&ctx);
         self.answer_ended_jobs();
         self.sync_gpu();
-        if let Some(doc) = self.session.document()
-            && self.shared.sh_usage.update(doc)
-        {
+        if self.session.count_sh_usage() {
             ctx.request_repaint();
         }
         // After what this frame opened or edited so far, before the tools
@@ -1397,8 +1212,7 @@ impl eframe::App for GausswerkApp {
         if let Some(end) = job_message {
             self.report_job(end);
         }
-        self.target.frame = self.transform_target();
-        self.shared.tool_preview = self.tool.next_preview.take();
+        self.session.shared.tool_preview = self.tool.next_preview.take();
         if self.project.unsaved_prompt.is_none() && !self.palette.is_open() {
             self.menu_shortcuts(&ctx);
         }
@@ -1469,12 +1283,3 @@ impl eframe::App for GausswerkApp {
 
 #[cfg(test)]
 mod tests;
-
-/// Whether `edit` changes the selection and nothing else.
-fn only_selects(edit: &Edit) -> bool {
-    match edit {
-        Edit::Select { .. } | Edit::SelectFaces { .. } => true,
-        Edit::Batch(parts) => !parts.is_empty() && parts.iter().all(only_selects),
-        _ => false,
-    }
-}

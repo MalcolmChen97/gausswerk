@@ -144,7 +144,7 @@ impl GausswerkApp {
     pub(super) fn listing(&self, command: AppCommand) -> Listing {
         use AppCommand as C;
         let no_doc = self.session.document().is_none().then(|| NO_DOC.to_owned());
-        let view = &self.shared.view_settings;
+        let view = &self.session.shared.view_settings;
         let keys = KeyboardShortcut::new;
         match command {
             C::Open => Listing {
@@ -390,9 +390,9 @@ impl GausswerkApp {
                 self.theme = theme;
                 theme.apply(ctx);
             }
-            C::Grid => self.shared.view_settings.grid ^= true,
-            C::OriginAxes => self.shared.view_settings.origin_axes ^= true,
-            C::ViewCube => self.shared.view_settings.view_cube ^= true,
+            C::Grid => self.session.shared.view_settings.grid ^= true,
+            C::OriginAxes => self.session.shared.view_settings.origin_axes ^= true,
+            C::ViewCube => self.session.shared.view_settings.view_cube ^= true,
             C::HidePanels => self.toggle_panels(ctx),
             C::Controls => self.windows.controls = true,
             C::Messages => self.windows.messages = true,

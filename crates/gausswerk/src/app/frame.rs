@@ -14,10 +14,11 @@ use gw_plugin_api::{
     ActiveObject, Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction,
 };
 use gw_render::SelectionRequest;
+use gw_session::framing;
 
 use super::selecting::masks_faces;
 use super::viewport_area::ViewportSlot;
-use super::{GausswerkApp, framing, gpu_sync};
+use super::{GausswerkApp, gpu_sync};
 use crate::lighting;
 use crate::loader::LoadMode;
 use crate::viewport::{self, FrameExtras};
@@ -44,7 +45,7 @@ impl GausswerkApp {
     /// Applies what tools and panels asked for this frame, then queues the
     /// splat rendering into the viewport's reserved slot.
     pub(super) fn finish_frame(&mut self, ctx: &egui::Context) {
-        let tint_selected = self.target.editing_axes
+        let tint_selected = self.axes.editing
             || self
                 .tool
                 .active
@@ -83,7 +84,7 @@ impl GausswerkApp {
         let mut previews = Previews::default();
         let before = self.drawn_state();
         // Shown while a section asks for it each frame.
-        self.shared.lighting_preview = None;
+        self.session.shared.lighting_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Edit(named) => {
@@ -105,7 +106,7 @@ impl GausswerkApp {
                 ToolAction::PreviewTransform(_) => {}
                 ToolAction::CommitTransform { delta, name } => {
                     previews.transform = None;
-                    self.commit_transform(delta, name);
+                    self.commit_transform(delta, &name);
                 }
                 ToolAction::SetActiveLayer(layer) => {
                     self.set_active_layer(layer);
@@ -114,9 +115,9 @@ impl GausswerkApp {
                 ToolAction::PreviewLayer { index, layer } => previews.layers.push((index, layer)),
                 ToolAction::PreviewLattice(lattice) => previews.lattice = Some(lattice),
                 ToolAction::PreviewLighting(lighting) => {
-                    self.shared.lighting_preview = Some(lighting);
+                    self.session.shared.lighting_preview = Some(lighting);
                 }
-                ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
+                ToolAction::SetLocalAxes(axes) => self.session.set_local_axes(axes),
                 ToolAction::BakeMesh(request, finish, handle) => {
                     self.bake_mesh(ctx, &request, finish, handle)
                 }
@@ -128,11 +129,11 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::SetSplatColors { colors, by } => {
-                    self.shared.splat_colors_panel = match by {
+                    self.session.shared.splat_colors_panel = match by {
                         Some(Asker::Panel(i)) if colors.is_some() => Some(i),
                         _ => None,
                     };
-                    self.shared.splat_colors = colors;
+                    self.session.shared.splat_colors = colors;
                 }
                 ToolAction::ShowPanel(title) => self.show_panel(&title),
                 ToolAction::OpenDialog(mode) => self.loader.open_dialog(ctx, load_mode(mode)),
@@ -161,7 +162,7 @@ impl GausswerkApp {
     /// the pass drew is out of date.
     fn drawn_state(&self) -> (Option<u64>, Option<ActiveObject>) {
         let revision = self.session.document().map(|doc| doc.revision());
-        (revision, self.shared.active_object)
+        (revision, self.session.shared.active_object)
     }
 
     /// Starts the work a tool or panel asked for (see
@@ -232,7 +233,7 @@ impl GausswerkApp {
         let Some(doc) = self.session.document() else {
             return;
         };
-        let faces_selected = self.shared.face_counts.selected > 0;
+        let faces_selected = self.session.shared.face_counts.selected > 0;
         let mut parts = Vec::new();
         let moved = self
             .meshes
@@ -262,7 +263,7 @@ impl GausswerkApp {
         let mut selection_transform = None;
         if let Some(delta) = preview {
             // (Soft selection moves splats near selected faces too.)
-            if self.shared.counts.selected > 0 || soft.is_some() {
+            if self.session.shared.counts.selected > 0 || soft.is_some() {
                 selection_transform = Some(delta);
             } else if faces_selected {
                 // Only the faces move (shown above).
@@ -275,7 +276,7 @@ impl GausswerkApp {
         let face_highlights = self.meshes.highlights(
             self.selecting.pending.as_ref(),
             doc,
-            [tint_selected, self.shared.view_settings.tint_locked],
+            [tint_selected, self.session.shared.view_settings.tint_locked],
             masks_faces(self.render_state.as_ref()),
             &placed,
             &parts,
@@ -304,7 +305,7 @@ impl GausswerkApp {
             hide_selection: !tint_selected,
             layers,
             selection_transform,
-            selection_lattice: lattice.filter(|_| self.shared.counts.selected > 0),
+            selection_lattice: lattice.filter(|_| self.session.shared.counts.selected > 0),
             selection_soft: soft.filter(|_| selection_transform.is_some()),
             pick: self.picking.request.take(),
             depth_range: self.shown_depth_range(),
@@ -321,7 +322,7 @@ impl GausswerkApp {
                 (request, layer.and_then(|l| u16::try_from(l).ok()))
             }),
             values: self.readbacks.next_values(),
-            splat_colors: self.shared.splat_colors.clone(),
+            splat_colors: self.session.shared.splat_colors.clone(),
             geometry: self.viewport.scene_painter.take(),
         };
         let shape = viewport::viewport_shape(
@@ -329,7 +330,7 @@ impl GausswerkApp {
             rect,
             render_rect,
             &self.camera,
-            &self.shared.view_settings,
+            &self.session.shared.view_settings,
             extras,
         );
         painter.set(slot, shape);

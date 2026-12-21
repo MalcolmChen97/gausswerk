@@ -460,7 +460,7 @@ fn view_menu_items_and_their_keys() {
     harness.run_steps(2);
     harness.get_by_label("Mip-Splatting Filter (M)").click();
     harness.step();
-    assert!(harness.state().shared.view_settings.mip_filter);
+    assert!(harness.state().session.shared.view_settings.mip_filter);
     // (Like any click in a menu, it closes the menu.)
     harness.get_by_label("View").click();
     harness.run_steps(2);
@@ -672,7 +672,7 @@ fn grid_and_origin_axes_toggle() {
     harness.step();
     let plain = (lit_pixels(&mut harness), pixels_near(&mut harness, red));
 
-    harness.state_mut().shared.view_settings.grid = true;
+    harness.state_mut().session.shared.view_settings.grid = true;
     harness.step();
     shot(&mut harness, "grid");
     let lit = lit_pixels(&mut harness);
@@ -690,10 +690,10 @@ fn grid_and_origin_axes_toggle() {
     );
 
     // The origin axes add Z in blue (the grid shows X and Z, so turn it off).
-    harness.state_mut().shared.view_settings.grid = false;
+    harness.state_mut().session.shared.view_settings.grid = false;
     harness.step();
     let before = pixels_near(&mut harness, blue);
-    harness.state_mut().shared.view_settings.origin_axes = true;
+    harness.state_mut().session.shared.view_settings.origin_axes = true;
     harness.step();
     shot(&mut harness, "origin_axes");
     let blues = pixels_near(&mut harness, blue);
@@ -722,7 +722,7 @@ fn cube_area(harness: &Harness<'_, GausswerkApp>) -> egui::Rect {
 #[test]
 fn view_cube_click_picks_a_side_and_drag_orbits() {
     let mut harness = or_skip!(harness());
-    harness.state_mut().shared.view_settings.view_cube = true;
+    harness.state_mut().session.shared.view_settings.view_cube = true;
     let camera = &mut harness.state_mut().camera;
     camera.yaw = 0.3;
     camera.pitch = 0.3;
@@ -775,10 +775,10 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
             let camera = &mut harness.state_mut().camera;
             camera.yaw = yaw;
             camera.pitch = pitch;
-            harness.state_mut().shared.view_settings.view_cube = false;
+            harness.state_mut().session.shared.view_settings.view_cube = false;
             harness.step();
             let without = harness.render().expect("render");
-            harness.state_mut().shared.view_settings.view_cube = true;
+            harness.state_mut().session.shared.view_settings.view_cube = true;
             harness.step();
             shot(
                 &mut harness,

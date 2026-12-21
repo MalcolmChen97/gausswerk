@@ -218,7 +218,7 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     key(harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.get_by_label("Color by height").click_accesskit();
     harness.run_steps(3);
-    assert!(harness.state().shared.splat_colors.is_some());
+    assert!(harness.state().session.shared.splat_colors.is_some());
     let color_at = |h: &mut Harness<'_, GausswerkApp>, y: f32| {
         let at = screen_pos(h, glam::Vec3::new(0.0, y, 0.0)) * h.ctx.pixels_per_point();
         let image = h.render().expect("render");
@@ -232,13 +232,13 @@ fn check_height_filter(harness: &mut Harness<'_, GausswerkApp>) {
     // couldn't do, and come back when it opens, the box still ticked.
     close_command(harness, "Height Filter");
     harness.run_steps(2);
-    assert!(harness.state().shared.splat_colors.is_none());
+    assert!(harness.state().session.shared.splat_colors.is_none());
     open_panel(harness, "Height Filter");
     harness.run_steps(2);
-    assert!(harness.state().shared.splat_colors.is_some());
+    assert!(harness.state().session.shared.splat_colors.is_some());
     harness.get_by_label("Color by height").click_accesskit();
     harness.run_steps(2);
-    assert!(harness.state().shared.splat_colors.is_none());
+    assert!(harness.state().session.shared.splat_colors.is_none());
     // The selection back, for the menu item below.
     key(harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(selected(harness), 5000);
@@ -367,7 +367,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     let before = pixels_near(&mut harness, red);
     harness.get_by_label("Show").click();
     step_answered(&mut harness, 3);
-    assert!(harness.state().shared.splat_colors.is_some());
+    assert!(harness.state().session.shared.splat_colors.is_some());
     let after = pixels_near(&mut harness, red);
     assert!(after > before + 200, "{before} → {after} red pixels");
     shot(&mut harness, "sandboxed_panel_preview");
@@ -375,10 +375,10 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     // it opens.
     harness.state_mut().command_panel.close_page();
     harness.run_steps(2);
-    assert!(harness.state().shared.splat_colors.is_none());
+    assert!(harness.state().session.shared.splat_colors.is_none());
     harness.state_mut().show_panel("Opacity Filter");
     step_answered(&mut harness, 2);
-    assert!(harness.state().shared.splat_colors.is_some());
+    assert!(harness.state().session.shared.splat_colors.is_some());
 
     harness.get_by_label("Select").click();
     step_answered(&mut harness, 2);
@@ -389,7 +389,7 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
 
     harness.get_by_label("Show").click();
     step_answered(&mut harness, 3);
-    assert!(harness.state().shared.splat_colors.is_none());
+    assert!(harness.state().session.shared.splat_colors.is_none());
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }
 

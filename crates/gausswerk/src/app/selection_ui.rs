@@ -9,8 +9,9 @@ use eframe::egui;
 use gw_core::Document;
 use gw_plugin_api::{ActiveObject, Asker, Menu, PanelKind};
 use gw_plugin_kit::widgets::{self, format_count};
+use gw_session::framing;
 
-use super::{GausswerkApp, framing, palette};
+use super::{GausswerkApp, palette};
 
 /// "1,234 splats selected", with faces too if any are.
 fn selected_text(splats: usize, faces: usize) -> String {
@@ -55,14 +56,17 @@ fn selection_home(doc: &Document) -> Option<(ActiveObject, String)> {
 impl GausswerkApp {
     fn selected(&self) -> (usize, usize) {
         (
-            self.shared.counts.selected,
-            self.shared.face_counts.selected,
+            self.session.shared.counts.selected,
+            self.session.shared.face_counts.selected,
         )
     }
 
-    /// Points the camera at the selection, close enough to fill the view.
+    /// Points the camera at the selection, close enough to fill the view, or
+    /// at the whole scene with nothing selected.
     pub(super) fn frame_selection(&mut self) {
-        let Some(stats) = self.target.stats else {
+        let up_frame = self.camera_focus().up_frame;
+        let Some(stats) = self.session.selection_stats(up_frame) else {
+            self.frame_scene();
             return;
         };
         // A single splat has no extent: keep some distance.
@@ -86,7 +90,7 @@ impl GausswerkApp {
         }
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let Some(doc) = self.session.document() else {
             return;
         };
         let home = self
@@ -102,11 +106,11 @@ impl GausswerkApp {
         let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
         let pos = self.viewport.stack_anchor(width);
         // Made before the closure, which may then only borrow the fields it
-        // uses (`editor` borrows `self.shared`, which `self.registry`
+        // uses (`editor` borrows `self.session`, which `self.registry`
         // doesn't overlap).
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
+        let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions) else {
+            return;
+        };
         let area = egui::Area::new(id)
             .pivot(egui::Align2::CENTER_BOTTOM)
             .fixed_pos(pos)
@@ -211,10 +215,10 @@ impl GausswerkApp {
         }
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let (Some(doc), Some(object)) = (self.session.document(), self.session.active_object())
+        else {
             return;
         };
-        let object = super::shared::Shared::active_object(self.shared.active_object, doc);
         let panels = self.registry.panels_mut();
         let Some(k) = panels.iter().position(|p| {
             matches!(p.about().kind, PanelKind::Section(s) if s.bar && s.applies_to.object(object, doc))
@@ -226,9 +230,9 @@ impl GausswerkApp {
         let width = ctx.memory(|m| m.area_rect(id)).map_or(0.0, |r| r.width());
         let pos = self.viewport.stack_anchor(width);
         let room = self.viewport.bottom_room();
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
+        let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions) else {
+            return;
+        };
         editor.set_asker(Some(Asker::Panel(k)));
         let panel = &mut panels[k];
         let area = egui::Area::new(id)

@@ -8,7 +8,8 @@ fn gizmo_moves_whole_cloud_or_selection() {
     // Move tool; nothing selected, so the whole cloud moves.
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     // Grab the X arrow (it points left on screen from this side) and pull it
     // further along. The center would hit the Z axis, which faces the camera.
     drag(
@@ -46,7 +47,8 @@ fn gizmo_moves_whole_cloud_or_selection() {
     assert!(selected > 4000, "selected {selected}");
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     drag(
         &mut harness,
         center + egui::vec2(-50.0, 0.0),
@@ -85,7 +87,8 @@ fn gizmo_scales_whole_cloud() {
     let mut harness = or_skip!(harness());
     key(&mut harness, Key::R, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     // The outer ring (about 100 px out) scales uniformly; drag it outwards.
     drag(
         &mut harness,
@@ -113,7 +116,8 @@ fn transform_panel_follows_the_gizmo() {
     let mut harness = or_skip!(harness());
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     let (a, b) = (
         center + egui::vec2(-50.0, 0.0),
         center + egui::vec2(-110.0, 0.0),
@@ -123,7 +127,12 @@ fn transform_panel_follows_the_gizmo() {
     harness.step();
     // Mid-drag the panel shows the gizmo's values, read-only.
     assert!(harness.query_by_label("Gizmo in use…").is_some());
-    let preview = harness.state().shared.tool_preview.expect("gizmo preview");
+    let preview = harness
+        .state()
+        .session
+        .shared
+        .tool_preview
+        .expect("gizmo preview");
     shot(&mut harness, "9_panel_follows_gizmo");
     release(&mut harness, b);
     assert!(harness.query_by_label("Gizmo in use…").is_none());
@@ -142,7 +151,8 @@ fn scale_dot_is_uniform_and_axes_are_not() {
     let mut harness = or_skip!(harness());
     key(&mut harness, Key::R, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
 
     // The center dot: up and right grows uniformly.
     drag(&mut harness, center, center + egui::vec2(30.0, -30.0));
@@ -152,7 +162,14 @@ fn scale_dot_is_uniform_and_axes_are_not() {
 
     // The X handle (pointing left from this side) scales only X, even with
     // the panel's "Uniform scale" on: that setting is for numeric input.
-    assert!(harness.state().shared.transform_settings.uniform_scale);
+    assert!(
+        harness
+            .state()
+            .session
+            .shared
+            .transform_settings
+            .uniform_scale
+    );
     let x_handle = center + egui::vec2(-60.0, 0.0);
     drag(&mut harness, x_handle, x_handle + egui::vec2(-40.0, 0.0));
     let s = cloud_scale(&harness);
@@ -267,7 +284,7 @@ fn the_active_layer_stays_while_a_preview_holds_the_selection() {
     harness.step();
     assert_eq!(doc(&harness).active_layer(), 0);
     assert_eq!(selected(&harness), grid);
-    let object = harness.state().shared.active_object;
+    let object = harness.state().session.shared.active_object;
     assert!(
         matches!(object, None | Some(gw_plugin_api::ActiveObject::Layer(0))),
         "neither the Scene nor the volume is picked: {object:?}"
@@ -392,7 +409,7 @@ fn local_axes_follow_the_selection() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     // X along the long side, Y the patch's normal (both up to sign).
-    let frame = axes(&harness);
+    let frame = axes(&mut harness);
     let normal = tilt * glam::Vec3::Z;
     assert!(
         (frame * glam::Vec3::X).dot(glam::Vec3::Y).abs() > 0.999,
@@ -401,7 +418,7 @@ fn local_axes_follow_the_selection() {
     assert!((frame * glam::Vec3::Y).dot(normal).abs() > 0.999, "{frame}");
 
     // Turning the selection turns its axes exactly with it.
-    let pivot = pivot(&harness);
+    let pivot = pivot(&mut harness);
     let turn = glam::Quat::from_axis_angle(glam::Vec3::new(0.3, 1.0, -0.2).normalize(), 0.8);
     let delta = glam::Mat4::from_translation(pivot)
         * glam::Mat4::from_quat(turn)
@@ -415,14 +432,19 @@ fn local_axes_follow_the_selection() {
         });
     harness.step();
     harness.step();
-    assert!(axes(&harness).abs_diff_eq(turn * frame, 1e-4));
+    assert!(axes(&mut harness).abs_diff_eq(turn * frame, 1e-4));
     // Undoing goes back to the shape's own axes.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert!(axes(&harness).abs_diff_eq(frame, 1e-4));
+    assert!(axes(&mut harness).abs_diff_eq(frame, 1e-4));
 
     // In Local mode, the move gizmo's Y arrow pushes the patch along its normal.
-    harness.state_mut().shared.transform_settings.orientation = gw_plugin_api::Orientation::Local;
+    harness
+        .state_mut()
+        .session
+        .shared
+        .transform_settings
+        .orientation = gw_plugin_api::Orientation::Local;
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     let center = screen_pos(&harness, pivot);
@@ -447,7 +469,7 @@ fn local_axes_can_be_turned_by_hand() {
     let mut harness = or_skip!(harness_with(cloud));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    let auto = axes(&harness);
+    let auto = axes(&mut harness);
     let set = |h: &mut Harness<'_, GausswerkApp>, a: Option<glam::Quat>| {
         h.state_mut()
             .frame_actions
@@ -459,8 +481,8 @@ fn local_axes_can_be_turned_by_hand() {
     // Set axes stick, are carried through a transform, and come back on undo.
     let mine = glam::Quat::from_rotation_z(0.4) * auto;
     set(&mut harness, Some(mine));
-    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
-    let pivot = pivot(&harness);
+    assert!(axes(&mut harness).abs_diff_eq(mine, 1e-6));
+    let pivot = pivot(&mut harness);
     let turn = glam::Quat::from_rotation_y(0.5);
     let delta = glam::Mat4::from_translation(pivot)
         * glam::Mat4::from_quat(turn)
@@ -474,13 +496,13 @@ fn local_axes_can_be_turned_by_hand() {
         });
     harness.step();
     harness.step();
-    assert!(axes(&harness).abs_diff_eq(turn * mine, 1e-4));
+    assert!(axes(&mut harness).abs_diff_eq(turn * mine, 1e-4));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
-    assert!(axes(&harness).abs_diff_eq(mine, 1e-6));
+    assert!(axes(&mut harness).abs_diff_eq(mine, 1e-6));
     // Auto goes back to the axes from the shape.
     set(&mut harness, None);
-    assert!(axes(&harness).abs_diff_eq(auto, 1e-6));
+    assert!(axes(&mut harness).abs_diff_eq(auto, 1e-6));
 
     // Holding D and dragging a ring of the axes gizmo turns the axes only.
     harness.event(Event::Key {
@@ -491,7 +513,7 @@ fn local_axes_can_be_turned_by_hand() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
-    assert!(harness.state().target.editing_axes);
+    assert!(harness.state().axes.editing);
     let center = screen_pos(&harness, pivot);
     let before = positions(&harness);
     // Along the view-axis ring: a circle of 100 points whatever the view, so
@@ -510,9 +532,9 @@ fn local_axes_can_be_turned_by_hand() {
         modifiers: Modifiers::NONE,
     });
     harness.step();
-    assert!(!harness.state().target.editing_axes);
+    assert!(!harness.state().axes.editing);
     assert!(
-        !axes(&harness).abs_diff_eq(auto, 1e-3),
+        !axes(&mut harness).abs_diff_eq(auto, 1e-3),
         "the axes should have turned"
     );
     assert_eq!(
@@ -522,10 +544,15 @@ fn local_axes_can_be_turned_by_hand() {
     );
 
     // Esc leaves the Edit toggle.
-    harness.state_mut().shared.transform_settings.edit_axes = true;
+    harness
+        .state_mut()
+        .session
+        .shared
+        .transform_settings
+        .edit_axes = true;
     harness.step();
     key(&mut harness, Key::Escape, Modifiers::NONE);
-    assert!(!harness.state().shared.transform_settings.edit_axes);
+    assert!(!harness.state().session.shared.transform_settings.edit_axes);
 }
 
 #[test]
@@ -592,7 +619,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
     harness.run_steps(2);
     let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
     let before = steps(&harness);
-    let pivot_before = pivot(&harness);
+    let pivot_before = pivot(&mut harness);
 
     // Position X, dragged right: the selection moves along +X when the drag ends.
     let row = harness.get_by_label("Position").rect().center().y;
@@ -610,7 +637,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
         harness.state().session.history().done_names().last(),
         Some("Transform Selection")
     );
-    let moved = pivot(&harness) - pivot_before;
+    let moved = pivot(&mut harness) - pivot_before;
     assert!(
         moved.x > 0.1 && moved.y.abs() < 1e-4 && moved.z.abs() < 1e-4,
         "the gizmo's pivot follows: {moved}"
@@ -627,7 +654,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
     );
 
     // Mirror X: the selection flips through its center, one more step.
-    let center = pivot(&harness);
+    let center = pivot(&mut harness);
     harness.get_by_label("Mirror X").click();
     harness.run_steps(2);
     assert_eq!(
@@ -640,7 +667,7 @@ fn placement_fields_and_mirror_edit_the_selection() {
         "{mirrored:?}"
     );
     assert_eq!(mirrored[1..], original[1..]);
-    assert!((pivot(&harness) - center).length() < 1e-4);
+    assert!((pivot(&mut harness) - center).length() < 1e-4);
 
     while steps(&harness) > before {
         harness.state_mut().undo_document();
@@ -672,7 +699,7 @@ fn mirror_row_mirrors_the_layer_in_place() {
         )
     };
     let before = world_box(&harness);
-    let p = pivot(&harness);
+    let p = pivot(&mut harness);
     harness.get_by_label("Mirror Y").click();
     harness.run_steps(2);
     assert_eq!(
@@ -708,11 +735,17 @@ fn soft_move_carries_the_splats_near_the_selection() {
         mode: SelectionMode::Set,
     };
     make_edit(&mut harness, "t", select);
-    harness.state_mut().shared.transform_settings.soft = true;
-    harness.state_mut().shared.transform_settings.soft_radius = 0.5;
+    harness.state_mut().session.shared.transform_settings.soft = true;
+    harness
+        .state_mut()
+        .session
+        .shared
+        .transform_settings
+        .soft_radius = 0.5;
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     drag(
         &mut harness,
         center + egui::vec2(-50.0, 0.0),
@@ -728,7 +761,7 @@ fn soft_move_carries_the_splats_near_the_selection() {
         "{selected} {near} {farther}"
     );
     assert_eq!(far, 0.0);
-    assert_eq!(harness.state().shared.counts.selected, 25 * 100);
+    assert_eq!(harness.state().session.shared.counts.selected, 25 * 100);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     let back = &doc(&harness).splats().positions;
@@ -767,7 +800,12 @@ fn placement_resets_a_row_or_the_whole_transform() {
     );
     assert!(harness.query_by_label("Reset Position").is_none());
     // Uniform scale doesn't spread a reset's ratio: all three are 1.
-    harness.state_mut().shared.transform_settings.uniform_scale = true;
+    harness
+        .state_mut()
+        .session
+        .shared
+        .transform_settings
+        .uniform_scale = true;
     harness.get_by_label("Reset Scale").click();
     harness.run_steps(2);
     assert_eq!(doc(&harness).layers()[0].transform.scale, glam::Vec3::ONE);

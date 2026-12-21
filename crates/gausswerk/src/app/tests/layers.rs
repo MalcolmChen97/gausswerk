@@ -34,7 +34,8 @@ fn duplicate_paste_and_layer_operations() {
     // Moving them leaves the originals alone.
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     drag(
         &mut harness,
         center + egui::vec2(-50.0, 0.0),
@@ -120,11 +121,11 @@ fn hide_lock_and_incremental_gpu_updates() {
     // Hide everything, then unhide it: the GPU state follows.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     key(&mut harness, Key::H, Modifiers::NONE);
-    assert_eq!(harness.state().shared.counts.hidden, 10_000);
+    assert_eq!(harness.state().session.shared.counts.hidden, 10_000);
     assert_eq!(selected(&harness), 0);
     assert_eq!(lit_pixels(&mut harness), 0);
     key(&mut harness, Key::H, Modifiers::ALT);
-    assert_eq!(harness.state().shared.counts.hidden, 0);
+    assert_eq!(harness.state().session.shared.counts.hidden, 0);
     assert_eq!(lit_pixels(&mut harness), shown);
 
     // Lock the left half: Select All then skips it.
@@ -139,7 +140,7 @@ fn hide_lock_and_incremental_gpu_updates() {
     let half = selected(&harness);
     assert!(half > 1000 && half < 9000, "{half}");
     key(&mut harness, Key::L, Modifiers::NONE);
-    assert_eq!(harness.state().shared.counts.locked, half);
+    assert_eq!(harness.state().session.shared.counts.locked, half);
     shot(&mut harness, "20_locked_left_half");
     // Locked splats are still drawn (the active tool may draw a few pixels).
     assert!(lit_pixels(&mut harness).abs_diff(shown) < shown / 100);
@@ -149,15 +150,15 @@ fn hide_lock_and_incremental_gpu_updates() {
     // Locked splats can't be hidden either; unlocked, Hide Unselected hides
     // the left half again.
     key(&mut harness, Key::H, Modifiers::SHIFT);
-    assert_eq!(harness.state().shared.counts.hidden, 0);
+    assert_eq!(harness.state().session.shared.counts.hidden, 0);
     key(&mut harness, Key::L, Modifiers::ALT);
-    assert_eq!(harness.state().shared.counts.locked, 0);
+    assert_eq!(harness.state().session.shared.counts.locked, 0);
     key(&mut harness, Key::H, Modifiers::SHIFT);
-    assert_eq!(harness.state().shared.counts.hidden, half);
+    assert_eq!(harness.state().session.shared.counts.hidden, half);
     let right_only = lit_pixels(&mut harness);
     assert!(right_only < shown * 3 / 4, "{right_only} of {shown}");
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    assert_eq!(harness.state().shared.counts.hidden, 0);
+    assert_eq!(harness.state().session.shared.counts.hidden, 0);
 
     // Duplicating grows the GPU buffers with headroom; undo and redo keep them.
     key(&mut harness, Key::D, Modifiers::COMMAND);
@@ -353,7 +354,7 @@ fn project_saves_and_reopens_with_layers_states_and_camera() {
     let doc = app.session.document().unwrap();
     // The deleted splats are gone for good; the hidden ones are still hidden.
     assert_eq!(doc.splats().len(), 5000);
-    assert_eq!(app.shared.counts.hidden, 100);
+    assert_eq!(app.session.shared.counts.hidden, 100);
     assert_eq!(doc.layers().len(), 2);
     assert!(doc.layers()[1].is_mesh() && !doc.layers()[1].visible);
     assert_eq!(doc.active_layer(), 1);
@@ -403,15 +404,15 @@ fn the_mip_filter_follows_the_opened_file() {
         },
         mode,
     };
-    app.shared.view_settings.mip_filter = true;
+    app.session.shared.view_settings.mip_filter = true;
     app.apply_loaded(loaded(false, LoadMode::Open));
-    assert!(!app.shared.view_settings.mip_filter);
+    assert!(!app.session.shared.view_settings.mip_filter);
     app.apply_loaded(loaded(true, LoadMode::Import));
-    assert!(app.shared.view_settings.mip_filter);
+    assert!(app.session.shared.view_settings.mip_filter);
     app.apply_loaded(loaded(false, LoadMode::Import));
-    assert!(app.shared.view_settings.mip_filter);
+    assert!(app.session.shared.view_settings.mip_filter);
     app.apply_loaded(loaded(true, LoadMode::Open));
-    assert!(app.shared.view_settings.mip_filter);
+    assert!(app.session.shared.view_settings.mip_filter);
 }
 
 #[test]
@@ -669,7 +670,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).splats().sh_rest_count, 45);
-    let usage = &harness.state().shared.sh_usage;
+    let usage = &harness.state().session.shared.sh_usage;
     assert_eq!(usage.layer(0).map(|b| b.highest()), Some(0));
     let bands = usage.layer(1).expect("counted");
     assert_eq!((bands.highest(), bands.view_dependent()), (3, 50));
@@ -690,6 +691,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     assert_eq!(
         harness
             .state()
+            .session
             .shared
             .sh_usage
             .layer(1)
@@ -704,6 +706,7 @@ fn layers_show_their_sh_bands_and_reduce_them() {
     assert_eq!(
         harness
             .state()
+            .session
             .shared
             .sh_usage
             .layer(1)

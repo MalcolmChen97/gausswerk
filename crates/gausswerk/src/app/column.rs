@@ -381,13 +381,10 @@ impl GausswerkApp {
     pub(super) fn plugin_panel_ui(&mut self, ui: &mut egui::Ui, title: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let Some(mut ctx) = self.session.context(busy, camera, &mut self.frame_actions) else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let mut ctx = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
         let Some((i, panel)) = self
             .registry
             .panels_mut()

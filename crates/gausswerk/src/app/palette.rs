@@ -397,15 +397,7 @@ impl GausswerkApp {
         let has_doc = self.session.document().is_some();
         let camera = self.camera_focus();
         let busy = self.busy();
-        let editor = match (self.session.document(), self.target.frame) {
-            (Some(doc), Some(target)) => {
-                Some(
-                    self.shared
-                        .context(doc, busy, target, camera, &mut self.frame_actions),
-                )
-            }
-            _ => None,
-        };
+        let editor = self.session.context(busy, camera, &mut self.frame_actions);
         let items = self.registry.menu_items_mut();
         for i in super::menus::item_order(items) {
             let item = &items[i];
@@ -644,12 +636,10 @@ impl GausswerkApp {
             Action::MenuItem(i) => {
                 let camera = self.camera_focus();
                 let busy = self.busy();
-                let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+                let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions)
+                else {
                     return;
                 };
-                let mut editor =
-                    self.shared
-                        .context(doc, busy, target, camera, &mut self.frame_actions);
                 let item = &mut self.registry.menu_items_mut()[i];
                 if item.enabled(&editor) {
                     item.run(&mut editor);

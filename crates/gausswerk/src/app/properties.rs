@@ -10,7 +10,6 @@ use gw_core::Document;
 use gw_plugin_api::{ActiveObject, Busy, EditorContext, Panel, PanelKind, icons};
 
 use super::GausswerkApp;
-use super::shared::Shared;
 
 /// The section open for each kind of object: switching between a splat
 /// layer, a mesh layer, a node, a crop volume, a measurement, a saved view,
@@ -72,11 +71,11 @@ impl GausswerkApp {
         }
         .why_no_edit();
         let reveal = self.open_sections.reveal.take();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let (Some(doc), Some(object)) = (self.session.document(), self.session.active_object())
+        else {
             ui.label(egui::RichText::new("Open a file to edit.").weak());
             return;
         };
-        let object = Shared::active_object(self.shared.active_object, doc);
         let open = self.open_sections.for_object(object, doc);
         if reveal.is_some() {
             *open = Open::Picked(reveal);
@@ -95,9 +94,9 @@ impl GausswerkApp {
             let about = panels[i].about();
             (s.group, about.order, about.name.to_owned())
         });
-        let mut ctx = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
+        let Some(mut ctx) = self.session.context(busy, camera, &mut self.frame_actions) else {
+            return;
+        };
         if let Open::First = open {
             let first = sections
                 .first()

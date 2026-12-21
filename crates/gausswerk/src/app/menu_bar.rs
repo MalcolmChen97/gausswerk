@@ -339,12 +339,12 @@ impl GausswerkApp {
             }
         });
         ui.add(
-            egui::Slider::new(&mut self.shared.view_settings.max_sh_degree, 0..=3)
+            egui::Slider::new(&mut self.session.shared.view_settings.max_sh_degree, 0..=3)
                 .text("SH degree"),
         )
         .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
         ui.checkbox(
-            &mut self.shared.view_settings.tint_locked,
+            &mut self.session.shared.view_settings.tint_locked,
             "Tint locked splats",
         )
         .on_hover_text("Show locked splats grayed out and tinted blue.");

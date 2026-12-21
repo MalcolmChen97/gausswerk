@@ -26,7 +26,7 @@ use gw_plugin_api::{ActiveObject, Asker, CommandAction, EditorContext, Panel, Pa
 
 use super::column::{self, Page};
 use super::viewport_area::{EDGE_MARGIN, show_pivoted};
-use super::{GausswerkApp, panel_infos, shared};
+use super::{GausswerkApp, panel_infos};
 
 /// Opens the command opened last again: F4, Office's Repeat. Free in every
 /// tool: the tools' keys and the fly keys are letters. Not Alt+R, which
@@ -260,7 +260,8 @@ impl GausswerkApp {
     /// Makes active an object the section `title` applies to, unless the
     /// active one is: the active layer, else the Scene.
     fn activate_object_with(&mut self, title: &str) {
-        let Some(doc) = self.session.document() else {
+        let (Some(doc), Some(active)) = (self.session.document(), self.session.active_object())
+        else {
             return;
         };
         let panels = self.registry.panels_mut();
@@ -274,7 +275,6 @@ impl GausswerkApp {
         else {
             return;
         };
-        let active = shared::Shared::active_object(self.shared.active_object, doc);
         let layer = ActiveObject::Layer(doc.active_layer());
         if applies.object(active, doc) {
             return;
@@ -679,15 +679,11 @@ impl GausswerkApp {
     /// reason shows.
     fn update_command(&mut self, title: &str) {
         self.undo_document();
-        // What the action and the run see is this frame's target, from
-        // before the undo.
-        self.target.frame = self.transform_target();
         let replaced = self.command_panel.run.take().map(Box::new);
         match self.panel_action(title) {
             Some(a) if a.why_not.is_none() => self.run_command(title, a.outcome, replaced),
             a => {
                 self.redo_document();
-                self.target.frame = self.transform_target();
                 self.command_panel.run = replaced.map(|run| *run);
                 self.command_panel.failed = a.and_then(|a| a.why_not);
             }
@@ -764,12 +760,9 @@ impl GausswerkApp {
     ) -> Option<R> {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
-            return None;
-        };
         let mut ctx = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
+            .session
+            .context(busy, camera, &mut self.frame_actions)?;
         let (i, panel) = self
             .registry
             .panels_mut()

@@ -825,7 +825,7 @@ fn paint_blend_leaves_what_is_behind_the_surface_alone() {
     harness.get_by_label("Blend").click();
     harness.step();
     assert!(matches!(
-        harness.state().shared.selection_settings.depth,
+        harness.state().session.shared.selection_settings.depth,
         DepthLimit::Off
     ));
     let before = doc(&harness).splats().sh_dc.clone();

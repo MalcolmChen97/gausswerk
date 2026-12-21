@@ -114,7 +114,7 @@ impl GausswerkApp {
         Some(Scene {
             document: self.session.share()?,
             camera: Some(scene_camera(&self.camera)),
-            view: Some(self.shared.view_settings.clone()),
+            view: Some(self.session.shared.view_settings.clone()),
         })
     }
 
@@ -429,7 +429,7 @@ impl GausswerkApp {
             return;
         };
         if let Some(view) = view {
-            self.shared.view_settings = view;
+            self.session.shared.view_settings = view;
         }
         self.set_document(name, document);
         // After `set_document`, which frames the scene.

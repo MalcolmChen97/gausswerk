@@ -166,13 +166,13 @@ fn picking_the_scene_clears_the_selection() {
     harness.run_steps(2);
     assert_eq!(selected(&harness), 0);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(gw_plugin_api::ActiveObject::Scene)
     );
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(gw_plugin_api::ActiveObject::Layer(0))
     );
 }
@@ -184,7 +184,7 @@ fn picking_the_scene_clears_the_selection() {
 fn the_scene_holds_the_lighting() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
     let scene = |h: &Harness<'_, GausswerkApp>| {
-        h.state().shared.active_object == Some(gw_plugin_api::ActiveObject::Scene)
+        h.state().session.shared.active_object == Some(gw_plugin_api::ActiveObject::Scene)
     };
     harness
         .get_by_label(&format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST))
@@ -307,25 +307,35 @@ fn the_options_bar_holds_the_tools_options_and_the_view_bar_the_views() {
         assert!(view_bar.contains_rect(at), "{toggle}");
     }
     // Box Select's options, as icons named in their tooltips.
-    let whole = harness.state().shared.selection_settings.whole_gaussian;
+    let whole = harness
+        .state()
+        .session
+        .shared
+        .selection_settings
+        .whole_gaussian;
     let toggle = harness.get_by_label("Whole Gaussian");
     assert!(options.contains_rect(toggle.rect()));
     toggle.click();
     harness.step();
     assert_ne!(
-        harness.state().shared.selection_settings.whole_gaussian,
+        harness
+            .state()
+            .session
+            .shared
+            .selection_settings
+            .whole_gaussian,
         whole
     );
     // The view bar's toggle, and the View menu's.
-    let grid = harness.state().shared.view_settings.grid;
+    let grid = harness.state().session.shared.view_settings.grid;
     harness.get_by_label("Grid").click();
     harness.step();
-    assert_ne!(harness.state().shared.view_settings.grid, grid);
+    assert_ne!(harness.state().session.shared.view_settings.grid, grid);
     shot(&mut harness, "options_bar");
     harness.get_by_label("View").click();
     harness.run_steps(2);
     // (In the menu, drawn after the view bar.)
     harness.get_all_by_label("Grid").last().unwrap().click();
     harness.step();
-    assert_eq!(harness.state().shared.view_settings.grid, grid);
+    assert_eq!(harness.state().session.shared.view_settings.grid, grid);
 }

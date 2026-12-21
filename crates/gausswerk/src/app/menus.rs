@@ -155,15 +155,7 @@ impl GausswerkApp {
     pub(super) fn bar_items_ui(&mut self, ui: &mut egui::Ui, menu: Menu) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let mut editor = match (self.session.document(), self.target.frame) {
-            (Some(doc), Some(target)) => {
-                Some(
-                    self.shared
-                        .context(doc, busy, target, camera, &mut self.frame_actions),
-                )
-            }
-            _ => None,
-        };
+        let mut editor = self.session.context(busy, camera, &mut self.frame_actions);
         let items = self.registry.menu_items_mut();
         for k in bar_items(items) {
             if items[k].about().menu != menu {
@@ -181,15 +173,7 @@ impl GausswerkApp {
         ui.separator();
         let camera = self.camera_focus();
         let busy = self.busy();
-        let mut editor = match (self.session.document(), self.target.frame) {
-            (Some(doc), Some(target)) => {
-                Some(
-                    self.shared
-                        .context(doc, busy, target, camera, &mut self.frame_actions),
-                )
-            }
-            _ => None,
-        };
+        let mut editor = self.session.context(busy, camera, &mut self.frame_actions);
         let items = self.registry.menu_items_mut();
         let mut submenus_shown: Vec<String> = Vec::new();
         for entry in order {
@@ -240,12 +224,9 @@ impl GausswerkApp {
         });
         let camera = self.camera_focus();
         let busy = self.busy();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
+        let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions) else {
             return;
         };
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
         let mut refused = false;
         for item in self.registry.menu_items_mut() {
             if let Some(command) = item.about().clipboard {
@@ -309,13 +290,9 @@ impl GausswerkApp {
     pub(super) fn run_menu_item(&mut self, name: &str) {
         let camera = self.camera_focus();
         let busy = self.busy();
-        let target = self.transform_target();
-        let (Some(doc), Some(target)) = (self.session.document(), target) else {
+        let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions) else {
             return;
         };
-        let mut editor = self
-            .shared
-            .context(doc, busy, target, camera, &mut self.frame_actions);
         let item = self
             .registry
             .menu_items_mut()

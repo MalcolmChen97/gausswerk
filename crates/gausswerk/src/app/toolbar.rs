@@ -46,7 +46,7 @@ impl GausswerkApp {
                 .inner_margin(egui::Margin::symmetric(6, 4))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        view_toggles(ui, &mut self.shared.view_settings, &mut self.camera);
+                        view_toggles(ui, &mut self.session.shared.view_settings, &mut self.camera);
                     });
                 });
         })
@@ -157,14 +157,14 @@ impl GausswerkApp {
 
     fn options_row(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = 90.0;
-        let Some(i) = self.tool.active.filter(|_| !self.target.editing_axes) else {
+        let Some(i) = self.tool.active.filter(|_| !self.axes.editing) else {
             return;
         };
         // Fits icon buttons, so the bar is as high for every tool.
         ui.set_min_height(BAR_HEIGHT);
-        let has_selection = self.shared.counts.selected > 0;
+        let has_selection = self.session.shared.counts.selected > 0;
         let distance = self.camera.distance;
-        let (camera, busy, target) = (self.camera_focus(), self.busy(), self.transform_target());
+        let (camera, busy) = (self.camera_focus(), self.busy());
         // Borrows `registry` only, so the settings below can be borrowed too.
         let tool = &mut self.registry.tools_mut()[i];
         let shared = tool.about().shared_options;
@@ -178,32 +178,36 @@ impl GausswerkApp {
         };
         if shared.selection_mode || shared.whole_gaussian {
             group(ui);
-            selection_mode_ui(ui, &mut self.shared.selection_settings, shared);
+            selection_mode_ui(ui, &mut self.session.shared.selection_settings, shared);
         }
         if shared.depth_limit {
             group(ui);
-            depth_limit_ui(ui, &mut self.shared.selection_settings.depth, distance);
+            depth_limit_ui(
+                ui,
+                &mut self.session.shared.selection_settings.depth,
+                distance,
+            );
         }
         let mut auto_axes = false;
         if shared.orientation {
             group(ui);
-            auto_axes =
-                widgets::orientation_row(ui, &mut self.shared.transform_settings, has_selection);
+            auto_axes = widgets::orientation_row(
+                ui,
+                &mut self.session.shared.transform_settings,
+                has_selection,
+            );
         }
         if shared.soft_selection {
             group(ui);
-            soft_selection_row(ui, &mut self.shared.transform_settings, distance);
+            soft_selection_row(ui, &mut self.session.shared.transform_settings, distance);
         }
         // What it asks for is done with the panels' and menu items', at the
         // end of the frame. A command with handles draws its own in the
         // command panel.
         let in_panel = self.command_panel.tool_command() == Some(i);
-        if let (Some(doc), Some(target)) = (self.session.document(), target)
-            && !in_panel
+        if !in_panel
+            && let Some(mut editor) = self.session.context(busy, camera, &mut self.frame_actions)
         {
-            let mut editor =
-                self.shared
-                    .context(doc, busy, target, camera, &mut self.frame_actions);
             editor.set_asker(Some(Asker::Tool(i)));
             if groups > 0 {
                 separated(ui, |ui| tool.options_ui(ui, &mut editor));
@@ -212,7 +216,7 @@ impl GausswerkApp {
             }
         }
         if auto_axes {
-            self.set_local_axes(None);
+            self.session.set_local_axes(None);
         }
     }
 
@@ -222,7 +226,7 @@ impl GausswerkApp {
         if self.walk.navigating {
             let mode = if self.walk.enabled { "Walk" } else { "Fly" };
             mode.to_owned()
-        } else if self.target.editing_axes {
+        } else if self.axes.editing {
             "Local axes".to_owned()
         } else {
             self.tool.active.map_or_else(
@@ -237,7 +241,7 @@ impl GausswerkApp {
     pub(super) fn instruction(&mut self, ctx: &egui::Context) -> String {
         let usage = if self.walk.navigating {
             self.navigation_instruction()
-        } else if self.target.editing_axes {
+        } else if self.axes.editing {
             "Drag: turn the axes · Ctrl: snap to 15° · Esc: done".into()
         } else {
             self.tool

@@ -15,7 +15,7 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     harness.step();
     let crop = doc(&harness).layers()[0].crop.clone().expect("a crop");
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::CropVolume {
             layer: 0,
             volume: 0
@@ -96,7 +96,7 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
     assert!(d.layers()[0].crop.is_none());
     assert_eq!(d.live_count(), kept);
     assert!(matches!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         None | Some(ActiveObject::Layer(0))
     ));
     harness.get_by_label_contains("Deleted");
@@ -181,7 +181,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Layer(0))
     );
     // Picking the volume selects it instead of the splats; undo brings
@@ -189,7 +189,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     harness.get_by_label_contains("Crop box").click();
     harness.run_steps(2);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::CropVolume {
             layer: 0,
             volume: 0
@@ -200,7 +200,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     harness.step();
     assert!(selected(&harness) > 0);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Layer(0))
     );
     // So does selecting nothing.
@@ -210,7 +210,7 @@ fn crop_uses_up_the_selection_and_move_moves_the_volume() {
     key(&mut harness, Key::A, Modifiers::COMMAND | Modifiers::SHIFT);
     harness.step();
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Layer(0))
     );
 }
@@ -237,7 +237,7 @@ fn a_cut_volume_fits_from_its_menu_and_hides_no_selection() {
     harness.run_steps(2);
     assert_eq!(selected(&harness), 0);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::CropVolume {
             layer: 0,
             volume: 1
@@ -280,7 +280,7 @@ fn a_cut_volume_fits_from_its_menu_and_hides_no_selection() {
     );
     assert_eq!(selected(&harness), n, "the selection stays");
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Layer(0))
     );
 }

@@ -135,15 +135,16 @@ impl GausswerkApp {
     /// with a tool that uses it, and something selected. Made again when
     /// the document or the radius changes.
     pub(super) fn soft_field(&mut self) -> Option<Arc<SoftField>> {
-        let settings = self.shared.transform_settings;
-        let uses = !self.target.editing_axes
+        let settings = self.session.shared.transform_settings;
+        let uses = !self.axes.editing
             && self.tool.active.is_some_and(|i| {
                 self.registry.tools_mut()[i]
                     .about()
                     .shared_options
                     .soft_selection
             });
-        let selected = self.shared.counts.selected > 0 || self.shared.face_counts.selected > 0;
+        let selected =
+            self.session.shared.counts.selected > 0 || self.session.shared.face_counts.selected > 0;
         let doc = self
             .session
             .document()

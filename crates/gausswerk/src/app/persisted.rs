@@ -158,7 +158,7 @@ impl GausswerkApp {
             self.theme = theme;
         }
         if let Some(view) = view.0 {
-            self.shared.view_settings = view;
+            self.session.shared.view_settings = view;
         }
         if let Some(up) = up_axis.0.and_then(|i| UpAxis::ALL.get(i)) {
             self.camera.up = *up;
@@ -200,7 +200,7 @@ impl GausswerkApp {
         let up_axis = UpAxis::ALL.iter().position(|a| *a == self.camera.up);
         Persisted {
             theme: self.theme.into(),
-            view: self.shared.view_settings.clone().into(),
+            view: self.session.shared.view_settings.clone().into(),
             up_axis: up_axis.unwrap_or(1).into(),
             fly_speed: self.camera.fly_speed.into(),
             orthographic: (self.camera.projection == Projection::Orthographic).into(),

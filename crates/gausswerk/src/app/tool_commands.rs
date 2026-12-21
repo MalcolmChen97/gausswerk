@@ -15,16 +15,9 @@ impl GausswerkApp {
     /// The main action of the tool `i`, if it's a command with handles,
     /// asked with the frame's context.
     pub(super) fn tool_action(&mut self, i: usize) -> Option<CommandAction> {
-        let (camera, busy, target) = (
-            self.camera_focus(),
-            self.tool_busy(),
-            self.transform_target(),
-        );
-        let (Some(doc), Some(target)) = (self.session.document(), target) else {
-            return None;
-        };
+        let (camera, busy) = (self.camera_focus(), self.tool_busy());
         let mut actions = Vec::new();
-        let editor = self.shared.context(doc, busy, target, camera, &mut actions);
+        let editor = self.session.context(busy, camera, &mut actions)?;
         self.registry.tools_mut()[i].action(&editor)
     }
 
@@ -77,20 +70,13 @@ impl GausswerkApp {
         i: usize,
     ) -> egui::Rect {
         // The axes editor stands in for the tool meanwhile.
-        if self.target.editing_axes {
+        if self.axes.editing {
             return egui::Rect::NOTHING;
         }
         let Some(action) = self.tool_action(i) else {
             return egui::Rect::NOTHING;
         };
-        let (camera, busy, target) = (
-            self.camera_focus(),
-            self.tool_busy(),
-            self.transform_target(),
-        );
-        let Some(target) = target else {
-            return egui::Rect::NOTHING;
-        };
+        let (camera, busy) = (self.camera_focus(), self.tool_busy());
         let can_edit = self.tool_can_edit();
         let enter = std::mem::take(&mut self.command_panel.apply_key);
         let (icon, name) = {
@@ -104,14 +90,12 @@ impl GausswerkApp {
             // Folded, its handles still work, and Enter and Escape.
             let open = !app.command_panel.folded;
             super::folding::fold_body(ui, egui::Id::new(("tool command body", i)), open, |ui| {
-                let Some(doc) = app.session.document() else {
-                    return;
-                };
                 ui.add_space(4.0);
                 let tool = &mut app.registry.tools_mut()[i];
-                let mut editor =
-                    app.shared
-                        .context(doc, busy, target, camera, &mut app.frame_actions);
+                let Some(mut editor) = app.session.context(busy, camera, &mut app.frame_actions)
+                else {
+                    return;
+                };
                 editor.set_asker(Some(Asker::Tool(i)));
                 egui::ScrollArea::vertical()
                     .id_salt(("tool command", i))

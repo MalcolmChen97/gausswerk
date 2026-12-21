@@ -1,4 +1,6 @@
+use glam::{Mat4, Quat, Vec3};
 use gw_core::{Edit, SelectionMode, SplatCloud, Splats};
+use gw_plugin_api::ActiveObject;
 
 use super::*;
 
@@ -95,4 +97,88 @@ fn closing_leaves_nothing_to_undo() {
     assert!(session.document().is_none() && !session.undo());
     assert!(!session.has_unsaved_changes());
     assert_eq!(session.events.last(), Some(&AppEvent::Closed));
+}
+
+/// Waiting for a job, as edits do.
+fn busy() -> Busy {
+    Busy {
+        job: Some("Decimate".into()),
+        ..Busy::default()
+    }
+}
+
+/// [`session`] with a copy of its layer above it, the active one.
+fn two_layers(n: usize) -> Session {
+    let mut session = session(n);
+    let copied = session.edit("Duplicate Layer", Edit::DuplicateLayer { layer: 0 });
+    assert_eq!(copied, Ok(true));
+    let free = Busy::default();
+    assert_eq!(session.set_active_layer(1, &free), Ok(true));
+    session
+}
+
+#[test]
+fn a_selection_stays_in_the_active_layer() {
+    let mut session = two_layers(4);
+    let named = select_all(&session);
+    session.apply(named).unwrap();
+
+    // Leaving its layer clears it, unless edits wait: then nothing changes.
+    assert_eq!(session.set_active_layer(0, &busy()), Err(Refused));
+    assert_eq!(session.document().unwrap().active_layer(), 1);
+    assert_eq!(session.set_active_layer(0, &Busy::default()), Ok(true));
+    assert_eq!(session.document().unwrap().selected_count(), 0);
+
+    // Undo brings it back, with its layer.
+    assert!(session.undo());
+    let doc = session.document().unwrap();
+    assert_eq!((doc.selected_count(), doc.active_layer()), (4, 1));
+
+    // With nothing selected, no edit is needed, so none has to wait.
+    assert!(session.undo());
+    assert_eq!(session.set_active_layer(0, &busy()), Ok(true));
+    assert_eq!(session.set_active_layer(7, &Busy::default()), Ok(false));
+}
+
+#[test]
+fn the_active_object_and_the_selection_take_turns() {
+    let mut session = two_layers(4);
+    let named = select_all(&session);
+    session.apply(named).unwrap();
+    let scene = ActiveObject::Scene;
+    assert_eq!(session.set_active_object(scene, &busy()), Err(Refused));
+    assert_eq!(session.active_object(), Some(ActiveObject::Layer(1)));
+
+    // Picking the scene clears the selection, and selecting lets go of it.
+    assert_eq!(session.set_active_object(scene, &Busy::default()), Ok(true));
+    assert_eq!(session.active_object(), Some(scene));
+    assert_eq!(session.document().unwrap().selected_count(), 0);
+    let named = select_all(&session);
+    session.apply(named).unwrap();
+    assert_eq!(session.active_object(), Some(ActiveObject::Layer(1)));
+}
+
+#[test]
+fn a_moved_selection_keeps_its_axes() {
+    let mut session = session(4);
+    let named = select_all(&session);
+    session.apply(named).unwrap();
+    let before = session.transform_target(Quat::IDENTITY).unwrap();
+    assert!((before.pivot - Vec3::new(1.5, 0.0, 0.0)).length() < 1e-5);
+
+    let turn = Quat::from_rotation_z(0.5);
+    let delta = Mat4::from_quat(turn);
+    let turned = session.commit_transform("Rotate", delta, None, Quat::IDENTITY);
+    assert_eq!(turned, Ok(true));
+    let after = session.transform_target(Quat::IDENTITY).unwrap();
+    assert!(after.orientation.angle_between(turn * before.orientation) < 1e-3);
+
+    // The axes set by hand last until they're given up.
+    let by_hand = Quat::from_rotation_x(1.0);
+    session.set_local_axes(Some(by_hand));
+    let target = session.transform_target(Quat::IDENTITY).unwrap();
+    assert_eq!(target.orientation, by_hand);
+    assert!(session.undo() && session.redo());
+    let target = session.transform_target(Quat::IDENTITY).unwrap();
+    assert_eq!(target.orientation, by_hand);
 }

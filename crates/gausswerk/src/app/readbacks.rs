@@ -104,7 +104,7 @@ impl GausswerkApp {
             return;
         };
         if histograms.is_some() {
-            self.shared.histograms = histograms;
+            self.session.shared.histograms = histograms;
         }
         if pending {
             // Keep polling the readback even if nothing else moves.

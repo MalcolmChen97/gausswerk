@@ -42,10 +42,10 @@ impl GausswerkApp {
         if matches!(self.command_panel.page(), Some(Page::Panel(t)) if !here(t)) {
             self.command_panel.close_page();
         }
-        if let Some(i) = self.shared.splat_colors_panel {
-            self.shared.splat_colors_panel = gone.panel(i);
-            if self.shared.splat_colors_panel.is_none() {
-                self.shared.splat_colors = None;
+        if let Some(i) = self.session.shared.splat_colors_panel {
+            self.session.shared.splat_colors_panel = gone.panel(i);
+            if self.session.shared.splat_colors_panel.is_none() {
+                self.session.shared.splat_colors = None;
             }
         }
         self.selecting.forget(&gone);
@@ -65,7 +65,7 @@ impl GausswerkApp {
         if !(was_active && self.tool.active.is_none()) {
             return None;
         }
-        self.shared.active_tool = None;
+        self.session.shared.active_tool = None;
         match self.rest_tool() {
             Some(rest) => self.set_tool(Some(rest)),
             None => self

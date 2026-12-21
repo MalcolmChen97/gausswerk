@@ -250,7 +250,7 @@ fn harness_of(app: crate::Gausswerk, cloud: SplatCloud) -> Option<Harness<'stati
     harness.state_mut().set_cloud("test".into(), cloud);
     // The grid and orientation overlays would show up in pixel checks (and
     // the view cube take clicks); their own tests turn them on.
-    let view = &mut harness.state_mut().shared.view_settings;
+    let view = &mut harness.state_mut().session.shared.view_settings;
     view.grid = false;
     view.origin_axes = false;
     view.view_cube = false;
@@ -375,7 +375,7 @@ fn key(harness: &mut Harness<'_, GausswerkApp>, key: Key, modifiers: Modifiers) 
 }
 
 fn selected(harness: &Harness<'_, GausswerkApp>) -> usize {
-    harness.state().shared.counts.selected
+    harness.state().session.shared.counts.selected
 }
 
 /// eframe's storage, in memory.
@@ -399,7 +399,7 @@ impl eframe::Storage for MemoryStorage {
 }
 
 fn hidden(harness: &Harness<'_, GausswerkApp>) -> usize {
-    harness.state().shared.counts.hidden
+    harness.state().session.shared.counts.hidden
 }
 
 /// Opens the command palette, types `query` and runs the best match.
@@ -425,8 +425,15 @@ fn screen_pos(harness: &Harness<'_, GausswerkApp>, world: glam::Vec3) -> Pos2 {
     )
 }
 
-fn pivot(harness: &Harness<'_, GausswerkApp>) -> glam::Vec3 {
-    harness.state().target.frame.expect("document loaded").pivot
+/// What transform tools act on.
+fn target(harness: &mut Harness<'_, GausswerkApp>) -> gw_plugin_api::TransformTarget {
+    let up_frame = harness.state().camera_focus().up_frame;
+    let target = harness.state_mut().session.transform_target(up_frame);
+    target.expect("document loaded")
+}
+
+fn pivot(harness: &mut Harness<'_, GausswerkApp>) -> glam::Vec3 {
+    target(harness).pivot
 }
 
 /// Presses at `a` and moves to `b` without releasing.
@@ -545,13 +552,8 @@ fn positions(harness: &Harness<'_, GausswerkApp>) -> Vec<[f32; 3]> {
     doc(harness).splats().positions.clone()
 }
 
-fn axes(harness: &Harness<'_, GausswerkApp>) -> glam::Quat {
-    harness
-        .state()
-        .target
-        .frame
-        .expect("document loaded")
-        .orientation
+fn axes(harness: &mut Harness<'_, GausswerkApp>) -> glam::Quat {
+    target(harness).orientation
 }
 
 /// Presses and releases the left button at `at`, without moving.

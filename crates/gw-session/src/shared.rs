@@ -1,5 +1,5 @@
-//! The part of the app that tools, panels and menu items see through their
-//! [`EditorContext`].
+//! What tools, panels and menu items are lent beside the document, through
+//! their [`EditorContext`].
 
 use glam::Mat4;
 use gw_core::attributes::Histograms;
@@ -11,16 +11,12 @@ use gw_plugin_api::{
     ToolAction, TransformSettings, TransformTarget, ViewSettings,
 };
 
-/// The settings and figures the app lends to plugins each frame, kept
-/// together so that [`Shared::context`] can lend them all in one call.
-///
-/// They are a field of [`super::GausswerkApp`] of their own for the borrow
-/// checker's sake: a method on the app would borrow all of it for as long
-/// as the context lives, while a method on this field borrows only it, and
-/// the caller can still use the app's other fields (its plugins, say)
-/// alongside the context.
+/// The settings and figures lent to plugins each frame, kept together so that
+/// [`crate::Session::context`] can lend them all in one call. The session
+/// keeps the active object in step with the edits; the rest is whoever holds
+/// the session's to fill in.
 #[derive(Default)]
-pub(super) struct Shared {
+pub struct Shared {
     pub selection_settings: SelectionSettings,
     pub transform_settings: TransformSettings,
     /// The lighting a section previewed this frame, while one of its
@@ -52,7 +48,7 @@ pub(super) struct Shared {
 impl Shared {
     /// The context tools, panels and menu items get, on `document`. What
     /// they ask for goes into `actions`.
-    pub(super) fn context<'a>(
+    pub(crate) fn context<'a>(
         &'a mut self,
         document: &'a Document,
         busy: Busy,
@@ -60,6 +56,7 @@ impl Shared {
         camera: CameraFocus,
         actions: &'a mut Vec<ToolAction>,
     ) -> EditorContext<'a> {
+        let active_object = self.active_object(document);
         EditorContext::new(
             document,
             &mut self.selection_settings,
@@ -77,12 +74,12 @@ impl Shared {
         .with_counts(self.counts, self.face_counts)
         .with_splat_colors(self.splat_colors.as_ref())
         .with_active_tool(self.active_tool.as_deref())
-        .with_active_object(Self::active_object(self.active_object, document))
+        .with_active_object(active_object)
     }
 
     /// The active object in `document` ([`ActiveObject::in_document`]).
-    pub(super) fn active_object(object: Option<ActiveObject>, document: &Document) -> ActiveObject {
-        object
+    pub(crate) fn active_object(&self, document: &Document) -> ActiveObject {
+        self.active_object
             .unwrap_or(ActiveObject::Layer(document.active_layer()))
             .in_document(document)
     }

@@ -286,10 +286,7 @@ fn modules_say_what_they_are_for() {
 const MAX_FILE_LINES: usize = 1300;
 
 /// Files longer than [`MAX_FILE_LINES`], each with why.
-const LONG_FILES: &[(&str, &str)] = &[(
-    "crates/gausswerk/src/app.rs",
-    "`GausswerkApp`'s methods that no module of their own has taken yet (roadmap, \"Code health\")",
-)];
+const LONG_FILES: &[(&str, &str)] = &[];
 
 /// Files stay within [`MAX_FILE_LINES`], but for [`LONG_FILES`], which
 /// are taken off the list once they're split.
@@ -529,6 +526,11 @@ const KIT_LIBRARIES: &[(&str, &str)] = &[
     ("rayon", "parallel loops (the surface pickers')"),
 ];
 
+/// [`PLUGIN_LIBRARIES`] for gw-session: a window (eframe) or a GPU (wgpu)
+/// would come this way.
+const SESSION_LIBRARIES: &[(&str, &str)] =
+    &[("glam", "the maths, at the version the API re-exports")];
+
 #[test]
 fn plugins_link_only_listed_libraries() {
     let root = root();
@@ -538,8 +540,7 @@ fn plugins_link_only_listed_libraries() {
         } else if name == "gw-plugin-kit" {
             KIT_LIBRARIES
         } else if name == "gw-session" {
-            // None: a window (eframe) or a GPU (wgpu) would come this way.
-            &[]
+            SESSION_LIBRARIES
         } else {
             continue;
         };

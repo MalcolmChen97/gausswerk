@@ -288,7 +288,7 @@ impl GausswerkApp {
         self.draw_origin_axes(ui.painter(), rect);
         self.view_cube(ui, rect.with_min_y(bars.view_bar_bottom));
 
-        let tool_active = self.tool.active.is_some() || self.target.editing_axes;
+        let tool_active = self.tool.active.is_some() || self.axes.editing;
         viewport::navigate(
             ui,
             &response,
@@ -343,22 +343,24 @@ impl GausswerkApp {
         let busy = self.busy();
         let camera = self.camera_focus();
         let view = self.view_info(response.rect);
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
-            return;
-        };
-        let object = super::shared::Shared::active_object(self.shared.active_object, doc);
         let painter = ui.painter_at(response.rect);
         let mut hot = false;
         for (i, panel) in self.registry.panels_mut().iter_mut().enumerate() {
             let PanelKind::Section(section) = panel.about().kind else {
                 continue;
             };
-            if !section.applies_to.object(object, doc) {
+            let Some(mut editor) =
+                self.session
+                    .context(busy.clone(), camera, &mut self.frame_actions)
+            else {
+                return;
+            };
+            if !section
+                .applies_to
+                .object(editor.active_object(), editor.document())
+            {
                 continue;
             }
-            let mut editor =
-                self.shared
-                    .context(doc, busy.clone(), target, camera, &mut self.frame_actions);
             editor.set_asker(Some(Asker::Panel(i)));
             let mut ctx = ToolContext::new(
                 ui,
@@ -390,7 +392,7 @@ impl GausswerkApp {
         };
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         let alt = ui.input(|i| i.modifiers.alt);
-        if response.clicked() && !alt && self.shared.active_object != Some(object) {
+        if response.clicked() && !alt && self.session.shared.active_object != Some(object) {
             self.set_active_object(object);
         }
     }
@@ -441,10 +443,7 @@ impl GausswerkApp {
         let busy = self.tool_busy();
         self.viewport.preview = None;
         let camera = self.camera_focus();
-        let (Some(doc), Some(target)) = (self.session.document(), self.target.frame) else {
-            return;
-        };
-        if self.tool.active.is_none() && !self.target.editing_axes {
+        if self.tool.active.is_none() && !self.axes.editing {
             return;
         }
         let painter = ui.painter_at(rect);
@@ -469,16 +468,18 @@ impl GausswerkApp {
         let asker = self
             .tool
             .active
-            .filter(|_| !self.target.editing_axes)
+            .filter(|_| !self.axes.editing)
             .map(Asker::Tool);
-        let mut editor = self.shared.context(doc, busy, target, camera, &mut actions);
+        let Some(mut editor) = self.session.context(busy, camera, &mut actions) else {
+            return;
+        };
         editor.set_asker(asker);
         // While the local axes are edited, their gizmo takes the tool's place.
         // `dyn Tool` lets either one be used through the same reference.
         // (Disjoint field borrows: the tool comes from `registry`, or is the
         // axes editor, while the context borrows `document` and the settings.)
         let tool: &mut dyn gw_plugin_api::Tool = match self.tool.active {
-            _ if self.target.editing_axes => &mut self.target.axes_editor,
+            _ if self.axes.editing => &mut self.axes.editor,
             Some(i) => self.registry.tools_mut()[i].as_mut(),
             None => return,
         };
@@ -511,7 +512,7 @@ impl GausswerkApp {
         if previews
             && let Some(i) = self.command_panel.tool_command()
             && self.tool.active == Some(i)
-            && !self.target.editing_axes
+            && !self.axes.editing
         {
             self.viewport.preview = Some(self.registry.tools_mut()[i].about().name.to_owned());
         }
@@ -527,7 +528,7 @@ impl GausswerkApp {
     /// isn't open: a panel's colors are a preview of what it would do, and
     /// nothing else would take them back (undo doesn't see them).
     pub(super) fn drop_closed_panels_colors(&mut self) {
-        let Some(i) = self.shared.splat_colors_panel else {
+        let Some(i) = self.session.shared.splat_colors_panel else {
             return;
         };
         let sections_shown = self.sections_shown();
@@ -536,8 +537,8 @@ impl GausswerkApp {
                 panel_open(panel.as_ref(), sections_shown, &self.command_panel)
             });
         if !open {
-            self.shared.splat_colors = None;
-            self.shared.splat_colors_panel = None;
+            self.session.shared.splat_colors = None;
+            self.session.shared.splat_colors_panel = None;
         }
     }
 
@@ -569,7 +570,7 @@ impl GausswerkApp {
         ctx = ctx.with_open(true);
         // While the local axes are edited, their gizmo runs instead of the
         // active tool, so that tool draws its overlay too.
-        let running = self.tool.active.filter(|_| !self.target.editing_axes);
+        let running = self.tool.active.filter(|_| !self.axes.editing);
         for (i, tool) in self.registry.tools_mut().iter_mut().enumerate() {
             if Some(i) != running {
                 tool.viewport_overlay(&ctx);

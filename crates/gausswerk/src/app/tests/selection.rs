@@ -410,7 +410,8 @@ fn large_scene_selection_timing() {
     // Move the selection: committing bakes it into the data and re-uploads.
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     let t = std::time::Instant::now();
     drag(
         &mut harness,
@@ -543,7 +544,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
     harness.get_by_label("Surface").click();
     harness.step();
     assert!(matches!(
-        harness.state().shared.selection_settings.depth,
+        harness.state().session.shared.selection_settings.depth,
         DepthLimit::Surface { .. }
     ));
     let (count, depths) = stroke(&mut harness);
@@ -568,7 +569,8 @@ fn range_depth_limit_grays_out_what_it_cannot_reach() {
     let center = screen_pos(&harness, glam::Vec3::new(0.0, 0.0, front_z));
     let plain = pixel_at(&mut harness, center);
     let set_range = |harness: &mut Harness<'_, GausswerkApp>, near: f32, far: f32| {
-        harness.state_mut().shared.selection_settings.depth = DepthLimit::Range { near, far };
+        harness.state_mut().session.shared.selection_settings.depth =
+            DepthLimit::Range { near, far };
         harness.step();
         harness.step();
     };
@@ -688,7 +690,7 @@ fn outer_shell_selects_the_inside() {
     harness.step();
     harness.step();
     assert_eq!(doc(&harness).selected_face_count(), 10);
-    assert_eq!(harness.state().shared.face_counts.selected, 10);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 10);
     // The preview made way for the selection's highlight.
     shot(&mut harness, "outer_shell_selected");
     let p = pixel_at(&mut harness, center);
@@ -860,7 +862,7 @@ fn select_by_attributes_combines_rules_live() {
     for _ in 0..20 {
         harness.step();
     }
-    assert!(harness.state().shared.histograms.is_some());
+    assert!(harness.state().session.shared.histograms.is_some());
 
     // The "Large splats" preset: the largest 5 %, the rightmost columns.
     harness

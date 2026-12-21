@@ -8,13 +8,46 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     Gizmo, GizmoConfig, GizmoMode, GizmoOrientation, GizmoVisuals,
 };
-use gw_plugin_api::{Tool, ToolAbout, ToolContext};
+use gw_plugin_api::{Orientation, Tool, ToolAbout, ToolContext};
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+
+use super::GausswerkApp;
 
 /// Angle steps while Ctrl is held.
 const SNAP_DEGREES: f32 = 15.0;
 /// Length of the drawn axes, in points.
 const AXIS_LENGTH: f32 = 110.0;
+
+/// Turning the selection's local axes by hand.
+#[derive(Default)]
+pub(super) struct Axes {
+    /// They're being turned (Edit axes on, or D held) this frame.
+    pub(super) editing: bool,
+    pub(super) editor: AxesEditor,
+}
+
+impl GausswerkApp {
+    /// Whether the selection's local axes are being edited this frame: the
+    /// Edit toggle is on, or D is held. Only with a selection.
+    pub(super) fn update_axes_editing(&mut self, ctx: &egui::Context) {
+        let has_selection =
+            self.session.shared.counts.selected > 0 || self.session.shared.face_counts.selected > 0;
+        if !has_selection {
+            self.session.shared.transform_settings.edit_axes = false;
+        }
+        let hold_d = !ctx.egui_wants_keyboard_input()
+            && ctx.input(|i| {
+                i.key_down(egui::Key::D) && i.modifiers.is_none() && !i.pointer.secondary_down()
+            });
+        self.axes.editing = self.session.document().is_some()
+            && has_selection
+            && (self.session.shared.transform_settings.edit_axes || hold_d);
+        if self.axes.editing {
+            // Editing them only makes sense if they're used.
+            self.session.shared.transform_settings.orientation = Orientation::Local;
+        }
+    }
+}
 
 /// A rotation gizmo that turns the selection's local axes. The app runs it
 /// instead of the active tool while axes are being edited.

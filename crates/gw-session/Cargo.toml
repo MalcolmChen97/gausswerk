@@ -10,6 +10,7 @@ repository.workspace = true
 # decided here, and can be tested with neither. The plugin API is here for
 # what the session hands plugins.
 [dependencies]
+glam.workspace = true
 gw-core.workspace = true
 gw-plugin-api.workspace = true
 

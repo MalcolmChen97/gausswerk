@@ -194,7 +194,7 @@ fn nodes_are_picked_from_the_selection_and_moved_with_the_gizmo() {
     // The rows above it unfold over a few frames.
     harness.run_steps(10);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Node { layer: 1, node: 1 })
     );
     assert!(doc(&harness).selected_faces().is_empty());
@@ -282,7 +282,8 @@ fn a_nodes_menu_selects_its_faces() {
     harness.step();
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
-    harness.state_mut().shared.active_object = Some(ActiveObject::Node { layer: 1, node: 1 });
+    harness.state_mut().session.shared.active_object =
+        Some(ActiveObject::Node { layer: 1, node: 1 });
     harness.step();
     open_layer_menu(&mut harness);
     harness.get_by_label("Select contents").click();
@@ -579,7 +580,7 @@ fn mesh_faces_hide_and_lock() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.step();
     let behind = screen_pos(&harness, glam::Vec3::new(-0.5, 0.3, 0.0));
-    let counts = |harness: &Harness<'_, GausswerkApp>| harness.state().shared.face_counts;
+    let counts = |harness: &Harness<'_, GausswerkApp>| harness.state().session.shared.face_counts;
 
     // Hide: its faces (with the splats) aren't drawn; unhide brings them back.
     key(&mut harness, Key::A, Modifiers::COMMAND);
@@ -737,7 +738,7 @@ fn primitives_fit_selected_faces() {
         .set_document("quad.glb".into(), Document::with_layer(layer));
     harness.step();
     key(&mut harness, Key::A, Modifiers::COMMAND);
-    assert_eq!(harness.state().shared.face_counts.selected, 2);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 2);
 
     open_panel(&mut harness, "Primitives");
     // The panel is anchored at the viewport's bottom, so its buttons move
@@ -761,7 +762,7 @@ fn primitives_fit_selected_faces() {
     );
     assert!(lo.abs_diff_eq(expected.0, 0.05), "{lo}");
     assert!(hi.abs_diff_eq(expected.1, 0.05), "{hi}");
-    assert_eq!(harness.state().shared.face_counts.selected, 0);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 0);
 }
 
 #[test]
@@ -826,7 +827,7 @@ fn paint_brush_paints_mesh_faces() {
     }
     let p = pixel_at(&mut harness, beside);
     assert!(is_paint(p), "{p:?}");
-    assert_eq!(harness.state().shared.face_counts.selected, 2);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 2);
 }
 
 /// A click selects what it sees, the nearer of a face and a splat: a
@@ -845,7 +846,8 @@ fn a_click_selects_the_mesh_in_front_of_the_splats() {
         .import_mesh_layer("quad.glb".into(), layer);
     harness.state_mut().set_active_layer(0);
     harness.step();
-    let faces = |harness: &Harness<'_, GausswerkApp>| harness.state().shared.face_counts.selected;
+    let faces =
+        |harness: &Harness<'_, GausswerkApp>| harness.state().session.shared.face_counts.selected;
 
     // On the quad, the grid's splats behind it.
     let on_quad = screen_pos(&harness, glam::Vec3::new(-0.5, 0.1, z));
@@ -882,10 +884,11 @@ fn gizmo_moves_selected_faces() {
     // Everything selected, in the quad's layer (the active one): its faces
     // move, its layer stays where it is, and the splat layer's splats too.
     key(&mut harness, Key::A, Modifiers::COMMAND);
-    assert_eq!(harness.state().shared.face_counts.selected, 2);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 2);
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     let (from, to) = (
         center + egui::vec2(-50.0, 0.0),
         center + egui::vec2(-100.0, 0.0),
@@ -899,6 +902,7 @@ fn gizmo_moves_selected_faces() {
     harness.step();
     let delta = harness
         .state()
+        .session
         .shared
         .tool_preview
         .expect("a move previewed");
@@ -928,11 +932,11 @@ fn gizmo_moves_selected_faces() {
     }
     assert_eq!(d.splats().positions[0], grid_cloud().positions[0]);
     // Still selected, and the gizmo follows them.
-    assert_eq!(harness.state().shared.face_counts.selected, 2);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 2);
 
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     assert_eq!(corners(&harness), before);
-    assert_eq!(harness.state().shared.face_counts.selected, 2);
+    assert_eq!(harness.state().session.shared.face_counts.selected, 2);
 
     // One face of the two (below the diagonal, y < x) selected: its
     // corners move, the other face stretches after them.
@@ -944,8 +948,9 @@ fn gizmo_moves_selected_faces() {
     };
     make_edit(&mut harness, "Select", select);
     harness.step();
-    assert_eq!(harness.state().shared.face_counts.selected, 1);
-    let center = screen_pos(&harness, pivot(&harness));
+    assert_eq!(harness.state().session.shared.face_counts.selected, 1);
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     let (from, to) = (
         center + egui::vec2(-50.0, 0.0),
         center + egui::vec2(-110.0, 0.0),
@@ -954,6 +959,7 @@ fn gizmo_moves_selected_faces() {
     harness.step();
     let delta = harness
         .state()
+        .session
         .shared
         .tool_preview
         .expect("a move previewed");

@@ -686,7 +686,7 @@ fn a_new_file_starts_as_captured() {
 #[test]
 fn a_dragged_lighting_slider_is_one_undo_step() {
     let mut harness = or_skip!(harness());
-    harness.state_mut().shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
+    harness.state_mut().session.shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
     open_panel(&mut harness, "Exposure");
     let slider = egui_kittest::kittest::By::new().role(egui::accesskit::Role::Slider);
     let rect = harness.get(slider).rect();
@@ -733,7 +733,7 @@ fn the_sun_is_dragged_on_its_dome() {
     {
         let app = harness.state_mut();
         light(app, |l| l.sun = true);
-        app.shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
+        app.session.shared.active_object = Some(gw_plugin_api::ActiveObject::Scene);
         // Pointed at the camera, the sun shows over the orbit point.
         light(app, |l| l.point_sun(toward_camera, focus.up_frame));
     }

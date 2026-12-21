@@ -164,7 +164,7 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     assert_eq!(views.len(), 1);
     assert_eq!((views[0].name.as_str(), views[0].pose), ("View 1", saved));
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::View(0))
     );
     // Its row and its header, and its section with the camera.
@@ -208,9 +208,10 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     harness.get_by_label("Delete").click();
     harness.run_steps(2);
     assert!(doc(&harness).views().is_empty());
-    let object = harness.state().shared.active_object;
-    let object = super::super::shared::Shared::active_object(object, doc(&harness));
-    assert_eq!(object, ActiveObject::Layer(0));
+    assert_eq!(
+        harness.state().session.active_object(),
+        Some(ActiveObject::Layer(0))
+    );
 }
 
 /// Where `time` is on the camera path's timeline (its duration `end`): in
@@ -305,7 +306,7 @@ fn paths_and_views_are_picked_in_the_viewport() {
     let at = screen_pos(&harness, mid);
     click_at(&mut harness, at);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Path(0))
     );
     assert_eq!(doc(&harness).selected_count(), 0, "nothing selected");
@@ -313,7 +314,7 @@ fn paths_and_views_are_picked_in_the_viewport() {
     let at = screen_pos(&harness, view.eye);
     click_at(&mut harness, at);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::View(0))
     );
     // The path is drawn by its overlay again from the frame after its
@@ -350,7 +351,7 @@ fn a_keys_camera_is_moved_by_its_handles() {
     click_at(&mut harness, at);
     harness.get_by_label_contains("0.0 /");
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Path(0))
     );
 
@@ -440,7 +441,7 @@ fn a_camera_path_is_keyed_on_its_timeline() {
     );
     assert_eq!(path(&harness).keys[0].pose, first);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Path(0))
     );
     harness.get_by_label_contains("1 key · 10.0 s");

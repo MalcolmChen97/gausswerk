@@ -128,7 +128,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
         kept[0].length()
     );
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Measurement(0))
     );
     // Its row and its header, and its section with the points.
@@ -177,7 +177,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
     );
     assert!(selected(&harness) > 0);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Layer(0))
     );
     // Picking the measurement clears the selection, as picking a part does.
@@ -185,14 +185,15 @@ fn a_kept_measurement_is_an_object_with_handles() {
     harness.run_steps(2);
     assert_eq!(selected(&harness), 0);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Measurement(0))
     );
     // Move has no gizmo for it, and leaves the layer alone.
     key(&mut harness, Key::W, Modifiers::NONE);
     harness.step();
     harness.get_by_label_contains("A measurement isn't moved");
-    let center = screen_pos(&harness, pivot(&harness));
+    let center = pivot(&mut harness);
+    let center = screen_pos(&harness, center);
     drag(
         &mut harness,
         center + egui::vec2(-50.0, 0.0),
@@ -200,7 +201,7 @@ fn a_kept_measurement_is_an_object_with_handles() {
     );
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Measurement(0))
     );
 
@@ -224,16 +225,13 @@ fn a_kept_measurement_is_an_object_with_handles() {
     harness.run_steps(2);
     assert!(doc(&harness).measurements().is_empty());
     assert_eq!(
-        harness.state().shared.active_object,
+        harness.state().session.shared.active_object,
         Some(ActiveObject::Measurement(0))
     );
     // Gone from the document, the active object falls back to the layer.
     assert_eq!(
-        crate::app::shared::Shared::active_object(
-            harness.state().shared.active_object,
-            doc(&harness)
-        ),
-        ActiveObject::Layer(0)
+        harness.state().session.active_object(),
+        Some(ActiveObject::Layer(0))
     );
 }
 

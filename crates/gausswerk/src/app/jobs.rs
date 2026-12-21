@@ -431,7 +431,7 @@ impl super::GausswerkApp {
                     splat_shadow_region: self
                         .environment
                         .shadow_region
-                        .get(doc, || super::framing::scene_sphere(doc, None)),
+                        .get(doc, || gw_session::framing::scene_sphere(doc, None)),
                     ..crate::lighting::to_render(self.lighting(), self.camera.up)
                 };
                 let open = BakeScene {
@@ -460,7 +460,7 @@ impl super::GausswerkApp {
         let shadow_region = self
             .environment
             .shadow_region
-            .get(doc, || super::framing::scene_sphere(doc, None));
+            .get(doc, || gw_session::framing::scene_sphere(doc, None));
         let settings = self.scene_lighting().clone();
         let environment = self.scene_environment().cloned();
         let relight = crate::lighting::relight(
