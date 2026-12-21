@@ -38,7 +38,7 @@ pub const CELLS_PER_RADIUS: f32 = 8.0;
 /// selection is in is interpolated from the eight cell centers around it,
 /// which are at most √3 cells from that cell: with them all at 0, the
 /// selection's own points get weight 1 exactly.
-pub const CORE: f32 = 1.75;
+pub(crate) const CORE: f32 = 1.75;
 
 /// Most cells a field may have. A selection too big for that many cells
 /// of an eighth of the radius gets coarser ones.
@@ -46,7 +46,7 @@ pub const MAX_CELLS: usize = 1 << 23;
 
 /// Most cells along an axis: WebGPU's guaranteed largest 3D texture, which
 /// the preview keeps the field in.
-pub const MAX_AXIS: usize = 2048;
+pub(crate) const MAX_AXIS: usize = 2048;
 
 /// The falloff `w(u)` for `u = d / radius`: 1 at the selection, easing to 0
 /// at the radius (a smoothstep), and its derivative `dw/du`.
@@ -312,7 +312,7 @@ fn envelope(f: &[f32]) -> Vec<f32> {
 
 /// World points covering `doc`'s selection: the selected splats' centers
 /// and points on the selected mesh faces at most `spacing` apart.
-pub fn selection_points(doc: &Document, spacing: f32) -> Vec<Vec3> {
+pub(crate) fn selection_points(doc: &Document, spacing: f32) -> Vec<Vec3> {
     let matrices: Vec<Mat4> = (0..doc.layers().len())
         .map(|l| doc.layer_matrix(l))
         .collect();

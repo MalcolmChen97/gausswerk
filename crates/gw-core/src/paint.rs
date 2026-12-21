@@ -326,7 +326,7 @@ pub struct LayerLook {
 }
 
 /// Each layer's [`LayerLook`].
-pub fn layer_looks(doc: &Document) -> Vec<LayerLook> {
+pub(crate) fn layer_looks(doc: &Document) -> Vec<LayerLook> {
     doc.layers()
         .iter()
         .map(|l| {

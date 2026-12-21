@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use gw_maths::Plane;
 pub use gw_maths::{flat_normal, plane_through};
 
-use crate::{Command, Document, Edit, Trs};
+use crate::{Command, Document, Trs};
 
 /// `v` with its part along `up` (unit) taken out, unit length; `None` if
 /// little is left (`v` within 1° of `up`).
@@ -215,63 +215,10 @@ impl Command for SetUnits {
     }
 }
 
-/// What to do with a length the user says is `meters` long and that
-/// measures `measured` world units.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SetLength {
-    /// Scale the scene to meters (about `center`), which then has 1 unit
-    /// per meter.
-    Rescale,
-    /// Only record the units per meter; nothing moves.
-    UnitsOnly,
-}
-
-/// The edit that gives the scene its real-world scale from a measured
-/// length: `measured` world units are `meters` long. `center` stays put when
-/// rescaling. Returns the edit and the scale factor it applies (1 for
-/// [`SetLength::UnitsOnly`]); `None` for lengths that can't be used.
-pub fn set_length(
-    doc: &Document,
-    measured: f32,
-    meters: f32,
-    center: Vec3,
-    how: SetLength,
-) -> Option<(Edit, f32)> {
-    let usable = |x: f32| x.is_finite() && x > 1e-9;
-    if !usable(measured) || !usable(meters) {
-        return None;
-    }
-    let units = Edit::SetUnits {
-        per_meter: Some(match how {
-            SetLength::Rescale => 1.0,
-            SetLength::UnitsOnly => measured / meters,
-        }),
-    };
-    match how {
-        SetLength::Rescale => {
-            let factor = meters / measured;
-            let scene_move = SceneMove::scale_about(center, factor);
-            if !moved_transforms_valid(doc, &scene_move) {
-                return None;
-            }
-            let edit = Edit::Batch(vec![Edit::MoveScene { scene_move }, units]);
-            Some((edit, factor))
-        }
-        SetLength::UnitsOnly => Some((units, 1.0)),
-    }
-}
-
-/// Whether every layer's transform stays invertible when `scene_move` moves
-/// the scene.
-fn moved_transforms_valid(doc: &Document, scene_move: &SceneMove) -> bool {
-    let moved = SetLayerTransforms::moving(doc, scene_move, "");
-    moved.changes.iter().all(|(_, _, t)| t.is_valid())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AddLayer, History, Layer, Named, SplatCloud};
+    use crate::{AddLayer, Layer, SplatCloud};
 
     /// Two layers, one with a turned, non-uniformly scaled transform.
     fn two_layers() -> Document {
@@ -382,42 +329,5 @@ mod tests {
         cmd.revert(&mut doc);
         let after: Vec<Trs> = doc.layers().iter().map(|l| l.transform).collect();
         assert_eq!(before, after);
-    }
-
-    #[test]
-    fn setting_a_length_rescales_about_its_center() {
-        let mut doc = two_layers();
-        let (a, b) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 4.0, 0.0));
-        let center = (a + b) / 2.0;
-        // 4 units are 2 m: everything halves, the center stays.
-        let (edit, factor) =
-            set_length(&doc, a.distance(b), 2.0, center, SetLength::Rescale).unwrap();
-        assert_eq!(factor, 0.5);
-        let point = Vec3::new(0.5, -1.0, 4.0);
-        let world_before = world_points(&doc, point);
-        let history = &mut History::default();
-        let named = Named::new("Set Length", edit, &doc);
-        assert_eq!(history.apply(&mut doc, named), Ok(true));
-        assert_eq!(doc.units_per_meter(), Some(1.0));
-        for (moved, world) in world_points(&doc, point).iter().zip(&world_before) {
-            let expected = center + (*world - center) * 0.5;
-            assert!(moved.abs_diff_eq(expected, 1e-4), "{moved} vs {expected}");
-        }
-        history.undo(&mut doc);
-        assert_eq!(doc.units_per_meter(), None);
-        assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
-    }
-
-    #[test]
-    fn setting_a_length_can_only_record_units() {
-        let mut doc = two_layers();
-        let (edit, factor) = set_length(&doc, 4.0, 2.0, Vec3::ZERO, SetLength::UnitsOnly).unwrap();
-        assert_eq!(factor, 1.0);
-        let named = Named::new("Set Length", edit, &doc);
-        assert_eq!(History::default().apply(&mut doc, named), Ok(true));
-        assert_eq!(doc.units_per_meter(), Some(2.0));
-        assert_eq!(doc.layers()[0].transform, Trs::IDENTITY);
-        assert!(set_length(&doc, 0.0, 2.0, Vec3::ZERO, SetLength::Rescale).is_none());
-        assert!(set_length(&doc, 4.0, f32::NAN, Vec3::ZERO, SetLength::Rescale).is_none());
     }
 }

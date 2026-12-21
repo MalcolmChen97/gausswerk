@@ -75,6 +75,14 @@ only.
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer
   (`Splats::Layer`, `Faces::Layer`) to change another one's.
+- **Breaking: `gw_core` has fewer public items**: those only it used are private
+  (`attributes::{Evaluator, format_significant, hsv, top_eigenvalues}`, `color::linear_to_srgb`,
+  `layer::bake_color`, `mesh::smooth_normals`, `paint::layer_looks`, `sh_bands::highest_band`,
+  `soft::selection_points`, `capture::depth::unpack_normal` and some constants): copy what you
+  used. `scene_setup::set_length` is gone: put an `Edit::MoveScene` and an `Edit::SetUnits` in
+  an `Edit::Batch`.
+- **Breaking: `gw_core::soft::SoftField::new` takes the selection's layer** as its third
+  argument, and `SoftField` has it as `layer`: the field moves that layer alone.
 - `Registry::register` returns the plugin's `PluginKey` (also in `PluginInfo::key`), and
   `Registry::unregister(key)` takes the plugin out again with all it registered (frame hooks
   too), returning an `Unregistered` that maps indices kept into the registry's lists, and

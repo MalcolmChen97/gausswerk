@@ -16,7 +16,7 @@ use super::depth::{EDGE_STEP, MIN_FACING, NO_NORMAL, PriorPixel, ViewMap, pack_n
 
 /// Refit priors further off the splats' depth than this (median relative
 /// error) are dropped.
-pub const MAX_ERROR: f32 = 0.05;
+pub(crate) const MAX_ERROR: f32 = 0.05;
 /// Pixels with both the splats' and the prior's depth needed to refit.
 const MIN_SAMPLES: usize = 200;
 /// At most this many of them are used for the affine fit.
@@ -250,7 +250,7 @@ impl ViewMap {
 
 /// A view's normal prior is dropped if the median cosine of its normals to
 /// those of the splats' depth is lower than this.
-pub const MIN_NORMAL_AGREEMENT: f32 = 0.7;
+pub(crate) const MIN_NORMAL_AGREEMENT: f32 = 0.7;
 
 /// A smooth factor over an image: per region the median ratio of the
 /// splats' depth to the fitted prior, regions without enough samples filled

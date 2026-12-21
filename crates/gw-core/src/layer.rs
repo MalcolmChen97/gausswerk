@@ -189,7 +189,7 @@ impl Layer {
 }
 
 /// Bakes a color matrix and opacity factor into the splats at `indices`.
-pub fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3, opacity: f32) {
+pub(crate) fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3, opacity: f32) {
     let n = cloud.sh_rest_count;
     let per_channel = n / 3;
     let gray = Vec3::splat(0.5);

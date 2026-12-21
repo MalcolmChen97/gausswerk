@@ -97,8 +97,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   `..` from that; an enum the app hands plugins that may grow is `#[non_exhaustive]`,
   with what plugins need per kind as methods in the API crate (where matches stay
   exhaustive); enums plugins hand the app stay unmarked, so the app's matches stay
-  exhaustive. `scripts/semver.sh` (in CI and `check.sh`) compares the API and the kit
-  with the last release: a change that breaks plugins needs a `**Breaking: ...**` line
+  exhaustive. `scripts/semver.sh` (in CI and `check.sh`) compares the API, the kit and
+  what the API re-exports (gw-core, gw-maths, egui's version, ...) with the last release: an
+  item of gw-core that only gw-core uses is `pub(crate)`, and a change that breaks plugins needs a `**Breaking: ...**` line
   under CHANGELOG.md's Unreleased, Plugin API, saying what to change.
 - Heavy per-splat work (selection by brush/box/sphere, filters) should be done in GPU compute shaders.
 - Plugins: compile-time crates, toggled by Cargo features, plus sandboxed WebAssembly

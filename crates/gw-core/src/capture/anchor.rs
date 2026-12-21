@@ -98,7 +98,7 @@ pub const MIN_SAMPLES: usize = 20;
 
 /// Fits with a larger median relative error than this aren't anchors: the
 /// prior is broken for that image (or the image barely sees the points).
-pub const MAX_ERROR: f32 = 0.1;
+pub(crate) const MAX_ERROR: f32 = 0.1;
 
 /// Fits an image's anchor: RANSAC over pairs of samples (sparse points can be
 /// mismatched, and the prior is wrong at edges), then least squares on the

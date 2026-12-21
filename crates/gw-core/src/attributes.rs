@@ -266,7 +266,7 @@ impl Attribute {
 
 /// `value` with about `digits` significant digits, without an exponent for
 /// everyday magnitudes.
-pub fn format_significant(value: f32, digits: i32) -> String {
+pub(crate) fn format_significant(value: f32, digits: i32) -> String {
     if value == 0.0 || !value.is_finite() {
         return format!("{value}");
     }
@@ -403,7 +403,7 @@ impl SplatValues {
 
 /// Works out splats' attributes. Built once per document state, as it
 /// gathers the layers' transforms and colors.
-pub struct Evaluator<'a> {
+pub(crate) struct Evaluator<'a> {
     doc: &'a Document,
     layers: Vec<LayerInfo>,
     references: References,
@@ -417,7 +417,7 @@ struct LayerInfo {
 }
 
 impl<'a> Evaluator<'a> {
-    pub fn new(doc: &'a Document, references: References) -> Self {
+    pub(crate) fn new(doc: &'a Document, references: References) -> Self {
         let layers = doc
             .layers()
             .iter()
@@ -436,7 +436,7 @@ impl<'a> Evaluator<'a> {
     }
 
     /// Splat `i`'s attributes.
-    pub fn values(&self, i: usize) -> SplatValues {
+    pub(crate) fn values(&self, i: usize) -> SplatValues {
         let cloud = self.doc.splats();
         let layer = &self.layers[self.doc.layer_of()[i] as usize];
         let mut v = [0.0; Attribute::COUNT];
@@ -506,7 +506,7 @@ pub fn view_dependence(rest: impl ExactSizeIterator<Item = f32> + Clone, color: 
 }
 
 /// HSV of a display color: hue in degrees, saturation and value 0..1.
-pub fn hsv(rgb: Vec3) -> [f32; 3] {
+pub(crate) fn hsv(rgb: Vec3) -> [f32; 3] {
     let max = rgb.max_element();
     let min = rgb.min_element();
     let chroma = max - min;
@@ -563,7 +563,7 @@ pub fn lab_distance(a: Vec3, b: Vec3, lightness: f32) -> f32 {
 /// upper triangle (xx, xy, xz, yy, yz, zz), for a covariance (positive
 /// semi-definite). Exact for these two even when the third is tiny, which
 /// a covariance stored in f32 can't resolve anyway.
-pub fn top_eigenvalues([a, b, c, d, e, f]: [f32; 6]) -> (f32, f32) {
+pub(crate) fn top_eigenvalues([a, b, c, d, e, f]: [f32; 6]) -> (f32, f32) {
     let trace = a + d + f;
     let q = trace / 3.0;
     let p1 = b * b + c * c + e * e;

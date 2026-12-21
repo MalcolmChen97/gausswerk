@@ -12,13 +12,13 @@ use glam::{DVec2, DVec3, Mat4, Vec3};
 use super::{Capture, Lens, Pose, View};
 
 /// Pixels at least this covered can be surface ([`ViewDepth::solid`]).
-pub const SOLID_ALPHA: f32 = 0.9;
+pub(crate) const SOLID_ALPHA: f32 = 0.9;
 
 /// A solid pixel's depth may differ from its neighbours' by at most this
 /// (relative): bigger steps are edges, where the expected depth is a blend
 /// of the two sides. At the map sizes used (a few hundred pixels across, a
 /// pixel ~0.25°), a surface tilted 80° away steps ~2.5 % per pixel.
-pub const EDGE_STEP: f32 = 0.05;
+pub(crate) const EDGE_STEP: f32 = 0.05;
 
 /// The pinhole camera a view is drawn with: pixels as COLMAP has them
 /// (the image spans `0..width`, pixel centers at +0.5), OpenCV axes.
@@ -500,7 +500,7 @@ pub fn pack_normal(n: Vec3) -> u32 {
 }
 
 /// The unit vector [`pack_normal`] packed, `None` for [`NO_NORMAL`].
-pub fn unpack_normal(packed: u32) -> Option<Vec3> {
+pub(crate) fn unpack_normal(packed: u32) -> Option<Vec3> {
     if packed == NO_NORMAL {
         return None;
     }

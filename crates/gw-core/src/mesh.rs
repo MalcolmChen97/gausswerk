@@ -344,7 +344,7 @@ impl std::fmt::Debug for Primitive {
 }
 
 /// Area-weighted vertex normals of an indexed triangle list.
-pub fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
+pub(crate) fn smooth_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> {
     let mut sums = vec![Vec3::ZERO; positions.len()];
     for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| Vec3::from(positions[i as usize]));

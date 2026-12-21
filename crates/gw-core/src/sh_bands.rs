@@ -50,7 +50,7 @@ fn band_of(q: usize) -> u8 {
 
 /// The highest band with a non-zero coefficient among one splat's SH rest
 /// coefficients (channel-major, as in [`crate::SplatCloud::sh_rest`]), 0 if none.
-pub fn highest_band(rest: &[f32]) -> u8 {
+pub(crate) fn highest_band(rest: &[f32]) -> u8 {
     let per = rest.len() / 3;
     (0..per)
         .rev()

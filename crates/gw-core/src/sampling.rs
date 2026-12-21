@@ -5,7 +5,7 @@ use glam::Vec3;
 
 /// The golden angle, π (3 − √5) radians: points turned by it one after
 /// another never line up into rows or spokes.
-pub const GOLDEN_ANGLE: f32 = 2.399_963_2;
+pub(crate) const GOLDEN_ANGLE: f32 = 2.399_963_2;
 
 /// SplitMix64's finalizer: every bit of `z` moves every bit out, so close
 /// inputs (counters, cell keys) give unrelated outputs.

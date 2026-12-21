@@ -108,7 +108,11 @@ when the API only grows:
   without a `_` arm.
 - **Structs the app hands you** (the contexts, the settings) may gain fields: read them
   by name, and destructure them only with `..`.
-- `gw_core` is re-exported whole, and changes more often than the API.
+- **The crates the API re-exports are part of it.** `gw_core` is re-exported whole, and
+  changes more often than the API; CHANGELOG.md lists what breaks in it too. `egui`, `glam`,
+  `egui_phosphor`, `transform_gizmo_egui`, `serde` and `serde_json` come at the app's
+  versions: a release that moves to a breaking one (egui 0.36 to 0.37) says so as a breaking
+  change, and your code follows egui's own changelog.
 
 ## What you can register
 
