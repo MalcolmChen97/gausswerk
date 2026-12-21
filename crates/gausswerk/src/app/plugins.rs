@@ -239,6 +239,41 @@ mod tests {
     use std::path::Path;
     use std::process::Command;
 
+    /// No component the repo keeps names the home folder of whoever built it:
+    /// panic messages hold their source files' full paths, unless the build
+    /// maps them (`remap` in `scripts/sync.sh`). Only the builder's own run
+    /// can tell, as only there is it the home folder. Skipped without git.
+    #[test]
+    fn kept_components_leave_out_the_builders_home() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let listing = Command::new("git")
+            .current_dir(&root)
+            .args(["ls-files", "--", "*.wasm"])
+            .output();
+        let (Ok(listing), Some(home)) = (listing, std::env::home_dir()) else {
+            eprintln!("no git or no home folder: the kept components aren't checked");
+            return;
+        };
+        // Compilers write a Windows path with either slash, in either case.
+        let plain = |bytes: &[u8]| -> Vec<u8> {
+            let slash = |b: &u8| if *b == b'\\' { b'/' } else { *b };
+            bytes
+                .iter()
+                .map(slash)
+                .map(|b| b.to_ascii_lowercase())
+                .collect()
+        };
+        let home = plain(format!("{}/", home.display()).as_bytes());
+        for file in String::from_utf8_lossy(&listing.stdout).lines() {
+            let bytes = plain(&std::fs::read(root.join(file)).expect("a kept component"));
+            assert!(
+                !bytes.windows(home.len()).any(|part| part == home),
+                "{file} names your home folder: build it with the flags of `remap` in \
+                 scripts/sync.sh (Go: GOFLAGS=-trimpath)"
+            );
+        }
+    }
+
     /// Each sandboxed plugin built into the app (a `plugins/<name>` whose
     /// Cargo.toml says `built-in = true`) was built from its files as they
     /// are: the list `scripts/sync.sh` wrote beside the component holds

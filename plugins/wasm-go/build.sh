@@ -10,6 +10,9 @@ cd "$(dirname "$0")"
 mkdir -p wit/deps
 cp ../../crates/gw-plugin-wasm/wit/gausswerk.wit wit/deps/
 
+# Without the builder's folders, which panic traces would name.
+export GOFLAGS=-trimpath
+
 # The bindings (wit_exports.go and the gausswerk_plugin_* packages), then the
 # component, then its manifest.
 componentize-go -d wit -w gausswerk:go-example/plugin bindings

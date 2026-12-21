@@ -44,10 +44,22 @@ sources() {
     | LC_ALL=C sort
 }
 
+# Flags that leave the builder's folders out of a component, whose panic messages name
+# their source files by full path: the home folder (toolchain, crates) reads `~`, the
+# repo `.`. rustc takes the last prefix that matches, so the repo's comes after. Split by
+# cargo's separator, as a folder's name may have a space.
+remap() {
+  local home=$HOME repo=$PWD
+  if command -v cygpath >/dev/null; then
+    home=$(cygpath -w "$home") repo=$(cygpath -w "$repo")
+  fi
+  printf -- '--remap-path-prefix=%s=~\x1f--remap-path-prefix=%s=.' "$home" "$repo"
+}
+
 build() {
   local name=$1 crate out=crates/gausswerk/plugins
   crate=$(sed -n 's/^name = "\(.*\)"/\1/p' "plugins/$name/Cargo.toml" | head -n 1 | tr - _)
-  cargo build --quiet --release --target wasm32-wasip2 --manifest-path "plugins/$name/Cargo.toml"
+  CARGO_ENCODED_RUSTFLAGS=$(remap) cargo build --quiet --release --target wasm32-wasip2 --manifest-path "plugins/$name/Cargo.toml"
   mkdir -p "$out"
   cp "plugins/$name/target/wasm32-wasip2/release/$crate.wasm" "$out/$name.wasm"
   sources "$name" | while read -r f; do echo "$(git hash-object "$f") $f"; done > "$out/$name.sources"
