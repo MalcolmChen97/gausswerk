@@ -20,8 +20,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   file's path).
 - The active object outlined in the viewport with its name when it has no handles: only a mesh
   node is today, not a layer.
-- Several active objects at once (the grammar's sections showing "–" for values that differ):
-  see Selection, several active layers.
 - Ask a few people who have never used Gausswerk to go through the first-run flow
   (`docs/ux-grammar.md`, "Testing the grammar").
 
@@ -57,7 +55,7 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 
 ## Layers
 
-- Groups and multi-select (deferred).
+- Groups (deferred). Several active layers are under Selection.
 
 ## Scene setup
 
@@ -65,8 +63,7 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 - Draw the cut part ghosted while cropping.
 - Snap Measure to mesh vertices.
 - Kept measurements: Set length from one (its section), fitting a kept plane again where its
-  point is dragged (it keeps its normal), adding and removing a chain's points, and
-  sandboxed plugins keeping them (`sandboxed-plugin-gaps.md`).
+  point is dragged (it keeps its normal), and adding and removing a chain's points.
 - Crops on mesh layers.
 - Reference planes kept in the document (named, shown, saved in `.gwproj`, in world or
   layer space), made with `PlanePicker` and shared by tools: a plane crop (a half-space),
@@ -119,12 +116,9 @@ Docs: `docs/plugins.md`.
     example then.
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- Sandboxed plugins have no views job (`run_view_job`). A job
-  asks the GPU through the plugin's own instance: its end, heard in `answered`, which
-  can ask for hits and values.
-- A step kept open across calls (`sandboxed-plugin-gaps.md`, `open-preview`): edits
-  that can be replaced until committed, previewed by kind, in place of `PreviewTransform`, `PreviewLattice` and `PreviewLayer`,
-  natively too.
+- The step kept open across calls that sandboxed plugins are to get
+  (`sandboxed-plugin-gaps.md`, `open-preview`), natively too, in place of
+  `PreviewTransform`, `PreviewLattice` and `PreviewLayer`.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
 - Stable layer ids, if naming layers by index proves awkward for plugins. Splats are
@@ -149,7 +143,8 @@ Docs: `docs/plugins.md`.
 
 - The selection lies in the active layer (`ux-grammar.md`, the outliner). Left: Delete with a
   part selected (a crop volume, a node) removes it; several active layers (Ctrl+click rows) for
-  cleanup across overlapping layers, if one at a time proves slow; each layer keeping its own
+  cleanup across overlapping layers, if one at a time proves slow (their sections then show
+  "–" for values that differ); each layer keeping its own
   selection while another is active (every reader of the flags would then need the active
   layer: counts, commands, the GPU's highlight and filters).
 
@@ -226,7 +221,6 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
   target of their own would save that.
 - Render Image's views drawn in tiles past the GPU's largest texture, and with more samples
   (supersampled) for smoother edges.
-- Sandboxed plugins can't render or save pictures (`docs/design/sandboxed-plugin-gaps.md`).
 
 ## File formats
 
@@ -244,8 +238,6 @@ The draw is the biggest part (`render_bench` prints its triangles and fragments;
 `UNCHUNKED=1` draws without leaving out the pixels already opaque): at high resolutions
 the blending of the fragments in front, at low ones taking in the triangles.
 
-- Splats added to a layer that exists (none do yet: new splats come as a layer) would
-  stay in the order they came in until the scene is opened again.
 - The main draw's vertex output carries what only the other passes use (`screen`, `id`
   in `VsOut`), and interpolates the color and depth, which are the same over a triangle
   (`@interpolate(flat)`): a few percent of the draw in a trial.
@@ -254,14 +246,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 ### Other
 
-- DX12 with FXC: every shader builds (`fxc_tests` keeps it so), but FXC is slow on the big
-  ones (`cs_project` and the splat vertex shader) at start-up. wgpu's default
-  `Dx12Compiler::Auto` already uses a `dxcompiler.dll` found next to the exe: ship it
-  (v1.8.2502+, with its notice) in the Windows release zip, or use wgpu's `static-dxc`.
-  Low priority: wgpu picks Vulkan first, which every GPU driver installs, so only machines
-  without one (VMs, the basic display driver) land on DX12. The DLL is 22 MB, and DXC's
-  release zip holds a Microsoft licence (`LICENSE-MS.txt`) beside the NCSA one without saying
-  which files it covers: check that before shipping.
+- DX12 (only machines without Vulkan land on it) is slow to start: FXC takes long on the big
+  shaders. Ship a `dxcompiler.dll` (v1.8.2502+, 22 MB) next to the exe, which wgpu picks up,
+  or use its `static-dxc`; check first which files DXC's `LICENSE-MS.txt` covers.
 - Fewer full CPU passes per edit on huge scenes: they run in parallel now, but the
   single-threaded web build still does them on one thread.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
@@ -297,7 +284,6 @@ the blending of the fragments in front, at low ones taking in the triangles.
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).
-  - Sandboxed plugins on the web: in place, with what's left under Plugin API above.
 
 ## Editing tools
 

@@ -90,6 +90,7 @@ trunk serve --open
 | Crate | Purpose |
 |---|---|
 | `gw-core` | Splat data model, layers, selection, commands/undo. No GPU or UI dependencies. |
+| `gw-maths` | The maths plugins of both kinds share: planes, angles, lengths as text. |
 | `gw-io` | Import/export: PLY (plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read), projects, glTF (with splats), OBJ, COLMAP. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU sort, meshes. |
 | `gw-plugin-api` | Plugin traits and registry — the extension surface. |
@@ -97,7 +98,7 @@ trunk serve --open
 | `plugins/*` | The built-in tools and panels: a plugin crate each, written against the plugin API only. |
 | `ops/*` | Headless algorithms more than their plugin runs (meshing, decimation, collision). |
 | `gw-plugin-example` | A small plugin to start new ones from (`cargo run -p gausswerk --example with_plugin`). |
-| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (`--features wasm-plugins`). |
+| `gw-plugin-wasm` | Sandboxed plugins: WebAssembly components loaded at start-up (feature `wasm-plugins`, which the default build includes). |
 | `gw-session` | The editing session: the open document, its undo history and what happened to it, without a window. |
 | `gw-threads` | Background work on threads, or Web Workers on the web. |
 | `gausswerk` | The app shell (native + web entry points). |

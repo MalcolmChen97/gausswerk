@@ -132,7 +132,9 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 5. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
 6. **GPU views** of the splats from given cameras, color or depth, as a job
-   (`run_view_job`). Design. Users: lighting, capture, splats-to-mesh.
+   (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
+   heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
+   splats-to-mesh.
 7. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog; a splat format's neighbouring files (`read-with`, e.g. SOG's `meta.json`).
    Design. Users: capture, lighting, splats-to-mesh, formats.
