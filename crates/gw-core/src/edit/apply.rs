@@ -81,6 +81,7 @@ pub(crate) fn apply(doc: &mut Document, name: &str, edit: Edit) -> Made {
     reason = "one arm per kind of edit, each a few lines: split, they'd only move apart"
 )]
 fn make(doc: &Document, name: &str, edit: Edit) -> Made {
+    edit.check()?;
     Ok(match edit {
         Edit::Select { splats, mode } => {
             let members = Members::of(doc, &splats)?;
@@ -125,12 +126,6 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Made {
             boxed(SetSplats::rewrite(name, doc, &splats, values)?)
         }
         Edit::MoveSelection { delta, soft } => {
-            if !delta.is_finite() {
-                return Err(EditError::Invalid("a move must be finite"));
-            }
-            if soft.is_some_and(|r| !(r.is_finite() && r > 0.0)) {
-                return Err(EditError::Invalid("a soft radius must be positive"));
-            }
             let field = soft
                 .and_then(|radius| SoftField::around_selection(doc, radius))
                 .map(Arc::new);
@@ -176,15 +171,15 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Made {
             change.command(doc, name, layer)?
         }
         Edit::MoveScene { scene_move } => move_scene(doc, name, &scene_move)?,
-        Edit::AddMeasurement { measurement } => lists::add(doc, name, measurement)?,
+        Edit::AddMeasurement { measurement } => lists::add(doc, name, measurement),
         Edit::ChangeMeasurement { index, measurement } => {
             lists::change(doc, name, index, measurement)?
         }
         Edit::RemoveMeasurement { index } => lists::remove::<Measurement>(doc, name, index)?,
-        Edit::AddView { view } => lists::add(doc, name, view)?,
+        Edit::AddView { view } => lists::add(doc, name, view),
         Edit::ChangeView { index, view } => lists::change(doc, name, index, view)?,
         Edit::RemoveView { index } => lists::remove::<SavedView>(doc, name, index)?,
-        Edit::AddPath { path } => lists::add(doc, name, path)?,
+        Edit::AddPath { path } => lists::add(doc, name, path),
         Edit::ChangePath { index, path } => lists::change(doc, name, index, path)?,
         Edit::RemovePath { index } => lists::remove::<CameraPath>(doc, name, index)?,
         Edit::SetLighting { lighting } => set_value(
@@ -200,9 +195,6 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Made {
             Document::set_environment,
         ),
         Edit::SetUnits { per_meter } => {
-            if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
-                return Err(EditError::Invalid("units per meter must be positive"));
-            }
             let old = doc.units_per_meter();
             set_value(name, old, per_meter, Document::set_units_per_meter)
         }
@@ -222,9 +214,6 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Made {
             weights,
             paint,
         } => {
-            if splats.len() != weights.len() {
-                return Err(EditError::Invalid("painting needs a weight per splat"));
-            }
             if let Some(&bad) = splats.iter().find(|&&i| i as usize >= doc.splats().len()) {
                 return Err(EditError::NoSplat(bad));
             }
@@ -256,9 +245,6 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Made {
             check_layer(doc, layer)?;
             if doc.layers()[layer].is_mesh() {
                 return Err(EditError::NotSplats(layer));
-            }
-            if keep > 3 {
-                return Err(EditError::Invalid("there are 4 SH bands, 0 to 3"));
             }
             Some(Box::new(ReduceShBands::new(layer, keep)))
         }
@@ -294,9 +280,6 @@ fn add_layer(
         NewLayer::Splats(cloud) => (Layer::new(layer_name), Some(cloud)),
         NewLayer::Mesh(scene) => (Layer::mesh(layer_name, scene), None),
     };
-    if layer.name.trim().is_empty() {
-        return Err(EditError::Invalid("a layer's name can't be empty"));
-    }
     for change in settings {
         change.set(&mut layer, index)?;
     }
@@ -309,15 +292,6 @@ fn add_layer(
 /// The command that moves the whole scene by `scene_move`: its layers,
 /// measurements, saved views and camera paths.
 fn move_scene(doc: &Document, name: &str, scene_move: &SceneMove) -> Made {
-    if !(scene_move.rotation.is_finite()
-        && scene_move.translation.is_finite()
-        && scene_move.scale.is_finite()
-        && scene_move.scale > 0.0)
-    {
-        return Err(EditError::Invalid(
-            "a scene's move must be finite, its scale positive",
-        ));
-    }
     let layers = SetLayerTransforms::moving(doc, scene_move, name);
     if layers.changes.iter().any(|(_, _, t)| !t.is_valid()) {
         return Err(EditError::Invalid(

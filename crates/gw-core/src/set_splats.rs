@@ -4,6 +4,7 @@
 use rayon::prelude::*;
 
 use crate::cloud::SplatsMut;
+use crate::edit::ensure;
 use crate::{Command, Document, EditError, SplatCloud, convert_sh_rest};
 
 /// New values for some splats, a list per kind of value, stored as
@@ -61,18 +62,23 @@ impl SetSplats {
         Self::of(name, doc, splats, values, kept)
     }
 
-    /// For the splats among `splats` that `set` takes.
+    /// For the splats among `splats` that `set` takes, `values` checked
+    /// with the edit ([`SplatValues::check`]).
     fn of(
         name: &str,
         doc: &Document,
         splats: &[u32],
-        values: SplatValues,
+        mut values: SplatValues,
         set: impl Fn(usize) -> bool + Sync,
     ) -> Result<Option<Self>, EditError> {
-        let values = checked(values, splats.len())?;
         let len = doc.splats().len();
         if let Some(&bad) = splats.par_iter().find_any(|&&i| i as usize >= len) {
             return Err(EditError::NoSplat(bad));
+        }
+        for q in values.rotations.iter_mut().flatten() {
+            if let Some(length) = length(q) {
+                *q = q.map(|c| c / length);
+            }
         }
         let n = doc.splats().sh_rest_count;
         // Most edits name each splat once, in order, all of them taken:
@@ -117,6 +123,36 @@ impl SetSplats {
 }
 
 impl SplatValues {
+    /// `Err` unless each list it holds has a value per splat of `n`, all
+    /// finite, its rotations with a length.
+    pub(crate) fn check(&self, n: usize) -> Result<(), EditError> {
+        fn fits<const N: usize>(list: &Option<Vec<[f32; N]>>, n: usize) -> bool {
+            list.as_ref()
+                .is_none_or(|l| l.len() == n && l.as_flattened().iter().all(|x| x.is_finite()))
+        }
+        let flat_fits = |list: &Option<Vec<f32>>, n: usize| {
+            list.as_ref()
+                .is_none_or(|l| l.len() == n && l.iter().all(|x| x.is_finite()))
+        };
+        ensure(
+            fits(&self.positions, n)
+                && fits(&self.scales, n)
+                && fits(&self.rotations, n)
+                && flat_fits(&self.opacities, n)
+                && fits(&self.sh_dc, n)
+                && flat_fits(&self.sh_rest, n * self.sh_rest_count),
+            "each list of values needs a finite value per splat",
+        )?;
+        ensure(
+            self.sh_rest.is_none() || [0, 9, 24, 45].contains(&self.sh_rest_count),
+            "there are 0, 9, 24 or 45 higher SH coefficients per splat",
+        )?;
+        ensure(
+            self.rotations.iter().flatten().all(|q| length(q).is_some()),
+            "a rotation can't be of zero length",
+        )
+    }
+
     /// The values of `cloud`'s splats `indices`, a row each, of the kinds
     /// `kinds` holds.
     fn read(cloud: &SplatCloud, indices: &[u32], kinds: &SplatValues) -> SplatValues {
@@ -195,44 +231,10 @@ impl SplatValues {
     }
 }
 
-/// `values` if each list it holds has a value per splat of `n`, all
-/// finite, its rotations normalized.
-fn checked(mut values: SplatValues, n: usize) -> Result<SplatValues, EditError> {
-    fn fits<T: AsRef<[f32]>>(list: &Option<Vec<T>>, n: usize) -> bool {
-        list.as_ref().is_none_or(|l| {
-            l.len() == n && l.iter().all(|v| v.as_ref().iter().all(|x| x.is_finite()))
-        })
-    }
-    let finite_rest = values.sh_rest.as_ref().is_none_or(|rest| {
-        rest.len() == n * values.sh_rest_count && rest.iter().all(|x| x.is_finite())
-    });
-    let lists_fit = fits(&values.positions, n)
-        && fits(&values.scales, n)
-        && fits(&values.rotations, n)
-        && values
-            .opacities
-            .as_ref()
-            .is_none_or(|o| o.len() == n && o.iter().all(|x| x.is_finite()))
-        && fits(&values.sh_dc, n)
-        && finite_rest;
-    if !lists_fit {
-        return Err(EditError::Invalid(
-            "each list of values needs a finite value per splat",
-        ));
-    }
-    if values.sh_rest.is_some() && ![0, 9, 24, 45].contains(&values.sh_rest_count) {
-        return Err(EditError::Invalid(
-            "there are 0, 9, 24 or 45 higher SH coefficients per splat",
-        ));
-    }
-    for q in values.rotations.iter_mut().flatten() {
-        let length = q.iter().map(|c| c * c).sum::<f32>().sqrt();
-        if !(length > 1e-12 && length.is_finite()) {
-            return Err(EditError::Invalid("a rotation can't be of zero length"));
-        }
-        *q = q.map(|c| c / length);
-    }
-    Ok(values)
+/// A quaternion's length; `None` if it can't be normalized.
+fn length(q: &[f32; 4]) -> Option<f32> {
+    let length = q.iter().map(|c| c * c).sum::<f32>().sqrt();
+    (length > 1e-12 && length.is_finite()).then_some(length)
 }
 
 impl Command for SetSplats {

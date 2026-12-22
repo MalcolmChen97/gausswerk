@@ -101,6 +101,22 @@ fn indices_past_the_end_are_left_out_with_their_values() {
 }
 
 #[test]
+fn an_edit_no_document_could_take_is_refused_when_its_asked_for() {
+    let mut state = EditState::new(usize::MAX);
+    state.open = true;
+    let merge = |members: Vec<u32>| Edit::MergeSplats {
+        splats: members,
+        sizes: vec![2, 1],
+        weights: vec![1.0; 3],
+        merged: into_cloud(checked(splats(2), 2, 0, true).unwrap(), 2),
+    };
+    let twice = state.push("Merge".into(), merge(vec![0, 1, 0]), 0);
+    assert_eq!(twice, Err("a splat can be in one group only".into()));
+    assert!(state.edits.is_empty());
+    assert_eq!(state.push("Merge".into(), merge(vec![0, 1, 2]), 0), Ok(()));
+}
+
+#[test]
 fn a_calls_edits_are_one_step_named_by_its_one_edit_or_the_call() {
     let hide = || {
         labeled(

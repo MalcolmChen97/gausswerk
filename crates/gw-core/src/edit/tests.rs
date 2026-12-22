@@ -775,6 +775,38 @@ fn set_splats_sets_the_selectable_ones_the_last_values_named_winning() {
 }
 
 #[test]
+fn values_no_document_could_take_are_told_without_one() {
+    let bad = [
+        Edit::SetUnits {
+            per_meter: Some(0.0),
+        },
+        Edit::MoveSelection {
+            delta: Mat4::IDENTITY,
+            soft: Some(-1.0),
+        },
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Name(" ".into()),
+        },
+        Edit::MergeSplats {
+            splats: vec![3, 1, 3],
+            sizes: vec![2, 1],
+            weights: vec![1.0; 3],
+            merged: cloud(2, 0.0),
+        },
+    ];
+    for edit in bad {
+        assert!(edit.check().is_err(), "{edit:?}");
+        let batch = Edit::Batch(vec![Edit::SetUnits { per_meter: None }, edit]);
+        assert!(batch.check().is_err(), "{batch:?}");
+        let mut doc = doc();
+        assert!(apply(&mut History::default(), &mut doc, "t", batch).is_err());
+    }
+    // A layer that isn't there takes a document to tell.
+    assert_eq!(Edit::RemoveLayer { layer: 99 }.check(), Ok(()));
+}
+
+#[test]
 fn a_batch_is_one_step_whose_parts_see_the_ones_before() {
     let mut doc = doc();
     let h = &mut History::default();

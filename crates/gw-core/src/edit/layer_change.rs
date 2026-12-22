@@ -76,7 +76,8 @@ impl LayerChange {
         Ok(Batch::of(name, commands.into_iter().flatten().collect()))
     }
 
-    /// Sets the part on `layer`, which is (or will be) layer `index`.
+    /// Sets the part, checked with its edit, on `layer`, which is (or will
+    /// be) layer `index`.
     pub(super) fn set(self, layer: &mut Layer, index: usize) -> Result<(), EditError> {
         let splats_only = |layer: &Layer| {
             if layer.is_mesh() {
@@ -86,25 +87,14 @@ impl LayerChange {
             }
         };
         match self {
-            Self::Name(name) if name.trim().is_empty() => {
-                return Err(EditError::Invalid("a layer's name can't be empty"));
-            }
             Self::Name(name) => layer.name = name,
             Self::Visible(visible) => layer.visible = visible,
-            Self::Transform(t) if !t.is_valid() => {
-                return Err(EditError::Invalid("a layer's transform must be invertible"));
-            }
             Self::Transform(t) => layer.transform = t,
             Self::Adjust(adjust) => layer.adjust = adjust,
             Self::ContactShadows(settings) => layer.contact_shadows = settings,
             Self::Relit(relit) => layer.relit = relit,
             Self::CapturedLight(light) => {
                 splats_only(layer)?;
-                if !(light.is_finite() && light > 0.0) {
-                    return Err(EditError::Invalid(
-                        "a layer's captured light must be above 0",
-                    ));
-                }
                 layer.captured_light = light;
             }
             Self::LightBaked(baked) => {
@@ -127,9 +117,6 @@ impl LayerChange {
             }
             Self::NodeVisible { node, visible } => {
                 scene_node(layer, index, node)?.visible = visible
-            }
-            Self::NodeTransform { local, .. } if !local.is_finite() => {
-                return Err(EditError::Invalid("a node's transform must be finite"));
             }
             Self::NodeTransform { node, local } => scene_node(layer, index, node)?.local = local,
         }

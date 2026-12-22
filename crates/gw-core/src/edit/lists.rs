@@ -1,7 +1,7 @@
 //! The scene's lists of objects: its measurements, saved views and camera
 //! paths, each changed by edits that add, change and remove one.
 
-use super::{EditError, Made};
+use super::{EditError, Made, ensure};
 use crate::camera_path::CameraPath;
 use crate::measure::Measurement;
 use crate::saved_view::SavedView;
@@ -129,16 +129,14 @@ impl<T: Listed> SetList<T> {
 }
 
 /// The command that adds `item` after the others.
-pub(super) fn add<T: Listed>(doc: &Snapshot, name: &str, item: T) -> Made {
-    check(&item)?;
+pub(super) fn add<T: Listed>(doc: &Snapshot, name: &str, item: T) -> Option<Box<dyn Command>> {
     let mut new = T::list(doc).to_vec();
     new.push(item);
-    Ok(SetList::boxed(doc, name, new))
+    SetList::boxed(doc, name, new)
 }
 
 /// The command that puts `item` in the place of the one at `index`.
 pub(super) fn change<T: Listed>(doc: &Snapshot, name: &str, index: usize, item: T) -> Made {
-    check(&item)?;
     let mut new = T::list(doc).to_vec();
     *new.get_mut(index).ok_or(EditError::Invalid(T::MISSING))? = item;
     Ok(SetList::boxed(doc, name, new))
@@ -165,9 +163,6 @@ pub(super) fn move_all<T: Listed>(
 }
 
 /// `Err` unless an edit can keep `item`.
-fn check<T: Listed>(item: &T) -> Result<(), EditError> {
-    match item.is_valid() {
-        true => Ok(()),
-        false => Err(EditError::Invalid(T::NEEDS)),
-    }
+pub(super) fn check<T: Listed>(item: &T) -> Result<(), EditError> {
+    ensure(item.is_valid(), T::NEEDS)
 }

@@ -14,6 +14,7 @@
 
 mod apply;
 mod change_states;
+mod check;
 mod highest;
 mod layer_change;
 mod lists;
@@ -26,6 +27,7 @@ use std::sync::Arc;
 use glam::Mat4;
 
 pub(crate) use self::apply::apply;
+pub(crate) use self::check::ensure;
 pub use self::layer_change::LayerChange;
 use crate::camera_path::CameraPath;
 use crate::environment::HdrImage;

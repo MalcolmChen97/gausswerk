@@ -116,9 +116,12 @@ impl EditState {
         }
     }
 
-    /// Keeps `edit`, which holds `bytes`.
+    /// Keeps `edit`, which holds `bytes`, if its values are right
+    /// ([`Edit::check`]): the plugin hears what's wrong from the call that
+    /// asked, rather than the user once the edit is made.
     fn push(&mut self, label: String, edit: Edit, bytes: usize) -> Result<(), String> {
         self.check_open()?;
+        edit.check().map_err(|e| e.to_string())?;
         if self.held + bytes > self.room {
             return Err(too_large(self.room));
         }
@@ -465,9 +468,6 @@ impl Host for State {
         label: String,
     ) -> engine::Result<Result<(), String>> {
         self.layer_edit(layer, label, |layer| {
-            if name.trim().is_empty() {
-                return Err("an empty name".into());
-            }
             Ok(Edit::ChangeLayer {
                 layer,
                 change: LayerChange::Name(name),
@@ -484,14 +484,10 @@ impl Host for State {
         label: String,
     ) -> engine::Result<Result<(), String>> {
         self.layer_edit(layer, label, |layer| {
-            let scale = vector("scale", scale)?;
-            if scale.cmpeq(Vec3::ZERO).any() {
-                return Err("a scale of zero".into());
-            }
             let trs = Trs {
                 translation: vector("translation", translation)?,
                 rotation: rotation_from(rotation)?,
-                scale,
+                scale: vector("scale", scale)?,
             };
             Ok(Edit::ChangeLayer {
                 layer,
@@ -524,10 +520,7 @@ impl Host for State {
         keep: u8,
         label: String,
     ) -> engine::Result<Result<(), String>> {
-        self.layer_edit(layer, label, |layer| match keep {
-            0..=3 => Ok(Edit::ReduceSh { layer, keep }),
-            _ => Err(format!("{keep} SH bands to keep (0 to 3)")),
-        })
+        self.layer_edit(layer, label, |layer| Ok(Edit::ReduceSh { layer, keep }))
     }
 
     fn move_scene(
@@ -538,9 +531,6 @@ impl Host for State {
         label: String,
     ) -> engine::Result<Result<(), String>> {
         let scene_move = || -> Result<Edit, String> {
-            if !(scale.is_finite() && scale > 0.0) {
-                return Err(format!("a scale of {scale} (a positive number expected)"));
-            }
             Ok(Edit::MoveScene {
                 scene_move: SceneMove {
                     rotation: rotation_from(rotation)?,
@@ -558,9 +548,6 @@ impl Host for State {
         per_meter: Option<f32>,
         label: String,
     ) -> engine::Result<Result<(), String>> {
-        if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
-            return Ok(Err("units per meter must be a positive number".into()));
-        }
         let bytes = label.len();
         Ok(self.edit.push(label, Edit::SetUnits { per_meter }, bytes))
     }
@@ -587,9 +574,6 @@ impl Host for State {
     ) -> engine::Result<Result<(), String>> {
         let edit = || -> Result<Edit, String> {
             let delta = Mat4::from_cols_array(&floats::<16>("delta", &delta)?);
-            if soft.is_some_and(|r| !(r.is_finite() && r > 0.0)) {
-                return Err("a soft radius must be a positive number".into());
-            }
             Ok(Edit::MoveSelection { delta, soft })
         };
         let bytes = label.len();
@@ -608,22 +592,8 @@ impl Host for State {
         let bytes = size_of_val(&splats[..]) + size_of_val(&sizes[..]) + size(&merged);
         let groups = sizes.len();
         let edit = || -> Result<Edit, String> {
-            let total: u64 = sizes.iter().map(|&s| u64::from(s)).sum();
-            if sizes.contains(&0) || total != splats.len() as u64 {
-                return Err("each group needs a splat, and `sizes` must add up to `splats`".into());
-            }
-            if weights.len() != splats.len() || !weights.iter().all(|w| w.is_finite() && *w >= 0.0)
-            {
-                return Err("`weights` needs a weight, not negative, per splat".into());
-            }
             if let Some(past) = splats.iter().find(|&&i| i as usize >= len) {
                 return Err(format!("no splat {past}"));
-            }
-            if merged.opacities.len() != groups {
-                return Err(format!(
-                    "{} merged splats for {groups} groups",
-                    merged.opacities.len()
-                ));
             }
             let sh = merged.sh_rest.len() / groups.max(1);
             check_sh(sh)?;

@@ -1,5 +1,6 @@
 //! Merging groups of splats into one each: [`Edit::MergeSplats`](crate::Edit::MergeSplats).
 
+use crate::edit::ensure;
 use crate::{Command, Document, EditError, SplatCloud, SplatState};
 
 /// Each group's first splat takes its merged values, the others are
@@ -23,7 +24,8 @@ pub(crate) struct MergeSplats {
 impl MergeSplats {
     /// Group `g` being the next `sizes[g]` of `splats`, made against
     /// `doc`; `None` if there are no groups. See [`Edit::MergeSplats`](crate::Edit::MergeSplats)
-    /// for what it checks.
+    /// for
+    /// what they are, checked with the edit.
     pub(crate) fn new(
         name: &str,
         doc: &Document,
@@ -32,27 +34,9 @@ impl MergeSplats {
         weights: &[f32],
         mut merged: SplatCloud,
     ) -> Result<Option<Self>, EditError> {
-        let total: u64 = sizes.iter().map(|&s| u64::from(s)).sum();
-        if sizes.contains(&0) || total != splats.len() as u64 {
-            return Err(EditError::Invalid(
-                "each group needs a splat, and the groups' sizes must add up to the splats",
-            ));
-        }
-        if weights.len() != splats.len() || !weights.iter().all(|w| w.is_finite() && *w >= 0.0) {
-            return Err(EditError::Invalid(
-                "merging needs a weight, not negative, per splat",
-            ));
-        }
-        if merged.len() != sizes.len() || !consistent(&merged) {
-            return Err(EditError::Invalid("merging needs a merged splat per group"));
-        }
         let n = doc.splats().len();
-        let mut seen = vec![false; n];
-        for &i in &splats {
-            let slot = seen.get_mut(i as usize).ok_or(EditError::NoSplat(i))?;
-            if std::mem::replace(slot, true) {
-                return Err(EditError::Invalid("a splat can be in one group only"));
-            }
+        if let Some(&bad) = splats.iter().find(|&&i| i as usize >= n) {
+            return Err(EditError::NoSplat(bad));
         }
         if splats.is_empty() {
             return Ok(None);
@@ -92,6 +76,36 @@ impl MergeSplats {
             before: None,
         }))
     }
+}
+
+/// What [`Edit::check`](crate::Edit::check) checks of an [`Edit::MergeSplats`](crate::Edit::MergeSplats).
+pub(crate) fn check(
+    splats: &[u32],
+    sizes: &[u32],
+    weights: &[f32],
+    merged: &SplatCloud,
+) -> Result<(), EditError> {
+    let total: u64 = sizes.iter().map(|&s| u64::from(s)).sum();
+    ensure(
+        !sizes.contains(&0) && total == splats.len() as u64,
+        "each group needs a splat, and the groups' sizes must add up to the splats",
+    )?;
+    ensure(
+        weights.len() == splats.len() && weights.iter().all(|w| w.is_finite() && *w >= 0.0),
+        "merging needs a weight, not negative, per splat",
+    )?;
+    ensure(
+        merged.len() == sizes.len() && consistent(merged),
+        "merging needs a merged splat per group",
+    )?;
+    // Sorted rather than marked in a list by index: an index may be any
+    // number here, and the list as long.
+    let mut sorted = splats.to_vec();
+    sorted.sort_unstable();
+    ensure(
+        sorted.windows(2).all(|w| w[0] != w[1]),
+        "a splat can be in one group only",
+    )
 }
 
 /// Whether `cloud`'s values are a row per splat each.

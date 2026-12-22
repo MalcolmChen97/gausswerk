@@ -87,6 +87,8 @@ only.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").
+- `Edit::check()` tells whether an edit's values are in range and its lists go together,
+  without a document: for a plugin that makes an edit long before it's applied.
 - `SplatCloud::gaussian(i)` gives a splat as it's drawn, a `Gaussian` (rotation, scale and
   opacity, with Mip-Splatting's 3D filter applied), and its `axes()` what its covariance is
   made from, so a plugin needn't work them out from the stored values.
@@ -292,6 +294,9 @@ only.
 
 ### Fixed
 
+- `editing.merge-splats` fails, as the contract says, for a splat in two groups, and
+  `set-layer-transform` for a scale too near zero to undo, rather than the edit failing once
+  the call has returned.
 - A project save that ends after another scene was opened no longer makes the project's file
   the new scene's, which File → Save Project would then have written over it.
 - Soft selection moves only the splats and mesh vertices of the selection's layer, not those
