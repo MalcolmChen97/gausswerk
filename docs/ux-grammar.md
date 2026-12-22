@@ -183,7 +183,6 @@ or on the Scene.
    their label; what still doesn't fit is cut at the column's edge, never drawn past it.
 6. **One open at a time.** Opening a section closes the other. The open section is remembered per
    kind of object.
-7. **Search when there are many.** From about ten sections, a filter field at the top.
 
 With several objects active, only sections that apply to all of them show, a field whose values
 differ shows "–", and a change applies to all of them.
@@ -419,5 +418,4 @@ tools.
 
 A first-run flow is the yardstick: open a file, look around, straighten the scene, trim it, remove
 junk, export. A new user should get through it without searching, using only patterns that hold
-in the rest of the app. Before a release that changes the interface much, a few people who have
-never seen it try the flow without help; where they hesitate, the grammar is unclear.
+in the rest of the app.
