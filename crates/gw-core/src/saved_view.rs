@@ -10,7 +10,6 @@ use glam::camera::rh::{proj, view};
 use glam::{Mat4, Vec3};
 
 use crate::scene_setup::SceneMove;
-use crate::{Command, Document};
 
 /// Where a camera is and what it sees: the viewport's orbit camera, as it
 /// can be put back. It looks from `eye` at `target` (the point it orbits
@@ -104,28 +103,6 @@ impl SavedView {
     /// Whether an edit can keep it: [`ViewPose::is_valid`].
     pub fn is_valid(&self) -> bool {
         self.pose.is_valid()
-    }
-}
-
-/// Sets the document's saved views: the edits that add, change and remove
-/// one, and a scene's move, swap the whole list (it's small).
-pub(crate) struct SetViews {
-    pub name: String,
-    pub old: Vec<SavedView>,
-    pub new: Vec<SavedView>,
-}
-
-impl Command for SetViews {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        *doc.views_mut() = self.new.clone();
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        *doc.views_mut() = self.old.clone();
     }
 }
 

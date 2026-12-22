@@ -16,6 +16,7 @@ mod change_states;
 mod layer_change;
 mod lists;
 mod members;
+mod value;
 
 use std::fmt;
 use std::sync::Arc;
@@ -24,21 +25,21 @@ use glam::Mat4;
 pub use layer_change::LayerChange;
 
 use self::change_states::ChangeStates;
-use self::lists::{set_measurements, set_paths, set_views};
 use self::members::Members;
-use crate::camera_path::{CameraPath, SetPaths};
+use self::value::set_value;
+use crate::camera_path::CameraPath;
 use crate::crop::ApplyCrop;
 use crate::environment::HdrImage;
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
-use crate::lighting::{LightingSettings, SetEnvironment, SetLighting};
-use crate::measure::{Measurement, SetMeasurements};
+use crate::lighting::LightingSettings;
+use crate::measure::Measurement;
 use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
-use crate::saved_view::{SavedView, SetViews};
-use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits, SetUpAxis};
+use crate::saved_view::SavedView;
+use crate::scene_setup::{SceneMove, SetLayerTransforms};
 use crate::set_splats::{SetSplats, SplatValues};
 use crate::sh_bands::ReduceShBands;
 use crate::soft::SoftField;
@@ -744,43 +745,13 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 ));
             }
             let changes = command.changes.iter().any(|(_, old, new)| old != new);
-            let old = doc.measurements().to_vec();
-            let measured = SetMeasurements {
-                name: name.into(),
-                new: old.iter().map(|m| m.moved(&scene_move)).collect(),
-                old,
-            };
-            let old = doc.views().to_vec();
-            let viewed = SetViews {
-                name: name.into(),
-                new: old
-                    .iter()
-                    .map(|v| SavedView {
-                        pose: v.pose.moved(&scene_move),
-                        ..v.clone()
-                    })
-                    .collect(),
-                old,
-            };
-            let old = doc.paths().to_vec();
-            let pathed = SetPaths {
-                name: name.into(),
-                new: old.iter().map(|p| p.moved(&scene_move)).collect(),
-                old,
-            };
             let mut commands: Vec<Box<dyn Command>> = Vec::new();
             if changes {
                 commands.push(Box::new(command));
             }
-            if measured.new != measured.old {
-                commands.push(Box::new(measured));
-            }
-            if viewed.new != viewed.old {
-                commands.push(Box::new(viewed));
-            }
-            if pathed.new != pathed.old {
-                commands.push(Box::new(pathed));
-            }
+            commands.extend(lists::move_all::<Measurement>(doc, name, &scene_move));
+            commands.extend(lists::move_all::<SavedView>(doc, name, &scene_move));
+            commands.extend(lists::move_all::<CameraPath>(doc, name, &scene_move));
             match commands.len() {
                 0 => None,
                 1 => commands.pop(),
@@ -790,99 +761,37 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 })),
             }
         }
-        Edit::AddMeasurement { measurement } => {
-            let mut new = doc.measurements().to_vec();
-            new.push(measurement);
-            set_measurements(doc, name, new)?
-        }
+        Edit::AddMeasurement { measurement } => lists::add(doc, name, measurement)?,
         Edit::ChangeMeasurement { index, measurement } => {
-            let mut new = doc.measurements().to_vec();
-            *new.get_mut(index)
-                .ok_or(EditError::Invalid("no such measurement"))? = measurement;
-            set_measurements(doc, name, new)?
+            lists::change(doc, name, index, measurement)?
         }
-        Edit::RemoveMeasurement { index } => {
-            let mut new = doc.measurements().to_vec();
-            if index >= new.len() {
-                return Err(EditError::Invalid("no such measurement"));
-            }
-            new.remove(index);
-            set_measurements(doc, name, new)?
-        }
-        Edit::AddView { view } => {
-            let mut new = doc.views().to_vec();
-            new.push(view);
-            set_views(doc, name, new)?
-        }
-        Edit::ChangeView { index, view } => {
-            let mut new = doc.views().to_vec();
-            *new.get_mut(index)
-                .ok_or(EditError::Invalid("no such view"))? = view;
-            set_views(doc, name, new)?
-        }
-        Edit::RemoveView { index } => {
-            let mut new = doc.views().to_vec();
-            if index >= new.len() {
-                return Err(EditError::Invalid("no such view"));
-            }
-            new.remove(index);
-            set_views(doc, name, new)?
-        }
-        Edit::AddPath { path } => {
-            let mut new = doc.paths().to_vec();
-            new.push(path);
-            set_paths(doc, name, new)?
-        }
-        Edit::ChangePath { index, path } => {
-            let mut new = doc.paths().to_vec();
-            *new.get_mut(index)
-                .ok_or(EditError::Invalid("no such camera path"))? = path;
-            set_paths(doc, name, new)?
-        }
-        Edit::RemovePath { index } => {
-            let mut new = doc.paths().to_vec();
-            if index >= new.len() {
-                return Err(EditError::Invalid("no such camera path"));
-            }
-            new.remove(index);
-            set_paths(doc, name, new)?
-        }
-        Edit::SetLighting { lighting } => {
-            let old = doc.lighting().clone();
-            (old != lighting).then(|| {
-                Box::new(SetLighting {
-                    name: name.into(),
-                    old,
-                    new: lighting,
-                }) as Box<dyn Command>
-            })
-        }
-        Edit::SetEnvironment { environment } => {
-            let old = doc.environment().cloned();
-            (old != environment).then(|| {
-                Box::new(SetEnvironment {
-                    name: name.into(),
-                    old,
-                    new: environment,
-                }) as Box<dyn Command>
-            })
-        }
+        Edit::RemoveMeasurement { index } => lists::remove::<Measurement>(doc, name, index)?,
+        Edit::AddView { view } => lists::add(doc, name, view)?,
+        Edit::ChangeView { index, view } => lists::change(doc, name, index, view)?,
+        Edit::RemoveView { index } => lists::remove::<SavedView>(doc, name, index)?,
+        Edit::AddPath { path } => lists::add(doc, name, path)?,
+        Edit::ChangePath { index, path } => lists::change(doc, name, index, path)?,
+        Edit::RemovePath { index } => lists::remove::<CameraPath>(doc, name, index)?,
+        Edit::SetLighting { lighting } => set_value(
+            name,
+            doc.lighting().clone(),
+            lighting,
+            Document::set_lighting,
+        ),
+        Edit::SetEnvironment { environment } => set_value(
+            name,
+            doc.environment().cloned(),
+            environment,
+            Document::set_environment,
+        ),
         Edit::SetUnits { per_meter } => {
             if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
                 return Err(EditError::Invalid("units per meter must be positive"));
             }
             let old = doc.units_per_meter();
-            (old != per_meter).then(|| {
-                Box::new(SetUnits {
-                    old,
-                    new: per_meter,
-                }) as Box<dyn Command>
-            })
+            set_value(name, old, per_meter, Document::set_units_per_meter)
         }
-        Edit::SetUpAxis { up } => {
-            let old = doc.up_axis();
-            (old != up).then(|| Box::new(SetUpAxis { old, new: up }) as Box<dyn Command>)
-        }
+        Edit::SetUpAxis { up } => set_value(name, doc.up_axis(), up, Document::set_up_axis),
         Edit::SetPluginData { key, layer, value } => {
             let owner = match layer {
                 Some(l) => {

@@ -10,7 +10,6 @@
 use glam::Vec3;
 
 use crate::scene_setup::SceneMove;
-use crate::{Command, Document};
 
 /// A kept measurement.
 #[derive(Clone, Debug, PartialEq)]
@@ -126,28 +125,6 @@ impl Measurement {
             kind,
             ..self.clone()
         }
-    }
-}
-
-/// Sets the document's measurements: the edits that add, change and remove
-/// one, and a scene's move, swap the whole list (it's small).
-pub(crate) struct SetMeasurements {
-    pub name: String,
-    pub old: Vec<Measurement>,
-    pub new: Vec<Measurement>,
-}
-
-impl Command for SetMeasurements {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        *doc.measurements_mut() = self.new.clone();
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        *doc.measurements_mut() = self.old.clone();
     }
 }
 

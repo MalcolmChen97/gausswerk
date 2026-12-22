@@ -8,7 +8,6 @@
 
 use crate::saved_view::ViewPose;
 use crate::scene_setup::SceneMove;
-use crate::{Command, Document};
 
 /// A camera on a path at a time. Build one with [`PathKey::new`] (and
 /// `..` from it), as later versions may add fields.
@@ -92,28 +91,6 @@ impl CameraPath {
                 .collect(),
             ..self.clone()
         }
-    }
-}
-
-/// Sets the document's camera paths: the edits that add, change and remove
-/// one, and a scene's move, swap the whole list (it's small).
-pub(crate) struct SetPaths {
-    pub name: String,
-    pub old: Vec<CameraPath>,
-    pub new: Vec<CameraPath>,
-}
-
-impl Command for SetPaths {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        *doc.paths_mut() = self.new.clone();
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        *doc.paths_mut() = self.old.clone();
     }
 }
 

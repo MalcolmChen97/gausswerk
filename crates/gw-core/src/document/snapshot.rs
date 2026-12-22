@@ -70,7 +70,7 @@ impl Snapshot {
     }
 
     /// World units in one meter, once the user has said (measuring a known
-    /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
+    /// length, see [`crate::Edit::SetUnits`]); `None`: unknown.
     pub fn units_per_meter(&self) -> Option<f32> {
         self.units_per_meter
     }

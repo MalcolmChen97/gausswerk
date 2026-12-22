@@ -5,13 +5,10 @@
 //! unsaved mark and the locks of jobs cover them. They light meshes, and
 //! splats where they're relit; contact shadows darken splats too.
 
-use std::sync::Arc;
-
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
 use crate::environment::{HdrImage, ToneMapping};
-use crate::{Command, Document};
 
 /// The scene's lighting and background ([`crate::Snapshot::lighting`]),
 /// saved in projects. The environment map is kept apart
@@ -140,49 +137,6 @@ impl LightingSettings {
         if d.x.hypot(d.z) > 1e-6 {
             self.sun_azimuth = d.x.atan2(-d.z).to_degrees();
         }
-    }
-}
-
-/// Sets the document's lighting ([`crate::Edit::SetLighting`]).
-pub(crate) struct SetLighting {
-    pub name: String,
-    pub old: LightingSettings,
-    pub new: LightingSettings,
-}
-
-impl Command for SetLighting {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        doc.set_lighting(self.new.clone());
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        doc.set_lighting(self.old.clone());
-    }
-}
-
-/// Sets the document's environment map ([`crate::Edit::SetEnvironment`]).
-/// The maps are shared, not copied: undo keeps those it may bring back.
-pub(crate) struct SetEnvironment {
-    pub name: String,
-    pub old: Option<Arc<HdrImage>>,
-    pub new: Option<Arc<HdrImage>>,
-}
-
-impl Command for SetEnvironment {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        doc.set_environment(self.new.clone());
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        doc.set_environment(self.old.clone());
     }
 }
 

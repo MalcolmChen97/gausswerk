@@ -333,7 +333,6 @@ mod tests {
 
     use super::*;
     use crate::plugin_data::{DataOwner, SetPluginData};
-    use crate::scene_setup::SetUnits;
     use crate::transform::transform_command_soft;
     use crate::{AddLayer, MergeLayer, RemoveLayer, SelectionChange, Touch};
 
@@ -405,10 +404,6 @@ mod tests {
         check(apply(more(1500)), |d| MergeLayer::new(d, 1, 0).unwrap());
         check(apply(more(10)), |_| RemoveLayer::new(1));
 
-        check(none, |_| SetUnits {
-            old: None,
-            new: Some(2.5),
-        });
         check(none, |d| {
             SetPluginData::new("Note", d, DataOwner::Document, "note", Some("hi".into())).unwrap()
         });

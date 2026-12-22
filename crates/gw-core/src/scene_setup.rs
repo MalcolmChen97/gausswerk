@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use gw_maths::Plane;
 pub use gw_maths::{flat_normal, plane_through};
 
-use crate::{Command, Document, Trs, UpAxis};
+use crate::{Command, Document, Trs};
 
 /// `v` with its part along `up` (unit) taken out, unit length; `None` if
 /// little is left (`v` within 1° of `up`).
@@ -192,46 +192,6 @@ impl Command for SetLayerTransforms {
         for (i, old, _) in &self.changes {
             doc.layer_mut(*i).transform = *old;
         }
-    }
-}
-
-/// Sets [`Snapshot::units_per_meter`](crate::Snapshot::units_per_meter).
-pub(crate) struct SetUnits {
-    pub old: Option<f32>,
-    pub new: Option<f32>,
-}
-
-impl Command for SetUnits {
-    fn name(&self) -> &str {
-        "Set Units"
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        doc.set_units_per_meter(self.new);
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        doc.set_units_per_meter(self.old);
-    }
-}
-
-/// Sets [`Snapshot::up_axis`](crate::Snapshot::up_axis).
-pub(crate) struct SetUpAxis {
-    pub old: UpAxis,
-    pub new: UpAxis,
-}
-
-impl Command for SetUpAxis {
-    fn name(&self) -> &str {
-        "Set Up Axis"
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        doc.set_up_axis(self.new);
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        doc.set_up_axis(self.old);
     }
 }
 
