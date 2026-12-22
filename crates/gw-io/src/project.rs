@@ -41,7 +41,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use self::manifest::{
     ContentEntry, CropEntry, EnvironmentEntry, FrameEntry, LayerEntry, Manifest, MeasurementEntry,
-    PathEntry, ViewEntry, read_capture,
+    PathEntry, ViewEntry, read_capture, up_axis_name,
 };
 use crate::IoError;
 use crate::mesh::{no_files, write_scene_glb};
@@ -154,6 +154,7 @@ impl ProjectSave {
             layers,
             active_layer,
             units_per_meter: doc.units_per_meter(),
+            up_axis: up_axis_name(doc.up_axis()),
             environment: doc.environment().map(|env| EnvironmentEntry {
                 file: ENVIRONMENT.into(),
                 name: env.name.clone(),
@@ -343,6 +344,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         units_per_meter: manifest
             .units_per_meter
             .filter(|u| u.is_finite() && *u > 0.0),
+        up_axis: manifest.up_axis(),
         plugin_data: manifest.plugin_data.clone(),
         measurements: manifest.measurements(),
         views: manifest.views(),
@@ -500,6 +502,7 @@ mod tests {
         doc.set_flags(&[2], SplatState::HIDDEN | SplatState::SELECTED, true);
         doc.set_active_layer(3);
         doc.set_units_per_meter(Some(0.25));
+        doc.set_up_axis(gw_core::UpAxis::PosZ);
         doc.layer_mut(0)
             .plugin_data
             .insert("example/note".into(), "the porch".into());
@@ -675,6 +678,7 @@ mod tests {
         assert_eq!(back.layers()[2], doc.layers()[3]);
         assert_eq!(back.active_layer(), 2);
         assert_eq!(back.units_per_meter(), Some(0.25));
+        assert_eq!(back.up_axis(), gw_core::UpAxis::PosZ);
         assert_eq!(back.plugin_data(), doc.plugin_data());
         assert_eq!(back.measurements(), doc.measurements());
         let mesh = &back.layers()[1];

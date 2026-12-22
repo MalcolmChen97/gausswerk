@@ -62,7 +62,7 @@ impl GausswerkApp {
     /// formats are Y-up, the scene's up axis may differ.
     pub(super) fn mesh_layer(&self, name: &str, scene: MeshScene) -> Layer {
         let mut layer = Layer::mesh(file_stem(name), scene);
-        layer.transform.rotation = self.camera.up.to_y_up().inverse();
+        layer.transform.rotation = self.up_axis().to_y_up().inverse();
         layer
     }
 
@@ -114,7 +114,7 @@ impl GausswerkApp {
             let content = NewLayer::Mesh(scene.clone());
             layers.push((self.mesh_layer(name, scene), content));
         }
-        let upright = self.camera.up.to_y_up().inverse();
+        let upright = self.up_axis().to_y_up().inverse();
         for placed in splats {
             let PlacedSplats {
                 name: own,
@@ -160,7 +160,7 @@ impl GausswerkApp {
         let mut cloud = flatten(doc);
         if format.writes_y_up() {
             let all: Vec<u32> = (0..cloud.len() as u32).collect();
-            let upright = Mat4::from_quat(self.camera.up.to_y_up());
+            let upright = Mat4::from_quat(self.up_axis().to_y_up());
             gw_core::transform::transform_splats(&mut cloud.slices_mut(), &all, upright);
         }
         let stem = self
@@ -197,7 +197,7 @@ impl GausswerkApp {
         // Most formats are Y-up; some keep the scene's axes, to line up
         // with the splats in other tools.
         let root = if format.writes_y_up() {
-            Mat4::from_quat(self.camera.up.to_y_up())
+            Mat4::from_quat(self.up_axis().to_y_up())
         } else {
             Mat4::IDENTITY
         };

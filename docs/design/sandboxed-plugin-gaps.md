@@ -32,7 +32,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
 | view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
 | crop | Reading and setting a layer's crop, previewed while dragged | additive |
-| transform | Live preview; the transform target (pivot, axes, selected faces); soft selection and the shared orientation; the up axis | additive |
+| transform | Live preview; the transform target (pivot, axes, selected faces); soft selection and the shared orientation | additive |
 | fill | Layers' color adjustment; the transform target's axes; `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
@@ -40,7 +40,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated | design |
-| level | The up axis; the surface fit on meshes | design |
+| level | The surface fit on meshes | design |
 | lattice | The preview | design |
 | layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |

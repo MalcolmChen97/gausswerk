@@ -8,8 +8,8 @@
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};
+use gw_core::SplatCloud;
 use gw_core::mesh::{FlatMesh, MeshFile, MeshScene};
-use gw_core::{SplatCloud, UpAxis};
 use gw_io::Format;
 use gw_io::project::{Project, ProjectSave};
 use gw_plugin_api::serde::{Deserialize, Serialize};
@@ -218,8 +218,6 @@ struct CameraSettings {
     distance: f32,
     fov_degrees: f32,
     orthographic: bool,
-    /// Index into [`UpAxis::ALL`].
-    up_axis: usize,
     fly_speed: f32,
 }
 
@@ -232,10 +230,6 @@ impl CameraSettings {
             distance: camera.distance,
             fov_degrees: camera.fov_y.to_degrees(),
             orthographic: camera.orthographic,
-            up_axis: UpAxis::ALL
-                .iter()
-                .position(|a| *a == camera.up)
-                .unwrap_or(1),
             fly_speed: camera.fly_speed,
         }
     }
@@ -257,7 +251,6 @@ impl CameraSettings {
             distance: self.distance,
             fov_y: self.fov_degrees.to_radians(),
             orthographic: self.orthographic,
-            up: UpAxis::ALL.get(self.up_axis).copied().unwrap_or_default(),
             fly_speed: self.fly_speed,
         })
     }
@@ -349,9 +342,8 @@ impl ProjectFormat for GltfScene {
     }
 
     fn write(&self, scene: &Scene, mut out: &mut dyn WriteSeek) -> Result<(), String> {
-        let up = scene.camera.as_ref().map_or(UpAxis::default(), |c| c.up);
-        let root = Mat4::from_quat(up.to_y_up());
         let doc = &scene.document;
+        let root = Mat4::from_quat(doc.up_axis().to_y_up());
         let file = MeshFile {
             scene: gw_core::layer::export_meshes(doc, root),
             splats: gw_core::layer::export_splats(doc, root),
@@ -379,6 +371,7 @@ pub(crate) fn register(registry: &mut Registry) {
 mod tests {
     use std::sync::Arc;
 
+    use gw_core::UpAxis;
     use gw_core::mesh::{Material, Mesh, Primitive};
     use gw_plugin_kit::formats::{FileFormats, Reader};
 
@@ -463,6 +456,7 @@ mod tests {
             ..LightingSettings::default()
         };
         doc.set_lighting(lighting.clone());
+        doc.set_up_axis(UpAxis::PosZ);
         let camera = SceneCamera {
             orthographic: true,
             fly_speed: 2.5,
@@ -489,11 +483,10 @@ mod tests {
         let read = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
         assert_eq!(read.document.layers()[0].name, "Tri");
         let got = read.camera.unwrap();
-        assert!(got.eye().abs_diff_eq(camera.eye(), 1e-4));
-        assert_eq!(
-            (got.up, got.orthographic, got.fly_speed),
-            (UpAxis::PosZ, true, 2.5)
-        );
+        let up = read.document.up_axis();
+        assert_eq!(up, UpAxis::PosZ);
+        assert!(got.eye(up).abs_diff_eq(camera.eye(up), 1e-4));
+        assert_eq!((got.orthographic, got.fly_speed), (true, 2.5));
         assert!((got.fov_y - 0.7).abs() < 1e-5);
         let got = read.view.unwrap();
         assert_eq!((got.max_sh_degree, got.grid), (1, false));

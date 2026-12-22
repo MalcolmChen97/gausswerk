@@ -314,7 +314,6 @@ impl FrameHook for WasmFrameHook {
         instance.refresh_settings();
         instance.adopt_left_answers();
         instance.seen.set(crate::host::Seen {
-            up: ctx.camera().up_frame * gw_plugin_api::glam::Vec3::Y,
             active: ctx.active_object(),
         });
         // A copy of the reference, so `doc` doesn't borrow `ctx`. The

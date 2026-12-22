@@ -1,15 +1,15 @@
 //! What the app keeps about the environment the scene is lit with, beyond
 //! the map itself (the document's, `Snapshot::environment`; the Lighting
 //! plugin captures one from the splats through `EditorContext::run_view_job`),
-//! and how a new scene starts lit.
+//! and how a new scene starts.
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use gw_core::Document;
 use gw_core::environment::HdrImage;
 use gw_core::lighting::LightingSettings;
 use gw_core::mesh::Id;
+use gw_core::{Document, UpAxis};
 
 use super::GausswerkApp;
 
@@ -32,22 +32,27 @@ pub(super) struct EnvironmentState {
     pub(super) uploaded: Option<Option<Id>>,
 }
 
-/// How a file opened as a new scene starts lit: with the last scene's
-/// environment, kept between sessions (a project has its own), or as read
-/// without a scene; [`new_file_lighting`] says what of its lighting.
+/// How a file opened as a new scene starts: with the last scene's
+/// environment and up axis, kept between sessions (a project has its own),
+/// or as read without a scene; [`new_file_lighting`] says what of its
+/// lighting.
 #[derive(Default)]
 pub(super) struct NewScene {
     /// The last scene's lighting, all of it.
     pub(super) lighting: LightingSettings,
     /// `None`: the default sky.
     pub(super) environment: Option<Arc<HdrImage>>,
+    /// Which way was up. Files that aren't projects don't say, and one
+    /// user's scans mostly come from the same tools.
+    pub(super) up_axis: UpAxis,
 }
 
 impl NewScene {
-    /// Starts new scenes lit as `doc` is.
+    /// Starts new scenes lit as `doc` is, with the same axis up.
     pub(super) fn keep_from(&mut self, doc: &Document) {
         self.lighting = doc.lighting().clone();
         self.environment = doc.environment().cloned();
+        self.up_axis = doc.up_axis();
     }
 }
 

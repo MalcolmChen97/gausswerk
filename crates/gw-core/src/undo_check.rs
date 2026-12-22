@@ -133,6 +133,7 @@ struct Snapshot {
     faces: HashMap<(PlacedPrimitive, usize), Vec<u32>>,
     active_layer: usize,
     units_per_meter: Option<f32>,
+    up_axis: crate::UpAxis,
     plugin_data: PluginData,
     measurements: Vec<crate::measure::Measurement>,
     views: Vec<crate::saved_view::SavedView>,
@@ -167,6 +168,7 @@ impl Snapshot {
             faces,
             active_layer: doc.active_layer(),
             units_per_meter: doc.units_per_meter(),
+            up_axis: doc.up_axis(),
             plugin_data: doc.plugin_data().clone(),
             measurements: doc.measurements().to_vec(),
             views: doc.views().to_vec(),
@@ -218,6 +220,7 @@ impl Snapshot {
             &self.units_per_meter,
             &other.units_per_meter,
         )?;
+        same("up axis", &self.up_axis, &other.up_axis)?;
         same("plugin data", &self.plugin_data, &other.plugin_data)?;
         same("measurements", &self.measurements, &other.measurements)?;
         same("views", &self.views, &other.views)?;

@@ -51,7 +51,7 @@ use eframe::{egui, egui_wgpu};
 use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::lighting::LightingSettings;
-use gw_core::{DepthLimit, Document, Edit, SplatCloud};
+use gw_core::{DepthLimit, Document, Edit, SplatCloud, UpAxis};
 use gw_plugin_api::{Answer, AppEvent, Asker, CameraMove, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
@@ -434,9 +434,10 @@ impl GausswerkApp {
     }
 
     /// Replaces the scene with `doc`, a file that isn't a project, with the
-    /// environment of the scene it replaces
-    /// ([`environment::new_file_lighting`]).
+    /// environment ([`environment::new_file_lighting`]) and the up axis of
+    /// the scene it replaces.
     fn new_scene(&mut self, name: String, mut doc: Document) {
+        doc.set_up_axis(self.up_axis());
         doc.set_lighting(environment::new_file_lighting(self.scene_lighting()));
         doc.set_environment(self.scene_environment().cloned());
         self.set_document(name, doc);
@@ -448,6 +449,14 @@ impl GausswerkApp {
         self.session
             .document()
             .map_or(&self.new_scene.lighting, |doc| doc.lighting())
+    }
+
+    /// Which axis is up, as the document has it (or, without one, as a new
+    /// scene would start).
+    pub(super) fn up_axis(&self) -> UpAxis {
+        self.session
+            .document()
+            .map_or(self.new_scene.up_axis, |doc| doc.up_axis())
     }
 
     /// The lighting to draw with: the scene's, or as a section previews it
@@ -915,6 +924,7 @@ impl GausswerkApp {
 
     /// Mirrors edited document data to the GPU.
     fn sync_gpu(&mut self) {
+        self.camera.up = self.up_axis();
         let Some(dirty) = self.session.take_dirty() else {
             return;
         };

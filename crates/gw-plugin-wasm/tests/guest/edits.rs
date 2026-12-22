@@ -206,11 +206,13 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
         assert!(layer.relit);
     }
     assert_eq!(doc.units_per_meter(), Some(1.0));
-    assert_eq!(done.done_names().count(), 6, "the SH were none already");
+    assert_eq!(doc.up_axis(), gw_plugin_api::gw_core::UpAxis::PosZ);
+    assert_eq!(done.done_names().count(), 7, "the SH were none already");
     undo(done, &mut doc);
     let fresh = document();
     assert_eq!(doc.layers(), fresh.layers());
     assert_eq!(doc.units_per_meter(), None);
+    assert_eq!(doc.up_axis(), fresh.up_axis());
 }
 
 /// Edits asked for in a step are one undo step; a cancelled step's are

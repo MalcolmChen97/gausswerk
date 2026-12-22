@@ -194,7 +194,7 @@ mod encodings {
         3 WriteMesh { format, scene },
         4 Job { job, input, seen, doc },
     });
-    wire!(struct Seen { up, active });
+    wire!(struct Seen { active });
     wire!(struct ObjectRef { kind, at });
 
     impl Wire for ActiveObject {

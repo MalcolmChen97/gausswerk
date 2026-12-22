@@ -856,15 +856,18 @@ fn scene_number(name: &str, default: f32) -> f32 {
     std::env::var(name).map_or(default, |v| v.parse().expect(name))
 }
 
-/// Turns the camera's up to `GAUSSWERK_TEST_UP` (`+y`, `-y`, `+z` or `-z`)
-/// when it's set.
+/// Sets the scene's up axis to `GAUSSWERK_TEST_UP` (`+y`, `-y`, `+z` or
+/// `-z`) when it's set.
 fn scene_up(harness: &mut Harness<'_, GausswerkApp>) {
     if let Ok(up) = std::env::var("GAUSSWERK_TEST_UP") {
         let labels = ["+y", "-y", "+z", "-z"];
         let i = (labels.iter())
             .position(|l| *l == up)
             .expect("+y, -y, +z or -z");
-        harness.state_mut().camera.up = UpAxis::ALL[i];
+        let up = UpAxis::ALL[i];
+        let app = harness.state_mut();
+        app.edit("Set Up Axis", Edit::SetUpAxis { up });
+        app.sync_gpu();
     }
 }
 

@@ -17,7 +17,7 @@ use crate::measure::Measurement;
 use crate::mesh::Id;
 use crate::plugin_data::PluginData;
 use crate::saved_view::SavedView;
-use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState, StateFlags};
+use crate::{Dirty, DirtyChunks, Layer, SplatCloud, SplatState, StateFlags, UpAxis};
 
 /// Splats per task in the passes over all splats that run in parallel.
 const PASS_CHUNK: usize = 1 << 16;
@@ -208,6 +208,7 @@ pub struct Snapshot {
     faces: Arc<FaceStates>,
     active_layer: usize,
     units_per_meter: Option<f32>,
+    up_axis: UpAxis,
     plugin_data: Arc<PluginData>,
     measurements: Arc<Vec<Measurement>>,
     views: Arc<Vec<SavedView>>,
@@ -349,6 +350,7 @@ pub struct DocumentParts {
     /// Clamped to the layers there are.
     pub active_layer: usize,
     pub units_per_meter: Option<f32>,
+    pub up_axis: UpAxis,
     pub plugin_data: PluginData,
     /// Those that aren't [`Measurement::is_valid`] are dropped.
     pub measurements: Vec<Measurement>,
@@ -383,6 +385,7 @@ impl Document {
             faces: Arc::default(),
             active_layer: 0,
             units_per_meter: None,
+            up_axis: UpAxis::default(),
             plugin_data: Arc::new(PluginData::new()),
             measurements: Arc::default(),
             views: Arc::default(),
@@ -422,6 +425,7 @@ impl Document {
             faces,
             active_layer,
             units_per_meter,
+            up_axis,
             plugin_data,
             mut measurements,
             mut views,
@@ -461,6 +465,7 @@ impl Document {
             layers: Arc::new(layers),
             faces: Arc::new(faces),
             units_per_meter,
+            up_axis,
             plugin_data: Arc::new(plugin_data),
             measurements: Arc::new({
                 measurements.retain(Measurement::is_valid);
@@ -753,6 +758,14 @@ impl Document {
         self.contents.revision += 1;
     }
 
+    /// Sets which axis points up: for whoever builds a document, as
+    /// [`Self::set_lighting`]; edits go through
+    /// [`crate::Edit::SetUpAxis`].
+    pub fn set_up_axis(&mut self, up: UpAxis) {
+        self.contents.up_axis = up;
+        self.contents.revision += 1;
+    }
+
     /// What changed since the last call, for whoever mirrors the document to
     /// the GPU. Taking it leaves nothing marked.
     pub fn take_dirty(&mut self) -> Dirty {
@@ -821,6 +834,12 @@ impl Snapshot {
     /// length, see [`crate::scene_setup::SetUnits`]); `None`: unknown.
     pub fn units_per_meter(&self) -> Option<f32> {
         self.units_per_meter
+    }
+
+    /// The world axis that points up in the scene: what the camera stands
+    /// upright by, and heights and "level" are measured along.
+    pub fn up_axis(&self) -> UpAxis {
+        self.up_axis
     }
 
     /// Plugins' own data about the scene, saved in projects: see

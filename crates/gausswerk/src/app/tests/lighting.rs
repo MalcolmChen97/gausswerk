@@ -440,9 +440,9 @@ fn spheres_are_lit_by_sun_and_sky() {
     )));
     scene.nodes.push(floor_node);
     let app = harness.state_mut();
-    app.camera.up = UpAxis::PosY;
+    app.edit("Set Up Axis", Edit::SetUpAxis { up: UpAxis::PosY });
     let layer = app.mesh_layer("spheres.glb", scene);
-    app.set_document("spheres.glb".into(), Document::with_layer(layer));
+    app.new_scene("spheres.glb".into(), Document::with_layer(layer));
     // Frame the spheres, from a little above.
     app.camera.target = glam::Vec3::ZERO;
     app.camera.distance = 3.0;

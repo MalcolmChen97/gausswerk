@@ -535,7 +535,7 @@ The kinds of edit, each documented on `Edit`:
   `RemoveLayer`, `MoveLayer`, `MergeLayer`, and `ChangeLayer`, which sets one part
   (name, visibility, transform, color, crop, a node's transform, ...);
 - the scene: `MoveScene` (level, rescale; it moves the measurements, views and paths too),
-  `SetUnits`, `SetLighting`, `SetEnvironment`, the kept measurements (`gw_core::measure::Measurement`, in world space):
+  `SetUnits`, `SetUpAxis`, `SetLighting`, `SetEnvironment`, the kept measurements (`gw_core::measure::Measurement`, in world space):
   `AddMeasurement`, `ChangeMeasurement`, `RemoveMeasurement`, and the saved views
   (`gw_core::saved_view::SavedView`, a camera's `ViewPose`): `AddView`, `ChangeView`,
   `RemoveView`, and the camera paths (`gw_core::camera_path::CameraPath`, a duration and keys of a
@@ -1085,7 +1085,7 @@ ones, or a layer's.
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
-  `move-scene`, `set-units`, `set-setting` (the lighting by name, read with the
+  `move-scene`, `set-units`, `set-up-axis`, `set-setting` (the lighting by name, read with the
   document's `setting`; settings with one label in a row are one undo step, as Golden
   Hour's in `scene.rs`), `add-`, `change-` and `remove-measurement` (read with
   `measurements`), `move-selection` and `commit-transform` (with the

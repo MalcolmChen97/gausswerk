@@ -36,7 +36,8 @@ wire!(enum Edit {
     19 AddMeasurement { measurement },
     20 ChangeMeasurement { index, measurement },
     21 RemoveMeasurement { index },
-    22 Batch(parts);
+    22 Batch(parts),
+    23 SetUpAxis { up };
     else "`editing` makes no such edit"
 });
 

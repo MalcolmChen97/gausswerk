@@ -787,6 +787,7 @@ mod tests {
             faces: Default::default(),
             active_layer: 7,
             units_per_meter: None,
+            up_axis: Default::default(),
             plugin_data: Default::default(),
             measurements: Vec::new(),
             views: Vec::new(),

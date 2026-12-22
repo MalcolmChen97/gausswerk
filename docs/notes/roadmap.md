@@ -6,8 +6,6 @@ Open work, roughly by area. Move items out as they land.
 
 What's left of moving the interface to `docs/ux-grammar.md`:
 
-- The up axis on the Scene: it's the camera's today (in the View menu), which plugins can't set
-  yet, so a seam in the API comes first (or a section the app draws).
 - Walk mode in the View menu, and the cards' opacity in Preferences.
 - A filter field over an object's sections once one has about ten, and sections that need a
   selection (`AppliesTo` has no way to say so).

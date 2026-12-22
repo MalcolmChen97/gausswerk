@@ -485,15 +485,6 @@ fn view_menu_items_and_their_keys() {
     assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
     key(&mut harness, Key::Escape, Modifiers::NONE);
 
-    // The up axis is a submenu too, naming the current one.
-    harness.get_by_label("View").click();
-    harness.run_steps(2);
-    harness.get_by_label_contains("Up axis: −Y").click();
-    harness.run_steps(2);
-    harness.get_by_label("+Z").click();
-    harness.step();
-    assert_eq!(harness.state().camera.up, gw_render::UpAxis::PosZ);
-
     // Digits don't turn the camera while flying (right drag).
     let center = harness.state().viewport.rect.center();
     let right = |pressed| Event::PointerButton {
@@ -805,4 +796,42 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
             );
         }
     }
+}
+
+/// The Scene's Up Axis section sets which way is up, as an undo step the
+/// camera follows, and a file opened next starts with it.
+#[test]
+fn the_scenes_up_axis_is_an_edit_the_camera_follows() {
+    use gw_render::UpAxis;
+    let mut harness = or_skip!(harness());
+    let up = |harness: &Harness<'_, GausswerkApp>| {
+        assert_eq!(doc(harness).up_axis(), harness.state().camera.up);
+        doc(harness).up_axis()
+    };
+    open_panel(&mut harness, "Up Axis");
+    assert_eq!(up(&harness), UpAxis::NegY);
+    harness.get_by_label("+Z").click();
+    harness.run_steps(2);
+    assert_eq!(up(&harness), UpAxis::PosZ);
+    assert!(harness.state().session.has_unsaved_changes());
+
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(up(&harness), UpAxis::NegY);
+    key(&mut harness, Key::Z, Modifiers::COMMAND | Modifiers::SHIFT);
+    harness.step();
+    assert_eq!(up(&harness), UpAxis::PosZ);
+
+    let app = harness.state_mut();
+    app.set_cloud("next.ply".into(), grid_cloud());
+    assert_eq!(app.persisted().up_axis.0, Some(2));
+    harness.step();
+    assert_eq!(up(&harness), UpAxis::PosZ);
+    // A project has its own.
+    let scene = gw_plugin_api::Scene::new(Document::new(grid_cloud(), "own"));
+    harness
+        .state_mut()
+        .open_project("own.gwproj".into(), None, scene);
+    harness.step();
+    assert_eq!(up(&harness), UpAxis::NegY);
 }

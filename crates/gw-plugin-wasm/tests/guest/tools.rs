@@ -640,8 +640,7 @@ fn a_tools_hits_can_ask_for_gpu_work_done_after_their_edit() {
     );
 }
 
-/// A floor of splats around the origin, 0.01 apart, level in the tests'
-/// +Z up (`with_context`).
+/// A floor of splats around the origin, 0.01 apart, level with +Z up.
 fn floor() -> Document {
     let mut cloud = SplatCloud::with_capacity(41 * 41, 0);
     for i in -20..=20 {
@@ -655,7 +654,9 @@ fn floor() -> Document {
             cloud.sh_dc.push([0.0; 3]);
         }
     }
-    Document::new(cloud, "floor")
+    let mut doc = Document::new(cloud, "floor");
+    doc.set_up_axis(gw_plugin_api::gw_core::UpAxis::PosZ);
+    doc
 }
 
 /// A tool's click finds the plane of the surface around it: the Tape

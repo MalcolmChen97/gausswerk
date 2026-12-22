@@ -21,7 +21,7 @@ use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
     Edit, LayerChange, NewLayer, SplatCloud, SplatValues, Splats as Which, StateChange as Change,
-    Trs,
+    Trs, UpAxis,
 };
 
 use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, HostStep, StateChange};
@@ -560,6 +560,20 @@ impl Host for State {
         }
         let bytes = label.len();
         Ok(self.edit.push(label, Edit::SetUnits { per_meter }, bytes))
+    }
+
+    fn set_up_axis(
+        &mut self,
+        up: (f32, f32, f32),
+        label: String,
+    ) -> engine::Result<Result<(), String>> {
+        let Some(up) = UpAxis::from_direction(up.into()) else {
+            return Ok(Err(format!(
+                "the up axis must be +Y, -Y, +Z or -Z as a unit vector, not {up:?}"
+            )));
+        };
+        let bytes = label.len();
+        Ok(self.edit.push(label, Edit::SetUpAxis { up }, bytes))
     }
 
     fn move_selection(
@@ -1346,6 +1360,7 @@ mod tests {
             Edit::SetUnits {
                 per_meter: Some(3.0),
             },
+            Edit::SetUpAxis { up: UpAxis::PosZ },
             Edit::MoveSelection {
                 delta: Mat4::from_translation(Vec3::X),
                 soft: Some(0.5),

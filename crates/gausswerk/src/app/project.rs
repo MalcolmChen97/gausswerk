@@ -66,7 +66,6 @@ fn scene_camera(camera: &OrbitCamera) -> SceneCamera {
         distance: camera.distance,
         fov_y: camera.fov_y,
         orthographic: camera.projection == Projection::Orthographic,
-        up: camera.up,
         fly_speed: camera.fly_speed,
     }
 }
@@ -95,7 +94,6 @@ fn apply_camera(saved: &SceneCamera, camera: &mut OrbitCamera) {
     } else {
         Projection::Perspective
     };
-    camera.up = saved.up;
     if saved.fly_speed.is_finite() && saved.fly_speed > 0.0 {
         camera.fly_speed = saved.fly_speed;
     }

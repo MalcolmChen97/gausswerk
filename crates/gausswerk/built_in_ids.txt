@@ -52,6 +52,7 @@ panel gausswerk.output/render-video
 panel gausswerk.output/viewpoint
 panel gausswerk.primitives/primitives
 panel gausswerk.scene/units
+panel gausswerk.scene/up-axis
 panel gausswerk.splats-to-mesh/splats-to-mesh
 panel gausswerk.transform/placement
 tool gausswerk.align/align

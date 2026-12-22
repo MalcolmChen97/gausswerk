@@ -757,6 +757,7 @@ const CARRIED: &[(&str, &str)] = &[
         "SceneMove",
         "rotation and translation as tuples of `f32`, scale as `f32`",
     ),
+    ("UpAxis", "the direction it points in, a tuple of `f32`"),
     ("Paint", "a `paint` resource with a setter per field"),
     (
         "Measurement",
@@ -905,6 +906,7 @@ fn every_edit_has_its_wit_function() {
                 ("ChangeLayer", Ok("set-layer-visible")),
                 ("MoveScene", Ok("move-scene")),
                 ("SetUnits", Ok("set-units")),
+                ("SetUpAxis", Ok("set-up-axis")),
                 ("AddMeasurement", Ok("add-measurement")),
                 ("ChangeMeasurement", Ok("change-measurement")),
                 ("RemoveMeasurement", Ok("remove-measurement")),

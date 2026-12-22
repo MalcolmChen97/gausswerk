@@ -24,22 +24,16 @@ fn real_mesh_renders() {
     eprintln!("loaded in {:?}: {:?}", t.elapsed(), scene.stats());
     let mut harness = or_skip!(harness());
     let app = harness.state_mut();
-    app.camera.up = UpAxis::PosY;
+    app.edit("Set Up Axis", Edit::SetUpAxis { up: UpAxis::PosY });
     let layer = app.mesh_layer(&name, scene);
-    app.set_document(name.clone(), Document::with_layer(layer));
+    app.new_scene(name.clone(), Document::with_layer(layer));
     app.camera.yaw = 0.6;
     app.camera.pitch = 0.3;
     // Meshes made from splats keep the capture's axes: view them with its up
     // (`GAUSSWERK_TEST_UP`), from `_YAW`/`_PITCH` (radians), `_ZOOM` × closer.
     let env = |name: &str| std::env::var(name).ok();
-    if let Some(up) = env("GAUSSWERK_TEST_UP") {
-        let labels = ["+y", "-y", "+z", "-z"];
-        let i = labels
-            .iter()
-            .position(|l| *l == up)
-            .expect("+y, -y, +z or -z");
-        app.camera.up = UpAxis::ALL[i];
-    }
+    scene_up(&mut harness);
+    let app = harness.state_mut();
     if let Some(yaw) = env("GAUSSWERK_TEST_YAW") {
         app.camera.yaw = yaw.parse().unwrap();
     }
@@ -1194,7 +1188,7 @@ fn a_mesh_files_splats_open_and_import_as_layers() {
     use gw_core::mesh::{MeshFile, PlacedSplats};
     let mut harness = or_skip!(harness_with(grid_cloud()));
     let app = harness.state_mut();
-    app.camera.up = UpAxis::NegY;
+    assert_eq!(app.up_axis(), UpAxis::NegY);
     let shear = Mat4::from_scale(Vec3::new(1.0, 3.0, 1.0)) * Mat4::from_rotation_z(0.5);
     let placed = |name: &str, transform| PlacedSplats {
         name: name.into(),
@@ -1253,7 +1247,7 @@ fn a_scene_exported_as_gltf_opens_as_its_layers() {
     use gw_plugin_api::{Scene, SceneCamera};
     let mut harness = or_skip!(harness_with(grid_cloud()));
     let app = harness.state_mut();
-    app.camera.up = UpAxis::NegY;
+    assert_eq!(app.up_axis(), UpAxis::NegY);
     let turned = Mat4::from_scale_rotation_translation(
         Vec3::splat(2.0),
         Quat::from_rotation_y(0.5),
@@ -1305,7 +1299,6 @@ fn a_scene_exported_as_gltf_opens_as_its_layers() {
             distance: 1.0,
             fov_y: 1.0,
             orthographic: false,
-            up: UpAxis::NegY,
             fly_speed: 1.0,
         }),
         view: None,

@@ -226,9 +226,9 @@ interface host {
         // Scene units in a meter, once the user has said (by measuring a
         // known length).
         units-per-meter: func() -> option<f32>;
-        // The scene's up direction, unit length, as the user set its up
-        // axis (View -> Up axis): what "level" and heights are measured by.
-        // In a job, as it was when the job was asked for.
+        // The scene's up direction, unit length (the Scene's Up Axis
+        // section, `editing.set-up-axis`): what "level" and heights are
+        // measured by.
         up: func() -> point;
         // The active object, whose sections the context column shows: of
         // kind "scene" (`at` empty), "layer" (its index), "mesh-node" (its
@@ -1243,6 +1243,10 @@ interface editing {
     // Sets the scene's units in a meter (`none`: not known), as measuring
     // a known length does.
     set-units: func(per-meter: option<f32>, label: string) -> result<_, string>;
+    // Sets which way is up in the scene, as `document.up` gives it: a unit
+    // vector along +Y, -Y, +Z or -Z (fails for another). Nothing in the
+    // scene moves; the camera stands upright by it.
+    set-up-axis: func(up: vector, label: string) -> result<_, string>;
     // Sets the scene's setting `name` (see `document.setting`). The
     // call's settings with one `label` in a row are one undo step. Fails
     // for a name the app doesn't have, or a value of another kind or out of

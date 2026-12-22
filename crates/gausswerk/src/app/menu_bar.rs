@@ -6,7 +6,7 @@
 use eframe::egui;
 use gw_plugin_api::{Menu, icons};
 use gw_plugin_kit::widgets;
-use gw_render::{Projection, UpAxis};
+use gw_render::Projection;
 
 use super::column::{self, Page};
 use super::commands::AppCommand;
@@ -330,14 +330,6 @@ impl GausswerkApp {
             self.camera.fov_y = fov.to_radians();
         }
         ui.separator();
-        // A submenu, not a combo box: a combo box's list is a popup of its
-        // own, and clicking in it counts as a click outside the menu, which
-        // closes both before the choice lands.
-        ui.menu_button(format!("Up axis: {}", self.camera.up.label()), |ui| {
-            for axis in UpAxis::ALL {
-                ui.radio_value(&mut self.camera.up, axis, axis.label());
-            }
-        });
         ui.add(
             egui::Slider::new(&mut self.session.shared.view_settings.max_sh_degree, 0..=3)
                 .text("SH degree"),

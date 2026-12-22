@@ -38,6 +38,10 @@ only.
 - **Captured light is each layer's**, in its Light section, rather than the Scene's, so scans
   taken in different light can be relit side by side. A project saved with the Scene's opens
   with it on its layers.
+- **The up axis is the scene's**, in a section of its own on the Scene (Up Axis) rather than
+  in the View menu: setting it can be undone, and it's saved with the project. A project
+  saved before opens with the one its camera had, and a file opened as a new scene still
+  starts with the last one's.
 - The tools' and panels' own settings (brush sizes, a command's values) start at their
   defaults once, and so do the recent commands: they're now kept under ids rather than names,
   so a later rename won't lose them.
@@ -121,6 +125,12 @@ only.
   knows nothing of a scene's moves.
 - **Breaking: `LightingSettings::captured_light` is `Layer::captured_light`**, set with
   `LayerChange::CapturedLight`: a match on `LayerChange` needs it.
+- **Breaking: `SceneCamera::up` is the document's `up_axis`**: a project format sets it with
+  `Document::set_up_axis` and reads `Snapshot::up_axis`, and `SceneCamera::eye` takes it.
+  `SceneCamera::up_frame` is gone: use `up_axis().to_y_up().inverse()`. `DocumentParts` has
+  an `up_axis` too.
+- `Edit::SetUpAxis` sets the scene's up axis, and `UpAxis` has `direction` and
+  `from_direction`.
 - `Panel::run_state`: a command that works its result out elsewhere without a job says it's
   still working, or why it failed, with a `RunState`; the app waits for it meanwhile.
 - The built-in tools', panels' and menu items' ids stay from release to release.
@@ -185,8 +195,8 @@ only.
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-states` too.
 - **Breaking: the setting `lighting.captured-light` is gone**: captured light is each layer's.
-- `document.up`: the scene's up direction, as the user set its up axis (in a job, as it was
-  when the job was asked for).
+- `document.up`: the scene's up direction, as the user set its up axis, and
+  `editing.set-up-axis`, which sets it.
 - `document.active-object` and `app-control.set-active-object`: the object whose sections
   the context column shows, as an `object-ref` (a kind by name, with the indices that find
   it).

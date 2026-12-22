@@ -60,11 +60,14 @@ impl ProjectFormat for XyzSceneFormat {
             return Err("no XYZ scene header".into());
         }
         let mut camera = None;
+        let mut up_axis = UpAxis::default();
         // Each layer's name and its points' lines, as an XYZ file.
         let mut layers: Vec<(String, String)> = Vec::new();
         for line in lines {
             if let Some(rest) = line.strip_prefix("camera ") {
-                camera = Some(read_camera(rest)?);
+                let (read, up) = read_camera(rest)?;
+                camera = Some(read);
+                up_axis = up;
             } else if let Some(name) = line.strip_prefix("layer ") {
                 layers.push((name.trim().to_owned(), String::new()));
             } else if let Some((_, points)) = layers.last_mut() {
@@ -89,7 +92,8 @@ impl ProjectFormat for XyzSceneFormat {
             // state and layer itself.
             doc.add_layer(Layer::new(name), cloud, SplatState::default(), usize::MAX);
         }
-        let document = document.ok_or("no layers")?;
+        let mut document = document.ok_or("no layers")?;
+        document.set_up_axis(up_axis);
         Ok(Scene {
             camera,
             ..Scene::new(document)
@@ -100,9 +104,9 @@ impl ProjectFormat for XyzSceneFormat {
         let doc = &*scene.document;
         let mut text = format!("{HEADER}\n");
         if let Some(camera) = &scene.camera {
-            let [ex, ey, ez] = camera.eye().to_array();
+            let [ex, ey, ez] = camera.eye(doc.up_axis()).to_array();
             let [tx, ty, tz] = camera.target.to_array();
-            let up = UP_NAMES.iter().find(|(axis, _)| *axis == camera.up);
+            let up = UP_NAMES.iter().find(|(axis, _)| *axis == doc.up_axis());
             let up = up.map_or("-Y", |(_, name)| name);
             writeln!(text, "camera {ex} {ey} {ez} {tx} {ty} {tz} {up}").unwrap();
         }
@@ -135,8 +139,8 @@ impl ProjectFormat for XyzSceneFormat {
     }
 }
 
-/// `ex ey ez tx ty tz up` as a camera.
-fn read_camera(line: &str) -> Result<SceneCamera, String> {
+/// `ex ey ez tx ty tz up` as a camera and the scene's up axis.
+fn read_camera(line: &str) -> Result<(SceneCamera, UpAxis), String> {
     let words: Vec<&str> = line.split_whitespace().collect();
     let [numbers @ .., up] = &words[..] else {
         return Err("camera: expected eye, target and up".into());
@@ -156,12 +160,8 @@ fn read_camera(line: &str) -> Result<SceneCamera, String> {
         .0;
     let fov = 50f32.to_radians();
     let eye = Vec3::new(ex, ey, ez);
-    Ok(SceneCamera::looking_from(
-        eye,
-        Vec3::new(tx, ty, tz),
-        up,
-        fov,
-    ))
+    let camera = SceneCamera::looking_from(eye, Vec3::new(tx, ty, tz), up, fov);
+    Ok((camera, up))
 }
 
 #[cfg(test)]
@@ -193,8 +193,9 @@ layer Blue
         assert_eq!(doc.layers()[1].name, "Blue");
         assert_eq!(doc.layer_of(), [0, 0, 1]);
         let camera = scene.camera.as_ref().unwrap();
-        assert!(camera.eye().abs_diff_eq(Vec3::new(0.0, -2.0, 5.0), 1e-4));
-        assert_eq!(camera.up, UpAxis::NegY);
+        assert_eq!(doc.up_axis(), UpAxis::NegY);
+        let eye = camera.eye(doc.up_axis());
+        assert!(eye.abs_diff_eq(Vec3::new(0.0, -2.0, 5.0), 1e-4), "{eye}");
 
         let mut written = std::io::Cursor::new(Vec::new());
         XyzSceneFormat.write(&scene, &mut written).unwrap();
@@ -203,7 +204,7 @@ layer Blue
         let again = XyzSceneFormat.read(&written, &|_| None).unwrap();
         assert_eq!(again.document.layer_of(), doc.layer_of());
         assert_eq!(again.document.splats().positions, doc.splats().positions);
-        let eye = again.camera.unwrap().eye();
+        let eye = again.camera.unwrap().eye(again.document.up_axis());
         assert!(eye.abs_diff_eq(Vec3::new(0.0, -2.0, 5.0), 1e-4), "{eye}");
     }
 

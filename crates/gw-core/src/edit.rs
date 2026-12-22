@@ -33,14 +33,15 @@ use crate::mesh::{Id, MeshScene};
 use crate::paint::{self, FacePaint, Paint, PaintSplats};
 use crate::plugin_data::{DataOwner, SetPluginData};
 use crate::saved_view::{SavedView, SetViews};
-use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits};
+use crate::scene_setup::{SceneMove, SetLayerTransforms, SetUnits, SetUpAxis};
 use crate::set_splats::{SetSplats, SplatValues};
 use crate::sh_bands::ReduceShBands;
 use crate::soft::SoftField;
 use crate::transform::transform_command_soft;
 use crate::{
     AddLayer, Batch, Command, Document, Layer, MergeLayer, RemoveLayer, SelectionChange,
-    SelectionMode, SetLayer, SetLayerOrder, Snapshot, SplatCloud, SplatState, StateFlags, boxed,
+    SelectionMode, SetLayer, SetLayerOrder, Snapshot, SplatCloud, SplatState, StateFlags, UpAxis,
+    boxed,
 };
 
 /// A change to a document, as plain data. Each kind says what to change;
@@ -131,6 +132,9 @@ pub enum Edit {
     MoveScene { scene_move: SceneMove },
     /// Sets the scene's units per meter (`None`: unknown).
     SetUnits { per_meter: Option<f32> },
+    /// Sets which world axis points up ([`Snapshot::up_axis`]). Nothing in
+    /// the scene moves: the camera and what's measured by height follow.
+    SetUpAxis { up: UpAxis },
     /// Keeps `measurement` in the document, after the others
     /// ([`Snapshot::measurements`]).
     AddMeasurement { measurement: Measurement },
@@ -449,6 +453,7 @@ impl Edit {
             | Self::AddLayer { .. }
             | Self::MoveScene { .. }
             | Self::SetUnits { .. }
+            | Self::SetUpAxis { .. }
             | Self::AddMeasurement { .. }
             | Self::ChangeMeasurement { .. }
             | Self::RemoveMeasurement { .. }
@@ -937,6 +942,10 @@ fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command
                 }) as Box<dyn Command>
             })
         }
+        Edit::SetUpAxis { up } => {
+            let old = doc.up_axis();
+            (old != up).then(|| Box::new(SetUpAxis { old, new: up }) as Box<dyn Command>)
+        }
         Edit::SetPluginData { key, layer, value } => {
             let owner = match layer {
                 Some(l) => {
@@ -1273,7 +1282,7 @@ mod tests {
         }
     }
 
-    const KINDS: [&str; 36] = [
+    const KINDS: [&str; 37] = [
         "Select",
         "SelectFaces",
         "SetStates",
@@ -1290,6 +1299,7 @@ mod tests {
         "ChangeLayer",
         "MoveScene",
         "SetUnits",
+        "SetUpAxis",
         "SetPluginData",
         "AddMeasurement",
         "ChangeMeasurement",
@@ -1687,6 +1697,9 @@ mod tests {
             },
             "SetUnits" => Edit::SetUnits {
                 per_meter: (!rng.chance(3)).then(|| 0.5 + rng.unit()),
+            },
+            "SetUpAxis" => Edit::SetUpAxis {
+                up: UpAxis::ALL[rng.below(UpAxis::ALL.len())],
             },
             "SetPluginData" => Edit::SetPluginData {
                 key: "k".into(),

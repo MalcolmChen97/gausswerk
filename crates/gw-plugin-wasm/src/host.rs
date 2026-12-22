@@ -4,7 +4,7 @@
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
-use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState};
+use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState, UpAxis};
 use gw_plugin_api::{ActiveObject, glam};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
@@ -52,15 +52,12 @@ pub(crate) struct Lent {
 /// the editor rather than of the scene, lent to calls and jobs with it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Seen {
-    /// The scene's up direction, from the app's up axis.
-    pub up: glam::Vec3,
     pub active: ActiveObject,
 }
 
 impl Default for Seen {
     fn default() -> Self {
         Self {
-            up: glam::Vec3::Y,
             active: ActiveObject::Scene,
         }
     }
@@ -85,6 +82,7 @@ pub(crate) trait Doc {
     /// The layers' indices, bottom to top.
     fn layer_order(&self) -> Vec<u32>;
     fn units_per_meter(&self) -> Option<f32>;
+    fn up_axis(&self) -> UpAxis;
     /// The scene's plugin data (`None`), or layer `layer`'s.
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
     fn lighting(&self) -> &LightingSettings;
@@ -170,6 +168,10 @@ impl Doc for Snapshot {
         Snapshot::units_per_meter(self)
     }
 
+    fn up_axis(&self) -> UpAxis {
+        Snapshot::up_axis(self)
+    }
+
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
         match layer {
             None => Some(Snapshot::plugin_data(self)),
@@ -210,6 +212,7 @@ struct Facts {
     active_layer: usize,
     layer_order: Vec<u32>,
     units_per_meter: Option<f32>,
+    up_axis: UpAxis,
     plugin_data: PluginData,
     lighting: LightingSettings,
     measurements: Vec<Measurement>,
@@ -220,8 +223,10 @@ crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, cropped, 
 #[cfg(wire)]
 crate::wire::wire!(struct Facts {
     layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
-    units_per_meter, plugin_data, lighting, measurements,
+    units_per_meter, up_axis, plugin_data, lighting, measurements,
 });
+#[cfg(wire)]
+crate::wire::wire!(enum UpAxis { 0 PosY, 1 NegY, 2 PosZ, 3 NegZ });
 
 #[cfg(wire)]
 const SELECTABLE: u8 = 1;
@@ -252,6 +257,7 @@ impl Facts {
             active_layer: doc.active_layer(),
             layer_order: Doc::layer_order(doc),
             units_per_meter: doc.units_per_meter(),
+            up_axis: doc.up_axis(),
             plugin_data: doc.plugin_data().clone(),
             lighting: doc.lighting().clone(),
             measurements: doc.measurements().to_vec(),
@@ -345,6 +351,10 @@ impl Doc for Copied {
 
     fn units_per_meter(&self) -> Option<f32> {
         self.facts.units_per_meter
+    }
+
+    fn up_axis(&self) -> UpAxis {
+        self.facts.up_axis
     }
 
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
@@ -762,8 +772,7 @@ impl HostDocument for State {
     }
 
     fn up(&mut self, _: Resource<LentDocument>) -> engine::Result<(f32, f32, f32)> {
-        // Only during a call, as the document's other reads.
-        with_document(|_| self.seen.up.into())
+        with_document(|doc| doc.up_axis().direction().into())
     }
 
     fn active_object(&mut self, _: Resource<LentDocument>) -> engine::Result<ObjectRef> {

@@ -9,7 +9,7 @@ use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::plugin_data::PluginData;
 use gw_core::saved_view::{SavedView, ViewPose};
-use gw_core::{ColorAdjust, ContactShadowSettings, Layer, Trs};
+use gw_core::{ColorAdjust, ContactShadowSettings, Layer, Trs, UpAxis};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -31,6 +31,10 @@ pub(super) struct Manifest {
     /// World units per meter, if the user set the scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) units_per_meter: Option<f32>,
+    /// Which axis is up, as in [`UP_AXES`]. Projects of 0.8 and before
+    /// have it in the app's settings ([`Manifest::up_axis`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) up_axis: Option<String>,
     #[serde(default)]
     pub(super) environment: Option<EnvironmentEntry>,
     #[serde(default)]
@@ -49,7 +53,34 @@ pub(super) struct Manifest {
     pub(super) paths: Vec<PathEntry>,
 }
 
+/// The names the manifest has for the axes that can point up.
+const UP_AXES: [(UpAxis, &str); 4] = [
+    (UpAxis::PosY, "+y"),
+    (UpAxis::NegY, "-y"),
+    (UpAxis::PosZ, "+z"),
+    (UpAxis::NegZ, "-z"),
+];
+
+/// `up` as the manifest names it.
+pub(super) fn up_axis_name(up: UpAxis) -> Option<String> {
+    let (_, name) = UP_AXES.iter().find(|(axis, _)| *axis == up)?;
+    Some((*name).to_owned())
+}
+
 impl Manifest {
+    /// Which axis is up: the scene's own, or the saved camera's in a project
+    /// of 0.8 and before, an index into [`UpAxis::ALL`]. The default for
+    /// one that says neither, or names an axis this version doesn't know.
+    pub(super) fn up_axis(&self) -> UpAxis {
+        let own = self.up_axis.as_deref();
+        let own = own.map(|name| UP_AXES.iter().find(|(_, n)| *n == name).map(|(a, _)| *a));
+        own.unwrap_or_else(|| {
+            let index = self.settings["camera"]["up_axis"].as_u64()?;
+            UpAxis::ALL.get(usize::try_from(index).ok()?).copied()
+        })
+        .unwrap_or_default()
+    }
+
     /// The kept measurements this version can use.
     pub(super) fn measurements(&self) -> Vec<Measurement> {
         self.measurements
@@ -626,6 +657,31 @@ impl AdjustEntry {
             saturation: self.saturation,
             brightness: self.brightness,
             opacity: self.opacity,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Projects of 0.8 and before have the up axis in the saved camera.
+    #[test]
+    fn the_scenes_up_axis_wins_over_the_saved_cameras() {
+        let up = |own: Value, camera: Value| {
+            let json = serde_json::json!({
+                "format": "", "version": 2, "layers": [],
+                "up_axis": own, "settings": { "camera": { "up_axis": camera } },
+            });
+            serde_json::from_value::<Manifest>(json).unwrap().up_axis()
+        };
+        assert_eq!(up(Value::Null, 2.into()), UpAxis::PosZ);
+        assert_eq!(up("+y".into(), 2.into()), UpAxis::PosY);
+        for (own, camera) in [(Value::Null, Value::Null), (Value::Null, 9.into())] {
+            assert_eq!(up(own, camera), UpAxis::default());
+        }
+        for up in UpAxis::ALL {
+            assert!(up_axis_name(up).is_some(), "{up:?}");
         }
     }
 }

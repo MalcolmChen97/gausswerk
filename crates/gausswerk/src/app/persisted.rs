@@ -39,7 +39,8 @@ pub(super) const STORAGE_KEY: &str = "gausswerk_ui_v1";
 pub(super) struct Persisted {
     pub(super) theme: Lenient<Theme>,
     pub(super) view: Lenient<ViewSettings>,
-    /// Index in [`UpAxis::ALL`].
+    /// How new scenes start ([`super::environment::NewScene::up_axis`]): an
+    /// index in [`UpAxis::ALL`].
     pub(super) up_axis: Lenient<usize>,
     pub(super) fly_speed: Lenient<f32>,
     pub(super) orthographic: Lenient<bool>,
@@ -159,7 +160,7 @@ impl GausswerkApp {
             self.session.shared.view_settings = view;
         }
         if let Some(up) = up_axis.0.and_then(|i| UpAxis::ALL.get(i)) {
-            self.camera.up = *up;
+            self.new_scene.up_axis = *up;
         }
         if let Some(speed) = fly_speed.0 {
             self.camera.fly_speed = speed;
@@ -195,7 +196,7 @@ impl GausswerkApp {
     pub(super) fn persisted(&mut self) -> Persisted {
         let mut item_settings = self.plugins.settings.clone();
         item_settings.extend(self.registry.save_settings());
-        let up_axis = UpAxis::ALL.iter().position(|a| *a == self.camera.up);
+        let up_axis = UpAxis::ALL.iter().position(|a| *a == self.up_axis());
         Persisted {
             theme: self.theme.into(),
             view: self.session.shared.view_settings.clone().into(),

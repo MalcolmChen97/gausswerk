@@ -128,6 +128,7 @@ The column on the right lists the scene, and shows the settings of what you pick
 |---|---|
 | **Environment** | The sky and surroundings that light the meshes: an HDRI, the splats or the default sky. |
 | **Units** | How many scene units make a meter: the scene's real-world size. |
+| **Up Axis** | Which way is up in the scene, if it opens on its side or upside down. |
 | **Sun** | The sun's direction, strength and color, and its shadows. |
 | **Relight** | Lights splats by the environment and the sun, as the meshes are, instead of keeping the light they were captured in. The result can be baked into them. |
 | **Contact Shadows** | Soft shadows from the sky between meshes and splats. |

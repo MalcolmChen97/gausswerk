@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Document, SplatCloud, UpAxis};
 
@@ -187,9 +187,11 @@ pub trait MeshFormat: Send + Sync {
 pub struct Scene {
     /// Shared rather than copied: big scenes are gigabytes. While a scene is
     /// being written, the app doesn't edit the document. It holds the
-    /// lighting and environment map too ([`gw_core::Snapshot::lighting`],
-    /// [`gw_core::Snapshot::environment`]): a reader sets them with
-    /// [`Document::set_lighting`] and [`Document::set_environment`].
+    /// lighting, the environment map and the up axis too
+    /// ([`gw_core::Snapshot::lighting`], [`gw_core::Snapshot::environment`],
+    /// [`gw_core::Snapshot::up_axis`]): a reader sets them with
+    /// [`Document::set_lighting`], [`Document::set_environment`] and
+    /// [`Document::set_up_axis`].
     pub document: Arc<Document>,
     pub camera: Option<SceneCamera>,
     pub view: Option<ViewSettings>,
@@ -207,8 +209,9 @@ impl Scene {
 }
 
 /// The viewport's camera, which orbits `target`: turned by `yaw` about the
-/// up axis and raised by `pitch` above the horizon (radians), `distance`
-/// away. [`SceneCamera::looking_from`] makes one from an eye position.
+/// scene's up axis ([`gw_core::Snapshot::up_axis`]) and raised by `pitch`
+/// above the horizon (radians), `distance` away.
+/// [`SceneCamera::looking_from`] makes one from an eye position.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneCamera {
     pub target: Vec3,
@@ -219,14 +222,13 @@ pub struct SceneCamera {
     /// perspective one shows at `target`'s depth.
     pub fov_y: f32,
     pub orthographic: bool,
-    /// Which world axis points up on screen.
-    pub up: UpAxis,
     /// Flying speed, in orbit distances per second.
     pub fly_speed: f32,
 }
 
 impl SceneCamera {
-    /// A perspective camera at `eye` looking at `target`, with `up` up.
+    /// A perspective camera at `eye` looking at `target`, in a scene with
+    /// `up` up.
     pub fn looking_from(eye: Vec3, target: Vec3, up: UpAxis, fov_y: f32) -> Self {
         // `eye()` backwards: the offset in the frame where `up` is +Y.
         let offset = up.to_y_up() * (eye - target);
@@ -238,23 +240,16 @@ impl SceneCamera {
             distance,
             fov_y,
             orthographic: false,
-            up,
             fly_speed: 1.0,
         }
     }
 
-    /// Where the camera is, in world space.
-    pub fn eye(&self) -> Vec3 {
+    /// Where the camera is, in the world space of a scene with `up` up.
+    pub fn eye(&self, up: UpAxis) -> Vec3 {
         let (sy, cy) = self.yaw.sin_cos();
         let (sp, cp) = self.pitch.sin_cos();
         let offset = Vec3::new(sy * cp, sp, cy * cp) * self.distance;
-        self.target + self.up.to_y_up().inverse() * offset
-    }
-
-    /// A rotation whose +Y is the scene's up direction (as
-    /// [`crate::CameraFocus::up_frame`]).
-    pub fn up_frame(&self) -> Quat {
-        self.up.to_y_up().inverse()
+        self.target + up.to_y_up().inverse() * offset
     }
 }
 
@@ -315,9 +310,9 @@ mod tests {
             let eye = Vec3::new(-3.0, 4.0, 2.0);
             let camera = SceneCamera::looking_from(eye, target, up, 1.0);
             assert!(
-                camera.eye().abs_diff_eq(eye, 1e-4),
+                camera.eye(up).abs_diff_eq(eye, 1e-4),
                 "{up:?}: {}",
-                camera.eye()
+                camera.eye(up)
             );
             assert!((camera.distance - eye.distance(target)).abs() < 1e-4);
         }
