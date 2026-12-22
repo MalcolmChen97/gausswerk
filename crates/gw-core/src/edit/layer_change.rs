@@ -1,12 +1,15 @@
 //! Changes to one part of a layer ([`LayerChange`]), as the edits that
 //! change or add a layer hold them.
 
-use glam::Mat4;
+use glam::{Mat4, Vec3};
 
-use super::EditError;
+use super::{EditError, Made};
 use crate::capture::{CaptureRef, LostCapture};
 use crate::crop::Crop;
-use crate::{ColorAdjust, ContactShadowSettings, Layer, LayerContent, Trs};
+use crate::{
+    Batch, ColorAdjust, ContactShadowSettings, Layer, LayerContent, SelectionChange, SetLayer,
+    Snapshot, Trs, boxed,
+};
 
 /// One part of a layer to set ([`ChangeLayer`](super::Edit::ChangeLayer),
 /// [`AddLayer`](super::Edit::AddLayer)). A part at a time, so that two edits
@@ -45,6 +48,34 @@ pub enum LayerChange {
 }
 
 impl LayerChange {
+    /// The command that sets the part on layer `index`. A new crop deselects
+    /// the splats it cuts away, as hiding does: left selected, they'd show up
+    /// selected again once the crop changes.
+    pub(super) fn command(self, doc: &Snapshot, name: &str, index: usize) -> Made {
+        let old = doc.layers()[index].clone();
+        let mut new = old.clone();
+        self.set(&mut new, index)?;
+        if new == old {
+            return Ok(None);
+        }
+        let new_crop = new.crop.as_ref().filter(|_| new.crop != old.crop);
+        let deselect = new_crop.and_then(|crop| {
+            let (layer_of, positions) = (doc.layer_of(), &doc.splats().positions);
+            SelectionChange::from_fn(name, doc, |i, selected| {
+                let in_layer = usize::from(layer_of[i]) == index;
+                selected && !(in_layer && !crop.keeps(Vec3::from(positions[i])))
+            })
+        });
+        let set = SetLayer {
+            name: name.into(),
+            index,
+            old,
+            new,
+        };
+        let commands = [boxed(deselect), boxed(Some(set))];
+        Ok(Batch::of(name, commands.into_iter().flatten().collect()))
+    }
+
     /// Sets the part on `layer`, which is (or will be) layer `index`.
     pub(super) fn set(self, layer: &mut Layer, index: usize) -> Result<(), EditError> {
         let splats_only = |layer: &Layer| {

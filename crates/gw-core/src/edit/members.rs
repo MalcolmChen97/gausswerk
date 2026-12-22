@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::{EditError, Faces, Splats, active_index};
+use super::{EditError, Faces, Splats};
 use crate::Snapshot;
 use crate::faces::Placed;
 
@@ -99,4 +99,10 @@ impl Faces {
             Self::Layer(_) => Vec::new(),
         }
     }
+}
+
+/// The active layer's index as [`Snapshot::layer_of`] counts layers.
+fn active_index(doc: &Snapshot) -> Result<u16, EditError> {
+    let active = doc.active_layer();
+    u16::try_from(active).map_err(|_| EditError::NoLayer(active))
 }

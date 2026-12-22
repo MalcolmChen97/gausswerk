@@ -4,9 +4,10 @@ use glam::{Quat, Vec3};
 
 use super::*;
 use crate::crop::{Crop, CropShape};
+use crate::faces::FaceFlag;
 use crate::lattice::Interpolation;
 use crate::mesh::{Material, Mesh, Primitive};
-use crate::{History, Trs, assert_edit_undoes};
+use crate::{Document, History, Layer, SelectionChange, Trs, assert_edit_undoes, boxed};
 
 fn cloud(n: usize, at: f32) -> SplatCloud {
     let mut c = SplatCloud::with_capacity(n, 9);

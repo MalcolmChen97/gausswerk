@@ -12,7 +12,9 @@
 //! compiled-in plugin makes is one a sandboxed plugin can ask for. The
 //! app's conventions test lists each type with its counterpart.
 
+mod apply;
 mod change_states;
+mod highest;
 mod layer_change;
 mod lists;
 mod members;
@@ -22,33 +24,24 @@ use std::fmt;
 use std::sync::Arc;
 
 use glam::Mat4;
-pub use layer_change::LayerChange;
 
-use self::change_states::ChangeStates;
-use self::members::Members;
-use self::value::set_value;
+pub(crate) use self::apply::apply;
+pub use self::layer_change::LayerChange;
 use crate::camera_path::CameraPath;
-use crate::crop::ApplyCrop;
 use crate::environment::HdrImage;
-use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
-use crate::lattice::{DeformSplats, Lattice};
+use crate::faces::FaceHits;
+use crate::lattice::Lattice;
 use crate::lighting::LightingSettings;
 use crate::measure::Measurement;
-use crate::merge::MergeSplats;
 use crate::mesh::{Id, MeshScene};
-use crate::paint::{self, FacePaint, Paint, PaintSplats};
-use crate::plugin_data::{DataOwner, SetPluginData};
+use crate::paint::{FacePaint, Paint};
 use crate::saved_view::SavedView;
-use crate::scene_setup::{SceneMove, SetLayerTransforms};
-use crate::set_splats::{SetSplats, SplatValues};
-use crate::sh_bands::ReduceShBands;
-use crate::soft::SoftField;
-use crate::transform::transform_command_soft;
-use crate::{
-    AddLayer, Batch, Command, Document, Layer, MergeLayer, RemoveLayer, SelectionChange,
-    SelectionMode, SetLayer, SetLayerOrder, Snapshot, SplatCloud, SplatState, StateFlags, UpAxis,
-    boxed,
-};
+use crate::scene_setup::SceneMove;
+use crate::set_splats::SplatValues;
+use crate::{Command, SelectionMode, Snapshot, SplatCloud, SplatState, StateFlags, UpAxis};
+
+/// The command an edit makes: `None` if it changes nothing.
+type Made = Result<Option<Box<dyn Command>>, EditError>;
 
 /// A change to a document, as plain data. Each kind says what to change;
 /// what it touches is worked out when it's applied, against the document
@@ -107,7 +100,7 @@ pub enum Edit {
     MoveSelection { delta: Mat4, soft: Option<f32> },
     /// Adds a layer named `name` holding `content`, shown right above the
     /// active layer, which it becomes. `settings` are the parts set differently
-    /// from [`Layer::new`]'s. With `select`, its splats or faces are added to the
+    /// from [`Layer::new`](crate::Layer::new)'s. With `select`, its splats or faces are added to the
     /// selection. It gets the next index, [`Snapshot::layers`]' length.
     AddLayer {
         name: String,
@@ -249,7 +242,8 @@ impl Splats {
 /// Which mesh faces an edit is about, worked out when it's applied.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Faces {
-    /// Triangles per placed primitive, as bitsets like [`faces::FaceBits::words`].
+    /// Triangles per placed primitive, as bitsets like
+    /// [`FaceBits::words`](crate::faces::FaceBits::words).
     Hits(FaceHits),
     /// Every face of the active layer, as [`Splats::All`].
     All,
@@ -393,476 +387,6 @@ impl Edit {
             },
         ])
     }
-
-    /// The highest layer index and splat index it names, if it names any:
-    /// what [`History::apply`](crate::History::apply) checks against undos made
-    /// since the edit's base.
-    pub(crate) fn highest(&self) -> (Option<usize>, Option<u32>) {
-        let mut layer = None;
-        let mut splat = None;
-        self.collect_highest(&mut layer, &mut splat);
-        (layer, splat)
-    }
-
-    fn collect_highest(&self, layer: &mut Option<usize>, splat: &mut Option<u32>) {
-        let mut name_layer = |l: usize| *layer = Some(layer.map_or(l, |h: usize| h.max(l)));
-        match self {
-            Self::Select { splats, .. } | Self::SetStates { splats, .. } => match splats {
-                Splats::Indices(indices) => {
-                    if let Some(&max) = indices.iter().max() {
-                        *splat = Some(splat.map_or(max, |h| h.max(max)));
-                    }
-                }
-                Splats::Mask(words) => {
-                    if let Some((w, word)) = words.iter().enumerate().rev().find(|(_, w)| **w != 0)
-                    {
-                        let max = (w * 32 + 31 - word.leading_zeros() as usize) as u32;
-                        *splat = Some(splat.map_or(max, |h| h.max(max)));
-                    }
-                }
-                Splats::Layer(l) => name_layer(*l),
-                Splats::All | Splats::Selected | Splats::Unselected => {}
-            },
-            Self::SelectFaces { faces, .. }
-            | Self::SetFaceStates { faces, .. }
-            | Self::SplitOffFaces { faces } => match faces {
-                Faces::Hits(hits) => hits.keys().for_each(|k| name_layer(k.layer)),
-                Faces::Layer(l) => name_layer(*l),
-                Faces::All | Faces::Selected | Faces::Unselected => {}
-            },
-            Self::Paint { splats, .. }
-            | Self::MergeSplats { splats, .. }
-            | Self::SetSplats { splats, .. }
-            | Self::RewriteSplats { splats, .. } => {
-                if let Some(&max) = splats.iter().max() {
-                    *splat = Some(splat.map_or(max, |h| h.max(max)));
-                }
-            }
-            Self::PaintFaces { faces, .. } => faces.iter().for_each(|f| name_layer(f.key.layer)),
-            Self::DuplicateLayer { layer: l }
-            | Self::RemoveLayer { layer: l }
-            | Self::ChangeLayer { layer: l, .. }
-            | Self::ApplyCrop { layer: l }
-            | Self::ReduceSh { layer: l, .. }
-            | Self::SetPluginData { layer: Some(l), .. } => name_layer(*l),
-            Self::MoveLayer {
-                layer: a,
-                target: b,
-                ..
-            }
-            | Self::MergeLayer { src: a, dst: b } => {
-                name_layer(*a);
-                name_layer(*b);
-            }
-            Self::Batch(parts) => parts.iter().for_each(|p| p.collect_highest(layer, splat)),
-            Self::MoveSelection { .. }
-            | Self::AddLayer { .. }
-            | Self::MoveScene { .. }
-            | Self::SetUnits { .. }
-            | Self::SetUpAxis { .. }
-            | Self::AddMeasurement { .. }
-            | Self::ChangeMeasurement { .. }
-            | Self::RemoveMeasurement { .. }
-            | Self::AddView { .. }
-            | Self::ChangeView { .. }
-            | Self::RemoveView { .. }
-            | Self::AddPath { .. }
-            | Self::ChangePath { .. }
-            | Self::RemovePath { .. }
-            | Self::SetLighting { .. }
-            | Self::SetEnvironment { .. }
-            | Self::SetPluginData { layer: None, .. }
-            | Self::Deform { .. } => {}
-        }
-    }
-}
-
-/// Makes and applies the commands for `edit`, named `name`: `Ok(None)` if it
-/// changes nothing. On an error `doc` is left as it was.
-pub(crate) fn apply(
-    doc: &mut Document,
-    name: &str,
-    edit: Edit,
-) -> Result<Option<Box<dyn Command>>, EditError> {
-    match edit {
-        Edit::Batch(parts) => {
-            let mut done: Vec<Box<dyn Command>> = Vec::new();
-            for part in parts {
-                match apply(doc, name, part) {
-                    Ok(command) => done.extend(command),
-                    Err(e) => {
-                        done.iter_mut().rev().for_each(|c| c.revert(doc));
-                        return Err(e);
-                    }
-                }
-            }
-            Ok(match done.len() {
-                0 => None,
-                1 => done.pop(),
-                _ => Some(Box::new(Batch {
-                    name: name.into(),
-                    commands: done,
-                })),
-            })
-        }
-        // A mesh comes in without selected faces: they're selected once
-        // its primitives are placed.
-        Edit::AddLayer {
-            name: layer_name,
-            content: content @ NewLayer::Mesh(_),
-            settings,
-            select: true,
-        } => {
-            let index = doc.layers().len();
-            let add = Edit::AddLayer {
-                name: layer_name,
-                content,
-                settings,
-                select: false,
-            };
-            let select = Edit::SelectFaces {
-                faces: Faces::Layer(index),
-                mode: SelectionMode::Add,
-            };
-            apply(doc, name, Edit::Batch(vec![add, select]))
-        }
-        edit => {
-            let command = make(doc, name, edit)?;
-            Ok(command.map(|mut c| {
-                c.apply(doc);
-                c
-            }))
-        }
-    }
-}
-
-/// The command for one edit (not a batch), made against `doc`; `None` if it
-/// changes nothing.
-#[expect(
-    clippy::too_many_lines,
-    reason = "one arm per kind of edit, each a few lines: split, they'd only move apart"
-)]
-fn make(doc: &Document, name: &str, edit: Edit) -> Result<Option<Box<dyn Command>>, EditError> {
-    Ok(match edit {
-        Edit::Select { splats, mode } => {
-            let members = Members::of(doc, &splats)?;
-            let active = doc.active_layer();
-            let layer_of = doc.layer_of();
-            boxed(SelectionChange::from_fn(name, doc, |i, selected| {
-                let named = usize::from(layer_of[i]) == active && members.contains(doc, i);
-                mode.combine(selected, named)
-            }))
-        }
-        Edit::SelectFaces { faces, mode } => {
-            faces.check(doc)?;
-            let active = doc.active_layer();
-            boxed(FaceChange::select(name, doc, |placed, old| {
-                let hit = if placed.key.layer == active {
-                    faces.words(doc, placed)
-                } else {
-                    Vec::new()
-                };
-                old.iter()
-                    .enumerate()
-                    .map(|(i, &s)| mode.combine_bits(s, hit.get(i).copied().unwrap_or(0)))
-                    .collect()
-            }))
-        }
-        Edit::SetStates { splats, change } => {
-            let members = Members::of(doc, &splats)?;
-            boxed(ChangeStates::new(name, doc, &members, change))
-        }
-        Edit::SetFaceStates { faces, change } => {
-            faces.check(doc)?;
-            let target = |placed: &Placed<'_>| faces.words(doc, placed);
-            match change {
-                StateChange::Hide => {
-                    boxed(faces::flag_faces_where(name, doc, FaceFlag::Hidden, target))
-                }
-                StateChange::Lock => {
-                    boxed(faces::flag_faces_where(name, doc, FaceFlag::Locked, target))
-                }
-                StateChange::Unhide => boxed(faces::clear_faces_where(
-                    name,
-                    doc,
-                    FaceFlag::Hidden,
-                    target,
-                )),
-                StateChange::Unlock => boxed(faces::clear_faces_where(
-                    name,
-                    doc,
-                    FaceFlag::Locked,
-                    target,
-                )),
-                StateChange::Delete => boxed(faces::delete_faces_where(name, doc, target)),
-            }
-        }
-        Edit::SplitOffFaces { faces } => {
-            faces.check(doc)?;
-            let target = |placed: &Placed<'_>| faces.words(doc, placed);
-            boxed(faces::split_off_faces_where(name, doc, target))
-        }
-        Edit::SetSplats { splats, values } => {
-            SetSplats::new(name, doc, &splats, values)?.map(|c| Box::new(c) as Box<dyn Command>)
-        }
-        Edit::RewriteSplats { splats, values } => {
-            SetSplats::rewrite(name, doc, &splats, values)?.map(|c| Box::new(c) as Box<dyn Command>)
-        }
-        Edit::MoveSelection { delta, soft } => {
-            if !delta.is_finite() {
-                return Err(EditError::Invalid("a move must be finite"));
-            }
-            if soft.is_some_and(|r| !(r.is_finite() && r > 0.0)) {
-                return Err(EditError::Invalid("a soft radius must be positive"));
-            }
-            let field = soft
-                .and_then(|radius| SoftField::around_selection(doc, radius))
-                .map(Arc::new);
-            transform_command_soft(doc, delta, name, field.as_ref())
-        }
-        Edit::AddLayer {
-            name: layer_name,
-            content,
-            settings,
-            select,
-        } => {
-            let index = doc.layers().len();
-            if u16::try_from(index).is_err() {
-                return Err(EditError::Invalid(
-                    "there are as many layers as there can be",
-                ));
-            }
-            let (mut layer, splats) = match content {
-                NewLayer::Splats(cloud) => (Layer::new(layer_name), Some(cloud)),
-                NewLayer::Mesh(scene) => (Layer::mesh(layer_name, scene), None),
-            };
-            if layer.name.trim().is_empty() {
-                return Err(EditError::Invalid("a layer's name can't be empty"));
-            }
-            for change in settings {
-                change.set(&mut layer, index)?;
-            }
-            Some(Box::new(match splats {
-                Some(cloud) => AddLayer::new(name, cloud, layer, select),
-                None => AddLayer::mesh(name, layer),
-            }))
-        }
-        Edit::DuplicateLayer { layer } => {
-            check_layer(doc, layer)?;
-            let mut copy = doc.layers()[layer].clone();
-            copy.name = format!("{} copy", copy.name);
-            Some(Box::new(if copy.is_mesh() {
-                AddLayer::mesh(name, copy)
-            } else {
-                // The splats as they are in the layer's own space, so the
-                // copy keeps the same transform and color settings.
-                let members = doc.indices_where(|i| {
-                    doc.layer_of()[i] as usize == layer && !doc.states()[i].is_deleted()
-                });
-                AddLayer::new(name, doc.splats().subset(&members), copy, false)
-            }))
-        }
-        Edit::RemoveLayer { layer } => {
-            check_layer(doc, layer)?;
-            Some(Box::new(RemoveLayer::new(layer)))
-        }
-        Edit::MoveLayer {
-            layer,
-            target,
-            above,
-        } => {
-            check_layer(doc, layer)?;
-            check_layer(doc, target)?;
-            boxed(SetLayerOrder::moving(doc, layer, target, above))
-        }
-        Edit::MergeLayer { src, dst } => {
-            check_layer(doc, src)?;
-            check_layer(doc, dst)?;
-            if !doc.layers()[src].same_kind(&doc.layers()[dst]) {
-                return Err(EditError::Invalid(
-                    "a splat layer and a mesh layer can't be merged",
-                ));
-            }
-            boxed(MergeLayer::new(doc, src, dst))
-        }
-        Edit::ChangeLayer { layer, change } => {
-            check_layer(doc, layer)?;
-            let old = doc.layers()[layer].clone();
-            let mut new = old.clone();
-            change.set(&mut new, layer)?;
-            if new == old {
-                return Ok(None);
-            }
-            // Splats a crop newly cuts away are deselected, as hidden ones
-            // are: left selected, they'd show up selected again once the
-            // crop changes.
-            let cut = if new.crop == old.crop {
-                None
-            } else {
-                let crop = new.crop.clone();
-                let (layer_of, positions) = (doc.layer_of(), &doc.splats().positions);
-                SelectionChange::from_fn(name, doc, |i, selected| {
-                    let cut = usize::from(layer_of[i]) == layer
-                        && crop
-                            .as_ref()
-                            .is_some_and(|c| !c.keeps(glam::Vec3::from(positions[i])));
-                    selected && !cut
-                })
-            };
-            let set = Box::new(SetLayer {
-                name: name.into(),
-                index: layer,
-                old,
-                new,
-            }) as Box<dyn Command>;
-            Some(match cut {
-                Some(cut) => Box::new(Batch {
-                    name: name.into(),
-                    commands: vec![Box::new(cut), set],
-                }),
-                None => set,
-            })
-        }
-        Edit::MoveScene { scene_move } => {
-            let SceneMove {
-                rotation,
-                scale,
-                translation,
-            } = scene_move;
-            if !(rotation.is_finite()
-                && translation.is_finite()
-                && scale.is_finite()
-                && scale > 0.0)
-            {
-                return Err(EditError::Invalid(
-                    "a scene's move must be finite, its scale positive",
-                ));
-            }
-            let command = SetLayerTransforms::moving(doc, &scene_move, name);
-            if command.changes.iter().any(|(_, _, t)| !t.is_valid()) {
-                return Err(EditError::Invalid(
-                    "a scene's move must leave every layer's transform invertible",
-                ));
-            }
-            let changes = command.changes.iter().any(|(_, old, new)| old != new);
-            let mut commands: Vec<Box<dyn Command>> = Vec::new();
-            if changes {
-                commands.push(Box::new(command));
-            }
-            commands.extend(lists::move_all::<Measurement>(doc, name, &scene_move));
-            commands.extend(lists::move_all::<SavedView>(doc, name, &scene_move));
-            commands.extend(lists::move_all::<CameraPath>(doc, name, &scene_move));
-            match commands.len() {
-                0 => None,
-                1 => commands.pop(),
-                _ => Some(Box::new(Batch {
-                    name: name.into(),
-                    commands,
-                })),
-            }
-        }
-        Edit::AddMeasurement { measurement } => lists::add(doc, name, measurement)?,
-        Edit::ChangeMeasurement { index, measurement } => {
-            lists::change(doc, name, index, measurement)?
-        }
-        Edit::RemoveMeasurement { index } => lists::remove::<Measurement>(doc, name, index)?,
-        Edit::AddView { view } => lists::add(doc, name, view)?,
-        Edit::ChangeView { index, view } => lists::change(doc, name, index, view)?,
-        Edit::RemoveView { index } => lists::remove::<SavedView>(doc, name, index)?,
-        Edit::AddPath { path } => lists::add(doc, name, path)?,
-        Edit::ChangePath { index, path } => lists::change(doc, name, index, path)?,
-        Edit::RemovePath { index } => lists::remove::<CameraPath>(doc, name, index)?,
-        Edit::SetLighting { lighting } => set_value(
-            name,
-            doc.lighting().clone(),
-            lighting,
-            Document::set_lighting,
-        ),
-        Edit::SetEnvironment { environment } => set_value(
-            name,
-            doc.environment().cloned(),
-            environment,
-            Document::set_environment,
-        ),
-        Edit::SetUnits { per_meter } => {
-            if per_meter.is_some_and(|u| !(u.is_finite() && u > 0.0)) {
-                return Err(EditError::Invalid("units per meter must be positive"));
-            }
-            let old = doc.units_per_meter();
-            set_value(name, old, per_meter, Document::set_units_per_meter)
-        }
-        Edit::SetUpAxis { up } => set_value(name, doc.up_axis(), up, Document::set_up_axis),
-        Edit::SetPluginData { key, layer, value } => {
-            let owner = match layer {
-                Some(l) => {
-                    check_layer(doc, l)?;
-                    DataOwner::Layer(l)
-                }
-                None => DataOwner::Document,
-            };
-            boxed(SetPluginData::new(name, doc, owner, key, value))
-        }
-        Edit::Paint {
-            splats,
-            weights,
-            paint,
-        } => {
-            if splats.len() != weights.len() {
-                return Err(EditError::Invalid("painting needs a weight per splat"));
-            }
-            if let Some(&bad) = splats.iter().find(|&&i| i as usize >= doc.splats().len()) {
-                return Err(EditError::NoSplat(bad));
-            }
-            boxed(PaintSplats::new(name, paint, splats, weights))
-        }
-        Edit::PaintFaces { faces, paint } => {
-            for f in &faces {
-                check_layer(doc, f.key.layer)?;
-            }
-            boxed(paint::paint_faces(name, doc, &paint, &faces))
-        }
-        Edit::MergeSplats {
-            splats,
-            sizes,
-            weights,
-            merged,
-        } => MergeSplats::new(name, doc, splats, &sizes, &weights, merged)?
-            .map(|c| Box::new(c) as Box<dyn Command>),
-        Edit::Deform { lattice } => {
-            let selected = doc.states().iter().any(|s| s.is_selected());
-            (selected && !lattice.is_rest())
-                .then(|| Box::new(DeformSplats::new(name, lattice)) as Box<dyn Command>)
-        }
-        Edit::ApplyCrop { layer } => {
-            check_layer(doc, layer)?;
-            boxed(ApplyCrop::new(doc, layer))
-        }
-        Edit::ReduceSh { layer, keep } => {
-            check_layer(doc, layer)?;
-            if doc.layers()[layer].is_mesh() {
-                return Err(EditError::NotSplats(layer));
-            }
-            if keep > 3 {
-                return Err(EditError::Invalid("there are 4 SH bands, 0 to 3"));
-            }
-            Some(Box::new(ReduceShBands::new(layer, keep)))
-        }
-        Edit::Batch(_) => unreachable!("apply makes a batch's parts one at a time"),
-    })
-}
-
-/// `Err` unless layer `layer` exists and isn't removed.
-fn check_layer(doc: &Snapshot, layer: usize) -> Result<(), EditError> {
-    match doc.layers().get(layer) {
-        Some(l) if !l.removed => Ok(()),
-        _ => Err(EditError::NoLayer(layer)),
-    }
-}
-
-/// The active layer's index as [`Snapshot::layer_of`] counts layers.
-fn active_index(doc: &Snapshot) -> Result<u16, EditError> {
-    let active = doc.active_layer();
-    u16::try_from(active).map_err(|_| EditError::NoLayer(active))
 }
 
 #[cfg(test)]

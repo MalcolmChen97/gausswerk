@@ -1,7 +1,7 @@
 //! The scene's lists of objects: its measurements, saved views and camera
 //! paths, each changed by edits that add, change and remove one.
 
-use super::EditError;
+use super::{EditError, Made};
 use crate::camera_path::CameraPath;
 use crate::measure::Measurement;
 use crate::saved_view::SavedView;
@@ -129,11 +129,7 @@ impl<T: Listed> SetList<T> {
 }
 
 /// The command that adds `item` after the others.
-pub(super) fn add<T: Listed>(
-    doc: &Snapshot,
-    name: &str,
-    item: T,
-) -> Result<Option<Box<dyn Command>>, EditError> {
+pub(super) fn add<T: Listed>(doc: &Snapshot, name: &str, item: T) -> Made {
     check(&item)?;
     let mut new = T::list(doc).to_vec();
     new.push(item);
@@ -141,12 +137,7 @@ pub(super) fn add<T: Listed>(
 }
 
 /// The command that puts `item` in the place of the one at `index`.
-pub(super) fn change<T: Listed>(
-    doc: &Snapshot,
-    name: &str,
-    index: usize,
-    item: T,
-) -> Result<Option<Box<dyn Command>>, EditError> {
+pub(super) fn change<T: Listed>(doc: &Snapshot, name: &str, index: usize, item: T) -> Made {
     check(&item)?;
     let mut new = T::list(doc).to_vec();
     *new.get_mut(index).ok_or(EditError::Invalid(T::MISSING))? = item;
@@ -154,11 +145,7 @@ pub(super) fn change<T: Listed>(
 }
 
 /// The command that removes the `T` at `index`.
-pub(super) fn remove<T: Listed>(
-    doc: &Snapshot,
-    name: &str,
-    index: usize,
-) -> Result<Option<Box<dyn Command>>, EditError> {
+pub(super) fn remove<T: Listed>(doc: &Snapshot, name: &str, index: usize) -> Made {
     let mut new = T::list(doc).to_vec();
     if index >= new.len() {
         return Err(EditError::Invalid(T::MISSING));

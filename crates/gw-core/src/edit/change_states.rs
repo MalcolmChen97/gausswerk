@@ -1,7 +1,9 @@
-//! The command that hides, locks, deletes and restores splats.
+//! The commands that hide, lock, delete and restore splats and mesh faces.
 
-use super::{Members, StateChange};
-use crate::{Command, Document, Snapshot, SplatState, StateFlags};
+use super::StateChange;
+use super::members::Members;
+use crate::faces::{self, FaceFlag, Placed};
+use crate::{Command, Document, Snapshot, SplatState, StateFlags, boxed};
 
 /// Sets or clears a state flag on some splats. Setting one deselects them
 /// too, since hidden, locked and deleted splats can't be selected.
@@ -69,5 +71,24 @@ impl Command for ChangeStates {
         for (&i, &before) in self.indices.iter().zip(&self.before) {
             states[i as usize] = before;
         }
+    }
+}
+
+/// The command that makes `change` to the faces `target` gives for each placed
+/// primitive (bits as in [`faces::FaceBits::words`]).
+pub(super) fn change_face_states(
+    name: &str,
+    doc: &Document,
+    target: impl Fn(&Placed<'_>) -> Vec<u32>,
+    change: StateChange,
+) -> Option<Box<dyn Command>> {
+    let set = |flag, target| boxed(faces::flag_faces_where(name, doc, flag, target));
+    let clear = |flag, target| boxed(faces::clear_faces_where(name, doc, flag, target));
+    match change {
+        StateChange::Hide => set(FaceFlag::Hidden, target),
+        StateChange::Lock => set(FaceFlag::Locked, target),
+        StateChange::Unhide => clear(FaceFlag::Hidden, target),
+        StateChange::Unlock => clear(FaceFlag::Locked, target),
+        StateChange::Delete => boxed(faces::delete_faces_where(name, doc, target)),
     }
 }

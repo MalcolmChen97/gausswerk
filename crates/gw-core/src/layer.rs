@@ -363,6 +363,19 @@ pub(crate) struct Batch {
     pub commands: Vec<Box<dyn Command>>,
 }
 
+impl Batch {
+    /// `commands` as one: alone if there's one, `None` if there are none.
+    pub(crate) fn of(name: &str, mut commands: Vec<Box<dyn Command>>) -> Option<Box<dyn Command>> {
+        match commands.len() {
+            0 | 1 => commands.pop(),
+            _ => Some(Box::new(Self {
+                name: name.into(),
+                commands,
+            })),
+        }
+    }
+}
+
 /// A command as a boxed one (a trait object), if there is one.
 pub(crate) fn boxed(command: Option<impl Command + 'static>) -> Option<Box<dyn Command>> {
     command.map(|c| Box::new(c) as Box<dyn Command>)
@@ -430,6 +443,21 @@ impl AddLayer {
     /// Adds a mesh layer (`layer` holds the scene).
     pub(crate) fn mesh(name: impl Into<String>, layer: Layer) -> Self {
         Self::new(name, SplatCloud::with_capacity(0, 0), layer, false)
+    }
+
+    /// Adds a copy of layer `index`, named after it.
+    pub(crate) fn copy_of(name: impl Into<String>, doc: &Document, index: usize) -> Self {
+        let mut copy = doc.layers()[index].clone();
+        copy.name = format!("{} copy", copy.name);
+        if copy.is_mesh() {
+            return Self::mesh(name, copy);
+        }
+        // The splats as they are in the layer's own space, so the copy
+        // keeps the same transform and color settings.
+        let members = doc.indices_where(|i| {
+            usize::from(doc.layer_of()[i]) == index && !doc.states()[i].is_deleted()
+        });
+        Self::new(name, doc.splats().subset(&members), copy, false)
     }
 }
 
