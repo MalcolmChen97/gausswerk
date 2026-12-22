@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 # Headless, like every crate in crates/ops/: the algorithm alone, on gw-core.
-# Used by the Splats to Mesh plugin; real-scene tests in gw-render and the app.
+# Used by the Mesh from Splats plugin; real-scene tests in gw-render and the app.
 [dependencies]
 gw-core.workspace = true
 glam.workspace = true

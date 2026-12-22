@@ -38,6 +38,7 @@ panel gausswerk.fill/fill-holes
 panel gausswerk.layers/layers
 panel gausswerk.layers/light
 panel gausswerk.layers/look
+panel gausswerk.lighting/bake-lighting
 panel gausswerk.lighting/contact-shadows
 panel gausswerk.lighting/environment
 panel gausswerk.lighting/exposure

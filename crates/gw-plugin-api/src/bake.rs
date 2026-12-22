@@ -31,7 +31,7 @@ pub struct BakeRequest {
 /// `then` runs in the background like a [`crate::Job`]'s work, reporting to its
 /// own [`Progress`] (0 to 1, a part of the bake's), and returns the splats
 /// to add. With a [`RefineRequest`], the app then trains those against
-/// views of the mesh on the GPU. The Mesh to Splats plugin merges the
+/// views of the mesh on the GPU. The Splats from Mesh plugin merges the
 /// splats down to its budget, and refines them.
 ///
 /// `#[non_exhaustive]`: build it with [`BakeFinish::new`], and

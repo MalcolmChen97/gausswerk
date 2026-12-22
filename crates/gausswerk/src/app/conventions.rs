@@ -401,7 +401,7 @@ fn the_app_names_no_plugin_items() {
 
 /// Crates of the app that plugins' tests (dev-dependencies, which the
 /// plugin doesn't link) may use: gw-render, for tests of what the app does
-/// on the GPU for a plugin (Mesh to Splats bakes with views, and draws what
+/// on the GPU for a plugin (Splats from Mesh bakes with views, and draws what
 /// it trained), which the API only asks for; gw-session, to run a panel's,
 /// tool's or menu item's code and see the edit it makes.
 const TEST_ONLY: &[&str] = &["gw-render", "gw-session"];

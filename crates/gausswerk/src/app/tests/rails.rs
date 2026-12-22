@@ -567,7 +567,7 @@ fn a_command_setting_resets_to_its_default() {
 #[test]
 fn a_command_checkbox_resets_by_its_own_name() {
     let mut harness = or_skip!(harness());
-    open_panel(&mut harness, "Splats to Mesh");
+    open_panel(&mut harness, "Mesh from Splats");
     harness.get_by_label("Unlit").click();
     harness.get_by_label("Hide the splats").click();
     harness.run_steps(2);

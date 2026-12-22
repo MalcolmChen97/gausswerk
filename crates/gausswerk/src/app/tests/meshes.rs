@@ -351,7 +351,7 @@ fn mesh_layers_bake_into_splats() {
     assert!(d.layers()[0].visible);
 
     // Baked as densely, then merged down to a fifth by the plugin's finish,
-    // as Mesh to Splats does: still one undo step, and the quad still covered.
+    // as Splats from Mesh does: still one undo step, and the quad still covered.
     let request = gw_plugin_api::BakeRequest::new(0, 0.02);
     let merge = gw_plugin_api::BakeFinish::new(|cloud, progress| {
         let settings = gw_op_decimate::DecimateSettings {
@@ -484,7 +484,7 @@ fn faces_copy_paste_duplicate_and_cut() {
 #[test]
 fn splats_convert_to_a_mesh_layer() {
     let mut harness = or_skip!(harness_with(splat_sphere(0.8, 20_000)));
-    open_panel(&mut harness, "Splats to Mesh");
+    open_panel(&mut harness, "Mesh from Splats");
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     shot(&mut harness, "60_splat_sphere");
     harness.get_by_label("Convert to mesh Enter").click();
@@ -521,7 +521,7 @@ fn a_mesh_of_the_selection_updates() {
     let mut harness = or_skip!(harness_with(splat_sphere(0.8, 2_000)));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.run_steps(2);
-    open_panel(&mut harness, "Splats to Mesh");
+    open_panel(&mut harness, "Mesh from Splats");
     harness.get_by_label("Convert to mesh Enter").click();
     harness.run_steps(2);
     finish_job(&mut harness);
@@ -539,7 +539,7 @@ fn a_mesh_of_the_selection_updates() {
     let before = made(&harness);
 
     // Unfolded, a setting changed: Update replaces the mesh.
-    let applied = format!("{} Splats to Mesh", icons::CHECK);
+    let applied = format!("{} Mesh from Splats", icons::CHECK);
     let header = harness.get_by_label(&applied).rect();
     let close = harness.get_by_label("Close Esc").rect();
     click_with(

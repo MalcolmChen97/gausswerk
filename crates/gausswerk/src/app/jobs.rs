@@ -228,7 +228,7 @@ impl Jobs {
         match LightTask::new(doc, request, frame) {
             Ok(task) => {
                 self.running = Some(Running {
-                    name: "Bake Lighting".into(),
+                    name: "Bake Light".into(),
                     handle,
                     command: None,
                     task: Task::Light(Box::new(task)),

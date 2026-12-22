@@ -144,8 +144,8 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     assert!(amber_pixels(&mut harness) <= before + 10);
 }
 
-/// Once a layer with a capture is meshed, and hidden by its mesh, Splats to
-/// Mesh still offers the capture's options for Update, which meshes that
+/// Once a layer with a capture is meshed, and hidden by its mesh, Mesh
+/// from Splats still offers the capture's options for Update, which meshes that
 /// layer again.
 #[test]
 fn the_capture_options_stay_for_update() {
@@ -155,7 +155,7 @@ fn the_capture_options_stay_for_update() {
     write_grid_capture(&dir);
     attach_capture(&mut harness, &dir);
     let _ = std::fs::remove_dir_all(&dir);
-    open_panel(&mut harness, "Splats to Mesh");
+    open_panel(&mut harness, "Mesh from Splats");
     // Without the views, which aren't what's tested.
     harness.get_by_label("Use the capture's views").click();
     harness.run_steps(2);
@@ -168,7 +168,7 @@ fn the_capture_options_stay_for_update() {
     assert!(!doc(&harness).layers()[0].visible, "the splats are hidden");
 
     // Unfolded, the options are there.
-    let applied = format!("{} Splats to Mesh", icons::CHECK);
+    let applied = format!("{} Mesh from Splats", icons::CHECK);
     let header = harness.get_by_label(&applied).rect();
     let close = harness.get_by_label("Close Esc").rect();
     click_with(

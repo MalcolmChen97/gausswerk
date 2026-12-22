@@ -169,7 +169,7 @@ kittest = { version = "0.4.0", optional = true }
 # A plugin from outside the app, for its tests and `examples/with_plugin.rs`.
 gw-plugin-example = { path = "../gw-plugin-example" }
 # The real-scene tests of meshing and decimating run them directly (and a
-# bake test merges with decimating, as Mesh to Splats does).
+# bake test merges with decimating, as Splats from Mesh does).
 gw-op-meshing.workspace = true
 gw-op-decimate.workspace = true
 egui_kittest = { version = "0.36.2", features = ["eframe", "wgpu", "snapshot"] }

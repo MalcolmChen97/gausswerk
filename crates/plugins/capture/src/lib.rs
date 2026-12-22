@@ -613,7 +613,7 @@ fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>) {
             ui.label(
                 egui::RichText::new(
                     "The COLMAP dataset the layer was trained from (cameras, sparse \
-                     points, depth and normal priors) helps Splats to Mesh where the \
+                     points, depth and normal priors) helps Mesh from Splats where the \
                      splats are thin.",
                 )
                 .weak(),

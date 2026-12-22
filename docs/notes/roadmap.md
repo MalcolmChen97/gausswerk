@@ -9,8 +9,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 - Walk mode in the View menu, and the cards' opacity in Preferences.
 - A filter field over an object's sections once one has about ten, and sections that need a
   selection (`AppliesTo` has no way to say so).
-- Create's commands named by what they make first ("Mesh from Splats", "Splats from Mesh"), and
-  Bake Lighting as a Color command of its own (it's in the Scene's Relight section).
 - Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),
   and Details under warnings and errors for what the headline leaves out (an error's code, the
   file's path).
@@ -41,7 +39,7 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   free-standing wall, a fence) costs a few percent where the sides are lit differently,
   and with SH 0 the two sides' average: the capture's cameras (`Layer::capture`) saw
   the outer side. Hidden layers aren't baked (their splats aren't in the maps).
-- One Bake Scene that bakes the relit splats, then the meshes (Mesh to Splats), in one
+- One Bake Scene that bakes the relit splats, then the meshes (Splats from Mesh), in one
   undo step: mesh layers baked first stop shading the captured splats around them
   (their splat layers count as captured).
 - Cache the light bake's pipeline (`LightBakeJob` builds it for every bake).

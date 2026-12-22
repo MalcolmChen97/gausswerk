@@ -317,6 +317,10 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
     );
     let center = screen_pos(&harness, glam::Vec3::ZERO);
     let captured = luma_around(&mut harness, center);
+    // Nothing is relit yet, so there's nothing to bake, and it says why.
+    open_panel(&mut harness, "Bake Lighting");
+    harness.get_by_label_contains("Turn on Relight splats");
+    close_command(&mut harness, "gausswerk.lighting/bake-lighting");
     light(harness.state_mut(), |lighting| {
         lighting.relight = true;
         lighting.sun = true;
@@ -340,13 +344,12 @@ fn baking_the_light_keeps_the_relit_look_in_one_undo_step() {
     let relit = luma_around(&mut harness, center);
     assert!(relit > captured + 20.0, "{relit} vs {captured}");
 
-    let request = gw_plugin_api::BakeLightRequest::new(vec![0]);
-    harness
-        .state_mut()
-        .frame_actions
-        .push(ToolAction::BakeLight(request, JobHandle::default()));
+    open_panel(&mut harness, "Bake Lighting");
+    harness.get_by_label("Bake lighting Enter").click();
+    harness.run_steps(2);
     finish_job(&mut harness);
     harness.step();
+    close_command(&mut harness, "gausswerk.lighting/bake-lighting");
     let d = doc(&harness);
     let layer = &d.layers()[0];
     assert!(!layer.relit && layer.light_baked, "{layer:?}");

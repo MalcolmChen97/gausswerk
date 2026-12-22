@@ -598,7 +598,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
-| `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Mesh to Splats merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
+| `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Splats from Mesh merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts the active layer's attribute histograms on the GPU |
 | `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `say` says something in passing, in one notice the next replaces |
@@ -750,8 +750,8 @@ colors the splats by height.
 ## Drawing the splats from a camera
 
 `ctx.run_view_job` has the app draw the splats from cameras you give, in color or as
-depth, or the whole scene as the viewport shows it, then runs a job on the images (the Scene's Environment section's "Capture from splats", Splats
-to Mesh):
+depth, or the whole scene as the viewport shows it, then runs a job on the images (the Scene's Environment section's "Capture from splats", Mesh
+from Splats):
 
 ```rust
 let cameras = vec![ViewCamera::look_to(eye, dir, up, fov_y, 512, 512)];

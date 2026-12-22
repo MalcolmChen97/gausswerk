@@ -42,6 +42,7 @@ or open Help → Controls for every shortcut.
 | | Key | |
 |---|---|---|
 | **Paint** | P | Paints or tints splats and mesh faces, or changes how opaque splats are. Blend smooths blotches and seams, and Stamp copies colors from elsewhere in the scene. Ctrl+click picks up the color under the brush, or sets where Stamp copies from. |
+| **Bake Lighting** |  | Bakes the active splat layer's relit look (the Scene's Relight) into its splats' colors, so it looks the same in other splat viewers and in what you export. |
 
 ## Measure
 
@@ -54,8 +55,8 @@ or open Help → Controls for every shortcut.
 | | |
 |---|---|
 | **Primitives** | Adds a plane, disc, box, sphere or cylinder, made of splats or triangles, as a new layer. Splats patch holes, such as ground that no photo saw; meshes make simple stand-ins, such as blockers over windows. |
-| **Mesh to Splats** | Bakes the active mesh layer, lit as the viewport shows it, into splats that standard splat viewers can show. Refine then trains them to match the mesh, which sharpens edges. |
-| **Splats to Mesh** | Turns the selected splats, or the active layer's, into a smooth, closed mesh as a new layer. You choose how fine the mesh is and how much to simplify it. |
+| **Splats from Mesh** | Bakes the active mesh layer, lit as the viewport shows it, into splats that standard splat viewers can show. Refine then trains them to match the mesh, which sharpens edges. |
+| **Mesh from Splats** | Turns the selected splats, or the active layer's, into a smooth, closed mesh as a new layer. You choose how fine the mesh is and how much to simplify it. |
 
 ## Output
 
@@ -130,7 +131,7 @@ The column on the right lists the scene, and shows the settings of what you pick
 | **Units** | How many scene units make a meter: the scene's real-world size. |
 | **Up Axis** | Which way is up in the scene, if it opens on its side or upside down. |
 | **Sun** | The sun's direction, strength and color, and its shadows. |
-| **Relight** | Lights splats by the environment and the sun, as the meshes are, instead of keeping the light they were captured in. The result can be baked into them. |
+| **Relight** | Lights splats by the environment and the sun, as the meshes are, instead of keeping the light they were captured in. Bake Lighting then keeps the result in their colors. |
 | **Contact Shadows** | Soft shadows from the sky between meshes and splats. |
 | **Exposure** | How bright the lit picture is, and its tone mapping. |
 

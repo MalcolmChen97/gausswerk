@@ -1,8 +1,10 @@
 //! The Scene's lighting sections: environment map, sun, relighting, contact
-//! shadows and exposure ([`LightingSettings`], which the app renders with).
+//! shadows and exposure ([`LightingSettings`], which the app renders with),
+//! and the Bake Lighting command.
 //! They light meshes; splats keep the light they were captured in unless
 //! relit, though contact shadows darken them either way.
 
+pub mod bake;
 pub mod capture;
 pub mod relight;
 mod sun;
@@ -13,9 +15,9 @@ use gw_core::environment::{HdrImage, ToneMapping};
 use gw_core::{Document, Edit};
 use gw_plugin_api::glam::Mat3;
 use gw_plugin_api::{
-    Answer, AppliesTo, BakeLightRequest, EditorContext, JobOutcome, JobOutput, LightingSettings,
-    OpenMode, Panel, PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, SectionRow,
-    ViewOutput, ViewRequest, egui, gw_core, icons,
+    Answer, AppliesTo, EditorContext, JobOutcome, JobOutput, LightingSettings, OpenMode, Panel,
+    PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, SectionRow, ViewOutput,
+    ViewRequest, egui, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
 use gw_plugin_kit::{PerEdit, Slot};
@@ -44,6 +46,7 @@ impl gw_plugin_api::Plugin for LightingPlugin {
         registry.register_panel(RelightSection::default());
         registry.register_panel(ContactShadowsSection::default());
         registry.register_panel(ExposureSection::default());
+        registry.register_panel(bake::BakeLightingPanel::default());
     }
 }
 
@@ -335,12 +338,10 @@ impl Panel for SunSection {
     }
 }
 
-/// Relighting the splats, and baking the relit look into them.
+/// Relighting the splats.
 #[derive(Default)]
 pub struct RelightSection {
     warnings: RelightWarnings,
-    /// Baking the relit look into the splats.
-    bake: PanelJob,
     edit: LightingEdit,
 }
 
@@ -349,12 +350,11 @@ impl Panel for RelightSection {
         PanelAbout {
             kind: PanelKind::Section(scene_section()),
             icon: icons::SPARKLE,
-            description: "Splats follow the environment and the sun, like the meshes; bake the \
-                          result into them.",
+            description: "Splats follow the environment and the sun, like the meshes.",
             help: "Lights splats by the environment and the sun, as the meshes are, instead \
-                  of keeping the light they were captured in. The result can be baked into \
-                  them.",
-            keywords: &["relight", "splats", "bake", "sky occlusion", "lighting"],
+                  of keeping the light they were captured in. Bake Lighting then keeps the \
+                  result in their colors.",
+            keywords: &["relight", "splats", "sky occlusion", "lighting"],
             order: 20,
             ..PanelAbout::new("relight", "Relight")
         }
@@ -386,9 +386,6 @@ impl Panel for RelightSection {
         self.edit.ui(ui, ctx, "Change Relighting", |ui, settings| {
             relight_ui(ui, settings, warnings);
         });
-        if ctx.lighting().relight {
-            self.bake_ui(ui, ctx);
-        }
     }
 }
 
@@ -530,79 +527,6 @@ impl EnvironmentSection {
         }
         self.edit
             .ui(ui, ctx, "Change Environment", environment_settings_ui);
-    }
-}
-
-impl RelightSection {
-    /// Baking the relit look into the relit layers' splats, saying first
-    /// what else that changes.
-    fn bake_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        ui.add_space(4.0);
-        ui.label(egui::RichText::new("Bake into the splats").strong());
-        // Its progress is the top bar's.
-        if self.bake.poll() {
-            return;
-        }
-        let doc = ctx.document();
-        let layers: Vec<usize> = (0..doc.layers().len())
-            .filter(|&i| {
-                let layer = &doc.layers()[i];
-                !layer.is_mesh() && layer.relit && layer.is_shown()
-            })
-            .collect();
-        let names: Vec<String> = layers
-            .iter()
-            .map(|&i| format!("“{}”", doc.layers()[i].name))
-            .collect();
-        let hidden = doc
-            .layers()
-            .iter()
-            .any(|l| !l.removed && !l.is_mesh() && l.relit && !l.is_shown());
-        let small = |text: String| egui::RichText::new(text).small().weak();
-        if layers.is_empty() {
-            ui.label(small("No shown splat layer is relit.".into()));
-        } else {
-            ui.label(small(format!(
-                "Bakes the relit look of {} into the splats' colors, so they look the \
-                 same in other splat viewers and in what you export. Each layer then has \
-                 Relit off and Light baked in on (exposure and contact shadows don't \
-                 light it again), and its color adjustment reset, as that's baked in too \
-                 (opacity stays). One undo step.",
-                names.join(", ")
-            )));
-            if hidden {
-                ui.label(small("Hidden layers aren't baked.".into()));
-            }
-            if !ctx.lighting().sky_occlusion {
-                ui.label(
-                    egui::RichText::new(
-                        "⚠ Turn on Sky occlusion first for a closer bake: it tells which \
-                         side of each splat faces out.",
-                    )
-                    .small()
-                    .color(ui.visuals().warn_fg_color),
-                );
-            }
-        }
-        let why_not = ctx.why_no_job().or_else(|| ctx.why_no_edit()).or_else(|| {
-            layers
-                .is_empty()
-                .then(|| "No shown splat layer is relit.".into())
-        });
-        let button = egui::Button::new("Bake Lighting");
-        if gw_plugin_kit::widgets::add_unless(ui, why_not.as_deref(), button)
-            .on_hover_text(
-                "Waits for sky occlusion to be worked out, then shades every splat of those \
-                 layers from all around and fits its colors.",
-            )
-            .clicked()
-        {
-            let handle = ctx.bake_light(BakeLightRequest::new(layers));
-            self.bake.start(handle);
-        }
-        if !self.bake.status.is_empty() {
-            ui.label(small(self.bake.status.clone()));
-        }
     }
 }
 
@@ -781,7 +705,8 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
                  and highlights stay where they were captured, and shadows of a sunny \
                  capture stay in. If a layer looks too bright or too dark, set its Captured \
                  light (in its Light section). Layers block the sun if they cast contact shadows \
-                 (their Light section: Casts).",
+                 (their Light section: Casts). Bake Lighting, on the commands rail, keeps \
+                 the result in a layer's colors.",
             )
             .small()
             .weak(),

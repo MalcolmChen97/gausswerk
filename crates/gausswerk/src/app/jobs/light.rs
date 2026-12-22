@@ -200,6 +200,6 @@ fn light_edit(
             format_count(count),
             names.join(", ")
         ),
-        ..JobOutput::edit("Bake Lighting", Edit::Batch(parts))
+        ..JobOutput::edit("Bake Light", Edit::Batch(parts))
     })
 }

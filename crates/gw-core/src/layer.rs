@@ -118,8 +118,8 @@ pub struct Layer {
     /// out. The layer's rather than the scene's, as scans taken at different
     /// times lie side by side in one.
     pub captured_light: f32,
-    /// Splat layers: the scene's light is in their colors already (Mesh to
-    /// Splats, Bake Lighting), so they're shown as they are, without the
+    /// Splat layers: the scene's light is in their colors already (Splats
+    /// from Mesh, Bake Lighting), so they're shown as they are, without the
     /// exposure and contact shadows that would light them a second time.
     pub light_baked: bool,
     /// Splat layers: the capture (COLMAP cameras, priors) the splats were

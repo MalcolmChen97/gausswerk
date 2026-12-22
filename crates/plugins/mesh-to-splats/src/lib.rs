@@ -1,4 +1,4 @@
-//! The Mesh to Splats panel: bakes the active mesh layer, lit as the viewport
+//! The Splats from Mesh panel: bakes the active mesh layer, lit as the viewport
 //! shows it, into a splat layer that standard splat viewers can show. The bake runs on the GPU, so the panel
 //! asks the app for it with a [`BakeRequest`]. Merging the splats down runs
 //! in its finish, and the app refines them against views of the mesh from
@@ -17,7 +17,7 @@ use gw_plugin_kit::views::{self, RefineSettings, Surface};
 use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
 use gw_plugin_kit::{PerEdit, active_mesh_layer};
 
-/// The Mesh to Splats plugin.
+/// The Splats from Mesh plugin.
 pub struct MeshToSplatsPlugin;
 
 /// The plugin, as the app registers it: its build script calls
@@ -32,7 +32,7 @@ impl gw_plugin_api::Plugin for MeshToSplatsPlugin {
     }
 
     fn name(&self) -> &str {
-        "Mesh to Splats"
+        "Splats from Mesh"
     }
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
@@ -105,7 +105,7 @@ impl Panel for BakePanel {
                   the mesh, which sharpens edges.",
             keywords: &["bake", "convert"],
             order: 10,
-            ..PanelAbout::new("mesh-to-splats", "Mesh to Splats")
+            ..PanelAbout::new("mesh-to-splats", "Splats from Mesh")
         }
     }
 

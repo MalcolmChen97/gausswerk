@@ -42,6 +42,11 @@ only.
   in the View menu: setting it can be undone, and it's saved with the project. A project
   saved before opens with the one its camera had, and a file opened as a new scene still
   starts with the last one's.
+- **Bake Lighting is a command of its own**, under Color on the commands rail, rather than a
+  button in the Scene's Relight section. It bakes the active layer, as the other commands do,
+  rather than every relit layer at once.
+- Splats to Mesh and Mesh to Splats are named by what they make: **Mesh from Splats** and
+  **Splats from Mesh**.
 - The tools' and panels' own settings (brush sizes, a command's values) start at their
   defaults once, and so do the recent commands: they're now kept under ids rather than names,
   so a later rename won't lose them.

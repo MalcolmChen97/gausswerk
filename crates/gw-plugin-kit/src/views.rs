@@ -15,7 +15,7 @@ use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::views::ViewCamera;
 
 /// How long a refine trains, on views how large. Its `Default` is what
-/// Decimate and Mesh to Splats start at.
+/// Decimate and Splats from Mesh start at.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RefineSettings {
     /// Steps per layer, a fresh view each ([`view_counts`]).
@@ -29,7 +29,7 @@ impl Default for RefineSettings {
     fn default() -> Self {
         Self {
             // Training still gains past this, but slowly for the time it
-            // takes (Mesh to Splats' `refining_at_a_chosen_size` test
+            // takes (Splats from Mesh's `refining_at_a_chosen_size` test
             // measures it).
             steps: 1000,
             // High, so that large budgets still get about two pixels a

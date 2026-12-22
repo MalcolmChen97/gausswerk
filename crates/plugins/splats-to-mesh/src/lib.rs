@@ -1,4 +1,4 @@
-//! The Splats to Mesh panel: turns the selected (or the active layer's) splats
+//! The Mesh from Splats panel: turns the selected (or the active layer's) splats
 //! into a smooth, closed mesh layer (see `gw_op_meshing`).
 
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use gw_plugin_kit::widgets::{
     self, PanelJob, checkbox_line, choice, format_count, labeled_line, value_line,
 };
 
-/// The Splats to Mesh plugin.
+/// The Mesh from Splats plugin.
 pub struct SplatsToMeshPlugin;
 
 /// The plugin, as the app registers it: its build script calls
@@ -32,7 +32,7 @@ impl gw_plugin_api::Plugin for SplatsToMeshPlugin {
     }
 
     fn name(&self) -> &str {
-        "Splats to Mesh"
+        "Mesh from Splats"
     }
 
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
@@ -263,7 +263,7 @@ impl MeshPanel {
             parts.extend(hide);
             Ok(JobOutput {
                 message,
-                ..JobOutput::edit("Splats to Mesh", Edit::Batch(parts))
+                ..JobOutput::edit("Mesh from Splats", Edit::Batch(parts))
             })
         };
         let handle = match views {
@@ -271,7 +271,7 @@ impl MeshPanel {
                 let mut source = source;
                 let each = Arc::clone(&views);
                 ctx.run_view_job(
-                    "Splats to Mesh",
+                    "Mesh from Splats",
                     request,
                     move |k, image| each.map(k, image),
                     move |maps, progress| {
@@ -282,7 +282,7 @@ impl MeshPanel {
                     },
                 )
             }
-            None => ctx.run_job("Splats to Mesh", move |progress| {
+            None => ctx.run_job("Mesh from Splats", move |progress| {
                 work(source, progress.span(0.0, 1.0))
             }),
         };
@@ -383,7 +383,7 @@ impl Panel for MeshPanel {
                   simplify it.",
             keywords: &["mesh", "surface", "reconstruct", "convert", "meshing"],
             order: 20,
-            ..PanelAbout::new("splats-to-mesh", "Splats to Mesh")
+            ..PanelAbout::new("splats-to-mesh", "Mesh from Splats")
         }
     }
 

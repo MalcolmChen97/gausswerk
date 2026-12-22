@@ -328,7 +328,7 @@ impl Panel for LightSection {
         let mut baked = layer.light_baked;
         let unbaked = default.light_baked;
         checkbox_line(ui, "Light baked in", (&mut baked, unbaked)).on_hover_text(
-            "The scene's light is in the splats' colors already (Mesh to Splats, Bake \
+            "The scene's light is in the splats' colors already (Splats from Mesh, Bake \
              Lighting): they're shown as they are, without the exposure and contact \
              shadows that would light them a second time.",
         );
