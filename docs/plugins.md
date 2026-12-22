@@ -345,7 +345,7 @@ and is a command's button on the commands rail.
 
 - `PanelKind::Page`, for what's looked at or changed now and then on its own: opened from
   the View menu or the palette, it takes the context area until it's closed.
-- `PanelKind::Section(section)`, for what belongs to the active object or the selection
+- `PanelKind::Section(section)`, for what belongs to the active object
   (Placement, Look, Light, the example's Notes), shown in the context area while no page
   is open. The active object (`ctx.active_object()`, an `ActiveObject`) is what's picked
   in the outliner or the viewport: a layer, which is also the active layer, a node of a

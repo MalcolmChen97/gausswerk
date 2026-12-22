@@ -223,8 +223,10 @@ pub enum PanelKind {
     #[default]
     Page,
     /// A section of the active object, for what belongs to what's being
-    /// worked on (a layer, a node, a crop volume, the scene, the
-    /// selection), so it's found in one place: a row among the active
+    /// worked on (a layer, a node, a crop volume, the scene) but not to the
+    /// selection, which commands work on and the selection bar shows: rows
+    /// that came and went with it would move the others under the pointer.
+    /// So it's found in one place, a row among the active
     /// object's sections in the context area that opens it, one at a
     /// time. The row shows its title, a dot while it's [`SectionRow::edited`],
     /// then its [`Panel::row_ui`] and [`SectionRow::summary`], so a closed row
