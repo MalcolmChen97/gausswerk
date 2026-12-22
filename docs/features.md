@@ -159,7 +159,9 @@ The column on the right lists the scene, and shows the settings of what you pick
 | **Alt + left** | Same as the middle button (mice without one, laptops) |
 | **Right drag** | Fly: WASD and Q/E move, Shift/Ctrl change speed, wheel = speed |
 | **Tab while flying** | Walk: Space jump, Ctrl crouch, E take off, wheel = size |
-| **Wheel** | Zoom (towards the cursor with Zoom to the cursor, View menu) |
+| **Wheel** | Zoom (towards the cursor with Zoom to the cursor, in Preferences) |
+| **Two fingers** | Orbit, Shift pan, Ctrl zoom (trackpad: Scroll with, in Preferences) |
+| **Pinch** | Zoom |
 | **View cube** | Click a face: look from that side; drag: orbit |
 
 ## File formats

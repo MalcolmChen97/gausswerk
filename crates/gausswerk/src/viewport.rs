@@ -1,4 +1,4 @@
-//! The 3D viewport: camera input (`navigation.rs`) and the egui paint callback
+//! The 3D viewport: camera input (`navigation.rs`, `scrolling.rs`) and the egui paint callback
 //! that draws the meshes, background, plugin geometry and splats.
 
 use eframe::egui;
@@ -10,8 +10,10 @@ use gw_render::{
     SceneFrame, SceneRenderer, SelectionRequest, SplatRenderer, ViewportDraw, ViewportTarget, wgpu,
 };
 mod navigation;
+mod scrolling;
 use self::navigation::GRID_REACH;
 pub(crate) use self::navigation::{Navigation, NavigationSettings, approach, navigate};
+pub(crate) use self::scrolling::ScrollWith;
 
 /// GPU state stored in egui-wgpu's `callback_resources` type map, which is the
 /// only place a paint callback can reach long-lived GPU objects.

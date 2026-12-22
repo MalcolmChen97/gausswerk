@@ -12,6 +12,11 @@ only.
 
 - Help → Plugins has a Reload button per sandboxed plugin: it starts the plugin again from
   its file, asking first if the file changed, so a rebuild can be tried without a restart.
+- **Trackpad gestures**: two fingers orbit, with Shift they pan and with Ctrl they zoom, and
+  a pinch zooms. macOS and Wayland say when a scroll is a trackpad's; on Windows, X11 and the
+  web, choose Trackpad under Scroll with in Preferences. A pinch needs no setting, but doesn't
+  arrive on Linux.
+- Ctrl + wheel zooms in the viewport, as the wheel alone does.
 
 ### Changed
 

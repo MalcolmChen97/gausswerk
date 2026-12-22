@@ -118,6 +118,16 @@ eframe = { version = "0.36.2", features = ["persistence"] }
 # builds, having no console, never show.
 env_logger = { version = "0.11.11", default-features = false }
 
+# Trackpad pinches (`src/wheel_ctrl.rs`): winit's, as eframe has it, for its
+# hook on the window's messages.
+[target.'cfg(windows)'.dependencies]
+winit = { version = "0.30.13", default-features = false }
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_SystemServices",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # eframe's defaults less its `wgpu`, which turns on egui-wgpu's
 # `fragile-send-sync-non-atomic-wasm`: that makes egui-wgpu's callback

@@ -21,6 +21,10 @@ const BAR_HEIGHT: f32 = 24.0;
 const CAMERA_HINT: &str = "Middle drag: orbit · Shift+middle drag: pan · \
                            Ctrl+middle drag: zoom · Middle click: focus · Right drag: fly";
 
+/// The same on a trackpad.
+const TRACKPAD_HINT: &str = "Two fingers: orbit · Shift+two fingers: pan · Pinch: zoom · \
+                             Alt+click: focus · Right drag: fly";
+
 impl GausswerkApp {
     /// The bars floating over the viewport `rect`: the tools rail at its
     /// top left, as tall as its buttons (scrolling when the viewport is
@@ -248,7 +252,10 @@ impl GausswerkApp {
                 .active
                 .map(|i| tool_keys::usage(ctx, self.registry.tools_mut()[i].as_ref()).join(" · "))
                 .filter(|usage| !usage.is_empty())
-                .unwrap_or_else(|| CAMERA_HINT.into())
+                .unwrap_or_else(|| {
+                    let trackpad = self.navigation.on_trackpad();
+                    if trackpad { TRACKPAD_HINT } else { CAMERA_HINT }.into()
+                })
         };
         format!("{usage} · F1: all controls")
     }
@@ -503,8 +510,13 @@ pub(super) const CAMERA_CONTROLS: &[(&str, &str)] = &[
     ),
     (
         "Wheel",
-        "Zoom (towards the cursor with Zoom to the cursor, View menu)",
+        "Zoom (towards the cursor with Zoom to the cursor, in Preferences)",
     ),
+    (
+        "Two fingers",
+        "Orbit, Shift pan, Ctrl zoom (trackpad: Scroll with, in Preferences)",
+    ),
+    ("Pinch", "Zoom"),
     (
         "View cube",
         "Click a face: look from that side; drag: orbit",

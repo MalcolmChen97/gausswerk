@@ -1,17 +1,32 @@
-//! Moving the camera: orbiting, panning and zooming with drags and the
-//! wheel, flying and walking with the keys, and the settings for them.
+//! Moving the camera: orbiting, panning and zooming with drags, the wheel and
+//! a trackpad, flying and walking with the keys, and the settings for them.
 
 use eframe::egui;
 use gw_render::OrbitCamera;
 
+use super::scrolling::{Scroll, ScrollWith};
 use crate::walk::{Walk, WalkInput};
 
-/// What a drag in the viewport does to the camera.
+/// What a drag in the viewport, or two fingers on a trackpad, does to the
+/// camera.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CameraDrag {
+pub(super) enum CameraDrag {
     Orbit,
     Pan,
     Zoom,
+}
+
+impl CameraDrag {
+    /// What the held keys make of it: `None` without one, which orbits.
+    pub(super) fn with(modifiers: egui::Modifiers) -> Option<Self> {
+        if modifiers.shift {
+            Some(Self::Pan)
+        } else if modifiers.command {
+            Some(Self::Zoom)
+        } else {
+            None
+        }
+    }
 }
 
 /// What dragging with these buttons held does to the camera, if anything.
@@ -24,13 +39,8 @@ fn camera_drag(
     modifiers: egui::Modifiers,
     tool_active: bool,
 ) -> Option<CameraDrag> {
-    (middle || (left && (modifiers.alt || !tool_active))).then_some(if modifiers.shift {
-        CameraDrag::Pan
-    } else if modifiers.command {
-        CameraDrag::Zoom
-    } else {
-        CameraDrag::Orbit
-    })
+    (middle || (left && (modifiers.alt || !tool_active)))
+        .then(|| CameraDrag::with(modifiers).unwrap_or(CameraDrag::Orbit))
 }
 
 /// How much a drag over the viewport's whole height zooms, as a power of e.
@@ -42,7 +52,8 @@ const ZOOM_PER_HEIGHT: f32 = 3.0;
 pub(crate) struct NavigationSettings {
     /// Mouse-look speed (right drag), as a multiple of the default.
     pub look_speed: f32,
-    /// Orbit speed (middle drag), as a multiple of the default.
+    /// Orbit speed (middle drag, two fingers on a trackpad), as a multiple of
+    /// the default.
     pub orbit_speed: f32,
     /// How long mouse look lags behind the mouse, in seconds (0 = off). A
     /// little lag evens out uneven frames and mouse reports.
@@ -51,6 +62,8 @@ pub(crate) struct NavigationSettings {
     pub invert_y: bool,
     /// Zoom towards the point under the cursor rather than the orbit target.
     pub zoom_to_cursor: bool,
+    /// Whether scrolling zooms, as a wheel does, or orbits, as a trackpad does.
+    pub scroll_with: ScrollWith,
 }
 
 impl Default for NavigationSettings {
@@ -61,6 +74,7 @@ impl Default for NavigationSettings {
             look_smoothing: 0.03,
             invert_y: false,
             zoom_to_cursor: false,
+            scroll_with: ScrollWith::default(),
         }
     }
 }
@@ -94,6 +108,7 @@ pub(super) const GRID_REACH: f32 = 6.0;
 #[derive(Default)]
 pub(crate) struct Navigation {
     pub settings: NavigationSettings,
+    pub scroll: Scroll,
     /// Mouse look still to turn by (yaw, pitch in radians), eased in over
     /// [`NavigationSettings::look_smoothing`].
     pending_look: egui::Vec2,
@@ -114,6 +129,11 @@ impl Navigation {
     /// or walked), so its release isn't a click to open the context menu.
     pub(crate) fn flew(&self) -> bool {
         self.flew
+    }
+
+    /// Whether scrolling is a trackpad's ([`Scroll::on_trackpad`]).
+    pub(crate) fn on_trackpad(&self) -> bool {
+        self.scroll.on_trackpad(self.settings.scroll_with)
     }
 
     /// Locks the cursor in place and hides it while right-dragging, so mouse
@@ -187,7 +207,8 @@ pub(crate) fn approach(current: glam::Vec3, target: glam::Vec3, dt: f32) -> glam
 /// Camera controls. Right button held: fly (mouse look, WASD to move, Q/E down/up,
 /// Shift faster, Ctrl slower, scroll changes speed), or with Tab walk (gravity
 /// and collisions; Space jumps, Ctrl crouches, E takes off, scroll scales the player).
-/// The wheel zooms, and middle drag orbits, pans or zooms (see [`camera_drag`]).
+/// The wheel and a pinch zoom, and middle drag and two fingers on a trackpad
+/// orbit, pan or zoom (see [`camera_drag`]).
 pub(crate) fn navigate(
     ui: &egui::Ui,
     response: &egui::Response,
@@ -198,6 +219,11 @@ pub(crate) fn navigate(
     doc: Option<&gw_core::Document>,
 ) {
     let height = response.rect.height().max(1.0);
+    let points_per_line = ui
+        .ctx()
+        .options(|options| options.input_options.line_scroll_speed);
+    let with = nav.settings.scroll_with;
+    let swiped = ui.input(|i| nav.scroll.swiped(with, &i.events, i.time, points_per_line));
     let (secondary_down, motion, pointer_delta, modifiers, scroll, dt, focused, ppp) =
         ui.input(|i| {
             (
@@ -321,8 +347,22 @@ pub(crate) fn navigate(
         }
         None => {}
     }
-    if response.hovered() && scroll != 0.0 {
-        let factor = (-scroll * 0.002).exp();
+    if !response.hovered() {
+        return;
+    }
+    match swiped {
+        Some((CameraDrag::Orbit, delta)) => {
+            let (yaw, pitch) = nav.settings.orbit_angles(delta, height);
+            camera.orbit(yaw, pitch);
+        }
+        Some((CameraDrag::Pan, delta)) => camera.pan(delta.x / height, delta.y / height),
+        // Scrolling with Ctrl is a pinch to egui.
+        Some((CameraDrag::Zoom, _)) | None => {}
+    }
+    // The wheel's zoom eases in over some frames, past its event's.
+    let wheel = if nav.on_trackpad() { 0.0 } else { scroll };
+    let factor = (-wheel * 0.002).exp() / ui.input(|i| i.zoom_delta());
+    if factor != 1.0 {
         let cursor = response.hover_pos();
         zoom(
             camera,

@@ -1196,6 +1196,8 @@ impl eframe::App for GausswerkApp {
         crate::walk::intercept_tab(&mut self.walk, raw_input);
         #[cfg(target_arch = "wasm32")]
         crate::pointer_lock::push_motion(raw_input);
+        #[cfg(windows)]
+        crate::wheel_ctrl::restore(raw_input);
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {

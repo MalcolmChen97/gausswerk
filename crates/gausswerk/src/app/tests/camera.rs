@@ -2,6 +2,7 @@
 //! views, the view cube, grid and axes, picking.
 
 use super::*;
+use crate::viewport::ScrollWith;
 
 #[test]
 fn right_drag_flies_with_wasd() {
@@ -394,6 +395,62 @@ fn the_wheel_zooms_towards_the_cursor_when_asked() {
         (camera.target - spot).length() < (before.target - spot).length() * 0.99,
         "the target didn't move towards the spot"
     );
+}
+
+/// With Trackpad chosen, two fingers orbit, pan with Shift, and zoom only
+/// with Ctrl. A pinch zooms either way.
+#[test]
+fn a_trackpad_orbits_pans_and_pinches() {
+    let mut harness = or_skip!(harness());
+    let at = harness.state().viewport.rect.center();
+    harness.event(egui::Event::PointerMoved(at));
+    harness.step();
+    // The camera before and after a scroll with `modifiers`.
+    let swipe = |harness: &mut Harness<'_, GausswerkApp>, modifiers| {
+        let before = harness.state().camera.clone();
+        set_modifiers(harness, modifiers);
+        harness.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line,
+            delta: egui::vec2(0.5, 1.0),
+            modifiers,
+            phase: egui::TouchPhase::Move,
+        });
+        harness.run_steps(20);
+        set_modifiers(harness, Modifiers::NONE);
+        harness.run_steps(20);
+        (before, harness.state().camera.clone())
+    };
+    let turned = |a: &OrbitCamera, b: &OrbitCamera| a.yaw != b.yaw && a.pitch != b.pitch;
+
+    let (before, after) = swipe(&mut harness, Modifiers::NONE);
+    assert!(after.distance < before.distance && !turned(&before, &after));
+
+    harness.state_mut().navigation.settings.scroll_with = ScrollWith::Trackpad;
+    let (before, after) = swipe(&mut harness, Modifiers::NONE);
+    assert!(turned(&before, &after));
+    assert_eq!(
+        (after.distance, after.target),
+        (before.distance, before.target)
+    );
+
+    let (before, after) = swipe(&mut harness, Modifiers::SHIFT);
+    assert!(!turned(&before, &after));
+    let moved = after
+        .view_matrix()
+        .transform_vector3(after.target - before.target);
+    assert!(moved.x.abs() > 1e-4 && moved.y.abs() > 1e-4, "{moved}");
+
+    let (before, after) = swipe(&mut harness, Modifiers::COMMAND);
+    assert!(after.distance < before.distance && !turned(&before, &after));
+
+    for with in [ScrollWith::Trackpad, ScrollWith::Mouse] {
+        harness.state_mut().navigation.settings.scroll_with = with;
+        let before = harness.state().camera.distance;
+        harness.event(egui::Event::Zoom(1.25));
+        harness.step();
+        let after = harness.state().camera.distance;
+        assert!((before / after - 1.25).abs() < 1e-3, "{before} to {after}");
+    }
 }
 
 #[test]

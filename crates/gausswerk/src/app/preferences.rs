@@ -5,7 +5,7 @@ use eframe::egui::{self, RichText};
 
 use super::GausswerkApp;
 use crate::theme::Theme;
-use crate::viewport::NavigationSettings;
+use crate::viewport::{NavigationSettings, ScrollWith};
 
 impl GausswerkApp {
     pub(super) fn preferences_window(&mut self, ctx: &egui::Context) {
@@ -45,7 +45,29 @@ impl GausswerkApp {
                 .text("Eye height"),
         );
         ui.separator();
+        let detects = self.navigation.scroll.detects();
         let nav = &mut self.navigation.settings;
+        ui.horizontal(|ui| {
+            ui.label("Scroll with");
+            // Automatic is offered where it can tell; elsewhere it's a mouse.
+            let chosen = match nav.scroll_with {
+                ScrollWith::Automatic if !detects => ScrollWith::Mouse,
+                with => with,
+            };
+            let automatic = detects.then_some(ScrollWith::Automatic);
+            for with in automatic
+                .into_iter()
+                .chain([ScrollWith::Mouse, ScrollWith::Trackpad])
+            {
+                if ui
+                    .radio(chosen == with, with.label())
+                    .on_hover_text(with.help())
+                    .clicked()
+                {
+                    nav.scroll_with = with;
+                }
+            }
+        });
         let speeds = NavigationSettings::MIN_SPEED..=NavigationSettings::MAX_SPEED;
         ui.add(
             egui::Slider::new(&mut nav.look_speed, speeds.clone())
@@ -60,12 +82,14 @@ impl GausswerkApp {
                 .suffix("×")
                 .text("Orbit speed"),
         )
-        .on_hover_text("How fast middle-drag (or Alt + left drag) orbits.");
+        .on_hover_text(
+            "How fast middle-drag (or Alt + left drag, or two fingers on a trackpad) orbits.",
+        );
         ui.checkbox(&mut nav.zoom_to_cursor, "Zoom to the cursor")
             .on_hover_text(
-                "The wheel and Ctrl + middle drag zoom towards what's under the cursor, and \
-                 the point the view orbits around moves along. Off: they zoom towards that \
-                 point.",
+                "The wheel, a pinch and Ctrl + middle drag zoom towards what's under the \
+                 cursor, and the point the view orbits around moves along. Off: they zoom \
+                 towards that point.",
             );
         let mut smoothing_ms = nav.look_smoothing * 1000.0;
         if ui

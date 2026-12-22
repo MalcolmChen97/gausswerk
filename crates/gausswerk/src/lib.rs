@@ -22,6 +22,8 @@ mod theme;
 mod threads;
 mod viewport;
 mod walk;
+#[cfg(windows)]
+mod wheel_ctrl;
 
 use std::sync::Arc;
 
@@ -140,6 +142,8 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
                 height: icon::WINDOW_ICON_SIZE,
             }),
         wgpu_options: wgpu_options(),
+        #[cfg(windows)]
+        event_loop_builder: Some(Box::new(wheel_ctrl::install)),
         ..Default::default()
     };
     let result = eframe::run_native(
