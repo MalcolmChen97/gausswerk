@@ -47,7 +47,7 @@ impl gw_plugin_api::Plugin for LayersPlugin {
     fn register(&self, registry: &mut gw_plugin_api::Registry) {
         registry.register_panel(LayersPanel::default());
         registry.register_panel(layer_properties::LookSection::default());
-        registry.register_panel(layer_properties::LightSection);
+        registry.register_panel(layer_properties::LightSection::default());
     }
 }
 

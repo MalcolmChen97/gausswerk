@@ -128,8 +128,8 @@ fn cs_bake_light(@builtin(global_invocation_id) gid: vec3<u32>) {
     // The same axis in the world (normals map by the inverse transpose).
     let world_axis = normalize(transpose(placed.to_local) * z_axis);
     // The light of the side seen from +Z (looking along -Z), and from -Z.
-    let gain_front = relight_gain(idx, placed.center, placed.cov, -world_axis);
-    let gain_back = relight_gain(idx, placed.center, placed.cov, world_axis);
+    let gain_front = relight_gain(idx, placed.center, placed.cov, -world_axis, layer.crops.z);
+    let gain_back = relight_gain(idx, placed.center, placed.cov, world_axis, layer.crops.z);
     var contact = 1.0;
     if u.sky.x > 0.0 {
         let dark = f32((contact_shade[idx / 4u] >> (8u * (idx % 4u))) & 0xffu) / 255.0;

@@ -21,7 +21,7 @@ fn relit_with(sun: Vec3, shadows: bool, sky_occlusion: bool) -> (Lighting, TestL
         }),
         ..Default::default()
     };
-    let mut relight = crate::Relight::new(&lighting, crate::relight::overcast_sh(), 1.0);
+    let mut relight = crate::Relight::new(&lighting, crate::relight::overcast_sh());
     relight.region = Some((Vec3::new(0.0, -1.0, -8.0), 10.0));
     relight.sun_shadows = shadows;
     relight.sky_occlusion = sky_occlusion;
@@ -188,9 +188,13 @@ fn relit_splats_match_meshes_into_the_highlights() {
             tone_mapping,
             ..Default::default()
         };
-        let relight = crate::Relight::new(&lighting, &sky, captured_light);
+        let relight = crate::Relight::new(&lighting, &sky);
         let layers = TestLayers {
             relight: Some(relight),
+            splats: vec![LayerParams {
+                captured_light,
+                ..Default::default()
+            }],
             ..Default::default()
         };
         let px = render_layers(&[&quad], Some(&cloud), &layers, lighting, 1.2, 0)?;

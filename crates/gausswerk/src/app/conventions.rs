@@ -64,6 +64,14 @@ fn code(file: &Path) -> String {
         .join("\n")
 }
 
+/// The code gw-core's edits are defined in.
+fn edit_code() -> String {
+    let src = root().join("crates/gw-core/src");
+    ["edit.rs", "edit/layer_change.rs"]
+        .map(|f| code(&src.join(f)))
+        .join("\n")
+}
+
 /// The code of the files under `dir` that aren't tests, each with its path.
 fn code_under(dir: &Path) -> Vec<(PathBuf, String)> {
     let files = rust_files(dir).into_iter().filter(|f| !is_test_file(f));
@@ -802,7 +810,7 @@ const CARRIED: &[(&str, &str)] = &[
 #[test]
 fn edits_hold_only_what_the_wit_can_carry() {
     let carried = CARRIED;
-    let code = code(&root().join("crates/gw-core/src/edit.rs"));
+    let code = edit_code();
     let mut held = BTreeSet::new();
     for name in [
         "Edit",
@@ -814,7 +822,7 @@ fn edits_hold_only_what_the_wit_can_carry() {
     ] {
         let start = code
             .find(&format!("pub enum {name} {{"))
-            .unwrap_or_else(|| panic!("gw-core's edit.rs has no `pub enum {name}`"));
+            .unwrap_or_else(|| panic!("gw-core's edits have no `pub enum {name}`"));
         let body = &code[start..];
         let body = &body[..body.find("\n}").unwrap()];
         for line in body.lines().skip(1) {
@@ -931,6 +939,7 @@ fn every_edit_has_its_wit_function() {
                 ("Adjust", Err(BY_NAME)),
                 ("ContactShadows", Err(BY_NAME)),
                 ("Relit", Ok("set-layer-relit")),
+                ("CapturedLight", Err(BY_NAME)),
                 ("LightBaked", Err(BY_NAME)),
                 ("Crop", Err(BY_NAME)),
                 (
@@ -947,7 +956,7 @@ fn every_edit_has_its_wit_function() {
             &[("Splats", Ok("add-layer")), ("Mesh", Err(MESHES))],
         ),
     ];
-    let code = code(&root().join("crates/gw-core/src/edit.rs"));
+    let code = edit_code();
     let wit =
         std::fs::read_to_string(root().join("crates/gw-plugin-wasm/wit/gausswerk.wit")).unwrap();
     // A selection is made through `selecting`, the rest through `editing`.
@@ -962,7 +971,7 @@ fn every_edit_has_its_wit_function() {
     for (name, listed) in kinds {
         let start = code
             .find(&format!("pub enum {name} {{"))
-            .unwrap_or_else(|| panic!("gw-core's edit.rs has no `pub enum {name}`"));
+            .unwrap_or_else(|| panic!("gw-core's edits have no `pub enum {name}`"));
         let body = &code[start..];
         let body = &body[..body.find("\n}").unwrap()];
         // The variants start their lines, one indent in.

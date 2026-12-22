@@ -258,6 +258,9 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
         layer.adjust = saved.adjust.to_adjust();
         layer.contact_shadows = saved.contact_shadows.to_settings();
         layer.relit = saved.relit;
+        if saved.captured_light.is_finite() && saved.captured_light > 0.0 {
+            layer.captured_light = saved.captured_light;
+        }
         layer.light_baked = saved.light_baked;
         layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
         layer.plugin_data = saved.plugin_data.clone();
@@ -449,7 +452,7 @@ mod tests {
     }
 
     /// Layers: 0 splats (moved, tinted, added: not captured, not receiving
-    /// contact shadows, not relit, light baked in), 1 mesh (hidden), 2 removed splats,
+    /// contact shadows, not relit, captured in brighter light, light baked in), 1 mesh (hidden), 2 removed splats,
     /// 3 splats (active). Splat 1 is deleted, splat 2 hidden + selected.
     fn document() -> Document {
         let mut doc = Document::new(cloud(6), "first");
@@ -459,6 +462,7 @@ mod tests {
         doc.layer_mut(0).contact_shadows.captured = false;
         doc.layer_mut(0).contact_shadows.receives = false;
         doc.layer_mut(0).relit = false;
+        doc.layer_mut(0).captured_light = 1.5;
         doc.layer_mut(0).light_baked = true;
         let mut crop = Crop::around(CropShape::Sphere, Vec3::ZERO, Vec3::ONE);
         crop.volumes.push(CropVolume {

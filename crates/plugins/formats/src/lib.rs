@@ -290,6 +290,13 @@ impl ProjectFormat for GwProject {
             mut document,
             settings,
         } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
+        // Projects of 0.8 and before have one captured light, the scene's.
+        let captured_light = settings["lighting"]["captured_light"].as_f64();
+        if let Some(light) = captured_light.map(|l| l as f32).filter(|l| *l > 0.0) {
+            for i in 0..document.layers().len() {
+                document.layer_mut(i).captured_light = light;
+            }
+        }
         // Settings that don't parse (from a newer version, say) are left
         // out rather than refusing the scene.
         let settings: ProjectSettings = serde_json::from_value(settings).unwrap_or_default();
@@ -493,6 +500,28 @@ mod tests {
         assert_eq!(*read.document.lighting(), lighting);
         assert!(read.document.environment().is_none());
     }
+
+    #[test]
+    fn a_project_with_the_scenes_captured_light_gives_it_to_its_layers() {
+        let mut splats = SplatCloud::with_capacity(1, 0);
+        splats.positions.push([0.0; 3]);
+        splats.scales.push([0.0; 3]);
+        splats.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        splats.opacities.push(0.0);
+        splats.sh_dc.push([0.0; 3]);
+        let save = ProjectSave {
+            document: Arc::new(gw_core::Document::new(splats, "scan")),
+            settings: serde_json::json!({ "lighting": { "relight": true, "captured_light": 2.0 } }),
+        };
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        save.write(&mut bytes).unwrap();
+        let read = GwProject
+            .read(&bytes.into_inner(), &gw_io::mesh::no_files)
+            .unwrap();
+        assert_eq!(read.document.layers()[0].captured_light, 2.0);
+        assert!(read.document.lighting().relight);
+    }
+
     #[test]
     fn glb_splats_save_y_up_and_read_back_through_the_gltf_mesh_format() {
         let registry = registry();

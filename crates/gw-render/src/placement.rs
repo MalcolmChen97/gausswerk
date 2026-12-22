@@ -21,6 +21,9 @@ pub struct LayerParams {
     pub contact_shadows: ContactShadowSettings,
     /// Follows the scene's lights when splats are relit.
     pub relit: bool,
+    /// How bright the light was when its splats were captured, relative to
+    /// the environment map (`gw_core::Layer::captured_light`).
+    pub captured_light: f32,
     /// The scene's light is in its colors already: shown without exposure
     /// or contact shadows (`gw_core::Layer::light_baked`).
     pub light_baked: bool,
@@ -38,6 +41,7 @@ impl Default for LayerParams {
             visible: true,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            captured_light: 1.0,
             light_baked: false,
             crop: None,
         }
@@ -54,6 +58,7 @@ impl LayerParams {
             visible: layer.is_shown(),
             contact_shadows: layer.contact_shadows,
             relit: layer.relit,
+            captured_light: layer.captured_light,
             light_baked: layer.light_baked,
             crop: layer.crop.clone(),
         }
@@ -77,8 +82,9 @@ pub(crate) struct LayerGpu {
     /// A crop volume's entry: layer space to its unit volume, as the rows of
     /// an affine transform (`crop_x/y/z` in WGSL).
     crop: [[f32; 4]; 3],
-    /// A layer's entry: where its crop volumes' entries start, and how many
-    /// there are (0: not cropped).
+    /// A layer's entry: where its crop volumes' entries start, how many
+    /// there are (0: not cropped), and the light it was captured in
+    /// (`LayerParams::captured_light`).
     crops: [f32; 4],
 }
 
@@ -100,7 +106,7 @@ impl From<&LayerParams> for LayerGpu {
                 .map(|c| c.extend(0.0).to_array()),
             params: [l.opacity, l.visible as u32 as f32, flags as f32, 0.0],
             crop: [[0.0; 4]; 3],
-            crops: [0.0; 4],
+            crops: [0.0, 0.0, l.captured_light.max(1e-3), 0.0],
         }
     }
 }
@@ -136,7 +142,8 @@ pub(crate) fn layer_table(layers: &[LayerParams], max: usize) -> Vec<LayerGpu> {
         if volumes.is_empty() || table.len() + volumes.len() > max {
             continue;
         }
-        table[i].crops = [table.len() as f32, volumes.len() as f32, 0.0, 0.0];
+        let first = table.len() as f32;
+        table[i].crops[..2].copy_from_slice(&[first, volumes.len() as f32]);
         table.extend(volumes.iter().map(LayerGpu::from));
     }
     table
@@ -257,17 +264,17 @@ mod tests {
         let layers = [LayerParams::default(), off, cropped.clone(), half];
         let table = layer_table(&layers, 256);
         assert_eq!(table.len(), 7);
-        assert_eq!(table[0].crops, [0.0; 4]);
-        assert_eq!(table[1].crops, [0.0; 4]);
-        assert_eq!(table[2].crops, [4.0, 2.0, 0.0, 0.0]);
+        assert_eq!(table[0].crops, [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(table[1].crops, [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(table[2].crops, [4.0, 2.0, 1.0, 0.0]);
         assert_eq!((table[4].params[3], table[5].params[3]), (1.0, -2.0));
         // Only the volume that's on.
-        assert_eq!(table[3].crops, [6.0, 1.0, 0.0, 0.0]);
+        assert_eq!(table[3].crops, [6.0, 1.0, 1.0, 0.0]);
         assert_eq!(table[6].params[3], -2.0);
         // No room for the volumes: the layer isn't cropped.
         let table = layer_table(&[LayerParams::default(), cropped], 3);
         assert_eq!(table.len(), 2);
-        assert_eq!(table[1].crops, [0.0; 4]);
+        assert_eq!(table[1].crops, [0.0, 0.0, 1.0, 0.0]);
     }
 
     /// GPU tests skip without an adapter; this checks every shader that

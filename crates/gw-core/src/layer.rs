@@ -113,6 +113,11 @@ pub struct Layer {
     /// Splat layers: follow the scene's lights when splats are relit
     /// (the Scene's Relight). Off for layers that aren't lit surfaces, like a sky.
     pub relit: bool,
+    /// Splat layers: how bright the light was when the splats were captured,
+    /// relative to the environment map (above 0), which relighting divides
+    /// out. The layer's rather than the scene's, as scans taken at different
+    /// times lie side by side in one.
+    pub captured_light: f32,
     /// Splat layers: the scene's light is in their colors already (Mesh to
     /// Splats, Bake Lighting), so they're shown as they are, without the
     /// exposure and contact shadows that would light them a second time.
@@ -141,6 +146,7 @@ impl Layer {
             adjust: ColorAdjust::IDENTITY,
             contact_shadows: ContactShadowSettings::default(),
             relit: true,
+            captured_light: 1.0,
             light_baked: false,
             capture: None,
             crop: None,

@@ -73,7 +73,6 @@ fn field(name: &str) -> Option<Field> {
         "contact-strength" => Number(|l| &mut l.contact_strength, unit, UNIT),
         "contact-reach" => Number(|l| &mut l.contact_reach, above_zero, ABOVE_ZERO),
         "relight" => Flag(|l| &mut l.relight),
-        "captured-light" => Number(|l| &mut l.captured_light, above_zero, ABOVE_ZERO),
         "sky-occlusion" => Flag(|l| &mut l.sky_occlusion),
         _ => return None,
     })
@@ -157,7 +156,7 @@ mod tests {
     fn the_wit_file_lists_each_setting_with_its_kind() {
         let listed = listed();
         // As many as `LightingSettings` has fields.
-        assert_eq!(listed.len(), 19);
+        assert_eq!(listed.len(), 18);
         let lighting = LightingSettings::default();
         for (name, kind) in &listed {
             let value = get(&lighting, name).unwrap_or_else(|| panic!("no {name}"));

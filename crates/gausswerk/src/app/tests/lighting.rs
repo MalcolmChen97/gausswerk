@@ -261,7 +261,12 @@ fn relighting_follows_the_sun_and_the_layer_setting() {
     // (Nearly: splats this flat still take 3 % of the sun as round ones.)
     assert!((back - sky_only).abs() < 4.0, "{back} vs sky {sky_only}");
     // Captured in a brighter light: darker (the sun is behind now).
-    light(harness.state_mut(), |l| l.captured_light = 2.0);
+    let change = LayerChange::CapturedLight(2.0);
+    make_edit(
+        &mut harness,
+        "Captured Light",
+        Edit::ChangeLayer { layer: 0, change },
+    );
     harness.step();
     let dimmer = luma_around(&mut harness, center);
     assert!(dimmer < with_sun[1] - 10.0, "{dimmer} vs {}", with_sun[1]);

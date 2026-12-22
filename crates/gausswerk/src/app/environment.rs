@@ -76,7 +76,6 @@ pub(super) fn new_file_lighting(last: &LightingSettings) -> LightingSettings {
         contact_strength: _,
         contact_reach: _,
         relight: _,
-        captured_light: _,
         sky_occlusion: _,
     } = *last;
     LightingSettings {

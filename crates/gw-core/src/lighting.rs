@@ -49,9 +49,6 @@ pub struct LightingSettings {
     pub contact_reach: f32,
     /// Relight the splats of relit layers with the environment and sun.
     pub relight: bool,
-    /// How bright the light was when the splats were captured, relative to
-    /// the environment map.
-    pub captured_light: f32,
     /// Relit splats find how much of the sky they see.
     pub sky_occlusion: bool,
 }
@@ -76,7 +73,6 @@ impl Default for LightingSettings {
             contact_strength: Self::CONTACT_STRENGTH,
             contact_reach: Self::CONTACT_REACH,
             relight: false,
-            captured_light: 1.0,
             sky_occlusion: true,
         }
     }

@@ -47,8 +47,8 @@ impl Relight {
     /// Relights with `lighting`, whose environment map has irradiance
     /// `environment` (without its intensity). The capture's light is taken
     /// to be as bright on upward-facing surfaces as the environment map,
-    /// times `captured_light`.
-    pub fn new(lighting: &Lighting, environment: &IrradianceSh, captured_light: f32) -> Self {
+    /// times each layer's [`crate::LayerParams::captured_light`].
+    pub fn new(lighting: &Lighting, environment: &IrradianceSh) -> Self {
         let reference = overcast_sh();
         let level = luma(eval(environment, Vec3::Y)) / luma(eval(reference, Vec3::Y)).max(1e-6);
         let scale = |sh: &IrradianceSh, s: f32| sh.map(|c| [c[0] * s, c[1] * s, c[2] * s, 0.0]);
@@ -58,7 +58,7 @@ impl Relight {
             sun: lighting
                 .sun
                 .map(|s| (s.direction.normalize(), s.color * s.intensity / PI)),
-            captured: scale(reference, level * captured_light.max(1e-3)),
+            captured: scale(reference, level),
             region: None,
             sun_shadows: false,
             sky_occlusion: false,
@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn the_reference_sky_relights_to_the_capture() {
         let lighting = Lighting::default();
-        let relight = Relight::new(&lighting, overcast_sh(), 1.0);
+        let relight = Relight::new(&lighting, overcast_sh());
         for d in [
             Vec3::Y,
             Vec3::X,
@@ -210,13 +210,9 @@ mod tests {
             environment_intensity: 1.5,
             ..Default::default()
         };
-        let relight = Relight::new(&lighting, &bright, 1.0);
+        let relight = Relight::new(&lighting, &bright);
         let gain = eval(&relight.sky, Vec3::Y) / eval(&relight.captured, Vec3::Y);
         assert!(gain.abs_diff_eq(Vec3::splat(1.5), 1e-3), "{gain}");
-        // A brighter capture darkens the relit splats.
-        let relight = Relight::new(&lighting, &bright, 3.0);
-        let gain = eval(&relight.sky, Vec3::Y) / eval(&relight.captured, Vec3::Y);
-        assert!(gain.abs_diff_eq(Vec3::splat(0.5), 1e-3), "{gain}");
     }
 
     #[test]
@@ -239,7 +235,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let relight = Relight::new(&sun, sh, 1.0);
+        let relight = Relight::new(&sun, sh);
         assert_eq!(relight.sun, Some((Vec3::Y, Vec3::ONE)));
     }
 }

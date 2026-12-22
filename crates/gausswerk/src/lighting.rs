@@ -68,11 +68,7 @@ pub(crate) fn relight(
         region,
         sun_shadows: settings.sun && settings.shadows,
         sky_occlusion: settings.sky_occlusion,
-        ..Relight::new(
-            &to_render(settings, up),
-            environment,
-            settings.captured_light,
-        )
+        ..Relight::new(&to_render(settings, up), environment)
     })
 }
 

@@ -141,7 +141,8 @@ struct LayerGpu {
     crop_x: vec4<f32>,
     crop_y: vec4<f32>,
     crop_z: vec4<f32>,
-    // x: the entry of the layer's first crop volume, y: how many it has.
+    // x: the entry of the layer's first crop volume, y: how many it has, z:
+    // the light the layer was captured in, relative to `Relight::captured`.
     crops: vec4<f32>,
 };
 

@@ -12,15 +12,17 @@
 //! compiled-in plugin makes is one a sandboxed plugin can ask for. The
 //! app's conventions test lists each type with its counterpart.
 
+mod layer_change;
+
 use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
 use glam::Mat4;
+pub use layer_change::LayerChange;
 
 use crate::camera_path::{CameraPath, SetPaths};
-use crate::capture::CaptureRef;
-use crate::crop::{ApplyCrop, Crop};
+use crate::crop::ApplyCrop;
 use crate::environment::HdrImage;
 use crate::faces::{self, FaceChange, FaceFlag, FaceHits, Placed};
 use crate::lattice::{DeformSplats, Lattice};
@@ -37,9 +39,8 @@ use crate::sh_bands::ReduceShBands;
 use crate::soft::SoftField;
 use crate::transform::transform_command_soft;
 use crate::{
-    AddLayer, Batch, ColorAdjust, Command, ContactShadowSettings, Document, Layer, LayerContent,
-    MergeLayer, RemoveLayer, SelectionChange, SelectionMode, SetLayer, SetLayerOrder, Snapshot,
-    SplatCloud, SplatState, StateFlags, Trs, boxed,
+    AddLayer, Batch, Command, Document, Layer, MergeLayer, RemoveLayer, SelectionChange,
+    SelectionMode, SetLayer, SetLayerOrder, Snapshot, SplatCloud, SplatState, StateFlags, boxed,
 };
 
 /// A change to a document, as plain data. Each kind says what to change;
@@ -282,132 +283,6 @@ pub enum NewLayer {
     /// where they are in the cloud.
     Splats(SplatCloud),
     Mesh(MeshScene),
-}
-
-/// One part of a layer to set ([`Edit::ChangeLayer`], [`Edit::AddLayer`]). A part
-/// at a time, so that two edits made from the same document, a rename and
-/// a color, don't undo each other's change, and so that a new part of
-/// [`Layer`] is a new kind of change rather than a change to every one.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LayerChange {
-    Name(String),
-    Visible(bool),
-    Transform(Trs),
-    Adjust(ColorAdjust),
-    ContactShadows(ContactShadowSettings),
-    Relit(bool),
-    /// Splat layers only: [`Layer::light_baked`].
-    LightBaked(bool),
-    /// Splat layers only.
-    Crop(Option<Crop>),
-    /// Splat layers only.
-    Capture(Option<CaptureRef>),
-    /// Mesh layers only: a node of its scene shown or hidden.
-    NodeVisible {
-        node: usize,
-        visible: bool,
-    },
-    /// Mesh layers only: a node's transform relative to its parent.
-    NodeTransform {
-        node: usize,
-        local: Mat4,
-    },
-}
-
-impl LayerChange {
-    /// Sets the part on `layer`, which is (or will be) layer `index`.
-    fn set(self, layer: &mut Layer, index: usize) -> Result<(), EditError> {
-        let splats_only = |layer: &Layer| {
-            if layer.is_mesh() {
-                Err(EditError::NotSplats(index))
-            } else {
-                Ok(())
-            }
-        };
-        match self {
-            Self::Name(name) if name.trim().is_empty() => {
-                return Err(EditError::Invalid("a layer's name can't be empty"));
-            }
-            Self::Name(name) => layer.name = name,
-            Self::Visible(visible) => layer.visible = visible,
-            Self::Transform(t) if !t.is_valid() => {
-                return Err(EditError::Invalid("a layer's transform must be invertible"));
-            }
-            Self::Transform(t) => layer.transform = t,
-            Self::Adjust(adjust) => layer.adjust = adjust,
-            Self::ContactShadows(settings) => layer.contact_shadows = settings,
-            Self::Relit(relit) => layer.relit = relit,
-            Self::LightBaked(baked) => {
-                splats_only(layer)?;
-                layer.light_baked = baked;
-            }
-            Self::Crop(crop) => {
-                splats_only(layer)?;
-                layer.crop = crop;
-            }
-            Self::Capture(capture) => {
-                splats_only(layer)?;
-                layer.capture = capture;
-            }
-            Self::NodeVisible { node, visible } => {
-                scene_node(layer, index, node)?.visible = visible
-            }
-            Self::NodeTransform { local, .. } if !local.is_finite() => {
-                return Err(EditError::Invalid("a node's transform must be finite"));
-            }
-            Self::NodeTransform { node, local } => scene_node(layer, index, node)?.local = local,
-        }
-        Ok(())
-    }
-}
-
-impl LayerChange {
-    /// The parts of `layer` other than its name, content and plugin data,
-    /// as changes: the `settings` of an [`Edit::AddLayer`] of a layer like it.
-    pub fn settings_of(layer: &Layer) -> Vec<Self> {
-        // Taken apart, so that a part added to `Layer` is added here too.
-        let Layer {
-            name: _,
-            transform,
-            visible,
-            adjust,
-            contact_shadows,
-            relit,
-            light_baked,
-            capture,
-            crop,
-            removed: _,
-            content,
-            plugin_data: _,
-        } = layer;
-        let mut parts = vec![
-            Self::Visible(*visible),
-            Self::Transform(*transform),
-            Self::Adjust(*adjust),
-            Self::ContactShadows(*contact_shadows),
-            Self::Relit(*relit),
-        ];
-        if matches!(content, LayerContent::Splats) {
-            parts.push(Self::LightBaked(*light_baked));
-            parts.push(Self::Crop(crop.clone()));
-            parts.push(Self::Capture(capture.clone()));
-        }
-        parts
-    }
-}
-
-fn scene_node(
-    layer: &mut Layer,
-    index: usize,
-    node: usize,
-) -> Result<&mut crate::mesh::MeshNode, EditError> {
-    let LayerContent::Mesh(scene) = &mut layer.content else {
-        return Err(EditError::NotMesh(index));
-    };
-    scene
-        .nodes
-        .get_mut(node)
-        .ok_or(EditError::NoNode { layer: index, node })
 }
 
 /// The document and revision an edit was made against. An edit names layers
@@ -1300,10 +1175,10 @@ mod tests {
     use glam::{Quat, Vec3};
 
     use super::*;
-    use crate::crop::CropShape;
+    use crate::crop::{Crop, CropShape};
     use crate::lattice::Interpolation;
     use crate::mesh::{Material, Mesh, Primitive};
-    use crate::{History, assert_edit_undoes};
+    use crate::{History, Trs, assert_edit_undoes};
 
     fn cloud(n: usize, at: f32) -> SplatCloud {
         let mut c = SplatCloud::with_capacity(n, 9);

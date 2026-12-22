@@ -272,7 +272,7 @@ fn relight_from_env(
         region: gw_core::bounds::robust_bounds(&sample),
         sun_shadows: true,
         sky_occlusion: true,
-        ..gw_render::Relight::new(&lighting, &sky, 1.0)
+        ..gw_render::Relight::new(&lighting, &sky)
     };
     Some((lighting, relight))
 }

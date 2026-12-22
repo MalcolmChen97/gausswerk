@@ -266,7 +266,6 @@ interface host {
         //   lighting.contact-strength       number, 0 to 1
         //   lighting.contact-reach          number, above 0, in mesh sizes
         //   lighting.relight                flag: relit layers take the light
-        //   lighting.captured-light         number, above 0
         //   lighting.sky-occlusion          flag
         setting: func(name: string) -> option<setting-value>;
     }

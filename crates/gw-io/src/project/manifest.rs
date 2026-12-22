@@ -289,6 +289,8 @@ pub(super) struct LayerEntry {
     pub(super) contact_shadows: ContactShadowsEntry,
     #[serde(default = "yes")]
     pub(super) relit: bool,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub(super) captured_light: f32,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) light_baked: bool,
     /// The folder of the capture attached to the layer, re-read on opening
@@ -307,6 +309,16 @@ pub(super) struct LayerEntry {
 
 fn yes() -> bool {
     true
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+/// For `skip_serializing_if`, which hands over a reference.
+#[expect(clippy::trivially_copy_pass_by_ref, reason = "serde's signature")]
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 /// For `skip_serializing_if`, which hands over a reference.
@@ -360,6 +372,7 @@ impl LayerEntry {
             },
             contact_shadows: ContactShadowsEntry::from(layer.contact_shadows),
             relit: layer.relit,
+            captured_light: layer.captured_light,
             light_baked: layer.light_baked,
             capture: layer.capture.as_ref().map(|c| c.root.clone()),
             capture_frame: layer

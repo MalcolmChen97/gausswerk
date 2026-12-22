@@ -155,7 +155,6 @@ fn sun_defaults(s: &mut LightingSettings) {
 fn relight_defaults(s: &mut LightingSettings) {
     let d = LightingSettings::default();
     s.relight = d.relight;
-    s.captured_light = d.captured_light;
     s.sky_occlusion = d.sky_occlusion;
 }
 
@@ -766,24 +765,6 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
     }
     let d = LightingSettings::default();
     ui.add_enabled_ui(settings.relight, |ui| {
-        value_line(
-            ui,
-            "Captured light",
-            (&mut settings.captured_light, &d.captured_light),
-            &format!("{}×", d.captured_light),
-            |ui, v| {
-                ui.add(
-                    egui::Slider::new(v, 0.25..=4.0)
-                        .logarithmic(true)
-                        .suffix("×"),
-                )
-                .on_hover_text(
-                    "How bright the sky was when the splats were captured, relative to \
-                         the environment map. Raise it if relit splats look too bright, lower \
-                         it if they look too dark.",
-                )
-            },
-        );
         checkbox_line(
             ui,
             "Sky occlusion",
@@ -798,7 +779,8 @@ fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[Re
             egui::RichText::new(
                 "Works best on matte surfaces captured under an overcast sky. Reflections \
                  and highlights stay where they were captured, and shadows of a sunny \
-                 capture stay in. Layers block the sun if they cast contact shadows \
+                 capture stay in. If a layer looks too bright or too dark, set its Captured \
+                 light (in its Light section). Layers block the sun if they cast contact shadows \
                  (their Light section: Casts).",
             )
             .small()

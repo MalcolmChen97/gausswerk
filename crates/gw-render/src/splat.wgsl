@@ -481,8 +481,8 @@ fn sky_open(idx: u32) -> vec4<f32> {
 // How much relighting multiplies the linear light of splat `idx` at world
 // `center` with covariance `cov`, seen along `view` (from the eye): the new
 // light over the captured light, for a surface facing its thinnest axis
-// (bent towards its open sky, if known).
-fn relight_gain(idx: u32, center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) -> vec3<f32> {
+// (bent towards its open sky, if known). `captured_light`: its layer's.
+fn relight_gain(idx: u32, center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>, captured_light: f32) -> vec3<f32> {
     let axis = thinnest_axis(cov);
     // Which side is the front isn't known: the one seen is lit.
     let n = select(axis.xyz, -axis.xyz, dot(axis.xyz, view) > 0.0);
@@ -505,7 +505,7 @@ fn relight_gain(idx: u32, center: vec3<f32>, cov: mat3x3<f32>, view: vec3<f32>) 
             light += u.relight.sun_color.rgb * facing * sun_visibility(center, cov);
         }
     }
-    let captured = open * sh_irradiance(u.relight.captured, d, axis.w);
+    let captured = open * captured_light * sh_irradiance(u.relight.captured, d, axis.w);
     return light / max(captured, vec3<f32>(1e-4));
 }
 
@@ -602,7 +602,7 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         // stays as captured.
         let base = srgb_to_linear(clamp(colors.base, vec3<f32>(0.0), vec3<f32>(1.0)));
         let seen = srgb_to_linear(rgb);
-        let gain = relight_gain(idx, placed.center, placed.cov, world_dir);
+        let gain = relight_gain(idx, placed.center, placed.cov, world_dir, layer.crops.z);
         let linear = max(base * gain + seen - base, vec3<f32>(0.0)) * contact;
         rgb = display_color(linear, max(u.occlusion.y, 0.0), u32(u.relight.params.w));
     } else if !layer_light_baked(layer) {

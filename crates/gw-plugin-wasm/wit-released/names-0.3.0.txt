@@ -169,7 +169,6 @@ lighting.contact-shadows
 lighting.contact-strength
 lighting.contact-reach
 lighting.relight
-lighting.captured-light
 lighting.sky-occlusion
 
 [tone-mapping] A choice of setting lighting.tone-mapping: `setting-value.choice`.

@@ -35,6 +35,9 @@ only.
   card per plugin: an On switch allowing a sandboxed plugin or taking it back, Reload and
   Remove…, and under Details its rights and what it adds.
 
+- **Captured light is each layer's**, in its Light section, rather than the Scene's, so scans
+  taken in different light can be relit side by side. A project saved with the Scene's opens
+  with it on its layers.
 - The tools' and panels' own settings (brush sizes, a command's values) start at their
   defaults once, and so do the recent commands: they're now kept under ids rather than names,
   so a later rename won't lose them.
@@ -116,8 +119,11 @@ only.
 - **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
   `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
   knows nothing of a scene's moves.
+- **Breaking: `LightingSettings::captured_light` is `Layer::captured_light`**, set with
+  `LayerChange::CapturedLight`: a match on `LayerChange` needs it.
 - `Panel::run_state`: a command that works its result out elsewhere without a job says it's
   still working, or why it failed, with a `RunState`; the app waits for it meanwhile.
+- The built-in tools', panels' and menu items' ids stay from release to release.
 - **Longer help**: `ToolAbout`, `PanelAbout` and `MenuAbout` have an optional `help`, a few
   sentences on what the feature is for and how to use it, beside the tooltip's
   `description`. `docs/features.md` is made from them for the built-in plugins.
@@ -178,6 +184,7 @@ only.
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
   its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-states` too.
+- **Breaking: the setting `lighting.captured-light` is gone**: captured light is each layer's.
 - `document.up`: the scene's up direction, as the user set its up axis (in a job, as it was
   when the job was asked for).
 - `document.active-object` and `app-control.set-active-object`: the object whose sections

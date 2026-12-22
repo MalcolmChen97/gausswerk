@@ -122,7 +122,68 @@ impl Panel for LookSection {
 /// The Light section: whether the active layer casts and receives contact
 /// shadows and is relit, as icon toggles on its row; in it, the settings
 /// that need their explanation at hand.
-pub(crate) struct LightSection;
+#[derive(Default)]
+pub(crate) struct LightSection {
+    /// The captured light being dragged: (layer, current value).
+    captured_edit: Option<(usize, f32)>,
+}
+
+impl LightSection {
+    /// The slider of splat layer `index`'s captured light: previewed while
+    /// dragged, one undo step per drag.
+    fn captured_light_ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        (index, layer): (usize, &Layer),
+    ) {
+        let default = Layer::new("").captured_light;
+        let mut light = self
+            .captured_edit
+            .filter(|(i, _)| *i == index)
+            .map_or(layer.captured_light, |(_, current)| current);
+        let relit = ctx.lighting().relight && layer.relit;
+        let shown = format!("{default}×");
+        let r = value_line(
+            ui,
+            "Captured light",
+            (&mut light, &default),
+            &shown,
+            |ui, v| {
+                let slider = egui::Slider::new(v, 0.25..=4.0)
+                    .logarithmic(true)
+                    .suffix("×");
+                ui.add_enabled(relit, slider)
+                    .on_hover_text(
+                        "How bright the sky was when this layer was captured, relative to the \
+                         environment map. Raise it if the layer looks too bright relit, lower \
+                         it if it looks too dark.",
+                    )
+                    .on_disabled_hover_text(
+                        "Only for relit layers: turn on the Scene's Relight, and Relit on this \
+                         section's row.",
+                    )
+            },
+        );
+        if r.changed() {
+            self.captured_edit = Some((index, light));
+        }
+        if self.captured_edit.is_none_or(|(i, _)| i != index) {
+            return;
+        }
+        if r.dragged() || r.has_focus() {
+            let preview = Layer {
+                captured_light: light,
+                ..layer.clone()
+            };
+            ctx.preview_layer(index, preview);
+        } else {
+            self.captured_edit = None;
+            let change = LayerChange::CapturedLight(light);
+            LayersPanel::change_layer(ctx, index, "Captured Light", change);
+        }
+    }
+}
 
 /// What contact shadows are, for the toggles' tooltips.
 const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \
@@ -135,7 +196,14 @@ impl Panel for LightSection {
             order: 10,
             icon: icons::LIGHTBULB,
             description: "How the active layer takes part in lighting: contact shadows and relighting.",
-            keywords: &["shadows", "relit", "relight", "baked", "contact shadows"],
+            keywords: &[
+                "shadows",
+                "relit",
+                "relight",
+                "captured light",
+                "baked",
+                "contact shadows",
+            ],
             ..PanelAbout::new("light", "Light")
         }
     }
@@ -147,6 +215,7 @@ impl Panel for LightSection {
             let default = Layer::new("");
             layer.contact_shadows != ContactShadowSettings::default()
                 || layer.relit != default.relit
+                || layer.captured_light != default.captured_light
                 || layer.light_baked != default.light_baked
         });
         SectionRow {
@@ -156,15 +225,19 @@ impl Panel for LightSection {
         }
     }
 
-    /// Contact shadows, relit and light baked in as a new layer has them.
+    /// The settings as a new layer has them.
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
+        self.captured_edit = None;
         let layer = ctx.document().active_layer();
         let default = Layer::new("");
-        let changes = [
+        let mut changes = vec![
             LayerChange::ContactShadows(ContactShadowSettings::default()),
             LayerChange::Relit(default.relit),
-            LayerChange::LightBaked(default.light_baked),
         ];
+        if !ctx.document().layers()[layer].is_mesh() {
+            changes.push(LayerChange::CapturedLight(default.captured_light));
+            changes.push(LayerChange::LightBaked(default.light_baked));
+        }
         let edits = changes
             .into_iter()
             .map(|change| Edit::ChangeLayer { layer, change })
@@ -238,6 +311,7 @@ impl Panel for LightSection {
             scene_light_link(ui, ctx);
             return;
         }
+        self.captured_light_ui(ui, ctx, (index, &layer));
         let default = Layer::new("");
         let mut contact = layer.contact_shadows;
         let captured = default.contact_shadows.captured;

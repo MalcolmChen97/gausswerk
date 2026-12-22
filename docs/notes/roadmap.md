@@ -47,13 +47,10 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   undo step: mesh layers baked first stop shading the captured splats around them
   (their splat layers count as captured).
 - Cache the light bake's pipeline (`LightBakeJob` builds it for every bake).
-- Captured light per layer: `LightingSettings::captured_light` is the scene's, but it
-  says how bright one capture's light was, so a scan imported beside another taken in
-  different light is relit too bright or too dark.
 
 ## Layers
 
-- Groups (deferred). Several active layers are under Selection.
+- Groups (deferred).
 
 ## Scene setup
 
@@ -138,11 +135,9 @@ Docs: `docs/plugins.md`.
 ## Selection
 
 - The selection lies in the active layer (`ux-grammar.md`, the outliner). Left: Delete with a
-  part selected (a crop volume, a node) removes it; several active layers (Ctrl+click rows) for
-  cleanup across overlapping layers, if one at a time proves slow (their sections then show
-  "–" for values that differ); each layer keeping its own
-  selection while another is active (every reader of the flags would then need the active
-  layer: counts, commands, the GPU's highlight and filters).
+  part selected (a crop volume, a node) removes it; each layer keeping its own selection while
+  another is active (every reader of the flags would then need the active layer: counts,
+  commands, the GPU's highlight and filters).
 
 ### Attribute selection
 

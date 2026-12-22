@@ -324,7 +324,7 @@ fn relighting_scales_the_diffuse_color_by_the_new_light() {
         ..Default::default()
     };
     let sun = |direction: Vec3| lighting(Some(direction), std::f32::consts::PI, ToneMapping::None);
-    let relight = |l: &Lighting| Some(Relight::new(l, overcast_sh(), 1.0));
+    let relight = |l: &Lighting| Some(Relight::new(l, overcast_sh()));
     let not_relit = LayerParams {
         relit: false,
         ..Default::default()
@@ -364,6 +364,17 @@ fn relighting_scales_the_diffuse_color_by_the_new_light() {
         (f32::from(lit[0]) - expected).abs() < 3.0,
         "{lit:?}, expected {expected}"
     );
+    // A layer captured in twice the light takes half of that.
+    let captured_brighter = LayerParams {
+        captured_light: 2.0,
+        ..Default::default()
+    };
+    let halved = render_relit(relight(&front), captured_brighter).unwrap();
+    let expected = 0.99 * 255.0 * encode(decode(0.5) * gain / 2.0);
+    assert!(
+        (f32::from(halved[0]) - expected).abs() < 3.0,
+        "{halved:?}, expected {expected}"
+    );
     // Tone mapped as meshes are: PBR Neutral takes 0.04 off mid tones...
     let neutral = render_relit(
         relight(&lighting(None, 0.0, ToneMapping::Neutral)),
@@ -402,7 +413,11 @@ fn baked_light_looks_as_relit() {
         tone_mapping: ToneMapping::Neutral,
         ..Default::default()
     };
-    let relight = Relight::new(&lighting, overcast_sh(), 1.0);
+    let relight = Relight::new(&lighting, overcast_sh());
+    let layer = LayerParams {
+        captured_light: 1.4,
+        ..Default::default()
+    };
     let renderer = SplatRenderer::new(&device, TEST_FORMAT);
     let mut worst = 0u8;
     let mut report = Vec::new();
@@ -427,7 +442,7 @@ fn baked_light_looks_as_relit() {
                     sh_degree: 3,
                     ..Default::default()
                 };
-                let layer = LayerParams::default();
+                let layer = layer.clone();
                 let pixel =
                     render_center_with(&device, &queue, &renderer, &mut splats, layer, previews);
                 (pixel, splats)
@@ -442,7 +457,7 @@ fn baked_light_looks_as_relit() {
                 selection_preview: None,
                 selection: None,
                 tint_locked: false,
-                layers: vec![LayerParams::default()],
+                layers: vec![layer.clone()],
                 selection_transform: None,
                 selection_lattice: None,
                 selection_soft: None,
