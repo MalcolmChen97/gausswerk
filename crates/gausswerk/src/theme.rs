@@ -34,9 +34,6 @@ const FLOATING_GAP: i8 = 8;
 /// The Floating theme's card corners, in points.
 const CARD_RADIUS: u8 = 12;
 
-const MIDNIGHT_ACCENT: Color32 = Color32::from_rgb(64, 196, 220);
-const EMBER_ACCENT: Color32 = Color32::from_rgb(232, 132, 54);
-
 /// How the app looks (Preferences): its theme, how see-through the
 /// Floating theme's cards are, and what color shows the selection.
 #[derive(Clone, Copy, Debug)]
@@ -81,10 +78,10 @@ impl Appearance {
     }
 
     /// What's selected in the viewport is shown in this color: the user's
-    /// own, or the theme's.
+    /// own, or the theme's accent.
     pub(crate) fn selection_color(&self) -> Color32 {
         self.own_selection_color
-            .unwrap_or_else(|| self.theme.selection_color())
+            .unwrap_or_else(|| self.theme.accent())
     }
 
     /// The user's own color for the selection, if they chose one.
@@ -279,25 +276,26 @@ impl Theme {
         }
     }
 
-    /// What's selected in the viewport is shown in this color: the theme's
-    /// accent where that stands apart from the blue of locked splats and
-    /// faces, which the other themes' accents are too close to once they're
-    /// mixed with a splat's own color. Floating takes a pinker violet than
-    /// its accent; Graphite, Dark and Light, blue themselves, a turquoise.
-    pub(crate) fn selection_color(self) -> Color32 {
+    /// The color of what's active in the panels, and of what's selected in
+    /// the viewport unless the user has their own
+    /// ([`Appearance::selection_color`]).
+    pub(crate) fn accent(self) -> Color32 {
         match self {
-            Self::Floating => Color32::from_rgb(205, 110, 255),
-            Self::Graphite | Self::Dark | Self::Light => Color32::from_rgb(40, 215, 190),
-            Self::Midnight => MIDNIGHT_ACCENT,
-            Self::Ember => EMBER_ACCENT,
+            Self::Floating => Color32::from_rgb(154, 140, 255),
+            Self::Graphite => Color32::from_rgb(78, 140, 220),
+            Self::Dark => Visuals::dark().hyperlink_color,
+            Self::Midnight => Color32::from_rgb(64, 196, 220),
+            Self::Ember => Color32::from_rgb(232, 132, 54),
+            Self::Light => Visuals::light().hyperlink_color,
         }
     }
 
     fn visuals(self, card_opacity: f32) -> Visuals {
-        // (window/panel, faint, extreme/input, widget fill, hover, accent)
-        let (base, faint, extreme, widget, hover, accent) = match self {
+        let accent = self.accent();
+        // (window/panel, faint, extreme/input, widget fill, hover)
+        let (base, faint, extreme, widget, hover) = match self {
             Self::Dark => return Visuals::dark(),
-            Self::Floating => return floating_visuals(card_opacity),
+            Self::Floating => return floating_visuals(card_opacity, accent),
             Self::Light => return Visuals::light(),
             Self::Graphite => (
                 Color32::from_gray(43),
@@ -305,7 +303,6 @@ impl Theme {
                 Color32::from_gray(29),
                 Color32::from_gray(60),
                 Color32::from_gray(72),
-                Color32::from_rgb(78, 140, 220),
             ),
             Self::Midnight => (
                 Color32::from_rgb(22, 26, 36),
@@ -313,7 +310,6 @@ impl Theme {
                 Color32::from_rgb(13, 16, 23),
                 Color32::from_rgb(36, 43, 58),
                 Color32::from_rgb(48, 57, 76),
-                MIDNIGHT_ACCENT,
             ),
             Self::Ember => (
                 Color32::from_rgb(38, 32, 29),
@@ -321,7 +317,6 @@ impl Theme {
                 Color32::from_rgb(24, 20, 18),
                 Color32::from_rgb(58, 48, 42),
                 Color32::from_rgb(72, 60, 52),
-                EMBER_ACCENT,
             ),
         };
         let mut v = Visuals::dark();
@@ -355,7 +350,7 @@ impl Theme {
 /// shows through them; menus, popups and windows nearly opaque, as they're read
 /// over whatever is behind. The text is a little brighter than egui's, to
 /// read over splats.
-fn floating_visuals(card_opacity: f32) -> Visuals {
+fn floating_visuals(card_opacity: f32, accent: Color32) -> Visuals {
     let alpha = (card_opacity * 255.0).round() as u8;
     let card = Color32::from_rgba_unmultiplied(24, 26, 33, alpha);
     let window = Color32::from_rgba_unmultiplied(24, 26, 33, 244);
@@ -363,7 +358,6 @@ fn floating_visuals(card_opacity: f32) -> Visuals {
     let input = Color32::from_rgba_unmultiplied(14, 15, 20, 220);
     let widget = Color32::from_rgba_unmultiplied(44, 48, 62, 235);
     let hover = Color32::from_rgba_unmultiplied(58, 63, 82, 245);
-    let accent = Color32::from_rgb(154, 140, 255);
     let edge = Color32::from_white_alpha(18);
     let mut v = Visuals::dark();
     v.panel_fill = card;
@@ -401,13 +395,13 @@ mod tests {
     use super::Theme;
 
     /// On a mid-gray splat, every theme's selection looks unlike a locked
-    /// splat (`splat.wgsl` mixes both as here).
+    /// splat (`splat.wgsl` draws both as here).
     #[test]
-    fn selection_colors_stand_apart_from_the_locked_tint() {
+    fn accents_stand_apart_from_locked_splats() {
         let gray = Vec3::splat(0.5);
-        let locked = oklab(gray.lerp(Vec3::new(0.3, 0.5, 0.9), 0.45));
+        let locked = oklab(gray * 0.6);
         for theme in Theme::ALL {
-            let c = theme.selection_color();
+            let c = theme.accent();
             let color = Vec3::new(c.r().into(), c.g().into(), c.b().into()) / 255.0;
             let apart = lab_distance(oklab(gray.lerp(color, 0.6)), locked, 1.0);
             assert!(apart > 0.1, "{}: {apart}", theme.label());

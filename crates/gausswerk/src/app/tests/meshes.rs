@@ -594,13 +594,14 @@ fn mesh_faces_hide_and_lock() {
     key(&mut harness, Key::A, Modifiers::SHIFT | Modifiers::COMMAND);
     assert!(is_red(pixel_at(&mut harness, behind)));
 
-    // Lock: drawn tinted blue, and no longer selectable.
+    // Lock: drawn gray, and can't be selected.
     key(&mut harness, Key::A, Modifiers::COMMAND);
     key(&mut harness, Key::L, Modifiers::NONE);
     assert_eq!((counts(&harness).selected, counts(&harness).locked), (0, 2));
     shot(&mut harness, "faces_locked");
     let p = pixel_at(&mut harness, behind);
-    assert!(p[2] > 100 && p[2] > p[0], "grayed, tinted blue: {p:?}");
+    let spread = p[0].max(p[1]).max(p[2]) - p[0].min(p[1]).min(p[2]);
+    assert!(spread < 10 && p[0] > 15, "gray: {p:?}");
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(counts(&harness).selected, 0);
     key(&mut harness, Key::L, Modifiers::ALT);

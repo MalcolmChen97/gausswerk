@@ -915,21 +915,32 @@ fn subtract_and_intersect_strokes_show_what_they_would_drop() {
 }
 
 #[test]
-fn tints_locked_splats_blue() {
+fn draws_locked_splats_gray_and_darker() {
     let Some((device, queue)) = device() else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
     let mut cloud = SplatCloud::with_capacity(1, 0);
     push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+    // Orange.
+    cloud.sh_dc[0] = [1.0, 0.0, -1.0];
     let renderer = SplatRenderer::new(&device, TEST_FORMAT);
     let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    let plain = {
+        let layer = LayerParams::default();
+        render_center(&device, &queue, &renderer, &mut splats, layer, None)
+    };
     let mut locked = SplatState::default();
     locked.set(SplatState::LOCKED, true);
     splats.write_state(&queue, &[locked], &[0], &[0..1]);
     let layer = LayerParams::default();
     let pixel = render_center(&device, &queue, &renderer, &mut splats, layer, None);
-    assert!(pixel[2] > pixel[0] + 50, "{pixel:?}");
+    assert!(plain[0] > plain[2] + 50, "{plain:?}");
+    assert!(pixel[0] == pixel[1] && pixel[1] == pixel[2], "{pixel:?}");
+    assert!(
+        pixel[1] > 40 && pixel[1] + 30 < plain[1],
+        "{pixel:?} vs {plain:?}"
+    );
 }
 
 #[test]

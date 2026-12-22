@@ -338,8 +338,8 @@ impl GausswerkApp {
         .on_hover_text("Spherical-harmonic degree: view-dependent color detail.");
         ui.checkbox(
             &mut self.session.shared.view_settings.tint_locked,
-            "Tint locked splats",
+            "Dim locked splats",
         )
-        .on_hover_text("Show locked splats grayed out and tinted blue.");
+        .on_hover_text("Show locked splats and faces gray and darker.");
     }
 }

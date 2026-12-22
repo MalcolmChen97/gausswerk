@@ -18,7 +18,7 @@ pub struct ViewSettings {
     /// always starts without it.
     #[serde(skip)]
     pub rings: bool,
-    /// Gray out and tint locked splats so they stand out.
+    /// Draw locked splats gray and darker, so they stand out.
     pub tint_locked: bool,
     /// Draw a grid on the ground plane.
     pub grid: bool,

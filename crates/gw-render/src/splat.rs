@@ -115,7 +115,7 @@ pub struct FrameParams {
     /// While a selection is in progress, show its result live by combining the
     /// current hit set with the selection in this mode.
     pub selection_preview: Option<SelectionMode>,
-    /// Draw locked splats grayed out and tinted blue.
+    /// Draw locked splats gray and darker.
     pub tint_locked: bool,
     /// How each layer is drawn, indexed by the layer ids in the splat state.
     pub layers: Vec<LayerParams>,

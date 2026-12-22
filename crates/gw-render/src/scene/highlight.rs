@@ -30,7 +30,7 @@ pub struct FaceHighlight {
     /// The primitive the triangles are of: the draw's, or the one a
     /// [`super::FaceSubset`] the draw names is made from.
     pub primitive: Id,
-    /// Tinted as locked rather than selected.
+    /// Grayed as locked rather than tinted as selected.
     pub locked: bool,
     pub faces: HighlightFaces,
     /// Identifies `faces`: they're uploaded again when it changes.

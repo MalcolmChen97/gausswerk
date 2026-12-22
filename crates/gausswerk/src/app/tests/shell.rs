@@ -277,7 +277,7 @@ fn the_selection_color_is_a_preference() {
     harness.run_steps(2);
     let graphite = pixel_at(&mut harness, center);
     assert!(
-        floating[0] > floating[1] + 30 && graphite[1] > graphite[0] + 30,
+        floating[0] > graphite[0] + 20 && graphite[1] > graphite[0] + 20,
         "{floating:?}, {graphite:?}"
     );
 
@@ -297,7 +297,7 @@ fn the_selection_color_is_a_preference() {
     shot(&mut harness, "selection_color");
     harness.get_by_label("Reset Selection color").click();
     harness.run_steps(2);
-    let theme_s = Theme::Floating.selection_color();
+    let theme_s = Theme::Floating.accent();
     assert_eq!(harness.state().appearance.selection_color(), theme_s);
     assert!(harness.query_by_label("Reset Selection color").is_none());
 

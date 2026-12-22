@@ -20,7 +20,7 @@ only.
 - View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
   right-dragging.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
-- **The selection's color goes with the theme**, rather than being yellow in all of them, and
+- **The selection's color is the theme's accent**, rather than yellow in every theme, and
   Preferences → Selection color sets one of your own.
 - A layer that becomes active is outlined in the viewport for a moment, with its name, when more
   than one shows. The box leaves out stray floaters.
@@ -31,6 +31,8 @@ only.
 
 ### Changed
 
+- Locked splats and faces show gray and darker, rather than tinted blue, so they aren't taken
+  for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
   commands do; Unhide All and Unlock All are greyed out when it has nothing hidden or locked.
 - **Measure runs sandboxed**: the Measure tool and the Measurement section are a

@@ -184,8 +184,10 @@ fn hide_lock_and_incremental_gpu_updates() {
     key(&mut harness, Key::L, Modifiers::NONE);
     assert_eq!(harness.state().session.shared.counts.locked, half);
     shot(&mut harness, "20_locked_left_half");
-    // Locked splats are still drawn (the active tool may draw a few pixels).
-    assert!(lit_pixels(&mut harness).abs_diff(shown) < shown / 100);
+    // Locked splats are still drawn, if darker: their faint edges don't
+    // count as lit. Without them it would be about half.
+    let lit = lit_pixels(&mut harness);
+    assert!(lit > shown * 3 / 4, "{lit} of {shown}");
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000 - half);
 

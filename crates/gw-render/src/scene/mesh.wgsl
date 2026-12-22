@@ -219,15 +219,14 @@ fn fs_highlight(in: VsOut) -> @location(0) vec4<f32> {
     return highlight_color();
 }
 
-// Locked faces, drawn again over themselves grayed and tinted blue like
-// locked splats (their tint, sRGB 0.3, 0.5, 0.9, in linear RGB).
-const FACE_LOCKED_TINT = vec3<f32>(0.073, 0.214, 0.787);
+// Locked faces, drawn again over themselves gray and darker, like locked
+// splats (their `LOCKED_DIM`, 0.6 in sRGB, in linear light).
+const FACE_LOCKED_DIM = 0.325;
 
 fn locked_color(in: VsOut, front: bool) -> vec4<f32> {
     let s = shade(in, front);
     let luma = dot(ranged(s.color, in.world), vec3<f32>(0.2126, 0.7152, 0.0722));
-    let rgb = mix(vec3<f32>(luma), FACE_LOCKED_TINT, 0.45);
-    return vec4<f32>(rgb * s.alpha, s.alpha);
+    return vec4<f32>(vec3<f32>(luma * FACE_LOCKED_DIM * s.alpha), s.alpha);
 }
 
 @fragment

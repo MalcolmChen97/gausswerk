@@ -192,7 +192,8 @@ const SELECTED: u32 = 1u;
 const HIDDEN: u32 = 2u;
 const LOCKED: u32 = 4u;
 const DELETED: u32 = 8u;
-const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
+// How bright locked splats are drawn, of what they are.
+const LOCKED_DIM = 0.6;
 const NEAR_GRAY = vec3<f32>(0.85, 0.95, 1.15);
 const FAR_GRAY = vec3<f32>(1.1, 0.95, 0.8);
 
@@ -632,9 +633,9 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
         let luma = dot(rgb, LUMA);
         rgb = mix(vec3<f32>(luma), u.selection_color.rgb, 0.3);
     } else if u.selection.y != 0u && (flags & LOCKED) != 0u {
-        // Gray (keeping the brightness, so detail stays visible), tinted blue.
-        let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        rgb = mix(vec3<f32>(luma), LOCKED_TINT, 0.45);
+        // Gray and darker, detail still visible. No tint of its own: any hue
+        // is some theme's, or some user's, selection color.
+        rgb = vec3<f32>(dot(rgb, LUMA) * LOCKED_DIM);
     }
     if u.flags.x != 0u {
         // 3DGS colors are sRGB-encoded; an sRGB target expects linear output.
