@@ -184,7 +184,9 @@ fn close_shortcut() -> Option<egui::KeyboardShortcut> {
 /// How a job ended, for [`GausswerkApp::report_job`].
 struct JobEnd {
     notice: Notice,
-    message: String,
+    message: Message,
+    /// What it left out, though it's done.
+    warning: Option<Message>,
     /// The document's revision after its edit, if it made one.
     edited: Option<u64>,
     /// The command whose run it was, by title, if it failed.
@@ -605,6 +607,7 @@ impl GausswerkApp {
         Some(JobEnd {
             notice: finished.notice,
             message: finished.message,
+            warning: finished.warning,
             edited,
             failed_command: finished.failed_command,
         })
@@ -613,20 +616,30 @@ impl GausswerkApp {
     /// Says how a job ended: in a toast (with Undo for its edit), or in
     /// the header of the command panel it ran from. A command's failed run
     /// shows in its panel too, which then offers to try again; once the
-    /// panel is closed, its toast offers to adjust it.
-    fn report_job(&mut self, end: JobEnd) {
+    /// panel is closed, its toast offers to adjust it. What a job left out is
+    /// a warning after that, its own toast: it stays while the other goes.
+    fn report_job(&mut self, mut end: JobEnd) {
+        let warning = end.warning.take();
+        self.report_end(end);
+        if let Some(warning) = warning {
+            self.toasts.push(Notice::Warning, warning);
+        }
+    }
+
+    /// [`Self::report_job`] but for its warning.
+    fn report_end(&mut self, end: JobEnd) {
         let failed_here = end
             .failed_command
             .as_deref()
             .is_some_and(|id| self.command_panel.command() == Some(id));
         if failed_here {
-            self.command_panel.failed = Some(end.message.clone());
+            self.command_panel.failed = Some(end.message.clone().into());
         }
         let toasted = if end.edited.is_none() {
             // A run that made no edit (a file saved, nothing found to do)
             // has no result in the document for its panel's header to
             // read: the panel is set up again, and the toast says it.
-            self.toasts.status.clone_from(&end.message);
+            self.toasts.status.clone_from(&end.message.text);
             self.toasts.push(end.notice, end.message);
             true
         } else {

@@ -23,7 +23,7 @@
 use eframe::egui;
 use gw_core::StepId;
 use gw_plugin_api::{
-    ActiveObject, Asker, CommandAction, EditorContext, Panel, PanelKind, RunState, icons,
+    ActiveObject, Asker, CommandAction, EditorContext, Message, Panel, PanelKind, RunState, icons,
 };
 
 use super::column::{self, Page};
@@ -83,7 +83,23 @@ pub(super) struct CommandPanel {
     pub(super) folded: bool,
     /// Why the open command's last run failed, shown above its buttons,
     /// whose main one then reads Try again.
-    pub(super) failed: Option<String>,
+    pub(super) failed: Option<Failure>,
+}
+
+/// Why a command's run failed.
+pub(super) struct Failure {
+    message: Message,
+    /// Its details show.
+    open: bool,
+}
+
+impl<M: Into<Message>> From<M> for Failure {
+    fn from(message: M) -> Self {
+        Self {
+            message: super::toasts::headed(message.into()),
+            open: false,
+        }
+    }
 }
 
 /// A command's run: what Update replaces.
@@ -388,7 +404,7 @@ impl GausswerkApp {
         }
         if let RunState::Failed(why) = state {
             self.drop_run();
-            self.command_panel.failed = Some(why);
+            self.command_panel.failed = Some(why.into());
             return;
         }
         if run.landed {
@@ -671,11 +687,12 @@ impl GausswerkApp {
             None => None,
         };
         ui.separator();
-        if let Some(failed) = &self.command_panel.failed {
-            ui.add(
-                egui::Label::new(egui::RichText::new(failed).color(ui.visuals().error_fg_color))
-                    .wrap(),
-            );
+        if let Some(Failure { message, open }) = &mut self.command_panel.failed {
+            let color = ui.visuals().error_fg_color;
+            ui.add(egui::Label::new(egui::RichText::new(&message.text).color(color)).wrap());
+            if let Some(details) = &message.details {
+                super::toasts::details_fold(ui, "failed details", details, open);
+            }
         }
         let outcome = match (&action, &self.command_panel.run) {
             (Some(_), Some(run)) if applied => run.asked.as_str(),
@@ -720,7 +737,7 @@ impl GausswerkApp {
             a => {
                 self.redo_document();
                 self.command_panel.run = replaced.map(|run| *run);
-                self.command_panel.failed = a.and_then(|a| a.why_not);
+                self.command_panel.failed = a.and_then(|a| a.why_not).map(Into::into);
             }
         }
     }

@@ -3,7 +3,8 @@
 
 use gw_core::Named;
 use gw_plugin_api::{
-    Busy, CameraFocus, EditorContext, Job, JobError, JobOutcome, JobOutput, ToolAction,
+    Busy, CameraFocus, EditorContext, Job, JobError, JobOutcome, JobOutput, Message, Notice,
+    ToolAction,
 };
 
 use crate::Session;
@@ -53,7 +54,8 @@ impl Session {
     /// frame: edits, transforms (with soft selection if it's on, as for a
     /// tool that offers it), and which layer, object and axes are active. A
     /// job runs here and now, and its edit is made. Returns the rest, which
-    /// takes a window or a GPU.
+    /// takes a window or a GPU, and a job's warning as the notice it's shown
+    /// in.
     ///
     /// # Panics
     ///
@@ -80,7 +82,10 @@ impl Session {
                     self.set_active_object(object, &free).expect("edits run");
                 }
                 ToolAction::SetLocalAxes(axes) => self.set_local_axes(axes),
-                ToolAction::RunJob(job) => self.run_job(job),
+                ToolAction::RunJob(job) => {
+                    let warning = self.run_job(job);
+                    left.extend(warning.map(|w| ToolAction::Notify(Notice::Warning, w)));
+                }
                 other => left.push(other),
             }
         }
@@ -94,8 +99,9 @@ impl Session {
     }
 
     /// Runs `job` to its end on this thread, and makes its edit. Its handle
-    /// says how it ended.
-    fn run_job(&mut self, job: Job) {
+    /// says how it ended. Returns its warning, if it has one.
+    fn run_job(&mut self, job: Job) -> Option<Message> {
+        let mut warning = None;
         let outcome = match (job.work)(job.handle.progress()) {
             Ok(JobOutput {
                 refine: Some(_), ..
@@ -107,11 +113,13 @@ impl Session {
                 if let Some(hand_back) = output.hand_back {
                     hand_back();
                 }
+                warning = output.warning;
                 JobOutcome::Done(output.message)
             }
             Err(JobError::Failed(why)) => JobOutcome::Failed(why),
             Err(JobError::Cancelled) => JobOutcome::Cancelled,
         };
         job.handle.finish(outcome);
+        warning
     }
 }

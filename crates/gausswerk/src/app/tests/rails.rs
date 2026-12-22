@@ -429,9 +429,8 @@ impl gw_plugin_api::Panel for Failing {
         let gate = std::sync::Arc::clone(&self.gate);
         ctx.run_job("Fail", move |_| {
             gate.wait();
-            Err(gw_plugin_api::JobError::Failed(
-                "Out of memory. Lower the count.".into(),
-            ))
+            let why = gw_plugin_api::Message::new("Out of memory. Lower the count.");
+            Err(why.with_details("error 0x887a").into())
         });
     }
 
@@ -495,7 +494,8 @@ fn a_run_worked_out_elsewhere_is_waited_for() {
 }
 
 /// A command's failed run says so in a red toast, which stays, and in its
-/// panel, whose button reads Try again; Help → Messages keeps it. Failed
+/// panel, whose button reads Try again, both with its details a click away;
+/// Help → Messages keeps it. Failed
 /// once its panel is closed, its toast offers Adjust, which opens it.
 #[test]
 fn a_failed_run_says_so_in_its_panel_and_a_toast() {
@@ -515,9 +515,17 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
     assert_eq!(harness.query_all_by_label(said).count(), 2);
     harness.get_by_label("Try again Enter");
     assert!(harness.query_by_label("Adjust").is_none());
-    let kept = [(gw_plugin_api::Notice::Error, said.into())];
+    let said = gw_plugin_api::Message::new(said).with_details("error 0x887a");
+    let kept = [(gw_plugin_api::Notice::Error, said)];
     assert_eq!(harness.state().toasts.messages(), kept);
     assert_eq!(doc(&harness).layers().len(), 1);
+    // The panel is at the viewport's left, the toast in the middle.
+    let folds = harness.query_all_by_label("Details");
+    let panels = folds.min_by(|a, b| a.rect().left().total_cmp(&b.rect().left()));
+    panels.expect("details in the panel").click();
+    harness.run_steps(2);
+    harness.get_by_label("error 0x887a");
+    harness.get_by_label("Hide details");
     shot(&mut harness, "command_failed");
 
     // Run again, and another command opened meanwhile: the toast offers

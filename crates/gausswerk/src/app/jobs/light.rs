@@ -79,9 +79,7 @@ impl LightTask {
         handle: &JobHandle,
     ) -> Option<Result<JobOutput, JobError>> {
         if let LightPhase::Building(work) = &mut self.phase {
-            return work
-                .poll()
-                .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e))));
+            return work.poll().map(|r| r.unwrap_or_else(|e| Err(e.into())));
         }
         match self.shade(render_state, handle) {
             Ok(None) => None,
@@ -93,7 +91,7 @@ impl LightTask {
                 }));
                 None
             }
-            Err(e) => Some(Err(JobError::Failed(e))),
+            Err(e) => Some(Err(e.into())),
         }
     }
 

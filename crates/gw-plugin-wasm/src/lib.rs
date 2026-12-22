@@ -252,13 +252,16 @@ impl From<answer::Reply> for Ran {
 }
 
 /// What a call asked for that needs the app's editor context, done once
-/// its edits are made: GPU work, and the message it said in passing.
+/// its edits are made: GPU work, the message it said in passing, and a job's
+/// warning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
     SelectByFilter(Shader, SelectionMode, String),
     /// None draws the splats as they are again.
     SetSplatColors(Option<Shader>),
     Status(String),
+    /// What a job left out (`job-control.warn`).
+    Warn(gw_plugin_api::Message),
 }
 
 impl types::HostShader for State {
@@ -618,7 +621,7 @@ fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
             ctx.select_by_filter(ShaderFilter { source, params }, mode, label);
         }
         Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
-        Action::Status(_) => {}
+        Action::Status(_) | Action::Warn(_) => {}
     }
 }
 

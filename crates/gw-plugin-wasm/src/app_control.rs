@@ -17,9 +17,9 @@ use crate::{Action, Shader, engine};
 /// The most one call may ask for.
 const MAX_REQUESTS: usize = 64;
 /// The longest notice, in characters.
-const MAX_NOTICE: usize = 1000;
+pub(crate) const MAX_NOTICE: usize = 1000;
 /// The longest details of a notice, in characters.
-const MAX_DETAILS: usize = 10_000;
+pub(crate) const MAX_DETAILS: usize = 10_000;
 
 const NOT_NOW: &str = concat!(
     "notices, tools, layers, camera moves and transforms can only be asked for during ",

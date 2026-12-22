@@ -9,10 +9,11 @@ use std::sync::{Arc, mpsc};
 
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput};
+use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, Message};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
+use crate::app_control::{MAX_DETAILS, MAX_NOTICE};
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{Resource, Store, format_err};
@@ -181,6 +182,28 @@ impl Host for State {
         } else {
             state.handed = result;
             Ok(())
+        })
+    }
+
+    fn warn(
+        &mut self,
+        message: String,
+        details: Option<String>,
+    ) -> engine::Result<Result<(), String>> {
+        let longer = |text: &str, max| text.chars().count() > max;
+        Ok(if self.job.progress.is_none() {
+            Err("a job's warning can only be given during `run-job`".into())
+        } else if longer(&message, MAX_NOTICE) {
+            Err(format!("a warning over {MAX_NOTICE} characters"))
+        } else if details.as_deref().is_some_and(|d| longer(d, MAX_DETAILS)) {
+            Err(format!("a warning's details over {MAX_DETAILS} characters"))
+        } else {
+            let bytes = message.len() + details.as_ref().map_or(0, String::len);
+            let message = Message {
+                text: message,
+                details,
+            };
+            self.edit.push_action(Action::Warn(message), bytes)
         })
     }
 }
@@ -358,7 +381,7 @@ impl Template {
             .and_then(crate::call::Return::into_job);
         match asked {
             _ if progress.is_cancelled() => Err(JobError::Cancelled),
-            Err(why) => Err(JobError::Failed(why)),
+            Err(why) => Err(why.into()),
             Ok(asked) => Ok(output(&name, asked, ended, after)),
         }
     }
@@ -418,9 +441,9 @@ impl Template {
             Err(trap) => {
                 let why = format!("{trap:#}");
                 log::error!("{}: {why}", self.name);
-                Err(JobError::Failed(format!("the plugin stopped: {why}")))
+                Err(Message::new("The plugin stopped.").with_details(why).into())
             }
-            Ok(Err(message)) => Err(JobError::Failed(message)),
+            Ok(Err(message)) => Err(message.into()),
             Ok(Ok(asked)) => Ok(output(&request.name, asked, request.ended, after)),
         }
     }
@@ -428,7 +451,8 @@ impl Template {
 
 /// What a finished job comes to: its edits and selections as one undoable
 /// edit, then its GPU work in the order asked and its result, handed back
-/// to `after` once the edit is made, and its last status as the message.
+/// to `after` once the edit is made, and its last status and
+/// warning as the messages.
 /// `ended`: the id of its end, if the plugin asked to hear it, without
 /// which the result is dropped.
 fn output(
@@ -441,6 +465,7 @@ fn output(
     let output = JobOutput {
         edit: outcome.edit.map(|Labeled { label, edit }| (label, edit)),
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
+        warning: outcome.warning,
         ..Default::default()
     };
     if outcome.gpu.is_empty() && ended.is_none() {

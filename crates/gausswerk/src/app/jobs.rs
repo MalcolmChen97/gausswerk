@@ -9,7 +9,7 @@ use eframe::{egui, egui_wgpu};
 use gw_core::{Base, Document, Named};
 use gw_plugin_api::{
     BakeFinish, BakeRequest, FolderJob, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput,
-    ViewJob, ViewOutput,
+    Message, ViewJob, ViewOutput,
 };
 use gw_render::{FrameParams, Lighting, SceneFrame};
 
@@ -124,7 +124,9 @@ pub(super) struct Jobs {
 pub(super) struct Finished {
     pub edit: Option<Named>,
     pub hand_back: Option<HandBack>,
-    pub message: String,
+    pub message: Message,
+    /// What it left out, though it's done.
+    pub warning: Option<Message>,
     /// Whether it was done, failed or was cancelled.
     pub notice: super::toasts::Notice,
     /// The command whose run it was, by id, if it failed.
@@ -209,7 +211,7 @@ impl Jobs {
                     base,
                 })
             }
-            Err(e) => handle.finish(JobOutcome::Failed(e)),
+            Err(e) => handle.finish(JobOutcome::Failed(e.into())),
         }
     }
 
@@ -235,7 +237,7 @@ impl Jobs {
                     base: Base::of(doc),
                 })
             }
-            Err(e) => handle.finish(JobOutcome::Failed(e)),
+            Err(e) => handle.finish(JobOutcome::Failed(e.into())),
         }
     }
 
@@ -263,7 +265,7 @@ impl Jobs {
                     base,
                 })
             }
-            Err(e) => handle.finish(JobOutcome::Failed(e)),
+            Err(e) => handle.finish(JobOutcome::Failed(e.into())),
         }
     }
 
@@ -272,7 +274,9 @@ impl Jobs {
         let Some((name, _)) = self.running() else {
             return false;
         };
-        handle.finish(JobOutcome::Failed(format!("Wait for {name} to finish.")));
+        handle.finish(JobOutcome::Failed(
+            format!("Wait for {name} to finish.").into(),
+        ));
         true
     }
 
@@ -297,9 +301,7 @@ impl Jobs {
             Err(JobError::Cancelled)
         } else {
             let result = match &mut running.task {
-                Task::Work(work) => work
-                    .poll()
-                    .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
+                Task::Work(work) => work.poll().map(|r| r.unwrap_or_else(|e| Err(e.into()))),
                 Task::Bake(bake) => bake.poll(ctx, render_state, &running.handle),
                 Task::Views(views) => views.poll(ctx, render_state, &running.handle),
                 Task::Refine(refine) => refine.poll(ctx, render_state, &running.handle),
@@ -334,7 +336,8 @@ impl Jobs {
                         base: running.base,
                     }),
                     hand_back: output.hand_back,
-                    message: output.message,
+                    message: output.message.into(),
+                    warning: output.warning,
                     notice: super::toasts::Notice::Done,
                     failed_command: None,
                 },
@@ -346,7 +349,15 @@ impl Jobs {
                     hand_back: None,
                     // What happened and that nothing changed, then the
                     // job's why and what to do.
-                    message: format!("{} failed; nothing was changed. {message}", running.name),
+                    message: {
+                        let why = super::toasts::headed(message);
+                        let name = running.name;
+                        Message {
+                            text: format!("{name} failed; nothing was changed. {}", why.text),
+                            ..why
+                        }
+                    },
+                    warning: None,
                     notice: super::toasts::Notice::Error,
                     failed_command: running.command.clone(),
                 },
@@ -356,7 +367,8 @@ impl Jobs {
                 Finished {
                     edit: None,
                     hand_back: None,
-                    message: format!("{} cancelled.", running.name),
+                    message: format!("{} cancelled.", running.name).into(),
+                    warning: None,
                     notice: super::toasts::Notice::Info,
                     failed_command: None,
                 },

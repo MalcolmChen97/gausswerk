@@ -81,7 +81,7 @@ impl Right {
             ("editing", _) => Some(Right::Edit),
             // A job reporting its progress or handing back its result: it
             // only runs once started.
-            ("job-control", "[method]progress.report" | "hand-back") => None,
+            ("job-control", "[method]progress.report" | "hand-back" | "warn") => None,
             ("job-control", _) => Some(Right::Jobs),
             ("files", _) => Some(Right::Files),
             // Reads of the scene (`host`; `tool-control`'s picks of the

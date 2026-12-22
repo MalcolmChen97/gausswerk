@@ -93,7 +93,7 @@ impl ViewTask {
                 if let Some(work) = &mut r.started
                     && let Some(result) = work.poll()
                 {
-                    return Some(result.unwrap_or_else(|e| Err(JobError::Failed(e))));
+                    return Some(result.unwrap_or_else(|e| Err(e.into())));
                 }
                 if r.sink.on_ui() {
                     if let Some(result) = r.sink.poll_finish() {
@@ -170,9 +170,7 @@ impl ViewTask {
                 });
                 None
             }
-            ViewPhase::Working(work) => work
-                .poll()
-                .map(|r| r.unwrap_or_else(|e| Err(JobError::Failed(e)))),
+            ViewPhase::Working(work) => work.poll().map(|r| r.unwrap_or_else(|e| Err(e.into()))),
             ViewPhase::Done => Some(Err(JobError::Cancelled)),
         }
     }

@@ -14,6 +14,7 @@
 //! says; an edit of a layer removed since it was asked for fails when it's
 //! made, and the app says why.
 
+use gw_plugin_api::Message;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
@@ -1123,15 +1124,18 @@ pub(crate) struct Outcome {
     pub gpu: Vec<Action>,
     /// The last status asked for.
     pub status: Option<String>,
+    /// The last warning given, which only a job can.
+    pub warning: Option<Message>,
 }
 
 /// The [`Outcome`] of `edits` and `actions` asked for by a call named
 /// `name`.
 pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>) -> Outcome {
-    let (mut gpu, mut status) = (Vec::new(), None);
+    let (mut gpu, mut status, mut warning) = (Vec::new(), None, None);
     for action in actions {
         match action {
             Action::Status(message) => status = Some(message),
+            Action::Warn(message) => warning = Some(message),
             gpu_work => gpu.push(gpu_work),
         }
     }
@@ -1143,7 +1147,12 @@ pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>)
             edit: Edit::Batch(edits.into_iter().map(|e| e.edit).collect()),
         }),
     };
-    Outcome { edit, gpu, status }
+    Outcome {
+        edit,
+        gpu,
+        status,
+        warning,
+    }
 }
 
 #[cfg(test)]

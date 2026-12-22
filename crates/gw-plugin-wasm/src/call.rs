@@ -184,6 +184,8 @@ impl Return {
 /// The encodings of calls and what they come to, for a worker apart.
 #[cfg(wire)]
 mod encodings {
+    use gw_plugin_api::Message;
+
     use super::*;
     use crate::Shader;
 
@@ -237,7 +239,9 @@ mod encodings {
         0 SelectByFilter(shader, mode, label),
         1 SetSplatColors(shader),
         2 Status(message),
+        3 Warn(message),
     });
+    wire!(struct Message { text, details });
 
     impl Wire for Shader {
         fn put(&self, out: &mut Out) {

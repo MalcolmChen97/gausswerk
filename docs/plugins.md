@@ -658,7 +658,9 @@ Height Filter's plane).
 
 A job's work runs on another thread and returns a `JobOutput`: the edit to make
 (`JobOutput::edit(name, edit)`, made against the document as it was when the job
-started, which can't change while it runs), a message, and optionally a `hand_back`
+started, which can't change while it runs), a message, optionally a `warning` (a `Message`
+saying what it left out, such as files that didn't read, shown in a notice of its own that
+stays until closed), and optionally a `hand_back`
 closure run on the UI thread once the edit is made, which hands the job's result to your
 panel. What the worker can't ask for, such as GPU work, the panel does once it hears the
 job ended: `ctx.ask(id, Request::JobEnded(handle))` answers `answered` with
@@ -685,6 +687,9 @@ if let Some(JobOutcome::Done(_)) = answer.job()
 }
 ```
 
+- A job that fails returns an error: text converts into one with `?` or `.into()`, and so
+  does `Message::new("..").with_details("..")`, which keeps a path or an error's code
+  out of the headline and under Details.
 - Move a `ctx.document().snapshot()` into a job that reads the document: it copies nothing
   and stays as it was. Functions that only read can take `&Snapshot`.
 - Hand results back to your panel through `hand_back`, into a kit `Slot` your panel
@@ -1074,7 +1079,8 @@ ones, or a layer's.
   the higher SH: `set-sh-rest`). To hear when it ends, call the handle's `ask-ended`: it
   returns an id, and once the job has ended (its edit and GPU work made) the plugin's
   `answered` gets it, whoever started the job (a menu item, a panel or a tool), and reads
-  how it ended with `requests.job-ended` (done, failed or cancelled). The job's own
+  how it ended with `requests.job-ended` (done, failed or cancelled). What it left out it
+  says with `job-control.warn`, and an error's lines after the first show under Details. The job's own
   instance is gone by then, so it hands its result back with `job-control.hand-back(bytes)`,
   read in `answered` with `requests.job-result` (in the SDK, `read_job_result`). A job can't
   ask the GPU itself (it has no `answered`): ask in `answered` for its end, where `ask-hits`

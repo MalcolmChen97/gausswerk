@@ -450,7 +450,7 @@ fn a_job_reads_the_higher_sh_only_if_it_asks_for_them() {
     // Without asking: the copy has their count but no values.
     let without = run_job(job("Soften Without SH", &doc), None).err();
     assert!(
-        matches!(&without, Some(JobError::Failed(m)) if m.contains("weren't copied")),
+        matches!(&without, Some(JobError::Failed(m)) if m.text.contains("weren't copied")),
         "{without:?}"
     );
 }

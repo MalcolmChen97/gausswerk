@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::job_control::{hand_back, start_job};
+use crate::gausswerk::plugin::job_control::{hand_back, start_job, warn};
 use crate::gausswerk::plugin::requests::{ask_hits, job_ended};
 use crate::read_hits;
 
@@ -51,6 +51,7 @@ pub(crate) fn run_job(job: &str) -> Result<(), String> {
             )?;
             app_control::show_splat_colors(&Shader::new(crate::BY_OPACITY))?;
             crate::menu::select_above(0.5, "Select Brighter than Grey")?;
+            warn("Splat 4 was left out.", Some("Only splat 3 goes."))?;
             app_control::status("GPU work asked for")
         }
         _ => Err(format!("no job {job}")),
@@ -125,8 +126,8 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
     match panel {
         // How often the host asks: it should keep the last view until
         // something changes. And a job and an edit asked for at the wrong
-        // time, a job's end that was never asked for and a result outside
-        // a job.
+        // time, a job's end that was never asked for, and a result and a
+        // warning outside a job.
         "views" => {
             let n = VIEWS.fetch_add(1, Ordering::Relaxed) + 1;
             let job = start_job("Job", "endless", &[]).err().unwrap_or_default();
@@ -135,9 +136,10 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
                 .unwrap_or_default();
             let ended = job_ended(12345).err().unwrap_or_default();
             let handed = hand_back(&[1]).err().unwrap_or_default();
+            let warned = warn("Late", None).err().unwrap_or_default();
             ui.text(&format!("Viewed {n} times"));
             ui.button("again", "Again");
-            for refused in [job, edit, ended, handed] {
+            for refused in [job, edit, ended, handed, warned] {
                 ui.text(&refused);
             }
         }

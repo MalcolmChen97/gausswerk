@@ -26,7 +26,7 @@ only.
   than one shows. The box leaves out stray floaters.
 - **Warnings, and details**: a notice can warn (amber) that something went on but not all as
   asked, as when the GPU can't hold all of a big scene's view-dependent color, and stays until
-  it's closed. An error's headline says which file and why; its folder and the system's error
+  it's closed. A command that fails has them in its panel too. An error's headline says which file and why; its folder and the system's error
   code are under Details, and in Help → Messages, which keeps warnings too.
 
 ### Changed
@@ -137,6 +137,11 @@ only.
   and `Message::new(headline).with_details(..)` puts the rest under a button on the notice.
 - **Breaking: `Notice` has a new kind, `Warning`**, for what went on but not all as asked: a
   match on `Notice` needs it. `ToolAction::Notify` holds a `Message`: read its `text`.
+- **Breaking: `JobError::Failed` and `JobOutcome::Failed` hold a `Message`** rather than a
+  `String`, so a failed job can have details too: read its `text`, or make the error with
+  `"..".into()`, `?` or `Message::new(..).with_details(..).into()`.
+- **A job can warn**: `JobOutput::warning` says what a job left out though it's done, in a
+  notice of its own. Build a `JobOutput` with `..JobOutput::default()`.
 - The kit's `overlay::segment_to_screen` gives a line's ends on screen, cut at the near plane, and
   `gw_core::bounds::bulk_box` the box around points without their far-off floaters.
 - `CameraFocus` has a `Default`, to build one from in tests.
@@ -205,6 +210,8 @@ only.
   - Tools hear `input` (pointer and keys in one), stroke with `stroke` and its
     `stroke-step`, draw with a lent `painter` in `marks` (panels' overlays too), and hear their
     hits from a `stroke-hits` handle; `key` is gone.
+  - A job says what it left out with `job-control.warn`, and the lines of its error after the
+    first show under Details.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
     from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
 - **Menu items change after they're registered**, through their kept handles: their name,

@@ -98,7 +98,7 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
         let mut capture = read_capture(&path, progress.span(0.0, 0.8)).map_err(|e| match e {
             CaptureError::Cancelled => JobError::Cancelled,
-            e => JobError::Failed(format!("Couldn't read the capture: {e}")),
+            e => format!("Couldn't read the capture: {e}").into(),
         })?;
         capture.alignment = capture.alignment(&centers);
         // Not where the splats are: maybe they were turned or rescaled after
@@ -210,7 +210,7 @@ fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobH
         )
         .map_err(|e| match e {
             CaptureError::Cancelled => JobError::Cancelled,
-            e => JobError::Failed(format!("Couldn't export the capture: {e}")),
+            e => format!("Couldn't export the capture: {e}").into(),
         })?;
         let mut message = format!(
             "Exported the capture moved like the layer to {} ({} files linked",

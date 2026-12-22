@@ -167,6 +167,42 @@ fn fill_holes_patches_the_selected_surface() {
     assert_eq!(doc(&harness).splats().len(), before);
 }
 
+/// A job that's done but left something out says so in a warning beside
+/// what it made, which has its Undo.
+#[test]
+fn a_jobs_warning_is_a_toast_of_its_own() {
+    let mut harness = or_skip!(harness());
+    let work = |_: &gw_plugin_api::Progress| {
+        let all = Edit::Select {
+            splats: Splats::All,
+            mode: SelectionMode::Set,
+        };
+        Ok(JobOutput {
+            message: "Done!".into(),
+            warning: Some(gw_plugin_api::Message::new("2 files didn't read.").with_details("a, b")),
+            ..JobOutput::edit("Select All", all)
+        })
+    };
+    let actions = &mut harness.state_mut().frame_actions;
+    actions.push(ToolAction::RunJob(Job {
+        name: "Test Job".into(),
+        handle: JobHandle::default(),
+        work: Box::new(work),
+    }));
+    harness.step();
+    finish_job(&mut harness);
+    harness.run_steps(2);
+    let toasts = &harness.state().toasts;
+    assert_eq!(toasts.texts(), ["Done!", "2 files didn't read."]);
+    let [(gw_plugin_api::Notice::Warning, kept)] = toasts.messages() else {
+        panic!("one warning kept, not {:?}", toasts.messages());
+    };
+    assert_eq!(kept.details.as_deref(), Some("a, b"));
+    harness.get_by_label("Details");
+    let undo = harness.query_all_by_label("Undo").count();
+    assert!(undo >= 1, "the edit's Undo");
+}
+
 #[test]
 fn background_jobs_block_edits_and_can_be_cancelled() {
     let mut harness = or_skip!(harness());

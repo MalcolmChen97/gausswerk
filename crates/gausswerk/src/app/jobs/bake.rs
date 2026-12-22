@@ -6,7 +6,7 @@ use eframe::{egui, egui_wgpu};
 use gw_core::bake::Placement;
 use gw_core::progress::Progress;
 use gw_core::{Document, Edit, Layer, LayerChange, NewLayer, SplatCloud};
-use gw_plugin_api::{BakeFinish, BakeRequest, JobError, JobHandle, JobOutput};
+use gw_plugin_api::{BakeFinish, BakeRequest, JobError, JobHandle, JobOutput, Message};
 use gw_plugin_kit::widgets::format_count;
 use gw_render::scene::MeshViews;
 use gw_render::train::{TrainJob, TrainReport, TrainSettings};
@@ -188,7 +188,7 @@ impl BakeTask {
         ctx: &egui::Context,
         render_state: Option<&egui_wgpu::RenderState>,
         handle: &JobHandle,
-    ) -> Result<Option<JobOutput>, String> {
+    ) -> Result<Option<JobOutput>, Message> {
         let (shaded, finished) = self.shares();
         if let BakePhase::Finishing(finishing) = &mut self.phase {
             let _ = handle

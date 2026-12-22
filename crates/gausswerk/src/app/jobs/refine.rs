@@ -62,7 +62,7 @@ impl RefineTask {
         handle: &JobHandle,
     ) -> Option<Result<JobOutput, JobError>> {
         self.advance(ctx, render_state, handle)
-            .map_err(JobError::Failed)
+            .map_err(JobError::from)
             .and_then(|done| done.map_or(Ok(None), |output| output.map(Some)))
             .transpose()
     }

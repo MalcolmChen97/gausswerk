@@ -97,7 +97,7 @@ const MAX_MESSAGES: usize = 200;
 /// Seconds a toast takes to fade out at the end.
 const FADE: f32 = 0.4;
 pub(super) const WIDTH: f32 = 320.0;
-/// The most height a toast's details take; longer ones scroll.
+/// The most height a message's details take; longer ones scroll.
 const DETAILS_HEIGHT: f32 = 140.0;
 /// How far in a toast's details start, in line with its text.
 const DETAILS_INDENT: i8 = 20;
@@ -305,7 +305,7 @@ impl Toasts {
 
 /// `message` with one line in the headline: what an error says after its
 /// first line (a shader's compiler, a plugin's trap) is detail.
-fn headed(message: Message) -> Message {
+pub(super) fn headed(message: Message) -> Message {
     match message.text.split_once('\n') {
         Some((first, _)) if message.details.is_none() => {
             Message::new(first.trim_end()).with_details(message.text)
@@ -315,16 +315,10 @@ fn headed(message: Message) -> Message {
 }
 
 /// The details of the toast `i` in the stack, if it has any, under its
-/// headline: a button that shows and hides them, and while shown, the text,
-/// which can be selected to copy.
+/// headline.
 fn details_ui(ui: &mut egui::Ui, i: usize, toast: &mut Toast) {
     let Some(details) = &toast.message.details else {
         return;
-    };
-    let label = if toast.open {
-        "Hide details"
-    } else {
-        "Details"
     };
     // Under the headline, past the icon, rather than centered as the stack is.
     let under = egui::Frame::new().inner_margin(egui::Margin {
@@ -333,19 +327,32 @@ fn details_ui(ui: &mut egui::Ui, i: usize, toast: &mut Toast) {
     });
     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
         under.show(ui, |ui| {
-            if ui.small_button(label).clicked() {
-                toast.open ^= true;
+            if details_fold(ui, ("toast details", i), details, &mut toast.open) {
                 // Being read: it stays until it's closed.
                 toast.until = Some(f64::INFINITY);
             }
-            if toast.open {
-                egui::ScrollArea::vertical()
-                    .id_salt(("toast details", i))
-                    .max_height(DETAILS_HEIGHT)
-                    .show(ui, |ui| ui.add(details_label(details)));
-            }
         });
     });
+}
+
+/// A button that shows and hides `details`, and while they're `open`, the
+/// text, which can be selected to copy. Returns whether it was clicked.
+pub(super) fn details_fold(
+    ui: &mut egui::Ui,
+    id_salt: impl egui::AsIdSalt,
+    details: &str,
+    open: &mut bool,
+) -> bool {
+    let label = if *open { "Hide details" } else { "Details" };
+    let clicked = ui.small_button(label).clicked();
+    *open ^= clicked;
+    if *open {
+        egui::ScrollArea::vertical()
+            .id_salt(id_salt)
+            .max_height(DETAILS_HEIGHT)
+            .show(ui, |ui| ui.add(details_label(details)));
+    }
+    clicked
 }
 
 /// Details as text to read and copy: codes and paths, so in the monospace

@@ -188,6 +188,9 @@ fn a_job_can_be_cancelled_and_ask_for_gpu_work_after_its_edit() {
         panic!("the job fails");
     };
     assert_eq!(output.message, "GPU work asked for");
+    let warning = output.warning.take().expect("a warning");
+    assert_eq!(warning.text, "Splat 4 was left out.");
+    assert_eq!(warning.details.as_deref(), Some("Only splat 3 goes."));
     make_output(&mut output, &mut doc);
     assert!(doc.states()[3].is_deleted());
     let actions = hand_back(&mut output, &mut registry, &doc);
@@ -311,6 +314,7 @@ fn jobs_and_edits_are_only_asked_for_from_menu_items_events_and_jobs() {
              `hits` and `run-job`",
             "no answer to request 12345 in this call",
             "results can only be handed back during `run-job`",
+            "a job's warning can only be given during `run-job`",
         ]
     );
 }

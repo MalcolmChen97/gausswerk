@@ -1136,6 +1136,14 @@ interface job-control {
     // later call replaces it. Lost if the job fails or is cancelled. Fails
     // outside a job.
     hand-back: func(bytes: list<u8>) -> result<_, string>;
+
+    // During `run-job`: what the job leaves out or doesn't do as asked,
+    // though it goes on (values that didn't read, say). Shown once it ends,
+    // beside its message, in a notice that stays until closed, with
+    // `details` (which ones, why) under a button on it. A later call
+    // replaces it. Lost if the job fails or is cancelled. Fails outside a
+    // job, for a message over 1000 characters and for details over 10000.
+    warn: func(message: string, details: option<string>) -> result<_, string>;
 }
 
 // The jobs a plugin asks for with `start-job`.
@@ -1151,7 +1159,8 @@ interface jobs {
     // become one undoable edit, then its GPU work is done in the order
     // asked, on the document as that edit left it (a selection by filter
     // is an undo step of its own), and its last `app-control.status` is the
-    // message shown.
+    // message shown. An error's first line is shown as why it failed, and
+    // all of it under a button there if it has more.
     run-job: func(job: string, input: list<u8>, doc: borrow<document>, progress: borrow<progress>) -> result<_, string>;
 }
 

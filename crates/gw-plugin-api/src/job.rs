@@ -12,7 +12,7 @@ use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::views::{ViewCamera, ViewImage, ViewOutput};
 use gw_core::{Edit, SplatCloud};
 
-use crate::RefineRequest;
+use crate::{Message, RefineRequest};
 
 /// What a finished job hands back to the app. Build it with
 /// [`JobOutput::edit`] or the struct update syntax,
@@ -26,6 +26,10 @@ pub struct JobOutput {
     pub edit: Option<(String, Edit)>,
     /// Shown in a notice, e.g. "Filled 120 cells".
     pub message: String,
+    /// What it left out or couldn't do as asked, though it's done (files
+    /// that didn't read): shown beside `message` in a warning of its own,
+    /// which stays until closed.
+    pub warning: Option<Message>,
     /// Hands the job's result to the plugin on the UI thread once `edit` is
     /// made; set it with [`JobOutput::hand_back`].
     pub hand_back: Option<HandBack>,
@@ -165,8 +169,11 @@ impl JobOutput {
 pub enum JobError {
     /// [`JobHandle::cancel`] was called (or the app had to drop the job).
     Cancelled,
-    /// A message for the user.
-    Failed(String),
+    /// Why, for the user: what went wrong and what to do. What the headline
+    /// leaves out (a path, an error's code) goes in the details
+    /// ([`Message::with_details`]). Text converts into one:
+    /// `Err("..".into())`.
+    Failed(Message),
 }
 
 /// Lets a job bail out of a cancelled [`Progress`] with `?`: the `?` operator
@@ -177,15 +184,21 @@ impl From<Cancelled> for JobError {
     }
 }
 
+impl From<Message> for JobError {
+    fn from(message: Message) -> Self {
+        Self::Failed(message)
+    }
+}
+
 impl From<String> for JobError {
     fn from(message: String) -> Self {
-        Self::Failed(message)
+        Self::Failed(message.into())
     }
 }
 
 impl From<&str> for JobError {
     fn from(message: &str) -> Self {
-        Self::Failed(message.to_owned())
+        Self::Failed(message.into())
     }
 }
 
@@ -362,7 +375,7 @@ where
     fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError> {
         let Sink { work, kept, .. } = *self;
         let kept: Option<Vec<T>> = kept.into_iter().collect();
-        let kept = kept.ok_or_else(|| JobError::Failed("A view didn't come back.".into()))?;
+        let kept = kept.ok_or_else(|| JobError::from("A view didn't come back."))?;
         work(kept, progress)
     }
 }
@@ -427,7 +440,7 @@ impl Iterator for ViewStream {
         };
         let Some(image) = image else {
             self.stopped = true;
-            return Some(Err(JobError::Failed("A view didn't come back.".into())));
+            return Some(Err(JobError::from("A view didn't come back.")));
         };
         self.next += 1;
         Some(Ok((self.next - 1, image)))
@@ -487,7 +500,7 @@ where
         let StreamSink {
             work, len, held, ..
         } = *self;
-        let work = work.ok_or_else(|| JobError::Failed("The work has run already.".into()))?;
+        let work = work.ok_or_else(|| JobError::from("The work has run already."))?;
         let views = ViewStream {
             from: StreamFrom::Held(held.into_iter()),
             next: 0,
@@ -612,16 +625,18 @@ pub struct ViewJob {
 pub enum JobOutcome {
     /// Finished; holds the output's message.
     Done(String),
-    Failed(String),
+    /// Why it failed.
+    Failed(Message),
     Cancelled,
 }
 
 impl JobOutcome {
-    /// What to tell the user: the output's message, why it failed, or
-    /// "Cancelled.".
+    /// What to tell the user: the output's message, why it failed (without
+    /// the details), or "Cancelled.".
     pub fn message(&self) -> &str {
         match self {
-            Self::Done(message) | Self::Failed(message) => message,
+            Self::Done(message) => message,
+            Self::Failed(message) => &message.text,
             Self::Cancelled => "Cancelled.",
         }
     }
@@ -750,7 +765,7 @@ mod tests {
         let mut sink = ui_sink(3, Kept(Vec::new()));
         sink.view(0, view(0));
         assert!(sink.ready());
-        assert!(matches!(sink.poll_finish(), Some(Err(JobError::Failed(m))) if m == "black"));
+        assert!(matches!(sink.poll_finish(), Some(Err(JobError::Failed(m))) if m.text == "black"));
     }
 
     #[test]
