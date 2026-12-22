@@ -1,0 +1,382 @@
+//! The edits a call asks for, kept in its store until it returns: open only
+//! while a call that may edit runs, gathered into steps, and no larger
+//! together than the host holds for a plugin.
+
+use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, SplatCloud, Splats as Which};
+
+use crate::bindings::gausswerk::plugin::editing::HostStep;
+use crate::engine::{self, HostResult, Resource, Store};
+use crate::format::too_large;
+use crate::host::{State, with_document};
+use crate::{Action, measure};
+
+/// An edit a call asked for, with its undo step's name.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Labeled {
+    pub label: String,
+    pub edit: Edit,
+}
+
+impl Labeled {
+    /// The bytes it holds, as the room for a call's edits counts them.
+    fn bytes(&self) -> usize {
+        self.label.len() + bytes(&self.edit)
+    }
+}
+
+/// The bytes `edit`'s lists and text hold.
+fn bytes(edit: &Edit) -> usize {
+    match edit {
+        Edit::Select { splats, .. } | Edit::SetStates { splats, .. } => match splats {
+            Which::Indices(list) | Which::Mask(list) => size_of_val(&list[..]),
+            _ => 0,
+        },
+        Edit::SetSplats { splats, values } => {
+            let lists = [
+                optional(&values.positions),
+                optional(&values.scales),
+                optional(&values.rotations),
+                optional(&values.opacities),
+                optional(&values.sh_dc),
+                optional(&values.sh_rest),
+            ];
+            size_of_val(&splats[..]) + lists.iter().sum::<usize>()
+        }
+        Edit::AddLayer {
+            name,
+            content: NewLayer::Splats(cloud),
+            ..
+        } => name.len() + cloud_bytes(cloud),
+        Edit::ChangeLayer {
+            change: LayerChange::Name(name),
+            ..
+        } => name.len(),
+        Edit::AddMeasurement { measurement } | Edit::ChangeMeasurement { measurement, .. } => {
+            measure::bytes(measurement)
+        }
+        Edit::SetLighting { .. } => size_of::<LightingSettings>(),
+        Edit::SetPluginData { key, value, .. } => key.len() + value.as_ref().map_or(0, String::len),
+        Edit::Paint {
+            splats, weights, ..
+        } => size_of_val(&splats[..]) + size_of_val(&weights[..]),
+        Edit::MergeSplats {
+            splats,
+            sizes,
+            weights,
+            merged,
+        } => {
+            size_of_val(&splats[..])
+                + size_of_val(&sizes[..])
+                + size_of_val(&weights[..])
+                + cloud_bytes(merged)
+        }
+        Edit::Deform { lattice } => size_of_val(&lattice.points[..]),
+        Edit::Batch(parts) => parts.iter().map(bytes).sum(),
+        // The other kinds `editing` makes are a few numbers.
+        _ => 0,
+    }
+}
+
+fn optional<T>(list: &Option<Vec<T>>) -> usize {
+    list.as_ref().map_or(0, |l| size_of_val(&l[..]))
+}
+
+fn cloud_bytes(cloud: &SplatCloud) -> usize {
+    size_of_val(&cloud.positions[..])
+        + size_of_val(&cloud.scales[..])
+        + size_of_val(&cloud.rotations[..])
+        + size_of_val(&cloud.opacities[..])
+        + size_of_val(&cloud.sh_dc[..])
+        + size_of_val(&cloud.sh_rest[..])
+}
+
+/// The host's side of a `step` handle: which step it opened. Public
+/// because the bindings name it in their public types.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct Step {
+    pub(super) id: u64,
+}
+
+/// The step open in the call under way: its edits are `edits[start..]`.
+struct OpenStep {
+    id: u64,
+    label: String,
+    start: usize,
+}
+
+/// A store's part in edits.
+pub(crate) struct EditState {
+    /// A call that may edit is running.
+    open: bool,
+    edits: Vec<Labeled>,
+    /// The GPU work and status asked for, in order: done once the edits
+    /// are made.
+    actions: Vec<Action>,
+    step: Option<OpenStep>,
+    /// Steps opened so far, which numbers the next.
+    steps: u64,
+    /// Splats the call's `add-layer`s add: indices up to the lent
+    /// document's splats and these name splats.
+    added: usize,
+    /// Bytes the edits hold, and how many they may.
+    held: usize,
+    room: usize,
+}
+
+impl EditState {
+    pub(crate) fn new(room: usize) -> Self {
+        Self {
+            open: false,
+            edits: Vec::new(),
+            actions: Vec::new(),
+            step: None,
+            steps: 0,
+            added: 0,
+            held: 0,
+            room,
+        }
+    }
+
+    /// One as in a call that may edit.
+    #[cfg(test)]
+    pub(super) fn open_with(room: usize) -> Self {
+        Self {
+            open: true,
+            ..Self::new(room)
+        }
+    }
+
+    /// Keeps `edit`, if its values are right ([`Edit::check`]): the plugin
+    /// hears what's wrong from the call that asked, rather than the user once
+    /// the edit is made.
+    pub(super) fn push(&mut self, label: String, edit: Edit) -> Result<(), String> {
+        self.check_open()?;
+        edit.check().map_err(|e| e.to_string())?;
+        let edit = Labeled { label, edit };
+        self.hold(edit.bytes())?;
+        if let Edit::AddLayer {
+            content: NewLayer::Splats(cloud),
+            ..
+        } = &edit.edit
+        {
+            self.added += cloud.len();
+        }
+        self.edits.push(edit);
+        Ok(())
+    }
+
+    /// Keeps `action`, which holds `bytes`.
+    pub(crate) fn push_action(&mut self, action: Action, bytes: usize) -> Result<(), String> {
+        self.check_open()?;
+        self.hold(bytes)?;
+        self.actions.push(action);
+        Ok(())
+    }
+
+    /// Counts `bytes` more, if there's room for them.
+    fn hold(&mut self, bytes: usize) -> Result<(), String> {
+        if self.held + bytes > self.room {
+            return Err(too_large(self.room));
+        }
+        self.held += bytes;
+        Ok(())
+    }
+
+    fn check_open(&self) -> Result<(), String> {
+        if self.open {
+            return Ok(());
+        }
+        Err(concat!(
+            "edits can only be made during ",
+            crate::asking_calls!(),
+            ", ",
+            crate::tool_calls!(),
+            ", `hits` and `run-job`"
+        )
+        .into())
+    }
+
+    /// Opens a step named `label`: the edits from here on are one.
+    pub(super) fn open_step(&mut self, label: String) -> Result<u64, String> {
+        self.check_open()?;
+        if self.step.is_some() {
+            return Err("a step is open already: steps don't nest".into());
+        }
+        self.steps += 1;
+        self.step = Some(OpenStep {
+            id: self.steps,
+            label,
+            start: self.edits.len(),
+        });
+        Ok(self.steps)
+    }
+
+    /// Makes the open step's edits one, named its label, and closes it.
+    pub(super) fn close_step(&mut self) {
+        let Some(step) = self.step.take() else {
+            return;
+        };
+        let parts: Vec<Edit> = self.edits.drain(step.start..).map(|e| e.edit).collect();
+        let edit = match <[Edit; 1]>::try_from(parts) {
+            Ok([one]) => one,
+            Err(parts) if parts.is_empty() => return,
+            Err(parts) => Edit::Batch(parts),
+        };
+        self.edits.push(Labeled {
+            label: step.label,
+            edit,
+        });
+    }
+
+    /// Takes back step `id`'s edits and closes it, if it's the one open.
+    pub(super) fn cancel_step(&mut self, id: u64) -> Result<(), String> {
+        match &self.step {
+            Some(step) if step.id == id => {
+                let taken_back = self.edits.drain(step.start..);
+                self.held -= taken_back.map(|e| e.bytes()).sum::<usize>();
+                self.added = added(&self.edits);
+                self.step = None;
+                Ok(())
+            }
+            _ => Err("the step is closed".into()),
+        }
+    }
+
+    /// How many splats the call's edits may name.
+    pub(super) fn splats(&self) -> engine::Result<usize> {
+        Ok(with_document(|doc| doc.splats().len())? + self.added)
+    }
+
+    /// The lighting as the call's edits leave it: its last `set-setting`'s,
+    /// else the lent document's.
+    pub(super) fn lighting(&self) -> engine::Result<LightingSettings> {
+        let set = flat(&self.edits).into_iter().rev().find_map(|e| match e {
+            Edit::SetLighting { lighting } => Some(lighting.clone()),
+            _ => None,
+        });
+        match set {
+            Some(lighting) => Ok(lighting),
+            None => with_document(|doc| doc.lighting().clone()),
+        }
+    }
+
+    /// Keeps `lighting`: in the last edit if that sets the lighting with
+    /// `label` too (and is in the open step, if one is), so that settings
+    /// in a row are one undo step.
+    pub(super) fn push_lighting(
+        &mut self,
+        label: String,
+        lighting: LightingSettings,
+    ) -> Result<(), String> {
+        let start = self.step.as_ref().map_or(0, |s| s.start);
+        if self.open
+            && self.edits.len() > start
+            && let Some(Labeled {
+                label: last,
+                edit: Edit::SetLighting { lighting: kept },
+            }) = self.edits.last_mut()
+            && *last == label
+        {
+            *kept = lighting;
+            return Ok(());
+        }
+        self.push(label, Edit::SetLighting { lighting })
+    }
+
+    /// Measurement `index`, if the scene has it once the call's edits
+    /// before are made.
+    pub(super) fn measurement(&self, index: u32) -> HostResult<usize> {
+        let kept = with_document(|doc| doc.measurements().len())?;
+        let count = flat(&self.edits).into_iter().fold(kept, |n, e| match e {
+            Edit::AddMeasurement { .. } => n + 1,
+            Edit::RemoveMeasurement { .. } => n.saturating_sub(1),
+            _ => n,
+        });
+        let index = index as usize;
+        Ok((index < count)
+            .then_some(index)
+            .ok_or_else(|| format!("no measurement {index}")))
+    }
+}
+
+impl HostStep for State {
+    fn cancel(&mut self, step: Resource<Step>) -> HostResult {
+        let id = self.table.get(&step)?.id;
+        Ok(self.edit.cancel_step(id))
+    }
+
+    // Dropping the handle closes its step, if it's still open.
+    fn drop(&mut self, step: Resource<Step>) -> engine::Result<()> {
+        let id = self.table.delete(step)?.id;
+        if self.edit.step.as_ref().is_some_and(|s| s.id == id) {
+            self.edit.close_step();
+        }
+        Ok(())
+    }
+}
+
+/// Calls `f` (one of [`crate::asking_calls`] or [`crate::tool_calls`], a
+/// tool's `hits` or `run-job`) with edits allowed.
+/// They're kept in the store for [`take`], unless the call fails.
+pub(crate) fn allowing<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
+    let state = &mut store.data_mut().edit;
+    state.open = true;
+    state.edits.clear();
+    state.actions.clear();
+    state.step = None;
+    state.held = 0;
+    state.added = 0;
+    let result = f(store);
+    let state = &mut store.data_mut().edit;
+    // A step still open closes with its call.
+    state.close_step();
+    state.open = false;
+    if !matches!(result, Ok(Ok(_))) {
+        state.edits.clear();
+        state.actions.clear();
+    }
+    result
+}
+
+/// The GPU work and status the last call asked for.
+pub(crate) fn take_actions(store: &mut Store<State>) -> Vec<Action> {
+    std::mem::take(&mut store.data_mut().edit.actions)
+}
+
+/// The edits the last call asked for.
+pub(crate) fn take(store: &mut Store<State>) -> Vec<Labeled> {
+    let state = &mut store.data_mut().edit;
+    state.held = 0;
+    state.added = 0;
+    std::mem::take(&mut state.edits)
+}
+
+/// How many splats `edits` add.
+pub(crate) fn added(edits: &[Labeled]) -> usize {
+    let added = |e: &Edit| match e {
+        Edit::AddLayer {
+            content: NewLayer::Splats(cloud),
+            ..
+        } => cloud.len(),
+        _ => 0,
+    };
+    flat(edits).into_iter().map(added).sum()
+}
+
+/// `edits`, with a step's batch as its parts, in order.
+fn flat(edits: &[Labeled]) -> Vec<&Edit> {
+    // `'a` ties the edits gathered to the one they're borrowed from.
+    fn gather<'a>(edit: &'a Edit, into: &mut Vec<&'a Edit>) {
+        match edit {
+            Edit::Batch(parts) => parts.iter().for_each(|p| gather(p, into)),
+            edit => into.push(edit),
+        }
+    }
+    let mut all = Vec::new();
+    edits.iter().for_each(|e| gather(&e.edit, &mut all));
+    all
+}

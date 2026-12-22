@@ -185,7 +185,7 @@ impl tool_control::HostHitPreview for State {
         mode: String,
     ) -> engine::Result<Result<(), String>> {
         let paint = &mut self.tool.preview()?.paint;
-        Ok(crate::edit::paint_mode_named(&mode).map(|mode| paint.mode = mode))
+        Ok(crate::edit::paint::paint_mode_named(&mode).map(|mode| paint.mode = mode))
     }
 
     fn set_strength(

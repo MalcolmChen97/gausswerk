@@ -6,7 +6,7 @@ use gw_plugin_api::gw_core::{SplatCloud, SplatValues, StateChange as Change};
 
 use crate::bindings::gausswerk::plugin::editing::StateChange;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
-use crate::bindings::gausswerk::plugin::types::{Quaternion, SplatSet, Vector};
+use crate::bindings::gausswerk::plugin::types::{Quaternion, Vector};
 
 /// `list` as `N` finite values, named `name` in what's wrong.
 pub(super) fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> {
@@ -56,14 +56,6 @@ pub(super) fn within(mut indices: Vec<u32>, len: usize) -> Vec<u32> {
     indices
 }
 
-/// The bytes `set` holds.
-pub(super) fn set_size(set: &SplatSet) -> usize {
-    match set {
-        SplatSet::Indices(list) | SplatSet::Mask(list) => size_of_val(&list[..]),
-        _ => 0,
-    }
-}
-
 /// `indices` and their rows of `values`, but those past `len`.
 pub(super) fn rows_within(
     indices: Vec<u32>,
@@ -98,19 +90,6 @@ pub(super) fn rows_within(
         sh_rest_count: n,
     };
     (within(indices, len), values)
-}
-
-/// The bytes `splats` holds.
-pub(super) fn size(splats: &Splats) -> usize {
-    let lists = [
-        &splats.positions,
-        &splats.scales,
-        &splats.rotations,
-        &splats.opacities,
-        &splats.colors,
-        &splats.sh_rest,
-    ];
-    lists.iter().map(|l| size_of_val(&l[..])).sum()
 }
 
 pub(super) fn check_sh(sh: usize) -> Result<(), String> {

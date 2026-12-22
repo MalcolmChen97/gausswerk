@@ -16,6 +16,10 @@
 //! `memory.rs`, and marks its calls, `calls.rs`). Neither engine brings
 //! WASI: `wasi.rs` links the parts Rust's std imports, on both.
 
+/// What a host function that can fail returns: the outer error stops the
+/// plugin, the inner one is told to it.
+pub(crate) type HostResult<T = ()> = Result<std::result::Result<T, String>>;
+
 /// What preparing or starting a plugin fails with: [`why`] says why.
 #[cfg(not(wcmp))]
 pub use wasmtime::Error;

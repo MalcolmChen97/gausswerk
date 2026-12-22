@@ -214,7 +214,7 @@ fn made_sets() -> Vec<Set> {
         (
             "paint-mode",
             "How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.",
-            plain(names_of(&crate::edit::PAINT_MODES)),
+            plain(names_of(&crate::edit::paint::PAINT_MODES)),
         ),
         (
             "interpolation",

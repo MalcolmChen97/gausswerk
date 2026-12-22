@@ -1,4 +1,9 @@
-use gw_plugin_api::glam::Quat;
+use gw_plugin_api::glam::{Quat, Vec3};
+#[cfg(wire)]
+use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::paint::Paint;
+#[cfg(wire)]
+use gw_plugin_api::gw_core::paint::PaintMode;
 use gw_plugin_api::gw_core::{
     Document, SelectionMode, SplatCloud, SplatState, SplatValues, StateChange as Change,
     assert_edit_undoes,
@@ -102,18 +107,31 @@ fn indices_past_the_end_are_left_out_with_their_values() {
 
 #[test]
 fn an_edit_no_document_could_take_is_refused_when_its_asked_for() {
-    let mut state = EditState::new(usize::MAX);
-    state.open = true;
+    let mut state = EditState::open_with(usize::MAX);
     let merge = |members: Vec<u32>| Edit::MergeSplats {
         splats: members,
         sizes: vec![2, 1],
         weights: vec![1.0; 3],
         merged: into_cloud(checked(splats(2), 2, 0, true).unwrap(), 2),
     };
-    let twice = state.push("Merge".into(), merge(vec![0, 1, 0]), 0);
+    let twice = state.push("Merge".into(), merge(vec![0, 1, 0]));
     assert_eq!(twice, Err("a splat can be in one group only".into()));
-    assert!(state.edits.is_empty());
-    assert_eq!(state.push("Merge".into(), merge(vec![0, 1, 2]), 0), Ok(()));
+    assert_eq!(state.push("Merge".into(), merge(vec![0, 1, 2])), Ok(()));
+}
+
+#[test]
+fn edits_past_the_room_are_refused_and_a_cancelled_step_gives_its_back() {
+    let select = || Edit::Select {
+        splats: Which::Indices(vec![0; 10]),
+        mode: SelectionMode::Set,
+    };
+    // Room for one: 10 indices of 4 bytes and the label.
+    let mut state = EditState::open_with(50);
+    let step = state.open_step("Step".into()).unwrap();
+    assert_eq!(state.push("Select".into(), select()), Ok(()));
+    assert!(state.push("Select".into(), select()).is_err());
+    state.cancel_step(step).unwrap();
+    assert_eq!(state.push("Select".into(), select()), Ok(()));
 }
 
 #[test]
