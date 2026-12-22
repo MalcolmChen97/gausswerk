@@ -114,9 +114,6 @@ Docs: `docs/plugins.md`.
   `PreviewTransform`, `PreviewLattice` and `PreviewLayer`.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
-- Stable layer ids, if naming layers by index proves awkward for plugins. Splats are
-  named by index either way, which `History::apply`'s check of an edit's base keeps sound
-  across undos that shorten the document.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 - An edit made while a sandboxed call or job holds its snapshot copies the whole cloud for
   one changed splat: an `Arc` per block of splats would copy only the blocks it changes.
