@@ -296,7 +296,8 @@ error codes in the headline: they go under Details. Numbers in the monospace fac
    selection. The palette lists the recently used first.
 6. **Fixed zones with a fixed meaning.**
 7. **Color and shape mean one thing each.** Filled: the active tool. Accent outline and tint: the
-   open command. Red: destructive or failed. A dot on a row: not at its defaults; ↺ at a value's end: not at its default. The preview has
+   open command. Red: destructive or failed. A dot on a row: not at its defaults; ↺ at a value's end: not at its default. The selection's
+   color, in the viewport: what's selected or active (the theme's, or the user's own). The preview has
    a look of its own. None of these is decoration.
 8. **Words are short; icons carry the rest.** An option is a recognisable icon or a word or two,
    never a sentence and never on two lines. Options to pick one of sit side by side on one

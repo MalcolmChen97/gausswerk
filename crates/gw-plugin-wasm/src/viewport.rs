@@ -37,6 +37,10 @@ pub struct Camera {
     /// The viewport's size in pixels.
     pub size: Pixel,
     pub pixels_per_point: f32,
+    /// What's selected shows in this color: a painter's to tell
+    /// (`painter.selection-color`), kept here as each painter is lent with
+    /// the camera it draws for.
+    pub selection_color: Rgba,
 }
 
 /// What the pointer or one of a tool's keys did, lent to `tools.input`.
@@ -245,14 +249,20 @@ impl Lent {
 }
 
 /// How `view` sees the scene in a viewport of `rect` (points), as a
-/// plugin is told it.
-pub(crate) fn camera_of(view: ViewInfo, rect: egui::Rect, pixels_per_point: f32) -> Camera {
+/// plugin is told it, with what's selected in `selection_color`.
+pub(crate) fn camera_of(
+    view: ViewInfo,
+    rect: egui::Rect,
+    pixels_per_point: f32,
+    selection_color: Color32,
+) -> Camera {
     let size = rect.size() * pixels_per_point;
     Camera {
         view: view.view.to_cols_array(),
         proj: view.proj.to_cols_array(),
         size: (size.x, size.y),
         pixels_per_point,
+        selection_color: rgba(selection_color),
     }
 }
 
@@ -260,6 +270,12 @@ pub(crate) fn camera_of(view: ViewInfo, rect: egui::Rect, pixels_per_point: f32)
 pub(crate) fn color32((r, g, b, a): Rgba) -> Color32 {
     let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
     Color32::from_rgba_unmultiplied(byte(r), byte(g), byte(b), byte(a))
+}
+
+/// `color` as a plugin is told it.
+fn rgba(color: Color32) -> Rgba {
+    let [r, g, b, a] = color.to_srgba_unmultiplied().map(|v| f32::from(v) / 255.0);
+    (r, g, b, a)
 }
 
 pub(crate) fn point((x, y, z): Point) -> Vec3 {
@@ -574,6 +590,13 @@ impl HostPainter for State {
         }
         self.view.painting.keep = true;
         Ok(())
+    }
+
+    fn selection_color(&mut self, _: Resource<LentPainter>) -> engine::Result<Rgba> {
+        if !self.view.painting.open {
+            return Err(format_err!("a `painter` is only lent during its call"));
+        }
+        Ok(self.view.camera()?.selection_color)
     }
 
     fn drop(&mut self, _: Resource<LentPainter>) -> engine::Result<()> {

@@ -6,6 +6,7 @@ use gw_core::attributes::Histograms;
 use gw_core::faces::FaceCounts;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{Document, ShaderColors, StateCounts};
+use gw_plugin_api::egui::Color32;
 use gw_plugin_api::{
     ActiveObject, Busy, CameraFocus, EditorContext, LightingSettings, SelectionSettings,
     ToolAction, TransformSettings, TransformTarget, ViewSettings,
@@ -43,6 +44,9 @@ pub struct Shared {
     pub active_tool: Option<String>,
     /// What the sections adjust; `None`: the active layer.
     pub active_object: Option<ActiveObject>,
+    /// What's selected shows in this color; `None`: the contexts' stand-in
+    /// for one ([`EditorContext::selection_color`]).
+    pub selection_color: Option<Color32>,
 }
 
 impl Shared {
@@ -57,7 +61,7 @@ impl Shared {
         actions: &'a mut Vec<ToolAction>,
     ) -> EditorContext<'a> {
         let active_object = self.active_object(document);
-        EditorContext::new(
+        let context = EditorContext::new(
             document,
             &mut self.selection_settings,
             &mut self.transform_settings,
@@ -74,7 +78,11 @@ impl Shared {
         .with_counts(self.counts, self.face_counts)
         .with_splat_colors(self.splat_colors.as_ref())
         .with_active_tool(self.active_tool.as_deref())
-        .with_active_object(active_object)
+        .with_active_object(active_object);
+        match self.selection_color {
+            Some(color) => context.with_selection_color(color),
+            None => context,
+        }
     }
 
     /// The active object in `document` ([`ActiveObject::in_document`]).

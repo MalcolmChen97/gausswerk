@@ -18,6 +18,8 @@ struct ToolApp {
     /// How the viewport sees the scene: identity matrices unless a test
     /// says otherwise.
     view: ViewInfo,
+    /// What's selected shows in this color.
+    selection_color: egui::Color32,
     /// The viewport, in points.
     viewport: egui::Rect,
     /// The keys pressed that the tool left for the app, every frame's.
@@ -41,6 +43,7 @@ impl ToolApp {
                 view: Mat4::IDENTITY,
                 proj: Mat4::IDENTITY,
             },
+            selection_color: egui::Color32::from_rgb(200, 100, 250),
             viewport: egui::Rect::NOTHING,
             unclaimed: Vec::new(),
             text: String::new(),
@@ -91,8 +94,9 @@ impl ToolApp {
         self.viewport = rect;
         let painter = ui.painter_at(rect);
         let scene = ScenePainter::new(1.0);
-        let view = self.view;
-        with_context(&self.doc, &mut self.actions, |mut editor| {
+        let (view, color) = (self.view, self.selection_color);
+        with_context(&self.doc, &mut self.actions, |editor| {
+            let mut editor = editor.with_selection_color(color);
             editor.set_asker(Some(Asker::Tool(0)));
             let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
             tool.update(&mut ctx);
@@ -267,15 +271,15 @@ fn press_key(harness: &mut Harness<'_, ToolApp>, modifiers: egui::Modifiers, key
     harness.run();
 }
 
-/// The circles drawn last frame in the example's yellow: centers and
+/// The circles drawn last frame in the selection's color: centers and
 /// radii.
-fn yellow_circles<S>(harness: &Harness<'_, S>) -> Vec<(egui::Pos2, f32)> {
-    let yellow = egui::Color32::from_rgb(255, 204, 26);
+fn selection_circles(harness: &Harness<'_, ToolApp>) -> Vec<(egui::Pos2, f32)> {
+    let color = harness.state().selection_color;
     let shapes = &harness.output().shapes;
     shapes
         .iter()
         .filter_map(|clipped| match &clipped.shape {
-            egui::Shape::Circle(c) if c.stroke.color == yellow => Some((c.center, c.radius)),
+            egui::Shape::Circle(c) if c.stroke.color == color => Some((c.center, c.radius)),
             _ => None,
         })
         .collect()
@@ -309,8 +313,12 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     harness.hover_at(a);
     harness.run();
     // A circle of the brush's size (20 points) follows the pointer.
-    assert_eq!(yellow_circles(&harness), [(a, 20.0)]);
+    assert_eq!(selection_circles(&harness), [(a, 20.0)]);
     assert!(harness.state_mut().step().is_none());
+    // The user picks another color for the selection: drawn again in it.
+    harness.state_mut().selection_color = egui::Color32::from_rgb(20, 220, 90);
+    harness.run();
+    assert_eq!(selection_circles(&harness), [(a, 20.0)]);
 
     // A capsule per move, its hits handed to the tool.
     let capsule = |step: SelectionStep| match step.shape {
@@ -342,7 +350,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
         capsule(step),
         ([100.0; 2], [150.0, 100.0], 20.0, false, false)
     );
-    assert_eq!(yellow_circles(&harness), [(b, 20.0)]);
+    assert_eq!(selection_circles(&harness), [(b, 20.0)]);
     harness.drop_at(b);
     harness.run();
     let step = harness.state_mut().step().expect("it ends");
@@ -350,7 +358,10 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
         capsule(step),
         ([150.0, 100.0], [150.0, 100.0], 20.0, false, true)
     );
-    assert!(yellow_circles(&harness).is_empty(), "gone with the pointer");
+    assert!(
+        selection_circles(&harness).is_empty(),
+        "gone with the pointer"
+    );
 
     // The GPU found splats 5 and 6.
     let app = harness.state_mut();
@@ -431,13 +442,13 @@ fn a_tool_hears_the_keys_it_asks_for_and_no_others() {
     let a = harness.state().at(100.0, 100.0);
     harness.hover_at(a);
     harness.run();
-    assert_eq!(yellow_circles(&harness), [(a, 20.0)]);
+    assert_eq!(selection_circles(&harness), [(a, 20.0)]);
     let size = |harness: &mut Harness<'_, ToolApp>| harness.state_mut().tool().save_settings();
 
     // ] grows the brush, its circle at once and its options with it; the
     // app doesn't see the key.
     press_key(&mut harness, egui::Modifiers::NONE, egui::Key::CloseBracket);
-    assert_eq!(yellow_circles(&harness), [(a, 25.0)]);
+    assert_eq!(selection_circles(&harness), [(a, 25.0)]);
     assert!(harness.state().unclaimed.is_empty());
     assert_eq!(size(&mut harness).as_deref(), Some("1 25 0"));
     harness.run();
@@ -581,7 +592,7 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     }
     let scene = &harness.state().scene;
     assert_eq!((scene.lines.len(), scene.markers.len()), (1, 1));
-    assert_eq!(yellow_circles(&harness), [(a, 5.0)]);
+    assert_eq!(selection_circles(&harness), [(a, 5.0)]);
 
     // A mark that isn't a number: nothing it asked for is done, not even
     // the edit it asked for first.
@@ -592,7 +603,7 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     assert!(!edits.clone().any(|a| matches!(a, ToolAction::Edit(_))));
     let status = app.status().unwrap();
     assert!(status.contains("isn't a number"), "{status}");
-    assert!(harness.state().scene.is_empty() && yellow_circles(&harness).is_empty());
+    assert!(harness.state().scene.is_empty() && selection_circles(&harness).is_empty());
 
     // Let go, but still over the viewport.
     harness.event(egui::Event::PointerButton {
@@ -1180,7 +1191,7 @@ fn a_tools_settings_are_kept_between_sessions() {
     let a = next.state().at(100.0, 100.0);
     next.hover_at(a);
     next.run();
-    assert_eq!(yellow_circles(&next), [(a, 50.0)]);
+    assert_eq!(selection_circles(&next), [(a, 50.0)]);
     let app = next.state_mut();
     make(app.hits(&[7]).expect("an edit"), &mut app.doc);
     assert_eq!(app.doc.states()[7], SplatState::new(SplatState::HIDDEN));

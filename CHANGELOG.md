@@ -164,6 +164,8 @@ only.
 - **Longer help**: `ToolAbout`, `PanelAbout` and `MenuAbout` have an optional `help`, a few
   sentences on what the feature is for and how to use it, beside the tooltip's
   `description`. `docs/features.md` is made from them for the built-in plugins.
+- `selection_color()` on the contexts, and sandboxed plugins' `painter.selection-color`: the
+  color of what's selected, which the user can change. Draw what your plugin selects in it.
 - `gw_plugin_kit::widgets::reset_button`: a `value_line`'s reset button on its own.
 
 ### Sandboxed plugins

@@ -316,10 +316,10 @@ pub(crate) struct WasmTool {
     /// How the viewport saw the scene last frame: the camera of the marks
     /// a call that asks for a redraw gets with its answer.
     camera: Option<Camera>,
-    /// The document's revision and the plugin's changes when its marks
-    /// were last asked for: none since it was picked, or since it asked
-    /// for a redraw.
-    marks_asked: Option<(u64, u64)>,
+    /// The document's revision, the plugin's changes and the selection's
+    /// color when its marks were last asked for: none since it was picked,
+    /// or since it asked for a redraw.
+    marks_asked: Option<(u64, u64, egui::Color32)>,
     /// The answers to its calls still to be done, oldest first.
     answers: VecDeque<Pending<ToolAnswer>>,
     /// The options' widgets, or why they can't be shown.
@@ -536,11 +536,15 @@ impl WasmTool {
     }
 
     /// Asks the plugin for its marks once it's picked, again once the
-    /// document or the plugin changed (what it shows may change with an
-    /// `answered` or an undo, which aren't its calls), and when it asks
-    /// (`redraw`). The answer queues with those to its calls.
+    /// document, the plugin or the selection's color changed (what it shows
+    /// may change with an `answered` or an undo, which aren't its calls),
+    /// and when it asks (`redraw`). The answer queues with those to its calls.
     fn ask_marks(&mut self, ctx: &ToolContext<'_>) {
-        let key = (host::revision(ctx.document()), self.instance.changes.get());
+        let key = (
+            host::revision(ctx.document()),
+            self.instance.changes.get(),
+            ctx.selection_color(),
+        );
         if self.marks_asked == Some(key) {
             return;
         }
@@ -946,6 +950,7 @@ fn camera(ctx: &ToolContext<'_>) -> Camera {
         ctx.view(),
         ctx.response().rect,
         ctx.ui().ctx().pixels_per_point(),
+        ctx.selection_color(),
     )
 }
 

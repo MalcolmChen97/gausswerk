@@ -52,7 +52,6 @@ impl gw_plugin_api::Plugin for AttributesPlugin {
 
 /// Height of a rule's histogram, in points.
 const HISTOGRAM_HEIGHT: f32 = 56.0;
-const SELECTION_COLOR: Color32 = Color32::from_rgb(255, 200, 30);
 
 /// The panel's title.
 pub(crate) const TITLE: &str = "Select by Attributes";
@@ -258,7 +257,7 @@ impl AttributePanel {
         let histogram = self.view.get(rule.attribute).cloned();
         let histogram = histogram.as_ref();
         let grab = self.drag.filter(|(r, _)| *r == i).map(|(_, g)| g);
-        let (grab, dragging) = histogram_ui(ui, &mut rule, histogram, grab);
+        let (grab, dragging) = histogram_ui(ui, &mut rule, histogram, grab, ctx.selection_color());
         self.drag = match grab {
             Some(g) => Some((i, g)),
             None if self.drag.is_some_and(|(r, _)| r == i) => None,

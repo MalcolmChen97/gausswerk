@@ -1005,7 +1005,7 @@ const LENDS: &str = "the app lends it to the context it makes";
 
 /// The app's side of the types plugins see, each with why the guide leaves it
 /// out ([`the_plugin_guide_covers_the_api`]).
-const APPS: [(&str, &str, &str); 22] = [
+const APPS: [(&str, &str, &str); 24] = [
     ("Registry", "formats", "the app lists the formats"),
     ("Registry", "mesh_formats", "the app lists the formats"),
     ("Registry", "project_formats", "the app lists the formats"),
@@ -1047,7 +1047,9 @@ const APPS: [(&str, &str, &str); 22] = [
     ("EditorContext", "with_pasted", LENDS),
     ("EditorContext", "with_active_tool", LENDS),
     ("EditorContext", "with_active_object", LENDS),
+    ("EditorContext", "with_selection_color", LENDS),
     ("OverlayContext", "with_open", LENDS),
+    ("OverlayContext", "with_selection_color", LENDS),
 ];
 
 /// `docs/plugins.md` mentions (in code) every method of the traits plugins

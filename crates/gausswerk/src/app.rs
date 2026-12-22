@@ -1191,6 +1191,7 @@ impl eframe::App for GausswerkApp {
     /// it does.
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.session.shared.selection_color = Some(self.appearance.selection_color());
         self.receive(&ctx);
         self.app_keys(&ctx);
         self.settle(&ctx);

@@ -16,9 +16,7 @@ use gw_plugin_api::{
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
 
-/// Outlines of keeping volumes.
-const KEEP: Color32 = Color32::from_rgb(255, 150, 50);
-/// Outlines of cutting volumes.
+/// Outlines of cutting volumes; keeping ones are in the selection's color.
 const CUT: Color32 = Color32::from_rgb(235, 70, 90);
 /// Segments per circle of a drawn sphere.
 const CIRCLE_SEGMENTS: usize = 48;
@@ -296,7 +294,7 @@ fn resized(v: &CropVolume, axis: usize, sign: f32, t: f32) -> CropVolume {
 /// face dots; the active one stands out, one turned off is faint.
 fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, active: bool) {
     let screen = |p: Vec3| to_screen(&ctx.view(), ctx.response().rect, world.transform_point3(p));
-    let color = if v.cut { CUT } else { KEEP };
+    let color = if v.cut { CUT } else { ctx.selection_color() };
     let alpha = match (v.enabled, active) {
         (true, true) => 1.0,
         (true, false) => 0.55,

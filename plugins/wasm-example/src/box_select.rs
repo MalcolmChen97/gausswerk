@@ -23,8 +23,6 @@ use crate::{read_hits, thousands};
 
 pub const ID: &str = "box";
 
-const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
-
 /// The pick tag of a click.
 const PLACE: u32 = 0;
 
@@ -264,17 +262,19 @@ pub fn marks(camera: &Camera, painter: &Painter) -> Result<(), String> {
         return Ok(());
     };
     let corner = |p| apply(placed, p);
+    let color = painter.selection_color();
     for (a, b) in crate::box_edges([-1.0; 3], [1.0; 3]) {
-        scene_line(painter, corner(a), corner(b), 1.5, YELLOW)?;
+        scene_line(painter, corner(a), corner(b), 1.5, color)?;
     }
     let Some((x, y)) = to_pixel(camera, placed.translation) else {
         return Ok(());
     };
     let ring = painter.circle((x, y), 4.0);
-    ring.set_color(YELLOW);
-    ring.set_fill((1.0, 0.8, 0.1, 0.3))?;
+    ring.set_color(color);
+    let (r, g, b, _) = color;
+    ring.set_fill((r, g, b, 0.3))?;
     if let Some(count) = &tool.count {
-        painter.text((x + 8.0, y + 8.0), count).set_color(YELLOW);
+        painter.text((x + 8.0, y + 8.0), count).set_color(color);
     }
     Ok(())
 }

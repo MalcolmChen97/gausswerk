@@ -98,8 +98,6 @@ impl Default for SimilarSelect {
     }
 }
 
-const OUTLINE: Color32 = Color32::from_rgb(255, 200, 30);
-
 fn to_color32(c: Vec3) -> Color32 {
     let [r, g, b] = c
         .clamp(Vec3::ZERO, Vec3::ONE)
@@ -271,7 +269,7 @@ impl Tool for SimilarSelect {
             ctx.painter().circle_stroke(
                 pos,
                 self.sample_radius.max(3.0),
-                Stroke::new(1.5, OUTLINE),
+                Stroke::new(1.5, ctx.selection_color()),
             );
             let badge = match ctx.selection().mode_with(modifiers) {
                 SelectionMode::Set => "",
@@ -284,7 +282,7 @@ impl Tool for SimilarSelect {
                 egui::Align2::LEFT_BOTTOM,
                 badge,
                 egui::FontId::proportional(16.0),
-                OUTLINE,
+                ctx.selection_color(),
             );
         }
 

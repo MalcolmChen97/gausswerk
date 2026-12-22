@@ -50,8 +50,6 @@ impl gw_plugin_api::Plugin for LatticePlugin {
 }
 
 const POINT_RADIUS: f32 = 4.5;
-const PICKED: Color32 = Color32::from_rgb(255, 170, 30);
-const BAND: Color32 = Color32::from_rgb(255, 200, 30);
 
 /// What the gizmo on the picked points does.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -275,13 +273,14 @@ fn drag_to(
     }
 }
 
-/// The lattice's grid with its points on top (`hovered` one larger), then
-/// the band being dragged.
+/// The lattice's grid with its points on top (`hovered` one larger, the
+/// picked ones in `selection_color`), then the band being dragged.
 fn lattice_shapes(
     session: &Session,
     projected: &[Option<Pos2>],
     hovered: Option<usize>,
     band: Option<Rect>,
+    selection_color: Color32,
 ) -> Vec<Shape> {
     let mut shapes = Vec::new();
     let edge = Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 130));
@@ -296,7 +295,7 @@ fn lattice_shapes(
         };
         let hot = hovered == Some(i);
         let fill = if session.picked[i] {
-            PICKED
+            selection_color
         } else if hot {
             Color32::WHITE
         } else {
@@ -318,12 +317,12 @@ fn lattice_shapes(
         shapes.push(Shape::rect_filled(
             r,
             0.0,
-            Color32::from_rgba_unmultiplied(255, 200, 30, 20),
+            selection_color.gamma_multiply(0.08),
         ));
         shapes.push(Shape::rect_stroke(
             r,
             0.0,
-            Stroke::new(1.0, BAND),
+            Stroke::new(1.0, selection_color),
             egui::StrokeKind::Inside,
         ));
     }
@@ -705,7 +704,7 @@ impl Tool for LatticeTool {
             _ => {}
         }
 
-        let shapes = lattice_shapes(session, &projected, hovered, band);
+        let shapes = lattice_shapes(session, &projected, hovered, band, ctx.selection_color());
         ctx.painter().set(slot, Shape::Vec(shapes));
     }
 

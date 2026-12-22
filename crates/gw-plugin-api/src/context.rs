@@ -14,12 +14,17 @@ use gw_core::{
     SplatCloud, StateCounts,
 };
 
+use crate::egui::Color32;
 use crate::{
     ActiveObject, Asker, BakeFinish, BakeLightRequest, BakeRequest, CameraFocus, CameraMove,
     FolderJob, Job, JobError, JobHandle, JobOutput, LightingSettings, Progress, Request, RequestId,
     ScenePainter, SelectionSettings, SelectionStep, Span, StrokeUse, TransformSettings,
     TransformTarget, ViewImage, ViewJob, ViewRequest, ViewSettings, ViewStream, ViewsOnUi,
 };
+
+/// A context's selection color until the app lends its own: in plugins'
+/// tests, which make contexts themselves.
+const NO_SELECTION_COLOR: Color32 = Color32::WHITE;
 
 /// What [`crate::Panel::viewport_overlay`] and [`crate::Tool::viewport_overlay`] draw with.
 ///
@@ -33,6 +38,7 @@ pub struct OverlayContext<'a> {
     view: ViewInfo,
     camera: CameraFocus,
     open: bool,
+    selection_color: Color32,
 }
 
 impl<'a> OverlayContext<'a> {
@@ -53,6 +59,7 @@ impl<'a> OverlayContext<'a> {
             view,
             camera,
             open: true,
+            selection_color: NO_SELECTION_COLOR,
         }
     }
 
@@ -60,6 +67,13 @@ impl<'a> OverlayContext<'a> {
     #[must_use]
     pub fn with_open(mut self, open: bool) -> Self {
         self.open = open;
+        self
+    }
+
+    /// For the app: the selection's color ([`Self::selection_color`]).
+    #[must_use]
+    pub fn with_selection_color(mut self, color: Color32) -> Self {
+        self.selection_color = color;
         self
     }
 
@@ -100,6 +114,12 @@ impl<'a> OverlayContext<'a> {
     /// Always `true` for tools.
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The color of what's selected or active in the viewport
+    /// (as [`EditorContext::selection_color`]).
+    pub fn selection_color(&self) -> Color32 {
+        self.selection_color
     }
 }
 
@@ -340,6 +360,7 @@ pub struct EditorContext<'a> {
     pasted: Option<&'a str>,
     active_tool: Option<&'a str>,
     active_object: ActiveObject,
+    selection_color: Color32,
     asker: Option<Asker>,
     // Private, so that plugins ask `can_edit()` and can't each work out
     // their own (incomplete) answer from the parts.
@@ -386,6 +407,7 @@ impl<'a> EditorContext<'a> {
             pasted: None,
             active_tool: None,
             active_object: ActiveObject::Layer(document.active_layer()),
+            selection_color: NO_SELECTION_COLOR,
             asker: None,
             busy,
             actions,
@@ -462,6 +484,13 @@ impl<'a> EditorContext<'a> {
         self
     }
 
+    /// For the app: the selection's color ([`Self::selection_color`]).
+    #[must_use]
+    pub fn with_selection_color(mut self, color: Color32) -> Self {
+        self.selection_color = color;
+        self
+    }
+
     /// The document: read it here, change it with [`Self::edit`].
     pub fn document(&self) -> &'a Document {
         self.document
@@ -505,6 +534,13 @@ impl<'a> EditorContext<'a> {
     /// next frame.
     pub fn view_settings_mut(&mut self) -> &mut ViewSettings {
         self.view_settings
+    }
+
+    /// The color of what's selected or active in the viewport, opaque: the
+    /// theme's, or the user's own (Preferences). Draw a selection's shape
+    /// and what it picks in it, so they go with the selected splats.
+    pub fn selection_color(&self) -> Color32 {
+        self.selection_color
     }
 
     /// The environment map lighting the scene, the document's

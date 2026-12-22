@@ -39,9 +39,12 @@ pub(crate) fn kept_settings(saved: String, owner: &str) -> Option<String> {
     Some(saved)
 }
 
-/// What a cached view or overlay is for: the document state
+/// What a cached view is for: the document state
 /// ([`host::revision`]) and the plugin's [`Instance::changes`].
 type Key = (u64, u64);
+
+/// What a cached overlay is for: as a view, and the selection's color.
+type OverlayKey = (Key, egui::Color32);
 
 /// One of a component's panels.
 pub(crate) struct WasmPanel {
@@ -65,7 +68,7 @@ pub(crate) struct WasmPanel {
     /// drawn.
     overlay: Vec<Mark>,
     /// `overlay`'s answer: none keeps the marks drawn.
-    asking_overlay: Asking<Key, Result<Option<Vec<Mark>>, CallError>>,
+    asking_overlay: Asking<OverlayKey, Result<Option<Vec<Mark>>, CallError>>,
     /// The colors the plugin's calls for the panel set last: the app
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
@@ -305,9 +308,9 @@ impl Panel for WasmPanel {
         if self.instance.broken().is_some() {
             return;
         }
-        let key = self.key(ctx.document());
+        let key = (self.key(ctx.document()), ctx.selection_color());
         let ppp = ctx.painter().ctx().pixels_per_point();
-        let camera = camera_of(ctx.view(), ctx.rect(), ppp);
+        let camera = camera_of(ctx.view(), ctx.rect(), ppp, ctx.selection_color());
         let ask = || self.instance.ask_overlay(&self.id, camera);
         self.asking_overlay.ask_for(key, ask);
         match self.asking_overlay.answer() {

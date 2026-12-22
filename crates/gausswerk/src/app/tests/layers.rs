@@ -99,9 +99,10 @@ fn duplicate_paste_and_layer_operations() {
 /// time, however long it takes.)
 #[test]
 fn a_layer_that_becomes_active_is_outlined_for_a_moment() {
-    const OUTLINE: [f32; 3] = [1.0, 160.0 / 255.0, 40.0 / 255.0];
     let mut harness = or_skip!(harness());
-    let outlined = |h: &mut Harness<'_, GausswerkApp>| pixels_near(h, OUTLINE) > 100;
+    let [r, g, b, _] = harness.state().appearance.selection_color().to_array();
+    let color = [r, g, b].map(|c| f32::from(c) / 255.0);
+    let outlined = |h: &mut Harness<'_, GausswerkApp>| pixels_near(h, color) > 100;
     let activate = |h: &mut Harness<'_, GausswerkApp>, layer: usize| {
         h.state_mut().set_active_layer(layer);
         h.run_steps(2);

@@ -6,16 +6,13 @@
 
 use std::time::Duration;
 
-use gw_plugin_api::egui::{self, Color32, Rect, Stroke};
+use gw_plugin_api::egui::{self, Rect, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::gw_core::bounds::{box_corners, bulk_box};
 use gw_plugin_api::gw_core::mesh::Id;
 use gw_plugin_api::{ActiveObject, ToolContext};
 use gw_plugin_kit::overlay;
-
-/// The selection's orange.
-const OUTLINE: Color32 = Color32::from_rgb(255, 160, 40);
 
 /// How long a layer's outline shows, in seconds, before it fades.
 const HOLD: f64 = 0.8;
@@ -145,7 +142,7 @@ pub(crate) fn draw_box(
             }
             let ends = overlay::segment_to_screen(&view, rect, near, corners[a], corners[b]);
             if let Some([p, q]) = ends {
-                painter.line_segment([p, q], Stroke::new(1.5, OUTLINE));
+                painter.line_segment([p, q], Stroke::new(1.5, ctx.selection_color()));
                 drawn.extend_with(p);
                 drawn.extend_with(q);
             }

@@ -5,12 +5,12 @@ use gw_core::attributes::{
     Attribute, BINS, Histogram, HistogramRequest, Histograms, OPEN, References, Rule,
 };
 use gw_core::mesh::Id;
-use gw_plugin_api::egui::{self, Pos2, Rect, Stroke};
+use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
 use gw_plugin_api::{EditorContext, gw_core};
 use gw_plugin_kit::overlay::HANDLE_REACH;
 use gw_plugin_kit::widgets::format_count;
 
-use super::{HISTOGRAM_HEIGHT, SELECTION_COLOR, axis_color};
+use super::{HISTOGRAM_HEIGHT, axis_color};
 
 /// Which part of a range a drag on the histogram moves.
 #[derive(Clone, Copy)]
@@ -116,13 +116,15 @@ impl HistogramView {
 
 /// Draws a rule's histogram with its range, and lets the range be dragged:
 /// from empty space a new range, near an end that end. Dragging past an
-/// edge leaves that end open. Double-click resets the range. Returns the
-/// drag in progress and whether the range is being dragged.
+/// edge leaves that end open. Double-click resets the range. The range and
+/// the selected splats are in `selection_color`. Returns the drag in
+/// progress and whether the range is being dragged.
 pub(super) fn histogram_ui(
     ui: &mut egui::Ui,
     rule: &mut Rule,
     histogram: Option<&Histogram>,
     grab: Option<Grab>,
+    selection_color: Color32,
 ) -> (Option<Grab>, bool) {
     let attribute = rule.attribute;
     let strip = if axis_color(attribute, 0.0).is_some() {
@@ -159,7 +161,14 @@ pub(super) fn histogram_ui(
     }
 
     let painter = ui.painter_at(rect);
-    paint_histogram(&painter, ui.visuals(), rule, histogram, axis);
+    paint_histogram(
+        &painter,
+        ui.visuals(),
+        rule,
+        histogram,
+        axis,
+        selection_color,
+    );
     if strip > 0.0 {
         let strip = Rect::from_x_y_ranges(bars.x_range(), bars.bottom()..=rect.bottom());
         paint_axis_colors(&painter, attribute, domain, strip);
@@ -282,6 +291,7 @@ fn paint_histogram(
     rule: &Rule,
     histogram: Option<&Histogram>,
     axis: HistogramAxis,
+    selection_color: Color32,
 ) {
     let bars = axis.bars;
     painter.rect_filled(bars, 2.0, visuals.extreme_bg_color);
@@ -296,14 +306,14 @@ fn paint_histogram(
     if rule.invert {
         spans = complement(&spans);
     }
-    let shade = SELECTION_COLOR.gamma_multiply(0.12);
+    let shade = selection_color.gamma_multiply(0.12);
     for &(a, b) in &spans {
         let span = Rect::from_x_y_ranges(axis.x_of(a)..=axis.x_of(b), bars.y_range());
         painter.rect_filled(span, 0.0, shade);
     }
 
     match histogram {
-        Some(h) => paint_bars(painter, visuals, rule, h, bars),
+        Some(h) => paint_bars(painter, visuals, rule, h, bars, selection_color),
         None => {
             painter.text(
                 bars.center(),
@@ -317,7 +327,7 @@ fn paint_histogram(
 
     // The range's ends.
     if !rule.passes_all() {
-        let stroke = Stroke::new(1.5, SELECTION_COLOR);
+        let stroke = Stroke::new(1.5, selection_color);
         for (value, t) in [(rule.min, t0), (rule.max, t1)] {
             if value.abs() < OPEN {
                 let x = axis.x_of(t);
@@ -338,6 +348,7 @@ fn paint_bars(
     rule: &Rule,
     h: &Histogram,
     bars: Rect,
+    selection_color: Color32,
 ) {
     let attribute = rule.attribute;
     let peak = h.all.iter().copied().max().unwrap_or(0).max(1) as f32;
@@ -370,7 +381,7 @@ fn paint_bars(
                 Pos2::new(x0, bars.bottom() - share),
                 Pos2::new(x0 + bin_width.max(1.0), bars.bottom()),
             );
-            painter.rect_filled(part, 0.0, SELECTION_COLOR.gamma_multiply(0.8));
+            painter.rect_filled(part, 0.0, selection_color.gamma_multiply(0.8));
         }
     }
     // Splats beyond the domain, at its ends.

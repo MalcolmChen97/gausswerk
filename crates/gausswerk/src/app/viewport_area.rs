@@ -426,7 +426,8 @@ impl GausswerkApp {
             &self.viewport.scene_painter,
             rect,
             (view, camera),
-        );
+        )
+        .with_selection_color(self.appearance.selection_color());
         self.registry
             .panels_mut()
             .iter_mut()
@@ -558,7 +559,8 @@ impl GausswerkApp {
             &self.viewport.scene_painter,
             rect,
             (view, camera),
-        );
+        )
+        .with_selection_color(self.appearance.selection_color());
         let sections_shown = self.sections_shown();
         let infos = panel_infos(&mut self.registry);
         for (panel, info) in self.registry.panels_mut().iter_mut().zip(&infos) {

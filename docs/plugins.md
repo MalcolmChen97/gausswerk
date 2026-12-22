@@ -634,6 +634,7 @@ It also carries the editor's state, read through methods:
 |---|---|
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
 | `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
+| `ctx.selection_color()` | The color of what's selected or active in the viewport, the theme's or the user's own: draw a selection's shape and what it picks in it (`OverlayContext` has it too) |
 | `ctx.environment()` | The environment map (`None`: the default sky): the document's, changed with `Edit::SetEnvironment` |
 | `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one; `move_camera` also frames the scene or the selection (`FrameScene`, `FrameSelection`), looks from a side (`Look`) and switches the projection (`ToggleProjection`) |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
@@ -1113,7 +1114,8 @@ ones, or a layer's.
   when asked (`marks`, with the `camera` and a `painter`, as panels' overlays do): when
   it's picked, after a call of its own that asks (`redraw`), and after each change to the
   document or the plugin, as Box Select 3D shows its count by the box; `painter.keep()`
-  keeps those drawn. Box Select 3D's arrow keys nudge what's selected along the box
+  keeps those drawn, and `painter.selection-color()` is what to draw a selection in (a new
+  color asks for the marks again). Box Select 3D's arrow keys nudge what's selected along the box
   (`move-selection`, with Shift a soft falloff), the box with it. Registering, a tool
   says what it does (`set-description`, and `set-help` for more) and how to use it
   (`set-instructions`), its role on the rail (`set-role`: an eraser cleans up, though it

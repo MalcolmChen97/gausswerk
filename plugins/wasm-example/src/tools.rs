@@ -28,6 +28,7 @@ use crate::gausswerk::plugin::tool_control::{
 };
 use crate::{box_select, thousands};
 
+/// The Tape Measure's.
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
 
 /// How far around the Tape Measure's first point the surface is fitted,
@@ -369,10 +370,10 @@ pub(crate) fn scene_line(
     Ok(())
 }
 
-/// A circle in pixels, outlined.
+/// A circle in pixels, outlined in the selection's color.
 fn circle(painter: &Painter, center: Pixel, radius: f32) -> Result<(), String> {
     let circle = painter.circle(center, radius);
-    circle.set_color(YELLOW);
+    circle.set_color(painter.selection_color());
     circle.set_width(1.5)
 }
 
@@ -471,16 +472,18 @@ fn band_marks(band: &Band, painter: &Painter) -> Result<(), String> {
     let Some((x, y)) = band.at else {
         return Ok(());
     };
+    let color = painter.selection_color();
     let Some((top, mode)) = band.start else {
         painter
             .path(&[(0.0, y), (band.width, y)], false)
-            .set_color(YELLOW);
+            .set_color(color);
         return Ok(());
     };
     let corners = [(0.0, top), (band.width, top), (band.width, y), (0.0, y)];
     let rect = painter.path(&corners, true);
-    rect.set_color(YELLOW);
-    rect.set_fill((1.0, 0.8, 0.1, 0.08))?;
+    rect.set_color(color);
+    let (r, g, b, _) = color;
+    rect.set_fill((r, g, b, 0.08))?;
     let badge = match mode {
         SelectionMode::Set => None,
         SelectionMode::Add => Some("Add"),
@@ -488,7 +491,7 @@ fn band_marks(band: &Band, painter: &Painter) -> Result<(), String> {
         SelectionMode::Intersect => Some("Intersect"),
     };
     if let Some(badge) = badge {
-        painter.text((x + 12.0, y + 12.0), badge).set_color(YELLOW);
+        painter.text((x + 12.0, y + 12.0), badge).set_color(color);
     }
     Ok(())
 }

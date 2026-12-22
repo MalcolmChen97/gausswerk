@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use glam::Mat4;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape};
-use gw_plugin_api::egui::{self, Color32, Pos2, Rect, Stroke};
+use gw_plugin_api::egui::{self, Pos2, Rect, Stroke};
 use gw_plugin_api::{
     EditorContext, Role, SelectionStep, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey, glam,
     gw_core, icons,
@@ -38,7 +38,8 @@ impl gw_plugin_api::Plugin for SelectPlugin {
     }
 }
 
-const OUTLINE: Color32 = Color32::from_rgb(255, 200, 30);
+/// How opaque the inside of the box being dragged is.
+const BAND_FILL: f32 = 0.08;
 
 /// A short symbol for the mode, drawn next to the cursor.
 fn mode_badge(mode: SelectionMode) -> &'static str {
@@ -59,7 +60,7 @@ fn draw_badge(ctx: &ToolContext<'_>, pos: Pos2, mode: SelectionMode) {
             egui::Align2::LEFT_BOTTOM,
             badge,
             egui::FontId::proportional(16.0),
-            OUTLINE,
+            ctx.selection_color(),
         );
     }
 }
@@ -208,11 +209,11 @@ impl Tool for BoxSelect {
         }
         let rect = Rect::from_two_pos(start, current).intersect(ctx.response().rect);
         ctx.painter()
-            .rect_filled(rect, 0.0, Color32::from_rgba_unmultiplied(255, 200, 30, 20));
+            .rect_filled(rect, 0.0, ctx.selection_color().gamma_multiply(BAND_FILL));
         ctx.painter().rect_stroke(
             rect,
             0.0,
-            Stroke::new(1.0, OUTLINE),
+            Stroke::new(1.0, ctx.selection_color()),
             egui::StrokeKind::Inside,
         );
         draw_badge(ctx, current, settings.mode);
@@ -320,7 +321,7 @@ impl Tool for BrushSelect {
             pointer.filter(|_| ctx.response().contains_pointer() || self.stroke.is_some())
         {
             ctx.painter()
-                .circle_stroke(pos, self.radius, Stroke::new(1.5, OUTLINE));
+                .circle_stroke(pos, self.radius, Stroke::new(1.5, ctx.selection_color()));
             let mode = self
                 .stroke
                 .as_ref()
@@ -442,8 +443,10 @@ impl Tool for LassoSelect {
         // The path, closed back to its start.
         let mut outline = stroke.points.clone();
         outline.push(stroke.points[0]);
-        ctx.painter()
-            .add(egui::Shape::line(outline, Stroke::new(1.5, OUTLINE)));
+        ctx.painter().add(egui::Shape::line(
+            outline,
+            Stroke::new(1.5, ctx.selection_color()),
+        ));
         if let Some(&last) = stroke.points.last() {
             draw_badge(ctx, last, stroke.settings.mode);
         }
