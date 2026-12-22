@@ -10,9 +10,9 @@ use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, St
 
 use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
-use crate::engine::{Resource, Store};
+use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, with_document};
-use crate::{Action, Shader, engine};
+use crate::{Action, Shader};
 
 /// The most one call may ask for.
 const MAX_REQUESTS: usize = 64;
@@ -71,7 +71,7 @@ impl AppState {
 }
 
 impl Host for State {
-    fn notify(&mut self, kind: String, message: String) -> engine::Result<Result<(), String>> {
+    fn notify(&mut self, kind: String, message: String) -> HostResult {
         let Some(&(_, notice)) = NOTICES.iter().find(|(name, _)| *name == kind) else {
             return Ok(Err(format!("no kind of notice {kind:?}")));
         };
@@ -86,7 +86,7 @@ impl Host for State {
         kind: String,
         message: String,
         details: String,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         if details.chars().count() > MAX_DETAILS {
             return Ok(Err(format!(
                 "a notice's details over {MAX_DETAILS} characters"
@@ -101,7 +101,7 @@ impl Host for State {
         Ok(asked)
     }
 
-    fn status(&mut self, message: String) -> engine::Result<Result<(), String>> {
+    fn status(&mut self, message: String) -> HostResult {
         if message.chars().count() > MAX_NOTICE {
             return Ok(Err(format!("a message over {MAX_NOTICE} characters")));
         }
@@ -109,10 +109,7 @@ impl Host for State {
         Ok(self.edit.push_action(Action::Status(message), bytes))
     }
 
-    fn show_splat_colors(
-        &mut self,
-        shader: Resource<Shader>,
-    ) -> engine::Result<Result<(), String>> {
+    fn show_splat_colors(&mut self, shader: Resource<Shader>) -> HostResult {
         let shader = self.table.get(&shader)?.clone();
         let bytes = shader.source.len();
         Ok(self
@@ -120,27 +117,27 @@ impl Host for State {
             .push_action(Action::SetSplatColors(Some(shader)), bytes))
     }
 
-    fn clear_splat_colors(&mut self) -> engine::Result<Result<(), String>> {
+    fn clear_splat_colors(&mut self) -> HostResult {
         Ok(self.edit.push_action(Action::SetSplatColors(None), 0))
     }
 
-    fn set_tool(&mut self, id: Option<String>) -> engine::Result<Result<(), String>> {
+    fn set_tool(&mut self, id: Option<String>) -> HostResult {
         // One of its own tools' ids has no slash (`check_item_id`).
         let id = id.map(|id| if id.contains('/') { id } else { self.own(&id) });
         Ok(self.app.push(Request::SetTool(id)))
     }
 
-    fn set_active_layer(&mut self, layer: u32) -> engine::Result<Result<(), String>> {
+    fn set_active_layer(&mut self, layer: u32) -> HostResult {
         let layer = live_layer(layer)?;
         Ok(layer.and_then(|layer| self.app.push(Request::SetActiveLayer(layer))))
     }
 
-    fn set_active_object(&mut self, object: ObjectRef) -> engine::Result<Result<(), String>> {
+    fn set_active_object(&mut self, object: ObjectRef) -> HostResult {
         let object = crate::object::from_wit(&object);
         Ok(object.and_then(|object| self.app.push(Request::SetActiveObject(object))))
     }
 
-    fn move_camera(&mut self, camera_move: String) -> engine::Result<Result<(), String>> {
+    fn move_camera(&mut self, camera_move: String) -> HostResult {
         let request = camera_move_named(&camera_move)
             .ok_or_else(|| format!("no camera move {camera_move:?}"))
             .map(Request::MoveCamera);
@@ -163,7 +160,7 @@ pub(crate) fn commit_transform(
 }
 
 /// Layer `layer` of the lent document, or why it can't be used.
-pub(crate) fn live_layer(layer: u32) -> engine::Result<Result<usize, String>> {
+pub(crate) fn live_layer(layer: u32) -> HostResult<usize> {
     with_document(|doc| match doc.layer_facts().get(layer as usize) {
         Some(facts) if !facts.removed => Ok(layer as usize),
         Some(_) => Err(format!("layer {layer} was removed")),
@@ -196,8 +193,8 @@ fn camera_move_named(name: &str) -> Option<CameraMove> {
 /// [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let state = &mut store.data_mut().app;
     state.open = true;
     state.asked.clear();

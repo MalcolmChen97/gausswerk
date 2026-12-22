@@ -21,7 +21,7 @@ use crate::app_control::MAX_NOTICE;
 use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
-use crate::engine::{Resource, format_err};
+use crate::engine::{HostResult, Resource, format_err};
 use crate::files::Files;
 use crate::format::{FileState, too_large};
 use crate::host::{State, span};
@@ -557,27 +557,15 @@ fn no_vertices() -> wit::Vertices {
 impl Host for State {}
 
 impl HostMeshBuilder for State {
-    fn add_texture(
-        &mut self,
-        _: Resource<Building>,
-        texture: wit::Texture,
-    ) -> engine::Result<Result<u32, String>> {
+    fn add_texture(&mut self, _: Resource<Building>, texture: wit::Texture) -> HostResult<u32> {
         Ok(self.mesh.add_texture(texture))
     }
 
-    fn add_material(
-        &mut self,
-        _: Resource<Building>,
-        material: wit::Material,
-    ) -> engine::Result<Result<u32, String>> {
+    fn add_material(&mut self, _: Resource<Building>, material: wit::Material) -> HostResult<u32> {
         Ok(self.mesh.add_material(material))
     }
 
-    fn add_mesh(
-        &mut self,
-        _: Resource<Building>,
-        name: String,
-    ) -> engine::Result<Result<u32, String>> {
+    fn add_mesh(&mut self, _: Resource<Building>, name: String) -> HostResult<u32> {
         Ok(self.mesh.add_mesh(name))
     }
 
@@ -586,7 +574,7 @@ impl HostMeshBuilder for State {
         _: Resource<Building>,
         mesh: u32,
         material: Option<u32>,
-    ) -> engine::Result<Result<u32, String>> {
+    ) -> HostResult<u32> {
         Ok(self.mesh.add_primitive(mesh, material))
     }
 
@@ -596,7 +584,7 @@ impl HostMeshBuilder for State {
         mesh: u32,
         primitive: u32,
         vertices: wit::Vertices,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         Ok(self.mesh.add_vertices(mesh, primitive, vertices))
     }
 
@@ -606,23 +594,15 @@ impl HostMeshBuilder for State {
         mesh: u32,
         primitive: u32,
         indices: Vec<u32>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         Ok(self.mesh.add_triangles(mesh, primitive, indices))
     }
 
-    fn add_node(
-        &mut self,
-        _: Resource<Building>,
-        node: wit::Node,
-    ) -> engine::Result<Result<u32, String>> {
+    fn add_node(&mut self, _: Resource<Building>, node: wit::Node) -> HostResult<u32> {
         Ok(self.mesh.add_node(node))
     }
 
-    fn leave_out(
-        &mut self,
-        _: Resource<Building>,
-        what: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn leave_out(&mut self, _: Resource<Building>, what: String) -> HostResult {
         Ok(self.mesh.leave_out(what))
     }
 
@@ -908,7 +888,7 @@ pub(crate) fn read_mesh_with(
     path: Option<&Path>,
     data: &Arc<Vec<u8>>,
     room: usize,
-) -> engine::Result<Result<MeshFile, String>> {
+) -> HostResult<MeshFile> {
     let state = store.data_mut();
     state.mesh = MeshState::building(room);
     state.files = Files::new(path, room);
@@ -933,7 +913,7 @@ pub(crate) fn write_mesh_with(
     id: &str,
     scene: &MeshScene,
     room: usize,
-) -> engine::Result<Result<Vec<u8>, String>> {
+) -> HostResult<Vec<u8>> {
     let state = store.data_mut();
     state.mesh.writing = Some(Catalog::new(scene));
     state.file = FileState::new(room);

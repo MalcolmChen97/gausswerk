@@ -17,7 +17,7 @@ use gw_plugin_kit::gizmo::{self, row_matrix};
 use crate::bindings::gausswerk::plugin::tool_control::{
     GizmoOrientation as WitOrientation, GizmoTransform, HostGizmo, HostGizmoDrag,
 };
-use crate::engine::{self, Resource, format_err};
+use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
 /// The host's side of a `gizmo` handle: the gizmo the running call asked
@@ -105,7 +105,7 @@ fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
 }
 
 /// The gizmo the running call asked to show.
-fn asked(state: &mut State) -> engine::Result<Result<&mut Spec, String>> {
+fn asked(state: &mut State) -> HostResult<&mut Spec> {
     let asked = state.tool.asked_gizmo()?;
     Ok(match asked {
         Some(Request::Show(spec)) => Ok(spec),
@@ -114,11 +114,7 @@ fn asked(state: &mut State) -> engine::Result<Result<&mut Spec, String>> {
 }
 
 impl HostGizmo for State {
-    fn set_handles(
-        &mut self,
-        _: Resource<GizmoHandle>,
-        names: Vec<String>,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_handles(&mut self, _: Resource<GizmoHandle>, names: Vec<String>) -> HostResult {
         let modes = modes_named(&names);
         Ok(asked(self)?.and_then(|spec| modes.map(|modes| spec.modes = modes)))
     }

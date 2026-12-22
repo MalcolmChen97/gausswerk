@@ -16,7 +16,7 @@ use wasmtime::UpdateDeadline;
 use crate::app_control::{MAX_DETAILS, MAX_NOTICE};
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
-use crate::engine::{Resource, Store, format_err};
+use crate::engine::{HostResult, Resource, Store, format_err};
 use crate::host::{Seen, State};
 use crate::{Action, Template, engine, host};
 
@@ -148,7 +148,7 @@ impl Host for State {
         name: String,
         job: String,
         input: Vec<u8>,
-    ) -> engine::Result<Result<Resource<AskedJob>, String>> {
+    ) -> HostResult<Resource<AskedJob>> {
         let state = &mut self.job;
         Ok(if !state.exported {
             Err("the plugin doesn't export `jobs`".into())
@@ -175,7 +175,7 @@ impl Host for State {
         })
     }
 
-    fn hand_back(&mut self, result: Vec<u8>) -> engine::Result<Result<(), String>> {
+    fn hand_back(&mut self, result: Vec<u8>) -> HostResult {
         let state = &mut self.job;
         Ok(if state.progress.is_none() {
             Err("results can only be handed back during `run-job`".into())
@@ -185,11 +185,7 @@ impl Host for State {
         })
     }
 
-    fn warn(
-        &mut self,
-        message: String,
-        details: Option<String>,
-    ) -> engine::Result<Result<(), String>> {
+    fn warn(&mut self, message: String, details: Option<String>) -> HostResult {
         let longer = |text: &str, max| text.chars().count() > max;
         Ok(if self.job.progress.is_none() {
             Err("a job's warning can only be given during `run-job`".into())
@@ -229,7 +225,7 @@ impl HostJob for State {
         Ok(())
     }
 
-    fn ask_ended(&mut self, _: Resource<AskedJob>) -> engine::Result<Result<u64, String>> {
+    fn ask_ended(&mut self, _: Resource<AskedJob>) -> HostResult<u64> {
         if !self.requests.answering {
             return Ok(Err("the plugin doesn't export `answering`".into()));
         }
@@ -267,8 +263,8 @@ impl HostProgress for State {
 /// `start-job` allowed. A job it asks for is kept in the store for [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let state = &mut store.data_mut().job;
     state.open = true;
     state.request = None;
@@ -292,7 +288,7 @@ pub(crate) fn run_on(
     seen: Seen,
     doc: &crate::call::JobDoc,
     reporting: Option<Reporting>,
-) -> engine::Result<Result<Asked, String>> {
+) -> HostResult<Asked> {
     let crate::side::Side { store, jobs, .. } = side;
     let Some(guest) = jobs else {
         return Ok(Err("the plugin has no jobs".into()));
@@ -397,7 +393,7 @@ impl Template {
         after: mpsc::Sender<Ended>,
     ) -> Result<JobOutput, JobError> {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
-        let run = || -> engine::Result<Result<Asked, String>> {
+        let run = || -> HostResult<Asked> {
             let mut store = self.store();
             store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
             store.data_mut().job.sh_rest = Some(request.sh_rest);

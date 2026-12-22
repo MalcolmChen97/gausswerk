@@ -23,7 +23,7 @@ use gw_plugin_kit::plane::SurfaceFit;
 use crate::answer::{Asking, Pending, Reply};
 use crate::bindings::gausswerk::plugin::tool_control::ScreenShape;
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
-use crate::engine::{Resource, Store, format_err};
+use crate::engine::{HostResult, Resource, Store, format_err};
 use crate::gizmo::{Moved, Request, Shown};
 use crate::host::{self, State};
 use crate::panel::kept_settings;
@@ -193,8 +193,8 @@ const NOT_NOW: &str = concat!(
 /// call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let state = &mut store.data_mut().tool;
     state.open = true;
     state.asked = Asked::default();

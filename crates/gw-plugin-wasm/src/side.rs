@@ -25,7 +25,7 @@ use std::time::Duration;
 
 use crate::bindings::exports::gausswerk::plugin::{formats, jobs};
 use crate::calls::Marking;
-use crate::engine::{self, Linker, Store};
+use crate::engine::{self, HostResult, Linker, Store};
 use crate::host::State;
 
 /// What making a side instance takes.
@@ -183,7 +183,7 @@ pub(crate) fn call<R>(
     key: &Key,
     name: &str,
     limit: Option<Duration>,
-    f: impl FnOnce(&mut Side) -> engine::Result<Result<R, String>>,
+    f: impl FnOnce(&mut Side) -> HostResult<R>,
 ) -> Result<R, String> {
     let (mut side, source) = SIDES.with(|sides| {
         let mut sides = sides.borrow_mut();

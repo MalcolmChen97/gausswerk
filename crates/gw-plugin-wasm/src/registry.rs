@@ -18,7 +18,7 @@ use gw_plugin_api::{AppliesTo, Menu, PanelKind, Role, Section, SectionGroup, egu
 use crate::bindings::gausswerk::plugin::registry::{
     Host, HostFormat, HostMenuItem, HostPanel, HostRegistrar, HostTool,
 };
-use crate::engine::{self, Resource, format_err};
+use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 use crate::manifest::check_item_id;
 
@@ -288,10 +288,7 @@ impl Registering {
     }
 
     /// The menu item of `handle`, while the plugin registers.
-    fn menu_spec(
-        &mut self,
-        handle: &Resource<MenuItemHandle>,
-    ) -> engine::Result<Result<&mut MenuItemSpec, String>> {
+    fn menu_spec(&mut self, handle: &Resource<MenuItemHandle>) -> HostResult<&mut MenuItemSpec> {
         if !self.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
@@ -301,10 +298,7 @@ impl Registering {
     }
 
     /// The panel of `handle`, while the plugin registers.
-    fn panel_spec(
-        &mut self,
-        handle: &Resource<PanelHandle>,
-    ) -> engine::Result<Result<&mut PanelSpec, String>> {
+    fn panel_spec(&mut self, handle: &Resource<PanelHandle>) -> HostResult<&mut PanelSpec> {
         if !self.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
@@ -314,10 +308,7 @@ impl Registering {
     }
 
     /// The tool of `handle`, while the plugin registers.
-    fn tool_spec(
-        &mut self,
-        handle: &Resource<ToolHandle>,
-    ) -> engine::Result<Result<&mut ToolSpec, String>> {
+    fn tool_spec(&mut self, handle: &Resource<ToolHandle>) -> HostResult<&mut ToolSpec> {
         if !self.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
@@ -484,7 +475,7 @@ impl HostRegistrar for State {
         id: String,
         label: String,
         menu: String,
-    ) -> engine::Result<Result<Resource<MenuItemHandle>, String>> {
+    ) -> HostResult<Resource<MenuItemHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
@@ -521,7 +512,7 @@ impl HostRegistrar for State {
         _: Resource<Registrar>,
         id: String,
         title: String,
-    ) -> engine::Result<Result<Resource<PanelHandle>, String>> {
+    ) -> HostResult<Resource<PanelHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
@@ -547,7 +538,7 @@ impl HostRegistrar for State {
         _: Resource<Registrar>,
         id: String,
         name: String,
-    ) -> engine::Result<Result<Resource<ToolHandle>, String>> {
+    ) -> HostResult<Resource<ToolHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
@@ -579,7 +570,7 @@ impl HostRegistrar for State {
         extensions: Vec<String>,
         reads: bool,
         writes: bool,
-    ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
+    ) -> HostResult<Resource<FormatHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
@@ -604,7 +595,7 @@ impl HostRegistrar for State {
         extensions: Vec<String>,
         reads: bool,
         writes: bool,
-    ) -> engine::Result<Result<Resource<FormatHandle>, String>> {
+    ) -> HostResult<Resource<FormatHandle>> {
         self.registry.check_open()?;
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
@@ -627,11 +618,7 @@ impl HostRegistrar for State {
 }
 
 impl HostMenuItem for State {
-    fn set_help(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        help: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_help(&mut self, item: Resource<MenuItemHandle>, help: String) -> HostResult {
         let spec = self.registry.menu_spec(&item)?;
         Ok(spec.map(|spec| spec.help = help))
     }
@@ -677,11 +664,7 @@ impl HostMenuItem for State {
             .menu_item(&item, |look| look.checked = checked)
     }
 
-    fn set_role(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        role: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_role(&mut self, item: Resource<MenuItemHandle>, role: String) -> HostResult {
         let Some(role) = role_named(&role) else {
             return Ok(Err(format!("no role {role:?}")));
         };
@@ -689,11 +672,7 @@ impl HostMenuItem for State {
         Ok(spec.map(|spec| spec.rail = Some(role)))
     }
 
-    fn set_icon(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        icon: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_icon(&mut self, item: Resource<MenuItemHandle>, icon: String) -> HostResult {
         let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
@@ -701,11 +680,7 @@ impl HostMenuItem for State {
         Ok(spec.map(|spec| spec.icon = icon))
     }
 
-    fn set_order(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        order: i32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_order(&mut self, item: Resource<MenuItemHandle>, order: i32) -> HostResult {
         let spec = self.registry.menu_spec(&item)?;
         Ok(spec.map(|spec| spec.order = order))
     }
@@ -716,29 +691,17 @@ impl HostMenuItem for State {
 }
 
 impl HostPanel for State {
-    fn set_description(
-        &mut self,
-        panel: Resource<PanelHandle>,
-        description: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_description(&mut self, panel: Resource<PanelHandle>, description: String) -> HostResult {
         let spec = self.registry.panel_spec(&panel)?;
         Ok(spec.map(|spec| spec.description = description))
     }
 
-    fn set_help(
-        &mut self,
-        panel: Resource<PanelHandle>,
-        help: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_help(&mut self, panel: Resource<PanelHandle>, help: String) -> HostResult {
         let spec = self.registry.panel_spec(&panel)?;
         Ok(spec.map(|spec| spec.help = help))
     }
 
-    fn set_icon(
-        &mut self,
-        panel: Resource<PanelHandle>,
-        icon: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_icon(&mut self, panel: Resource<PanelHandle>, icon: String) -> HostResult {
         let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
@@ -746,20 +709,12 @@ impl HostPanel for State {
         Ok(spec.map(|spec| spec.icon = icon))
     }
 
-    fn set_order(
-        &mut self,
-        panel: Resource<PanelHandle>,
-        order: i32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_order(&mut self, panel: Resource<PanelHandle>, order: i32) -> HostResult {
         let spec = self.registry.panel_spec(&panel)?;
         Ok(spec.map(|spec| spec.order = order))
     }
 
-    fn set_command(
-        &mut self,
-        panel: Resource<PanelHandle>,
-        role: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_command(&mut self, panel: Resource<PanelHandle>, role: String) -> HostResult {
         let Some(role) = role_named(&role) else {
             return Ok(Err(format!("no role {role:?}")));
         };
@@ -772,7 +727,7 @@ impl HostPanel for State {
         panel: Resource<PanelHandle>,
         group: String,
         applies_to: Vec<String>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         let section = match section_named(&group, &applies_to) {
             Ok(section) => section,
             Err(why) => return Ok(Err(why)),
@@ -787,49 +742,29 @@ impl HostPanel for State {
 }
 
 impl HostTool for State {
-    fn set_description(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        description: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_description(&mut self, tool: Resource<ToolHandle>, description: String) -> HostResult {
         let spec = self.registry.tool_spec(&tool)?;
         Ok(spec.map(|spec| spec.description = description))
     }
 
-    fn set_help(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        help: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_help(&mut self, tool: Resource<ToolHandle>, help: String) -> HostResult {
         let spec = self.registry.tool_spec(&tool)?;
         Ok(spec.map(|spec| spec.help = help))
     }
 
-    fn set_role(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        role: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_role(&mut self, tool: Resource<ToolHandle>, role: String) -> HostResult {
         let Some(role) = role_named(&role) else {
             return Ok(Err(format!("no role {role:?}")));
         };
         Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.role = role))
     }
 
-    fn set_order(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        order: i32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_order(&mut self, tool: Resource<ToolHandle>, order: i32) -> HostResult {
         let spec = self.registry.tool_spec(&tool)?;
         Ok(spec.map(|spec| spec.order = order))
     }
 
-    fn set_icon(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        icon: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_icon(&mut self, tool: Resource<ToolHandle>, icon: String) -> HostResult {
         let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
@@ -845,11 +780,7 @@ impl HostTool for State {
             .tool_look(&tool, |look| look.instructions = Some(instructions))
     }
 
-    fn set_shortcut(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        key: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_shortcut(&mut self, tool: Resource<ToolHandle>, key: String) -> HostResult {
         let Some(letter) =
             crate::tool::keys::letter_key(&key).filter(|_| key.len() == 1 && key != "d")
         else {
@@ -878,12 +809,7 @@ impl HostTool for State {
         self.registry.tool_look(&tool, |look| look.selects = on)
     }
 
-    fn add_key(
-        &mut self,
-        tool: Resource<ToolHandle>,
-        key: String,
-        does: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn add_key(&mut self, tool: Resource<ToolHandle>, key: String, does: String) -> HostResult {
         let Some((egui_key, name)) = crate::tool::keys::tool_key(&key) else {
             return Ok(Err(format!("no key {key:?} for tools")));
         };
@@ -898,7 +824,7 @@ impl HostTool for State {
         tool: Resource<ToolHandle>,
         name: String,
         label: Option<String>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         let Some(command) = Command::named(&name) else {
             return Ok(Err(format!("no command {name:?}")));
         };
@@ -917,11 +843,7 @@ impl HostTool for State {
 }
 
 impl HostFormat for State {
-    fn set_magic(
-        &mut self,
-        format: Resource<FormatHandle>,
-        bytes: Vec<u8>,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_magic(&mut self, format: Resource<FormatHandle>, bytes: Vec<u8>) -> HostResult {
         if !self.registry.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
@@ -929,11 +851,7 @@ impl HostFormat for State {
         Ok(Ok(()))
     }
 
-    fn set_y_up(
-        &mut self,
-        format: Resource<FormatHandle>,
-        on: bool,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_y_up(&mut self, format: Resource<FormatHandle>, on: bool) -> HostResult {
         if !self.registry.open {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }

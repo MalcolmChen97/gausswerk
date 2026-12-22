@@ -12,7 +12,7 @@ use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::bindings::gausswerk::plugin::viewport::{
     Host, HostCamera, HostHandleDrag, HostInputEvent, HostMark, HostPainter, InputKind,
 };
-use crate::engine::{self, Resource, format_err};
+use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
 /// A position in the viewport, in pixels from its top-left corner.
@@ -620,11 +620,7 @@ impl HostMark for State {
         Ok(())
     }
 
-    fn set_fill(
-        &mut self,
-        mark: Resource<MarkHandle>,
-        color: Rgba,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_fill(&mut self, mark: Resource<MarkHandle>, color: Rgba) -> HostResult {
         let Some(mark) = self.view.painting.mark(&mark)? else {
             return Ok(Ok(()));
         };
@@ -640,11 +636,7 @@ impl HostMark for State {
         })
     }
 
-    fn set_width(
-        &mut self,
-        mark: Resource<MarkHandle>,
-        width: f32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_width(&mut self, mark: Resource<MarkHandle>, width: f32) -> HostResult {
         if !(0.0..=100.0).contains(&width) {
             return Ok(Err(format!("a width of {width} (0 to 100 expected)")));
         }

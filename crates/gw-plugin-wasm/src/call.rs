@@ -17,7 +17,7 @@ use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(wire)]
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::Labeled;
-use crate::engine::{self, Store};
+use crate::engine::{HostResult, Store};
 #[cfg(wire)]
 use crate::host::Copied;
 use crate::host::{Seen, State};
@@ -102,7 +102,7 @@ impl Call {
         side: &mut Side,
         room: usize,
         reporting: Option<Reporting>,
-    ) -> engine::Result<Result<Return, String>> {
+    ) -> HostResult<Return> {
         Ok(match self {
             Self::Read { format, data } => with_formats(side, |guest, store| {
                 crate::format::read_with(guest, store, &format, &data, room)
@@ -139,8 +139,8 @@ impl Call {
 /// `f` with `side`'s `formats` exports and its store.
 fn with_formats<R>(
     side: &mut Side,
-    f: impl FnOnce(&formats::Guest, &mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let Side { store, formats, .. } = side;
     match formats {
         Some(guest) => f(guest, store),

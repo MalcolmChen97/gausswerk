@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 
 use crate::bindings::gausswerk::plugin::files::{Host, HostResolver};
 use crate::engine;
-use crate::engine::Resource;
+use crate::engine::{HostResult, Resource};
 use crate::host::State;
 use crate::mesh::Budget;
 
@@ -149,11 +149,7 @@ fn is_device(name: &str) -> bool {
 impl Host for State {}
 
 impl HostResolver for State {
-    fn resolve(
-        &mut self,
-        _: Resource<Lent>,
-        path: String,
-    ) -> engine::Result<Result<Vec<u8>, String>> {
+    fn resolve(&mut self, _: Resource<Lent>, path: String) -> HostResult<Vec<u8>> {
         Ok(self.files.fetch(&path))
     }
 

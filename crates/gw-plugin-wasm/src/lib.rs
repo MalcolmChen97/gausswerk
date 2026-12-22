@@ -143,8 +143,8 @@ use self::bindings::gausswerk::plugin::types;
 #[cfg(wcmp)]
 pub use self::calls::CallMarks;
 pub use self::calls::wait_for_calls;
-use self::engine::Store;
 pub use self::engine::{Error, why};
+use self::engine::{HostResult, Store};
 pub use self::files::MAX_FILES;
 use self::host::State;
 pub use self::instance::CallError;
@@ -277,7 +277,7 @@ impl types::HostShader for State {
         &mut self,
         shader: engine::Resource<Shader>,
         params: Vec<(f32, f32, f32, f32)>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         if params.len() > ShaderFilter::MAX_PARAMS {
             let max = ShaderFilter::MAX_PARAMS;
             return Ok(Err(format!("{} params (at most {max})", params.len())));
@@ -592,8 +592,8 @@ pub(crate) use tool_calls;
 /// `start-job`, edits and requests of the GPU allowed.
 fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     job::allowing(store, |store| {
         edit::allowing(store, |store| {
             app_control::allowing(store, |store| requests::allowing(store, f))
@@ -606,8 +606,8 @@ fn allowing<R>(
 /// allowed.
 fn allowing_tool<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     allowing(store, |store| tool::allowing(store, f))
 }
 

@@ -21,7 +21,7 @@
 
 use web_time::{Instant, SystemTime, UNIX_EPOCH};
 
-use crate::engine::{self, Linker, Resource, bail, format_err};
+use crate::engine::{self, HostResult, Linker, Resource, bail, format_err};
 use crate::host::State;
 
 mod bindings {
@@ -145,7 +145,7 @@ impl streams::HostInputStream for State {
         &mut self,
         _: Resource<InputStream>,
         _: u64,
-    ) -> engine::Result<Result<Vec<u8>, streams::StreamError>> {
+    ) -> HostResult<Vec<u8>, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
@@ -153,15 +153,11 @@ impl streams::HostInputStream for State {
         &mut self,
         _: Resource<InputStream>,
         _: u64,
-    ) -> engine::Result<Result<Vec<u8>, streams::StreamError>> {
+    ) -> HostResult<Vec<u8>, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
-    fn skip(
-        &mut self,
-        _: Resource<InputStream>,
-        _: u64,
-    ) -> engine::Result<Result<u64, streams::StreamError>> {
+    fn skip(&mut self, _: Resource<InputStream>, _: u64) -> HostResult<u64, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
@@ -169,7 +165,7 @@ impl streams::HostInputStream for State {
         &mut self,
         _: Resource<InputStream>,
         _: u64,
-    ) -> engine::Result<Result<u64, streams::StreamError>> {
+    ) -> HostResult<u64, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
@@ -184,10 +180,7 @@ impl streams::HostInputStream for State {
 }
 
 impl streams::HostOutputStream for State {
-    fn check_write(
-        &mut self,
-        _: Resource<OutputStream>,
-    ) -> engine::Result<Result<u64, streams::StreamError>> {
+    fn check_write(&mut self, _: Resource<OutputStream>) -> HostResult<u64, streams::StreamError> {
         Ok(Ok(WRITE_BUDGET))
     }
 
@@ -195,7 +188,7 @@ impl streams::HostOutputStream for State {
         &mut self,
         stream: Resource<OutputStream>,
         contents: Vec<u8>,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    ) -> HostResult<(), streams::StreamError> {
         if let OutputStream::Stderr = self.table.get(&stream)? {
             self.stderr.write(&contents);
         }
@@ -206,21 +199,18 @@ impl streams::HostOutputStream for State {
         &mut self,
         stream: Resource<OutputStream>,
         contents: Vec<u8>,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    ) -> HostResult<(), streams::StreamError> {
         self.write(stream, contents)
     }
 
-    fn flush(
-        &mut self,
-        _: Resource<OutputStream>,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    fn flush(&mut self, _: Resource<OutputStream>) -> HostResult<(), streams::StreamError> {
         Ok(Ok(()))
     }
 
     fn blocking_flush(
         &mut self,
         _: Resource<OutputStream>,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    ) -> HostResult<(), streams::StreamError> {
         Ok(Ok(()))
     }
 
@@ -232,7 +222,7 @@ impl streams::HostOutputStream for State {
         &mut self,
         _: Resource<OutputStream>,
         _: u64,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    ) -> HostResult<(), streams::StreamError> {
         Ok(Ok(()))
     }
 
@@ -240,7 +230,7 @@ impl streams::HostOutputStream for State {
         &mut self,
         _: Resource<OutputStream>,
         _: u64,
-    ) -> engine::Result<Result<(), streams::StreamError>> {
+    ) -> HostResult<(), streams::StreamError> {
         Ok(Ok(()))
     }
 
@@ -249,7 +239,7 @@ impl streams::HostOutputStream for State {
         _: Resource<OutputStream>,
         _: Resource<InputStream>,
         _: u64,
-    ) -> engine::Result<Result<u64, streams::StreamError>> {
+    ) -> HostResult<u64, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
@@ -258,7 +248,7 @@ impl streams::HostOutputStream for State {
         _: Resource<OutputStream>,
         _: Resource<InputStream>,
         _: u64,
-    ) -> engine::Result<Result<u64, streams::StreamError>> {
+    ) -> HostResult<u64, streams::StreamError> {
         Ok(Err(streams::StreamError::Closed))
     }
 
@@ -450,7 +440,7 @@ impl preopens::Host for State {
 
 /// What every call on a descriptor answers. None is ever handed out, so a
 /// guest can only call these with a handle it made up.
-fn no_file<T>() -> engine::Result<Result<T, ErrorCode>> {
+fn no_file<T>() -> HostResult<T, ErrorCode> {
     Ok(Err(ErrorCode::BadDescriptor))
 }
 
@@ -465,7 +455,7 @@ impl filesystem::HostDescriptor for State {
         &mut self,
         _: Resource<Descriptor>,
         _: Filesize,
-    ) -> engine::Result<Result<Resource<InputStream>, ErrorCode>> {
+    ) -> HostResult<Resource<InputStream>, ErrorCode> {
         no_file()
     }
 
@@ -473,14 +463,14 @@ impl filesystem::HostDescriptor for State {
         &mut self,
         _: Resource<Descriptor>,
         _: Filesize,
-    ) -> engine::Result<Result<Resource<OutputStream>, ErrorCode>> {
+    ) -> HostResult<Resource<OutputStream>, ErrorCode> {
         no_file()
     }
 
     fn append_via_stream(
         &mut self,
         _: Resource<Descriptor>,
-    ) -> engine::Result<Result<Resource<OutputStream>, ErrorCode>> {
+    ) -> HostResult<Resource<OutputStream>, ErrorCode> {
         no_file()
     }
 
@@ -490,33 +480,23 @@ impl filesystem::HostDescriptor for State {
         _: Filesize,
         _: Filesize,
         _: Advice,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
-    fn sync_data(&mut self, _: Resource<Descriptor>) -> engine::Result<Result<(), ErrorCode>> {
+    fn sync_data(&mut self, _: Resource<Descriptor>) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
-    fn get_flags(
-        &mut self,
-        _: Resource<Descriptor>,
-    ) -> engine::Result<Result<DescriptorFlags, ErrorCode>> {
+    fn get_flags(&mut self, _: Resource<Descriptor>) -> HostResult<DescriptorFlags, ErrorCode> {
         no_file()
     }
 
-    fn get_type(
-        &mut self,
-        _: Resource<Descriptor>,
-    ) -> engine::Result<Result<DescriptorType, ErrorCode>> {
+    fn get_type(&mut self, _: Resource<Descriptor>) -> HostResult<DescriptorType, ErrorCode> {
         no_file()
     }
 
-    fn set_size(
-        &mut self,
-        _: Resource<Descriptor>,
-        _: Filesize,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    fn set_size(&mut self, _: Resource<Descriptor>, _: Filesize) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -525,7 +505,7 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: NewTimestamp,
         _: NewTimestamp,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -534,7 +514,7 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: Filesize,
         _: Filesize,
-    ) -> engine::Result<Result<(Vec<u8>, bool), ErrorCode>> {
+    ) -> HostResult<(Vec<u8>, bool), ErrorCode> {
         no_file()
     }
 
@@ -543,18 +523,18 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: Vec<u8>,
         _: Filesize,
-    ) -> engine::Result<Result<Filesize, ErrorCode>> {
+    ) -> HostResult<Filesize, ErrorCode> {
         no_file()
     }
 
     fn read_directory(
         &mut self,
         _: Resource<Descriptor>,
-    ) -> engine::Result<Result<Resource<DirectoryEntryStream>, ErrorCode>> {
+    ) -> HostResult<Resource<DirectoryEntryStream>, ErrorCode> {
         no_file()
     }
 
-    fn sync(&mut self, _: Resource<Descriptor>) -> engine::Result<Result<(), ErrorCode>> {
+    fn sync(&mut self, _: Resource<Descriptor>) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -562,14 +542,11 @@ impl filesystem::HostDescriptor for State {
         &mut self,
         _: Resource<Descriptor>,
         _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
-    fn stat(
-        &mut self,
-        _: Resource<Descriptor>,
-    ) -> engine::Result<Result<DescriptorStat, ErrorCode>> {
+    fn stat(&mut self, _: Resource<Descriptor>) -> HostResult<DescriptorStat, ErrorCode> {
         no_file()
     }
 
@@ -578,7 +555,7 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: PathFlags,
         _: String,
-    ) -> engine::Result<Result<DescriptorStat, ErrorCode>> {
+    ) -> HostResult<DescriptorStat, ErrorCode> {
         no_file()
     }
 
@@ -589,7 +566,7 @@ impl filesystem::HostDescriptor for State {
         _: String,
         _: NewTimestamp,
         _: NewTimestamp,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -600,7 +577,7 @@ impl filesystem::HostDescriptor for State {
         _: String,
         _: Resource<Descriptor>,
         _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -611,15 +588,11 @@ impl filesystem::HostDescriptor for State {
         _: String,
         _: OpenFlags,
         _: DescriptorFlags,
-    ) -> engine::Result<Result<Resource<Descriptor>, ErrorCode>> {
+    ) -> HostResult<Resource<Descriptor>, ErrorCode> {
         no_file()
     }
 
-    fn readlink_at(
-        &mut self,
-        _: Resource<Descriptor>,
-        _: String,
-    ) -> engine::Result<Result<String, ErrorCode>> {
+    fn readlink_at(&mut self, _: Resource<Descriptor>, _: String) -> HostResult<String, ErrorCode> {
         no_file()
     }
 
@@ -627,7 +600,7 @@ impl filesystem::HostDescriptor for State {
         &mut self,
         _: Resource<Descriptor>,
         _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -637,7 +610,7 @@ impl filesystem::HostDescriptor for State {
         _: String,
         _: Resource<Descriptor>,
         _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -646,15 +619,11 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: String,
         _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    ) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
-    fn unlink_file_at(
-        &mut self,
-        _: Resource<Descriptor>,
-        _: String,
-    ) -> engine::Result<Result<(), ErrorCode>> {
+    fn unlink_file_at(&mut self, _: Resource<Descriptor>, _: String) -> HostResult<(), ErrorCode> {
         no_file()
     }
 
@@ -669,7 +638,7 @@ impl filesystem::HostDescriptor for State {
     fn metadata_hash(
         &mut self,
         _: Resource<Descriptor>,
-    ) -> engine::Result<Result<MetadataHashValue, ErrorCode>> {
+    ) -> HostResult<MetadataHashValue, ErrorCode> {
         no_file()
     }
 
@@ -678,7 +647,7 @@ impl filesystem::HostDescriptor for State {
         _: Resource<Descriptor>,
         _: PathFlags,
         _: String,
-    ) -> engine::Result<Result<MetadataHashValue, ErrorCode>> {
+    ) -> HostResult<MetadataHashValue, ErrorCode> {
         no_file()
     }
 
@@ -692,7 +661,7 @@ impl filesystem::HostDirectoryEntryStream for State {
     fn read_directory_entry(
         &mut self,
         _: Resource<DirectoryEntryStream>,
-    ) -> engine::Result<Result<Option<DirectoryEntry>, ErrorCode>> {
+    ) -> HostResult<Option<DirectoryEntry>, ErrorCode> {
         no_file()
     }
 

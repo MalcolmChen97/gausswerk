@@ -17,7 +17,7 @@ use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{JobOutcome, Request, Values};
 
 use crate::bindings::gausswerk::plugin::requests::{Host, JobEnd};
-use crate::engine::{Resource, Store};
+use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, span};
 use crate::{Shader, engine};
 
@@ -107,26 +107,21 @@ impl RequestState {
 }
 
 impl Host for State {
-    fn ask_hits(&mut self, filter: Resource<Shader>) -> engine::Result<Result<u64, String>> {
+    fn ask_hits(&mut self, filter: Resource<Shader>) -> HostResult<u64> {
         let (source, params) = crate::shader_parts(self.table.get(&filter)?.clone());
         Ok(self
             .requests
             .push(Request::Hits(ShaderFilter { source, params })))
     }
 
-    fn ask_values(&mut self, shader: Resource<Shader>) -> engine::Result<Result<u64, String>> {
+    fn ask_values(&mut self, shader: Resource<Shader>) -> HostResult<u64> {
         let (source, params) = crate::shader_parts(self.table.get(&shader)?.clone());
         Ok(self
             .requests
             .push(Request::Values(ShaderValues { source, params })))
     }
 
-    fn hits(
-        &mut self,
-        id: u64,
-        start: u32,
-        count: u32,
-    ) -> engine::Result<Result<Vec<u32>, String>> {
+    fn hits(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<u32>> {
         Ok(match self.requests.answer(id) {
             Ok(Answered::Hits(hits)) => Ok(hits[span(start, count, hits.len())].to_vec()),
             Ok(other) => Err(other.not_for(id, "hits")),
@@ -134,12 +129,7 @@ impl Host for State {
         })
     }
 
-    fn values(
-        &mut self,
-        id: u64,
-        start: u32,
-        count: u32,
-    ) -> engine::Result<Result<Vec<f32>, String>> {
+    fn values(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<f32>> {
         Ok(match self.requests.answer(id) {
             Ok(Answered::Values(Ok(values))) => {
                 Ok(values[span(start, count, values.len())].to_vec())
@@ -150,7 +140,7 @@ impl Host for State {
         })
     }
 
-    fn job_ended(&mut self, id: u64) -> engine::Result<Result<JobEnd, String>> {
+    fn job_ended(&mut self, id: u64) -> HostResult<JobEnd> {
         Ok(match self.requests.answer(id) {
             Ok(Answered::Job(outcome, _)) => Ok(match outcome {
                 JobOutcome::Done(message) => JobEnd::Done(message.clone()),
@@ -164,12 +154,7 @@ impl Host for State {
         })
     }
 
-    fn job_result(
-        &mut self,
-        id: u64,
-        start: u32,
-        count: u32,
-    ) -> engine::Result<Result<Vec<u8>, String>> {
+    fn job_result(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<u8>> {
         Ok(match self.requests.answer(id) {
             Ok(Answered::Job(_, result)) => Ok(result[span(start, count, result.len())].to_vec()),
             Ok(other) => Err(other.not_for(id, "a job's end")),
@@ -194,8 +179,8 @@ impl Answered {
 /// [`take`], unless the call fails.
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> engine::Result<Result<R, String>>,
-) -> engine::Result<Result<R, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let state = &mut store.data_mut().requests;
     state.open = true;
     state.asked.clear();

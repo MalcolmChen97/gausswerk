@@ -9,7 +9,7 @@ use gw_plugin_api::CommandAction;
 use crate::bindings::gausswerk::plugin::widgets::{
     Host, HostCommandAction, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
 };
-use crate::engine::{self, Resource, format_err};
+use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
 mod checks;
@@ -347,7 +347,7 @@ fn setting(
     handle: &Resource<WidgetHandle>,
     setter: &str,
     set: impl FnOnce(&mut WidgetKind) -> Option<Result<(), String>>,
-) -> engine::Result<Result<(), String>> {
+) -> HostResult {
     let Some(widget) = state.ui.widget(handle)? else {
         return Ok(Ok(()));
     };
@@ -569,7 +569,7 @@ impl HostWidget for State {
         widget: Resource<WidgetHandle>,
         min: Option<f64>,
         max: Option<f64>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         setting(self, &widget, "set-range", |kind| match kind {
             WidgetKind::Number(n) => {
                 (n.min, n.max) = (min, max);
@@ -579,22 +579,14 @@ impl HostWidget for State {
         })
     }
 
-    fn set_speed(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        speed: f64,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_speed(&mut self, widget: Resource<WidgetHandle>, speed: f64) -> HostResult {
         setting(self, &widget, "set-speed", |kind| match kind {
             WidgetKind::Number(n) => Some(positive("speed", speed).map(|s| n.speed = s)),
             _ => None,
         })
     }
 
-    fn set_step(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        step: f64,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_step(&mut self, widget: Resource<WidgetHandle>, step: f64) -> HostResult {
         setting(self, &widget, "set-step", |kind| {
             let field = match kind {
                 WidgetKind::Number(n) => &mut n.step,
@@ -605,11 +597,7 @@ impl HostWidget for State {
         })
     }
 
-    fn set_decimals(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        decimals: u32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_decimals(&mut self, widget: Resource<WidgetHandle>, decimals: u32) -> HostResult {
         setting(self, &widget, "set-decimals", |kind| {
             let field = match kind {
                 WidgetKind::Number(n) => &mut n.decimals,
@@ -626,11 +614,7 @@ impl HostWidget for State {
         })
     }
 
-    fn set_suffix(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        suffix: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_suffix(&mut self, widget: Resource<WidgetHandle>, suffix: String) -> HostResult {
         setting(self, &widget, "set-suffix", |kind| {
             match kind {
                 WidgetKind::Number(n) => n.suffix = suffix,
@@ -641,11 +625,7 @@ impl HostWidget for State {
         })
     }
 
-    fn set_logarithmic(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        on: bool,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_logarithmic(&mut self, widget: Resource<WidgetHandle>, on: bool) -> HostResult {
         setting(self, &widget, "set-logarithmic", |kind| match kind {
             WidgetKind::Slider(s) => {
                 s.logarithmic = on;
@@ -655,11 +635,7 @@ impl HostWidget for State {
         })
     }
 
-    fn set_rows(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        rows: u32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_rows(&mut self, widget: Resource<WidgetHandle>, rows: u32) -> HostResult {
         setting(self, &widget, "set-rows", |kind| {
             if !(1..=100).contains(&rows) {
                 return matches!(kind, WidgetKind::TextInput(_) | WidgetKind::TextArea(_))
@@ -685,7 +661,7 @@ impl HostWidget for State {
         name: String,
         points: Vec<(f64, f64)>,
         color: Option<Rgb>,
-    ) -> engine::Result<Result<(), String>> {
+    ) -> HostResult {
         let picked = SERIES_COLORS[self.ui.series % SERIES_COLORS.len()];
         let result = setting(self, &widget, "add-series", |kind| match kind {
             WidgetKind::Plot(plot) => {
@@ -704,12 +680,7 @@ impl HostWidget for State {
         Ok(result)
     }
 
-    fn set_axes(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        x: String,
-        y: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_axes(&mut self, widget: Resource<WidgetHandle>, x: String, y: String) -> HostResult {
         setting(self, &widget, "set-axes", |kind| match kind {
             WidgetKind::Plot(plot) => {
                 (plot.x_label, plot.y_label) = (x, y);
@@ -719,11 +690,7 @@ impl HostWidget for State {
         })
     }
 
-    fn set_height(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        height: f32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_height(&mut self, widget: Resource<WidgetHandle>, height: f32) -> HostResult {
         setting(self, &widget, "set-height", |kind| match kind {
             WidgetKind::Plot(plot) => Some(match height > 0.0 && height <= 1000.0 {
                 true => {
@@ -819,7 +786,7 @@ impl Host for State {
         width: u32,
         height: u32,
         rgba: Vec<u8>,
-    ) -> engine::Result<Result<Resource<Picture>, String>> {
+    ) -> HostResult<Resource<Picture>> {
         let sides = 1..=MAX_IMAGE_SIDE;
         if !sides.contains(&width) || !sides.contains(&height) {
             return Ok(Err(format!(

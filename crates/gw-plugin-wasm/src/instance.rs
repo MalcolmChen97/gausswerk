@@ -28,7 +28,7 @@ use crate::calls::Calls;
 use crate::calls::Marking;
 #[cfg(not(wcmp))]
 use crate::deadline;
-use crate::engine::{Resource, ResourceTable, Store};
+use crate::engine::{HostResult, Resource, ResourceTable, Store};
 use crate::host::{Lent, LentDocument, Seen, State};
 use crate::registry::{Change, Looks, MenuLook, ToolLook, ToolSpec};
 #[cfg(not(wcmp))]
@@ -169,7 +169,7 @@ impl Template {
     pub(crate) fn file_call(
         &self,
         file: crate::format::FileState,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> crate::engine::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult,
     ) -> Result<crate::format::FileState, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
         self.fresh_call(|store, instance| {
@@ -186,7 +186,7 @@ impl Template {
     pub(crate) fn mesh_call<R>(
         &self,
         setup: impl FnOnce(&mut State),
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> crate::engine::Result<Result<(), String>>,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult,
         take: impl FnOnce(&mut State) -> R,
     ) -> Result<R, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
@@ -204,14 +204,11 @@ impl Template {
     #[cfg(not(wcmp))]
     fn fresh_call<R>(
         &self,
-        f: impl FnOnce(
-            &mut Store<State>,
-            &wasmtime::component::Instance,
-        ) -> crate::engine::Result<Result<R, String>>,
+        f: impl FnOnce(&mut Store<State>, &wasmtime::component::Instance) -> HostResult<R>,
     ) -> Result<R, String> {
         // A closure, so `?` can be used on wasmtime's errors inside it, and
         // they be turned into messages in one place below.
-        let run = || -> crate::engine::Result<Result<R, String>> {
+        let run = || -> HostResult<R> {
             let mut store = self.store();
             deadline(&mut store, ticks(self.limits.file_time));
             let instance = self.pre.instantiate(&mut store)?;
@@ -353,12 +350,8 @@ pub(crate) type Outgoing = Box<dyn FnOnce(&Calls, Option<&Lent>)>;
 /// What a call into a tool does on the plugin's thread: `input`,
 /// `picked`, `gizmo-moved`, `command` or `set-option`, with its
 /// arguments moved in.
-pub(crate) type ToolCall = dyn FnOnce(
-        &mut Store<State>,
-        &tools::Guest,
-        Resource<LentDocument>,
-    ) -> crate::engine::Result<Result<(), String>>
-    + Send;
+pub(crate) type ToolCall =
+    dyn FnOnce(&mut Store<State>, &tools::Guest, Resource<LentDocument>) -> HostResult + Send;
 
 impl Instance {
     /// Why the plugin was switched off, if it was.
@@ -430,10 +423,7 @@ impl Instance {
         &self,
         ticks: u64,
         on_doc: bool,
-        f: impl FnOnce(
-            &mut Running,
-            Resource<LentDocument>,
-        ) -> crate::engine::Result<Result<R, CallError>>
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> HostResult<R, CallError>
         + Send
         + 'static,
     ) -> Pending<Result<R, CallError>> {
@@ -495,12 +485,7 @@ impl Instance {
     /// it asked for.
     fn call_editing(
         &self,
-        f: impl FnOnce(
-            &mut Running,
-            Resource<LentDocument>,
-        ) -> crate::engine::Result<Result<(), String>>
-        + Send
-        + 'static,
+        f: impl FnOnce(&mut Running, Resource<LentDocument>) -> HostResult + Send + 'static,
         deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
     ) {
         self.changed();
@@ -887,7 +872,7 @@ fn marks_of(
     tool: &str,
     camera: Camera,
     doc: Resource<LentDocument>,
-) -> crate::engine::Result<Result<Option<Vec<crate::viewport::Mark>>, String>> {
+) -> HostResult<Option<Vec<crate::viewport::Mark>>> {
     lending(
         store,
         |state| state.view.camera = Some(camera),
@@ -904,8 +889,8 @@ fn marks_of(
 /// those drawn), or why they can't be drawn.
 fn painting(
     store: &mut Store<State>,
-    f: impl FnOnce(&mut Store<State>) -> crate::engine::Result<Result<(), String>>,
-) -> crate::engine::Result<Result<Option<Vec<Mark>>, String>> {
+    f: impl FnOnce(&mut Store<State>) -> HostResult,
+) -> HostResult<Option<Vec<Mark>>> {
     store.data_mut().view.painting.begin();
     let drawn = f(store);
     let marks = store.data_mut().view.painting.end();

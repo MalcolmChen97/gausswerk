@@ -13,7 +13,7 @@ use gw_plugin_api::{SplatFile, SplatFormat};
 use crate::bindings::gausswerk::plugin::splat_io::{
     Host, HostCloud, HostCloudBuilder, HostOutput, HostSource, Splats,
 };
-use crate::engine::{Resource, format_err};
+use crate::engine::{HostResult, Resource, format_err};
 use crate::host::{State, span};
 use crate::registry::FormatSpec;
 use crate::{Template, engine};
@@ -55,12 +55,7 @@ impl HostSource for State {
         Ok(lent_source(self)?.data.len() as u64)
     }
 
-    fn read(
-        &mut self,
-        _: Resource<LentSource>,
-        offset: u64,
-        length: u32,
-    ) -> engine::Result<Result<Vec<u8>, String>> {
+    fn read(&mut self, _: Resource<LentSource>, offset: u64, length: u32) -> HostResult<Vec<u8>> {
         if length > MAX_READ {
             return Ok(Err(format!("{length} bytes at once (at most {MAX_READ})")));
         }
@@ -186,7 +181,7 @@ fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> engine::Result<R> {
 impl Host for State {}
 
 impl HostCloudBuilder for State {
-    fn add(&mut self, _: Resource<Building>, splats: Splats) -> engine::Result<Result<(), String>> {
+    fn add(&mut self, _: Resource<Building>, splats: Splats) -> HostResult {
         Ok(self.file.add(splats))
     }
 
@@ -235,7 +230,7 @@ impl HostCloud for State {
 }
 
 impl HostOutput for State {
-    fn write(&mut self, _: Resource<Output>, bytes: Vec<u8>) -> engine::Result<Result<(), String>> {
+    fn write(&mut self, _: Resource<Output>, bytes: Vec<u8>) -> HostResult {
         Ok(self.file.write(&bytes))
     }
 
@@ -402,7 +397,7 @@ pub(crate) fn read_with(
     id: &str,
     data: &Arc<Vec<u8>>,
     room: usize,
-) -> engine::Result<Result<SplatFile, String>> {
+) -> HostResult<SplatFile> {
     store.data_mut().file = FileState::new(room);
     store.data_mut().source = Some(Source {
         name: String::new(),
@@ -431,7 +426,7 @@ pub(crate) fn write_with(
     cloud: &SplatCloud,
     antialiased: bool,
     room: usize,
-) -> engine::Result<Result<Vec<u8>, String>> {
+) -> HostResult<Vec<u8>> {
     store.data_mut().file = FileState {
         antialiased,
         ..FileState::new(room)

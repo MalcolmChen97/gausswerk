@@ -14,13 +14,13 @@ use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, Scr
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::engine;
-use crate::engine::{Resource, format_err};
+use crate::engine::{HostResult, Resource, format_err};
 use crate::gizmo::{self, GizmoHandle, Request};
 use crate::host::{self, State};
 use crate::viewport::Camera;
 
 impl tool_control::Host for State {
-    fn pick_surface(&mut self, (x, y): (f32, f32), tag: u32) -> engine::Result<Result<(), String>> {
+    fn pick_surface(&mut self, (x, y): (f32, f32), tag: u32) -> HostResult {
         let change = match (&self.view.input, &self.tool.pick) {
             (Some(input), _) => !matches!(
                 input.kind,
@@ -45,11 +45,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn stroke(
-        &mut self,
-        shape: ScreenShape,
-        mode: WitMode,
-    ) -> engine::Result<Result<Resource<StrokeStep>, String>> {
+    fn stroke(&mut self, shape: ScreenShape, mode: WitMode) -> HostResult<Resource<StrokeStep>> {
         let state = &mut self.tool;
         if !state.open {
             return Ok(Err(NOT_NOW.into()));
@@ -70,10 +66,7 @@ impl tool_control::Host for State {
         Ok(Ok(Resource::new_own(state.strokes)))
     }
 
-    fn show_gizmo(
-        &mut self,
-        transform: GizmoTransform,
-    ) -> engine::Result<Result<Resource<GizmoHandle>, String>> {
+    fn show_gizmo(&mut self, transform: GizmoTransform) -> HostResult<Resource<GizmoHandle>> {
         let state = &mut self.tool;
         Ok(match state.gizmo_refused() {
             Some(why) => Err(why.into()),
@@ -84,7 +77,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn hide_gizmo(&mut self) -> engine::Result<Result<(), String>> {
+    fn hide_gizmo(&mut self) -> HostResult {
         let state = &mut self.tool;
         Ok(match state.gizmo_refused() {
             Some(why) => Err(why.into()),
@@ -95,7 +88,7 @@ impl tool_control::Host for State {
         })
     }
 
-    fn redraw(&mut self) -> engine::Result<Result<(), String>> {
+    fn redraw(&mut self) -> HostResult {
         let state = &mut self.tool;
         Ok(match state.open {
             true => {
@@ -129,10 +122,7 @@ impl tool_control::HostStrokeStep for State {
         Ok(())
     }
 
-    fn preview(
-        &mut self,
-        step: Resource<StrokeStep>,
-    ) -> engine::Result<Result<Resource<HitPreview>, String>> {
+    fn preview(&mut self, step: Resource<StrokeStep>) -> HostResult<Resource<HitPreview>> {
         let Some(stroke) = self.tool.stroke(&step)? else {
             return Ok(Err("another stroke was asked for since".into()));
         };
@@ -159,11 +149,7 @@ fn unit(what: &str, value: f32) -> Result<f32, String> {
 }
 
 impl tool_control::HostHitPreview for State {
-    fn set_color(
-        &mut self,
-        _: Resource<HitPreview>,
-        color: Option<(f32, f32, f32)>,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_color(&mut self, _: Resource<HitPreview>, color: Option<(f32, f32, f32)>) -> HostResult {
         let paint = &mut self.tool.preview()?.paint;
         let Some((r, g, b)) = color else {
             paint.recolor = false;
@@ -179,38 +165,22 @@ impl tool_control::HostHitPreview for State {
         Ok(Ok(()))
     }
 
-    fn set_mode(
-        &mut self,
-        _: Resource<HitPreview>,
-        mode: String,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_mode(&mut self, _: Resource<HitPreview>, mode: String) -> HostResult {
         let paint = &mut self.tool.preview()?.paint;
         Ok(crate::edit::paint::paint_mode_named(&mode).map(|mode| paint.mode = mode))
     }
 
-    fn set_strength(
-        &mut self,
-        _: Resource<HitPreview>,
-        strength: f32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_strength(&mut self, _: Resource<HitPreview>, strength: f32) -> HostResult {
         let paint = &mut self.tool.preview()?.paint;
         Ok(unit("strength", strength).map(|v| paint.strength = v))
     }
 
-    fn set_flatten(
-        &mut self,
-        _: Resource<HitPreview>,
-        flatten: f32,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_flatten(&mut self, _: Resource<HitPreview>, flatten: f32) -> HostResult {
         let paint = &mut self.tool.preview()?.paint;
         Ok(unit("flatten", flatten).map(|v| paint.flatten = v))
     }
 
-    fn set_opacity(
-        &mut self,
-        _: Resource<HitPreview>,
-        opacity: Option<f32>,
-    ) -> engine::Result<Result<(), String>> {
+    fn set_opacity(&mut self, _: Resource<HitPreview>, opacity: Option<f32>) -> HostResult {
         let paint = &mut self.tool.preview()?.paint;
         let Some(opacity) = opacity else {
             paint.set_opacity = false;
@@ -257,7 +227,7 @@ impl tool_control::HostSurfacePick for State {
         &mut self,
         _: Resource<LentPick>,
         radius: f32,
-    ) -> engine::Result<Result<Resource<SurfaceFitHandle>, String>> {
+    ) -> HostResult<Resource<SurfaceFitHandle>> {
         let Some(at) = lent_pick(self)?.1 else {
             return Ok(Err("Nothing solid there".into()));
         };
