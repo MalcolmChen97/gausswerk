@@ -1,4 +1,8 @@
-use gw_plugin_api::gw_core::{Document, SelectionMode, SplatState, assert_edit_undoes};
+use gw_plugin_api::glam::Quat;
+use gw_plugin_api::gw_core::{
+    Document, SelectionMode, SplatCloud, SplatState, SplatValues, StateChange as Change,
+    assert_edit_undoes,
+};
 
 use super::*;
 

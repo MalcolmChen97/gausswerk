@@ -1,7 +1,10 @@
+use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use gw_plugin_api::Plugin as _;
 
 use super::super::tests::DroppedPath;
+use super::handling::take_plugins;
 use super::*;
 
 fn set(keys: &[&str]) -> BTreeSet<String> {

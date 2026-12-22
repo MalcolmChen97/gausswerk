@@ -694,7 +694,7 @@ impl HostMenuItem for State {
         item: Resource<MenuItemHandle>,
         icon: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some(icon) = crate::tool::icon_named(&icon) else {
+        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         let spec = self.registry.menu_spec(&item)?;
@@ -739,7 +739,7 @@ impl HostPanel for State {
         panel: Resource<PanelHandle>,
         icon: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some(icon) = crate::tool::icon_named(&icon) else {
+        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         let spec = self.registry.panel_spec(&panel)?;
@@ -830,7 +830,7 @@ impl HostTool for State {
         tool: Resource<ToolHandle>,
         icon: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some(icon) = crate::tool::icon_named(&icon) else {
+        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.icon = icon))
@@ -850,7 +850,8 @@ impl HostTool for State {
         tool: Resource<ToolHandle>,
         key: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some(letter) = crate::tool::letter_key(&key).filter(|_| key.len() == 1 && key != "d")
+        let Some(letter) =
+            crate::tool::keys::letter_key(&key).filter(|_| key.len() == 1 && key != "d")
         else {
             return Ok(Err(format!(
                 "no shortcut {key:?} (a letter, a to z, but d)"
@@ -883,7 +884,7 @@ impl HostTool for State {
         key: String,
         does: String,
     ) -> engine::Result<Result<(), String>> {
-        let Some((egui_key, name)) = crate::tool::tool_key(&key) else {
+        let Some((egui_key, name)) = crate::tool::keys::tool_key(&key) else {
             return Ok(Err(format!("no key {key:?} for tools")));
         };
         Ok(self.registry.tool_spec(&tool)?.map(|spec| {

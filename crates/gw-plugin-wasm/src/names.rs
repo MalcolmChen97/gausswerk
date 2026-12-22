@@ -156,7 +156,7 @@ fn made_sets() -> Vec<Set> {
         )
         .collect();
     // A key named by a symbol or digit takes egui's name for it.
-    let keys = crate::tool::KEYS
+    let keys = crate::tool::keys::KEYS
         .iter()
         .map(|&(name, key)| {
             let alias = identifier(name)

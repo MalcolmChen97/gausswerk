@@ -15,16 +15,17 @@
 //! made, and the app says why.
 
 use gw_plugin_api::Message;
-use gw_plugin_api::glam::{Mat4, Quat, Vec3};
+use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
-use gw_plugin_api::gw_core::{
-    Edit, LayerChange, NewLayer, SplatCloud, SplatValues, Splats as Which, StateChange as Change,
-    Trs, UpAxis,
-};
+use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Splats as Which, Trs, UpAxis};
 
+use self::checks::{
+    check_sh, checked, floats, into_cloud, rotation_from, rows_within, set_size, size, vector,
+    within,
+};
 use crate::bindings::gausswerk::plugin::editing::{Host, HostPaint, HostStep, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::selecting;
@@ -44,6 +45,7 @@ pub(crate) struct Labeled {
     pub edit: Edit,
 }
 
+mod checks;
 #[cfg(wire)]
 mod wire_impls;
 
@@ -865,185 +867,6 @@ impl State {
         Ok(layer
             .and_then(make)
             .and_then(|edit| self.edit.push(label, edit, bytes)))
-    }
-}
-
-/// `list` as `N` finite values, named `name` in what's wrong.
-fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> {
-    let values: [f32; N] = list
-        .try_into()
-        .map_err(|_| format!("{} values in `{name}` ({N} expected)", list.len()))?;
-    match values.iter().all(|v| v.is_finite()) {
-        true => Ok(values),
-        false => Err(format!("`{name}` has values that aren't finite")),
-    }
-}
-
-/// `v`, if it's finite; named `name` in what's wrong.
-fn vector(name: &str, v: Vector) -> Result<Vec3, String> {
-    let v = Vec3::from(v);
-    match v.is_finite() {
-        true => Ok(v),
-        false => Err(format!("`{name}` has values that aren't finite")),
-    }
-}
-
-/// The rotation a quaternion w, x, y, z is, normalized.
-fn rotation_from((w, x, y, z): Quaternion) -> Result<Quat, String> {
-    let q = Quat::from_xyzw(x, y, z, w);
-    let length = q.length();
-    if !(length > 1e-12 && length.is_finite()) {
-        return Err("a rotation of zero length".into());
-    }
-    Ok(q / length)
-}
-
-impl From<StateChange> for Change {
-    fn from(change: StateChange) -> Self {
-        match change {
-            StateChange::Delete => Self::Delete,
-            StateChange::Hide => Self::Hide,
-            StateChange::Unhide => Self::Unhide,
-            StateChange::Lock => Self::Lock,
-            StateChange::Unlock => Self::Unlock,
-        }
-    }
-}
-
-/// `indices` but those past `len`.
-fn within(mut indices: Vec<u32>, len: usize) -> Vec<u32> {
-    indices.retain(|&i| (i as usize) < len);
-    indices
-}
-
-/// The bytes `set` holds.
-fn set_size(set: &SplatSet) -> usize {
-    match set {
-        SplatSet::Indices(list) | SplatSet::Mask(list) => size_of_val(&list[..]),
-        _ => 0,
-    }
-}
-
-/// `indices` and their rows of `values`, but those past `len`.
-fn rows_within(indices: Vec<u32>, values: SplatValues, len: usize) -> (Vec<u32>, SplatValues) {
-    if indices.iter().all(|&i| (i as usize) < len) {
-        return (indices, values);
-    }
-    let keep: Vec<bool> = indices.iter().map(|&i| (i as usize) < len).collect();
-    fn rows<T: Copy>(list: Option<Vec<T>>, keep: &[bool], each: usize) -> Option<Vec<T>> {
-        list.map(|list| {
-            list.chunks(each.max(1))
-                .zip(keep)
-                .filter(|(_, k)| **k)
-                .flat_map(|(row, _)| row.iter().copied())
-                .collect()
-        })
-    }
-    let n = values.sh_rest_count;
-    let values = SplatValues {
-        positions: rows(values.positions, &keep, 1),
-        scales: rows(values.scales, &keep, 1),
-        rotations: rows(values.rotations, &keep, 1),
-        opacities: rows(values.opacities, &keep, 1),
-        sh_dc: rows(values.sh_dc, &keep, 1),
-        // A splat's coefficients are a row of `n`; none if there are none.
-        sh_rest: values.sh_rest.map(|rest| match n {
-            0 => rest,
-            n => rows(Some(rest), &keep, n).unwrap_or_default(),
-        }),
-        sh_rest_count: n,
-    };
-    (within(indices, len), values)
-}
-
-/// The bytes `splats` holds.
-fn size(splats: &Splats) -> usize {
-    let lists = [
-        &splats.positions,
-        &splats.scales,
-        &splats.rotations,
-        &splats.opacities,
-        &splats.colors,
-        &splats.sh_rest,
-    ];
-    lists.iter().map(|l| size_of_val(&l[..])).sum()
-}
-
-fn check_sh(sh: usize) -> Result<(), String> {
-    match [0, 9, 24, 45].contains(&sh) {
-        true => Ok(()),
-        false => Err(format!(
-            "{sh} higher SH coefficients per splat (0, 9, 24 or 45 expected)"
-        )),
-    }
-}
-
-/// `splats` as values for `n` splats with `sh` higher SH coefficients
-/// each, or (unless `full`) none of some, if they are; its rotations
-/// normalized. Checked here as well as when made, so that the plugin hears
-/// what's wrong from the call that asked.
-fn checked(splats: Splats, n: usize, sh: usize, full: bool) -> Result<SplatValues, String> {
-    // Each list as `N`-value items, if it has any.
-    fn items<const N: usize>(
-        name: &str,
-        list: Vec<f32>,
-        n: usize,
-        full: bool,
-    ) -> Result<Option<Vec<[f32; N]>>, String> {
-        Ok(flat(name, list, n, N, full)?.map(|list| list.as_chunks().0.to_vec()))
-    }
-    // `as_chunks` (above) views a flat list as `[f32; N]` items.
-    fn flat(
-        name: &str,
-        list: Vec<f32>,
-        n: usize,
-        each: usize,
-        full: bool,
-    ) -> Result<Option<Vec<f32>>, String> {
-        if list.is_empty() && !(full && each > 0) {
-            return Ok(None);
-        }
-        if list.len() != each * n {
-            return Err(format!(
-                "{} values in `{name}` for {n} splats ({each} each)",
-                list.len()
-            ));
-        }
-        if !list.iter().all(|v| v.is_finite()) {
-            return Err(format!("`{name}` has values that aren't finite"));
-        }
-        Ok(Some(list))
-    }
-    let mut rotations = items::<4>("rotations", splats.rotations, n, full)?;
-    for q in rotations.iter_mut().flatten() {
-        let length = q.iter().map(|c| c * c).sum::<f32>().sqrt();
-        if !(length > 1e-12 && length.is_finite()) {
-            return Err("a rotation of zero length".into());
-        }
-        *q = q.map(|c| c / length);
-    }
-    Ok(SplatValues {
-        positions: items("positions", splats.positions, n, full)?,
-        scales: items("scales", splats.scales, n, full)?,
-        rotations,
-        opacities: flat("opacities", splats.opacities, n, 1, full)?,
-        sh_dc: items("colors", splats.colors, n, full)?,
-        sh_rest: flat("sh-rest", splats.sh_rest, n, sh, full)?,
-        sh_rest_count: sh,
-    })
-}
-
-/// The `n` splats of `values`, every value there.
-fn into_cloud(values: SplatValues, n: usize) -> SplatCloud {
-    SplatCloud {
-        positions: values.positions.unwrap_or_default(),
-        scales: values.scales.unwrap_or_default(),
-        rotations: values.rotations.unwrap_or_default(),
-        opacities: values.opacities.unwrap_or_default(),
-        sh_dc: values.sh_dc.unwrap_or_default(),
-        sh_rest: values.sh_rest.unwrap_or_default(),
-        sh_rest_count: values.sh_rest_count,
-        ..SplatCloud::with_capacity(n, 0)
     }
 }
 

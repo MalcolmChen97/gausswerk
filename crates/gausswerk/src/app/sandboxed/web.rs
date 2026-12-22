@@ -24,11 +24,13 @@ use eframe::egui;
 use gw_plugin_wasm::{CallMarks, PluginHost, Prepared, WasmPlugin, why};
 use wasm_bindgen_futures::spawn_local;
 
+use super::super::GausswerkApp;
 use super::super::plugins::BuiltIn;
 use super::super::toasts::Notice;
+use super::handling::take_plugins;
 use super::{
-    Decided, GausswerkApp, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
-    built_in_path, cant_load, couldnt_start, keys, new_host, not_a_plugin, take_plugins,
+    Decided, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
+    built_in_path, cant_load, couldnt_start, keys, new_host, not_a_plugin,
 };
 
 /// What a future came to, for the app to act on.
