@@ -515,7 +515,8 @@ fn a_failed_run_says_so_in_its_panel_and_a_toast() {
     assert_eq!(harness.query_all_by_label(said).count(), 2);
     harness.get_by_label("Try again Enter");
     assert!(harness.query_by_label("Adjust").is_none());
-    assert_eq!(harness.state().toasts.messages(), [said]);
+    let kept = [(gw_plugin_api::Notice::Error, said.into())];
+    assert_eq!(harness.state().toasts.messages(), kept);
     assert_eq!(doc(&harness).layers().len(), 1);
     shot(&mut harness, "command_failed");
 

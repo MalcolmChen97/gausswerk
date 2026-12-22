@@ -13,7 +13,7 @@ use eframe::egui;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Base, SplatCloud};
-use gw_plugin_api::{MeshFormat, ProjectFormat, Scene, SplatFormat, WriteSeek};
+use gw_plugin_api::{MeshFormat, Message, ProjectFormat, Scene, SplatFormat, WriteSeek};
 pub(crate) use gw_plugin_kit::formats::FileFormats as Formats;
 use gw_plugin_kit::formats::Reader;
 
@@ -59,11 +59,11 @@ pub(crate) struct Loaded {
 /// empty one means the user cancelled.
 pub(crate) enum FileResult {
     // Boxed: a `Loaded` is big, and results wait in a channel.
-    Loaded(Result<Box<Loaded>, String>),
-    Saved(Result<String, String>),
+    Loaded(Result<Box<Loaded>, Message>),
+    Saved(Result<String, Message>),
     /// A project was saved (natively, the full path), of the document as it
     /// was then.
-    ProjectSaved(Base, Result<String, String>),
+    ProjectSaved(Base, Result<String, Message>),
 }
 
 /// What a file being written holds, which says how its end is told.
@@ -77,7 +77,7 @@ pub(crate) enum SaveOf {
 
 impl SaveOf {
     /// The end of the save, for [`Loader::poll`] to return.
-    fn done(self, result: Result<String, String>) -> FileResult {
+    fn done(self, result: Result<String, Message>) -> FileResult {
         match self {
             Self::Export => FileResult::Saved(result),
             Self::Project(base) => FileResult::ProjectSaved(base, result),
@@ -172,7 +172,7 @@ fn read_with_formats(
     bytes: &Arc<Vec<u8>>,
     resolve: gw_io::Resolver,
     formats: &Formats,
-) -> Result<Content, String> {
+) -> Result<Content, Message> {
     match formats.reader_for(name, bytes) {
         Some(Reader::Splats(format)) => {
             let mut file = format.read_shared(Arc::clone(bytes))?;
@@ -191,29 +191,54 @@ fn read_with_formats(
             }
             Ok(Content::Mesh(file))
         }
-        Some(Reader::Project(format)) => format.read(bytes, resolve).map(|mut scene| {
+        Some(Reader::Project(format)) => {
+            let mut scene = format.read(bytes, resolve)?;
             // A format that kept a share of the document leaves it as it
             // is (`open_project` then refuses it).
             if let Some(doc) = Arc::get_mut(&mut scene.document) {
                 let order = doc.morton_order();
                 doc.permute_splats(&order);
             }
-            Content::Project {
+            Ok(Content::Project {
                 scene: Box::new(scene),
                 native: is_native(&**format),
-            }
-        }),
+            })
+        }
         None => {
             let supported: Vec<String> = formats
                 .readable_extensions()
                 .iter()
                 .map(|e| format!(".{e}"))
                 .collect();
-            Err(format!(
-                "unknown file type (supported: {})",
-                supported.join(", ")
-            ))
+            let supported = format!("Supported: {}", supported.join(", "));
+            Err(Message::new("unknown file type").with_details(supported))
         }
+    }
+}
+
+/// What failing to `verb` ("open", "save") the file at `path` says: its name
+/// and why in the headline; its whole path and the system's error code, where
+/// there are any, under Details.
+fn file_error(verb: &str, path: &str, error: impl Into<Message>) -> Message {
+    let error = error.into();
+    // As `std::io::Error` writes its code, at the end.
+    let why = match error.text.rfind(" (os error ") {
+        Some(at) if error.text.ends_with(')') => &error.text[..at],
+        _ => &error.text,
+    };
+    let name = base_name(path);
+    let text = format!("Couldn't {verb} {name}: {}.", why.trim_end_matches('.'));
+    let mut details = Vec::new();
+    if name != path {
+        details.push(path.to_owned());
+    }
+    if why != error.text {
+        details.push(error.text.clone());
+    }
+    details.extend(error.details);
+    Message {
+        text,
+        details: (!details.is_empty()).then(|| details.join("\n")),
     }
 }
 
@@ -233,7 +258,7 @@ fn parse(
     let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
         gw_io::read_environment(&name, bytes)
             .map(Content::Environment)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string().into())
     } else {
         read_with_formats(&name, path, bytes, resolve, formats)
     };
@@ -242,17 +267,18 @@ fn parse(
         Ok(Content::Environment(_)) => LoadMode::Environment,
         _ => mode,
     };
+    let whole = path.map_or_else(|| name.clone(), |p| p.display().to_string());
     FileResult::Loaded(
         content
             .map(|content| {
                 Box::new(Loaded {
-                    name: name.clone(),
+                    name,
                     path: None,
                     content,
                     mode,
                 })
             })
-            .map_err(|e| format!("{name}: {e}")),
+            .map_err(|e| file_error("open", &whole, e)),
     )
 }
 
@@ -293,7 +319,10 @@ fn parse_in_background(
     finish: impl FnOnce(Vec<FileResult>) -> Vec<FileResult> + Send + 'static,
 ) {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
-    let crash_message = format!("{}: the reader crashed", names.join(", "));
+    let crash_message = Message::new(format!(
+        "Couldn't open {}: the reader crashed.",
+        names.join(", ")
+    ));
     let crash_tx = tx.clone();
     // Shared with the formats: a sandboxed plugin's may read on its own
     // worker, and keep a file after this stops waiting for it.
@@ -387,7 +416,7 @@ impl Loader {
             let result = bytes
                 .and_then(|bytes| download(&name, &bytes))
                 .map(|()| name.clone())
-                .map_err(|e| format!("{name}: {e}"));
+                .map_err(|e| file_error("save", &name, e));
             let _ = self.tx.send((Some(id), of.done(result)));
         }
         #[cfg(target_arch = "wasm32")]
@@ -397,7 +426,7 @@ impl Loader {
                 self.pending += 1;
                 let _ = self
                     .tx
-                    .send((None, FileResult::Saved(Err(format!("{name}: {e}")))));
+                    .send((None, FileResult::Saved(Err(file_error("save", &name, e)))));
             }
         }
         let (save, result) = self.rx.try_recv().ok()?;
@@ -409,7 +438,7 @@ impl Loader {
     }
 
     /// Reports `message` as a failed load.
-    fn fail(&mut self, message: String) {
+    fn fail(&mut self, message: Message) {
         self.pending += 1;
         let _ = self.tx.send((None, FileResult::Loaded(Err(message))));
     }
@@ -458,7 +487,7 @@ impl Loader {
         wasm_bindgen_futures::spawn_local(async move {
             let Some(picked) = dialog.pick_files().await else {
                 // Cancelled; report nothing but still balance `pending`.
-                let _ = tx.send((None, FileResult::Loaded(Err(String::new()))));
+                let _ = tx.send((None, FileResult::Loaded(Err(Message::default()))));
                 ctx.request_repaint();
                 return;
             };
@@ -477,9 +506,9 @@ impl Loader {
     #[cfg(target_arch = "wasm32")]
     fn batch_result(mut results: Vec<FileResult>) -> FileResult {
         if results.is_empty() {
-            return FileResult::Loaded(
-                Err("No splat, mesh or environment file among those".into()),
-            );
+            return FileResult::Loaded(Err(
+                "No splat, mesh or environment file among those.".into()
+            ));
         }
         // Only one result fits the job counted for the dialog; the others
         // are rare (several scenes picked at once) and reported as one.
@@ -510,7 +539,8 @@ impl Loader {
             || path.display().to_string(),
             |n| n.to_string_lossy().into_owned(),
         );
-        let crash_message = format!("{name}: the reader crashed");
+        let whole = path.display().to_string();
+        let crash_message = file_error("open", &whole, "the reader crashed");
         let read = move || {
             let dir = path
                 .parent()
@@ -534,7 +564,7 @@ impl Loader {
                         result => result,
                     }
                 }
-                Err(e) => FileResult::Loaded(Err(format!("{name}: {e}"))),
+                Err(e) => FileResult::Loaded(Err(file_error("open", &whole, e.to_string()))),
             };
             let _ = tx.send((None, result));
         };
@@ -562,7 +592,7 @@ impl Loader {
                 }
             }
             if !any {
-                self.fail("No splat, mesh or environment file among the dropped files".into());
+                self.fail("No splat, mesh or environment file among the dropped files.".into());
             }
         }
 
@@ -574,7 +604,7 @@ impl Loader {
                 .filter(|f| is_primary(&name(f), &self.formats))
                 .count();
             if primaries == 0 {
-                self.fail("No splat, mesh or environment file among the dropped files".into());
+                self.fail("No splat, mesh or environment file among the dropped files.".into());
                 return;
             }
             self.pending += primaries;
@@ -599,7 +629,8 @@ impl Loader {
                     primaries,
                     move |mut results| {
                         // Balance `pending` if some file had no data.
-                        results.resize_with(primaries, || FileResult::Loaded(Err(String::new())));
+                        results
+                            .resize_with(primaries, || FileResult::Loaded(Err(Message::default())));
                         results
                     },
                 );
@@ -731,7 +762,7 @@ impl Loader {
             let result = written
                 .unwrap_or_else(|_| Err("the format failed (it panicked)".into()))
                 .map(|()| name.clone())
-                .map_err(|e| format!("{name}: {e}"));
+                .map_err(|e| file_error("save", &name, e));
             let _ = tx.send((Some(id), of.done(result)));
             ctx.request_repaint();
         });
@@ -957,16 +988,39 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("m.panics");
         std::fs::write(&path, b"").unwrap();
+        let whole = path.display().to_string();
         let mut registry = gw_plugin_api::Registry::default();
         registry.register_mesh_format(Panics);
         let mut loader = Loader::new(Formats::of(&registry));
         loader.load_path(&egui::Context::default(), path, LoadMode::Import);
         match wait(&mut loader) {
-            FileResult::Loaded(Err(message)) => assert_eq!(message, "m.panics: the reader crashed"),
+            FileResult::Loaded(Err(message)) => {
+                assert_eq!(message.text, "Couldn't open m.panics: the reader crashed.");
+                // Where it is.
+                assert_eq!(message.details, Some(whole));
+            }
             _ => panic!("not an error"),
         }
         assert!(!loader.is_busy());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The system's error code and the file's folder are details; the name
+    /// and the reason are the headline.
+    #[test]
+    fn a_file_errors_headline_leaves_out_codes_and_folders() {
+        let error = file_error("open", "scans/a.ply", "Access is denied. (os error 5)");
+        assert_eq!(error.text, "Couldn't open a.ply: Access is denied.");
+        assert_eq!(
+            error.details.as_deref(),
+            Some("scans/a.ply\nAccess is denied. (os error 5)")
+        );
+        let unknown = Message::new("unknown file type").with_details("Supported: .ply");
+        let error = file_error("open", "a.txt", unknown);
+        assert_eq!(error.text, "Couldn't open a.txt: unknown file type.");
+        assert_eq!(error.details.as_deref(), Some("Supported: .ply"));
+        // Nothing left out, no details.
+        assert_eq!(file_error("save", "a.ply", "disk full").details, None);
     }
 
     /// Polls `loader` until a result arrives.
@@ -1007,7 +1061,7 @@ mod tests {
         let FileResult::Saved(Err(msg)) = wait(&mut loader) else {
             panic!("not a failed save");
         };
-        assert!(msg.ends_with("disk full"), "{msg}");
+        assert_eq!(msg.text, "Couldn't save scene.spz: disk full.");
         assert!(loader.saves().is_empty() && !loader.is_busy());
         assert_eq!(std::fs::read(&target).unwrap(), b"good");
 

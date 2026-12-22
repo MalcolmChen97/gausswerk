@@ -65,7 +65,7 @@ fn notices(actions: &[ToolAction]) -> Vec<(Notice, &str)> {
     actions
         .iter()
         .filter_map(|a| match a {
-            ToolAction::Notify(notice, message) => Some((*notice, message.as_str())),
+            ToolAction::Notify(notice, message) => Some((*notice, message.text.as_str())),
             _ => None,
         })
         .collect()
@@ -140,7 +140,7 @@ fn a_plugin_asks_the_app_for_a_layer_a_tool_the_camera_and_a_notice() {
             "tool Some(\"gausswerk.select/box-select\")",
             "camera FrameSelection",
             "Move Right by [1, 0, 0]",
-            "Info: Asked the app",
+            "Warning: Asked the app\nIt does what was asked once this call returns",
         ]
     );
 }

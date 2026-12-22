@@ -56,7 +56,8 @@ pub use transform_gizmo_egui;
 
 pub use self::bake::{BakeFinish, BakeLightRequest, BakeRequest, BakeThen, RefineRequest};
 pub use self::context::{
-    Busy, EditorContext, Notice, OpenMode, OverlayContext, ToolAction, ToolContext, ViewInfo,
+    Busy, EditorContext, Message, Notice, OpenMode, OverlayContext, ToolAction, ToolContext,
+    ViewInfo,
 };
 pub use self::file::{FileSink, FileTarget};
 pub use self::format::{

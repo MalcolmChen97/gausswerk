@@ -52,7 +52,9 @@ use glam::Mat4;
 use gw_core::environment::HdrImage;
 use gw_core::lighting::LightingSettings;
 use gw_core::{DepthLimit, Document, Edit, SplatCloud, UpAxis};
-use gw_plugin_api::{Answer, AppEvent, Asker, CameraMove, Registry, RequestId, ToolAction};
+use gw_plugin_api::{
+    Answer, AppEvent, Asker, CameraMove, Message, Registry, RequestId, ToolAction,
+};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
@@ -365,7 +367,8 @@ impl GausswerkApp {
                 FileResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
                 FileResult::ProjectSaved(base, result) => self.project_saved(base, result),
                 // An empty message means the dialog was cancelled.
-                FileResult::Loaded(Err(msg)) | FileResult::Saved(Err(msg)) if msg.is_empty() => {}
+                FileResult::Loaded(Err(msg)) | FileResult::Saved(Err(msg))
+                    if msg.text.is_empty() => {}
                 FileResult::Saved(Err(msg)) => self.save_failed(msg),
                 FileResult::Loaded(Err(msg)) => {
                     log::error!("{msg}");
@@ -494,7 +497,10 @@ impl GausswerkApp {
             self.toasts.status = format!("Environment: {}", image.name);
             self.new_scene.environment = Some(image);
         } else if let Some(why) = self.busy().why_no_edit() {
-            self.notify(Notice::Info, format!("{} not loaded: {why}", image.name));
+            self.notify(
+                Notice::Warning,
+                format!("Didn't load {}. {why}", image.name),
+            );
         } else {
             self.toasts.status = format!("Environment: {}", image.name);
             let environment = Some(image);
@@ -696,18 +702,19 @@ impl GausswerkApp {
 
     /// Shows `message` as a toast, and keeps it as the last thing said.
     /// What a command's run made goes in its panel's header instead.
-    pub(super) fn notify(&mut self, notice: Notice, message: impl Into<String>) {
+    pub(super) fn notify(&mut self, notice: Notice, message: impl Into<Message>) {
         self.toast(notice, message);
     }
 
     /// [`Self::notify`], true if a toast says it (not the header of a
     /// command's panel, [`command_panel::CommandPanel::claim_result`]).
-    fn toast(&mut self, notice: Notice, message: impl Into<String>) -> bool {
-        self.toasts.status = message.into();
+    fn toast(&mut self, notice: Notice, message: impl Into<Message>) -> bool {
+        let message = message.into();
+        self.toasts.status.clone_from(&message.text);
         if notice == Notice::Done && self.command_panel.claim_result(&self.toasts.status) {
             return false;
         }
-        self.toasts.push(notice, self.toasts.status.clone());
+        self.toasts.push(notice, message);
         true
     }
 
@@ -990,6 +997,7 @@ impl GausswerkApp {
                 self.synced.sh_degree = sh_degree;
                 self.synced.summary = gpu_sync::scene_summary(doc, sh_degree);
                 self.toasts.status = self.synced.summary.clone();
+                self.warn_of_lost_color(sh_degree);
             }
             // The splats on the GPU didn't change, but layers may have (a
             // mesh imported, layers merged): show that, but don't overwrite

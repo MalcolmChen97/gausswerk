@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use eframe::egui;
 use gw_core::Base;
-use gw_plugin_api::{ProjectFormat, Scene, SceneCamera};
+use gw_plugin_api::{Message, ProjectFormat, Scene, SceneCamera};
 use gw_render::{OrbitCamera, Projection};
 
 use super::toasts::Notice;
@@ -173,7 +173,7 @@ impl GausswerkApp {
     }
 
     /// A project save has finished, of the document as it was at `base`.
-    pub(super) fn project_saved(&mut self, base: Base, result: Result<String, String>) {
+    pub(super) fn project_saved(&mut self, base: Base, result: Result<String, Message>) {
         match result {
             Ok(path) => {
                 #[cfg(not(target_arch = "wasm32"))]
@@ -204,7 +204,7 @@ impl GausswerkApp {
 
     /// A save has failed with `msg`: shown, and the app stays open if it
     /// was waiting for it to quit.
-    pub(super) fn save_failed(&mut self, msg: String) {
+    pub(super) fn save_failed(&mut self, msg: Message) {
         log::error!("{msg}");
         self.notify(Notice::Error, msg);
         self.project.close_after_saves = false;
@@ -421,8 +421,8 @@ impl GausswerkApp {
         // document from ever being edited.
         let Ok(document) = Arc::try_unwrap(document) else {
             self.notify(
-                Notice::Info,
-                format!("{name}: the format kept the scene it read; not opened"),
+                Notice::Error,
+                format!("Couldn't open {name}: the format kept the scene it read."),
             );
             return;
         };

@@ -310,6 +310,51 @@ fn the_cards_opacity_is_a_preference() {
     assert!(fill(&harness) < default);
 }
 
+/// A file that doesn't open says which and why; its folder and the system's
+/// error code are under Details, in the toast and in Help → Messages. A
+/// warning stays until it's closed too.
+#[test]
+fn an_errors_details_are_a_click_away() {
+    let mut harness = or_skip!(harness());
+    let path = temp_path("not_there.ply");
+    let ctx = harness.ctx.clone();
+    let loader = &mut harness.state_mut().loader;
+    loader.load_path(&ctx, path.clone(), LoadMode::Open);
+    finish_files(&mut harness);
+    harness.run_steps(2);
+    let said = harness.state().toasts.texts().join("\n");
+    let name = path.file_name().unwrap().to_string_lossy();
+    assert!(
+        said.starts_with(&format!("Couldn't open {name}: ")),
+        "{said}"
+    );
+    assert!(!said.contains("os error"), "{said}");
+
+    let folder = path.parent().unwrap().display().to_string();
+    assert!(harness.query_by_label_contains(&folder).is_none());
+    harness.get_by_label("Details").click();
+    harness.run_steps(2);
+    harness.get_by_label_contains(&folder);
+    harness.get_by_label_contains("os error");
+    shot(&mut harness, "toast_details");
+    harness.get_by_label("Hide details").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label_contains(&folder).is_none());
+
+    let app = harness.state_mut();
+    app.notify(gw_plugin_api::Notice::Warning, "Only half of it fits.");
+    app.windows.messages = true;
+    // Well past a passing notice's time.
+    harness.run_steps(400);
+    assert_eq!(harness.state().toasts.texts().len(), 2);
+    assert_eq!(
+        harness.query_all_by_label("Only half of it fits.").count(),
+        2
+    );
+    harness.get_by_label_contains(&folder);
+    shot(&mut harness, "messages");
+}
+
 /// There's no Navigate tool: the app starts on Box Select, and the camera
 /// moves with the other buttons.
 #[test]

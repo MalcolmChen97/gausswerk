@@ -71,7 +71,7 @@ impl Readbacks {
 
 impl GausswerkApp {
     /// Shows why a plugin's shader filter or colors didn't compile, if one didn't
-    /// (the whole message goes to the log).
+    /// (the whole message is under the notice's Details, and in the log).
     pub(super) fn receive_filter_error(&mut self) {
         let Some(rs) = &self.render_state else {
             return;
@@ -85,8 +85,7 @@ impl GausswerkApp {
             return;
         };
         log::warn!("plugin shader: {error}");
-        let first = error.lines().next().unwrap_or_default();
-        let message = format!("A plugin's shader doesn't compile: {first} (details in the log)");
+        let message = format!("A plugin's shader doesn't compile: {error}");
         // Not `notify`, which would borrow all of `self` while the renderer
         // (holding `error`) still is.
         self.toasts.status = message.clone();

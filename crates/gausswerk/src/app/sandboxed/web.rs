@@ -488,7 +488,7 @@ impl GausswerkApp {
                 for name in names {
                     log::warn!("switched off {name}: a call into it didn't return");
                     self.notify(
-                        Notice::Error,
+                        Notice::Warning,
                         format!(
                             "Switched off the plugin {name}: a call into it didn't return when \
                              the page was last open (it may run forever). Help → Plugins can \

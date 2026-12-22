@@ -3,8 +3,9 @@
 //! faces seen for face strokes, and the summary of what's mirrored.
 
 use eframe::egui_wgpu;
-use gw_core::mesh::MeshScene;
-use gw_core::{Dirty, Document, Layer};
+use gw_core::mesh::{Id, MeshScene};
+use gw_core::{Dirty, Document, Layer, sh_bands};
+use gw_plugin_api::Notice;
 use gw_plugin_kit::widgets::format_count;
 use gw_render::LayerParams;
 
@@ -23,6 +24,9 @@ pub(super) struct Synced {
     pub(super) sh_degree: u32,
     /// What the scene holds, as last shown in the status.
     pub(super) summary: String,
+    /// The document and SH degree the user was last warned of
+    /// ([`super::GausswerkApp::warn_of_lost_color`]).
+    warned: Option<(Id, u32)>,
 }
 
 /// Frees the GPU copy of the document (its splats and meshes), so the next
@@ -82,6 +86,39 @@ pub(super) fn sync(
     };
     splats.write_state(&rs.queue, doc.states(), doc.layer_of(), &state_ranges);
     Ok((uploaded || old_len != n).then(|| splats.sh_degree()))
+}
+
+/// The highest SH degree a layout of `sh_rest_count` floats per splat holds.
+fn stored_degree(sh_rest_count: usize) -> u32 {
+    let held = |band: &u8| 3 * sh_bands::coefficients(*band) <= sh_rest_count;
+    (0..=sh_bands::MAX_BAND)
+        .rev()
+        .find(held)
+        .unwrap_or(0)
+        .into()
+}
+
+impl super::GausswerkApp {
+    /// Warns that the GPU holds the splats' color up to SH degree `shown`
+    /// only, if they have more: once for a scene, and again when it drops
+    /// further.
+    pub(super) fn warn_of_lost_color(&mut self, shown: u32) {
+        let Some(doc) = self.session.document() else {
+            return;
+        };
+        let stored = stored_degree(doc.splats().sh_rest_count);
+        let lost = (shown < stored).then(|| (doc.id(), shown));
+        if lost.is_some() && lost != self.synced.warned {
+            self.toasts.push(
+                Notice::Warning,
+                format!(
+                    "This GPU can't hold all of the splats' view-dependent color: it's shown \
+                     at SH degree {shown} of {stored}. The scene keeps it all."
+                ),
+            );
+        }
+        self.synced.warned = lost;
+    }
 }
 
 /// How each layer is drawn, with `previews` (layers being edited) applied.
@@ -172,5 +209,17 @@ pub(super) fn scene_summary(doc: &Document, sh_degree: u32) -> String {
         (_, 0) => format!("{splats} splats in {layers} layer(s), SH degree {sh_degree}"),
         (0, _) => format!("{triangles} triangles in {layers} layer(s)"),
         _ => format!("{splats} splats and {triangles} triangles in {layers} layers"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_layout_holds_whole_degrees() {
+        for (floats, degree) in [(0, 0), (8, 0), (9, 1), (24, 2), (45, 3), (72, 3)] {
+            assert_eq!(stored_degree(floats), degree, "{floats} floats");
+        }
     }
 }

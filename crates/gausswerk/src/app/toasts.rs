@@ -1,15 +1,16 @@
 //! Toasts: short notices at the viewport's bottom center for what
 //! happened out of sight (a save finished, a job ended, a file didn't
 //! open), and remarks in passing (what a plugin says, "Copied 3 splats").
-//! They fade out by themselves, but errors, which say what to do, stay
-//! until closed; the errors stay in Help → Messages after that too. The
+//! They fade out by themselves, but warnings and errors, which say what to
+//! do, stay until closed, and in Help → Messages after that too. What a
+//! headline leaves out (a path, an error's code) is under Details. The
 //! last thing said, toast or not, stays as the status, which the viewport
 //! shows while no file is open.
 
 use eframe::egui;
 /// The app's notices are the ones plugins give (`EditorContext::notify`).
 pub(super) use gw_plugin_api::Notice;
-use gw_plugin_api::icons;
+use gw_plugin_api::{Message, icons};
 
 use super::GausswerkApp;
 
@@ -20,21 +21,20 @@ trait Look {
     fn duration(self) -> f32;
     fn icon(self) -> &'static str;
     fn color(self, visuals: &egui::Visuals) -> egui::Color32;
+    /// Stays until closed, and in Help → Messages.
+    fn stays(self) -> bool;
 }
 
 impl Look for Notice {
-    /// Errors stay until closed: they say what to do.
     fn duration(self) -> f32 {
-        match self {
-            Notice::Done | Notice::Info => 4.0,
-            Notice::Error => f32::INFINITY,
-        }
+        if self.stays() { f32::INFINITY } else { 4.0 }
     }
 
     fn icon(self) -> &'static str {
         match self {
             Notice::Done => icons::CHECK_CIRCLE,
             Notice::Info => icons::INFO,
+            Notice::Warning => icons::WARNING,
             Notice::Error => icons::WARNING_CIRCLE,
         }
     }
@@ -43,14 +43,25 @@ impl Look for Notice {
         match self {
             Notice::Done => egui::Color32::from_rgb(90, 180, 110),
             Notice::Info => visuals.selection.stroke.color,
+            Notice::Warning => visuals.warn_fg_color,
             Notice::Error => visuals.error_fg_color,
+        }
+    }
+
+    fn stays(self) -> bool {
+        match self {
+            Notice::Done | Notice::Info => false,
+            // They say what to do.
+            Notice::Warning | Notice::Error => true,
         }
     }
 }
 
 struct Toast {
     notice: Notice,
-    text: String,
+    message: Message,
+    /// Its details show.
+    open: bool,
     /// A remark in passing, which the next one replaces rather than
     /// stacking up ([`Toasts::remark`]).
     remark: bool,
@@ -81,11 +92,16 @@ pub(super) enum Clicked {
 
 /// At most this many are shown; a new one pushes out the oldest.
 const MAX_TOASTS: usize = 4;
-/// At most this many errors are kept for Help → Messages; the oldest go.
+/// At most this many warnings and errors are kept for Help → Messages; the oldest go.
 const MAX_MESSAGES: usize = 200;
 /// Seconds a toast takes to fade out at the end.
 const FADE: f32 = 0.4;
 pub(super) const WIDTH: f32 = 320.0;
+/// The most height a toast's details take; longer ones scroll.
+const DETAILS_HEIGHT: f32 = 140.0;
+/// How far in a toast's details start, in line with its text.
+const DETAILS_INDENT: i8 = 20;
+const DETAILS_SIZE: f32 = 11.0;
 
 #[derive(Default)]
 pub(super) struct Toasts {
@@ -94,8 +110,8 @@ pub(super) struct Toasts {
     pub(super) status: String,
     /// Oldest first.
     list: Vec<Toast>,
-    /// The errors said, oldest first, for Help → Messages.
-    messages: Vec<String>,
+    /// The warnings and errors said, oldest first, for Help → Messages.
+    messages: Vec<(Notice, Message)>,
     /// The stack's size last frame.
     size: egui::Vec2,
 }
@@ -109,23 +125,25 @@ impl Toasts {
         }
     }
 
-    pub(super) fn push(&mut self, notice: Notice, text: impl Into<String>) {
-        let text = text.into();
-        if notice == Notice::Error {
-            self.messages.push(text.clone());
+    pub(super) fn push(&mut self, notice: Notice, message: impl Into<Message>) {
+        let mut message = message.into();
+        if notice.stays() {
+            message = headed(message);
+            self.messages.push((notice, message.clone()));
             if self.messages.len() > MAX_MESSAGES {
                 self.messages.remove(0);
             }
         }
         // The same notice again (a save repeated) restarts the old one
         // rather than stacking copies.
-        self.list.retain(|t| t.text != text);
+        self.list.retain(|t| t.message != message);
         self.list.push(Toast {
             notice,
+            message,
+            open: false,
             remark: false,
             offer: None,
             until: None,
-            text,
         });
         if self.list.len() > MAX_TOASTS {
             self.list.remove(0);
@@ -138,9 +156,9 @@ impl Toasts {
     pub(super) fn remark(&mut self, text: impl Into<String>) {
         let text = text.into();
         match self.list.iter_mut().find(|t| t.remark) {
-            Some(toast) if toast.text == text => {}
+            Some(toast) if toast.message.text == text => {}
             Some(toast) => {
-                toast.text = text;
+                toast.message = text.into();
                 toast.until = None;
             }
             None => {
@@ -154,7 +172,7 @@ impl Toasts {
 
     /// Takes away the toast showing `text`, if there is one.
     pub(super) fn dismiss(&mut self, text: &str) {
-        self.list.retain(|t| t.text != text);
+        self.list.retain(|t| t.message.text != text);
     }
 
     /// Gives the newest toast a button (`Offer`).
@@ -164,12 +182,12 @@ impl Toasts {
         }
     }
 
-    /// The errors said, oldest first (Help → Messages).
-    pub(super) fn messages(&self) -> &[String] {
+    /// The warnings and errors said, oldest first (Help → Messages).
+    pub(super) fn messages(&self) -> &[(Notice, Message)] {
         &self.messages
     }
 
-    /// Forgets the errors said.
+    /// Forgets the warnings and errors said.
     pub(super) fn clear_messages(&mut self) {
         self.messages.clear();
     }
@@ -177,7 +195,7 @@ impl Toasts {
     /// The texts shown, oldest first. For tests.
     #[cfg(test)]
     pub(super) fn texts(&self) -> Vec<&str> {
-        self.list.iter().map(|t| t.text.as_str()).collect()
+        self.list.iter().map(|t| t.message.text.as_str()).collect()
     }
 
     /// Draws them stacked up from `anchor` (their bottom center) in `rect`,
@@ -213,16 +231,14 @@ impl Toasts {
             .show(ctx, |ui| {
                 ui.set_max_width(WIDTH);
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    for (i, toast) in self.list.iter().enumerate() {
+                    for (i, toast) in self.list.iter_mut().enumerate() {
                         ui.scope(|ui| {
                             ui.multiply_opacity((remaining(toast) / FADE).clamp(0.0, 1.0));
                             let mut frame = egui::Frame::popup(ui.style());
-                            if toast.notice == Notice::Error {
-                                // A red toast: something failed.
-                                frame = frame.stroke(egui::Stroke::new(
-                                    1.0,
-                                    Notice::Error.color(ui.visuals()),
-                                ));
+                            if toast.notice.stays() {
+                                // Red: something failed. Amber: not all as asked.
+                                let color = toast.notice.color(ui.visuals());
+                                frame = frame.stroke(egui::Stroke::new(1.0, color));
                             }
                             let response = frame
                                 .show(ui, |ui| {
@@ -233,7 +249,7 @@ impl Toasts {
                                                 .color(color)
                                                 .size(16.0),
                                         );
-                                        ui.add(egui::Label::new(&toast.text).wrap());
+                                        ui.add(egui::Label::new(&toast.message.text).wrap());
                                         if let Some(click) = offer_ui(ui, toast, revision) {
                                             clicked = Some(click);
                                             closed = Some(i);
@@ -246,6 +262,7 @@ impl Toasts {
                                             closed = Some(i);
                                         }
                                     });
+                                    details_ui(ui, i, toast);
                                 })
                                 .response;
                             hovered |= response.contains_pointer();
@@ -286,6 +303,61 @@ impl Toasts {
     }
 }
 
+/// `message` with one line in the headline: what an error says after its
+/// first line (a shader's compiler, a plugin's trap) is detail.
+fn headed(message: Message) -> Message {
+    match message.text.split_once('\n') {
+        Some((first, _)) if message.details.is_none() => {
+            Message::new(first.trim_end()).with_details(message.text)
+        }
+        _ => message,
+    }
+}
+
+/// The details of the toast `i` in the stack, if it has any, under its
+/// headline: a button that shows and hides them, and while shown, the text,
+/// which can be selected to copy.
+fn details_ui(ui: &mut egui::Ui, i: usize, toast: &mut Toast) {
+    let Some(details) = &toast.message.details else {
+        return;
+    };
+    let label = if toast.open {
+        "Hide details"
+    } else {
+        "Details"
+    };
+    // Under the headline, past the icon, rather than centered as the stack is.
+    let under = egui::Frame::new().inner_margin(egui::Margin {
+        left: DETAILS_INDENT,
+        ..egui::Margin::ZERO
+    });
+    ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+        under.show(ui, |ui| {
+            if ui.small_button(label).clicked() {
+                toast.open ^= true;
+                // Being read: it stays until it's closed.
+                toast.until = Some(f64::INFINITY);
+            }
+            if toast.open {
+                egui::ScrollArea::vertical()
+                    .id_salt(("toast details", i))
+                    .max_height(DETAILS_HEIGHT)
+                    .show(ui, |ui| ui.add(details_label(details)));
+            }
+        });
+    });
+}
+
+/// Details as text to read and copy: codes and paths, so in the monospace
+/// face, a little smaller than the headline.
+fn details_label(details: &str) -> egui::Label {
+    let text = egui::RichText::new(details)
+        .monospace()
+        .size(DETAILS_SIZE)
+        .weak();
+    egui::Label::new(text).wrap().selectable(true)
+}
+
 /// `toast`'s button, if it has one to show now (`revision`: the
 /// document's), and whether it was clicked.
 fn offer_ui(ui: &mut egui::Ui, toast: &Toast, revision: Option<u64>) -> Option<Clicked> {
@@ -303,8 +375,8 @@ fn offer_ui(ui: &mut egui::Ui, toast: &Toast, revision: Option<u64>) -> Option<C
 }
 
 impl GausswerkApp {
-    /// Help → Messages: the errors said, newest first, to read again
-    /// after their toasts are closed.
+    /// Help → Messages: the warnings and errors said, newest first and with
+    /// their details, to read again after their toasts are closed.
     pub(super) fn messages_window(&mut self, ctx: &egui::Context) {
         let mut open = self.windows.messages;
         let mut clear = false;
@@ -315,17 +387,22 @@ impl GausswerkApp {
             .show(ctx, |ui| {
                 let messages = self.toasts.messages();
                 if messages.is_empty() {
-                    ui.label(egui::RichText::new("No errors so far.").weak());
+                    ui.label(egui::RichText::new("No warnings or errors so far.").weak());
                     return;
                 }
                 egui::ScrollArea::vertical()
                     .max_height(ctx.content_rect().height() * 0.6)
                     .show(ui, |ui| {
-                        for message in messages.iter().rev() {
-                            ui.horizontal(|ui| {
-                                let color = Notice::Error.color(ui.visuals());
-                                ui.label(egui::RichText::new(Notice::Error.icon()).color(color));
-                                ui.add(egui::Label::new(message).wrap());
+                        for (notice, message) in messages.iter().rev() {
+                            ui.horizontal_top(|ui| {
+                                let color = notice.color(ui.visuals());
+                                ui.label(egui::RichText::new(notice.icon()).color(color));
+                                ui.vertical(|ui| {
+                                    ui.add(egui::Label::new(&message.text).wrap());
+                                    if let Some(details) = &message.details {
+                                        ui.add(details_label(details));
+                                    }
+                                });
                             });
                         }
                     });
@@ -336,7 +413,9 @@ impl GausswerkApp {
                         .on_hover_text("For a bug report.")
                         .clicked()
                     {
-                        ui.ctx().copy_text(messages.join("\n"));
+                        let lines: Vec<String> =
+                            messages.iter().map(|(_, m)| m.to_string()).collect();
+                        ui.ctx().copy_text(lines.join("\n"));
                     }
                     clear = ui.button("Clear").clicked();
                 });

@@ -20,6 +20,10 @@ only.
 - View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
   right-dragging.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
+- **Warnings, and details**: a notice can warn (amber) that something went on but not all as
+  asked, as when the GPU can't hold all of a big scene's view-dependent color, and stays until
+  it's closed. An error's headline says which file and why; its folder and the system's error
+  code are under Details, and in Help → Messages, which keeps warnings too.
 
 ### Changed
 
@@ -123,6 +127,10 @@ only.
   `gw-session`, the app's editing session, as a dev-dependency, `Session::run` lends them
   the context the app does and makes the edits they ask for, to check and undo
   (docs/plugins.md, "Testing").
+- **Notices can have details**: `ctx.notify` takes a `Message`, which text still converts into,
+  and `Message::new(headline).with_details(..)` puts the rest under a button on the notice.
+- **Breaking: `Notice` has a new kind, `Warning`**, for what went on but not all as asked: a
+  match on `Notice` needs it. `ToolAction::Notify` holds a `Message`: read its `text`.
 - `CameraFocus` has a `Default`, to build one from in tests.
 - `Registry::register` returns the plugin's `PluginKey` (also in `PluginInfo::key`), and
   `Registry::unregister(key)` takes the plugin out again with all it registered (frame hooks
@@ -177,7 +185,8 @@ only.
     (`selecting::select(&SplatSet::Indices(faint), ..)`).
   - `set-layer-transform`, `move-scene` and `deform` take vectors and quaternions as tuples
     rather than lists.
-  - `app-control.notify` takes its kind of notice by name (`"done"`, `"info"`, `"error"`).
+  - `app-control.notify` takes its kind of notice by name (`"done"`, `"info"`, `"warning"`,
+    `"error"`), and `notify-with-details` has what the message leaves out too.
   - Calls return nothing but an error: selections are `selecting`'s, and the status line,
     splat colors and the rest of what actions did are `app-control`'s.
   - Panels and tools' options build their widgets with a lent `ui` (each a `widget` handle

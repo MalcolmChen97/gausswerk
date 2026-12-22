@@ -133,6 +133,7 @@ linear
 [notice] How a notice looks: `app-control.notify`.
 done
 info
+warning
 error
 
 [camera-move] A move of the camera: `app-control.move-camera`.

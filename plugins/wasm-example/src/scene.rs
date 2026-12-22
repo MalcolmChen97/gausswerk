@@ -11,7 +11,7 @@
 use std::sync::Mutex;
 
 use gausswerk_plugin::app_control::{
-    move_camera, notify, set_active_layer, set_active_object, set_tool,
+    move_camera, notify, notify_with_details, set_active_layer, set_active_object, set_tool,
 };
 use gausswerk_plugin::editing::{
     add_measurement, change_measurement, commit_transform, move_scene, open_step,
@@ -171,7 +171,11 @@ pub(crate) fn ask_app() -> Result<(), String> {
     }
     delta[12] = 1.0;
     commit_transform(&delta, "Move Right")?;
-    notify(names::notice::INFO, "Asked the app")?;
+    notify_with_details(
+        names::notice::WARNING,
+        "Asked the app",
+        "It does what was asked once this call returns",
+    )?;
     let spin = move_camera("spin").err().unwrap_or_default();
     app_control::status(&spin)
 }

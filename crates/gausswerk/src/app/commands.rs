@@ -382,10 +382,10 @@ impl GausswerkApp {
                 )
             },
             C::Messages => Listing {
-                keywords: &["errors", "log", "notices"],
+                keywords: &["errors", "warnings", "log", "notices"],
                 ..Listing::new(
                     "Messages",
-                    "The errors so far, closed ones too.",
+                    "The warnings and errors so far, closed ones too.",
                     "Help",
                     icons::WARNING_CIRCLE,
                 )

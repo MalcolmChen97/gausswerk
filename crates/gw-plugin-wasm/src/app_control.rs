@@ -6,7 +6,7 @@
 //! actions ([`apply`]).
 
 use gw_plugin_api::glam::Mat4;
-use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Notice, StandardView};
+use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, StandardView};
 
 use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
@@ -18,6 +18,8 @@ use crate::{Action, Shader, engine};
 const MAX_REQUESTS: usize = 64;
 /// The longest notice, in characters.
 const MAX_NOTICE: usize = 1000;
+/// The longest details of a notice, in characters.
+const MAX_DETAILS: usize = 10_000;
 
 const NOT_NOW: &str = concat!(
     "notices, tools, layers, camera moves and transforms can only be asked for during ",
@@ -28,16 +30,17 @@ const NOT_NOW: &str = concat!(
 );
 
 /// The kinds of notice by name (see `app-control.notify`).
-pub(crate) const NOTICES: [(&str, Notice); 3] = [
+pub(crate) const NOTICES: [(&str, Notice); 4] = [
     ("done", Notice::Done),
     ("info", Notice::Info),
+    ("warning", Notice::Warning),
     ("error", Notice::Error),
 ];
 
 /// Something asked of the app, checked.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Request {
-    Notify(Notice, String),
+    Notify(Notice, Message),
     SetTool(Option<String>),
     SetActiveLayer(usize),
     SetActiveObject(ActiveObject),
@@ -75,7 +78,27 @@ impl Host for State {
         if message.chars().count() > MAX_NOTICE {
             return Ok(Err(format!("a notice over {MAX_NOTICE} characters")));
         }
-        Ok(self.app.push(Request::Notify(notice, message)))
+        Ok(self.app.push(Request::Notify(notice, message.into())))
+    }
+
+    fn notify_with_details(
+        &mut self,
+        kind: String,
+        message: String,
+        details: String,
+    ) -> engine::Result<Result<(), String>> {
+        if details.chars().count() > MAX_DETAILS {
+            return Ok(Err(format!(
+                "a notice's details over {MAX_DETAILS} characters"
+            )));
+        }
+        let asked = self.notify(kind, message)?;
+        if asked.is_ok()
+            && let Some(Request::Notify(_, message)) = self.app.asked.last_mut()
+        {
+            message.details = Some(details);
+        }
+        Ok(asked)
     }
 
     fn status(&mut self, message: String) -> engine::Result<Result<(), String>> {

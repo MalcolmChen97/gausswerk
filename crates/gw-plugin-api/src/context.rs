@@ -123,8 +123,63 @@ pub enum Notice {
     Done,
     /// Worth knowing, nothing went wrong (a job cancelled).
     Info,
-    /// Something failed or couldn't be done.
+    /// It went on, but not all as asked (a color detail left out to fit
+    /// the GPU). Stays until closed.
+    Warning,
+    /// Something failed or couldn't be done. Stays until closed.
     Error,
+}
+
+/// What a notice says ([`EditorContext::notify`]). Text alone converts into
+/// one; [`Self::with_details`] adds what the headline leaves out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Message {
+    /// The headline: what happened, why, what to do.
+    pub text: String,
+    /// For whoever looks closer, under the notice's Details: an error's
+    /// code, a file's path. May have several lines.
+    pub details: Option<String>,
+}
+
+impl Message {
+    /// `text`, without details.
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            details: None,
+        }
+    }
+
+    /// With `details` too.
+    pub fn with_details(self, details: impl Into<String>) -> Self {
+        Self {
+            details: Some(details.into()),
+            ..self
+        }
+    }
+}
+
+impl From<String> for Message {
+    fn from(text: String) -> Self {
+        Self::new(text)
+    }
+}
+
+impl From<&str> for Message {
+    fn from(text: &str) -> Self {
+        Self::new(text)
+    }
+}
+
+/// The headline, then the details on lines of their own, as in a log.
+impl std::fmt::Display for Message {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)?;
+        match &self.details {
+            Some(details) => write!(f, "\n{details}"),
+            None => Ok(()),
+        }
+    }
 }
 
 /// What a tool or panel asks the app to do.
@@ -208,7 +263,7 @@ pub enum ToolAction {
     /// the next one replaces ([`EditorContext::say`]).
     Say(String),
     /// Show a notice at the viewport's bottom (a toast).
-    Notify(Notice, String),
+    Notify(Notice, Message),
     /// Make the tool with this id ([`EditorContext::set_tool`]) the active
     /// one (`None`: no tool), as picking it on the tools rail does.
     SetTool(Option<String>),
@@ -737,10 +792,11 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Shows `message` as a notice at the viewport's bottom for a few
-    /// seconds (longer for an error): for what the
+    /// seconds (a warning or an error until it's closed): for what the
     /// user should see even when looking elsewhere, such as a menu item's
-    /// failure. A job's message is shown so already.
-    pub fn notify(&mut self, notice: Notice, message: impl Into<String>) {
+    /// failure. A job's message is shown so already. A [`Message`] can have
+    /// details, which a button on the notice shows.
+    pub fn notify(&mut self, notice: Notice, message: impl Into<Message>) {
         self.actions
             .push(ToolAction::Notify(notice, message.into()));
     }

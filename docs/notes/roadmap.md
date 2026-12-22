@@ -8,9 +8,8 @@ What's left of moving the interface to `docs/ux-grammar.md`:
 
 - A filter field over an object's sections once one has about ten, and sections that need a
   selection (`AppliesTo` has no way to say so).
-- Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),
-  and Details under warnings and errors for what the headline leaves out (an error's code, the
-  file's path).
+- Details for a failed job (`JobError::Failed` is one text), and warnings from jobs that ended
+  but left something out (files of a folder that didn't read).
 - The active object outlined in the viewport with its name when it has no handles: only a mesh
   node is today, not a layer.
 - Ask a few people who have never used Gausswerk to go through the first-run flow

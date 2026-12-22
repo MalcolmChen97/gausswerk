@@ -601,7 +601,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Splats from Mesh merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
 | `ctx.request_histograms(request)` | Counts the active layer's attribute histograms on the GPU |
-| `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Error`), for what the user should see even when looking elsewhere; `say` says something in passing, in one notice the next replaces |
+| `ctx.notify(notice, message)` | A notice at the viewport's bottom (`Notice::Done`, `Info`, `Warning`, `Error`; the last two stay until closed), for what the user should see even when looking elsewhere. `Message::new("..").with_details("..")` puts what the headline leaves out (an error's code, a path) under a Details button; `say` says something in passing, in one notice the next replaces |
 | `ctx.set_tool(Some(id))` | Picks the tool with that id, any plugin's (`"gausswerk.select/box-select"`; `None`: no tool), as the rail does; `ctx.active_tool()` is the active one's id |
 | `ctx.open_dialog(mode)`, `show_panel`, `move_camera`, `copy_text`, `say`, `set_active_layer`, `set_active_object`, `set_local_axes` | What their names say |
 
@@ -1098,7 +1098,7 @@ ones, or a layer's.
   `cancel` takes its edits back. The Layers panel lists the layers as the app's Layers
   panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
   Apply Crop where a crop is on (the layer's `cropped`).
-- **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `status`,
+- **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `set-tool`, `set-active-layer`, `move-camera`), done once the call
   returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
