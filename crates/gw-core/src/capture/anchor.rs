@@ -10,6 +10,8 @@
 //! cameras and the ray for distorted ones). [`choose_reading`] tries every
 //! combination on the data rather than trusting a convention.
 
+use gw_maths::median;
+
 use crate::sampling::Rng;
 
 /// What an affine map of prior values gives: depth, or its inverse.
@@ -136,8 +138,7 @@ pub fn fit(samples: &[AnchorSample], reading: DepthReading) -> Option<DepthAncho
             .step_by(stride)
             .map(|&s| rel_error(a, s))
             .collect();
-        let mid = e.len() / 2;
-        *e.select_nth_unstable_by(mid, f32::total_cmp).1
+        median(&mut e).unwrap_or(1.0)
     };
 
     let mut rng = Rng::new(0x9e37_79b9_7f4a_7c15 ^ samples.len() as u64);
@@ -202,12 +203,7 @@ pub fn choose_reading(images: &[Vec<AnchorSample>]) -> Option<(DepthReading, f32
                 .filter_map(|s| fit(s, reading))
                 .map(|a| a.error)
                 .collect();
-            if errors.is_empty() {
-                return None;
-            }
-            let mid = errors.len() / 2;
-            let median = *errors.select_nth_unstable_by(mid, f32::total_cmp).1;
-            Some((reading, median))
+            Some((reading, median(&mut errors)?))
         })
         .min_by(|a, b| a.1.total_cmp(&b.1))
 }

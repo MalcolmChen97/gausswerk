@@ -8,6 +8,7 @@
 //! [`PaintPreview::blend`]: gw_core::paint::PaintPreview::blend
 
 use glam::{Mat4, Vec3, Vec4};
+use gw_core::maths::median;
 use gw_core::paint::BlendCells;
 use gw_core::{Document, Edit, Named, SplatValues};
 use gw_plugin_api::{glam, gw_core};
@@ -85,11 +86,7 @@ impl PaintStroke {
             .map(|&(_, p)| self.pixel_size(p))
             .filter(|s| s.is_finite() && *s > 0.0)
             .collect();
-        if sizes.is_empty() {
-            return None;
-        }
-        let middle = sizes.len() / 2;
-        let size = *sizes.select_nth_unstable_by(middle, f32::total_cmp).1;
+        let size = median(&mut sizes)?;
         Some((size * self.radius_px).max(1e-6))
     }
 

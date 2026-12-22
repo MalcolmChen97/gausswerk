@@ -29,6 +29,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use glam::{Mat4, Vec2, Vec3};
+use gw_core::bounds::points_box;
 use gw_core::faces::{FaceHits, PlacedPrimitive};
 use gw_core::mesh::{Mesh, MeshScene};
 use gw_core::progress::{Cancelled, Span};
@@ -317,12 +318,7 @@ fn measure(
     let (sky, below): (Vec<Vec3>, Vec<Vec3>) = directions.iter().partition(|d| d.dot(up) > 0.0);
     // Orthographic views have no near or far plane, so blockers beyond the
     // frame still block the rays through it.
-    let (min, max) = mesh
-        .measured_positions()
-        .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-            (lo.min(p), hi.max(p))
-        });
+    let (min, max) = points_box(mesh.measured_positions().iter().copied());
     let frame = Frame {
         center: (min + max) * 0.5,
         radius: ((max - min).length() * 0.5).max(1e-6),

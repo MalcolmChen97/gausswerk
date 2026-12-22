@@ -287,12 +287,7 @@ fn faces(rng: &mut Rng, doc: &Document) -> Faces {
 }
 
 fn bounds(doc: &Document) -> (Vec3, Vec3) {
-    doc.splats()
-        .positions
-        .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-            (lo.min(p.into()), hi.max(p.into()))
-        })
+    crate::bounds::points_box(doc.splats().positions.iter().copied())
 }
 
 fn layer_change(rng: &mut Rng, doc: &Document, layer: usize) -> LayerChange {

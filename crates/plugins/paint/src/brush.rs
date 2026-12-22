@@ -8,6 +8,7 @@
 //! measured against the few that share its cell.
 
 use glam::Vec2;
+use gw_core::maths::segment_distance;
 use gw_plugin_api::{glam, gw_core};
 
 /// At most about this many cells: past it they grow beyond the radius
@@ -174,18 +175,6 @@ impl SegmentGrid {
     fn segments_in(&self, cell: usize) -> &[(Vec2, Vec2)] {
         &self.filed[self.starts[cell]..self.starts[cell + 1]]
     }
-}
-
-/// The distance from `p` to the segment `a`–`b`.
-pub(crate) fn segment_distance(p: Vec2, a: Vec2, b: Vec2) -> f32 {
-    let e = b - a;
-    let ee = e.length_squared();
-    let t = if ee > 1e-12 {
-        ((p - a).dot(e) / ee).clamp(0.0, 1.0)
-    } else {
-        0.0
-    };
-    p.distance(a + t * e)
 }
 
 #[cfg(test)]

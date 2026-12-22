@@ -9,6 +9,7 @@
 use std::f32::consts::{PI, TAU};
 
 use glam::{Quat, Vec2, Vec3};
+use gw_maths::median;
 
 use crate::bounds::even_range;
 use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
@@ -390,8 +391,7 @@ impl SelectionSample {
                     (s[1] * s[2]).sqrt()
                 })
                 .collect();
-            let mid = sizes.len() / 2;
-            out.median_size = *sizes.select_nth_unstable_by(mid, f32::total_cmp).1;
+            out.median_size = median(&mut sizes).unwrap_or(0.0);
         }
         if !faces.is_empty() {
             // Triangles picked in proportion to their area, points uniform

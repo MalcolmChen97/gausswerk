@@ -24,6 +24,7 @@ use std::ops::{Add, Mul};
 use glam::{Mat3, Quat, Vec2, Vec3};
 use gw_core::bounds::even_range;
 use gw_core::encoding::{logit, sh_dc_to_rgb};
+use gw_core::maths::median;
 use gw_core::primitive::{SplatStyle, Surfel, surfels_to_cloud};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::{Document, SplatCloud, Trs};
@@ -215,11 +216,11 @@ fn fill_sources(
     let mut xs: Vec<f32> = sources.iter().map(|s| s.position.x).collect();
     let mut zs: Vec<f32> = sources.iter().map(|s| s.position.z).collect();
     let mut ys: Vec<f32> = sources.iter().map(|s| s.position.y).collect();
-    let (Some((x0, x1)), Some((z0, z1))) = (even_range(&mut xs), even_range(&mut zs)) else {
+    let (Some((x0, x1)), Some((z0, z1)), Some(base)) =
+        (even_range(&mut xs), even_range(&mut zs), median(&mut ys))
+    else {
         return Ok(None);
     };
-    let mid = ys.len() / 2;
-    let base = *ys.select_nth_unstable_by(mid, f32::total_cmp).1;
     let extent = Vec2::new(x1 - x0, z1 - z0).max(Vec2::splat(1e-6));
     let cell = settings
         .cell

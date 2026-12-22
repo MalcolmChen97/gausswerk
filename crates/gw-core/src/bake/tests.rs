@@ -138,14 +138,7 @@ fn small_triangles_get_samples_spread_evenly() {
     // let 13 % of it through.
     let spacing = 0.1;
     let placement = place(&sphere(60, 120), Mat4::IDENTITY, spacing);
-    // Probes spread evenly over the sphere (a Fibonacci lattice).
-    let n = 4000;
-    let probes = (0..n).map(|k| {
-        let y = 1.0 - 2.0 * (k as f32 + 0.5) / n as f32;
-        let phi = k as f32 * 2.399_963;
-        let r = (1.0 - y * y).sqrt();
-        Vec3::new(r * phi.cos(), y, r * phi.sin())
-    });
+    let probes = crate::sampling::sphere_directions(4000);
     let through = see_through(&placement.samples, spacing, probes);
     assert!(through < 0.01, "{} % see-through", through * 100.0);
 }

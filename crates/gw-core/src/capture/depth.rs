@@ -8,6 +8,7 @@
 //! [`ViewDepth::solid`] pixels count as surface.
 
 use glam::{DVec2, DVec3, Mat4, Vec3};
+use gw_maths::median;
 
 use super::{Capture, Lens, Pose, View};
 
@@ -307,12 +308,7 @@ fn compare_depths(
         }
     }
     let within = errors.iter().filter(|&&e| e <= 0.05).count() as u32;
-    let median = if errors.is_empty() {
-        0.0
-    } else {
-        let mid = errors.len() / 2;
-        *errors.select_nth_unstable_by(mid, f32::total_cmp).1
-    };
+    let median = median(&mut errors).unwrap_or(0.0);
     DepthComparison {
         pixels,
         solid,

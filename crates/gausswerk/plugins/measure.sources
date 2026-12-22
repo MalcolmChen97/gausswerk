@@ -1,8 +1,10 @@
 c24dcfca82cb743317d7fa5feeb0ff021ba2daf2 crates/gw-maths/Cargo.toml
-5af6ce7184b72604ce3e231e800e95f99aa379fb crates/gw-maths/src/covariance.rs
-2db4d84e1a0d45d39fb7f72bba2f2ff2809adf2a crates/gw-maths/src/lib.rs
+b82187f325c2da4611a5196f5417b49bf012fe92 crates/gw-maths/src/covariance.rs
+e4c223cc7d7c744c1c435b236f55ddbe2b99adc6 crates/gw-maths/src/lib.rs
+5c85414e2cf510b00de2fbc787cec0db60944c48 crates/gw-maths/src/median.rs
 379504fb3795cf95ad4ea0182fe86128023d2a04 crates/gw-maths/src/plane.rs
 5c4806dd153650e342c7782a684598879ac502a1 crates/gw-maths/src/rotation.rs
+c785ebfe976d3c299249a8470fc2489ec297d156 crates/gw-maths/src/segment.rs
 806a1fc226fcbd98a4b0564c6f03ba1370d39005 crates/gw-maths/src/text.rs
 3c15b36f5185267602b413e23bd453e0660a957a crates/gw-plugin-wasm/wit/gausswerk.wit
 b507aa5934f61b07dc4fd4303a9642480e330e44 crates/gw-plugin-wasm/wit/names.txt

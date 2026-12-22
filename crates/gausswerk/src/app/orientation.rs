@@ -3,8 +3,9 @@
 //! on the GPU, by `gw_render::GridRenderer`.)
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, pos2, vec2};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use gw_plugin_api::StandardView;
+use gw_plugin_kit::overlay;
 use gw_render::OrbitCamera;
 use gw_render::grid::AXIS_COLORS;
 
@@ -48,34 +49,6 @@ fn axis_color(axis: usize, alpha: u8) -> Color32 {
     Color32::from_rgba_unmultiplied(r, g, b, alpha)
 }
 
-/// Where world points show in the viewport `rect`.
-struct Projector {
-    view_proj: Mat4,
-    rect: Rect,
-}
-
-impl Projector {
-    fn new(camera: &OrbitCamera, rect: Rect) -> Self {
-        let proj = camera.projection_matrix(rect.width() / rect.height().max(1.0));
-        Self {
-            view_proj: proj * camera.view_matrix(),
-            rect,
-        }
-    }
-
-    /// `None` behind the camera.
-    fn to_screen(&self, p: Vec3) -> Option<Pos2> {
-        let clip = self.view_proj * p.extend(1.0);
-        (clip.w > 1e-6).then(|| {
-            let ndc = clip.truncate() / clip.w;
-            pos2(
-                self.rect.left() + (ndc.x + 1.0) * 0.5 * self.rect.width(),
-                self.rect.top() + (1.0 - ndc.y) * 0.5 * self.rect.height(),
-            )
-        })
-    }
-}
-
 /// The side `view` looks from: the direction from the target towards the
 /// eye, in the camera's canonical Y-up frame. Front is +Z, so the view looks
 /// along −Z of that frame (along +Y in a +Z-up scene, as in Blender).
@@ -104,14 +77,15 @@ impl GausswerkApp {
         if !self.session.shared.view_settings.origin_axes {
             return;
         }
-        let projector = Projector::new(&self.camera, rect);
-        let Some(origin) = projector.to_screen(Vec3::ZERO) else {
+        let info = self.view_info(rect);
+        let to_screen = |p: Vec3| overlay::to_screen(&info, rect, p);
+        let Some(origin) = to_screen(Vec3::ZERO) else {
             return;
         };
         // World units per point at the origin's depth, measured along the
         // screen's x (which perspective doesn't shorten).
         let right = self.camera.view_matrix().row(0).truncate();
-        let Some(probe) = projector.to_screen(right) else {
+        let Some(probe) = to_screen(right) else {
             return;
         };
         let points_per_unit = (probe - origin).length();
@@ -131,7 +105,7 @@ impl GausswerkApp {
         });
         let painter = painter.with_clip_rect(rect);
         for (i, dir) in axes {
-            let Some(tip) = projector.to_screen(dir * length) else {
+            let Some(tip) = to_screen(dir * length) else {
                 continue;
             };
             let color = axis_color(i, 255);

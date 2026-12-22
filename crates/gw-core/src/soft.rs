@@ -28,6 +28,7 @@ use std::sync::Arc;
 use glam::{Mat3, Mat4, Vec3};
 use rayon::prelude::*;
 
+use crate::bounds::points_box;
 use crate::transform::deform_splats_by;
 use crate::{Command, Document, SplatCloud};
 
@@ -85,11 +86,7 @@ impl SoftField {
         {
             return None;
         }
-        let (lo, hi) = seeds
-            .iter()
-            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-                (lo.min(p), hi.max(p))
-            });
+        let (lo, hi) = points_box(seeds.iter().copied());
         if !lo.is_finite() || !hi.is_finite() {
             return None;
         }

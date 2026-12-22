@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 use gw_core::SplatCloud;
+use gw_core::bounds::points_box;
 use gw_core::views::ViewCamera;
 use rayon::prelude::*;
 use web_time::{Duration, Instant};
@@ -469,10 +470,7 @@ impl TrainJob {
             ));
         }
 
-        let bounds = cloud.positions.iter().fold(
-            [Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)],
-            |[lo, hi], p| [lo.min(Vec3::from(*p)), hi.max(Vec3::from(*p))],
-        );
+        let bounds = points_box(cloud.positions.iter().copied()).into();
         let mut setup = Box::new(GpuSetup::zeroed());
         setup.splats = splats;
         setup.tiles = max_tiles;

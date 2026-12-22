@@ -19,6 +19,15 @@ pub const AXIS_COLORS: [egui::Color32; 3] = [
     egui::Color32::from_rgb(61, 133, 245),
 ];
 
+/// `rgb` (display values, 0..1; others are clamped) as egui's color.
+pub fn to_color32(rgb: glam::Vec3) -> egui::Color32 {
+    let [r, g, b] = rgb
+        .clamp(glam::Vec3::ZERO, glam::Vec3::ONE)
+        .to_array()
+        .map(|v| (v * 255.0).round() as u8);
+    egui::Color32::from_rgb(r, g, b)
+}
+
 /// Marks a number field (`field`, already added) as the value along axis
 /// `axis` (0 = X, 1 = Y, 2 = Z) with a stripe of the axis's color down its
 /// left edge, so rows of X/Y/Z fields read at a glance.

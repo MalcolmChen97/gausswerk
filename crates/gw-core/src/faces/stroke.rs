@@ -3,6 +3,7 @@
 //! ([`render_faces`]) that says which ones are seen.
 
 use glam::{Mat4, Vec2, Vec3};
+use gw_maths::segment_distance;
 use rayon::prelude::*;
 
 use super::{FaceHits, FaceSet, PlacedPrimitive, bit};
@@ -579,12 +580,12 @@ pub fn triangle_distance(t: [Vec2; 3], a: Vec2, b: Vec2) -> f32 {
         return 0.0;
     }
     (0..3)
-        .map(|i| segment_distance(a, b, t[i], t[(i + 1) % 3]))
+        .map(|i| between_segments(a, b, t[i], t[(i + 1) % 3]))
         .fold(f32::INFINITY, f32::min)
 }
 
 /// The distance between the segments `a`–`b` and `c`–`d`.
-fn segment_distance(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
+fn between_segments(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
     let (ab, cd) = (b - a, d - c);
     let (o1, o2) = (ab.perp_dot(c - a), ab.perp_dot(d - a));
     let (o3, o4) = (cd.perp_dot(a - c), cd.perp_dot(b - c));
@@ -592,19 +593,10 @@ fn segment_distance(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> f32 {
     if o1 * o2 <= 0.0 && o3 * o4 <= 0.0 && !(o1 == 0.0 && o2 == 0.0) {
         return 0.0;
     }
-    let to = |p: Vec2, s: Vec2, e: Vec2| {
-        let se = e - s;
-        let t = if se.length_squared() > 0.0 {
-            ((p - s).dot(se) / se.length_squared()).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        p.distance(s + se * t)
-    };
-    to(a, c, d)
-        .min(to(b, c, d))
-        .min(to(c, a, b))
-        .min(to(d, a, b))
+    segment_distance(a, c, d)
+        .min(segment_distance(b, c, d))
+        .min(segment_distance(c, a, b))
+        .min(segment_distance(d, a, b))
 }
 
 /// `point` (in the space `to_clip` maps from) in viewport pixels; NAN if

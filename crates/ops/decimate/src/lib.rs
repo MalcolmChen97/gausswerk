@@ -51,6 +51,7 @@ mod refine;
 use glam::{Mat3, Vec3};
 use gw_core::encoding::{SH_C0, logit};
 use gw_core::kdtree::{KdTree, Nearest};
+use gw_core::maths::symmetric_eigenvalues;
 use gw_core::parallel::for_each_chunk;
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
@@ -148,25 +149,9 @@ impl Sym {
         }))
     }
 
-    /// The eigenvalues, largest first (in f64: the smallest of a flat
-    /// splat's is many orders of magnitude below the others).
+    /// The eigenvalues, largest first.
     fn eigenvalues(self) -> [f64; 3] {
-        let [xx, xy, xz, yy, yz, zz] = self.0.map(f64::from);
-        let off = xy * xy + xz * xz + yz * yz;
-        let q = (xx + yy + zz) / 3.0;
-        let (dx, dy, dz) = (xx - q, yy - q, zz - q);
-        let p2 = dx * dx + dy * dy + dz * dz + 2.0 * off;
-        if p2 <= 1e-30 * q * q {
-            return [q; 3];
-        }
-        // The trigonometric solution of the characteristic cubic.
-        let p = (p2 / 6.0).sqrt();
-        let det = dx * (dy * dz - yz * yz) - xy * (xy * dz - yz * xz) + xz * (xy * yz - dy * xz);
-        let r = (det / (2.0 * p * p * p)).clamp(-1.0, 1.0);
-        let phi = r.acos() / 3.0;
-        let largest = q + 2.0 * p * phi.cos();
-        let smallest = q + 2.0 * p * (phi + 2.0 * std::f64::consts::FRAC_PI_3).cos();
-        [largest, 3.0 * q - largest - smallest, smallest]
+        symmetric_eigenvalues(self.0.map(f64::from))
     }
 }
 

@@ -160,6 +160,10 @@ only.
   is a path's last part.
 - **A job can warn**: `JobOutput::warning` says what a job left out though it's done, in a
   notice of its own. Build a `JobOutput` with `..JobOutput::default()`.
+- `gw_core::maths` is the `gw-maths` crate, which has more in it: `median`,
+  `symmetric_eigenvalues` and `segment_distance`. `gw_core::bounds::points_box` is the box
+  around points, `gw_core::sampling::GOLDEN_ANGLE` the angle that spreads directions evenly,
+  and the kit's `widgets::to_color32` turns a color of 0..1 into egui's.
 - The kit's `overlay::segment_to_screen` gives a line's ends on screen, cut at the near plane, and
   `gw_core::bounds::bulk_box` the box around points without their far-off floaters.
 - `CameraFocus` has a `Default`, to build one from in tests.
@@ -280,8 +284,8 @@ only.
   moves (marks in pixels stay where they were drawn until the next call draws them).
 - **The SDK has the native plugins' maths**: `gausswerk_plugin::maths` (the new crate
   `gw-maths`, which gw-core and the kit re-export) gives `Plane` (through points, distance,
-  angles), `format_length`, `format_count` and Euler angles, and `gausswerk_plugin::glam` the
-  vector types they take, so a plugin needn't copy them or depend on a glam of its own.
+  angles), `format_length`, `format_count`, Euler angles, `median` and `segment_distance`,
+  and `gausswerk_plugin::glam` the vector types they take, so a plugin needn't copy them or depend on a glam of its own.
 - **A plugin to start from**: `plugins/starter`, one file with a menu item, a panel and a
   tool, each the least it can be, and a test that runs with `cargo test` on the computer
   it's built on, as a plugin's logic can when it doesn't call the app.

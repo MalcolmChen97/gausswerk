@@ -6,6 +6,7 @@ use glam::{Mat3, Vec3};
 use gw_core::Snapshot;
 use gw_core::scene_setup::flat_normal;
 pub use gw_maths::Plane;
+use gw_maths::median;
 use rayon::prelude::*;
 
 /// The plane of the surface around a point ([`fit_surface`]).
@@ -87,9 +88,8 @@ fn fit_splats(doc: &Snapshot, at: Vec3, radius: f32) -> Result<SurfaceFit, FitEr
     for _ in 0..3 {
         let plane = Plane::new(centroid, normal);
         let mut off: Vec<f32> = kept.iter().map(|(p, _)| plane.distance(*p).abs()).collect();
-        let mid = off.len() / 2;
-        let median = *off.select_nth_unstable_by(mid, f32::total_cmp).1;
-        let limit = 3.0 * 1.4826 * median + radius * 1e-4;
+        let typical = median(&mut off).unwrap_or(0.0);
+        let limit = 3.0 * 1.4826 * typical + radius * 1e-4;
         let before = kept.len();
         kept.retain(|(p, _)| plane.distance(*p).abs() <= limit);
         if kept.len() == before {

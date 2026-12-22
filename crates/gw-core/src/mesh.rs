@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::bounds::transformed_box;
+use crate::bounds::{points_box, transformed_box};
 
 /// A unique id for geometry, materials and textures. Ids are never reused,
 /// so a cache keyed by them can't mistake new data for old.
@@ -248,11 +248,7 @@ impl Primitive {
             Some(normals) if normals.len() == positions.len() => normals,
             _ => smooth_normals(&positions, &indices),
         };
-        let (min, max) = positions
-            .iter()
-            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), &p| {
-                (min.min(p.into()), max.max(p.into()))
-            });
+        let (min, max) = points_box(positions.iter().copied());
         Self {
             id: Id::new(),
             positions,
@@ -308,11 +304,7 @@ impl Primitive {
             used.iter().map(|&i| values[i]).collect()
         }
         let positions = pick(&self.positions, &used);
-        let (min, max) = positions
-            .iter()
-            .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(min, max), &p| {
-                (min.min(p.into()), max.max(p.into()))
-            });
+        let (min, max) = points_box(positions.iter().copied());
         let primitive = Primitive {
             id: Id::new(),
             positions,

@@ -690,13 +690,12 @@ fn mirror_row_mirrors_the_layer_in_place() {
     let world_box = |h: &Harness<'_, GausswerkApp>| {
         let d = doc(h);
         let m = d.layer_matrix(0);
-        d.splats().positions.iter().fold(
-            (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY),
-            |(lo, hi), &p| {
-                let w = m.transform_point3(p.into());
-                (lo.min(w), hi.max(w))
-            },
-        )
+        let placed = d
+            .splats()
+            .positions
+            .iter()
+            .map(|&p| m.transform_point3(p.into()));
+        gw_core::bounds::points_box(placed)
     };
     let before = world_box(&harness);
     let p = pivot(&mut harness);

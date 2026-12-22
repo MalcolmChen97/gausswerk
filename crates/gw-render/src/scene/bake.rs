@@ -11,6 +11,7 @@ use gw_core::SplatCloud;
 use gw_core::bake::{BAKED_FLOATS, Placement, Sample, to_cloud};
 use gw_core::mesh::Id;
 use gw_core::primitive::SplatStyle;
+use gw_core::sampling::GOLDEN_ANGLE;
 use gw_core::views::ViewCamera;
 
 use super::bake_views::{MeshViews, ViewLight, ViewPipeline};
@@ -366,7 +367,7 @@ fn sun_directions(dir: Vec3, size: f32) -> Vec<Vec3> {
     (0..SUN_SAMPLES)
         .map(|j| {
             let r = radius * ((j as f32 + 0.5) / SUN_SAMPLES as f32).sqrt();
-            let phi = j as f32 * 2.399_963;
+            let phi = j as f32 * GOLDEN_ANGLE;
             (dir * r.cos() + (a * phi.cos() + b * phi.sin()) * r.sin()).normalize()
         })
         .collect()

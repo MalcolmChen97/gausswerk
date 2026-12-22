@@ -22,7 +22,7 @@ use gw_plugin_api::{
     Answer, EditorContext, Request, RequestId, Role, SelectionStep, SharedOptions, StrokeResult,
     StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, glam, gw_core, icons, serde_json,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::widgets::{self, to_color32};
 use rayon::prelude::*;
 
 mod blend;
@@ -297,14 +297,6 @@ fn off_view_arrow(painter: &egui::Painter, rect: egui::Rect, at: egui::Pos2) {
     ];
     let outline = Stroke::new(1.5, Color32::BLACK);
     painter.add(egui::Shape::convex_polygon(points, Color32::WHITE, outline));
-}
-
-fn to_color32(c: Vec3) -> Color32 {
-    let [r, g, b] = c
-        .clamp(Vec3::ZERO, Vec3::ONE)
-        .to_array()
-        .map(|v| (v * 255.0).round() as u8);
-    Color32::from_rgb(r, g, b)
 }
 
 impl PaintStroke {

@@ -1,7 +1,7 @@
 //! Turning the selection's local axes without moving the selection, for when
 //! the automatic ones don't match what the user has in mind.
 
-use glam::{Mat4, Quat, Vec3, Vec4Swizzles as _};
+use glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::egui::{self, Color32, Stroke};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
@@ -10,6 +10,7 @@ use gw_plugin_api::transform_gizmo_egui::{
 };
 use gw_plugin_api::{Orientation, Tool, ToolAbout, ToolContext};
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
+use gw_plugin_kit::overlay;
 
 use super::GausswerkApp;
 
@@ -147,17 +148,7 @@ impl Tool for AxesEditor {
 /// while it's being turned.
 fn draw_axes(ctx: &ToolContext<'_>, pivot: Vec3, axes: glam::Quat) {
     let rect = ctx.response().rect;
-    let view_proj = ctx.view().proj * ctx.view().view;
-    let to_screen = |p: Vec3| {
-        let clip = view_proj * p.extend(1.0);
-        (clip.w > 1e-6).then(|| {
-            let ndc = clip.xyz() / clip.w;
-            egui::pos2(
-                rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-                rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-            )
-        })
-    };
+    let to_screen = |p: Vec3| overlay::to_screen(&ctx.view(), rect, p);
     let Some(center) = to_screen(pivot) else {
         return;
     };

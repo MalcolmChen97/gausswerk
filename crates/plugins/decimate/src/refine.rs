@@ -10,6 +10,7 @@ use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::gw_core::capture::CaptureRef;
 use gw_plugin_api::gw_core::capture::depth::view_render;
+use gw_plugin_api::gw_core::maths::median;
 use gw_plugin_api::gw_core::views::ViewCamera;
 use gw_plugin_api::{RefinePart, RefineRequest};
 use gw_plugin_kit::views::{self, RefineSettings, Surface};
@@ -113,11 +114,7 @@ fn typical_size(cloud: &SplatCloud) -> f32 {
             2.0 * (s[1] * s[2]).sqrt()
         })
         .collect();
-    if sizes.is_empty() {
-        return 0.0;
-    }
-    let mid = sizes.len() / 2;
-    *sizes.select_nth_unstable_by(mid, f32::total_cmp).1
+    median(&mut sizes).unwrap_or(0.0)
 }
 
 /// The cameras of `capture` (in its layer's space, as `splats` are) that

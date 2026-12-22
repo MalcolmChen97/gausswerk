@@ -3,6 +3,8 @@
 
 use glam::Vec3;
 
+use crate::bounds::points_box;
+
 /// Ranges this short are searched point by point.
 const LEAF: usize = 8;
 
@@ -56,11 +58,7 @@ fn build(points: &mut [(Vec3, u32)], axes: &mut [u8]) {
 /// The axis along which (a sample of) `points` spread the most.
 fn widest_axis(points: &[(Vec3, u32)]) -> usize {
     let step = (points.len() / 256).max(1);
-    let (mut lo, mut hi) = (Vec3::INFINITY, Vec3::NEG_INFINITY);
-    for (p, _) in points.iter().step_by(step) {
-        lo = lo.min(*p);
-        hi = hi.max(*p);
-    }
+    let (lo, hi) = points_box(points.iter().step_by(step).map(|&(p, _)| p));
     let extent = hi - lo;
     if extent.x >= extent.y && extent.x >= extent.z {
         0

@@ -18,6 +18,7 @@ use glam::Vec3;
 use rayon::prelude::*;
 
 use super::Source;
+use crate::bounds::points_box;
 
 /// Corners closer than this part of the scene's size are the same.
 const WELD: f32 = 1e-6;
@@ -94,11 +95,7 @@ pub(super) fn two_sided(sources: &[Source<'_>]) -> Vec<Vec<bool>> {
 /// An id for each of `points`, the same for points that round to the same
 /// [`WELD`]-sized cell of their bounds.
 fn weld(points: &[Vec3]) -> Vec<u32> {
-    let (lo, hi) = points
-        .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-            (lo.min(p), hi.max(p))
-        });
+    let (lo, hi) = points_box(points.iter().copied());
     let step = ((hi - lo).max_element() * WELD).max(f32::MIN_POSITIVE);
     let mut keyed: Vec<([i32; 3], u32)> = points
         .par_iter()

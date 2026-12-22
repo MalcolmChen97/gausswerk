@@ -39,11 +39,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     assert!(normal.z.abs() > 0.999, "{normal}");
     let world =
         gw_core::layer::extract_world(d, &(10_000..d.splats().len() as u32).collect::<Vec<_>>());
-    let (mut lo, mut hi) = (glam::Vec3::INFINITY, glam::Vec3::NEG_INFINITY);
-    for p in &world.positions {
-        lo = lo.min((*p).into());
-        hi = hi.max((*p).into());
-    }
+    let (lo, hi) = gw_core::bounds::points_box(world.positions.iter().copied());
     assert!(lo.z.abs() < 1e-3 && hi.z.abs() < 1e-3, "{lo} {hi}");
     let tolerance = (max - min).max_element() * 0.05;
     assert!(

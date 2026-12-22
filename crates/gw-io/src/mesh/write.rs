@@ -4,6 +4,7 @@
 use std::io::Write;
 
 use glam::Vec3;
+use gw_core::bounds::points_box;
 use gw_core::color::linear_to_srgb8;
 use gw_core::mesh::FlatMesh;
 
@@ -93,16 +94,10 @@ pub fn write_mesh_ply(mesh: &FlatMesh, out: &mut impl Write) -> std::io::Result<
 /// COLOR_0, 32-bit indices) and a rough, non-metallic material.
 pub fn write_glb(mesh: &FlatMesh, out: &mut impl Write) -> std::io::Result<()> {
     let n = mesh.positions.len();
-    let (min, max) = mesh
-        .positions
-        .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &p| {
-            (lo.min(p.into()), hi.max(p.into()))
-        });
     let (min, max) = if n == 0 {
         (Vec3::ZERO, Vec3::ZERO)
     } else {
-        (min, max)
+        points_box(mesh.positions.iter().copied())
     };
 
     // One buffer: positions, normals, colors, indices, one view each.

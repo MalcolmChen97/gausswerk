@@ -36,6 +36,7 @@ use glam::{DMat3, DVec3, Mat3, Vec3};
 use gw_core::Snapshot;
 use gw_core::attributes::oklab;
 use gw_core::encoding::sh_dc_to_rgb;
+use gw_core::maths::{median, symmetric_eigenvalues};
 use gw_core::progress::{Cancelled, Span};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{glam, gw_core};
@@ -176,7 +177,8 @@ fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
     }
     let mean = sum / count;
     let cov = outer / count - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
-    let (l1, l2, l3) = eigenvalues(cov);
+    let (x, y, z) = (cov.x_axis, cov.y_axis, cov.z_axis);
+    let [l1, l2, l3] = symmetric_eigenvalues([x.x, x.y, x.z, y.y, y.z, z.z]);
     let total = l1 + l2 + l3;
     if total <= 0.0 {
         return (Vec3::ZERO, 0.0);
@@ -191,27 +193,6 @@ fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
         .unwrap_or(DVec3::ZERO)
         .normalize_or_zero();
     (normal.as_vec3(), (l3 / total) as f32)
-}
-
-/// A symmetric 3×3 matrix's eigenvalues, largest first (the trigonometric
-/// solution of its characteristic cubic).
-fn eigenvalues(m: DMat3) -> (f64, f64, f64) {
-    let (a, b, c) = (m.x_axis.x, m.y_axis.y, m.z_axis.z);
-    let (d, e, f) = (m.y_axis.x, m.z_axis.y, m.z_axis.x);
-    let off = d * d + e * e + f * f;
-    if off <= 1e-30 {
-        let mut v = [a, b, c];
-        v.sort_by(|x, y| y.total_cmp(x));
-        return (v[0], v[1], v[2]);
-    }
-    let q = (a + b + c) / 3.0;
-    let p = (((a - q).powi(2) + (b - q).powi(2) + (c - q).powi(2) + 2.0 * off) / 6.0).sqrt();
-    let r = (m - DMat3::from_diagonal(DVec3::splat(q))) * (1.0 / p);
-    let half_det = (r.determinant() / 2.0).clamp(-1.0, 1.0);
-    let phi = half_det.acos() / 3.0;
-    let l1 = q + 2.0 * p * phi.cos();
-    let l3 = q + 2.0 * p * (phi + 2.0 * std::f64::consts::PI / 3.0).cos();
-    (l1, 3.0 * q - l1 - l3, l3)
 }
 
 /// The differences between two touching splats, in the order of
@@ -456,14 +437,7 @@ fn median_differences(graph: &Graph, features: &[Features]) -> [f32; 6] {
             }
         }
     }
-    columns.map(|mut column| {
-        if column.is_empty() {
-            return 1.0;
-        }
-        let mid = column.len() / 2;
-        let (_, median, _) = column.select_nth_unstable_by(mid, f32::total_cmp);
-        median.max(1e-6)
-    })
+    columns.map(|mut column| median(&mut column).map_or(1.0, |m| m.max(1e-6)))
 }
 
 #[cfg(test)]
@@ -632,21 +606,6 @@ pub(crate) mod tests {
                 .count();
             assert_eq!(differ, 0, "{differ} splats on another side");
             assert!(once != before, "the stroke changes the split");
-        }
-    }
-
-    #[test]
-    fn eigenvalues_are_found_largest_first() {
-        let m = DMat3::from_cols(
-            DVec3::new(4.0, 1.0, 0.0),
-            DVec3::new(1.0, 3.0, 0.5),
-            DVec3::new(0.0, 0.5, 1.0),
-        );
-        let (a, b, c) = eigenvalues(m);
-        assert!(a >= b && b >= c);
-        for l in [a, b, c] {
-            let det = (m - DMat3::from_diagonal(DVec3::splat(l))).determinant();
-            assert!(det.abs() < 1e-9, "{l} gives {det}");
         }
     }
 }

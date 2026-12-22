@@ -9,6 +9,7 @@
 
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::SplatCloud;
+use gw_plugin_api::gw_core::bounds::points_box;
 use gw_plugin_api::gw_core::encoding::{rgb_to_sh_dc, sh_dc_to_rgb};
 use gw_plugin_api::{SplatFile, SplatFormat};
 
@@ -110,10 +111,7 @@ impl SplatFormat for XyzFormat {
 /// spacing they'd have covering their bounding box's largest face evenly
 /// (scans sample surfaces).
 fn splat_size(points: &[(Vec3, Option<Vec3>)]) -> f32 {
-    let (min, max) = points.iter().fold(
-        (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
-        |(lo, hi), (p, _)| (lo.min(*p), hi.max(*p)),
-    );
+    let (min, max) = points_box(points.iter().map(|&(p, _)| p));
     let e = max - min;
     let face = (e.x * e.y).max(e.y * e.z).max(e.x * e.z);
     let spacing = (face / points.len() as f32).sqrt();

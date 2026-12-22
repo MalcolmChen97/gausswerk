@@ -11,6 +11,7 @@ use gw_core::capture::anchor::{self, AnchorSample, DepthAnchor, Distance, PriorS
 use gw_core::capture::depth::{self, ViewMap};
 use gw_core::capture::normals::{self, NormalSample};
 use gw_core::capture::{Capture, DepthReading, Lens, View};
+use gw_core::maths::median;
 use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
 
@@ -418,17 +419,14 @@ fn anchors_agree(
                     a.depth(s.value).map_or(1.0, |p| (p - d).abs() / d)
                 })
                 .collect();
-            let mid = e.len() / 2;
-            Some(*e.select_nth_unstable_by(mid, f32::total_cmp).1)
+            median(&mut e)
         })
         .collect();
-    if errors.is_empty() {
+    let Some(error) = median(&mut errors) else {
         return false;
-    }
-    let mid = errors.len() / 2;
-    let median = *errors.select_nth_unstable_by(mid, f32::total_cmp).1;
-    log::info!("capture: depth anchors file {median:.4} vs ours {our_error:.4}");
-    median <= our_error * 1.5 + 0.01
+    };
+    log::info!("capture: depth anchors file {error:.4} vs ours {our_error:.4}");
+    error <= our_error * 1.5 + 0.01
 }
 
 /// Works out the normal priors' convention from a few views, with normals

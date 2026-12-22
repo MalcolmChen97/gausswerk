@@ -16,14 +16,21 @@ pub fn box_corners(min: Vec3, max: Vec3) -> [Vec3; 8] {
     })
 }
 
-/// The axis-aligned box around the box `min`..`max` placed by `m`.
-pub fn transformed_box(m: Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
-    box_corners(min, max)
-        .map(|c| m.transform_point3(c))
+/// The axis-aligned box around `points`, as its low and high corner. Without
+/// any, the low corner is at infinity and the high one at minus infinity: a
+/// box that holds nothing and grows to whatever it's joined with.
+pub fn points_box<P: Into<Vec3>>(points: impl IntoIterator<Item = P>) -> (Vec3, Vec3) {
+    points
         .into_iter()
+        .map(Into::into)
         .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), p| {
             (lo.min(p), hi.max(p))
         })
+}
+
+/// The axis-aligned box around the box `min`..`max` placed by `m`.
+pub fn transformed_box(m: Mat4, min: Vec3, max: Vec3) -> (Vec3, Vec3) {
+    points_box(box_corners(min, max).map(|c| m.transform_point3(c)))
 }
 
 /// Center and radius of the 2nd–98th percentile box of `points` on each axis.

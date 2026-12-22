@@ -12,6 +12,7 @@
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::kdtree::{KdTree, Nearest};
 use gw_plugin_api::gw_core::mesh::MeshScene;
+use gw_plugin_api::gw_core::sampling::GOLDEN_ANGLE;
 use gw_plugin_api::gw_core::views::ViewCamera;
 
 /// How long a refine trains, on views how large. Its `Default` is what
@@ -123,7 +124,7 @@ pub fn cameras_around(
             // A Fibonacci spiral over the band of heights: even spacing.
             let h = 1.0 + (lowest - 1.0) * (i as f32 + 0.5) / count as f32;
             let ring = (1.0 - h * h).max(0.0).sqrt();
-            let phi = i as f32 * 2.399_963;
+            let phi = i as f32 * GOLDEN_ANGLE;
             let dir = up * h + (a * phi.cos() + b * phi.sin()) * ring;
             let camera_up = if dir.dot(up).abs() > 0.999 { a } else { up };
             ViewCamera::look_to(center + dir * distance, -dir, camera_up, FOV, size, size)

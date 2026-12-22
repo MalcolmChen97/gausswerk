@@ -15,12 +15,12 @@ use std::sync::Arc;
 use glam::{Mat4, Vec3};
 use gw_core::attributes::{Sample, Similarity};
 use gw_core::{Document, Named, SelectionMode, SelectionShape};
-use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::egui::{self, Stroke};
 use gw_plugin_api::{
     EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeResult, StrokeUse, Tool,
     ToolAbout, ToolContext, glam, gw_core, icons,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::widgets::{self, to_color32};
 
 /// The Select Similar plugin.
 pub struct SimilarPlugin;
@@ -96,14 +96,6 @@ impl Default for SimilarSelect {
             fit_radius: false,
         }
     }
-}
-
-fn to_color32(c: Vec3) -> Color32 {
-    let [r, g, b] = c
-        .clamp(Vec3::ZERO, Vec3::ONE)
-        .to_array()
-        .map(|v| (v * 255.0).round() as u8);
-    Color32::from_rgb(r, g, b)
 }
 
 impl SimilarSelect {

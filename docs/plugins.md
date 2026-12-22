@@ -906,8 +906,8 @@ In `gw-plugin-kit`:
   from them.
 
 What of it isn't UI is the `gw-maths` crate's, which the kit re-exports (`plane::Plane`,
-`widgets::format_count`, `format_length`, `euler_degrees`) and sandboxed plugins have as
-`gausswerk_plugin::maths`.
+`widgets::format_count`, `format_length`, `euler_degrees`), all of which native plugins have
+as `gw_core::maths` and sandboxed ones as `gausswerk_plugin::maths`.
 
 ## Testing
 

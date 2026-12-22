@@ -23,6 +23,7 @@ use bytemuck::Zeroable;
 use glam::{Mat4, Vec3};
 use gw_core::bounds::box_corners;
 use gw_core::mesh::Id;
+use gw_core::sampling::GOLDEN_ANGLE;
 
 use super::draws::DrawUniform;
 use super::frame::FrameBindings;
@@ -246,7 +247,7 @@ pub(super) struct Casters {
 pub(super) fn hemisphere_direction(k: usize, n: usize, up: Vec3) -> Vec3 {
     let (a, b) = up.any_orthonormal_pair();
     let z = (k as f32 + 0.5) / n as f32;
-    let phi = k as f32 * 2.399_963;
+    let phi = k as f32 * GOLDEN_ANGLE;
     let r = (1.0 - z * z).max(0.0).sqrt();
     (up * z + (a * phi.cos() + b * phi.sin()) * r).normalize()
 }

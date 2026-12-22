@@ -322,7 +322,7 @@ impl GausswerkApp {
     }
 
     /// The camera's matrices for the viewport `rect`.
-    fn view_info(&self, rect: egui::Rect) -> ViewInfo {
+    pub(super) fn view_info(&self, rect: egui::Rect) -> ViewInfo {
         ViewInfo {
             view: self.camera.view_matrix(),
             proj: self

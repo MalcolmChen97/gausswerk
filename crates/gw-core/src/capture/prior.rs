@@ -10,6 +10,7 @@
 //! Views whose prior still disagrees are dropped.
 
 use glam::{DVec3, Vec3};
+use gw_maths::median;
 
 use super::anchor::{self, AnchorSample, DepthReading, Distance, PriorSpace};
 use super::depth::{EDGE_STEP, MIN_FACING, NO_NORMAL, PriorPixel, ViewMap, pack_normal};
@@ -56,8 +57,9 @@ impl ViewMap {
         // Affine in depth. The prior is scaled to about 1 first, as the
         // anchor fit expects values of that order.
         let mut sorted: Vec<f32> = both.iter().map(|&i| prior[i as usize]).collect();
-        let mid = sorted.len() / 2;
-        let typical = *sorted.select_nth_unstable_by(mid, f32::total_cmp).1;
+        let Some(typical) = median(&mut sorted) else {
+            return false;
+        };
         let stride = (both.len() / FIT_SAMPLES).max(1);
         let samples: Vec<AnchorSample> = both
             .iter()
@@ -110,11 +112,9 @@ impl ViewMap {
                 }
             })
             .collect();
-        let mid = errors.len() / 2;
-        let error = *errors.select_nth_unstable_by(mid, f32::total_cmp).1;
-        if error > MAX_ERROR {
+        let Some(error) = median(&mut errors).filter(|&e| e <= MAX_ERROR) else {
             return false;
-        }
+        };
 
         // The prior's surface where the splats show none.
         let point = |x: u32, y: u32| -> Option<DVec3> {
@@ -218,8 +218,7 @@ impl ViewMap {
         if cosines.len() < MIN_SAMPLES {
             return false;
         }
-        let mid = cosines.len() / 2;
-        if *cosines.select_nth_unstable_by(mid, f32::total_cmp).1 < MIN_NORMAL_AGREEMENT {
+        if median(&mut cosines).is_none_or(|agreement| agreement < MIN_NORMAL_AGREEMENT) {
             return false;
         }
 
@@ -277,10 +276,8 @@ impl Correction {
         let mut factors: Vec<Option<f32>> = per
             .into_iter()
             .map(|mut r| {
-                (r.len() >= MIN_REGION_SAMPLES).then(|| {
-                    let mid = r.len() / 2;
-                    limit(*r.select_nth_unstable_by(mid, f32::total_cmp).1)
-                })
+                let enough = r.len() >= MIN_REGION_SAMPLES;
+                median(&mut r).filter(|_| enough).map(limit)
             })
             .collect();
         fill_from_neighbours(&mut factors, n);

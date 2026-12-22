@@ -50,6 +50,10 @@ mod undo_check;
 mod up_axis;
 pub mod views;
 
+/// The maths this crate shares with sandboxed plugins (medians, planes,
+/// covariances, ...).
+pub use gw_maths as maths;
+
 pub use self::cloud::{Gaussian, SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub(crate) use self::command::Command;
 pub use self::command::{History, StepId};

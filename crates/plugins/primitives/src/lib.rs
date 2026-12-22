@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use glam::Vec3;
 use gw_core::color::srgb_to_linear;
+use gw_core::maths::median;
 use gw_core::mesh::{Material, Mesh, MeshScene};
 use gw_core::primitive::{self, ColorSource, MeshDetail, SelectionSample, Shape, SplatStyle};
 use gw_core::{Edit, LayerChange, NewLayer, Trs};
@@ -353,8 +354,7 @@ impl PrimitivesPanel {
                     let inverse = rotation.inverse();
                     let mut heights: Vec<f32> =
                         sample.positions.iter().map(|&p| (inverse * p).y).collect();
-                    let mid = heights.len() / 2;
-                    local.y = *heights.select_nth_unstable_by(mid, f32::total_cmp).1;
+                    local.y = median(&mut heights).unwrap_or(local.y);
                 }
                 (rotation * local, rotation)
             }

@@ -53,3 +53,52 @@ pub fn decompose_covariance(cov: Mat3) -> (Quat, Vec3) {
         scales,
     )
 }
+
+/// The eigenvalues, largest first, of the symmetric matrix with the upper
+/// triangle `xx, xy, xz, yy, yz, zz`: a covariance's variances along its
+/// axes. In f64, as the smallest of a flat one is many orders of magnitude
+/// below the others.
+pub fn symmetric_eigenvalues([xx, xy, xz, yy, yz, zz]: [f64; 6]) -> [f64; 3] {
+    let off = xy * xy + xz * xz + yz * yz;
+    let q = (xx + yy + zz) / 3.0;
+    let (dx, dy, dz) = (xx - q, yy - q, zz - q);
+    let p2 = dx * dx + dy * dy + dz * dz + 2.0 * off;
+    if p2 <= 1e-30 * q * q {
+        return [q; 3];
+    }
+    // The trigonometric solution of the characteristic cubic.
+    let p = (p2 / 6.0).sqrt();
+    let det = dx * (dy * dz - yz * yz) - xy * (xy * dz - yz * xz) + xz * (xy * yz - dy * xz);
+    let r = (det / (2.0 * p * p * p)).clamp(-1.0, 1.0);
+    let phi = r.acos() / 3.0;
+    let largest = q + 2.0 * p * phi.cos();
+    let smallest = q + 2.0 * p * (phi + 2.0 * std::f64::consts::FRAC_PI_3).cos();
+    [largest, 3.0 * q - largest - smallest, smallest]
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::{DMat3, DVec3};
+
+    use super::*;
+
+    #[test]
+    fn eigenvalues_are_found_largest_first() {
+        let m = DMat3::from_cols(
+            DVec3::new(4.0, 1.0, 0.0),
+            DVec3::new(1.0, 3.0, 0.5),
+            DVec3::new(0.0, 0.5, 1.0),
+        );
+        let found = symmetric_eigenvalues([4.0, 1.0, 0.0, 3.0, 0.5, 1.0]);
+        assert!(found.is_sorted_by(|a, b| a >= b));
+        for l in found {
+            let det = (m - DMat3::from_diagonal(DVec3::splat(l))).determinant();
+            assert!(det.abs() < 1e-9, "{l} gives {det}");
+        }
+        assert_eq!(symmetric_eigenvalues([0.0; 6]), [0.0; 3]);
+        assert_eq!(
+            symmetric_eigenvalues([2.0, 0.0, 0.0, 2.0, 0.0, 2.0]),
+            [2.0; 3]
+        );
+    }
+}

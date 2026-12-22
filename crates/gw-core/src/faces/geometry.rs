@@ -9,6 +9,7 @@ use glam::{Mat3, Mat4, Vec3};
 use rayon::prelude::*;
 
 use super::{FaceBits, FaceChange, FaceFlag, Placed, PlacedPrimitive, bit, selectable_targets};
+use crate::bounds::points_box;
 use crate::mesh::{Id, Mesh, MeshScene, Primitive};
 use crate::soft::SoftField;
 use crate::{AddLayer, Batch, Command, Document, Layer, LayerContent, SetLayer};
@@ -523,12 +524,7 @@ pub(super) fn moved_primitive(
             *t = [xyz.x, xyz.y, xyz.z, w];
         }
     }
-    (q.min, q.max) = q
-        .positions
-        .iter()
-        .fold((Vec3::INFINITY, Vec3::NEG_INFINITY), |(lo, hi), &v| {
-            (lo.min(v.into()), hi.max(v.into()))
-        });
+    (q.min, q.max) = points_box(q.positions.iter().copied());
     Some(q)
 }
 
