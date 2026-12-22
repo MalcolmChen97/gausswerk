@@ -6,12 +6,9 @@ Open work, roughly by area. Move items out as they land.
 
 What's left of moving the interface to `docs/ux-grammar.md`:
 
-- A filter field over an object's sections once one has about ten, and sections that need a
-  selection (`AppliesTo` has no way to say so).
+- Sections that need a selection (`AppliesTo` has no way to say so).
 - Details for a failed job (`JobError::Failed` is one text), and warnings from jobs that ended
   but left something out (files of a folder that didn't read).
-- Ask a few people who have never used Gausswerk to go through the first-run flow
-  (`docs/ux-grammar.md`, "Testing the grammar").
 
 ## Lighting
 
