@@ -1,7 +1,9 @@
 //! The splat data itself.
 
-use glam::Vec3;
+use glam::{Mat3, Quat, Vec3};
 use rayon::prelude::*;
+
+use crate::encoding::sigmoid;
 
 /// A Gaussian splat cloud stored as a structure of arrays.
 ///
@@ -26,7 +28,42 @@ pub struct SplatCloud {
     pub filter_3d: Option<Vec<f32>>,
 }
 
+/// A splat's shape and opacity as it's drawn, in its layer's space
+/// ([`SplatCloud::gaussian`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Gaussian {
+    pub rotation: Quat,
+    /// The standard deviations along its axes.
+    pub scale: Vec3,
+    /// 0..1, before its layer's.
+    pub opacity: f32,
+}
+
+impl Gaussian {
+    /// Its axes as columns, each as long as the standard deviation along it:
+    /// `M = R S`, so its covariance is `M Mᵀ`, and `(A M)(A M)ᵀ` once placed
+    /// by the linear map `A`.
+    pub fn axes(&self) -> Mat3 {
+        let r = Mat3::from_quat(self.rotation);
+        let s = self.scale;
+        Mat3::from_cols(r.x_axis * s.x, r.y_axis * s.y, r.z_axis * s.z)
+    }
+}
+
 impl SplatCloud {
+    /// Splat `i` as it's drawn: its Mip-Splatting filter applied, which
+    /// widens and dims it, and its rotation made one if it isn't (files can
+    /// hold any four numbers).
+    pub fn gaussian(&self, i: usize) -> Gaussian {
+        let filter = self.filter_3d.as_ref().map_or(0.0, |f| f[i]);
+        let (scale, dim) = apply_filter_3d(self.scales[i], filter);
+        Gaussian {
+            rotation: unit_rotation(self.rotations[i]),
+            scale,
+            opacity: sigmoid(self.opacities[i]) * dim,
+        }
+    }
+
     /// An empty cloud with room for `len` splats with `sh_rest_count` extra SH floats each.
     pub fn with_capacity(len: usize, sh_rest_count: usize) -> Self {
         Self {
@@ -303,6 +340,13 @@ fn add_weighted_mean(dst: &mut [f32], rows: &[f32], members: &[u32], weights: &[
     }
 }
 
+/// A stored rotation, `[w, x, y, z]`, at unit length; none for one that
+/// can't be, of zero length say.
+pub(crate) fn unit_rotation([w, x, y, z]: [f32; 4]) -> Quat {
+    let q = Quat::from_xyzw(x, y, z, w).normalize();
+    if q.is_finite() { q } else { Quat::IDENTITY }
+}
+
 /// Linear scales and opacity factor after the Mip-Splatting 3D smoothing filter,
 /// which widens each axis by `filter` (a standard deviation) and dims the splat
 /// so its integral is unchanged. `filter = 0` returns the scales unchanged.
@@ -416,6 +460,31 @@ mod tests {
         assert_eq!(a.sh_rest.len(), 6);
         assert_eq!(b.filter_3d.as_deref(), Some(&[0.2, 0.3][..]));
         assert_eq!(a.filter_3d.as_deref(), Some(&[0.1][..]));
+    }
+
+    #[test]
+    fn a_gaussian_is_a_splat_as_drawn() {
+        let mut c = SplatCloud::with_capacity(1, 0);
+        c.positions.push([0.0; 3]);
+        c.scales.push([0.0, 2f32.ln(), 3f32.ln()]);
+        // 90° about Z, twice too long.
+        c.rotations.push([2.0, 0.0, 0.0, 2.0]);
+        c.opacities.push(0.0);
+        c.sh_dc.push([0.0; 3]);
+        let g = c.gaussian(0);
+        assert!((g.opacity - 0.5).abs() < 1e-6);
+        let axes = Mat3::from_cols(Vec3::Y, -2.0 * Vec3::X, 3.0 * Vec3::Z);
+        assert!(g.axes().abs_diff_eq(axes, 1e-5), "{}", g.axes());
+
+        c.filter_3d = Some(vec![1.0]);
+        let (scale, dim) = apply_filter_3d(c.scales[0], 1.0);
+        let filtered = c.gaussian(0);
+        assert_eq!((filtered.scale, filtered.opacity), (scale, 0.5 * dim));
+
+        for broken in [[0.0; 4], [f32::NAN, 0.0, 0.0, 1.0]] {
+            c.rotations[0] = broken;
+            assert_eq!(c.gaussian(0).rotation, Quat::IDENTITY);
+        }
     }
 
     #[test]

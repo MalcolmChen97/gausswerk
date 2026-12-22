@@ -87,6 +87,9 @@ only.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").
+- `SplatCloud::gaussian(i)` gives a splat as it's drawn, a `Gaussian` (rotation, scale and
+  opacity, with Mip-Splatting's 3D filter applied), and its `axes()` what its covariance is
+  made from, so a plugin needn't work them out from the stored values.
 - The example plugin is no longer a feature of the app: `cargo run -p gausswerk --example
   with_plugin` runs the app with it.
 - **Breaking: the app finds a plugin crate by its name**: name it `gw-plugin-<name>`, give
@@ -289,6 +292,11 @@ only.
   the new scene's, which File → Save Project would then have written over it.
 - Soft selection moves only the splats and mesh vertices of the selection's layer, not those
   of every layer near it.
+- Filling holes and walking on the ground see splats as they're drawn where the file has
+  Mip-Splatting's 3D filter, which widens and dims them.
+- A splat whose rotation in the file is all zeros, which is drawn unturned, turns and
+  stretches with a selection, rather than ignoring the turn or vanishing, and can't spoil a
+  fill, a mesh or a decimation it's part of.
 
 ## 0.8.0
 

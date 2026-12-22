@@ -33,10 +33,10 @@ use std::collections::BinaryHeap;
 use std::sync::Arc;
 
 use glam::{DMat3, DVec3, Mat3, Vec3};
+use gw_core::Snapshot;
 use gw_core::attributes::oklab;
-use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
+use gw_core::encoding::sh_dc_to_rgb;
 use gw_core::progress::{Cancelled, Span};
-use gw_core::{Snapshot, apply_filter_3d};
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
@@ -118,16 +118,15 @@ impl Own {
         let splats = doc.splats();
         let layer = usize::from(doc.layer_of()[i]);
         let m = linear[layer];
-        let filter = splats.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-        let (scale, dim) = apply_filter_3d(splats.scales[i], filter);
+        let drawn = splats.gaussian(i);
         // An evenly scaling layer scales every size by the cube root of its
         // determinant.
         let layer_scale = m.determinant().abs().cbrt().max(1e-12);
         Self {
             center: m * Vec3::from(splats.positions[i]) + translation[layer],
             lab: oklab(sh_dc_to_rgb(splats.sh_dc[i]).clamp(Vec3::ZERO, Vec3::ONE)),
-            size: (scale.max_element() * layer_scale).max(1e-12).ln(),
-            opacity: sigmoid(splats.opacities[i]) * dim,
+            size: (drawn.scale.max_element() * layer_scale).max(1e-12).ln(),
+            opacity: drawn.opacity,
         }
     }
 }

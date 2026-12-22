@@ -1,5 +1,6 @@
-use glam::Vec2;
-use gw_core::{History, Layer, Named, SplatState};
+use glam::{Quat, Vec2};
+use gw_core::encoding::sigmoid;
+use gw_core::{History, Layer, Named, SplatState, apply_filter_3d};
 
 use super::*;
 

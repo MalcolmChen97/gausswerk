@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use glam::Quat;
 use gw_core::SplatCloud;
 use gw_core::encoding::{logit, rgb_to_sh_dc};
 use gw_core::progress::Progress;

@@ -23,7 +23,7 @@ use std::ops::{Add, Mul};
 
 use glam::{Mat3, Quat, Vec2, Vec3};
 use gw_core::bounds::even_range;
-use gw_core::encoding::{logit, sh_dc_to_rgb, sigmoid};
+use gw_core::encoding::{logit, sh_dc_to_rgb};
 use gw_core::primitive::{SplatStyle, Surfel, surfels_to_cloud};
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::{Document, SplatCloud, Trs};
@@ -348,14 +348,13 @@ fn gather(doc: &Document, rotation: Quat) -> Vec<Source> {
         .map(|i| {
             let i = i as usize;
             let (model, linear, color, opacity) = &layers[doc.layer_of()[i] as usize];
-            let [w, x, y, z] = splats.rotations[i];
-            let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
-            let a = *linear * r * Mat3::from_diagonal(Vec3::from(splats.scales[i]).exp());
+            let drawn = splats.gaussian(i);
+            let a = *linear * drawn.axes();
             let s = a * a.transpose();
             Source {
                 position: to_frame * model.transform_point3(splats.positions[i].into()),
                 cov: [s.x_axis.x, s.x_axis.z, s.z_axis.z],
-                alpha: sigmoid(splats.opacities[i]) * opacity,
+                alpha: drawn.opacity * opacity,
                 color: *color * sh_dc_to_rgb(splats.sh_dc[i]),
             }
         })
@@ -699,6 +698,10 @@ mod tests {
             let x = (k as f32 * 0.37) % 1.6 - 0.8;
             push(Vec3::new(x, 1.5, x * 0.5), 0.2, Vec3::ONE);
         }
+        all_selected(cloud)
+    }
+
+    fn all_selected(cloud: SplatCloud) -> Document {
         let mut doc = Document::new(cloud, "surface");
         let all = Edit::Select {
             splats: Splats::All,
@@ -745,6 +748,27 @@ mod tests {
             let c = sh_dc_to_rgb(dc);
             assert!(c.y > 0.4 && c.y < 0.7 && c.x < 0.4, "{c}");
         }
+    }
+
+    /// A hole is filled from what's seen around it: splats widened and
+    /// dimmed by their Mip-Splatting filter, and unturned where the file's
+    /// rotation isn't one.
+    #[test]
+    fn splats_are_read_as_drawn() {
+        let mut cloud = SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([0.0; 3]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([0.0; 4]);
+        cloud.opacities.push(0.0);
+        cloud.sh_dc.push([0.0; 3]);
+        cloud.filter_3d = Some(vec![1.0]);
+        let sources = gather(&all_selected(cloud), Quat::IDENTITY);
+        let Source { cov, alpha, .. } = &sources[0];
+        // Both variances 1 + 1, and the opacity spread over √2³ the volume.
+        for (got, want) in cov.iter().zip([2.0, 0.0, 2.0]) {
+            assert!((got - want).abs() < 1e-5, "{cov:?}");
+        }
+        assert!((alpha - 0.5 / 8f32.sqrt()).abs() < 1e-5, "{alpha}");
     }
 
     #[test]

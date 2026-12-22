@@ -11,6 +11,7 @@ use std::sync::Arc;
 use glam::{Mat3, Mat4, Quat, Vec3};
 pub use gw_maths::decompose_covariance;
 
+use crate::cloud::unit_rotation;
 use crate::sh::ShRotation;
 use crate::soft::{DeformBand, SoftField};
 use crate::{Command, Document, SetLayer, SplatsEdit, SplatsMut};
@@ -304,8 +305,7 @@ pub(crate) fn reshape_splat(
     if det.abs() < 1e-12 {
         return;
     }
-    let [w, x, y, z] = cloud.rotations[i];
-    let q = Quat::from_xyzw(x, y, z, w).normalize();
+    let q = unit_rotation(cloud.rotations[i]);
     let (new_q, new_log_scale) = if let Some((r, s)) = similarity {
         // Rotation and uniform scale: no need to re-decompose.
         (r * q, Vec3::from(cloud.scales[i]) + Vec3::splat(s.ln()))
@@ -455,6 +455,18 @@ mod tests {
         for (got, want) in c.sh_rest.iter().zip(&before) {
             assert!((got - want).abs() < 1e-4, "{:?} vs {before:?}", c.sh_rest);
         }
+    }
+
+    /// Files can hold rotations of zero length, drawn as none: turning one
+    /// gives the turn, not NaN.
+    #[test]
+    fn a_rotation_of_zero_length_turns_as_none() {
+        let mut c = cloud();
+        c.rotations[0] = [0.0; 4];
+        let q = Quat::from_rotation_z(0.6);
+        transform_splats(&mut c.slices_mut(), &[0], Mat4::from_quat(q));
+        let got = unit_rotation(c.rotations[0]);
+        assert!(got.abs_diff_eq(q, 1e-5), "{:?}", c.rotations[0]);
     }
 
     /// A layer mirrored along one axis keeps its mirror on that axis when

@@ -3,9 +3,8 @@
 
 use std::ops::Range;
 
-use glam::{Mat3, Quat, Vec3};
 use gw_core::encoding::SH_C0;
-use gw_core::{SplatCloud, SplatState, apply_filter_3d};
+use gw_core::{Gaussian, SplatCloud, SplatState};
 use rayon::prelude::*;
 
 use super::layouts::PassBuffers;
@@ -220,15 +219,9 @@ fn pack_range(
     for (j, (center, cov)) in centers.iter_mut().zip(covs.iter_mut()).enumerate() {
         let i = start + j;
         let [x, y, z] = cloud.positions[i];
-        let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-        let (scale, opacity_scale) = apply_filter_3d(cloud.scales[i], filter);
-        *center = [
-            x,
-            y,
-            z,
-            gw_core::encoding::sigmoid(cloud.opacities[i]) * opacity_scale,
-        ];
-        *cov = covariance(scale, cloud.rotations[i]);
+        let drawn = cloud.gaussian(i);
+        *center = [x, y, z, drawn.opacity];
+        *cov = covariance(&drawn);
 
         let out = &mut sh[j * halves..][..coeffs * 3];
         let rest = &cloud.sh_rest[i * cloud.sh_rest_count..][..cloud.sh_rest_count];
@@ -243,15 +236,9 @@ fn pack_range(
     }
 }
 
-/// 3D covariance `R S Sᵀ Rᵀ` (with `s` the linear scales) as its upper
-/// triangle: xx, xy, xz, yy, yz, zz.
-fn covariance(s: Vec3, rot_wxyz: [f32; 4]) -> [f32; 6] {
-    let [w, x, y, z] = rot_wxyz;
-    let q = Quat::from_xyzw(x, y, z, w).normalize();
-    let q = if q.is_finite() { q } else { Quat::IDENTITY };
-    // Scaling the rotation's columns gives M = R S, so M Mᵀ = R S Sᵀ Rᵀ.
-    let r = Mat3::from_quat(q);
-    let m = Mat3::from_cols(r.x_axis * s.x, r.y_axis * s.y, r.z_axis * s.z);
+/// `splat`'s 3D covariance as its upper triangle: xx, xy, xz, yy, yz, zz.
+fn covariance(splat: &Gaussian) -> [f32; 6] {
+    let m = splat.axes();
     let c = m * m.transpose();
     [
         c.x_axis.x, c.y_axis.x, c.z_axis.x, c.y_axis.y, c.z_axis.y, c.z_axis.z,
@@ -608,11 +595,17 @@ impl GpuSplats {
 
 #[cfg(test)]
 mod tests {
+    use glam::{Quat, Vec3};
+
     use super::*;
 
     #[test]
     fn covariance_of_axis_aligned_splat() {
-        let c = covariance(Vec3::new(1.0, 2.0, 3.0), [1.0, 0.0, 0.0, 0.0]);
+        let c = covariance(&Gaussian {
+            rotation: Quat::IDENTITY,
+            scale: Vec3::new(1.0, 2.0, 3.0),
+            opacity: 1.0,
+        });
         let expected = [1.0, 0.0, 0.0, 4.0, 0.0, 9.0];
         for (a, b) in c.iter().zip(expected) {
             assert!((a - b).abs() < 1e-5, "{c:?}");
@@ -622,8 +615,11 @@ mod tests {
     #[test]
     fn covariance_of_rotated_splat() {
         // 90° about Z swaps the x and y extents.
-        let h = std::f32::consts::FRAC_1_SQRT_2;
-        let c = covariance(Vec3::new(2.0, 1.0, 1.0), [h, 0.0, 0.0, h]);
+        let c = covariance(&Gaussian {
+            rotation: Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::new(2.0, 1.0, 1.0),
+            opacity: 1.0,
+        });
         assert!(
             (c[0] - 1.0).abs() < 1e-5 && (c[3] - 4.0).abs() < 1e-5,
             "{c:?}"

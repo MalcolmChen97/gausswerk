@@ -349,24 +349,13 @@ fn footprint(
     if !doc.is_kept(i) {
         return None;
     }
-    let alpha = gw_core::encoding::sigmoid(splats.opacities[i]) * layer_opacity;
+    let drawn = splats.gaussian(i);
+    let alpha = drawn.opacity * layer_opacity;
     if alpha < MIN_ALPHA {
         return None;
     }
-    let [w, x, y, z] = splats.rotations[i];
-    let q = Quat::from_xyzw(x, y, z, w);
-    let q = if q.length_squared() > 0.0 {
-        q.normalize()
-    } else {
-        Quat::IDENTITY
-    };
-    let linear = Mat3::from_mat4(model) * Mat3::from_quat(q);
-    let s = Vec3::from(splats.scales[i]).exp();
-    let mut axes = [
-        linear.x_axis * s.x,
-        linear.y_axis * s.y,
-        linear.z_axis * s.z,
-    ];
+    let placed = Mat3::from_mat4(model) * drawn.axes();
+    let mut axes = [placed.x_axis, placed.y_axis, placed.z_axis];
     axes.sort_by(|p, q| q.length_squared().total_cmp(&p.length_squared()));
     let [a, b, _] = axes;
     let la = a.length();

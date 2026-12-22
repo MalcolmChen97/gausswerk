@@ -48,13 +48,13 @@
 mod fit;
 mod refine;
 
-use glam::{Mat3, Quat, Vec3};
-use gw_core::encoding::{SH_C0, logit, sigmoid};
+use glam::{Mat3, Vec3};
+use gw_core::encoding::{SH_C0, logit};
 use gw_core::kdtree::{KdTree, Nearest};
 use gw_core::parallel::for_each_chunk;
 use gw_core::progress::{Cancelled, Progress, Span};
 use gw_core::transform::{MIN_SCALE, decompose_covariance};
-use gw_core::{Document, Edit, SplatCloud, Splats, StateChange, apply_filter_3d};
+use gw_core::{Document, Edit, SplatCloud, Splats, StateChange};
 
 use self::fit::{Frame, Gaussian, Kept, fit_to_coverage, refine};
 pub use self::refine::{Layout, Originals, RefineLayer};
@@ -200,15 +200,11 @@ impl Blob {
     /// Splat `i` of `splats`, in `layer`, whose transform scales areas by
     /// `scale2`.
     fn of_splat(splats: &SplatCloud, i: usize, layer: u16, scale2: f32) -> (Self, Own) {
-        let [w, x, y, z] = splats.rotations[i];
-        let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
-        // As rendered: the Mip-Splatting 3D filter widens and dims splats.
-        let filter = splats.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-        let (s, dim) = apply_filter_3d(splats.scales[i], filter);
-        let s = s.max(Vec3::splat(MIN_SCALE));
-        let rs = r * Mat3::from_diagonal(s);
-        let alpha = (sigmoid(splats.opacities[i]) * dim).clamp(1e-6, 0.999);
-        let area = surface(s);
+        let mut drawn = splats.gaussian(i);
+        drawn.scale = drawn.scale.max(Vec3::splat(MIN_SCALE));
+        let rs = drawn.axes();
+        let alpha = drawn.opacity.clamp(1e-6, 0.999);
+        let area = surface(drawn.scale);
         let mass = (alpha * area).max(1e-30);
         let weight = alpha * (area * scale2).powf(AREA_POWER);
         let blob = Self {

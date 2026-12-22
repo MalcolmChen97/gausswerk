@@ -14,11 +14,11 @@
 
 use std::f32::consts::PI;
 
-use glam::{Mat3, Mat4, Quat, Vec3};
+use glam::{Mat3, Mat4, Vec3};
 
+use crate::Document;
 use crate::color::srgb_to_linear;
-use crate::encoding::{sh_dc_to_rgb, sigmoid};
-use crate::{Document, apply_filter_3d};
+use crate::encoding::sh_dc_to_rgb;
 
 /// Bins per histogram.
 pub const BINS: usize = 128;
@@ -452,16 +452,10 @@ impl<'a> Evaluator<'a> {
         v[Attribute::ColorDifference.index()] =
             lab_distance(oklab(rgb), self.reference_lab, self.references.lightness);
 
-        let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-        let (scale, dim) = apply_filter_3d(cloud.scales[i], filter);
-        v[Attribute::Opacity.index()] = sigmoid(cloud.opacities[i]) * dim * layer.opacity;
+        let drawn = cloud.gaussian(i);
+        v[Attribute::Opacity.index()] = drawn.opacity * layer.opacity;
 
-        let [w, x, y, z] = cloud.rotations[i];
-        let q = Quat::from_xyzw(x, y, z, w).normalize();
-        let q = if q.is_finite() { q } else { Quat::IDENTITY };
-        let r = Mat3::from_quat(q);
-        let m = Mat3::from_mat4(layer.model)
-            * Mat3::from_cols(r.x_axis * scale.x, r.y_axis * scale.y, r.z_axis * scale.z);
+        let m = Mat3::from_mat4(layer.model) * drawn.axes();
         let cov = m * m.transpose();
         let (l1, l2) = top_eigenvalues([
             cov.x_axis.x,
@@ -950,7 +944,7 @@ impl Similarity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::encoding::rgb_to_sh_dc;
+    use crate::encoding::{rgb_to_sh_dc, sigmoid};
     use crate::{SplatCloud, Touch, Trs};
 
     /// Splats at `x = i` with the given colors and log-scales.

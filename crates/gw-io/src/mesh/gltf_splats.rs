@@ -12,10 +12,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 
 use glam::Mat4;
+use gw_core::SplatCloud;
 use gw_core::color::srgb_to_linear;
 use gw_core::encoding::{SH_C0, logit};
 use gw_core::mesh::MeshScene;
-use gw_core::{SplatCloud, apply_filter_3d};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -450,10 +450,8 @@ impl<'a> SplatPart<'a> {
 
 /// Splat `i`'s linear scales and opacity, its Mip-Splatting filter baked in.
 fn baked(cloud: &SplatCloud, i: usize) -> ([f32; 3], f32) {
-    let alpha = 1.0 / (1.0 + (-cloud.opacities[i]).exp());
-    let filter = cloud.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-    let (scale, dim) = apply_filter_3d(cloud.scales[i], filter);
-    (scale.to_array(), alpha * dim)
+    let drawn = cloud.gaussian(i);
+    (drawn.scale.to_array(), drawn.opacity)
 }
 
 /// `v` (0..1) as a normalized byte.

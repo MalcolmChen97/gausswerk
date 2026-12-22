@@ -88,6 +88,11 @@ fn faint_and_hidden_splats_are_not_solid() {
         .fill(gw_core::encoding::logit(style.opacity));
     assert_eq!(grid(&document(&[faint])).solid_cells(), 0);
 
+    // Spread so wide by its Mip-Splatting filter that hardly any is left.
+    let mut spread = floor();
+    spread.filter_3d = Some(vec![10.0; spread.len()]);
+    assert_eq!(grid(&document(&[spread])).solid_cells(), 0);
+
     let mut doc = document(&[floor()]);
     doc.layer_mut(0).visible = false;
     assert_eq!(grid(&doc).solid_cells(), 0);

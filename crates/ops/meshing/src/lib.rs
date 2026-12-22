@@ -76,12 +76,12 @@ mod surface;
 mod tiles;
 mod views;
 
-use glam::{Mat3, Quat, Vec3};
+use glam::{Mat3, Vec3};
+use gw_core::Document;
 use gw_core::capture::depth::ViewMaps;
 use gw_core::color::srgb_to_linear;
-use gw_core::encoding::{sh_dc_to_rgb, sigmoid};
+use gw_core::encoding::sh_dc_to_rgb;
 use gw_core::progress::{Cancelled, Span};
-use gw_core::{Document, apply_filter_3d};
 
 use self::field::Grid;
 use self::simplify::Tolerance;
@@ -355,20 +355,15 @@ impl MeshSource {
             .map(|i| {
                 let i = i as usize;
                 let (model, linear, color, opacity) = &layers[doc.layer_of()[i] as usize];
-                let [w, x, y, z] = splats.rotations[i];
-                let r = Mat3::from_quat(Quat::from_xyzw(x, y, z, w).normalize());
-                // The Mip-Splatting 3D filter widens and dims splats, as
-                // the renderer does.
-                let filter = splats.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-                let (scale, dim) = apply_filter_3d(splats.scales[i], filter);
-                let a = *linear * r * Mat3::from_diagonal(scale);
+                let drawn = splats.gaussian(i);
+                let a = *linear * drawn.axes();
                 let s = a * a.transpose();
                 Blob {
                     center: model.transform_point3(splats.positions[i].into()),
                     cov: [
                         s.x_axis.x, s.y_axis.x, s.z_axis.x, s.y_axis.y, s.z_axis.y, s.z_axis.z,
                     ],
-                    alpha: sigmoid(splats.opacities[i]) * dim * opacity,
+                    alpha: drawn.opacity * opacity,
                     color: *color * sh_dc_to_rgb(splats.sh_dc[i]),
                     meshed: !with_blockers || meshed(i),
                 }

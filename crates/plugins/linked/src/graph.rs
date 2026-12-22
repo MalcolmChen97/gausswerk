@@ -25,12 +25,11 @@
 
 use std::sync::Arc;
 
-use glam::{Mat3, Mat4, Quat, Vec3};
-use gw_core::encoding::sigmoid;
+use glam::{Mat3, Mat4, Vec3};
+use gw_core::Snapshot;
 use gw_core::kdtree::{KdTree, Nearest};
 use gw_core::mesh::Id;
 use gw_core::progress::{Cancelled, Span};
-use gw_core::{Snapshot, apply_filter_3d};
 use gw_plugin_api::{glam, gw_core};
 use rayon::prelude::*;
 
@@ -326,9 +325,8 @@ impl Footprint {
         let splats = doc.splats();
         let m = key.matrices[usize::from(doc.layer_of()[i])];
         let center = m.transform_point3(Vec3::from(splats.positions[i]));
-        let filter = splats.filter_3d.as_ref().map_or(0.0, |f| f[i]);
-        let (scale, dim) = apply_filter_3d(splats.scales[i], filter);
-        let alpha = sigmoid(splats.opacities[i]) * dim;
+        let drawn = splats.gaussian(i);
+        let alpha = drawn.opacity;
         let cutoff = key.touching.opacity.max(1e-4);
         if alpha <= cutoff {
             return Self {
@@ -338,19 +336,10 @@ impl Footprint {
         }
         // How many standard deviations it reaches.
         let sigmas = (2.0 * (alpha / cutoff).ln()).sqrt();
-        let [w, x, y, z] = splats.rotations[i];
-        let q = Quat::from_xyzw(x, y, z, w);
-        let q = if q.length_squared() > 0.0 {
-            q.normalize()
-        } else {
-            Quat::IDENTITY
-        };
         // The splat's covariance in the scene is Σ = M R S² Rᵀ Mᵀ (M the
         // layer's linear part); its standard deviation along u is
         // sqrt(uᵀ Σ u) = |S Rᵀ Mᵀ u|.
-        let extent = Mat3::from_diagonal(scale * sigmas)
-            * Mat3::from_quat(q).transpose()
-            * Mat3::from_mat4(m).transpose();
+        let extent = (Mat3::from_mat4(m) * drawn.axes() * sigmas).transpose();
         Self { center, extent }
     }
 
