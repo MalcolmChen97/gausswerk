@@ -78,6 +78,8 @@ struct Previews {
     rings: bool,
     /// A plugin's colors.
     colors: Option<ShaderColors>,
+    /// The selection's color (the default if `None`).
+    selection_color: Option<Vec3>,
     /// The SH degree drawn (0 unless set).
     sh_degree: u32,
     /// Paints `stroke`'s hits (which then aren't a selection to show).
@@ -118,6 +120,7 @@ fn render_image(
         relight,
         rings,
         colors,
+        selection_color,
         sh_degree,
         paint,
     } = previews;
@@ -158,6 +161,7 @@ fn render_image(
         depth_range: None,
         paint_preview: paint,
         tint_selected: true,
+        selection_color: selection_color.unwrap_or(crate::DEFAULT_SELECTION_COLOR),
         only_selected: false,
         rings,
         mesh_occlusion: false,
@@ -465,6 +469,7 @@ fn baked_light_looks_as_relit() {
                 depth_range: None,
                 paint_preview: None,
                 tint_selected: false,
+                selection_color: crate::DEFAULT_SELECTION_COLOR,
                 only_selected: false,
                 rings: false,
                 mesh_occlusion: false,
@@ -803,6 +808,44 @@ fn draws_splats_and_tints_selected_ones() {
     );
     // Selected splats are tinted towards yellow: more red than blue.
     assert!(selected[0] > selected[2] + 50, "{selected:?}");
+}
+
+#[test]
+fn selected_splats_take_the_selection_color() {
+    let Some((device, queue)) = device() else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    let renderer = SplatRenderer::new(&device, TEST_FORMAT);
+    let mut cloud = SplatCloud::with_capacity(1, 0);
+    push_gray_splat(&mut cloud, [0.0, 0.0, -10.0]);
+    let mut splats = renderer.upload(&device, &queue, &cloud).unwrap();
+    let mut selected = SplatState::default();
+    selected.set(SplatState::SELECTED, true);
+    splats.write_state(&queue, &[selected], &[0], &[0..1]);
+    let mut draw = |color: Vec3, colors: Option<ShaderColors>| {
+        let previews = Previews {
+            colors,
+            selection_color: Some(color),
+            ..Default::default()
+        };
+        let layer = LayerParams::default();
+        render_center_with(&device, &queue, &renderer, &mut splats, layer, previews)
+    };
+    // The gray splat, drawn as it is and by a plugin's colors of the same
+    // gray: tinted alike. Nothing else changes between the draws, so the
+    // color alone has to shade the splats again.
+    let gray = ShaderColors {
+        source: "fn color(i: u32) -> vec4<f32> { return vec4<f32>(0.5, 0.5, 0.5, 1.0); }".into(),
+        params: vec![],
+    };
+    for colors in [None, Some(gray)] {
+        let green = draw(Vec3::Y, colors.clone());
+        let blue = draw(Vec3::Z, colors);
+        assert!(green[1] > green[0].max(green[2]) + 100, "{green:?}");
+        assert!(blue[2] > blue[0].max(blue[1]) + 100, "{blue:?}");
+    }
+    assert!(renderer.take_filter_error().is_none());
 }
 
 #[test]

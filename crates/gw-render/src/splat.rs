@@ -95,6 +95,9 @@ impl GpuSplats {
     }
 }
 
+/// What selections are highlighted in where nothing else is chosen (sRGB).
+pub const DEFAULT_SELECTION_COLOR: Vec3 = Vec3::new(1.0, 0.78, 0.1);
+
 /// Per-frame camera data for [`SplatRenderer::prepare`].
 #[derive(Debug, Clone)]
 pub struct FrameParams {
@@ -138,6 +141,9 @@ pub struct FrameParams {
     pub paint_preview: Option<PaintPreview>,
     /// Draw selected splats highlighted.
     pub tint_selected: bool,
+    /// The color selected splats are highlighted in, and those a selection in
+    /// progress would select or drop (sRGB, 0–1).
+    pub selection_color: Vec3,
     /// Draw only the selected splats (depth maps of what's meshed).
     pub only_selected: bool,
     /// Draw a ring at each splat's edge, opaque enough to see whatever the
@@ -188,6 +194,7 @@ impl FrameParams {
             depth_range: None,
             paint_preview: None,
             tint_selected: false,
+            selection_color: DEFAULT_SELECTION_COLOR,
             only_selected,
             rings: false,
             mesh_occlusion: false,
@@ -227,6 +234,8 @@ struct Uniforms {
     paint_opacity: [f32; 4],
     // Paint preview: flatten, unused.
     paint_rest: [f32; 4],
+    // The selection's color (sRGB), unused.
+    selection_color: [f32; 4],
     // Contact shadow strength; depth-map units per world unit (occluder pass).
     sky: [f32; 4],
     // `cs_project`: splat count, workgroups per row of its dispatch.
@@ -897,6 +906,7 @@ impl SplatRenderer {
             paint_rest: frame
                 .paint_preview
                 .map_or([0.0; 4], |p| [p.paint.flatten, 0.0, 0.0, 0.0]),
+            selection_color: frame.selection_color.extend(0.0).to_array(),
             sky: [splats.contact_strength, 0.0, 0.0, 0.0],
             prepass: [splats.count, groups.0, splats.capacity, groups.0 * groups.1],
             split: frame.split_plane.map_or([0.0; 4], |plane| {
@@ -953,6 +963,7 @@ impl SplatRenderer {
                 records: splats.capacity,
                 srgb_target: self.srgb_target,
                 tint_selected: frame.tint_selected,
+                selection_color: frame.selection_color,
             };
             let layout = splats.layout();
             self.filters

@@ -286,6 +286,7 @@ impl SplatRenderer {
             paint: [0.0; 4],
             paint_opacity: [0.0; 4],
             paint_rest: [0.0; 4],
+            selection_color: [0.0; 4],
             // All casting layers.
             sky: [0.0, 1.0 / view.far, 3.0, view.seed as f32],
             prepass: [0; 4],

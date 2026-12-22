@@ -47,6 +47,8 @@ struct Uniforms {
     // Paint preview: x = how much of the view-dependent color a fully
     // painted splat loses (`Paint::flatten`).
     paint_rest: vec4<f32>,
+    // rgb: the color selected splats are tinted with (sRGB).
+    selection_color: vec4<f32>,
     // x: strength of the contact shadows in `contact_shade` (0 = off).
     // y: in the sky (or sun) occluder pass, depth-map units per world unit; z:
     //    which casting layers it draws (1 = captured, 2 = added, 3 = all: the
@@ -190,7 +192,6 @@ const SELECTED: u32 = 1u;
 const HIDDEN: u32 = 2u;
 const LOCKED: u32 = 4u;
 const DELETED: u32 = 8u;
-const SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
 const LOCKED_TINT = vec3<f32>(0.3, 0.5, 0.9);
 const NEAR_GRAY = vec3<f32>(0.85, 0.95, 1.15);
 const FAR_GRAY = vec3<f32>(1.1, 0.95, 0.8);
@@ -624,12 +625,12 @@ fn shade_as(idx: u32, colored: bool) -> Shaded {
     }
     let look = selection_look(idx, flags);
     if look == LOOK_SELECTED {
-        rgb = mix(rgb, SELECTION_TINT, 0.6);
+        rgb = mix(rgb, u.selection_color.rgb, 0.6);
     } else if look == LOOK_DROPPED {
         // Gray (keeping the brightness) with a little of the selection tint:
         // apart from both the vivid selection and the scene's own colors.
         let luma = dot(rgb, LUMA);
-        rgb = mix(vec3<f32>(luma), SELECTION_TINT, 0.3);
+        rgb = mix(vec3<f32>(luma), u.selection_color.rgb, 0.3);
     } else if u.selection.y != 0u && (flags & LOCKED) != 0u {
         // Gray (keeping the brightness, so detail stays visible), tinted blue.
         let luma = dot(rgb, vec3<f32>(0.2126, 0.7152, 0.0722));

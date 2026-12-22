@@ -105,6 +105,7 @@ fn main() {
                 selection_preview: None,
                 paint_preview: None,
                 tint_selected: true,
+                selection_color: gw_render::DEFAULT_SELECTION_COLOR,
                 only_selected: false,
                 rings: false,
                 tint_locked: true,
@@ -557,6 +558,7 @@ fn time_relight_maps(
         lighting: lighting.clone(),
         pick: None,
         highlights: Vec::new(),
+        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
         depth_range: None,
         geometry: Default::default(),
     };
@@ -570,6 +572,7 @@ fn time_relight_maps(
         selection_preview: None,
         paint_preview: None,
         tint_selected: true,
+        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: false,
         tint_locked: true,

@@ -45,7 +45,7 @@ pub use self::scene::{
 };
 pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{
-    FinishedStroke, FrameParams, GpuSplats, LIGHT_BAKED_FLOATS, LightBakeJob, SplatRenderer,
-    SplitPart, UploadError,
+    DEFAULT_SELECTION_COLOR, FinishedStroke, FrameParams, GpuSplats, LIGHT_BAKED_FLOATS,
+    LightBakeJob, SplatRenderer, SplitPart, UploadError,
 };
 pub use self::target::{ViewportDraw, ViewportTarget};

@@ -286,8 +286,13 @@ impl MeshViews {
                     forward: -camera.view.row(2).truncate(),
                     orthographic: camera.proj.w_axis.w == 1.0,
                 };
-                let uniform =
-                    renderer.frame_uniform(light.lighting, &ShadowMap::NONE, &frame, None);
+                let uniform = renderer.frame_uniform(
+                    light.lighting,
+                    &ShadowMap::NONE,
+                    &frame,
+                    None,
+                    glam::Vec3::ZERO,
+                );
                 let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("bake view frame"),
                     contents: bytemuck::bytes_of(&uniform),

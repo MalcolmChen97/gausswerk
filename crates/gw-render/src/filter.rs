@@ -54,6 +54,8 @@ pub(crate) struct ColorDraw {
     pub srgb_target: bool,
     /// Highlight selected splats ([`crate::FrameParams::tint_selected`]).
     pub tint_selected: bool,
+    /// In this color ([`crate::FrameParams::selection_color`]).
+    pub selection_color: glam::Vec3,
 }
 
 /// What a plugin's shader works out per splat.
@@ -281,7 +283,7 @@ impl FilterPipelines {
             draw: [
                 draw.records,
                 draw.srgb_target as u32 | (draw.tint_selected as u32) << 1,
-                0,
+                pack_color(draw.selection_color),
                 0,
             ],
             layer: None,
@@ -354,6 +356,12 @@ impl FilterPipelines {
         pass.dispatch_workgroups(splats.groups.0, splats.groups.1, 1);
         Ok(())
     }
+}
+
+/// An sRGB color (0–1) as WGSL's `unpack4x8unorm` reads it, alpha 0.
+fn pack_color(c: glam::Vec3) -> u32 {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    u32::from_le_bytes([byte(c.x), byte(c.y), byte(c.z), 0])
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {

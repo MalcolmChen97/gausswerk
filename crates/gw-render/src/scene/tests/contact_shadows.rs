@@ -93,6 +93,7 @@ fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
         lighting: contact_lighting(true),
         pick: None,
         highlights: Vec::new(),
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         depth_range: None,
         geometry: Default::default(),
     };
@@ -113,6 +114,7 @@ fn contact_shade(scenes: &[&MeshScene], cloud: &SplatCloud) -> Option<Vec<u8>> {
         depth_range: None,
         paint_preview: None,
         tint_selected: true,
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: false,
         mesh_occlusion: true,
@@ -375,6 +377,7 @@ fn contact_shadow_timing() {
         lighting: contact_lighting(true),
         pick: None,
         highlights: Vec::new(),
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         depth_range: None,
         geometry: Default::default(),
     };
@@ -395,6 +398,7 @@ fn contact_shadow_timing() {
         depth_range: None,
         paint_preview: None,
         tint_selected: true,
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: false,
         mesh_occlusion: true,
@@ -532,6 +536,7 @@ fn contact_shadows_wait_for_a_drag_to_stop() {
         lighting: contact_lighting(true),
         pick: None,
         highlights: Vec::new(),
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         depth_range: None,
         geometry: Default::default(),
     };

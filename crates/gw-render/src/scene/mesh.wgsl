@@ -205,14 +205,13 @@ fn fs_depth_only() -> @location(0) vec4<f32> {
     return vec4<f32>(0.0);
 }
 
-// The selection's color (the splats' highlight, in linear RGB) and how much
-// of it covers a selected face.
-const FACE_SELECTION_TINT = vec3<f32>(1.0, 0.58, 0.006);
+// How much of the selection's color covers a selected face, as selected
+// splats are tinted.
 const FACE_SELECTION_COVER = 0.6;
 
 // Selected faces, drawn again over themselves (premultiplied alpha).
 fn highlight_color() -> vec4<f32> {
-    return vec4<f32>(FACE_SELECTION_TINT * FACE_SELECTION_COVER, FACE_SELECTION_COVER);
+    return vec4<f32>(frame.selection_color.rgb * FACE_SELECTION_COVER, FACE_SELECTION_COVER);
 }
 
 @fragment

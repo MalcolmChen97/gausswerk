@@ -221,6 +221,7 @@ pub(crate) fn viewport_shape(
         lighting: extras.lighting,
         pick,
         highlights: extras.face_highlights,
+        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
         depth_range: extras.depth_range,
         geometry: extras.geometry,
     };
@@ -244,6 +245,7 @@ pub(crate) fn viewport_shape(
         selection_preview: extras.selection_preview,
         paint_preview: extras.paint_preview,
         tint_selected: !extras.hide_selection,
+        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: settings.rings,
         tint_locked: settings.tint_locked,

@@ -8,7 +8,6 @@
 @group(0) @binding(6) var<storage, read_write> gw_projected: array<u32>;
 
 const GW_NOT_DRAWN: u32 = 0xffffffffu;
-const GW_SELECTION_TINT = vec3<f32>(1.0, 0.78, 0.1);
 
 @compute @workgroup_size(256)
 fn gw_cs_color(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id) wg: vec3<u32>) {
@@ -28,9 +27,10 @@ fn gw_cs_color(@builtin(local_invocation_index) lid: u32, @builtin(workgroup_id)
     }
     let c = color(i);
     rgb = mix(rgb, clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0)), clamp(c.a, 0.0, 1.0));
-    // draw.y bit 1: selected splats are highlighted, as `splat.wgsl` does.
+    // draw.y bit 1: selected splats are highlighted, as `splat.wgsl` does,
+    // in the color packed in draw.z.
     if (gw_params.draw.y & 2u) != 0u && splat_selected(i) {
-        rgb = mix(rgb, GW_SELECTION_TINT, 0.6);
+        rgb = mix(rgb, unpack4x8unorm(gw_params.draw.z).rgb, 0.6);
     }
     if linear {
         rgb = pow(rgb, vec3<f32>(2.2));

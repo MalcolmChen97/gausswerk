@@ -23,6 +23,7 @@ pub(super) struct FrameUniform {
     env: [f32; 4],
     shadow: [f32; 4],
     range: [f32; 4],
+    selection_color: [f32; 4],
     sh: [[f32; 4]; 9],
 }
 
@@ -191,12 +192,14 @@ impl FrameBindings<'_> {
 }
 
 impl SceneRenderer {
+    /// `selection_color` is sRGB ([`super::SceneFrame::selection_color`]).
     pub(super) fn frame_uniform(
         &self,
         lighting: &Lighting,
         shadow: &ShadowMap,
         camera: &FrameCamera,
         depth_range: Option<[f32; 2]>,
+        selection_color: Vec3,
     ) -> FrameUniform {
         let sun = lighting
             .sun
@@ -226,6 +229,8 @@ impl SceneRenderer {
             ],
             shadow: [shadow.texel, 0.0, 0.0, 0.0],
             range: depth_range.map_or([0.0; 4], |[near, far]| [near, far, 1.0, 0.0]),
+            // sRGB is taken as gamma 2.2, as `splat.wgsl` does.
+            selection_color: selection_color.powf(2.2).extend(0.0).to_array(),
             sh: self.environment.gpu.sh,
         }
     }

@@ -78,6 +78,8 @@ struct TestLayers {
     environment: Option<Arc<HdrImage>>,
     /// [`SceneFrame::highlights`].
     highlights: Vec<FaceHighlight>,
+    /// [`SceneFrame::selection_color`] (the default if `None`).
+    selection_color: Option<Vec3>,
     /// Leave out highlights by bitset if the device can't draw them.
     needs_masks: bool,
     /// [`SceneFrame::depth_range`].
@@ -131,6 +133,7 @@ fn splat_frame(
         depth_range: None,
         paint_preview: None,
         tint_selected: true,
+        selection_color: crate::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: false,
         mesh_occlusion,
@@ -220,6 +223,9 @@ fn render_layers_then(
         lighting,
         pick: None,
         highlights: layers.highlights.clone(),
+        selection_color: layers
+            .selection_color
+            .unwrap_or(crate::DEFAULT_SELECTION_COLOR),
         depth_range: layers.depth_range,
         geometry: layers.geometry.clone(),
     };

@@ -354,6 +354,38 @@ fn highlights_by_index_list_and_by_bitset_match() {
 }
 
 #[test]
+fn selected_faces_are_covered_in_the_selection_color() {
+    let gray = Material {
+        base_color: [0.2, 0.2, 0.2, 1.0],
+        unlit: true,
+        ..Default::default()
+    };
+    let wall = quad(-10.0, 0.0, -10.0, 10.0, -5.0, gray);
+    let primitive = wall.nodes[0].mesh.as_ref().unwrap().primitives[0].id;
+    let shot = |color: Vec3| {
+        let layers = TestLayers {
+            highlights: vec![FaceHighlight {
+                draw: 0,
+                primitive,
+                locked: false,
+                faces: HighlightFaces::Indices(Arc::from([0, 1, 2, 0, 2, 3])),
+                key: Id::new(),
+            }],
+            selection_color: Some(color),
+            ..Default::default()
+        };
+        let image = render_layers(&[&wall], None, &layers, Lighting::default(), 1.0, 0)?;
+        Some(pixel(&image, 14, 32))
+    };
+    let (Some(green), Some(blue)) = (shot(Vec3::Y), shot(Vec3::Z)) else {
+        eprintln!("no GPU adapter; skipping");
+        return;
+    };
+    assert!(green[1] > green[0].max(green[2]) + 50, "{green:?}");
+    assert!(blue[2] > blue[0].max(blue[1]) + 50, "{blue:?}");
+}
+
+#[test]
 fn exposure_brightens_splats_in_linear_light() {
     // A big opaque gray splat (0.5 as stored) filling the view.
     let mut gray = SplatCloud::with_capacity(1, 0);

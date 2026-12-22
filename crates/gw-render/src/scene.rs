@@ -198,6 +198,8 @@ pub struct SceneFrame {
     pub pick: Option<[f32; 2]>,
     /// Faces drawn over in the selection's color.
     pub highlights: Vec<FaceHighlight>,
+    /// That color (sRGB, 0–1), as [`crate::FrameParams::selection_color`].
+    pub selection_color: Vec3,
     /// Show this view-depth range (near, far) of a Range selection: mesh
     /// surfaces in front of it are drawn cool gray, those beyond it warm
     /// gray (as `FrameParams::depth_range` does for splats).
@@ -483,7 +485,13 @@ impl SceneRenderer {
             forward: -frame.view.row(2).truncate(),
             orthographic: frame.proj.w_axis.w == 1.0,
         };
-        let uniform = self.frame_uniform(lighting, &shadow, &camera, frame.depth_range);
+        let uniform = self.frame_uniform(
+            lighting,
+            &shadow,
+            &camera,
+            frame.depth_range,
+            frame.selection_color,
+        );
         queue.write_buffer(&self.frame.buffer, 0, bytemuck::bytes_of(&uniform));
         self.post.write(queue, lighting, proj);
 

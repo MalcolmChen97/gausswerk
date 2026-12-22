@@ -25,6 +25,8 @@ struct Frame {
     shadow: vec4<f32>,
     // A Range selection's view depths to show: x = near, y = far, z = 1 if on.
     range: vec4<f32>,
+    // rgb: the color selected faces are covered with (linear).
+    selection_color: vec4<f32>,
     // Irradiance / π as degree-2 spherical harmonics (rgb per coefficient),
     // in environment-map directions.
     sh: array<vec4<f32>, 9>,

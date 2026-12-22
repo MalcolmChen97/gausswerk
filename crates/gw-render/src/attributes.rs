@@ -427,6 +427,7 @@ pub(crate) mod tests {
             depth_range: None,
             paint_preview: None,
             tint_selected: true,
+            selection_color: crate::DEFAULT_SELECTION_COLOR,
             only_selected: false,
             rings: false,
             mesh_occlusion: false,

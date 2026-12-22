@@ -536,6 +536,7 @@ impl GausswerkApp {
                 lighting: gw_render::Lighting::default(),
                 pick: None,
                 highlights: Vec::new(),
+                selection_color: gw_render::DEFAULT_SELECTION_COLOR,
                 depth_range: None,
                 geometry: Default::default(),
             };
@@ -571,6 +572,7 @@ impl GausswerkApp {
             lighting,
             pick: None,
             highlights: Vec::new(),
+            selection_color: gw_render::DEFAULT_SELECTION_COLOR,
             depth_range: None,
             geometry: Default::default(),
         };

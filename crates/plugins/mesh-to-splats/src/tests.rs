@@ -604,6 +604,7 @@ fn frame_params() -> FrameParams {
         depth_range: None,
         paint_preview: None,
         tint_selected: false,
+        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
         only_selected: false,
         rings: false,
         mesh_occlusion: false,
