@@ -1,13 +1,15 @@
 //! Move, rotate and scale: gizmo tools and the Placement section for
 //! numeric input. They act on the selection if there is one, otherwise on
-//! the active object: a layer, a node of a mesh layer (`node.rs`, whose
-//! box the section draws while it's active) or a crop volume (`object.rs`).
+//! the active object: a layer, a node of a mesh layer (`node.rs`) or a crop
+//! volume (`object.rs`). The section outlines the active node, and a layer
+//! that becomes active (`outline.rs`).
 //!
 //! Both work on world-space deltas, previewed while edited and made one
 //! undoable edit when the edit ends.
 
 mod node;
 mod object;
+mod outline;
 mod trs;
 
 use std::cell::Cell;
@@ -387,6 +389,8 @@ pub struct TransformPanel {
     cloud_edit: Option<(Trs, TrsFields)>,
     /// Pending relative transform for the selection.
     relative: TrsFields,
+    /// The outline of a layer that becomes active.
+    outline: outline::LayerOutline,
 }
 
 impl TransformPanel {
@@ -396,6 +400,7 @@ impl TransformPanel {
             node_edit: None,
             cloud_edit: None,
             relative: TrsFields::IDENTITY,
+            outline: outline::LayerOutline::default(),
         }
     }
 }
@@ -634,9 +639,11 @@ impl Panel for TransformPanel {
         }
     }
 
-    /// The active node's box, as it's dragged or typed in: an object
-    /// without handles is outlined.
+    /// The outline of an object without handles: the active node's box, as
+    /// it's dragged or typed in, and a layer's when it becomes active.
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
+        let moving = self.cloud_edit.is_some() || ctx.tool_preview().is_some();
+        self.outline.update(ctx, moving);
         let Some(active) = node::NodeRef::active(ctx.active_object()) else {
             return false;
         };
@@ -654,7 +661,8 @@ impl Panel for TransformPanel {
         if let Some(scene) = layer.mesh_scene()
             && let Some(bounds) = node::subtree_bounds(&layer, scene, active.node)
         {
-            node::draw_box(ctx, bounds, &scene.nodes[active.node].name);
+            let name = &scene.nodes[active.node].name;
+            outline::draw_box(ctx, bounds, Mat4::IDENTITY, name, 1.0);
         }
         false
     }

@@ -77,7 +77,9 @@ section, which makes the Scene active.
 
 An object can have handles in the viewport, shown while it's active. Handles change an object's
 shape or direction; moving, turning and scaling it as a whole is the transform tools'. An active
-object without handles is outlined, with its name, so it can be found in the viewport.
+object without handles is outlined, with its name, so it can be found in the viewport. A layer's
+outline shows only for a moment, when the layer becomes active while others show: one layer is
+nearly always active, and a box that stayed would be round the scene all the time.
 
 - Handles work with any tool: a drag that starts on a handle moves the handle, anything else goes
   to the tool. Settings that are positions or directions are changed by pointing at them, without

@@ -16,7 +16,7 @@ use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::glam::{Mat4, Vec3, Vec4};
 use gw_plugin_api::gw_core::saved_view::ViewPose;
 use gw_plugin_api::{OverlayContext, ToolContext, ViewInfo};
-use gw_plugin_kit::overlay::label;
+use gw_plugin_kit::overlay::{label, segment_to_screen};
 
 /// The color saved views are drawn in.
 pub(crate) const VIEW: Color32 = Color32::from_rgb(255, 196, 92);
@@ -106,8 +106,7 @@ impl<'a> Canvas<'a> {
     /// The segment from `a` to `b` on screen, cut where it goes behind the
     /// near plane; `None` if it's all behind.
     fn segment(&self, a: Vec3, b: Vec3) -> Option<[Pos2; 2]> {
-        let [a, b] = clip_segment(self.clip(a), self.clip(b), self.near)?;
-        Some([self.screen(a), self.screen(b)])
+        segment_to_screen(&self.view, self.rect, self.near, a, b)
     }
 
     /// `p` on screen, if it's in front of the near plane.
@@ -210,19 +209,6 @@ fn segment_distance(p: Pos2, a: Pos2, b: Pos2) -> f32 {
     let along = b - a;
     let t = ((p - a).dot(along) / along.length_sq().max(1e-6)).clamp(0.0, 1.0);
     p.distance(a + along * t)
-}
-
-/// The part of the segment from `a` to `b` (in clip space) in front of the
-/// plane `w = near`; `None` if none of it is.
-fn clip_segment(a: Vec4, b: Vec4, near: f32) -> Option<[Vec4; 2]> {
-    match (a.w >= near, b.w >= near) {
-        (true, true) => Some([a, b]),
-        (false, false) => None,
-        (a_in, _) => {
-            let cut = a.lerp(b, (near - a.w) / (b.w - a.w));
-            Some(if a_in { [a, cut] } else { [cut, b] })
-        }
-    }
 }
 
 /// The polylines that draw `segments` (`None` where one isn't drawn): one
@@ -358,18 +344,6 @@ mod tests {
             fov_y: 1.0,
             orthographic: false,
         }
-    }
-
-    #[test]
-    fn segments_are_cut_at_the_near_plane() {
-        let (a, b) = (
-            Vec4::new(0.0, 0.0, 0.0, 2.0),
-            Vec4::new(4.0, 0.0, 0.0, -2.0),
-        );
-        let [from, to] = clip_segment(a, b, 1.0).unwrap();
-        assert_eq!((from, to), (a, Vec4::new(1.0, 0.0, 0.0, 1.0)));
-        assert_eq!(clip_segment(b, a, 1.0).unwrap()[1], a);
-        assert!(clip_segment(b, b, 1.0).is_none());
     }
 
     #[test]

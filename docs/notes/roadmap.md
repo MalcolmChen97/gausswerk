@@ -10,8 +10,6 @@ What's left of moving the interface to `docs/ux-grammar.md`:
   selection (`AppliesTo` has no way to say so).
 - Details for a failed job (`JobError::Failed` is one text), and warnings from jobs that ended
   but left something out (files of a folder that didn't read).
-- The active object outlined in the viewport with its name when it has no handles: only a mesh
-  node is today, not a layer.
 - Ask a few people who have never used Gausswerk to go through the first-run flow
   (`docs/ux-grammar.md`, "Testing the grammar").
 

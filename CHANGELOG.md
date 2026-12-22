@@ -20,6 +20,8 @@ only.
 - View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
   right-dragging.
 - Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
+- A layer that becomes active is outlined in the viewport for a moment, with its name, when more
+  than one shows. The box leaves out stray floaters.
 - **Warnings, and details**: a notice can warn (amber) that something went on but not all as
   asked, as when the GPU can't hold all of a big scene's view-dependent color, and stays until
   it's closed. An error's headline says which file and why; its folder and the system's error
@@ -131,6 +133,8 @@ only.
   and `Message::new(headline).with_details(..)` puts the rest under a button on the notice.
 - **Breaking: `Notice` has a new kind, `Warning`**, for what went on but not all as asked: a
   match on `Notice` needs it. `ToolAction::Notify` holds a `Message`: read its `text`.
+- The kit's `overlay::segment_to_screen` gives a line's ends on screen, cut at the near plane, and
+  `gw_core::bounds::bulk_box` the box around points without their far-off floaters.
 - `CameraFocus` has a `Default`, to build one from in tests.
 - `Registry::register` returns the plugin's `PluginKey` (also in `PluginInfo::key`), and
   `Registry::unregister(key)` takes the plugin out again with all it registered (frame hooks

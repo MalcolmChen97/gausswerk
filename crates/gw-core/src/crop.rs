@@ -131,31 +131,17 @@ impl Crop {
 
 /// The layer-space box around the bulk of layer `layer`'s splats (or only
 /// its selected ones), leaving out far-off floaters (see
-/// [`crate::bounds::even_range`]): where a new crop starts.
+/// [`crate::bounds::bulk_box`]): where a new crop starts.
 pub fn fit_box(doc: &Document, layer: usize, selected_only: bool) -> Option<(Vec3, Vec3)> {
-    let indices: Vec<usize> = (0..doc.states().len())
+    let points: Vec<Vec3> = (0..doc.states().len())
         .filter(|&i| {
             doc.layer_of()[i] as usize == layer
                 && !doc.states()[i].is_deleted()
                 && (!selected_only || doc.is_selected(i))
         })
+        .map(|i| Vec3::from(doc.splats().positions[i]))
         .collect();
-    // A strided sample is plenty for percentiles.
-    let step = (indices.len() / 200_000).max(1);
-    let mut lo = Vec3::ZERO;
-    let mut hi = Vec3::ZERO;
-    for axis in 0..3 {
-        let mut values: Vec<f32> = indices
-            .iter()
-            .step_by(step)
-            .map(|&i| doc.splats().positions[i][axis])
-            .filter(|v| v.is_finite())
-            .collect();
-        let (a, b) = crate::bounds::even_range(&mut values)?;
-        lo[axis] = a;
-        hi[axis] = b;
-    }
-    Some((lo, hi))
+    crate::bounds::bulk_box(&points)
 }
 
 /// The splats applying layer `layer`'s crop deletes: those of the layer

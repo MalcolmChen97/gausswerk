@@ -77,6 +77,25 @@ pub fn even_range(values: &mut [f32]) -> Option<(f32, f32)> {
     Some((lo - pad, hi + pad))
 }
 
+/// The box around the bulk of `points`, leaving out far-off floaters (see
+/// [`even_range`]). `None` if there are none.
+pub fn bulk_box(points: &[Vec3]) -> Option<(Vec3, Vec3)> {
+    // A strided sample is plenty for percentiles.
+    let step = (points.len() / 200_000).max(1);
+    let mut lo = Vec3::ZERO;
+    let mut hi = Vec3::ZERO;
+    for axis in 0..3 {
+        let mut values: Vec<f32> = points
+            .iter()
+            .step_by(step)
+            .map(|p| p[axis])
+            .filter(|v| v.is_finite())
+            .collect();
+        (lo[axis], hi[axis]) = even_range(&mut values)?;
+    }
+    Some((lo, hi))
+}
+
 /// A frame (as a rotation) for a point set's shape, from its `covariance`,
 /// meant to be predictable: X along the longest extent, Y the reference's Y
 /// (the scene's up) turned to stand square to X. So a car gets X along its

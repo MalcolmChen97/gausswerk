@@ -94,6 +94,47 @@ fn duplicate_paste_and_layer_operations() {
     assert_eq!(d.layers().len(), 1);
 }
 
+/// A layer is outlined for a moment when it becomes active, as long as
+/// another one shows too. (A step is a quarter of a second of the app's
+/// time, however long it takes.)
+#[test]
+fn a_layer_that_becomes_active_is_outlined_for_a_moment() {
+    const OUTLINE: [f32; 3] = [1.0, 160.0 / 255.0, 40.0 / 255.0];
+    let mut harness = or_skip!(harness());
+    let outlined = |h: &mut Harness<'_, GausswerkApp>| pixels_near(h, OUTLINE) > 100;
+    let activate = |h: &mut Harness<'_, GausswerkApp>, layer: usize| {
+        h.state_mut().set_active_layer(layer);
+        h.run_steps(2);
+    };
+    harness.run_steps(2);
+    assert!(!outlined(&mut harness), "the scene as it opened");
+
+    let mut extra = grid_cloud();
+    extra.truncate(2_000);
+    harness.state_mut().import_layer("extra.spz".into(), extra);
+    harness.run_steps(2);
+    assert!(outlined(&mut harness), "the layer added");
+    harness.run_steps(8);
+    assert!(!outlined(&mut harness), "faded");
+
+    activate(&mut harness, 0);
+    shot(&mut harness, "layer_outlined");
+    assert!(outlined(&mut harness), "the layer switched to");
+    harness.run_steps(8);
+    assert!(!outlined(&mut harness), "faded");
+
+    // The only layer that shows can't be mistaken for another.
+    activate(&mut harness, 1);
+    harness.run_steps(8);
+    let hide = Edit::ChangeLayer {
+        layer: 1,
+        change: gw_core::LayerChange::Visible(false),
+    };
+    make_edit(&mut harness, "Hide Layer", hide);
+    activate(&mut harness, 0);
+    assert!(!outlined(&mut harness), "the only layer that shows");
+}
+
 #[test]
 fn import_adds_a_layer() {
     let mut harness = or_skip!(harness());

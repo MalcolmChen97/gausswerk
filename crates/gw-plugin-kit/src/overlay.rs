@@ -4,7 +4,7 @@
 //! To draw in the 3D scene, depth tested, use
 //! [`ScenePainter`](gw_plugin_api::ScenePainter).
 
-use glam::{Vec3, Vec4Swizzles as _};
+use glam::{Vec3, Vec4, Vec4Swizzles as _};
 use gw_plugin_api::ViewInfo;
 use gw_plugin_api::egui::{self, Color32, Pos2, Rect, pos2};
 
@@ -18,13 +18,47 @@ pub const HANDLE_REACH: f32 = 9.0;
 /// the camera.
 pub fn to_screen(view: &ViewInfo, rect: Rect, p: Vec3) -> Option<Pos2> {
     let clip = view.proj * view.view * p.extend(1.0);
-    (clip.w > 1e-6).then(|| {
-        let ndc = clip.xyz() / clip.w;
-        pos2(
-            rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
-            rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
-        )
-    })
+    (clip.w > 1e-6).then(|| on_screen(rect, clip))
+}
+
+/// The segment from the world point `a` to `b` as it shows in the viewport
+/// `rect`, cut where it comes nearer to the camera than `near`: a point
+/// just in front of the eye projects ever further out. `None` if all of
+/// it is nearer, or behind. A thousandth of the distance to what the camera
+/// looks at (`ctx.camera().pose().distance()`) is the viewport's own near
+/// plane.
+pub fn segment_to_screen(
+    view: &ViewInfo,
+    rect: Rect,
+    near: f32,
+    a: Vec3,
+    b: Vec3,
+) -> Option<[Pos2; 2]> {
+    let clip = |p: Vec3| view.proj * view.view * p.extend(1.0);
+    let ends = clip_segment(clip(a), clip(b), near)?;
+    Some(ends.map(|end| on_screen(rect, end)))
+}
+
+/// Where a point in clip space, in front of the camera, shows in `rect`.
+fn on_screen(rect: Rect, clip: Vec4) -> Pos2 {
+    let ndc = clip.xyz() / clip.w;
+    pos2(
+        rect.left() + (ndc.x + 1.0) * 0.5 * rect.width(),
+        rect.top() + (1.0 - ndc.y) * 0.5 * rect.height(),
+    )
+}
+
+/// The part of the segment from `a` to `b` (in clip space) in front of the
+/// plane `w = near`; `None` if none of it is.
+fn clip_segment(a: Vec4, b: Vec4, near: f32) -> Option<[Vec4; 2]> {
+    match (a.w >= near, b.w >= near) {
+        (true, true) => Some([a, b]),
+        (false, false) => None,
+        (a_in, _) => {
+            let cut = a.lerp(b, (near - a.w) / (b.w - a.w));
+            Some(if a_in { [a, cut] } else { [cut, b] })
+        }
+    }
 }
 
 /// The line through the scene under `pos` in the viewport `rect`: a
@@ -77,6 +111,18 @@ pub fn label(painter: &egui::Painter, pos: Pos2, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn segments_are_cut_at_the_near_plane() {
+        let (a, b) = (
+            Vec4::new(0.0, 0.0, 0.0, 2.0),
+            Vec4::new(4.0, 0.0, 0.0, -2.0),
+        );
+        let [from, to] = clip_segment(a, b, 1.0).unwrap();
+        assert_eq!((from, to), (a, Vec4::new(1.0, 0.0, 0.0, 1.0)));
+        assert_eq!(clip_segment(b, a, 1.0).unwrap()[1], a);
+        assert!(clip_segment(b, b, 1.0).is_none());
+    }
 
     #[test]
     fn the_pointer_crosses_the_plane_through_the_point() {

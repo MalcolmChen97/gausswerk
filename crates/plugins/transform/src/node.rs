@@ -1,18 +1,15 @@
 //! The nodes of a mesh layer, as the Placement section and the gizmo tools
 //! move them: a node's transform is relative to its parent, so a move in
-//! world space is turned into the local transform that puts it there. And
-//! the box that outlines the active node.
+//! world space is turned into the local transform that puts it there.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use gw_plugin_api::egui::{self, Color32, Stroke};
+use gw_plugin_api::ActiveObject;
 use gw_plugin_api::glam::{Mat4, Vec3};
-use gw_plugin_api::gw_core::bounds::{box_corners, transformed_box};
+use gw_plugin_api::gw_core::bounds::transformed_box;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Document, Layer, LayerContent};
-use gw_plugin_api::{ActiveObject, ToolContext};
-use gw_plugin_kit::overlay;
 
 /// A node of a mesh layer: indices into the document's layers and that
 /// layer's nodes.
@@ -145,39 +142,6 @@ pub(crate) fn with_local(layer: &Layer, node: usize, local: Mat4) -> Layer {
 pub(crate) fn moved_local(layer: &Layer, scene: &MeshScene, node: usize, delta: Mat4) -> Mat4 {
     let parent = parent_matrix(layer, scene, node);
     parent.inverse() * delta * parent * scene.nodes[node].local
-}
-
-/// The box around the active node: the selection's orange.
-const OUTLINE: Color32 = Color32::from_rgb(255, 160, 40);
-
-/// Draws the box `bounds` (world space) with `name` over its top.
-pub(crate) fn draw_box(ctx: &ToolContext<'_>, (lo, hi): (Vec3, Vec3), name: &str) {
-    let view = ctx.view();
-    let rect = ctx.response().rect;
-    let corners = box_corners(lo, hi);
-    let corner = |c: usize| corners[c];
-    let stroke = Stroke::new(1.5, OUTLINE);
-    // The 12 edges: corners that differ in one bit.
-    for a in 0..8 {
-        for bit in [1, 2, 4] {
-            let b = a | bit;
-            if a == b {
-                continue;
-            }
-            if let (Some(p), Some(q)) = (
-                overlay::to_screen(&view, rect, corner(a)),
-                overlay::to_screen(&view, rect, corner(b)),
-            ) {
-                ctx.painter().line_segment([p, q], stroke);
-            }
-        }
-    }
-    let top = (corners.iter())
-        .filter_map(|&c| overlay::to_screen(&view, rect, c))
-        .min_by(|a, b| a.y.total_cmp(&b.y));
-    if let Some(top) = top {
-        overlay::label(ctx.painter(), top - egui::vec2(0.0, 12.0), name);
-    }
 }
 
 #[cfg(test)]
