@@ -9,8 +9,8 @@ use gw_core::{Document, Edit, LayerChange, NewLayer, Splats, StateChange};
 use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::{
-    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelAbout, PanelKind, Role, Span,
-    ViewOutput, ViewRequest, egui, gw_core,
+    CommandAction, EditorContext, JobError, JobOutput, Message, Panel, PanelAbout, PanelKind, Role,
+    Span, ViewOutput, ViewRequest, egui, gw_core,
 };
 use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::{
@@ -277,8 +277,13 @@ impl MeshPanel {
                     move |maps, progress| {
                         // Adding priors reads and fits a file per view.
                         let split = if priors { 0.15 } else { 0.0 };
-                        source.views = Some(views.finish(maps, progress.span(0.0, split))?);
-                        work(source, progress.span(split, 1.0))
+                        let (maps, unread) = views.finish(maps, progress.span(0.0, split))?;
+                        source.views = Some(maps);
+                        let warning = (!unread.is_empty()).then(|| {
+                            Message::new(unread.headline()).with_details(unread.details())
+                        });
+                        let output = work(source, progress.span(split, 1.0))?;
+                        Ok(JobOutput { warning, ..output })
                     },
                 )
             }

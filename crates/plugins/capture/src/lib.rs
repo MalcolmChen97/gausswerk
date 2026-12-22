@@ -11,15 +11,17 @@ use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
 use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
 use gw_core::{Document, Edit, LayerChange};
+use gw_io::IoError;
 use gw_io::capture::{
-    CaptureError, CaptureViews, MapSize, PriorKinds, ViewPick, export_moved, prior_depth,
+    CaptureError, CaptureViews, MapSize, PriorKinds, Unread, ViewPick, export_moved, prior_depth,
     read_capture,
 };
 use gw_plugin_api::{
-    AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuAbout, MenuItem,
+    AppliesTo, EditorContext, JobError, JobHandle, JobOutput, Menu, MenuAbout, MenuItem, Message,
     OverlayContext, Panel, PanelAbout, PanelKind, Registry, Section, SectionGroup, SectionRow,
     ViewOutput, ViewRequest, egui, glam, gw_core, serde_json,
 };
+use gw_plugin_kit::files::file_error;
 use gw_plugin_kit::widgets::{self, PanelJob};
 use gw_plugin_kit::{Slot, overlay};
 
@@ -89,6 +91,27 @@ fn capture_layer(doc: &Document) -> Option<usize> {
     (!layer.removed && !layer.is_mesh()).then_some(doc.active_layer())
 }
 
+/// Why the job that was to `verb` the dataset at `root` (into the folder
+/// `to`) has no output.
+fn failed(verb: &str, root: &str, error: CaptureError, to: Option<&std::path::Path>) -> JobError {
+    let error = match error {
+        CaptureError::Cancelled => return JobError::Cancelled,
+        // It's a folder: not an "invalid file".
+        CaptureError::Io(IoError::Invalid(why)) => why,
+        CaptureError::Io(e) => e.to_string(),
+    };
+    let error = Message {
+        text: error,
+        details: to.map(|to| format!("Into {}", to.display())),
+    };
+    file_error(verb, root, error).into()
+}
+
+/// The warning that `unread` priors didn't read, if any.
+fn warning(unread: &Unread) -> Option<Message> {
+    (!unread.is_empty()).then(|| Message::new(unread.headline()).with_details(unread.details()))
+}
+
 /// Asks for a dataset folder and attaches it to the active splat layer: a
 /// background job, then one undoable edit.
 fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
@@ -96,10 +119,9 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     // Copied now: the job runs on another thread.
     let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
-        let mut capture = read_capture(&path, progress.span(0.0, 0.8)).map_err(|e| match e {
-            CaptureError::Cancelled => JobError::Cancelled,
-            e => format!("Couldn't read the capture: {e}").into(),
-        })?;
+        let read = read_capture(&path, progress.span(0.0, 0.8));
+        let (mut capture, unread) =
+            read.map_err(|e| failed("read", &path.display().to_string(), e, None))?;
         capture.alignment = capture.alignment(&centers);
         // Not where the splats are: maybe they were turned or rescaled after
         // training. Take a frame that fits clearly better, if there is one.
@@ -118,6 +140,7 @@ fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
         let change = LayerChange::Capture(Some(CaptureRef::new(capture)));
         Ok(JobOutput {
             message,
+            warning: warning(&unread),
             ..JobOutput::edit(
                 "Attach Capture",
                 Edit::ChangeLayer {
@@ -208,10 +231,7 @@ fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobH
             &sim,
             progress.span(0.0, 1.0),
         )
-        .map_err(|e| match e {
-            CaptureError::Cancelled => JobError::Cancelled,
-            e => format!("Couldn't export the capture: {e}").into(),
-        })?;
+        .map_err(|e| failed("export", &root, e, Some(&out)))?;
         let mut message = format!(
             "Exported the capture moved like the layer to {} ({} files linked",
             out.display(),
@@ -267,16 +287,16 @@ impl CapturePanel {
         let report = self.report.clone();
         let work = move |maps, progress: gw_core::progress::Span<'_>| {
             // No priors to add, so putting the maps together takes no time.
-            let maps = views.finish(maps, progress.span(0.0, 0.0))?;
+            let (maps, mut unread) = views.finish(maps, progress.span(0.0, 0.0))?;
             let mut comparisons = Vec::with_capacity(maps.views.len());
             for (k, map) in maps.views.iter().enumerate() {
                 progress.set(k as f32 / maps.views.len() as f32)?;
                 let view = &capture.views[maps.view(k)];
-                // A prior that can't be read counts as none.
-                let prior = prior_depth(&capture, view, &map.lens)
-                    .ok()
-                    .flatten()
-                    .unwrap_or_else(|| vec![f32::NAN; map.depth.len()]);
+                let prior = prior_depth(&capture, view, &map.lens).unwrap_or_else(|e| {
+                    unread.add(view.depth.as_deref().unwrap_or_default(), &e);
+                    None
+                });
+                let prior = prior.unwrap_or_else(|| vec![f32::NAN; map.depth.len()]);
                 comparisons.push(depth::compare_map(map, &prior));
             }
             let summary = depth::summarize(&comparisons);
@@ -287,6 +307,7 @@ impl CapturePanel {
             let checked = (capture, text.clone());
             Ok(JobOutput {
                 message: text,
+                warning: warning(&unread),
                 ..Default::default()
             }
             .hand_back(move || report.put(checked)))

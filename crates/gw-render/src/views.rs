@@ -1058,8 +1058,9 @@ mod tests {
         };
         drop(data);
         let progress = gw_core::progress::Progress::default();
-        let capture =
-            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let capture = gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         eprintln!(
             "{} splats, {} views, read in {:.1?}; alignment {:?}",
             cloud.len(),
@@ -1229,8 +1230,9 @@ mod tests {
             (Document::new(cloud, "splats"), 0)
         };
         let progress = Progress::default();
-        let capture =
-            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let capture = gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         let centers = gw_core::capture::layer_centers(&doc, layer, 4_000_000);
         eprintln!(
             "layer {:?}: {} splats; capture {} views, alignment {:?}; read in {:.1?}",
@@ -1526,8 +1528,9 @@ mod tests {
         let back: f64 = var("GAUSSWERK_TEST_BACK").map_or(0.0, |v| v.parse().unwrap());
         let world_from_layer = test_layer_transform();
         let progress = gw_core::progress::Progress::default();
-        let capture =
-            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let capture = gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         let view = capture
             .views
             .iter()
@@ -1604,8 +1607,9 @@ mod tests {
             .collect();
         clusters.sort_by_key(|c| std::cmp::Reverse(c.0));
         let progress = gw_core::progress::Progress::default();
-        let capture =
-            gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0)).unwrap();
+        let capture = gw_io::capture::read_capture(capture_path.as_ref(), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         let layer_from_world = test_layer_transform().inverse();
         for &(n, center) in clusters.iter().take(12) {
             // The nearest view that has the cluster well inside its frame.

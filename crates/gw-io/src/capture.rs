@@ -24,11 +24,13 @@ use gw_core::progress::{Cancelled, Span};
 use crate::{IoError, colmap};
 
 mod priors;
+mod unread;
 mod views;
 pub use self::priors::{
     PriorImage, PriorKinds, PriorsDropped, add_priors, prior_depth, prior_normals, read_prior,
 };
 use self::priors::{anchor_depths, detect_normals, prior_file};
+pub use self::unread::Unread;
 pub use self::views::{CaptureViews, MapSize, ViewPick};
 
 const DEPTH_DIRS: [&str; 4] = ["depth", "depths", "depth_maps", "depth_priors"];
@@ -111,14 +113,12 @@ pub fn find_layout(picked: &Path) -> Option<Layout> {
     })
 }
 
-/// Reads the capture at `picked` (see [`find_layout`]).
-pub fn read_capture(picked: &Path, progress: Span) -> Result<Capture, CaptureError> {
-    let layout = find_layout(picked).ok_or_else(|| {
-        IoError::Invalid(format!(
-            "no COLMAP model (sparse/0/cameras.bin or .txt) in {}",
-            picked.display()
-        ))
-    })?;
+/// Reads the capture at `picked` (see [`find_layout`]), and which of the
+/// priors it looked at didn't read: every depth map, unless the dataset has
+/// anchors for them, and a sample of the normal maps.
+pub fn read_capture(picked: &Path, progress: Span) -> Result<(Capture, Unread), CaptureError> {
+    let layout = find_layout(picked)
+        .ok_or_else(|| IoError::Invalid("no COLMAP model (sparse/0/cameras.bin or .txt)".into()))?;
     progress.set(0.02)?;
     let model = colmap::read_model_dir(&layout.model)?;
     progress.set(0.3)?;
@@ -142,13 +142,15 @@ pub fn read_capture(picked: &Path, progress: Span) -> Result<Capture, CaptureErr
             .and_then(|d| prior_file(&layout.root, d, &view.name));
     }
     let root = layout.root.clone();
+    let mut unread = Unread::default();
     if let Some(depth_dir) = &layout.depth {
-        anchor_depths(&mut capture, &root, depth_dir, progress.span(0.3, 0.85))?;
+        let progress = progress.span(0.3, 0.85);
+        anchor_depths(&mut capture, &root, depth_dir, &mut unread, progress)?;
     }
     progress.set(0.85)?;
-    capture.priors.normals = detect_normals(&capture, &root)?;
+    capture.priors.normals = detect_normals(&capture, &root, &mut unread);
     progress.set(1.0)?;
-    Ok(capture)
+    Ok((capture, unread))
 }
 
 /// What [`export_moved`] wrote.
@@ -173,8 +175,7 @@ pub fn export_moved(
     sim: &gw_core::capture::Similarity,
     progress: Span,
 ) -> Result<Exported, CaptureError> {
-    let layout = find_layout(picked)
-        .ok_or_else(|| IoError::Invalid(format!("no COLMAP model in {}", picked.display())))?;
+    let layout = find_layout(picked).ok_or_else(|| IoError::Invalid("no COLMAP model".into()))?;
     let (root, target) = (layout.root.canonicalize()?, out.canonicalize()?);
     if target.starts_with(&root) || root.starts_with(&target) {
         return Err(IoError::Invalid(
@@ -370,7 +371,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         write_dataset(&dir);
         let progress = gw_core::progress::Progress::default();
-        let capture = read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        let capture = read_capture(&dir, progress.span(0.0, 1.0)).unwrap().0;
         // The priors at a smaller map's pixels, as camera z: on the wall.
         let n = DVec3::new(0.2, -0.1, 1.0).normalize();
         for view in capture.views.iter().take(3) {
@@ -439,6 +440,48 @@ pub(crate) mod tests {
         assert!(normals.by_reference && normals.score > 0.99, "{normals:?}");
     }
 
+    /// Priors that don't read are named, once each, and their views do
+    /// without: those looked at when the capture is read, and the rest when
+    /// they're added to maps.
+    #[test]
+    fn priors_that_dont_read_are_named() {
+        let dir = std::env::temp_dir().join(format!("gw_capture_unread_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        write_dataset(&dir);
+        std::fs::write(dir.join("depth/img_03.png"), "not a picture").unwrap();
+        let progress = gw_core::progress::Progress::default();
+        let (capture, unread) = read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        assert_eq!(
+            unread.headline(),
+            "1 depth or normal map didn't read: its view goes without."
+        );
+        assert!(unread.details().contains("img_03.png: "), "{unread:?}");
+        assert_eq!(unread.details().lines().count(), 1);
+        assert_eq!(capture.anchored_views(), 11);
+
+        // Broken since.
+        std::fs::write(dir.join("normals/img_05.png"), "not a picture").unwrap();
+        std::fs::remove_file(dir.join("depth/img_07.png")).unwrap();
+        let mut maps: Vec<Option<ViewMap>> = capture
+            .views
+            .iter()
+            .map(|view| {
+                let lens = capture.lens(view).scaled(16, 12);
+                let depth = vec![f32::NAN; 16 * 12];
+                Some(ViewMap::from_depth(view.pose, lens, depth))
+            })
+            .collect();
+        let kinds = PriorKinds {
+            depth: true,
+            normals: true,
+        };
+        let dropped = add_priors(&capture, &mut maps, kinds, progress.span(0.0, 1.0)).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(dropped.unread.len(), 2, "{dropped:?}");
+        let details = dropped.unread.details();
+        assert!(details.contains("img_05.png") && details.contains("img_07.png"));
+    }
+
     #[test]
     fn moved_exports_read_back_moved() {
         let base = std::env::temp_dir().join(format!("gw_capture_export_{}", std::process::id()));
@@ -466,8 +509,8 @@ pub(crate) mod tests {
         // Not again: the folder isn't empty now.
         assert!(export_moved(&dir, &out, &sim, progress.span(0.0, 1.0)).is_err());
 
-        let before = read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
-        let after = read_capture(&out, progress.span(0.0, 1.0)).unwrap();
+        let before = read_capture(&dir, progress.span(0.0, 1.0)).unwrap().0;
+        let after = read_capture(&out, progress.span(0.0, 1.0)).unwrap().0;
         assert_eq!(after.views.len(), before.views.len());
         assert_eq!(after.anchored_views(), 12);
         assert_eq!(after.priors.normals, before.priors.normals);
@@ -492,7 +535,9 @@ pub(crate) mod tests {
         };
         let progress = gw_core::progress::Progress::default();
         let start = std::time::Instant::now();
-        let capture = read_capture(Path::new(&dir), progress.span(0.0, 1.0)).unwrap();
+        let capture = read_capture(Path::new(&dir), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         eprintln!(
             "{} views, {} lenses ({}), {} points, {} with depth, {} with normals, {} anchored in {:.2?}",
             capture.views.len(),
@@ -538,8 +583,12 @@ pub(crate) mod tests {
         )
         .unwrap();
         eprintln!("{exported:?} in {:.2?}", start.elapsed());
-        let before = read_capture(Path::new(&dir), progress.span(0.0, 1.0)).unwrap();
-        let after = read_capture(Path::new(&out), progress.span(0.0, 1.0)).unwrap();
+        let before = read_capture(Path::new(&dir), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
+        let after = read_capture(Path::new(&out), progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         assert_eq!(after.views.len(), before.views.len());
         assert_eq!(after.views_with_depth(), before.views_with_depth());
         assert_eq!(after.views_with_normals(), before.views_with_normals());

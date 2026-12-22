@@ -894,6 +894,8 @@ In `gw-plugin-kit`:
 - `active_splat_layer`, `active_mesh_layer`: the layer a command works on when nothing is
   selected, the active object's (`None` with the Scene, a measurement, view or path active: say to
   pick one, rather than working on every layer).
+- `files::file_error`: the message for a file that didn't open, read or save: its name and
+  why in the headline, its path and the system's error code in the details.
 - `formats`: which registered format reads a file (`FileFormats::of(registry)`,
   `reader_for`), and the extensions they read.
 - `views`: where a refine's views look from: `cameras_around` a box, and

@@ -144,6 +144,40 @@ fn a_capture_attaches_shows_its_cameras_and_undoes() {
     assert!(amber_pixels(&mut harness) <= before + 10);
 }
 
+/// A depth map that doesn't read leaves the capture attached, with a
+/// warning that names it; a folder that isn't a dataset attaches nothing,
+/// and its path is a detail.
+#[test]
+fn what_doesnt_read_of_a_capture_is_said() {
+    let mut harness = or_skip!(harness());
+    let dir = temp_path("capture_unread");
+    let _ = std::fs::remove_dir_all(&dir);
+    write_grid_capture(&dir);
+    std::fs::create_dir_all(dir.join("depth")).unwrap();
+    std::fs::write(dir.join("depth").join("0.png"), "not a picture").unwrap();
+    attach_capture(&mut harness, &dir);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(doc(&harness).layers()[0].capture.is_some());
+    let [(gw_plugin_api::Notice::Warning, said)] = harness.state().toasts.messages() else {
+        panic!("one warning, not {:?}", harness.state().toasts.messages());
+    };
+    assert!(said.text.starts_with("1 depth or normal map"), "{said}");
+    assert!(said.details.as_ref().unwrap().contains("0.png"), "{said}");
+
+    let empty = temp_path("capture_none");
+    std::fs::create_dir_all(&empty).unwrap();
+    attach_capture(&mut harness, &empty);
+    let _ = std::fs::remove_dir_all(&empty);
+    let Some((gw_plugin_api::Notice::Error, said)) = harness.state().toasts.messages().last()
+    else {
+        panic!("an error, not {:?}", harness.state().toasts.messages());
+    };
+    assert!(said.text.contains("no COLMAP model"), "{said}");
+    let folder = empty.display().to_string();
+    assert!(!said.text.contains(&folder), "{said}");
+    assert_eq!(said.details.as_deref(), Some(folder.as_str()));
+}
+
 /// Once a layer with a capture is meshed, and hidden by its mesh, Mesh
 /// from Splats still offers the capture's options for Update, which meshes that
 /// layer again.
@@ -204,7 +238,7 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
 
         fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError> {
             let maps = self.maps.into_iter().map(Option::unwrap).collect();
-            let maps = self.views.finish(maps, progress.span(0.0, 0.5))?;
+            let (maps, _) = self.views.finish(maps, progress.span(0.0, 0.5))?;
             progress.set(1.0)?;
             assert!(maps.views.iter().all(|v| v.prior.is_empty()));
             assert!(maps.views.iter().all(|v| v.normals.is_empty()));

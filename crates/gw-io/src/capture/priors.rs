@@ -14,7 +14,7 @@ use gw_core::capture::{Capture, DepthReading, Lens, View};
 use gw_core::progress::{Cancelled, Span};
 use rayon::prelude::*;
 
-use super::{ANCHOR_POINTS, ANCHORS_FILE, CaptureError, NORMAL_VIEWS, SAMPLE_VIEWS};
+use super::{ANCHOR_POINTS, ANCHORS_FILE, CaptureError, NORMAL_VIEWS, SAMPLE_VIEWS, Unread};
 use crate::IoError;
 
 /// The prior file for an image (`a/IMG_1.jpeg` → `<dir>/a/IMG_1.png`, or
@@ -150,12 +150,13 @@ pub struct PriorKinds {
     pub normals: bool,
 }
 
-/// How many views' priors [`add_priors`] dropped: they disagreed with the
-/// splats (depth even refit), or their file couldn't be read.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How many views' priors [`add_priors`] dropped as they disagreed with the
+/// splats (depth even refit), and those whose file didn't read.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PriorsDropped {
     pub depth: usize,
     pub normals: usize,
+    pub unread: Unread,
 }
 
 /// Adds each view's priors to its map: the depth prior where the splats
@@ -177,35 +178,55 @@ pub fn add_priors(
     let total = jobs.len().max(1);
     let done = AtomicUsize::new(0);
     let (depth_dropped, normals_dropped) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    jobs.par_iter_mut().try_for_each(|(view, map)| {
+    let add = |view: &View, map: &mut ViewMap| {
         let drop = |count: &AtomicUsize| count.fetch_add(1, Ordering::Relaxed);
+        let mut unread = Vec::new();
         if kinds.depth {
-            let added = match prior_depth(capture, view, &map.lens) {
-                Ok(Some(prior)) => map.add_prior(&prior),
-                Ok(None) => true,
-                Err(_) => false,
-            };
-            if !added {
-                drop(&depth_dropped);
+            match prior_depth(capture, view, &map.lens) {
+                Ok(Some(prior)) if !map.add_prior(&prior) => {
+                    drop(&depth_dropped);
+                }
+                Ok(_) => {}
+                Err(e) => unread.extend(view.depth.clone().map(|file| (file, e))),
             }
         }
         if kinds.normals {
-            let added = match prior_normals(capture, view, &map.lens) {
-                Ok(Some(normals)) => map.add_normals(&normals),
-                Ok(None) => true,
-                Err(_) => false,
-            };
-            if !added {
-                drop(&normals_dropped);
+            match prior_normals(capture, view, &map.lens) {
+                Ok(Some(normals)) if !map.add_normals(&normals) => {
+                    drop(&normals_dropped);
+                }
+                Ok(_) => {}
+                Err(e) => unread.extend(view.normal.clone().map(|file| (file, e))),
             }
         }
         let d = done.fetch_add(1, Ordering::Relaxed) + 1;
-        progress.set(d as f32 / total as f32)
-    })?;
+        progress.set(d as f32 / total as f32)?;
+        Ok(unread)
+    };
+    let failed: Vec<Vec<(String, IoError)>> = jobs
+        .par_iter_mut()
+        .map(|(view, map)| add(view, map))
+        .collect::<Result<_, Cancelled>>()?;
+    let mut unread = Unread::default();
+    unread.extend(failed.into_iter().flatten());
     Ok(PriorsDropped {
         depth: depth_dropped.into_inner(),
         normals: normals_dropped.into_inner(),
+        unread,
     })
+}
+
+/// Reads `file` of the dataset at `root` as [`read_prior`] does; one that
+/// doesn't is noted in `failed`.
+fn read_or_note(
+    root: &Path,
+    file: &str,
+    channels: usize,
+    failed: &mut Vec<(String, IoError)>,
+) -> Option<PriorImage> {
+    read_prior(&root.join(file), channels)
+        .map_err(|e| failed.push((file.to_owned(), e)))
+        .ok()
 }
 
 /// The lens of a view for a prior image of a different size than the photo.
@@ -245,6 +266,18 @@ fn anchor_samples(capture: &Capture, view: &View, depth: &PriorImage) -> Vec<Anc
         .collect()
 }
 
+/// View `i`'s [`anchor_samples`], from its depth prior's file ([`read_or_note`]).
+fn read_samples(
+    capture: &Capture,
+    root: &Path,
+    i: usize,
+    failed: &mut Vec<(String, IoError)>,
+) -> Option<Vec<AnchorSample>> {
+    let view = &capture.views[i];
+    let depth = read_or_note(root, view.depth.as_deref()?, 1, failed)?;
+    Some(anchor_samples(capture, view, &depth))
+}
+
 /// Evenly spread indices of up to `n` of the views that pass `keep`.
 fn sample_views(views: &[View], n: usize, keep: impl Fn(&View) -> bool) -> Vec<usize> {
     let all: Vec<usize> = (0..views.len()).filter(|&i| keep(&views[i])).collect();
@@ -255,11 +288,13 @@ fn sample_views(views: &[View], n: usize, keep: impl Fn(&View) -> bool) -> Vec<u
 }
 
 /// Works out how the depth priors read and gives every view with a depth
-/// prior its anchor.
+/// prior its anchor. One whose file doesn't read is left without, noted in
+/// `unread`.
 pub(super) fn anchor_depths(
     capture: &mut Capture,
     root: &Path,
     depth_dir: &Path,
+    unread: &mut Unread,
     progress: Span,
 ) -> Result<(), CaptureError> {
     let sampled = sample_views(&capture.views, SAMPLE_VIEWS, |v| v.depth.is_some());
@@ -267,22 +302,22 @@ pub(super) fn anchor_depths(
         return Ok(());
     }
     // Samples of the sampled views, read in parallel.
-    let mut jobs: Vec<(usize, Vec<AnchorSample>)> =
-        sampled.iter().map(|&i| (i, Vec::new())).collect();
     let done = AtomicUsize::new(0);
-    let total = jobs.len();
+    let total = sampled.len();
     let capture_ref = &*capture;
     let first = progress.span(0.0, 0.4);
-    jobs.par_iter_mut().try_for_each(|(i, samples)| {
-        let view = &capture_ref.views[*i];
-        let path = root.join(view.depth.as_deref().unwrap_or_default());
-        // A broken file just leaves its view out.
-        if let Ok(depth) = read_prior(&path, 1) {
-            *samples = anchor_samples(capture_ref, view, &depth);
-        }
-        let done = done.fetch_add(1, Ordering::Relaxed) + 1;
-        first.set(done as f32 / total as f32)
-    })?;
+    let read: Vec<_> = sampled
+        .par_iter()
+        .map(|&i| {
+            let mut failed = Vec::new();
+            let samples = read_samples(capture_ref, root, i, &mut failed).unwrap_or_default();
+            let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+            first.set(done as f32 / total as f32)?;
+            Ok(((i, samples), failed))
+        })
+        .collect::<Result<_, Cancelled>>()?;
+    let (jobs, failed): (Vec<(usize, Vec<AnchorSample>)>, Vec<_>) = read.into_iter().unzip();
+    unread.extend(failed.into_iter().flatten());
     let images: Vec<Vec<AnchorSample>> = jobs.iter().map(|(_, s)| s.clone()).collect();
     let Some((reading, error)) = anchor::choose_reading(&images) else {
         return Ok(());
@@ -302,25 +337,27 @@ pub(super) fn anchor_depths(
     }
 
     // Fits for the views the file has no anchor for (all of them without one).
-    let mut all: Vec<(usize, Option<DepthAnchor>)> = (0..capture.views.len())
+    let all: Vec<usize> = (0..capture.views.len())
         .filter(|&i| capture.views[i].depth.is_some() && capture.views[i].anchor.is_none())
-        .map(|i| (i, None))
         .collect();
     let total = all.len();
     let done = AtomicUsize::new(0);
     let rest = progress.span(0.4, 1.0);
     let capture_ref = &*capture;
-    all.par_iter_mut().try_for_each(|(i, anchor)| {
-        let view = &capture_ref.views[*i];
-        let path = root.join(view.depth.as_deref().unwrap_or_default());
-        if let Ok(depth) = read_prior(&path, 1) {
-            *anchor = anchor::fit(&anchor_samples(capture_ref, view, &depth), reading);
-        }
-        let done = done.fetch_add(1, Ordering::Relaxed) + 1;
-        rest.set(done as f32 / total as f32)
-    })?;
-    for (i, anchor) in all {
+    let fits: Vec<_> = all
+        .par_iter()
+        .map(|&i| {
+            let mut failed = Vec::new();
+            let samples = read_samples(capture_ref, root, i, &mut failed);
+            let anchor = samples.and_then(|s| anchor::fit(&s, reading));
+            let done = done.fetch_add(1, Ordering::Relaxed) + 1;
+            rest.set(done as f32 / total as f32)?;
+            Ok((i, anchor, failed))
+        })
+        .collect::<Result<_, Cancelled>>()?;
+    for (i, anchor, failed) in fits {
         capture.views[i].anchor = anchor;
+        unread.extend(failed);
     }
     Ok(())
 }
@@ -395,34 +432,40 @@ fn anchors_agree(
 }
 
 /// Works out the normal priors' convention from a few views, with normals
-/// from their depth priors as references where those are anchored.
+/// from their depth priors as references where those are anchored. Files
+/// that don't read are noted in `unread`.
 pub(super) fn detect_normals(
     capture: &Capture,
     root: &Path,
-) -> Result<Option<normals::DetectedConvention>, CaptureError> {
+    unread: &mut Unread,
+) -> Option<normals::DetectedConvention> {
     let sampled = sample_views(&capture.views, NORMAL_VIEWS, |v| v.normal.is_some());
     if sampled.is_empty() {
-        return Ok(None);
+        return None;
     }
     let reading = capture.priors.depth.map(|(r, _)| r);
-    let mut jobs: Vec<(usize, Vec<NormalSample>)> =
-        sampled.iter().map(|&i| (i, Vec::new())).collect();
-    jobs.par_iter_mut().for_each(|(i, samples)| {
-        let view = &capture.views[*i];
-        let Ok(normal) = read_prior(&root.join(view.normal.as_deref().unwrap_or_default()), 3)
-        else {
-            return;
-        };
+    let samples = |i: usize, failed: &mut Vec<_>| {
+        let view = &capture.views[i];
+        let file = view.normal.as_deref().unwrap_or_default();
+        let normal = read_or_note(root, file, 3, failed)?;
         let depth = match (&view.depth, view.anchor, reading) {
-            (Some(file), Some(anchor), Some(reading)) => read_prior(&root.join(file), 1)
-                .ok()
-                .map(|d| (d, anchor, reading)),
+            (Some(file), Some(anchor), Some(reading)) => {
+                read_or_note(root, file, 1, failed).map(|d| (d, anchor, reading))
+            }
             _ => None,
         };
-        *samples = normal_samples(capture, view, &normal, depth.as_ref());
-    });
-    let samples: Vec<NormalSample> = jobs.into_iter().flat_map(|(_, s)| s).collect();
-    Ok(normals::detect(&samples))
+        Some(normal_samples(capture, view, &normal, depth.as_ref()))
+    };
+    let read: Vec<_> = sampled
+        .par_iter()
+        .map(|&i| {
+            let mut failed = Vec::new();
+            (samples(i, &mut failed).unwrap_or_default(), failed)
+        })
+        .collect();
+    let (samples, failed): (Vec<Vec<NormalSample>>, Vec<_>) = read.into_iter().unzip();
+    unread.extend(failed.into_iter().flatten());
+    normals::detect(&samples.concat())
 }
 
 /// Pixels of a view's normal prior on a 64 × 64 grid, with the depth's

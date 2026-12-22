@@ -339,7 +339,8 @@ mod tests {
         let progress = gw_core::progress::Progress::default();
         let capture =
             gw_io::capture::read_capture(std::path::Path::new(&dir), progress.span(0.0, 1.0))
-                .unwrap();
+                .unwrap()
+                .0;
         let splats = gw_io::read_splat_ply(&std::fs::read(&ply).unwrap()).unwrap();
         let stride = splats.positions.len().div_ceil(4_000_000).max(1);
         let centers: Vec<[f32; 3]> = splats.positions.iter().step_by(stride).copied().collect();

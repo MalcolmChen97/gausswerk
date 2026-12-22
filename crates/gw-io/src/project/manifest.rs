@@ -371,7 +371,7 @@ pub(super) fn read_capture(
     }
     let progress = gw_core::progress::Progress::default();
     match crate::capture::read_capture(std::path::Path::new(root), progress.span(0.0, 1.0)) {
-        Ok(capture) => Some(gw_core::capture::CaptureRef::new(match frame {
+        Ok((capture, _)) => Some(gw_core::capture::CaptureRef::new(match frame {
             Some(frame) => capture.moved(&frame),
             None => capture,
         })),

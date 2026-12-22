@@ -583,7 +583,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         crate::capture::tests::write_dataset(&dir);
         let progress = gw_core::progress::Progress::default();
-        let capture = crate::capture::read_capture(&dir, progress.span(0.0, 1.0)).unwrap();
+        let capture = crate::capture::read_capture(&dir, progress.span(0.0, 1.0))
+            .unwrap()
+            .0;
         let mut doc = document();
         doc.layer_mut(3).capture = Some(gw_core::capture::CaptureRef::new(capture));
         let doc = Arc::new(doc);

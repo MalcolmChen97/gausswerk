@@ -11,7 +11,7 @@
 //! ctx.run_view_job(name, request,
 //!     move |k, image| each.map(k, image),
 //!     move |maps, progress| {
-//!         let maps = views.finish(maps, progress.span(0.0, 0.15))?;
+//!         let (maps, unread) = views.finish(maps, progress.span(0.0, 0.15))?;
 //!         // …
 //!     });
 //! ```
@@ -23,7 +23,7 @@ use gw_core::progress::{Cancelled, Span};
 use gw_core::transform::Trs;
 use gw_core::views::{ViewCamera, ViewImage};
 
-use super::{PriorKinds, PriorsDropped, add_priors};
+use super::{PriorKinds, PriorsDropped, Unread, add_priors};
 
 /// How big a capture's depth maps are.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -111,8 +111,13 @@ impl CaptureViews {
         ViewMap::new(&self.renders[k], self.poses[k], rendered)
     }
 
-    /// The maps (one per camera, in order) with the priors asked for.
-    pub fn finish(&self, maps: Vec<ViewMap>, progress: Span) -> Result<ViewMaps, Cancelled> {
+    /// The maps (one per camera, in order) with the priors asked for, and
+    /// those of them that didn't read.
+    pub fn finish(
+        &self,
+        maps: Vec<ViewMap>,
+        progress: Span,
+    ) -> Result<(ViewMaps, Unread), Cancelled> {
         // By the capture's view index, so priors line up with them.
         let mut by_view: Vec<Option<ViewMap>> =
             (0..self.capture.views.len()).map(|_| None).collect();
@@ -127,12 +132,13 @@ impl CaptureViews {
         let view_indices = (0..by_view.len())
             .filter(|&v| by_view[v].is_some())
             .collect();
-        Ok(ViewMaps {
+        let maps = ViewMaps {
             world_from_layer: self.world_from_layer,
             views: by_view.into_iter().flatten().collect(),
             priors_dropped: dropped.depth,
             normals_dropped: dropped.normals,
             view_indices,
-        })
+        };
+        Ok((maps, dropped.unread))
     }
 }

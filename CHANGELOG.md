@@ -28,6 +28,8 @@ only.
   asked, as when the GPU can't hold all of a big scene's view-dependent color, and stays until
   it's closed. A command that fails has them in its panel too. An error's headline says which file and why; its folder and the system's error
   code are under Details, and in Help → Messages, which keeps warnings too.
+- **Depth and normal maps that don't read are named**: attaching a capture, Compare Depth and
+  Mesh from Splats go on without them, and warn how many, with the files under Details.
 
 ### Changed
 
@@ -140,6 +142,9 @@ only.
 - **Breaking: `JobError::Failed` and `JobOutcome::Failed` hold a `Message`** rather than a
   `String`, so a failed job can have details too: read its `text`, or make the error with
   `"..".into()`, `?` or `Message::new(..).with_details(..).into()`.
+- The kit's `files::file_error` words an error about a file as the app does, its name and why
+  in the headline and its path and the system's code in the details, and `files::base_name`
+  is a path's last part.
 - **A job can warn**: `JobOutput::warning` says what a job left out though it's done, in a
   notice of its own. Build a `JobOutput` with `..JobOutput::default()`.
 - The kit's `overlay::segment_to_screen` gives a line's ends on screen, cut at the near plane, and
