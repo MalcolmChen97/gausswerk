@@ -477,7 +477,10 @@ A `SplatFormat` has a `name`, `extensions` (it saves with the first), `read` and
 `write` with `can_read`/`can_write` saying which (both `false` by default), and `sniff` if
 files can be recognized by their content. A `MeshFormat` is the same for meshes (`read`
 gets a `resolve` to fetch the files it refers to, and returns a `MeshFile`: the meshes,
-and any splats the file places among them, which the app adds as splat layers). The app turns the scene Y-up before a
+and any splats the file places among them, which the app adds as splat layers). What the
+file has that its meshes can go without, such as a texture that isn't found, goes in the
+`MeshFile`'s `left_out`, a short line each, rather than failing the read: the app warns with
+them once the file is open. A project format's `Scene` has a `left_out` too. The app turns the scene Y-up before a
 mesh format's `write`, as glTF and OBJ expect, unless its `writes_y_up` says no (the PLY
 mesh export, to line up with splat files in other tools); a splat format's `writes_y_up`
 asks for the same, off by default (glTF splats turn it on). A `ProjectFormat` reads and writes
@@ -1071,6 +1074,8 @@ ones, or a layer's.
   read. Each call runs in a fresh instance of the plugin, which sees nothing kept from
   other calls. A format registered with `set-magic` is picked by its file's first bytes
   (STL's `solid`), and a mesh format with `set-y-up(false)` writes the scene in its own axes rather than turned to +Y up.
+  What a mesh file has that its scene goes without (a texture not found) it says with
+  `mesh-builder.leave-out`, which the app warns with.
   Point lists keep whether the scene was trained with anti-aliasing (`set-antialiased`
   reading, `antialiased` writing); the STL writer names each part after its material
   (`materials`) and logs the textures an STL can't hold (`texture-count`).

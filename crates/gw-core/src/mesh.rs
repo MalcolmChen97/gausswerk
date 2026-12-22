@@ -465,6 +465,10 @@ pub struct MeshFile {
     /// Has no meshes when the file holds only splats.
     pub scene: MeshScene,
     pub splats: Vec<PlacedSplats>,
+    /// What the file has that isn't here, or isn't as the file has it
+    /// (textures that weren't found, unsupported parts), a short line each
+    /// for the app to warn with: "texture wood.png not found".
+    pub left_out: Vec<String>,
 }
 
 impl MeshFile {
@@ -473,6 +477,7 @@ impl MeshFile {
         Self {
             scene,
             splats: Vec::new(),
+            left_out: Vec::new(),
         }
     }
 }

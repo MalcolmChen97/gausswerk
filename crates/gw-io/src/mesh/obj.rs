@@ -4,15 +4,18 @@
 //! `map_Kd` become the base color, shininess `Ns` a roughness, and the PBR
 //! extension keys (`Pr`, `Pm`, `map_Pr`, `map_Pm`, `norm`) are used if present.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::BufReader;
 use std::sync::Arc;
 
 use glam::Mat4;
 use gw_core::color::srgb_to_linear;
-use gw_core::mesh::{AlphaMode, Material, Mesh, MeshNode, MeshScene, Primitive, TextureRef};
+use gw_core::mesh::{
+    AlphaMode, Material, Mesh, MeshFile, MeshNode, MeshScene, Primitive, TextureRef,
+};
 
-use super::{Resolver, decode_texture};
+use super::{Resolver, read_texture};
 use crate::IoError;
 
 /// `mtl` with its colors written out in full. MTL lets a color give red
@@ -49,7 +52,9 @@ fn full_colors(mtl: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
+pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoError> {
+    // In a cell, as tobj takes the loader of the materials as a `Fn`.
+    let left_out = RefCell::new(Vec::new());
     let options = tobj::LoadOptions {
         triangulate: true,
         single_index: true,
@@ -58,17 +63,21 @@ pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
     };
     let (models, materials) = tobj::load_obj_buf(&mut BufReader::new(data), &options, |path| {
         let name = path.to_string_lossy();
-        let bytes = resolve(&name).ok_or(tobj::LoadError::OpenFileFailed)?;
-        tobj::load_mtl_buf(&mut BufReader::new(full_colors(&bytes).as_slice()))
+        let Some(bytes) = resolve(&name) else {
+            let missing = format!("material library {name} not found");
+            left_out.borrow_mut().push(missing);
+            return Err(tobj::LoadError::OpenFileFailed);
+        };
+        tobj::load_mtl_buf(&mut BufReader::new(full_colors(&bytes).as_slice())).inspect_err(|e| {
+            let broken = format!("material library {name}: {e}");
+            left_out.borrow_mut().push(broken);
+        })
     })
     .map_err(|e| IoError::Invalid(format!("OBJ: {e}")))?;
     // A missing material library isn't fatal: the meshes still show.
-    let materials = materials.unwrap_or_else(|e| {
-        log::warn!("OBJ materials: {e}");
-        Vec::new()
-    });
+    let materials = materials.unwrap_or_default();
 
-    let mut textures = TextureCache::new(resolve);
+    let mut textures = TextureCache::new(resolve, left_out.into_inner());
     let materials: Vec<Arc<Material>> = materials
         .iter()
         .map(|m| Arc::new(convert_material(m, &mut textures)))
@@ -118,7 +127,10 @@ pub fn read_obj(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
     if scene.nodes.is_empty() {
         return Err(IoError::Invalid("OBJ has no faces".into()));
     }
-    Ok(scene)
+    Ok(MeshFile {
+        left_out: textures.left_out,
+        ..MeshFile::new(scene)
+    })
 }
 
 fn convert_material(m: &tobj::Material, textures: &mut TextureCache<'_>) -> Material {
@@ -223,13 +235,16 @@ fn looks_like_normal_map(rgba: &[u8]) -> bool {
 struct TextureCache<'a> {
     resolve: Resolver<'a>,
     loaded: HashMap<String, Option<TextureRef>>,
+    /// [`MeshFile::left_out`]
+    left_out: Vec<String>,
 }
 
 impl<'a> TextureCache<'a> {
-    fn new(resolve: Resolver<'a>) -> Self {
+    fn new(resolve: Resolver<'a>, left_out: Vec<String>) -> Self {
         Self {
             resolve,
             loaded: HashMap::new(),
+            left_out,
         }
     }
 
@@ -240,16 +255,8 @@ impl<'a> TextureCache<'a> {
         if let Some(t) = self.loaded.get(&path) {
             return t.clone();
         }
-        let texture = match (self.resolve)(&path) {
-            Some(bytes) => decode_texture(&path, &bytes)
-                .inspect_err(|e| log::warn!("{e}"))
-                .ok(),
-            None => {
-                log::warn!("texture not found: {path}");
-                None
-            }
-        }
-        .map(TextureRef::new);
+        let bytes = (self.resolve)(&path);
+        let texture = read_texture(&path, bytes, &mut self.left_out).map(TextureRef::new);
         self.loaded.insert(path, texture.clone());
         texture
     }
@@ -303,7 +310,9 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
             "tex/red.png" => Some(png(2, 2, [255, 0, 0, 255])),
             _ => None,
         };
-        let scene = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap();
+        let file = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap();
+        assert!(file.left_out.is_empty(), "{:?}", file.left_out);
+        let scene = file.scene;
         assert_eq!(scene.nodes.len(), 1);
         let mesh = scene.nodes[0].mesh.as_ref().unwrap();
         let p = &mesh.primitives[0];
@@ -321,7 +330,7 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
     #[test]
     fn a_color_of_one_value_is_a_gray() {
         let resolve = |name: &str| (name == "m.mtl").then(|| b"newmtl red\nKd 0.5\nKs\n".to_vec());
-        let scene = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap();
+        let scene = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap().scene;
         let p = &scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
         let [r, g, b, _] = p.material.base_color;
         assert!(r > 0.0 && r == g && g == b, "{:?}", p.material.base_color);
@@ -329,9 +338,27 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
 
     #[test]
     fn missing_material_library_still_loads() {
-        let scene = read_obj(CUBE_FACE.as_bytes(), &crate::mesh::no_files).unwrap();
-        let p = &scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
+        let file = read_obj(CUBE_FACE.as_bytes(), &crate::mesh::no_files).unwrap();
+        let p = &file.scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
         assert_eq!(p.material.base_color, [1.0; 4]);
+        assert_eq!(file.left_out, ["material library m.mtl not found"]);
+    }
+
+    /// Named once, however many materials use it.
+    #[test]
+    fn textures_that_dont_read_are_named() {
+        let mtl = "newmtl red\nmap_Kd a.png\nmap_Ke b.png\nnewmtl blue\nmap_Kd a.png\n";
+        let resolve = |name: &str| match name {
+            "m.mtl" => Some(mtl.as_bytes().to_vec()),
+            "b.png" => Some(b"not a picture".to_vec()),
+            _ => None,
+        };
+        let file = read_obj(CUBE_FACE.as_bytes(), &resolve).unwrap();
+        let [missing, broken] = &file.left_out[..] else {
+            panic!("{:?}", file.left_out);
+        };
+        assert_eq!(missing, "texture a.png not found");
+        assert!(broken.starts_with("texture b.png: "), "{broken}");
     }
 
     #[test]

@@ -113,6 +113,7 @@ impl GausswerkApp {
             document: self.session.share()?,
             camera: Some(scene_camera(&self.camera)),
             view: Some(self.session.shared.view_settings.clone()),
+            left_out: Vec::new(),
         })
     }
 
@@ -416,6 +417,8 @@ impl GausswerkApp {
             document,
             camera,
             view,
+            // `apply_loaded` warned with it.
+            left_out: _,
         } = scene;
         // A format that kept a share of what it read would keep the
         // document from ever being edited.

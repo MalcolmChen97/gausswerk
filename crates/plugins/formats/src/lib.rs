@@ -144,9 +144,7 @@ impl MeshFormat for Obj {
     }
 
     fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        gw_io::mesh::obj::read_obj(data, resolve)
-            .map(MeshFile::new)
-            .map_err(|e| e.to_string())
+        gw_io::mesh::obj::read_obj(data, resolve).map_err(|e| e.to_string())
     }
 }
 
@@ -181,9 +179,7 @@ impl MeshFormat for PlyMesh {
     }
 
     fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<MeshFile, String> {
-        gw_io::ply::read_mesh_ply(data, resolve)
-            .map(MeshFile::new)
-            .map_err(|e| e.to_string())
+        gw_io::ply::read_mesh_ply(data, resolve).map_err(|e| e.to_string())
     }
 
     fn write(&self, scene: &MeshScene, mut out: &mut dyn std::io::Write) -> Result<(), String> {
@@ -282,6 +278,7 @@ impl ProjectFormat for GwProject {
         let Project {
             mut document,
             settings,
+            left_out,
         } = gw_io::project::read_project(data).map_err(|e| e.to_string())?;
         // Projects of 0.8 and before have one captured light, the scene's.
         let captured_light = settings["lighting"]["captured_light"].as_f64();
@@ -302,6 +299,7 @@ impl ProjectFormat for GwProject {
             document: Arc::new(document),
             camera: settings.camera.as_ref().and_then(CameraSettings::camera),
             view: settings.view,
+            left_out,
         })
     }
 
@@ -347,6 +345,7 @@ impl ProjectFormat for GltfScene {
         let file = MeshFile {
             scene: gw_core::layer::export_meshes(doc, root),
             splats: gw_core::layer::export_splats(doc, root),
+            ..MeshFile::default()
         };
         gw_io::mesh::write_file_glb(&file, &mut out).map_err(|e| e.to_string())
     }

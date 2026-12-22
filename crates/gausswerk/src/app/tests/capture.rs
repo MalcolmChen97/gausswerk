@@ -296,3 +296,75 @@ fn view_jobs_render_the_capture_then_run_with_the_maps() {
     // Every camera looks at the grid from 0.8 away; it fills much of the view.
     assert!(solid.iter().all(|&n| n > 100), "{solid:?}");
 }
+
+/// Writes the scene to `path` as a project and opens it from there.
+fn save_and_open(harness: &mut Harness<'_, GausswerkApp>, path: &std::path::Path) {
+    let scene = gw_plugin_api::Scene {
+        document: harness.state().session.share().unwrap(),
+        camera: None,
+        view: None,
+        left_out: Vec::new(),
+    };
+    let mut file = std::fs::File::create(path).unwrap();
+    gwproj().write(&scene, &mut file).unwrap();
+    drop((scene, file));
+    let ctx = harness.ctx.clone();
+    let app = harness.state_mut();
+    app.loader.load_path(&ctx, path.to_owned(), LoadMode::Open);
+    finish_files(harness);
+    if harness.state().project.unsaved_prompt.is_some() {
+        // Drawn once to be sized, then with its buttons on.
+        harness.run_steps(2);
+        harness.get_by_label("Don't save").click();
+        harness.run_steps(2);
+    }
+}
+
+/// A project whose capture's folder moved opens with a warning, and keeps
+/// it: the panel says so, and finding the folder puts it back.
+#[test]
+fn a_capture_whose_folder_moved_is_kept_and_found_again() {
+    let mut harness = or_skip!(harness());
+    let (dir, moved) = (temp_path("capture_was"), temp_path("capture_is"));
+    let project = temp_path("capture.gwproj");
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&moved);
+    write_grid_capture(&dir);
+    attach_capture(&mut harness, &dir);
+    std::fs::rename(&dir, &moved).unwrap();
+
+    // Saved again without it, too.
+    for _ in 0..2 {
+        save_and_open(&mut harness, &project);
+        let layer = &doc(&harness).layers()[0];
+        assert!(layer.capture.is_none());
+        let lost = layer.lost_capture.as_ref().expect("kept");
+        assert_eq!(lost.root, dir.to_string_lossy());
+        let Some((gw_plugin_api::Notice::Warning, said)) = harness.state().toasts.messages().last()
+        else {
+            panic!("a warning, not {:?}", harness.state().toasts.messages());
+        };
+        assert!(said.text.contains("the folder of"), "{said}");
+    }
+    let _ = std::fs::remove_file(&project);
+
+    open_panel(&mut harness, "Capture");
+    shot(&mut harness, "capture_lost");
+    let found = moved.clone();
+    harness.state_mut().pickers.folder = Box::new(move |_| Some(found.clone()));
+    harness.get_by_label("Find folder…").click();
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    let _ = std::fs::remove_dir_all(&moved);
+    let layer = &doc(&harness).layers()[0];
+    let capture = layer.capture.as_ref().expect("found");
+    assert_eq!(capture.root, moved.to_string_lossy());
+    assert!(layer.lost_capture.is_none());
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert!(doc(&harness).layers()[0].lost_capture.is_some());
+
+    harness.get_by_label("Detach").click();
+    harness.run_steps(2);
+    assert!(doc(&harness).layers()[0].lost_capture.is_none());
+}

@@ -4,7 +4,7 @@
 use glam::Mat4;
 
 use super::EditError;
-use crate::capture::CaptureRef;
+use crate::capture::{CaptureRef, LostCapture};
 use crate::crop::Crop;
 use crate::{ColorAdjust, ContactShadowSettings, Layer, LayerContent, Trs};
 
@@ -27,8 +27,11 @@ pub enum LayerChange {
     LightBaked(bool),
     /// Splat layers only.
     Crop(Option<Crop>),
-    /// Splat layers only.
+    /// Splat layers only. The layer's lost capture ([`Layer::lost_capture`])
+    /// goes, whether this puts another in its place or none.
     Capture(Option<CaptureRef>),
+    /// Splat layers only: [`Layer::lost_capture`].
+    LostCapture(LostCapture),
     /// Mesh layers only: a node of its scene shown or hidden.
     NodeVisible {
         node: usize,
@@ -84,6 +87,12 @@ impl LayerChange {
             Self::Capture(capture) => {
                 splats_only(layer)?;
                 layer.capture = capture;
+                layer.lost_capture = None;
+            }
+            Self::LostCapture(lost) => {
+                splats_only(layer)?;
+                layer.capture = None;
+                layer.lost_capture = Some(lost);
             }
             Self::NodeVisible { node, visible } => {
                 scene_node(layer, index, node)?.visible = visible
@@ -112,6 +121,7 @@ impl LayerChange {
             captured_light,
             light_baked,
             capture,
+            lost_capture,
             crop,
             removed: _,
             content,
@@ -128,7 +138,10 @@ impl LayerChange {
             parts.push(Self::CapturedLight(*captured_light));
             parts.push(Self::LightBaked(*light_baked));
             parts.push(Self::Crop(crop.clone()));
-            parts.push(Self::Capture(capture.clone()));
+            parts.push(match lost_capture {
+                Some(lost) => Self::LostCapture(lost.clone()),
+                None => Self::Capture(capture.clone()),
+            });
         }
         parts
     }

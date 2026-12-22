@@ -31,6 +31,7 @@ use std::borrow::Cow;
 use std::io::{Cursor, Read, Seek, Write};
 use std::sync::Arc;
 
+use gw_core::capture::{LostCapture, Similarity};
 use gw_core::faces::FaceStates;
 use gw_core::{
     Document, DocumentParts, Layer, LayerContent, SplatCloud, SplatState, StateFlags, sh_bands,
@@ -70,6 +71,9 @@ pub struct Project {
     pub document: Document,
     /// What the app saved alongside (camera, lighting, ...): its own business.
     pub settings: Value,
+    /// What the project has that isn't here (captures that weren't read),
+    /// a short line each.
+    pub left_out: Vec<String>,
 }
 
 /// Whether `data` looks like a project (a zip with a manifest).
@@ -223,6 +227,33 @@ impl ProjectSave {
     }
 }
 
+/// Sets the parts of `layer` that `saved` has besides its name and content.
+/// A capture that isn't read goes in `left_out`.
+fn set_parts(layer: &mut Layer, saved: &LayerEntry, left_out: &mut Vec<String>) {
+    layer.visible = saved.visible;
+    layer.transform = saved.transform.to_trs();
+    layer.adjust = saved.adjust.to_adjust();
+    layer.contact_shadows = saved.contact_shadows.to_settings();
+    layer.relit = saved.relit;
+    if saved.captured_light.is_finite() && saved.captured_light > 0.0 {
+        layer.captured_light = saved.captured_light;
+    }
+    layer.light_baked = saved.light_baked;
+    layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
+    layer.plugin_data = saved.plugin_data.clone();
+    if let Some(root) = &saved.capture {
+        let frame = saved.capture_frame.as_ref();
+        let saved_capture = LostCapture {
+            root: root.clone(),
+            frame: frame.map_or(Similarity::IDENTITY, FrameEntry::to_similarity),
+        };
+        match read_capture(&saved.name, saved_capture, left_out) {
+            Ok(capture) => layer.capture = Some(capture),
+            Err(lost) => layer.lost_capture = Some(lost),
+        }
+    }
+}
+
 /// Reads a project file.
 pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     let mut zip = ZipArchive::new(Cursor::new(data)).map_err(zip_error)?;
@@ -240,6 +271,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
 
     let mut layers = Vec::with_capacity(manifest.layers.len());
     let mut face_states = FaceStates::default();
+    let mut left_out = Vec::new();
     for saved in &manifest.layers {
         let mut layer = match &saved.content {
             ContentEntry::Splats { .. } => Layer::new(saved.name.clone()),
@@ -254,21 +286,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
                 Layer::mesh(saved.name.clone(), scene)
             }
         };
-        layer.visible = saved.visible;
-        layer.transform = saved.transform.to_trs();
-        layer.adjust = saved.adjust.to_adjust();
-        layer.contact_shadows = saved.contact_shadows.to_settings();
-        layer.relit = saved.relit;
-        if saved.captured_light.is_finite() && saved.captured_light > 0.0 {
-            layer.captured_light = saved.captured_light;
-        }
-        layer.light_baked = saved.light_baked;
-        layer.crop = saved.crop.as_ref().and_then(CropEntry::to_crop);
-        layer.plugin_data = saved.plugin_data.clone();
-        if let Some(root) = &saved.capture {
-            let frame = saved.capture_frame.as_ref().map(FrameEntry::to_similarity);
-            layer.capture = read_capture(root, frame);
-        }
+        set_parts(&mut layer, saved, &mut left_out);
         layers.push(layer);
     }
     if layers.is_empty() {
@@ -376,6 +394,7 @@ pub fn read_project(data: &[u8]) -> Result<Project, IoError> {
     Ok(Project {
         document,
         settings: manifest.settings,
+        left_out,
     })
 }
 
@@ -619,7 +638,8 @@ mod tests {
         let original = layer.capture.clone().unwrap();
         moved.layer_mut(3).capture =
             Some(gw_core::capture::CaptureRef::new(original.moved(&frame)));
-        let read = round_trip(&Arc::new(moved));
+        let moved = Arc::new(moved);
+        let read = round_trip(&moved);
         let capture = last(&read).capture.unwrap();
         assert!(capture.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
         let want = original.moved(&frame);
@@ -631,10 +651,25 @@ mod tests {
             assert!((*a - *b).length() < 1e-5);
         }
 
-        // A capture that's gone leaves the layer without one.
+        // A capture that's gone leaves the layer without one, but not the
+        // project: saved again, it's found once its folder is back.
         std::fs::remove_dir_all(&dir).unwrap();
-        let read = round_trip(&doc);
+        let read = round_trip(&moved);
         assert!(last(&read).capture.is_none());
+        let lost = last(&read).lost_capture.expect("kept");
+        assert_eq!(lost.root, dir.to_string_lossy());
+        assert!(lost.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
+        let [said] = &read.left_out[..] else {
+            panic!("{:?}", read.left_out);
+        };
+        assert!(said.contains(&lost.root), "{said}");
+        let again = Arc::new(read.document);
+        crate::capture::tests::write_dataset(&dir);
+        let read = round_trip(&again);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let capture = last(&read).capture.expect("found again");
+        assert!(capture.frame.abs_diff_eq(&frame, 1e-12, 1e-12, 1e-12));
+        assert!(last(&read).lost_capture.is_none() && read.left_out.is_empty());
     }
 
     #[test]

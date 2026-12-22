@@ -10,7 +10,7 @@ use std::time::Duration;
 #[cfg(wire)]
 use gw_plugin_api::ActiveObject;
 use gw_plugin_api::SplatFile;
-use gw_plugin_api::gw_core::mesh::MeshScene;
+use gw_plugin_api::gw_core::mesh::{MeshFile, MeshScene};
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
@@ -80,7 +80,8 @@ pub(crate) enum Return {
     Splats(SplatFile),
     /// A file written.
     Bytes(Vec<u8>),
-    Mesh(MeshScene),
+    /// The scene read, and [`MeshFile::left_out`].
+    Mesh(MeshScene, Vec<String>),
     /// A job's actions and edits, and the result it handed back.
     Job(Vec<Action>, Vec<Labeled>, Vec<u8>),
 }
@@ -118,7 +119,8 @@ impl Call {
             Self::ReadMesh { format, path, data } => with_formats(side, |guest, store| {
                 crate::mesh::read_mesh_with(guest, store, &format, path.as_deref(), &data, room)
             })?
-            .map(Return::Mesh),
+            // It has no splats: the contract's builder takes none.
+            .map(|file| Return::Mesh(file.scene, file.left_out)),
             Self::WriteMesh { format, scene } => with_formats(side, |guest, store| {
                 crate::mesh::write_mesh_with(guest, store, &format, &scene, room)
             })?
@@ -166,9 +168,12 @@ impl Return {
         }
     }
 
-    pub(crate) fn into_mesh(self) -> Result<MeshScene, String> {
+    pub(crate) fn into_mesh(self) -> Result<MeshFile, String> {
         match self {
-            Self::Mesh(scene) => Ok(scene),
+            Self::Mesh(scene, left_out) => Ok(MeshFile {
+                left_out,
+                ..MeshFile::new(scene)
+            }),
             _ => Err(unexpected()),
         }
     }
@@ -231,7 +236,7 @@ mod encodings {
     wire!(enum Return {
         0 Splats(file),
         1 Bytes(bytes),
-        2 Mesh(scene),
+        2 Mesh(scene, left_out),
         3 Job(actions, edits, result),
     });
     wire!(struct SplatFile { cloud, antialiased });

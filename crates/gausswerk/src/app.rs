@@ -393,7 +393,8 @@ impl GausswerkApp {
     }
 
     /// Opens or imports a loaded file.
-    fn apply_loaded(&mut self, loaded: Loaded) {
+    fn apply_loaded(&mut self, mut loaded: Loaded) {
+        let warning = loaded.take_left_out();
         let import = loaded.mode == LoadMode::Import && self.session.document().is_some();
         if !import
             && !matches!(loaded.content, Content::Environment(_))
@@ -429,6 +430,10 @@ impl GausswerkApp {
                 let path = loaded.path.filter(|_| native);
                 self.open_project(loaded.name, path, *scene);
             }
+        }
+        if let Some(warning) = warning {
+            log::warn!("{warning}");
+            self.notify(Notice::Warning, warning);
         }
     }
 

@@ -56,6 +56,34 @@ pub(crate) struct Loaded {
     pub mode: LoadMode,
 }
 
+/// At most this many things left out of a file are listed in its warning.
+const MAX_LEFT_OUT: usize = 100;
+
+impl Loaded {
+    /// The warning with what the format left out of the file, if anything:
+    /// one thing in the headline, several in the details.
+    pub(crate) fn take_left_out(&mut self) -> Option<Message> {
+        let mut lines = match &mut self.content {
+            Content::Mesh(file) => std::mem::take(&mut file.left_out),
+            Content::Project { scene, .. } => std::mem::take(&mut scene.left_out),
+            Content::Splats { .. } | Content::Environment(_) => return None,
+        };
+        let name = &self.name;
+        match lines.len() {
+            0 => None,
+            1 => Some(Message::new(format!("{name}: {}.", lines[0]))),
+            n => {
+                lines.truncate(MAX_LEFT_OUT);
+                if n > MAX_LEFT_OUT {
+                    lines.push(format!("and {} more", n - MAX_LEFT_OUT));
+                }
+                let headline = format!("{name}: {n} things were left out.");
+                Some(Message::new(headline).with_details(lines.join("\n")))
+            }
+        }
+    }
+}
+
 /// How a file's read or write ended. `Err` holds a message for the user; an
 /// empty one means the user cancelled.
 pub(crate) enum FileResult {
@@ -883,6 +911,35 @@ mod tests {
         assert!(!primary("m.mtl") && !primary("tex.png"));
         assert_eq!(base_name("C:\\models\\tex\\wood.png"), "wood.png");
         assert_eq!(base_name("tex/wood.png"), "wood.png");
+    }
+
+    #[test]
+    fn what_a_file_goes_without_is_one_warning() {
+        let warning = |left_out: &[String]| {
+            let file = MeshFile {
+                left_out: left_out.to_vec(),
+                ..MeshFile::default()
+            };
+            let mut loaded = Loaded {
+                name: "chair.obj".into(),
+                path: None,
+                content: Content::Mesh(file),
+                mode: LoadMode::Open,
+            };
+            loaded.take_left_out()
+        };
+        let lines: Vec<String> = (0..150)
+            .map(|i| format!("texture {i}.png not found"))
+            .collect();
+        assert!(warning(&[]).is_none());
+        let one = warning(&lines[..1]).unwrap();
+        assert_eq!(one.text, "chair.obj: texture 0.png not found.");
+        assert!(one.details.is_none());
+        let many = warning(&lines).unwrap();
+        assert_eq!(many.text, "chair.obj: 150 things were left out.");
+        let details = many.details.unwrap();
+        assert_eq!(details.lines().count(), MAX_LEFT_OUT + 1);
+        assert!(details.ends_with("\nand 50 more"), "{details}");
     }
 
     /// A mesh format that names its mesh after the path it was read from.

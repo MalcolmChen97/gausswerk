@@ -367,8 +367,12 @@ fn add_material(look: &Look, out: &MeshBuilder, files: &Resolver) -> Result<Opti
         Look::Plain => return Ok(None),
         Look::Color([r, g, b]) => ("color".to_string(), (*r, *g, *b, 1.0), None),
         Look::Texture(path) => {
-            let texture =
-                read_ppm(path, &files.resolve(path)?).map_err(|e| format!("{path}: {e}"))?;
+            // The meshes can go without: the app warns that they do.
+            let Ok(data) = files.resolve(path) else {
+                out.leave_out(&format!("texture {path} not found"))?;
+                return Ok(None);
+            };
+            let texture = read_ppm(path, &data).map_err(|e| format!("{path}: {e}"))?;
             let texture = out.add_texture(&texture)?;
             let used = TextureRef {
                 texture,

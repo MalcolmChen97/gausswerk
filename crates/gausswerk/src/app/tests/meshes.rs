@@ -1305,6 +1305,7 @@ fn a_scene_exported_as_gltf_opens_as_its_layers() {
             fly_speed: 1.0,
         }),
         view: None,
+        left_out: Vec::new(),
     };
     let mut glb = std::io::Cursor::new(Vec::new());
     format.write(&scene, &mut glb).unwrap();

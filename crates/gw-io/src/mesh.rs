@@ -35,6 +35,27 @@ pub fn no_files(_: &str) -> Option<Vec<u8>> {
 /// worth the memory.
 const MAX_TEXTURE_SIZE: u32 = 8192;
 
+/// The texture called `name` from its file's `bytes`. If it wasn't found
+/// (`None`) or doesn't read, that goes in `left_out` ([`MeshFile::left_out`])
+/// and the mesh goes without it.
+///
+/// [`MeshFile::left_out`]: gw_core::mesh::MeshFile::left_out
+pub(crate) fn read_texture(
+    name: &str,
+    bytes: Option<Vec<u8>>,
+    left_out: &mut Vec<String>,
+) -> Option<Arc<Texture>> {
+    let why = match bytes.map(|bytes| decode_texture(name, &bytes)) {
+        Some(Ok(texture)) => return Some(texture),
+        // It names the texture.
+        Some(Err(IoError::Invalid(why))) => why,
+        Some(Err(e)) => format!("texture {name}: {e}"),
+        None => format!("texture {name} not found"),
+    };
+    left_out.push(why);
+    None
+}
+
 /// Decodes a PNG or JPEG image into an RGBA8 texture.
 pub fn decode_texture(name: &str, bytes: &[u8]) -> Result<Arc<Texture>, IoError> {
     let image = image::load_from_memory(bytes)

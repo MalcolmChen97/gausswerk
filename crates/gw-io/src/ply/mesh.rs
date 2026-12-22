@@ -64,10 +64,10 @@ impl<'a> Body<'a> {
 pub fn read_mesh_ply(
     data: &[u8],
     resolve: crate::mesh::Resolver,
-) -> Result<gw_core::mesh::MeshScene, crate::IoError> {
+) -> Result<gw_core::mesh::MeshFile, crate::IoError> {
     use std::sync::Arc;
 
-    use gw_core::mesh::{Material, Mesh, MeshScene, Primitive, TextureRef};
+    use gw_core::mesh::{Material, Mesh, MeshFile, MeshScene, Primitive, TextureRef};
 
     let header = parse_header(data)?;
     let mut body = Body::new(data, &header)?;
@@ -132,20 +132,13 @@ pub fn read_mesh_ply(
         }
     }
 
+    let mut left_out = Vec::new();
     let texture = header
         .comments
         .iter()
         .find_map(|c| c.strip_prefix("TextureFile"))
         .map(str::trim)
-        .and_then(|file| match resolve(file) {
-            Some(bytes) => crate::mesh::decode_texture(file, &bytes)
-                .inspect_err(|e| log::warn!("{e}"))
-                .ok(),
-            None => {
-                log::warn!("PLY texture not found: {file}");
-                None
-            }
-        });
+        .and_then(|file| crate::mesh::read_texture(file, resolve(file), &mut left_out));
     let material = Material {
         name: "PLY".into(),
         roughness: 0.8,
@@ -157,7 +150,11 @@ pub fn read_mesh_ply(
     let mut primitive = Primitive::new(positions, normals, indices, Arc::new(material));
     primitive.uvs[0] = uvs;
     primitive.colors = colors;
-    Ok(MeshScene::single(Mesh::new("PLY mesh", vec![primitive])))
+    let scene = MeshScene::single(Mesh::new("PLY mesh", vec![primitive]));
+    Ok(MeshFile {
+        left_out,
+        ..MeshFile::new(scene)
+    })
 }
 
 /// The vertex properties [`read_mesh_ply`] reads, by the names different
@@ -350,7 +347,9 @@ end_header
 4 0 1 2 3
 ";
         assert!(is_mesh_ply(data.as_bytes()) && !is_splat_ply(data.as_bytes()));
-        let scene = read_mesh_ply(data.as_bytes(), &crate::mesh::no_files).unwrap();
+        let scene = read_mesh_ply(data.as_bytes(), &crate::mesh::no_files)
+            .unwrap()
+            .scene;
         let p = &scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
         assert_eq!(p.indices, [0, 1, 2, 0, 2, 3]);
         assert_eq!(p.colors.as_ref().unwrap()[0], [1.0, 0.0, 0.0, 1.0]);
@@ -385,7 +384,7 @@ end_header
         }
         let resolve =
             |name: &str| (name == "tex.png").then(|| crate::mesh::tests::png(1, 1, [9; 4]));
-        let scene = read_mesh_ply(&data, &resolve).unwrap();
+        let scene = read_mesh_ply(&data, &resolve).unwrap().scene;
         let p = &scene.nodes[0].mesh.as_ref().unwrap().primitives[0];
         assert_eq!(p.positions.len(), 3);
         assert_eq!(p.uvs[0].as_ref().unwrap()[1], [1.0, 1.0]);

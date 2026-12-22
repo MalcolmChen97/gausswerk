@@ -2,13 +2,6 @@
 
 Open work, roughly by area. Move items out as they land.
 
-## Interface
-
-What's left of moving the interface to `docs/ux-grammar.md`:
-
-- Details for a failed job (`JobError::Failed` is one text), and warnings from jobs that ended
-  but left something out (files of a folder that didn't read).
-
 ## Lighting
 
 ### Environment capture

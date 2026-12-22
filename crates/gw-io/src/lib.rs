@@ -306,10 +306,10 @@ fn read_scene_file(name: &str, data: &[u8], resolve: Resolver) -> Option<Result<
         return Some(mesh::gltf::read_gltf(data, resolve).map(Content::Mesh));
     }
     if ext == "obj" {
-        return Some(mesh::obj::read_obj(data, resolve).map(Content::Mesh));
+        return Some(mesh::obj::read_obj(data, resolve).map(|f| Content::Mesh(f.scene)));
     }
     if data.starts_with(b"ply") && !ply::is_splat_ply(data) && ply::is_mesh_ply(data) {
-        return Some(ply::read_mesh_ply(data, resolve).map(Content::Mesh));
+        return Some(ply::read_mesh_ply(data, resolve).map(|f| Content::Mesh(f.scene)));
     }
     None
 }

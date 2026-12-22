@@ -96,11 +96,13 @@ pub(super) fn find(json: &[u8]) -> Result<HashMap<(usize, usize), SplatPrimitive
 }
 
 /// Reads a splat primitive's splats. A kernel other than the ellipse this
-/// reads is [`IoError::Unsupported`].
+/// reads is [`IoError::Unsupported`]. What it reads without goes in
+/// `left_out` ([`gw_core::mesh::MeshFile::left_out`]).
 pub(super) fn read(
     doc: &gltf::Document,
     buffers: &[Vec<u8>],
     primitive: &SplatPrimitive,
+    left_out: &mut Vec<String>,
 ) -> Result<SplatCloud, IoError> {
     match primitive.kernel.as_deref() {
         Some("ellipse") => {}
@@ -116,7 +118,7 @@ pub(super) fn read(
     }
     // 3DGS trains on display colors, which is what the viewport blends.
     if primitive.color_space.as_deref() == Some("lin_rec709_display") {
-        log::warn!("glTF splats with linear colors: shown as if they were sRGB");
+        left_out.push("the splats' colors are linear: shown as if they were sRGB".into());
     }
     let accessor = |name: &str| {
         primitive
@@ -152,7 +154,7 @@ pub(super) fn read(
             .count();
         if present < coefs {
             if present > 0 {
-                log::warn!("glTF splats: SH degree {degree} is incomplete, so it's left out");
+                left_out.push(format!("the splats' SH degree {degree} is incomplete"));
             }
             break;
         }
@@ -679,6 +681,7 @@ mod tests {
                 placed("nothing", Mat4::IDENTITY, varied(0, 0)),
                 placed("", Mat4::IDENTITY, varied(3, 0)),
             ],
+            ..MeshFile::default()
         };
         let mut glb = Vec::new();
         crate::mesh::write_file_glb(&file, &mut glb).unwrap();

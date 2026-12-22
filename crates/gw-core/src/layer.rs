@@ -4,7 +4,7 @@
 
 use glam::{Mat3, Mat4, Vec3};
 
-use crate::capture::CaptureRef;
+use crate::capture::{CaptureRef, LostCapture};
 use crate::crop::Crop;
 use crate::encoding::{SH_C0, logit, sigmoid};
 use crate::mesh::{FlatMesh, MeshNode, MeshScene, PlacedSplats};
@@ -125,6 +125,9 @@ pub struct Layer {
     /// Splat layers: the capture (COLMAP cameras, priors) the splats were
     /// trained from, in the layer's local space, if one is attached.
     pub capture: Option<CaptureRef>,
+    /// Splat layers: the capture the layer had where it was saved, if it
+    /// wasn't read again (and `capture` is `None`).
+    pub lost_capture: Option<LostCapture>,
     /// Splat layers: crop volumes that hide the splats outside them (or
     /// inside cutting ones), see [`crate::crop`].
     pub crop: Option<Crop>,
@@ -149,6 +152,7 @@ impl Layer {
             captured_light: 1.0,
             light_baked: false,
             capture: None,
+            lost_capture: None,
             crop: None,
             removed: false,
             content: LayerContent::Splats,

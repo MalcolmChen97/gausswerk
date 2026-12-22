@@ -150,7 +150,9 @@ pub trait MeshFormat: Send + Sync {
 
     /// Reads a file; `resolve` fetches the files it refers to. Only called
     /// if [`Self::can_read`]. A format whose files hold only meshes returns
-    /// [`MeshFile::new`].
+    /// [`MeshFile::new`]. What isn't found or can't be read, but the meshes
+    /// can go without, goes in [`MeshFile::left_out`], which the app warns
+    /// with, rather than failing.
     fn read(&self, _data: &[u8], _resolve: Resolver<'_>) -> Result<MeshFile, String> {
         Err(format!("{} files can't be read", self.name()))
     }
@@ -195,6 +197,10 @@ pub struct Scene {
     pub document: Arc<Document>,
     pub camera: Option<SceneCamera>,
     pub view: Option<ViewSettings>,
+    /// What the file has that isn't here (files it refers to that weren't
+    /// found, say), a short line each for the app to warn with, as
+    /// [`MeshFile::left_out`]. Nothing when writing.
+    pub left_out: Vec<String>,
 }
 
 impl Scene {
@@ -204,6 +210,7 @@ impl Scene {
             document: Arc::new(document),
             camera: None,
             view: None,
+            left_out: Vec::new(),
         }
     }
 }

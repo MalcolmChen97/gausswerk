@@ -17,6 +17,7 @@ use gw_plugin_api::gw_core::mesh::{
 };
 use gw_plugin_api::{MeshFormat, Resolver};
 
+use crate::app_control::MAX_NOTICE;
 use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
@@ -70,6 +71,8 @@ pub(crate) struct MeshState {
     nodes: Vec<MeshNode>,
     /// Each node's mesh, by number (made `Arc`s once read).
     node_meshes: Vec<Option<usize>>,
+    /// [`MeshFile::left_out`]
+    left_out: Vec<String>,
     /// What the host holds for the plugin: the store's memory limit only
     /// covers the plugin's own memory.
     held: Budget,
@@ -358,9 +361,18 @@ impl MeshState {
         Ok(self.nodes.len() as u32 - 1)
     }
 
-    /// The scene read, in the app's types. Every number in it was checked
+    fn leave_out(&mut self, what: String) -> Result<(), String> {
+        if what.chars().count() > MAX_NOTICE {
+            return Err(format!("what's left out in over {MAX_NOTICE} characters"));
+        }
+        self.held.take(ITEM + what.len())?;
+        self.left_out.push(what);
+        Ok(())
+    }
+
+    /// The file read, in the app's types. Every number in it was checked
     /// when added.
-    fn finish(self) -> MeshScene {
+    fn finish(self) -> MeshFile {
         let plain = Arc::new(Material::default());
         let meshes: Vec<Arc<Mesh>> = self
             .meshes
@@ -395,7 +407,10 @@ impl MeshState {
                 node.mesh = mesh.map(|m| Arc::clone(&meshes[m]));
             }
         }
-        MeshScene { nodes }
+        MeshFile {
+            left_out: self.left_out,
+            ..MeshFile::new(MeshScene { nodes })
+        }
     }
 }
 
@@ -603,6 +618,14 @@ impl HostMeshBuilder for State {
         Ok(self.mesh.add_node(node))
     }
 
+    fn leave_out(
+        &mut self,
+        _: Resource<Building>,
+        what: String,
+    ) -> engine::Result<Result<(), String>> {
+        Ok(self.mesh.leave_out(what))
+    }
+
     // Only called for owned handles, which plugins never get.
     fn drop(&mut self, _: Resource<Building>) -> engine::Result<()> {
         Ok(())
@@ -804,10 +827,7 @@ impl MeshFormat for WasmMeshFormat {
             path: path.map(Path::to_path_buf),
             data,
         };
-        self.template
-            .call(call, None)?
-            .into_mesh()
-            .map(MeshFile::new)
+        self.template.call(call, None)?.into_mesh()
     }
 
     #[cfg(not(wcmp))]
@@ -834,7 +854,7 @@ impl MeshFormat for WasmMeshFormat {
             },
             |state| std::mem::take(&mut state.mesh),
         )?;
-        Ok(MeshFile::new(state.finish()))
+        Ok(state.finish())
     }
 
     /// The call owns the scene (`Arc`s of its meshes, copying nothing).
@@ -888,7 +908,7 @@ pub(crate) fn read_mesh_with(
     path: Option<&Path>,
     data: &Arc<Vec<u8>>,
     room: usize,
-) -> engine::Result<Result<MeshScene, String>> {
+) -> engine::Result<Result<MeshFile, String>> {
     let state = store.data_mut();
     state.mesh = MeshState::building(room);
     state.files = Files::new(path, room);

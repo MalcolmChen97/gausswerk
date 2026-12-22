@@ -30,6 +30,11 @@ only.
   code are under Details, and in Help → Messages, which keeps warnings too.
 - **Depth and normal maps that don't read are named**: attaching a capture, Compare Depth and
   Mesh from Splats go on without them, and warn how many, with the files under Details.
+- **Opening a file warns of what it goes without**: textures and material libraries that aren't
+  found or don't read, and glTF extensions that aren't supported.
+- **A project keeps a capture whose folder moved**: opening it warns that the folder isn't
+  there, saving it keeps where it was, and the layer's Capture section has Find folder… to
+  attach it again as it sat. Projects saved in the web app keep their captures too.
 
 ### Changed
 
@@ -142,6 +147,11 @@ only.
 - **Breaking: `JobError::Failed` and `JobOutcome::Failed` hold a `Message`** rather than a
   `String`, so a failed job can have details too: read its `text`, or make the error with
   `"..".into()`, `?` or `Message::new(..).with_details(..).into()`.
+- **File formats can say what they left out**: `MeshFile::left_out` and `Scene::left_out`, a
+  short line each, which the app warns with once the file is open. Build a `MeshFile` with
+  `..MeshFile::new(scene)` and a `Scene` with `..Scene::new(document)`.
+- **Breaking: `LayerChange` has a new kind, `LostCapture`**, and `Layer` a `lost_capture`, the
+  capture a project names whose folder wasn't found: a match on `LayerChange` needs it.
 - The kit's `files::file_error` words an error about a file as the app does, its name and why
   in the headline and its path and the system's code in the details, and `files::base_name`
   is a path's last part.
@@ -215,6 +225,7 @@ only.
   - Tools hear `input` (pointer and keys in one), stroke with `stroke` and its
     `stroke-step`, draw with a lent `painter` in `marks` (panels' overlays too), and hear their
     hits from a `stroke-hits` handle; `key` is gone.
+  - A mesh format says what it left out of a file with `mesh-builder.leave-out`.
   - A job says what it left out with `job-control.warn`, and the lines of its error after the
     first show under Details.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file

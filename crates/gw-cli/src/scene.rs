@@ -33,6 +33,9 @@ pub(crate) fn read(path: &Path) -> Result<Scene, String> {
     let in_file = |e: gw_io::IoError| format!("{}: {e}", path.display());
     if project::is_project(&data) {
         let project = project::read_project(&data).map_err(in_file)?;
+        for what in &project.left_out {
+            eprintln!("warning: {}: {what}", path.display());
+        }
         // The app keeps its anti-aliasing switch in the view settings.
         let antialiased = project.settings["view"]["mip_filter"].as_bool() == Some(true)
             || project.document.splats().filter_3d.is_some();

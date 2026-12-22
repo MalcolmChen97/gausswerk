@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use glam::{DQuat, DVec2, DVec3, Vec3};
 use gw_core::capture::depth::{self, DepthSummary};
-use gw_core::capture::{Capture, CaptureRef, Lens, Similarity, layer_centers};
+use gw_core::capture::{Capture, CaptureRef, Lens, LostCapture, Similarity, layer_centers};
 use gw_core::{Document, Edit, LayerChange};
 use gw_io::IoError;
 use gw_io::capture::{
@@ -112,17 +112,39 @@ fn warning(unread: &Unread) -> Option<Message> {
     (!unread.is_empty()).then(|| Message::new(unread.headline()).with_details(unread.details()))
 }
 
-/// Asks for a dataset folder and attaches it to the active splat layer: a
-/// background job, then one undoable edit.
+/// `capture`, just read, moved as the layer's lost one was, unless it then
+/// fits the splats at `centers` worse than in its own frame: the folder
+/// picked may be another dataset's.
+fn as_lost(capture: Capture, lost: &LostCapture, centers: &[[f32; 3]]) -> Capture {
+    if lost.frame == Similarity::IDENTITY {
+        return capture;
+    }
+    let share = |c: &Capture| c.alignment.map_or(0.0, |a| a.share);
+    let mut moved = capture.moved(&lost.frame);
+    moved.alignment = moved.alignment(centers);
+    if share(&moved) >= share(&capture) {
+        moved
+    } else {
+        capture
+    }
+}
+
+/// Asks for a dataset folder and attaches it to the active splat layer (in
+/// the place of the one it lost, if it did): a background job, then one
+/// undoable edit.
 fn attach(ctx: &mut EditorContext<'_>) -> Option<JobHandle> {
     let index = capture_layer(ctx.document())?;
     // Copied now: the job runs on another thread.
     let centers = layer_centers(ctx.document(), index, ALIGNMENT_CENTERS);
+    let lost = ctx.document().layers()[index].lost_capture.clone();
     let work = move |path: std::path::PathBuf, progress: &gw_core::progress::Progress| {
         let read = read_capture(&path, progress.span(0.0, 0.8));
         let (mut capture, unread) =
             read.map_err(|e| failed("read", &path.display().to_string(), e, None))?;
         capture.alignment = capture.alignment(&centers);
+        if let Some(lost) = &lost {
+            capture = as_lost(capture, lost, &centers);
+        }
         // Not where the splats are: maybe they were turned or rescaled after
         // training. Take a frame that fits clearly better, if there is one.
         let mut message = String::new();
@@ -249,7 +271,7 @@ fn export_aligned(ctx: &mut EditorContext<'_>, layer: Similarity) -> Option<JobH
     Some(ctx.run_folder_job("Export Aligned Capture", EXPORT_TITLE, work))
 }
 
-/// Removes the active layer's capture (undoable).
+/// Removes the active layer's capture, or forgets a lost one (undoable).
 fn detach(ctx: &mut EditorContext<'_>) {
     let Some(index) = capture_layer(ctx.document()) else {
         return;
@@ -352,7 +374,9 @@ impl Panel for CapturePanel {
                     1 => "1 camera".into(),
                     n => format!("{} cameras", widgets::format_count(n)),
                 },
-                None => "None".into(),
+                None if layer.lost_capture.is_none() => "None".into(),
+                None if cfg!(target_arch = "wasm32") => "Desktop app only".into(),
+                None => "Not found".into(),
             });
         SectionRow {
             summary,
@@ -378,7 +402,8 @@ impl Panel for CapturePanel {
             return;
         };
         let capture = ctx.document().layers()[index].capture.clone();
-        about_ui(ui, capture.as_ref());
+        let lost = ctx.document().layers()[index].lost_capture.clone();
+        about_ui(ui, capture.as_ref(), lost.as_ref());
         // Its progress is the top bar's.
         let busy = self.job.poll();
         let can_edit = ctx.can_edit() && !busy;
@@ -394,6 +419,8 @@ impl Panel for CapturePanel {
                     can_edit && !cfg!(target_arch = "wasm32"),
                     egui::Button::new(if capture.is_some() {
                         "Replace…"
+                    } else if lost.is_some() {
+                        "Find folder…"
                     } else {
                         "Attach…"
                     }),
@@ -405,7 +432,7 @@ impl Panel for CapturePanel {
             {
                 self.job.start(handle);
             }
-            if capture.is_some()
+            if (capture.is_some() || lost.is_some())
                 && widgets::add_unless(ui, why_not, egui::Button::new("Detach"))
                     .on_hover_text("Remove the dataset from the layer.")
                     .clicked()
@@ -611,9 +638,22 @@ fn frustum_size(capture: &Capture) -> f32 {
 }
 
 /// What the active layer's `capture` is (or what one would be for).
-fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>) {
-    match capture {
-        Some(capture) => {
+fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>, lost: Option<&LostCapture>) {
+    match (capture, lost) {
+        (None, Some(lost)) => {
+            ui.label(egui::RichText::new(&lost.root).small().weak());
+            if cfg!(target_arch = "wasm32") {
+                ui.label("Captures are read in the desktop app. The project keeps this one.");
+            } else {
+                ui.colored_label(
+                    ui.visuals().warn_fg_color,
+                    "The project's capture wasn't read from this folder. If it moved, \
+                     find it to have the capture back; until then the project keeps \
+                     this one.",
+                );
+            }
+        }
+        (Some(capture), _) => {
             ui.label(egui::RichText::new(&capture.root).small().weak());
             ui.label(summary(capture));
             if capture.frame != Similarity::IDENTITY {
@@ -630,7 +670,7 @@ fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>) {
                 );
             }
         }
-        None => {
+        (None, None) => {
             ui.label(
                 egui::RichText::new(
                     "The COLMAP dataset the layer was trained from (cameras, sparse \
@@ -765,4 +805,50 @@ fn depth_report(summary: &DepthSummary, least_covered: Option<&str>) -> String {
         );
     }
     text
+}
+
+#[cfg(test)]
+mod tests {
+    use gw_core::capture::SparsePoints;
+
+    use super::*;
+
+    /// A capture found again sits where the lost one did, unless the
+    /// folder is another dataset's, which only fits in its own frame.
+    #[test]
+    fn a_capture_found_again_sits_as_the_lost_one_did() {
+        // Unevenly spaced, so that it fits in one place alone.
+        let positions: Vec<Vec3> = (0..400)
+            .map(|i| {
+                let i = i as f32;
+                Vec3::new((i * 0.37).sin(), (i * 0.73).cos(), i / 400.0)
+            })
+            .collect();
+        let n = positions.len();
+        let lost = LostCapture {
+            root: "gone".into(),
+            frame: Similarity {
+                translation: DVec3::new(0.0, 0.5, 0.0),
+                ..Similarity::IDENTITY
+            },
+        };
+        let own: Vec<[f32; 3]> = positions.iter().map(|p| p.to_array()).collect();
+        let moved: Vec<[f32; 3]> = own.iter().map(|&[x, y, z]| [x, y + 0.5, z]).collect();
+        let capture = Capture {
+            points: SparsePoints {
+                positions,
+                colors: vec![[200; 3]; n],
+                errors: vec![0.5; n],
+                tracks: vec![4; n],
+            },
+            ..Capture::default()
+        };
+        for (splats, frame) in [(moved, lost.frame), (own, Similarity::IDENTITY)] {
+            let mut read = capture.clone();
+            read.alignment = read.alignment(&splats);
+            let found = as_lost(read, &lost, &splats);
+            assert_eq!(found.frame, frame);
+            assert!(found.alignment.unwrap().is_good());
+        }
+    }
 }

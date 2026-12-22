@@ -6,7 +6,7 @@
 //! `KHR_gaussian_splatting` (splats, read by [`read_gltf_file`] alone), plus
 //! `KHR_materials_transmission` approximated as alpha blending (see
 //! [`transmission_alpha`]). Files that *require* others (such as Draco
-//! compression) are refused; optional ones are ignored with a warning.
+//! compression) are refused; optional ones are left out ([`MeshFile::left_out`]).
 //! Animations, skins, cameras and lights are ignored too.
 
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ use gw_core::mesh::{
 };
 
 use super::gltf_splats::{self as splats, SplatPrimitive};
-use super::{Resolver, decode_data_uri, decode_texture, percent_decode};
+use super::{Resolver, decode_data_uri, percent_decode, read_texture};
 use crate::IoError;
 
 const SUPPORTED_REQUIRED: [&str; 4] = [
@@ -88,8 +88,7 @@ pub fn read_gltf(data: &[u8], resolve: Resolver) -> Result<MeshScene, IoError> {
 }
 
 /// Reads a glTF's meshes and its splats (`KHR_gaussian_splatting`
-/// primitives). Splats of a kernel it doesn't know are left out, with a
-/// warning.
+/// primitives). Splats of a kernel it doesn't know are left out.
 pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoError> {
     let (gltf, splat_primitives) = parse(data)?;
     let unsupported: Vec<&str> = gltf
@@ -102,12 +101,19 @@ pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoErro
             unsupported.join(", ")
         )));
     }
-    let ignored: Vec<&str> = gltf
-        .extensions_used()
-        .filter(|e| !SUPPORTED_REQUIRED.contains(e) && *e != "KHR_materials_transmission")
-        .collect();
-    if !ignored.is_empty() {
-        log::warn!("glTF: ignoring extension(s) {}", ignored.join(", "));
+    let mut left_out = Vec::new();
+    for extension in gltf.extensions_used() {
+        if SUPPORTED_REQUIRED.contains(&extension) || extension == "KHR_materials_transmission" {
+            continue;
+        }
+        // Exporters write these for nearly every material, and what they
+        // refine (a specular tint, clearcoat) or say (metadata) is hardly
+        // missed: a warning at every other file would be one nobody reads.
+        if extension.starts_with("KHR_materials_") || extension.starts_with("KHR_xmp") {
+            log::info!("glTF: ignoring extension {extension}");
+        } else {
+            left_out.push(format!("glTF extension {extension} isn't supported"));
+        }
     }
 
     let buffers = gltf
@@ -134,6 +140,7 @@ pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoErro
         splat_primitives: &splat_primitives,
         splats_read: HashMap::new(),
         splats: Vec::new(),
+        left_out,
     };
 
     let mut scene = MeshScene::default();
@@ -153,7 +160,9 @@ pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoErro
     for root in roots {
         reader.add_node(&mut scene, &root, None, Mat4::IDENTITY, 0)?;
     }
-    let splats = reader.splats;
+    let Reader {
+        splats, left_out, ..
+    } = reader;
     if splats.is_empty() && scene.nodes.iter().all(|n| n.mesh.is_none()) {
         return Err(IoError::Invalid(
             "glTF has no triangle meshes or splats".into(),
@@ -161,6 +170,7 @@ pub fn read_gltf_file(data: &[u8], resolve: Resolver) -> Result<MeshFile, IoErro
     }
     Ok(MeshFile {
         splats,
+        left_out,
         ..MeshFile::new(scene)
     })
 }
@@ -179,7 +189,7 @@ struct Reader<'a> {
     document: &'a gltf::Document,
     buffers: &'a [Vec<u8>],
     resolve: Resolver<'a>,
-    /// Decoded images by index; `None` if one failed (warned about once).
+    /// Decoded images by index; `None` if one failed (left out once).
     images: HashMap<usize, Option<Arc<gw_core::mesh::Texture>>>,
     materials: HashMap<usize, Arc<Material>>,
     meshes: HashMap<usize, Arc<Mesh>>,
@@ -189,6 +199,8 @@ struct Reader<'a> {
     /// if it was left out), for the nodes that use it again.
     splats_read: HashMap<(usize, usize), Option<usize>>,
     splats: Vec<PlacedSplats>,
+    /// [`MeshFile::left_out`]
+    left_out: Vec<String>,
 }
 
 /// glTF allows deep hierarchies, but a cycle would recurse forever.
@@ -249,13 +261,15 @@ impl Reader<'_> {
                 Some(&Some(first)) => self.splats[first].cloud.clone(),
                 Some(None) => continue,
                 None => {
-                    match splats::read(self.document, self.buffers, &self.splat_primitives[key]) {
+                    let primitive = &self.splat_primitives[key];
+                    let left_out = &mut self.left_out;
+                    match splats::read(self.document, self.buffers, primitive, left_out) {
                         Ok(cloud) => {
                             self.splats_read.insert(*key, Some(self.splats.len()));
                             cloud
                         }
                         Err(IoError::Unsupported(what)) => {
-                            log::warn!("{what} aren't supported: left out");
+                            self.left_out.push(format!("{what} aren't supported"));
                             self.splats_read.insert(*key, None);
                             continue;
                         }
@@ -454,7 +468,7 @@ impl Reader<'_> {
         if let Some(t) = self.images.get(&image.index()) {
             return t.clone();
         }
-        let name = image
+        let mut name = image
             .name()
             .map_or_else(|| format!("Image {}", image.index()), str::to_owned);
         let bytes = match image.source() {
@@ -464,17 +478,16 @@ impl Reader<'_> {
                     .get(view.offset()..view.offset() + view.length())
                     .map(<[u8]>::to_vec)
             }
-            gltf::image::Source::Uri { uri, .. } => load_uri(uri, self.resolve),
-        };
-        let texture = match bytes {
-            Some(bytes) => decode_texture(&name, &bytes)
-                .inspect_err(|e| log::warn!("{e}"))
-                .ok(),
-            None => {
-                log::warn!("glTF image {name} not found");
-                None
+            gltf::image::Source::Uri { uri, .. } => {
+                let bytes = load_uri(uri, self.resolve);
+                if bytes.is_none() && !uri.starts_with("data:") {
+                    // The file's to be looked for, not the image.
+                    name = percent_decode(uri);
+                }
+                bytes
             }
         };
+        let texture = read_texture(&name, bytes, &mut self.left_out);
         self.images.insert(image.index(), texture.clone());
         texture
     }
@@ -618,6 +631,20 @@ mod tests {
         assert_eq!(m.metallic, 0.25);
         assert!(m.double_sided);
         assert_eq!(m.emissive, [3.0; 3]);
+    }
+
+    /// Extensions that only refine a material aren't worth a warning.
+    #[test]
+    fn what_isnt_supported_is_left_out() {
+        let data = triangle_glb_with(
+            r#"{"name": "red"}"#,
+            r#"["KHR_materials_specular", "EXT_mesh_gpu_instancing"]"#,
+        );
+        let file = read_gltf_file(&data, &crate::mesh::no_files).unwrap();
+        assert_eq!(
+            file.left_out,
+            ["glTF extension EXT_mesh_gpu_instancing isn't supported"]
+        );
     }
 
     #[test]

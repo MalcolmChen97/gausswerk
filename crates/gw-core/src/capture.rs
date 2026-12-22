@@ -347,6 +347,18 @@ impl Alignment {
     }
 }
 
+/// A capture a project names that wasn't read when it opened: its folder
+/// moved, or the app runs on the web, where there are no folders. Kept
+/// ([`crate::Layer::lost_capture`]), so that saving the project doesn't
+/// forget it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LostCapture {
+    /// [`Capture::root`]
+    pub root: String,
+    /// [`Capture::frame`]
+    pub frame: Similarity,
+}
+
 /// A capture attached to a layer ([`crate::Layer::capture`]). Layers are
 /// cloned and compared a lot (every edit's undo keeps copies), and a capture
 /// holds millions of points, so it's shared behind an `Arc` and compared by

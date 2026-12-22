@@ -1032,6 +1032,11 @@ interface mesh-io {
         // Returns the node's number. A file read without nodes gets one at
         // the top for each mesh.
         add-node: func(node: node) -> result<u32, string>;
+        // Says what the file has that the scene goes without, or shows
+        // otherwise, in a few words ("texture wood.png not found"): the app
+        // warns with them all once the file is open, rather than the read
+        // failing. Fails for more than 1000 characters.
+        leave-out: func(what: string) -> result<_, string>;
     }
 
     // The scene being written: the visible mesh layers, a node at the top

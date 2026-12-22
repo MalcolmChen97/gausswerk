@@ -108,7 +108,12 @@ impl GausswerkApp {
     /// only splats, and a splat layer for each of its splats, placed and
     /// stood upright as the meshes are.
     fn mesh_file_layers(&self, name: &str, file: MeshFile) -> Vec<(Layer, NewLayer)> {
-        let MeshFile { scene, splats } = file;
+        // `apply_loaded` warned of what's left out.
+        let MeshFile {
+            scene,
+            splats,
+            left_out: _,
+        } = file;
         let mut layers = Vec::new();
         if scene.stats().meshes > 0 || splats.is_empty() {
             let content = NewLayer::Mesh(scene.clone());

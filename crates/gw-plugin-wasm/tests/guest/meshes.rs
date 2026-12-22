@@ -164,6 +164,14 @@ stl ./parts/tri.stl 0 0 3
         })
         .unwrap_err();
     assert_eq!(error, "line 2: parts/gone.stl: not found");
+
+    // Its meshes can go without a texture.
+    let plain = "gwlist\ntexture gone.ppm\nstl parts/tri.stl\nstl parts/tri.stl 1 0 0\n";
+    let file = format
+        .read_from(Some(&path), Arc::new(plain.as_bytes().to_vec()), &|_| None)
+        .unwrap();
+    assert_eq!(file.scene.nodes.len(), 2);
+    assert_eq!(file.left_out, ["texture gone.ppm not found"]);
 }
 
 #[test]

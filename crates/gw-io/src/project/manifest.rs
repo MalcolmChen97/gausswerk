@@ -5,6 +5,7 @@
 
 use glam::{Quat, Vec3};
 use gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
+use gw_core::capture::{CaptureRef, LostCapture, Similarity};
 use gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_core::measure::{MeasureKind, Measurement};
 use gw_core::plugin_data::PluginData;
@@ -12,6 +13,9 @@ use gw_core::saved_view::{SavedView, ViewPose};
 use gw_core::{ColorAdjust, ContactShadowSettings, Layer, Trs, UpAxis};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::IoError;
+use crate::capture::CaptureError;
 
 /// `project.json`. New fields need `#[serde(default)]` so older projects
 /// still read.
@@ -358,28 +362,55 @@ fn is_yes(b: &bool) -> bool {
     *b
 }
 
-/// Re-reads a layer's capture from its folder and moves it into its saved
-/// frame. A capture that can't be read (moved, or on the web, where there
-/// are no folders) leaves the layer without one rather than failing the
-/// project.
+/// Re-reads the capture of the layer called `layer` from its folder and
+/// moves it into its saved frame. One that can't be read (moved, or on the
+/// web, where there are no folders) is lost rather than failing the
+/// project; that, and priors that don't read, goes in `left_out`.
 pub(super) fn read_capture(
-    root: &str,
-    frame: Option<gw_core::capture::Similarity>,
-) -> Option<gw_core::capture::CaptureRef> {
+    layer: &str,
+    saved: LostCapture,
+    left_out: &mut Vec<String>,
+) -> Result<CaptureRef, LostCapture> {
+    // Not a warning at every opening: nothing there can be done about it.
     if cfg!(target_arch = "wasm32") {
-        return None;
+        return Err(saved);
+    }
+    let root = std::path::Path::new(&saved.root);
+    if !root.is_dir() {
+        left_out.push(format!(
+            "the folder of {layer}'s capture isn't there ({})",
+            saved.root
+        ));
+        return Err(saved);
     }
     let progress = gw_core::progress::Progress::default();
-    match crate::capture::read_capture(std::path::Path::new(root), progress.span(0.0, 1.0)) {
-        Ok((capture, _)) => Some(gw_core::capture::CaptureRef::new(match frame {
-            Some(frame) => capture.moved(&frame),
-            None => capture,
-        })),
+    let (capture, unread) = match crate::capture::read_capture(root, progress.span(0.0, 1.0)) {
+        Ok(read) => read,
         Err(e) => {
-            log::warn!("capture {root} not attached: {e}");
-            None
+            let why = match e {
+                CaptureError::Io(IoError::Invalid(why)) => why,
+                e => e.to_string(),
+            };
+            left_out.push(format!(
+                "{layer}'s capture didn't read: {why} ({})",
+                saved.root
+            ));
+            return Err(saved);
         }
+    };
+    if !unread.is_empty() {
+        log::warn!("{layer}'s capture: {}", unread.details());
+        let headline = unread.headline();
+        left_out.push(format!(
+            "{layer}'s capture: {}",
+            headline.trim_end_matches('.')
+        ));
     }
+    Ok(CaptureRef::new(if saved.frame == Similarity::IDENTITY {
+        capture
+    } else {
+        capture.moved(&saved.frame)
+    }))
 }
 
 impl LayerEntry {
@@ -390,6 +421,12 @@ impl LayerEntry {
             brightness,
             opacity,
         } = layer.adjust;
+        // A lost capture is saved as it was, for wherever its folder is.
+        let capture = match (&layer.capture, &layer.lost_capture) {
+            (Some(capture), _) => Some((&capture.root, capture.frame)),
+            (None, Some(lost)) => Some((&lost.root, lost.frame)),
+            (None, None) => None,
+        };
         Self {
             name: layer.name.clone(),
             content,
@@ -405,12 +442,10 @@ impl LayerEntry {
             relit: layer.relit,
             captured_light: layer.captured_light,
             light_baked: layer.light_baked,
-            capture: layer.capture.as_ref().map(|c| c.root.clone()),
-            capture_frame: layer
-                .capture
-                .as_ref()
-                .filter(|c| c.frame != gw_core::capture::Similarity::IDENTITY)
-                .map(|c| FrameEntry::from(c.frame)),
+            capture: capture.map(|(root, _)| root.clone()),
+            capture_frame: capture
+                .filter(|(_, frame)| *frame != Similarity::IDENTITY)
+                .map(|(_, frame)| FrameEntry::from(frame)),
             crop: layer.crop.as_ref().and_then(CropEntry::new),
             plugin_data: layer.plugin_data.clone(),
         }
@@ -500,7 +535,7 @@ impl From<Trs> for TrsEntry {
     }
 }
 
-/// A capture's frame (`gw_core::capture::Similarity`), in f64: it moves
+/// A capture's frame (`Similarity`), in f64: it moves
 /// millions of points.
 #[derive(Serialize, Deserialize)]
 pub(super) struct FrameEntry {
@@ -510,8 +545,8 @@ pub(super) struct FrameEntry {
     translation: [f64; 3],
 }
 
-impl From<gw_core::capture::Similarity> for FrameEntry {
-    fn from(s: gw_core::capture::Similarity) -> Self {
+impl From<Similarity> for FrameEntry {
+    fn from(s: Similarity) -> Self {
         Self {
             scale: s.scale,
             rotation: s.rotation.into(),
@@ -521,8 +556,8 @@ impl From<gw_core::capture::Similarity> for FrameEntry {
 }
 
 impl FrameEntry {
-    pub(super) fn to_similarity(&self) -> gw_core::capture::Similarity {
-        gw_core::capture::Similarity {
+    pub(super) fn to_similarity(&self) -> Similarity {
+        Similarity {
             scale: self.scale,
             rotation: glam::DQuat::from_array(self.rotation).normalize(),
             translation: glam::DVec3::from_array(self.translation),

@@ -754,6 +754,10 @@ const CARRIED: &[(&str, &str)] = &[
          can't read yet (`sandboxed-plugin-gaps.md`, \"Files\")",
     ),
     (
+        "LostCapture",
+        "none: only a project that didn't find its capture's folder has one",
+    ),
+    (
         "SceneMove",
         "rotation and translation as tuples of `f32`, scale as `f32`",
     ),
@@ -948,6 +952,10 @@ fn every_edit_has_its_wit_function() {
                     "Capture",
                     Err("plugins can't read a dataset folder yet \
                      (`sandboxed-plugin-gaps.md`, \"Files\")"),
+                ),
+                (
+                    "LostCapture",
+                    Err("only a project that didn't find its capture's folder has one"),
                 ),
                 ("NodeVisible", Err(MESHES)),
                 ("NodeTransform", Err(MESHES)),
