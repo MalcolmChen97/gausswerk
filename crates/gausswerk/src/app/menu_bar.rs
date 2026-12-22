@@ -212,8 +212,8 @@ impl GausswerkApp {
     }
 
     /// The View menu: overlays, the plugins' items (framing, the projection,
-    /// standard views), render and camera options, the plugins' pages and
-    /// Hide Panels.
+    /// standard views), render and camera options, walking, the plugins'
+    /// pages and Hide Panels.
     fn view_menu(&mut self, ui: &mut egui::Ui) {
         for command in [
             AppCommand::Grid,
@@ -227,6 +227,7 @@ impl GausswerkApp {
         self.menu_items_ui(ui, Menu::View);
         ui.separator();
         self.view_settings_ui(ui);
+        self.command_entry(ui, AppCommand::WalkMode);
         ui.separator();
         let panels = panel_infos(&mut self.registry);
         // The pages besides the history (Edit menu): plugins' panels that

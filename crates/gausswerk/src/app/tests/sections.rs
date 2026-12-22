@@ -88,7 +88,7 @@ fn properties_are_rows_of_the_active_layers_sections() {
 fn the_bars_keep_the_columns_gap() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
     harness.run_steps(2);
-    assert!(harness.state().theme.floating());
+    assert!(harness.state().appearance.theme.floating());
     let screen = harness.ctx.content_rect();
     let view = harness.state().viewport.rect;
     let gap = f32::from(Theme::floating_gap());

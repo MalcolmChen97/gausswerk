@@ -141,6 +141,45 @@ fn tab_while_right_dragging_walks_on_the_floor() {
     harness.step();
 }
 
+/// View → Walk Mode has right-drag walk without Tab, and needs a scene.
+#[test]
+fn the_view_menu_has_walk_mode() {
+    let mut harness = or_skip!(harness());
+    let walk_mode = |harness: &mut Harness<'_, GausswerkApp>| {
+        harness.get_by_label("View").click();
+        // The menu's first frame is a sizing pass, its items disabled.
+        harness.run_steps(2);
+        harness.get_by_label("Walk Mode").click();
+        harness.run_steps(2);
+        key(harness, Key::Escape, Modifiers::NONE);
+        harness.step();
+    };
+    walk_mode(&mut harness);
+    assert!(harness.state().walk.enabled);
+
+    let center = harness.state().viewport.rect.center();
+    let right_button = |pressed| Event::PointerButton {
+        pos: center,
+        button: PointerButton::Secondary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(center));
+    harness.step();
+    harness.event(right_button(true));
+    harness.run_steps(2);
+    assert_eq!(harness.state_mut().instruction_heading(), "Walk");
+    harness.event(right_button(false));
+    harness.step();
+
+    walk_mode(&mut harness);
+    assert!(!harness.state().walk.enabled);
+
+    let empty = or_skip!(empty_harness());
+    let listing = empty.state().listing(commands::AppCommand::WalkMode);
+    assert_eq!(listing.why_not.as_deref(), Some(commands::NO_DOC));
+}
+
 /// Walks through a real scene, printing where the walker goes and saving
 /// frames: `GAUSSWERK_TEST_PLY=scene.ply [GAUSSWERK_TEST_UP=+z]
 /// [GAUSSWERK_TEST_UNITS=<units per meter>] GAUSSWERK_TEST_SHOTS=dir cargo test --release -p gausswerk -- --ignored
@@ -813,8 +852,7 @@ fn view_cube_faces_seen_edge_on_stay_inside_it() {
         .into_iter()
         .flat_map(|turn| [(turn, 0.45), (0.6, turn)]);
     for theme in [crate::theme::Theme::Light, crate::theme::Theme::Graphite] {
-        theme.apply(&harness.ctx);
-        harness.state_mut().theme = theme;
+        set_theme(&mut harness, theme);
         // Fonts set now take effect next frame (Floating's differ), and
         // the layout moves once they do.
         harness.step();

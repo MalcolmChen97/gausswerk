@@ -268,7 +268,7 @@ impl GausswerkApp {
         let bars = self.toolbars(ui.ctx(), rect);
         self.viewport.rail_right = bars.rail_right;
         self.viewport.track_press(ui, &response);
-        self.viewport.paint_background(ui, self.theme);
+        self.viewport.paint_background(ui, self.appearance.theme);
         if self.render_state.is_some() && self.session.document().is_none() {
             self.welcome(ui, rect);
             return;

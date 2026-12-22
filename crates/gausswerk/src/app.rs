@@ -61,7 +61,7 @@ use gw_session::{Session, framing};
 use self::toasts::Notice;
 use crate::lighting;
 use crate::loader::{Content, FileResult, LoadMode, Loaded, Loader};
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
 
@@ -87,7 +87,7 @@ pub(crate) struct GausswerkApp {
     environment: environment::EnvironmentState,
     /// How a file opened as a new scene starts lit.
     new_scene: environment::NewScene,
-    theme: Theme,
+    appearance: Appearance,
     /// The column beside the viewport.
     column: column::Column,
     /// The files opened lately and the logo, for the welcome screen.
@@ -296,7 +296,7 @@ impl GausswerkApp {
             navigation: Navigation::default(),
             environment: environment::EnvironmentState::default(),
             new_scene: environment::NewScene::default(),
-            theme: Theme::default(),
+            appearance: Appearance::default(),
             column: column::Column::default(),
             welcome: welcome::Welcome::default(),
             tool: ToolChoice::default(),
@@ -332,7 +332,7 @@ impl GausswerkApp {
         }
         app.tool.active = app.rest_tool();
         // Sets the fonts too, the icon font among them.
-        app.theme.apply(&cc.egui_ctx);
+        app.appearance.apply(&cc.egui_ctx);
         app
     }
 
@@ -564,7 +564,7 @@ impl GausswerkApp {
     /// background.
     fn viewport_lighting(&self) -> gw_render::Lighting {
         let mut lighting = lighting::to_render(self.lighting(), self.camera.up);
-        let (bottom, top) = self.theme.viewport_background();
+        let (bottom, top) = self.appearance.theme.viewport_background();
         let srgb = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
         lighting.background_color = srgb(bottom);
         lighting.background_top = srgb(top);
@@ -641,7 +641,7 @@ impl GausswerkApp {
     /// The top bar, the column and the viewport.
     fn panels_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let mut menu = egui::Panel::top("menu");
-        if let Some(frame) = self.theme.bar_frame(ui.style()) {
+        if let Some(frame) = self.appearance.theme.bar_frame(ui.style()) {
             menu = menu.frame(frame);
         }
         menu.show(ui, |ui| self.menu_bar(ui, ctx));
@@ -660,14 +660,14 @@ impl GausswerkApp {
     /// from the window's edge and the bars, over the viewport's backdrop; in
     /// the others it sits against them, a line from the viewport.
     fn column_panel(&mut self, ui: &mut egui::Ui) {
-        let gap = if self.theme.floating() {
+        let gap = if self.appearance.theme.floating() {
             Theme::floating_gap()
         } else {
             0
         };
         egui::Panel::right("column")
             .resizable(true)
-            .show_separator_line(!self.theme.floating())
+            .show_separator_line(!self.appearance.theme.floating())
             .default_size(300.0)
             .size_range(240.0..=640.0)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin {

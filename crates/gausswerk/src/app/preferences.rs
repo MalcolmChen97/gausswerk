@@ -2,9 +2,10 @@
 //! and how the camera moves.
 
 use eframe::egui::{self, RichText};
+use gw_plugin_kit::widgets;
 
 use super::GausswerkApp;
-use crate::theme::Theme;
+use crate::theme::{Appearance, Theme};
 use crate::viewport::{NavigationSettings, ScrollWith};
 
 impl GausswerkApp {
@@ -18,17 +19,37 @@ impl GausswerkApp {
                 ui.label(RichText::new("Theme").strong());
                 ui.horizontal(|ui| {
                     for theme in Theme::ALL {
-                        if ui.radio(self.theme == theme, theme.label()).clicked() {
-                            self.theme = theme;
-                            theme.apply(ui.ctx());
+                        let chosen = self.appearance.theme == theme;
+                        if ui.radio(chosen, theme.label()).clicked() {
+                            self.appearance.set_theme(ui.ctx(), theme);
                         }
                     }
                 });
+                self.card_opacity_ui(ui);
                 ui.separator();
                 ui.label(RichText::new("Navigation").strong());
                 self.navigation_ui(ui);
             });
         self.windows.preferences = open;
+    }
+
+    /// How see-through the Floating theme's cards are.
+    fn card_opacity_ui(&mut self, ui: &mut egui::Ui) {
+        let floating = self.appearance.theme.floating();
+        let (least, most) = Appearance::CARD_OPACITIES.into_inner();
+        let mut percent = self.appearance.card_opacity() * 100.0;
+        let slider = egui::Slider::new(&mut percent, least * 100.0..=most * 100.0)
+            .fixed_decimals(0)
+            .suffix(" %")
+            .text("Panel opacity");
+        let why_not = (!floating).then_some("Only the Floating theme's panels are see-through.");
+        if widgets::add_unless(ui, why_not, slider)
+            .on_hover_text("How much of the scene shows through the panels over it.")
+            .changed()
+        {
+            self.appearance.set_card_opacity(percent / 100.0);
+            self.appearance.apply_style(ui.ctx());
+        }
     }
 
     /// How fast the camera moves and turns, and how it follows the mouse.

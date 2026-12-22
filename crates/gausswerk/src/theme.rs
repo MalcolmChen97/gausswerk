@@ -34,6 +34,64 @@ const FLOATING_GAP: i8 = 8;
 /// The Floating theme's card corners, in points.
 const CARD_RADIUS: u8 = 12;
 
+/// How the app looks (Preferences): its theme, and how see-through the
+/// Floating theme's cards are.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Appearance {
+    pub(crate) theme: Theme,
+    /// How opaque the Floating theme's cards are, in
+    /// [`Self::CARD_OPACITIES`]; the other themes' panels are opaque.
+    card_opacity: f32,
+}
+
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            card_opacity: 0.8,
+        }
+    }
+}
+
+impl Appearance {
+    /// The least still reads over a busy scene.
+    pub(crate) const CARD_OPACITIES: std::ops::RangeInclusive<f32> = 0.5..=1.0;
+
+    pub(crate) fn card_opacity(&self) -> f32 {
+        self.card_opacity
+    }
+
+    /// Sets the opacity of the cards, kept in range, without showing it yet
+    /// ([`Self::apply`], [`Self::apply_style`]).
+    pub(crate) fn set_card_opacity(&mut self, opacity: f32) {
+        let (least, most) = (*Self::CARD_OPACITIES.start(), *Self::CARD_OPACITIES.end());
+        // Saved state may hold anything; `clamp` keeps a NaN.
+        self.card_opacity = if opacity.is_finite() {
+            opacity.clamp(least, most)
+        } else {
+            Self::default().card_opacity
+        };
+    }
+
+    /// Changes the theme and shows it.
+    pub(crate) fn set_theme(&mut self, ctx: &egui::Context, theme: Theme) {
+        self.theme = theme;
+        self.apply(ctx);
+    }
+
+    /// Shows it: the theme's fonts and its style.
+    pub(crate) fn apply(&self, ctx: &egui::Context) {
+        ctx.set_fonts(self.theme.fonts());
+        self.apply_style(ctx);
+    }
+
+    /// Shows the colors and spacing alone, which is cheap enough for every
+    /// frame of a slider's drag: new fonts lay all text out again.
+    pub(crate) fn apply_style(&self, ctx: &egui::Context) {
+        self.theme.apply_style(ctx, self.card_opacity);
+    }
+}
+
 impl Theme {
     /// In the order Preferences lists them, the default first.
     pub(crate) const ALL: [Theme; 6] = [
@@ -65,15 +123,14 @@ impl Theme {
         self == Self::Floating
     }
 
-    pub(crate) fn apply(self, ctx: &egui::Context) {
+    fn apply_style(self, ctx: &egui::Context, card_opacity: f32) {
         let theme = if self == Self::Light {
             egui::Theme::Light
         } else {
             egui::Theme::Dark
         };
         ctx.set_theme(theme);
-        ctx.set_visuals(self.visuals());
-        ctx.set_fonts(self.fonts());
+        ctx.set_visuals(self.visuals(card_opacity));
         let floating = self.floating();
         ctx.style_mut_of(theme, |style| {
             // A little more room between rows and inside buttons than
@@ -198,11 +255,11 @@ impl Theme {
         }
     }
 
-    fn visuals(self) -> Visuals {
+    fn visuals(self, card_opacity: f32) -> Visuals {
         // (window/panel, faint, extreme/input, widget fill, hover, accent)
         let (base, faint, extreme, widget, hover, accent) = match self {
             Self::Dark => return Visuals::dark(),
-            Self::Floating => return floating_visuals(),
+            Self::Floating => return floating_visuals(card_opacity),
             Self::Light => return Visuals::light(),
             Self::Graphite => (
                 Color32::from_gray(43),
@@ -256,12 +313,13 @@ impl Theme {
     }
 }
 
-/// The Floating theme's colors: panels 80% opaque, so the scene shows
-/// through them; menus, popups and windows nearly opaque, as they're read
+/// The Floating theme's colors: panels `card_opacity` opaque, so the scene
+/// shows through them; menus, popups and windows nearly opaque, as they're read
 /// over whatever is behind. The text is a little brighter than egui's, to
 /// read over splats.
-fn floating_visuals() -> Visuals {
-    let card = Color32::from_rgba_unmultiplied(24, 26, 33, 204);
+fn floating_visuals(card_opacity: f32) -> Visuals {
+    let alpha = (card_opacity * 255.0).round() as u8;
+    let card = Color32::from_rgba_unmultiplied(24, 26, 33, alpha);
     let window = Color32::from_rgba_unmultiplied(24, 26, 33, 244);
     let faint = Color32::from_rgba_unmultiplied(44, 48, 62, 200);
     let input = Color32::from_rgba_unmultiplied(14, 15, 20, 220);

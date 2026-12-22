@@ -36,6 +36,7 @@ pub(super) enum AppCommand {
     Grid,
     OriginAxes,
     ViewCube,
+    WalkMode,
     HidePanels,
     Controls,
     Messages,
@@ -112,6 +113,7 @@ impl GausswerkApp {
             C::Grid,
             C::OriginAxes,
             C::ViewCube,
+            C::WalkMode,
             C::HidePanels,
             C::Controls,
             C::Messages,
@@ -297,7 +299,7 @@ impl GausswerkApp {
                 keys: Some(PREFERENCES),
                 ..Listing::new(
                     "Preferences",
-                    "The theme, and how the camera moves.",
+                    "The theme, how see-through the panels are, and how the camera moves.",
                     "Edit",
                     icons::GEAR,
                 )
@@ -305,7 +307,7 @@ impl GausswerkApp {
             C::Theme(theme) => Listing {
                 within: Some("Preferences"),
                 keywords: &["colors", "appearance", "dark", "light"],
-                checked: Some(self.theme == theme),
+                checked: Some(self.appearance.theme == theme),
                 ..Listing::new(
                     format!("Theme: {}", theme.label()),
                     "Changes the app's colors.",
@@ -341,6 +343,18 @@ impl GausswerkApp {
                     "Shows the cube that turns the view, at the top right.",
                     "View",
                     icons::CUBE_FOCUS,
+                )
+            },
+            C::WalkMode => Listing {
+                keywords: &["fly", "gravity", "collision", "first person", "navigation"],
+                why_not: no_doc,
+                checked: Some(self.walk.enabled),
+                ..Listing::new(
+                    "Walk Mode",
+                    "Right-drag walks on the ground, with gravity and collisions, rather than \
+                     flying. Tab while right-dragging switches too.",
+                    "View",
+                    icons::PERSON_SIMPLE_WALK,
                 )
             },
             C::HidePanels => Listing {
@@ -421,10 +435,8 @@ impl GausswerkApp {
                     Some(keys) => format!("{label} ({keys})"),
                     None => label,
                 };
-                ui.add_enabled(
-                    listing.why_not.is_none(),
-                    egui::Checkbox::new(&mut on, label),
-                )
+                let checkbox = egui::Checkbox::new(&mut on, label);
+                widgets::add_unless(ui, listing.why_not.as_deref(), checkbox)
             }
             None => {
                 let mut button = egui::Button::new(label);
@@ -473,12 +485,12 @@ impl GausswerkApp {
             C::Redo => self.redo(),
             C::Preferences => self.windows.preferences = true,
             C::Theme(theme) => {
-                self.theme = theme;
-                theme.apply(ctx);
+                self.appearance.set_theme(ctx, theme);
             }
             C::Grid => self.session.shared.view_settings.grid ^= true,
             C::OriginAxes => self.session.shared.view_settings.origin_axes ^= true,
             C::ViewCube => self.session.shared.view_settings.view_cube ^= true,
+            C::WalkMode => self.walk.toggle(),
             C::HidePanels => self.toggle_panels(ctx),
             C::Controls => self.windows.controls = true,
             C::Messages => self.windows.messages = true,

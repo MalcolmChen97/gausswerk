@@ -256,11 +256,58 @@ fn edit_menu_items_and_their_shortcuts() {
 fn every_theme_renders() {
     let mut harness = or_skip!(harness());
     for theme in crate::theme::Theme::ALL {
-        theme.apply(&harness.ctx);
-        harness.state_mut().theme = theme;
+        set_theme(&mut harness, theme);
         harness.step();
         shot(&mut harness, &format!("theme_{}", theme.label()));
     }
+}
+
+/// Preferences sets how opaque the Floating theme's cards are; the other
+/// themes' panels stay opaque, and it's remembered.
+#[test]
+fn the_cards_opacity_is_a_preference() {
+    let mut harness = or_skip!(harness());
+    let fill = |harness: &Harness<'_, GausswerkApp>| {
+        harness
+            .ctx
+            .global_style()
+            .visuals
+            .panel_fill
+            .to_srgba_unmultiplied()[3]
+    };
+    let default = fill(&harness);
+    assert_eq!(default, 204);
+    key(&mut harness, Key::Comma, Modifiers::COMMAND);
+    harness.run_steps(2);
+    // The slider, focused, steps with the arrow keys.
+    let slider = |harness: &Harness<'_, GausswerkApp>| {
+        harness
+            .get_by_role_and_label(egui::accesskit::Role::Slider, "Panel opacity")
+            .rect()
+    };
+    let at = slider(&harness);
+    click_at(&mut harness, at.left_center() + egui::vec2(2.0, 0.0));
+    harness.step();
+    let least = harness.state().appearance.card_opacity();
+    assert!(least < 0.6, "{least}");
+    assert!(fill(&harness) < default);
+    shot(&mut harness, "cards_opacity");
+
+    // Saved, and kept in range when read back.
+    let saved = harness.state_mut().persisted();
+    assert_eq!(saved.card_opacity.0, Some(least));
+    let odd = persisted::Persisted {
+        card_opacity: 7.0.into(),
+        ..Default::default()
+    };
+    harness.state_mut().restore(odd);
+    assert_eq!(harness.state().appearance.card_opacity(), 1.0);
+
+    harness.state_mut().restore(saved);
+    set_theme(&mut harness, crate::theme::Theme::Graphite);
+    assert_eq!(fill(&harness), 255);
+    set_theme(&mut harness, crate::theme::Theme::Floating);
+    assert!(fill(&harness) < default);
 }
 
 /// There's no Navigate tool: the app starts on Box Select, and the camera
@@ -290,8 +337,7 @@ fn the_app_starts_on_box_select() {
 fn hide_panels_leaves_the_viewport() {
     let mut harness = or_skip!(harness());
     for theme in [crate::theme::Theme::Graphite, crate::theme::Theme::Floating] {
-        theme.apply(&harness.ctx);
-        harness.state_mut().theme = theme;
+        set_theme(&mut harness, theme);
         // Panels take a frame to size themselves in a new theme.
         harness.step();
         harness.step();
@@ -324,8 +370,7 @@ fn a_finished_job_s_toast_undoes_its_edit() {
     let mut harness = or_skip!(harness_with(holed_surface()));
     // In the Floating theme, which shows the job in the tray.
     let theme = crate::theme::Theme::Floating;
-    theme.apply(&harness.ctx);
-    harness.state_mut().theme = theme;
+    set_theme(&mut harness, theme);
     key(&mut harness, Key::A, Modifiers::COMMAND);
     harness.step();
     open_panel(&mut harness, "Fill Holes");

@@ -38,6 +38,8 @@ pub(super) const STORAGE_KEY: &str = "gausswerk_ui_v1";
 #[serde(default)]
 pub(super) struct Persisted {
     pub(super) theme: Lenient<Theme>,
+    /// The Floating theme's cards' ([`crate::theme::Appearance`]).
+    pub(super) card_opacity: Lenient<f32>,
     pub(super) view: Lenient<ViewSettings>,
     /// How new scenes start ([`super::environment::NewScene::up_axis`]): an
     /// index in [`UpAxis::ALL`].
@@ -128,6 +130,7 @@ impl GausswerkApp {
         // Taken apart in full, so a new field can't be forgotten here.
         let Persisted {
             theme,
+            card_opacity,
             view,
             up_axis,
             fly_speed,
@@ -154,7 +157,10 @@ impl GausswerkApp {
             self.environment.reloading = file;
         }
         if let Some(theme) = theme.0 {
-            self.theme = theme;
+            self.appearance.theme = theme;
+        }
+        if let Some(opacity) = card_opacity.0 {
+            self.appearance.set_card_opacity(opacity);
         }
         if let Some(view) = view.0 {
             self.session.shared.view_settings = view;
@@ -198,7 +204,8 @@ impl GausswerkApp {
         item_settings.extend(self.registry.save_settings());
         let up_axis = UpAxis::ALL.iter().position(|a| *a == self.up_axis());
         Persisted {
-            theme: self.theme.into(),
+            theme: self.appearance.theme.into(),
+            card_opacity: self.appearance.card_opacity().into(),
             view: self.session.shared.view_settings.clone().into(),
             up_axis: up_axis.unwrap_or(1).into(),
             fly_speed: self.camera.fly_speed.into(),

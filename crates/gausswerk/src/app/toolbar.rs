@@ -40,7 +40,7 @@ impl GausswerkApp {
                 rail_right: rect.left(),
             };
         }
-        let frame = self.theme.float_frame(&ctx.global_style());
+        let frame = self.appearance.theme.float_frame(&ctx.global_style());
         let area = egui::Area::new(egui::Id::new("view bar"))
             .pivot(egui::Align2::RIGHT_TOP)
             .fixed_pos(rect.right_top() + egui::vec2(-EDGE_MARGIN, EDGE_MARGIN))

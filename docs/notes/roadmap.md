@@ -6,7 +6,6 @@ Open work, roughly by area. Move items out as they land.
 
 What's left of moving the interface to `docs/ux-grammar.md`:
 
-- Walk mode in the View menu, and the cards' opacity in Preferences.
 - A filter field over an object's sections once one has about ten, and sections that need a
   selection (`AppliesTo` has no way to say so).
 - Feedback as the grammar has it: a Warning kind of notice (`Notice` has Done, Info and Error),

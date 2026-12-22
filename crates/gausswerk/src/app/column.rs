@@ -173,7 +173,7 @@ impl GausswerkApp {
         let panels = panel_infos(&mut self.registry);
         let rect = ui.available_rect_before_wrap();
         // One card: the parts draw on its background, a line between them.
-        let card = self.theme.card_frame(ui.style());
+        let card = self.appearance.theme.card_frame(ui.style());
         ui.painter()
             .rect_filled(rect, card.corner_radius, card.fill);
         let total = rect.height();

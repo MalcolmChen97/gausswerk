@@ -326,6 +326,12 @@ fn set_modifiers(harness: &mut Harness<'_, GausswerkApp>, modifiers: Modifiers) 
     harness.step();
 }
 
+/// Changes the theme, as Preferences does.
+fn set_theme(harness: &mut Harness<'_, GausswerkApp>, theme: crate::theme::Theme) {
+    let ctx = harness.ctx.clone();
+    harness.state_mut().appearance.set_theme(&ctx, theme);
+}
+
 /// Makes the tool called `name` the active one.
 fn pick_tool(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
     let app = harness.state_mut();

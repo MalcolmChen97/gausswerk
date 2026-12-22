@@ -147,7 +147,8 @@ impl GausswerkApp {
     /// `frame_actions` for [`Self::finish_frame`].
     pub(super) fn draw(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         // Before any panel, so they draw over it.
-        self.viewport.reserve_backdrop(ui, self.theme.floating());
+        self.viewport
+            .reserve_backdrop(ui, self.appearance.theme.floating());
         if self.panels_hidden {
             // The viewport alone, to the window's edges: what floats over it
             // keeps its own gap.

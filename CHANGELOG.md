@@ -17,6 +17,9 @@ only.
   web, choose Trackpad under Scroll with in Preferences. A pinch needs no setting, but doesn't
   arrive on Linux.
 - Ctrl + wheel zooms in the viewport, as the wheel alone does.
+- View → Walk Mode has right-drag walk on the ground rather than fly, as Tab does while
+  right-dragging.
+- Preferences → Panel opacity: how much of the scene shows through the Floating theme's panels.
 
 ### Changed
 

@@ -494,6 +494,7 @@ impl GausswerkApp {
     ) -> egui::Rect {
         let left = rect.left().max(self.viewport.rail_right) + EDGE_MARGIN;
         let frame = self
+            .appearance
             .theme
             .float_frame(&ctx.global_style())
             .inner_margin(egui::Margin::same(10));

@@ -361,7 +361,7 @@ the setting's tooltip's.
 |---|---|
 | File | The document: new, open, import, save, export, and what attaches to the project |
 | Edit | Undo and history; the clipboard; selecting; hiding, locking and deleting; preferences |
-| View | Framing, standard views and projection; overlays and how splats are drawn; plugins' pages; Hide Panels |
+| View | Framing, standard views and projection; overlays and how splats are drawn; whether right-drag flies or walks; plugins' pages; Hide Panels |
 | Help | Finding a command, Controls, messages, plugins, licenses, about |
 
 ## Tools, commands and the rails
