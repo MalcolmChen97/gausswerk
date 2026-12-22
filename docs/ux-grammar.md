@@ -184,9 +184,6 @@ or on the Scene.
 6. **One open at a time.** Opening a section closes the other. The open section is remembered per
    kind of object.
 
-With several objects active, only sections that apply to all of them show, a field whose values
-differ shows "–", and a change applies to all of them.
-
 ## Commands
 
 ### The command panel
