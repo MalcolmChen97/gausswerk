@@ -157,7 +157,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), docs/features.md, license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (the nightly scripts/nightly.sh pins; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)

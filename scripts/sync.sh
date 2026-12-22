@@ -16,6 +16,9 @@
 #   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
 #   The built-in plugins are built before it, for their tools, and after it, as their
 #   sources include it.
+# - `crates/gausswerk/built_in_ids.txt`, the ids of the built-in tools, panels and menu
+#   items, which stay: a test of the app's (`src/app/feature_list.rs`) adds new ones, and
+#   fails for one that's gone (a line is taken out by hand when its item is removed).
 # - `docs/features.md`, the list of features, made from what the built-in plugins say of
 #   themselves by a test of the app's (`src/app/feature_list.rs`), which otherwise fails
 #   while it's stale. After the built-in sandboxed plugins, as they're in it.
@@ -106,6 +109,11 @@ features() {
   echo "sync: made docs/features.md"
 }
 
+ids() {
+  GW_SYNC=1 cargo test --quiet -p gausswerk --lib feature_list::built_in_ids_stay >/dev/null
+  echo "sync: made crates/gausswerk/built_in_ids.txt"
+}
+
 licenses() {
   local file=crates/gausswerk/THIRD_PARTY_LICENSES.txt made
   if ! command -v cargo-about >/dev/null; then
@@ -138,6 +146,7 @@ else
   tools
   names
   built_in
+  ids
   features
   licenses
 fi

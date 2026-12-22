@@ -3,8 +3,10 @@
 //! `description`), so it can't fall behind them. `scripts/sync.sh` writes
 //! it, by the test here that otherwise fails while it's stale. Also the
 //! built-in tools' ids, for the sandboxed plugins' contract to name
-//! (`wit/names.txt`), made here as gw-plugin-wasm doesn't know the plugins.
+//! (`wit/names.txt`), made here as gw-plugin-wasm doesn't know the plugins,
+//! and the ids of all built-in tools, panels and menu items, which stay.
 
+use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -270,6 +272,37 @@ fn the_built_in_tools_are_listed_for_the_contract() {
         "crates/gw-plugin-wasm/src/built_in_tools.txt",
         &ids.concat(),
     );
+}
+
+/// The built-in tools', panels' and menu items' ids stay: settings and recent
+/// commands are saved under them, and plugins name them. `built_in_ids.txt` keeps
+/// them; `scripts/sync.sh` adds new ones to it but takes none out, so an id
+/// changed by mistake fails here rather than being written over.
+#[test]
+fn built_in_ids_stay() {
+    const FILE: &str = "crates/gausswerk/built_in_ids.txt";
+    let (mut registry, _sandboxed) = built_in();
+    let (tools, panels, items) = (
+        registry.tools_mut().len(),
+        registry.panels_mut().len(),
+        registry.menu_items_mut().len(),
+    );
+    let ids: BTreeSet<String> = (0..tools)
+        .map(|i| format!("tool {}", registry.tool_id(i)))
+        .chain((0..panels).map(|i| format!("panel {}", registry.panel_id(i))))
+        .chain((0..items).map(|i| format!("menu-item {}", registry.menu_item_id(i))))
+        .collect();
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("built_in_ids.txt");
+    let kept = std::fs::read_to_string(path).unwrap_or_default();
+    let kept: BTreeSet<String> = kept.lines().map(str::to_owned).collect();
+    let gone: Vec<_> = kept.difference(&ids).collect();
+    assert!(
+        gone.is_empty(),
+        "no built-in item has these ids any more: {gone:#?}\nGive a renamed item its id back \
+         (its name is free to change). If it was removed on purpose, take its line out of {FILE}."
+    );
+    let all: String = ids.iter().map(|id| format!("{id}\n")).collect();
+    keep(FILE, &all);
 }
 
 /// Every built-in tool, panel and menu item says what it does, in a
