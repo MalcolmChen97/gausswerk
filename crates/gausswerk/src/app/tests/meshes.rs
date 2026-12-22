@@ -858,6 +858,7 @@ fn a_click_selects_the_mesh_in_front_of_the_splats() {
 #[test]
 fn gizmo_moves_selected_faces() {
     let mut harness = or_skip!(harness());
+    select_in_yellow(&mut harness);
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()
@@ -985,6 +986,7 @@ fn gizmo_moves_selected_faces() {
 #[test]
 fn previewed_transforms_keep_faces_highlighted() {
     let mut harness = or_skip!(harness());
+    select_in_yellow(&mut harness);
     let z = harness.state().camera.eye().z * 0.5;
     let mut layer = harness
         .state()

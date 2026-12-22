@@ -262,6 +262,49 @@ fn every_theme_renders() {
     }
 }
 
+/// The selection shows in the theme's color, or in the user's own, which
+/// stays through a change of theme, is remembered, and goes with the reset
+/// button in Preferences.
+#[test]
+fn the_selection_color_is_a_preference() {
+    use crate::theme::Theme;
+    let mut harness = or_skip!(harness());
+    let center = harness.state().viewport.rect.center();
+    harness.state_mut().run_menu_item("Select All");
+    settle(&mut harness);
+    let floating = pixel_at(&mut harness, center);
+    set_theme(&mut harness, Theme::Graphite);
+    harness.run_steps(2);
+    let graphite = pixel_at(&mut harness, center);
+    assert!(
+        floating[0] > floating[1] + 30 && graphite[1] > graphite[0] + 30,
+        "{floating:?}, {graphite:?}"
+    );
+
+    let red = egui::Color32::from_rgb(255, 0, 0);
+    let appearance = &mut harness.state_mut().appearance;
+    appearance.set_own_selection_color(Some(red));
+    harness.run_steps(2);
+    let own = pixel_at(&mut harness, center);
+    assert!(own[0] > own[1] + 50 && own[0] > own[2] + 50, "{own:?}");
+    set_theme(&mut harness, Theme::Floating);
+    assert_eq!(harness.state().appearance.selection_color(), red);
+    let saved = harness.state_mut().persisted();
+    assert_eq!(saved.selection_color.0, Some(Some([255, 0, 0])));
+
+    key(&mut harness, Key::Comma, Modifiers::COMMAND);
+    harness.run_steps(2);
+    shot(&mut harness, "selection_color");
+    harness.get_by_label("Reset Selection color").click();
+    harness.run_steps(2);
+    let theme_s = Theme::Floating.selection_color();
+    assert_eq!(harness.state().appearance.selection_color(), theme_s);
+    assert!(harness.query_by_label("Reset Selection color").is_none());
+
+    harness.state_mut().restore(saved);
+    assert_eq!(harness.state().appearance.selection_color(), red);
+}
+
 /// Preferences sets how opaque the Floating theme's cards are; the other
 /// themes' panels stay opaque, and it's remembered.
 #[test]

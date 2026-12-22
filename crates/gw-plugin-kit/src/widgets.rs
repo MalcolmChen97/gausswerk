@@ -747,8 +747,9 @@ pub fn labeled_line<R>(
 
 /// The button at the end of a changed value's line, in the accent the
 /// section row's dot has, named `name` for assistive technology and
-/// tests.
-fn reset_button(ui: &mut Ui, name: &str, default_text: &str) -> Response {
+/// tests; its tooltip says "Reset to `default_text`". [`value_line`] and its
+/// kin have it built in.
+pub fn reset_button(ui: &mut Ui, name: &str, default_text: &str) -> Response {
     let icon = RichText::new(icons::ARROW_COUNTER_CLOCKWISE).color(ui.visuals().hyperlink_color);
     let response = ui.add(egui::Button::new(icon).frame(false));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), name));

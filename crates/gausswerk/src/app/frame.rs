@@ -461,6 +461,7 @@ impl GausswerkApp {
                 .map(|p| p.mode),
             paint_preview: self.selecting.pending.as_ref().and_then(|p| p.paint),
             hide_selection: !tint_selected,
+            selection_color: self.appearance.selection_color(),
             layers,
             selection_transform,
             selection_lattice: lattice.filter(|_| self.session.shared.counts.selected > 0),

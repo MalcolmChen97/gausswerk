@@ -26,6 +26,7 @@ impl GausswerkApp {
                     }
                 });
                 self.card_opacity_ui(ui);
+                self.selection_color_ui(ui);
                 ui.separator();
                 ui.label(RichText::new("Navigation").strong());
                 self.navigation_ui(ui);
@@ -50,6 +51,29 @@ impl GausswerkApp {
             self.appearance.set_card_opacity(percent / 100.0);
             self.appearance.apply_style(ui.ctx());
         }
+    }
+
+    /// What color shows the selection: the theme's, or one of the user's own.
+    fn selection_color_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let shown = self.appearance.selection_color();
+            let mut rgb = [shown.r(), shown.g(), shown.b()];
+            let button = ui.color_edit_button_srgb(&mut rgb);
+            if button.changed() {
+                let [r, g, b] = rgb;
+                let color = egui::Color32::from_rgb(r, g, b);
+                self.appearance.set_own_selection_color(Some(color));
+            }
+            let label = ui.label("Selection color");
+            button.labelled_by(label.id).on_hover_text(
+                "What's selected in the viewport is shown in this color, in every theme.",
+            );
+            if self.appearance.own_selection_color().is_some()
+                && widgets::reset_button(ui, "Reset Selection color", "the theme's color").clicked()
+            {
+                self.appearance.set_own_selection_color(None);
+            }
+        });
     }
 
     /// How fast the camera moves and turns, and how it follows the mouse.

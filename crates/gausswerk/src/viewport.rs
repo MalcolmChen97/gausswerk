@@ -157,6 +157,8 @@ pub(crate) struct FrameExtras {
     pub paint_preview: Option<gw_core::paint::PaintPreview>,
     /// Don't highlight selected splats (see [`FrameParams::tint_selected`]).
     pub hide_selection: bool,
+    /// See [`FrameParams::selection_color`].
+    pub selection_color: egui::Color32,
     pub layers: Vec<LayerParams>,
     pub selection_transform: Option<glam::Mat4>,
     pub selection_lattice: Option<gw_core::lattice::Lattice>,
@@ -213,6 +215,8 @@ pub(crate) fn viewport_shape(
         shape: offset_shape(request.shape, offset),
         ..request
     });
+    let [r, g, b, _] = extras.selection_color.to_array();
+    let selection_color = glam::Vec3::from([r, g, b].map(f32::from)) / 255.0;
     let scene = SceneFrame {
         view,
         proj,
@@ -221,7 +225,7 @@ pub(crate) fn viewport_shape(
         lighting: extras.lighting,
         pick,
         highlights: extras.face_highlights,
-        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
+        selection_color,
         depth_range: extras.depth_range,
         geometry: extras.geometry,
     };
@@ -245,7 +249,7 @@ pub(crate) fn viewport_shape(
         selection_preview: extras.selection_preview,
         paint_preview: extras.paint_preview,
         tint_selected: !extras.hide_selection,
-        selection_color: gw_render::DEFAULT_SELECTION_COLOR,
+        selection_color,
         only_selected: false,
         rings: settings.rings,
         tint_locked: settings.tint_locked,

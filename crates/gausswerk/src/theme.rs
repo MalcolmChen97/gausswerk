@@ -34,14 +34,20 @@ const FLOATING_GAP: i8 = 8;
 /// The Floating theme's card corners, in points.
 const CARD_RADIUS: u8 = 12;
 
-/// How the app looks (Preferences): its theme, and how see-through the
-/// Floating theme's cards are.
+const MIDNIGHT_ACCENT: Color32 = Color32::from_rgb(64, 196, 220);
+const EMBER_ACCENT: Color32 = Color32::from_rgb(232, 132, 54);
+
+/// How the app looks (Preferences): its theme, how see-through the
+/// Floating theme's cards are, and what color shows the selection.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Appearance {
     pub(crate) theme: Theme,
     /// How opaque the Floating theme's cards are, in
     /// [`Self::CARD_OPACITIES`]; the other themes' panels are opaque.
     card_opacity: f32,
+    /// The user's own color for the selection, in every theme; `None`: the
+    /// theme's.
+    own_selection_color: Option<Color32>,
 }
 
 impl Default for Appearance {
@@ -49,6 +55,7 @@ impl Default for Appearance {
         Self {
             theme: Theme::default(),
             card_opacity: 0.8,
+            own_selection_color: None,
         }
     }
 }
@@ -71,6 +78,23 @@ impl Appearance {
         } else {
             Self::default().card_opacity
         };
+    }
+
+    /// What's selected in the viewport is shown in this color: the user's
+    /// own, or the theme's.
+    pub(crate) fn selection_color(&self) -> Color32 {
+        self.own_selection_color
+            .unwrap_or_else(|| self.theme.selection_color())
+    }
+
+    /// The user's own color for the selection, if they chose one.
+    pub(crate) fn own_selection_color(&self) -> Option<Color32> {
+        self.own_selection_color
+    }
+
+    /// Shows the selection in the user's own color, `None` for the theme's.
+    pub(crate) fn set_own_selection_color(&mut self, color: Option<Color32>) {
+        self.own_selection_color = color;
     }
 
     /// Changes the theme and shows it.
@@ -255,6 +279,20 @@ impl Theme {
         }
     }
 
+    /// What's selected in the viewport is shown in this color: the theme's
+    /// accent where that stands apart from the blue of locked splats and
+    /// faces, which the other themes' accents are too close to once they're
+    /// mixed with a splat's own color. Floating takes a pinker violet than
+    /// its accent; Graphite, Dark and Light, blue themselves, a turquoise.
+    pub(crate) fn selection_color(self) -> Color32 {
+        match self {
+            Self::Floating => Color32::from_rgb(205, 110, 255),
+            Self::Graphite | Self::Dark | Self::Light => Color32::from_rgb(40, 215, 190),
+            Self::Midnight => MIDNIGHT_ACCENT,
+            Self::Ember => EMBER_ACCENT,
+        }
+    }
+
     fn visuals(self, card_opacity: f32) -> Visuals {
         // (window/panel, faint, extreme/input, widget fill, hover, accent)
         let (base, faint, extreme, widget, hover, accent) = match self {
@@ -275,7 +313,7 @@ impl Theme {
                 Color32::from_rgb(13, 16, 23),
                 Color32::from_rgb(36, 43, 58),
                 Color32::from_rgb(48, 57, 76),
-                Color32::from_rgb(64, 196, 220),
+                MIDNIGHT_ACCENT,
             ),
             Self::Ember => (
                 Color32::from_rgb(38, 32, 29),
@@ -283,7 +321,7 @@ impl Theme {
                 Color32::from_rgb(24, 20, 18),
                 Color32::from_rgb(58, 48, 42),
                 Color32::from_rgb(72, 60, 52),
-                Color32::from_rgb(232, 132, 54),
+                EMBER_ACCENT,
             ),
         };
         let mut v = Visuals::dark();
@@ -357,6 +395,25 @@ fn floating_visuals(card_opacity: f32) -> Visuals {
 
 #[cfg(test)]
 mod tests {
+    use glam::Vec3;
+    use gw_core::attributes::{lab_distance, oklab};
+
+    use super::Theme;
+
+    /// On a mid-gray splat, every theme's selection looks unlike a locked
+    /// splat (`splat.wgsl` mixes both as here).
+    #[test]
+    fn selection_colors_stand_apart_from_the_locked_tint() {
+        let gray = Vec3::splat(0.5);
+        let locked = oklab(gray.lerp(Vec3::new(0.3, 0.5, 0.9), 0.45));
+        for theme in Theme::ALL {
+            let c = theme.selection_color();
+            let color = Vec3::new(c.r().into(), c.g().into(), c.b().into()) / 255.0;
+            let apart = lab_distance(oklab(gray.lerp(color, 0.6)), locked, 1.0);
+            assert!(apart > 0.1, "{}: {apart}", theme.label());
+        }
+    }
+
     /// The axis colors of number fields match the viewport's axes.
     #[test]
     fn axis_field_colors_match_the_viewport() {

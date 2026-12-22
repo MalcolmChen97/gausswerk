@@ -40,6 +40,8 @@ pub(super) struct Persisted {
     pub(super) theme: Lenient<Theme>,
     /// The Floating theme's cards' ([`crate::theme::Appearance`]).
     pub(super) card_opacity: Lenient<f32>,
+    /// The user's own, as sRGB; `None` inside: the theme's.
+    pub(super) selection_color: Lenient<Option<[u8; 3]>>,
     pub(super) view: Lenient<ViewSettings>,
     /// How new scenes start ([`super::environment::NewScene::up_axis`]): an
     /// index in [`UpAxis::ALL`].
@@ -131,6 +133,7 @@ impl GausswerkApp {
         let Persisted {
             theme,
             card_opacity,
+            selection_color,
             view,
             up_axis,
             fly_speed,
@@ -161,6 +164,10 @@ impl GausswerkApp {
         }
         if let Some(opacity) = card_opacity.0 {
             self.appearance.set_card_opacity(opacity);
+        }
+        if let Some(color) = selection_color.0 {
+            let color = color.map(|[r, g, b]| eframe::egui::Color32::from_rgb(r, g, b));
+            self.appearance.set_own_selection_color(color);
         }
         if let Some(view) = view.0 {
             self.session.shared.view_settings = view;
@@ -206,6 +213,11 @@ impl GausswerkApp {
         Persisted {
             theme: self.appearance.theme.into(),
             card_opacity: self.appearance.card_opacity().into(),
+            selection_color: self
+                .appearance
+                .own_selection_color()
+                .map(|c| [c.r(), c.g(), c.b()])
+                .into(),
             view: self.session.shared.view_settings.clone().into(),
             up_axis: up_axis.unwrap_or(1).into(),
             fly_speed: self.camera.fly_speed.into(),

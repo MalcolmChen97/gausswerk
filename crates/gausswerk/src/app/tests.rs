@@ -332,6 +332,14 @@ fn set_theme(harness: &mut Harness<'_, GausswerkApp>, theme: crate::theme::Theme
     harness.state_mut().appearance.set_theme(&ctx, theme);
 }
 
+/// Shows the selection in yellow, whatever the theme's color, for tests that
+/// tell it by its pixels.
+fn select_in_yellow(harness: &mut Harness<'_, GausswerkApp>) {
+    let yellow = egui::Color32::from_rgb(255, 199, 26);
+    let appearance = &mut harness.state_mut().appearance;
+    appearance.set_own_selection_color(Some(yellow));
+}
+
 /// Makes the tool called `name` the active one.
 fn pick_tool(harness: &mut Harness<'_, GausswerkApp>, name: &str) {
     let app = harness.state_mut();

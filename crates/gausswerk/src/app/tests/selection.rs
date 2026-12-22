@@ -565,6 +565,7 @@ fn surface_depth_limit_keeps_the_brush_on_the_front_grid() {
 #[test]
 fn range_depth_limit_grays_out_what_it_cannot_reach() {
     let mut harness = or_skip!(harness_with(two_grids()));
+    select_in_yellow(&mut harness);
     rail_pick(&mut harness, "Brush Select (Q)");
     harness.step();
     let view = harness.state().camera.view_matrix();
@@ -643,6 +644,7 @@ fn outer_shell_selects_the_inside() {
     use glam::Vec3;
     use gw_core::mesh::{Mesh, MeshScene};
     let mut harness = or_skip!(harness());
+    select_in_yellow(&mut harness);
     // A house with a box inside, both open underneath (10 triangles each).
     let house = open_box(Vec3::new(-1.0, 0.0, -1.0), Vec3::new(1.0, 2.0, 1.0));
     let inside = open_box(Vec3::new(-0.3, 0.7, -0.3), Vec3::new(0.3, 1.3, 0.3));
