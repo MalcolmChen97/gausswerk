@@ -7,13 +7,15 @@
 //! helpers more than one area uses (the harness, input, pixels), which the
 //! areas see through `use super::*`. A helper one area uses stays there.
 
+use std::sync::Arc;
+
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, pos2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use glam::Vec3;
 use gw_core::{
-    DepthLimit, Faces, Layer, LayerChange, LayerContent, NewLayer, SelectionMode, SelectionShape,
-    Splats, faces,
+    Document, Edit, Faces, Layer, LayerChange, LayerContent, NewLayer, SelectionMode,
+    SelectionShape, SplatCloud, Splats, faces,
 };
 use gw_plugin_api::{Job, JobHandle, JobOutcome, JobOutput, StrokeUse, icons};
 use gw_render::{Projection, UpAxis, wgpu};
@@ -21,6 +23,7 @@ use gw_render::{Projection, UpAxis, wgpu};
 use super::persisted::{Persisted, STORAGE_KEY};
 use super::picking::{Pick, PickUse};
 use super::*;
+use crate::loader::{Content, LoadMode, Loaded};
 
 // The macros come before the modules: `macro_rules!` macros are seen only
 // by the code after them (in this file and the modules declared below it),

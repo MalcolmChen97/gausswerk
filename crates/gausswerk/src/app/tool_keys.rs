@@ -5,6 +5,10 @@
 use eframe::egui::{self, Event, Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::{Tool, ToolKey};
 
+use super::shortcuts::{
+    HIDE_PANELS, OPEN, PREFERENCES, SAVE_PROJECT, SAVE_PROJECT_AS, close_shortcut,
+};
+
 /// Runs the tool's `claim_keys`, then gives the key events it took that its
 /// `keys` don't list as claimed back to the app's shortcuts: a key the
 /// Controls window doesn't show as the tool's stays the app's.
@@ -137,17 +141,17 @@ pub(super) fn app_keys() -> Vec<(KeyboardShortcut, String)> {
         (s(Modifiers::COMMAND, Key::Z), "Undo"),
         (s(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z), "Redo"),
         (s(Modifiers::COMMAND, Key::Y), "Redo"),
-        (super::SAVE_PROJECT, "Save Project"),
-        (super::SAVE_PROJECT_AS, "Save Project As"),
-        (super::OPEN, "Open"),
-        (super::HIDE_PANELS, "Hide Panels"),
-        (super::PREFERENCES, "Preferences"),
+        (SAVE_PROJECT, "Save Project"),
+        (SAVE_PROJECT_AS, "Save Project As"),
+        (OPEN, "Open"),
+        (HIDE_PANELS, "Hide Panels"),
+        (PREFERENCES, "Preferences"),
         (super::command_panel::REPEAT, "Repeat the last command"),
         (s(Modifiers::NONE, Key::F1), "Controls"),
         (s(Modifiers::NONE, Key::Escape), "Cancel"),
         (s(Modifiers::NONE, Key::D), "Edit the local axes (held)"),
     ];
-    if let Some(close) = super::close_shortcut() {
+    if let Some(close) = close_shortcut() {
         keys.push((close, "Close"));
     }
     keys.into_iter().map(|(s, n)| (s, n.to_owned())).collect()

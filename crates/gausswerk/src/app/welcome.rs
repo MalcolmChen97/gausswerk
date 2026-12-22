@@ -7,7 +7,8 @@ use eframe::egui;
 use gw_plugin_api::icons;
 
 use super::about::VERSION;
-use super::{GausswerkApp, OPEN, palette};
+use super::shortcuts::OPEN;
+use super::{GausswerkApp, palette};
 
 /// How many files File → Open Recent and the welcome screen list.
 const RECENT_FILES: usize = 8;

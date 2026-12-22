@@ -9,7 +9,7 @@
 use gw_plugin_api::CommandAction;
 
 use super::command_panel::{self, Main};
-use super::*;
+use super::{Asker, GausswerkApp, egui};
 
 impl GausswerkApp {
     /// The main action of the tool `i`, if it's a command with handles,

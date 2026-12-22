@@ -17,6 +17,7 @@ mod files;
 mod folding;
 mod frame;
 mod gpu_sync;
+mod job_end;
 mod jobs;
 mod licenses;
 mod menu_bar;
@@ -33,36 +34,34 @@ mod rail;
 mod readbacks;
 #[cfg(feature = "wasm-plugins")]
 mod sandboxed;
+mod scene;
 mod selecting;
 mod selection_ui;
+mod shortcuts;
 mod toasts;
 mod tool_commands;
 mod tool_keys;
 mod toolbar;
+mod tools;
 #[cfg(feature = "wasm-plugins")]
 mod unload;
 mod viewport_area;
 mod welcome;
 
 use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
 
 use eframe::{egui, egui_wgpu};
 use glam::Mat4;
-use gw_core::environment::HdrImage;
-use gw_core::lighting::LightingSettings;
-use gw_core::{DepthLimit, Document, Edit, SplatCloud, UpAxis};
-use gw_plugin_api::{
-    Answer, AppEvent, Asker, CameraMove, Message, Registry, RequestId, ToolAction,
-};
+use gw_core::DepthLimit;
+use gw_plugin_api::{Answer, Asker, CameraMove, Message, Registry, RequestId, ToolAction};
 use gw_render::{
     FaceSubset, GpuSplats, GridRenderer, OrbitCamera, SceneRenderer, SplatRenderer, ViewportTarget,
 };
 use gw_session::{Session, framing};
 
+use self::shortcuts::HIDE_PANELS;
 use self::toasts::Notice;
-use crate::lighting;
-use crate::loader::{Content, FileResult, LoadMode, Loaded, Loader};
+use crate::loader::Loader;
 use crate::theme::{Appearance, Theme};
 use crate::viewport::{Navigation, ViewportResources};
 use crate::walk::Walk;
@@ -154,45 +153,6 @@ struct ToolChoice {
 const MIN_FOV_DEGREES: f32 = 10.0;
 const MAX_FOV_DEGREES: f32 = 120.0;
 
-const OPEN: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::O);
-const SAVE_PROJECT: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::S);
-/// Hides the panels, leaving the viewport, or shows them again.
-pub(crate) const HIDE_PANELS: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Space);
-/// Opens Preferences (Edit → Preferences).
-const PREFERENCES: egui::KeyboardShortcut =
-    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Comma);
-const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
-    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
-    egui::Key::S,
-);
-
-/// Closes the scene (File → Close). None on the web: browsers keep Ctrl+W
-/// to close the tab, and the page never sees it.
-fn close_shortcut() -> Option<egui::KeyboardShortcut> {
-    #[cfg(target_arch = "wasm32")]
-    return None;
-    #[cfg(not(target_arch = "wasm32"))]
-    Some(egui::KeyboardShortcut::new(
-        egui::Modifiers::COMMAND,
-        egui::Key::W,
-    ))
-}
-
-/// How a job ended, for [`GausswerkApp::report_job`].
-struct JobEnd {
-    notice: Notice,
-    message: Message,
-    /// What it left out, though it's done.
-    warning: Option<Message>,
-    /// The document's revision after its edit, if it made one.
-    edited: Option<u64>,
-    /// The command whose run it was, by title, if it failed.
-    failed_command: Option<String>,
-}
-
 impl GausswerkApp {
     /// The app with `registry`'s plugins, and the sandboxed ones it finds.
     pub(crate) fn new(
@@ -279,7 +239,7 @@ impl GausswerkApp {
         let opening = std::env::args_os().nth(1);
         #[cfg(not(any(target_arch = "wasm32", test)))]
         if let Some(path) = &opening {
-            loader.load_path(&cc.egui_ctx, path.into(), LoadMode::Open);
+            loader.load_path(&cc.egui_ctx, path.into(), crate::loader::LoadMode::Open);
         }
 
         let mut app = Self {
@@ -353,313 +313,6 @@ impl GausswerkApp {
             .splats
             .as_mut()?;
         Some(f(splats, rs))
-    }
-
-    fn receive_files(&mut self) {
-        while let Some(result) = self.loader.poll() {
-            match result {
-                FileResult::Loaded(Ok(loaded)) => {
-                    // Replacing unsaved work waits for the user's answer.
-                    if self.replaces_scene(&loaded) && self.session.has_unsaved_changes() {
-                        self.ask_about_unsaved(project::AfterPrompt::Open(loaded));
-                    } else {
-                        self.apply_loaded(*loaded);
-                    }
-                }
-                FileResult::Saved(Ok(path)) => self.notify(Notice::Done, format!("Saved {path}")),
-                FileResult::ProjectSaved(base, result) => self.project_saved(base, result),
-                // An empty message means the dialog was cancelled.
-                FileResult::Loaded(Err(msg)) | FileResult::Saved(Err(msg))
-                    if msg.text.is_empty() => {}
-                FileResult::Saved(Err(msg)) => self.save_failed(msg),
-                FileResult::Loaded(Err(msg)) => {
-                    log::error!("{msg}");
-                    self.notify(Notice::Error, msg);
-                }
-            }
-        }
-    }
-
-    /// Whether opening `loaded` replaces the scene (rather than adding a
-    /// layer or an environment map).
-    fn replaces_scene(&self, loaded: &Loaded) -> bool {
-        match loaded.content {
-            Content::Environment(_) => false,
-            Content::Project { .. } => true,
-            Content::Splats { .. } | Content::Mesh(_) => {
-                loaded.mode != LoadMode::Import || self.session.document().is_none()
-            }
-        }
-    }
-
-    /// Opens or imports a loaded file.
-    fn apply_loaded(&mut self, mut loaded: Loaded) {
-        let warning = loaded.take_left_out();
-        let import = loaded.mode == LoadMode::Import && self.session.document().is_some();
-        if !import
-            && !matches!(loaded.content, Content::Environment(_))
-            && let Some(path) = &loaded.path
-        {
-            self.remember_file(path.clone());
-        }
-        match loaded.content {
-            // The mip filter is the view's, not the file's: an opened file
-            // sets it, so it doesn't carry over from the last one. Most files
-            // don't say how they were trained, and those are mostly standard
-            // 3DGS, which the filter makes look thin.
-            Content::Splats { cloud, antialiased } => {
-                if import {
-                    // The other layers keep it as they had it, unless the
-                    // file needs it.
-                    self.session.shared.view_settings.mip_filter |= antialiased;
-                    self.import_layer(loaded.name, cloud);
-                } else {
-                    self.session.shared.view_settings.mip_filter = antialiased;
-                    self.set_cloud(loaded.name, cloud);
-                }
-            }
-            Content::Mesh(file) => {
-                if !import {
-                    self.session.shared.view_settings.mip_filter = false;
-                }
-                self.load_mesh_file(loaded.name, file, import);
-            }
-            Content::Environment(image) => self.load_environment(image, loaded.path),
-            // Projects always replace the scene.
-            Content::Project { scene, native } => {
-                let path = loaded.path.filter(|_| native);
-                self.open_project(loaded.name, path, *scene);
-            }
-        }
-        if let Some(warning) = warning {
-            log::warn!("{warning}");
-            self.notify(Notice::Warning, warning);
-        }
-    }
-
-    /// Replaces the scene with `cloud`.
-    fn set_cloud(&mut self, name: String, cloud: SplatCloud) {
-        let layer_name = files::file_stem(&name).to_owned();
-        self.new_scene(name, Document::new(cloud, layer_name));
-    }
-
-    /// Replaces the scene with `doc`, a file that isn't a project, with the
-    /// environment ([`environment::new_file_lighting`]) and the up axis of
-    /// the scene it replaces.
-    fn new_scene(&mut self, name: String, mut doc: Document) {
-        doc.set_up_axis(self.up_axis());
-        doc.set_lighting(environment::new_file_lighting(self.scene_lighting()));
-        doc.set_environment(self.scene_environment().cloned());
-        self.set_document(name, doc);
-    }
-
-    /// The scene's lighting, as the document has it (or, without one, as a
-    /// new scene would start).
-    pub(super) fn scene_lighting(&self) -> &LightingSettings {
-        self.session
-            .document()
-            .map_or(&self.new_scene.lighting, |doc| doc.lighting())
-    }
-
-    /// Which axis is up, as the document has it (or, without one, as a new
-    /// scene would start).
-    pub(super) fn up_axis(&self) -> UpAxis {
-        self.session
-            .document()
-            .map_or(self.new_scene.up_axis, |doc| doc.up_axis())
-    }
-
-    /// The lighting to draw with: the scene's, or as a section previews it
-    /// while one of its sliders is dragged.
-    pub(super) fn lighting(&self) -> &LightingSettings {
-        self.session
-            .shared
-            .lighting_preview
-            .as_ref()
-            .unwrap_or_else(|| self.scene_lighting())
-    }
-
-    /// The scene's environment map, as the document has it (or, without
-    /// one, as a new scene would start); `None`: the default sky.
-    pub(super) fn scene_environment(&self) -> Option<&Arc<HdrImage>> {
-        self.session
-            .document()
-            .map_or(self.new_scene.environment.as_ref(), |doc| doc.environment())
-    }
-
-    /// Lights the scene with `image`, read from `path` (natively): an undo
-    /// step in the open scene, else how the next one starts. The map the
-    /// last session was lit with, read again at start-up, only starts new
-    /// scenes: a scene opened meanwhile has its own lighting.
-    fn load_environment(&mut self, image: HdrImage, path: Option<std::path::PathBuf>) {
-        let image = Arc::new(image);
-        let reloaded = path.is_some() && self.environment.reloading == path;
-        if reloaded {
-            self.environment.reloading = None;
-        }
-        if let Some(path) = path {
-            self.environment.file = Some((image.id, path));
-        }
-        if reloaded || self.session.document().is_none() {
-            self.toasts.status = format!("Environment: {}", image.name);
-            self.new_scene.environment = Some(image);
-        } else if let Some(why) = self.busy().why_no_edit() {
-            self.notify(
-                Notice::Warning,
-                format!("Didn't load {}. {why}", image.name),
-            );
-        } else {
-            self.toasts.status = format!("Environment: {}", image.name);
-            let environment = Some(image);
-            self.edit("Load Environment", Edit::SetEnvironment { environment });
-        }
-    }
-
-    /// Hands the renderer the scene's environment map when it changed (an
-    /// edit, an undo, another scene).
-    fn sync_environment(&mut self) {
-        let id = self.scene_environment().map(|e| e.id);
-        if self.environment.uploaded == Some(id) {
-            return;
-        }
-        if let Some(rs) = &self.render_state
-            && let Some(res) = rs
-                .renderer
-                .write()
-                .callback_resources
-                .get_mut::<ViewportResources>()
-        {
-            let image = self.scene_environment().map(|e| &**e);
-            res.scene.set_environment(&rs.device, &rs.queue, image);
-            self.environment.uploaded = Some(id);
-        }
-    }
-
-    /// Replaces the scene with `doc`, framing it in view.
-    fn set_document(&mut self, name: String, doc: Document) {
-        if let Some((center, radius)) = framing::scene_sphere(&doc, None) {
-            self.camera.frame_sphere(center, radius);
-        }
-        // Before the new scene is uploaded, so the GPU doesn't hold both.
-        self.forget_scene();
-        self.session.open(name.clone(), doc);
-        self.project.file_name = name;
-        // There's no GPU copy now, so `sync_gpu` uploads all of it.
-        self.sync_gpu();
-    }
-
-    /// Closes the scene, back to the welcome screen, without asking (File →
-    /// Close asks about unsaved changes first: [`Self::close_scene`]).
-    fn clear_scene(&mut self) {
-        self.forget_scene();
-        self.session.close();
-        self.project.file_name.clear();
-        self.toasts.status = "No file open.".into();
-    }
-
-    /// Lets go of what the app keeps about the scene, before another
-    /// replaces it or it's closed: its jobs, GPU copy and what was worked
-    /// out from it. How it's lit is kept, for the next one.
-    fn forget_scene(&mut self) {
-        if let Some(doc) = self.session.document() {
-            self.new_scene.keep_from(doc);
-        }
-        // A job's edit wouldn't fit another scene.
-        self.jobs.cancel();
-        gpu_sync::drop_gpu_copy(self.render_state.as_ref());
-        self.selecting.clear();
-        self.synced = gpu_sync::Synced::default();
-        self.meshes.clear();
-        self.project.path = None;
-    }
-
-    /// The lighting the viewport renders with: the scene's, on the theme's
-    /// background.
-    fn viewport_lighting(&self) -> gw_render::Lighting {
-        let mut lighting = lighting::to_render(self.lighting(), self.camera.up);
-        let (bottom, top) = self.appearance.theme.viewport_background();
-        let srgb = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
-        lighting.background_color = srgb(bottom);
-        lighting.background_top = srgb(top);
-        lighting
-    }
-
-    /// Advances the running job; once it has ended, makes its edit, then
-    /// hands its result back to its plugin. Returns how it ended.
-    fn poll_job(&mut self, ctx: &egui::Context) -> Option<JobEnd> {
-        // A finished job's edit waits until a project save has let go of
-        // the document.
-        if self.session.is_saving() {
-            return None;
-        }
-        // The job running while the open command's run waits for its result
-        // is the run's: noted before it can end.
-        if let (Some(title), false) = (self.command_panel.command(), self.command_panel.applied())
-            && self.command_panel.has_run()
-        {
-            self.jobs.note_command(title);
-        }
-        let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
-        let mut edited = None;
-        if let Some(named) = finished.edit
-            && self.apply_edit(named)
-        {
-            edited = self.session.document().map(|doc| doc.revision());
-        }
-        if let Some(hand_back) = finished.hand_back {
-            hand_back();
-        }
-        Some(JobEnd {
-            notice: finished.notice,
-            message: finished.message,
-            warning: finished.warning,
-            edited,
-            failed_command: finished.failed_command,
-        })
-    }
-
-    /// Says how a job ended: in a toast (with Undo for its edit), or in
-    /// the header of the command panel it ran from. A command's failed run
-    /// shows in its panel too, which then offers to try again; once the
-    /// panel is closed, its toast offers to adjust it. What a job left out is
-    /// a warning after that, its own toast: it stays while the other goes.
-    fn report_job(&mut self, mut end: JobEnd) {
-        let warning = end.warning.take();
-        self.report_end(end);
-        if let Some(warning) = warning {
-            self.toasts.push(Notice::Warning, warning);
-        }
-    }
-
-    /// [`Self::report_job`] but for its warning.
-    fn report_end(&mut self, end: JobEnd) {
-        let failed_here = end
-            .failed_command
-            .as_deref()
-            .is_some_and(|id| self.command_panel.command() == Some(id));
-        if failed_here {
-            self.command_panel.failed = Some(end.message.clone().into());
-        }
-        let toasted = if end.edited.is_none() {
-            // A run that made no edit (a file saved, nothing found to do)
-            // has no result in the document for its panel's header to
-            // read: the panel is set up again, and the toast says it.
-            self.toasts.status.clone_from(&end.message.text);
-            self.toasts.push(end.notice, end.message);
-            true
-        } else {
-            self.toast(end.notice, end.message)
-        };
-        if !toasted {
-            return;
-        }
-        if let Some(revision) = end.edited {
-            self.toasts.offer(toasts::Offer::Undo(revision));
-        } else if let Some(id) = end.failed_command.filter(|_| !failed_here) {
-            let panels = panel_infos(&mut self.registry);
-            let title = column::Page::Panel(id.clone()).title(&panels).to_owned();
-            self.toasts.offer(toasts::Offer::Adjust { id, title });
-        }
     }
 
     /// The top bar, the column and the viewport.
@@ -746,19 +399,6 @@ impl GausswerkApp {
         }
     }
 
-    /// Answers those who asked to hear when a job ends
-    /// ([`gw_plugin_api::Request::JobEnded`]), for each job that has: after
-    /// its edit and hand-back, which [`Self::poll_job`] makes as it ends.
-    fn answer_ended_jobs(&mut self) {
-        let waiting = std::mem::take(&mut self.jobs.waiting);
-        for (handle, asker, id) in waiting {
-            match handle.outcome() {
-                Some(outcome) => self.answer(asker, id, Answer::Job(outcome)),
-                None => self.jobs.waiting.push((handle, asker, id)),
-            }
-        }
-    }
-
     /// Hands `answer` to the tool or panel that asked for it, with an editor
     /// context like a panel's. One for a tool that's no longer active is
     /// dropped ([`gw_plugin_api::Tool::answered`]).
@@ -805,7 +445,7 @@ impl GausswerkApp {
     }
 
     /// Tells every frame hook what happened since the last call
-    /// ([`AppEvent`]).
+    /// ([`AppEvent`](gw_plugin_api::AppEvent)).
     fn deliver_events(&mut self, ctx: &egui::Context) {
         if self.session.events.is_empty() {
             return;
@@ -818,11 +458,6 @@ impl GausswerkApp {
         // `ui`s and `update`s they share state with, which wouldn't come
         // without input otherwise.
         ctx.request_repaint();
-    }
-
-    fn active_tool_mut(&mut self) -> Option<&mut dyn gw_plugin_api::Tool> {
-        let i = self.tool.active?;
-        Some(self.registry.tools_mut()[i].as_mut())
     }
 
     fn frame_scene(&mut self) {
@@ -841,96 +476,6 @@ impl GausswerkApp {
             CameraMove::Look(side) => self.camera.look_from(orientation::direction(side)),
             CameraMove::Go(pose) => self.camera.set_pose(&pose),
         }
-    }
-
-    fn set_tool(&mut self, tool: Option<usize>) {
-        if tool == self.tool.active {
-            return;
-        }
-        // The tool a command with handles goes back to: the one before it,
-        // unless that was one too.
-        if self.command_panel.tool_command() != self.tool.active {
-            self.command_panel.tool_before = self.tool.active;
-        }
-        // A handle on the document, so the tool can read it while borrowed.
-        let doc = self.session.share();
-        if let Some(old) = self.active_tool_mut() {
-            // Apply what the tool had pending rather than lose it; it can be undone.
-            let pending = doc.and_then(|doc| old.take_pending(&doc));
-            old.deactivate();
-            // A stroke the tool won't finish now would keep the selection
-            // busy for good. (A finished one is still read back and applied.)
-            self.selecting.drop_unfinished();
-            if let Some(named) = pending
-                && self.tool_can_edit()
-            {
-                self.apply_edit(named);
-            }
-        }
-        self.tool.active = tool;
-        self.session.shared.active_tool = tool.map(|i| self.registry.tool_id(i));
-        self.session.events.push(AppEvent::ToolChanged {
-            tool: self.session.shared.active_tool.clone(),
-        });
-        if let Some(i) = tool {
-            let tool = &self.registry.tools_mut()[i];
-            if let Some(key) = tool.about().shortcut {
-                self.tool.last_on_key.insert(key, i);
-            }
-        }
-    }
-
-    /// Picks the tool `id` (`EditorContext::set_tool`), or none.
-    fn set_tool_with_id(&mut self, id: Option<&str>) {
-        let Some(id) = id else {
-            self.set_tool(None);
-            return;
-        };
-        match self.registry.tool_with_id(id) {
-            Some(i) => self.set_tool(Some(i)),
-            None => log::warn!("no tool has the id {id:?}: the active tool stays"),
-        }
-    }
-
-    /// The tool a press of `key` (`back`: with Shift) picks among
-    /// `sharing`, the tools on that key in rail order: the next one if one
-    /// of them is active (the previous one with Shift), else the one used
-    /// last.
-    fn tool_on_key(&self, key: egui::Key, sharing: &[usize], back: bool) -> usize {
-        match self
-            .tool
-            .active
-            .and_then(|a| sharing.iter().position(|&i| i == a))
-        {
-            Some(at) => {
-                let n = sharing.len();
-                sharing[if back { (at + n - 1) % n } else { (at + 1) % n }]
-            }
-            None => self
-                .tool
-                .last_on_key
-                .get(&key)
-                .copied()
-                .filter(|i| sharing.contains(i))
-                .unwrap_or(sharing[0]),
-        }
-    }
-
-    /// The tool the app starts on: the tools rail's first selection tool
-    /// (found by its group, as the app doesn't name plugins), or any tool in
-    /// a build without one. `None` only when no tool is registered at all;
-    /// the left button then moves the camera as the middle one does.
-    fn rest_tool(&mut self) -> Option<usize> {
-        let tools = self.registry.tools_mut();
-        let order = rail::tool_order(tools);
-        let select =
-            (order.iter().copied()).find(|&i| tools[i].about().role == gw_plugin_api::Role::Select);
-        select.or(order.first().copied())
-    }
-
-    fn active_tool_name(&mut self) -> Option<String> {
-        let i = self.tool.active?;
-        Some(self.registry.tools_mut()[i].about().name.to_owned())
     }
 
     /// The Range depth limit to show in the viewport: while a selection tool
@@ -1029,124 +574,6 @@ impl GausswerkApp {
             }
             Ok(None) => {}
             Err(e) => self.notify(Notice::Error, e),
-        }
-    }
-
-    fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
-            return;
-        }
-        use egui::{Key, KeyboardShortcut as S, Modifiers as M};
-
-        // The active tool's own keys first, so the app doesn't act on them
-        // too. Not while flying, where the letters move the camera, nor
-        // while the axes editor has the tool's place.
-        let flying = ctx.input(|i| i.pointer.secondary_down());
-        if self.session.document().is_some()
-            && !flying
-            && !self.axes.editing
-            && let Some(tool) = self.active_tool_mut()
-        {
-            tool_keys::claim(ctx, tool);
-        }
-
-        // Copy, paste and the view keys are menu items
-        // (the Clipboard and View Menu plugins), run by `menu_shortcuts`.
-        let shift_cmd = M::COMMAND | M::SHIFT;
-        // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
-        let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
-        if pressed(S::new(shift_cmd, Key::Z)) || pressed(S::new(M::COMMAND, Key::Y)) {
-            self.redo();
-        } else if pressed(S::new(M::COMMAND, Key::Z)) {
-            self.undo();
-        }
-        if pressed(SAVE_PROJECT_AS) {
-            self.save_project(ctx, true);
-        } else if pressed(SAVE_PROJECT) {
-            self.save_project(ctx, false);
-        }
-        if pressed(S::new(M::NONE, Key::F1)) {
-            self.windows.controls ^= true;
-        }
-        if pressed(PREFERENCES) {
-            self.windows.preferences ^= true;
-        }
-        if pressed(HIDE_PANELS) {
-            self.toggle_panels(ctx);
-        }
-        if pressed(command_panel::REPEAT) {
-            self.repeat_command();
-        }
-        if pressed(OPEN) {
-            self.loader.open_dialog(ctx, LoadMode::Open);
-        }
-        // Not while flying, where W moves the camera.
-        if !flying && close_shortcut().is_some_and(pressed) {
-            self.close_scene();
-        }
-        // The folded commands rail's flyout, shown, takes Escape, to close.
-        if !rail::flyout_shown(ctx) && pressed(S::new(M::NONE, Key::Escape)) {
-            // One layer per press: the drag in progress, then the tool's
-            // pending edit (or the axes editor). The tool stays active, as in
-            // Blender or Photoshop.
-            let has_tool = self.axes.editing || self.tool.active.is_some();
-            if self.viewport.press && has_tool {
-                // The tool hears of it in `viewport_ui`, which has its context.
-                self.viewport.press_cancelled = true;
-                // A stroke the tool won't finish would keep the selection busy.
-                self.selecting.drop_unfinished();
-            } else if self.session.shared.transform_settings.edit_axes {
-                self.session.shared.transform_settings.edit_axes = false;
-            } else if self.command_panel.tool_command().is_some() {
-                // A command with handles: as its Cancel, unless a field
-                // being typed in takes it to stop editing.
-                if ctx.memory(|m| m.focused().is_none()) {
-                    self.escape_command_or_page();
-                    ctx.request_repaint();
-                }
-            } else if !self.active_tool_mut().is_some_and(|tool| tool.cancel())
-                // A field being typed in takes it to stop editing.
-                && ctx.memory(|m| m.focused().is_none())
-                && self.escape_command_or_page()
-            {
-                // What the command drew over the viewport goes.
-                ctx.request_repaint();
-            }
-        }
-        // Enter runs the open command, one with a panel or with handles. The
-        // active tool's keys were claimed above: Crop applies with Enter.
-        if self.command_panel.has_command() && pressed(S::new(M::NONE, Key::Enter)) {
-            self.command_panel.apply_key = true;
-        }
-
-        // Letter shortcuts, but not while flying (WASD/QE are movement keys,
-        // Shift and Ctrl change speed), nor with no scene, where the rails
-        // that would show the tool picked are hidden.
-        if flying || self.session.document().is_none() {
-            return;
-        }
-        // Each key with the tools on it, in rail order.
-        let tools = self.registry.tools_mut();
-        let mut keys: Vec<(egui::Key, Vec<usize>)> = Vec::new();
-        for i in rail::tool_order(tools) {
-            let Some(key) = tools[i].about().shortcut else {
-                continue;
-            };
-            match keys.iter_mut().find(|(k, _)| *k == key) {
-                Some((_, sharing)) => sharing.push(i),
-                None => keys.push((key, vec![i])),
-            }
-        }
-        for (key, sharing) in keys {
-            let back = if menus::consume_exact(ctx, S::new(M::NONE, key)) {
-                false
-            } else if sharing.len() > 1 && menus::consume_exact(ctx, S::new(M::SHIFT, key)) {
-                true
-            } else {
-                continue;
-            };
-            let tool = self.tool_on_key(key, &sharing, back);
-            self.set_tool(Some(tool));
         }
     }
 }

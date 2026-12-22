@@ -4,51 +4,60 @@
 // the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
 #![warn(clippy::excessive_nesting)]
 
-pub mod align;
-pub mod attributes;
-pub mod bake;
-pub mod bounds;
+// The document and what it holds.
 pub mod camera_path;
 pub mod capture;
-pub mod cells;
 mod cloud;
-pub mod color;
-mod command;
 pub mod crop;
 mod dirty;
 mod document;
-mod edit;
-pub mod encoding;
 pub mod environment;
-pub mod faces;
-pub mod kdtree;
-pub mod lattice;
 pub mod layer;
 pub mod lighting;
 pub mod measure;
-mod merge;
 pub mod mesh;
-mod morton;
-pub mod paint;
-pub mod parallel;
 pub mod plugin_data;
-pub mod primitive;
-pub mod progress;
-pub mod sampling;
 pub mod saved_view;
-pub mod scene_geometry;
+mod state;
+mod up_axis;
+
+// Changing it: edits as data, and the commands that make and undo them.
+mod command;
+mod edit;
+pub mod lattice;
+mod merge;
+pub mod paint;
 pub mod scene_setup;
-mod selection;
 mod set_splats;
-mod sh;
 pub mod sh_bands;
 pub mod soft;
-mod state;
 mod tint;
 pub mod transform;
 mod undo_check;
-mod up_axis;
+
+// Selecting splats and faces.
+pub mod attributes;
+pub mod faces;
+mod selection;
+
+// Making splats, and what the renderer and jobs are handed.
+pub mod bake;
+pub mod primitive;
+pub mod scene_geometry;
 pub mod views;
+
+// Maths, encodings and loops the rest builds on.
+pub mod align;
+pub mod bounds;
+pub mod cells;
+pub mod color;
+pub mod encoding;
+pub mod kdtree;
+mod morton;
+pub mod parallel;
+pub mod progress;
+pub mod sampling;
+mod sh;
 
 /// The maths this crate shares with sandboxed plugins (medians, planes,
 /// covariances, ...).

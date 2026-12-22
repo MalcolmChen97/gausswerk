@@ -7,10 +7,10 @@ use eframe::egui::{self, Key, KeyboardShortcut, Modifiers};
 use gw_plugin_api::icons;
 use gw_plugin_kit::widgets;
 
-use super::{
-    GausswerkApp, HIDE_PANELS, OPEN, PREFERENCES, SAVE_PROJECT, SAVE_PROJECT_AS, Theme,
-    close_shortcut,
+use super::shortcuts::{
+    HIDE_PANELS, OPEN, PREFERENCES, SAVE_PROJECT, SAVE_PROJECT_AS, close_shortcut,
 };
+use super::{GausswerkApp, Theme};
 use crate::loader::LoadMode;
 
 /// Why a command that needs a scene is greyed out.

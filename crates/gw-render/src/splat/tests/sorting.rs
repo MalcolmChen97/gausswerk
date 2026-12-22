@@ -2,6 +2,7 @@
 //! apart, the split plane's sides, and equal depths in index order.
 
 use super::*;
+use crate::splat::draw::{DRAW_CHUNKS, draw_offset};
 
 /// Uploads splats along a line and checks the GPU order is back to front.
 #[test]

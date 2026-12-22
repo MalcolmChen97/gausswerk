@@ -12,15 +12,20 @@
 //! compiled-in plugin makes is one a sandboxed plugin can ask for. The
 //! app's conventions test lists each type with its counterpart.
 
+mod change_states;
 mod layer_change;
+mod lists;
+mod members;
 
-use std::borrow::Cow;
 use std::fmt;
 use std::sync::Arc;
 
 use glam::Mat4;
 pub use layer_change::LayerChange;
 
+use self::change_states::ChangeStates;
+use self::lists::{set_measurements, set_paths, set_views};
+use self::members::Members;
 use crate::camera_path::{CameraPath, SetPaths};
 use crate::crop::ApplyCrop;
 use crate::environment::HdrImage;
@@ -469,74 +474,6 @@ impl Edit {
             | Self::Deform { .. } => {}
         }
     }
-}
-
-/// The command that makes `new` the document's measurements: `None` if
-/// they're already those.
-fn set_measurements(
-    doc: &Document,
-    name: &str,
-    new: Vec<Measurement>,
-) -> Result<Option<Box<dyn Command>>, EditError> {
-    if !new.iter().all(Measurement::is_valid) {
-        return Err(EditError::Invalid(
-            "a measurement needs finite points: two or more, or a plane and a target",
-        ));
-    }
-    let old = doc.measurements().to_vec();
-    Ok((old != new).then(|| {
-        Box::new(SetMeasurements {
-            name: name.into(),
-            old,
-            new,
-        }) as Box<dyn Command>
-    }))
-}
-
-/// The command that makes `new` the document's camera paths: `None` if
-/// they're already those.
-fn set_paths(
-    doc: &Document,
-    name: &str,
-    new: Vec<CameraPath>,
-) -> Result<Option<Box<dyn Command>>, EditError> {
-    if !new.iter().all(CameraPath::is_valid) {
-        return Err(EditError::Invalid(
-            "a camera path needs a key at least, at times from 0 on in order, \
-             each a valid view",
-        ));
-    }
-    let old = doc.paths().to_vec();
-    Ok((old != new).then(|| {
-        Box::new(SetPaths {
-            name: name.into(),
-            old,
-            new,
-        }) as Box<dyn Command>
-    }))
-}
-
-/// The command that makes `new` the document's saved views: `None` if
-/// they're already those.
-fn set_views(
-    doc: &Document,
-    name: &str,
-    new: Vec<SavedView>,
-) -> Result<Option<Box<dyn Command>>, EditError> {
-    if !new.iter().all(SavedView::is_valid) {
-        return Err(EditError::Invalid(
-            "a view needs a finite eye apart from its target, and a field of view \
-             between 0 and 180°",
-        ));
-    }
-    let old = doc.views().to_vec();
-    Ok((old != new).then(|| {
-        Box::new(SetViews {
-            name: name.into(),
-            old,
-            new,
-        }) as Box<dyn Command>
-    }))
 }
 
 /// Makes and applies the commands for `edit`, named `name`: `Ok(None)` if it
@@ -1013,168 +950,10 @@ fn check_layer(doc: &Snapshot, layer: usize) -> Result<(), EditError> {
     }
 }
 
-/// [`Splats`] checked against a document, for asking which splats it holds.
-enum Members<'a> {
-    Bits(Cow<'a, [u32]>),
-    Selected,
-    /// The unselected splats of this layer.
-    UnselectedIn(u16),
-    Layer(u16),
-}
-
-impl<'a> Members<'a> {
-    fn of(doc: &Snapshot, splats: &'a Splats) -> Result<Self, EditError> {
-        let n = doc.splats().len();
-        Ok(match splats {
-            Splats::Indices(indices) => {
-                let mut words = vec![0u32; n.div_ceil(32)];
-                for &i in indices {
-                    if i as usize >= n {
-                        return Err(EditError::NoSplat(i));
-                    }
-                    words[i as usize / 32] |= 1 << (i % 32);
-                }
-                Self::Bits(Cow::Owned(words))
-            }
-            Splats::Mask(words) => {
-                let past = |w: usize, word: u32| {
-                    let first = w * 32;
-                    (0..32)
-                        .find(|b| word & (1 << b) != 0 && first + b >= n)
-                        .map(|b| (first + b) as u32)
-                };
-                if let Some(bad) = words
-                    .iter()
-                    .enumerate()
-                    .find_map(|(w, &word)| past(w, word))
-                {
-                    return Err(EditError::NoSplat(bad));
-                }
-                Self::Bits(Cow::Borrowed(words))
-            }
-            Splats::All => Self::Layer(active_index(doc)?),
-            Splats::Selected => Self::Selected,
-            Splats::Unselected => Self::UnselectedIn(active_index(doc)?),
-            Splats::Layer(layer) => {
-                if *layer >= doc.layers().len() {
-                    return Err(EditError::NoLayer(*layer));
-                }
-                // Layers are counted in a u16 (`Snapshot::layer_of`).
-                Self::Layer(u16::try_from(*layer).map_err(|_| EditError::NoLayer(*layer))?)
-            }
-        })
-    }
-
-    fn contains(&self, doc: &Snapshot, i: usize) -> bool {
-        match self {
-            Self::Bits(words) => words.get(i / 32).is_some_and(|w| w & (1 << (i % 32)) != 0),
-            Self::Selected => doc.states()[i].is_selected(),
-            Self::UnselectedIn(layer) => {
-                doc.layer_of()[i] == *layer && !doc.states()[i].is_selected()
-            }
-            Self::Layer(layer) => doc.layer_of()[i] == *layer,
-        }
-    }
-}
-
 /// The active layer's index as [`Snapshot::layer_of`] counts layers.
 fn active_index(doc: &Snapshot) -> Result<u16, EditError> {
     let active = doc.active_layer();
     u16::try_from(active).map_err(|_| EditError::NoLayer(active))
-}
-
-impl Faces {
-    fn check(&self, doc: &Snapshot) -> Result<(), EditError> {
-        let layers = doc.layers().len();
-        let bad = match self {
-            Self::Hits(hits) => hits.keys().map(|k| k.layer).find(|&l| l >= layers),
-            Self::Layer(l) => (*l >= layers).then_some(*l),
-            Self::All | Self::Selected | Self::Unselected => None,
-        };
-        bad.map_or(Ok(()), |l| Err(EditError::NoLayer(l)))
-    }
-
-    /// The triangles of `placed` it holds, a bit each as in
-    /// [`faces::FaceBits::words`].
-    fn words(&self, doc: &Snapshot, placed: &Placed<'_>) -> Vec<u32> {
-        let triangles = placed.primitive.triangle_count();
-        let selected = || doc.faces().selected.words(&placed.key, triangles);
-        let all = || vec![!0; triangles.div_ceil(32)];
-        let active = placed.key.layer == doc.active_layer();
-        match self {
-            Self::Hits(hits) => hits.get(&placed.key).cloned().unwrap_or_default(),
-            Self::All if active => all(),
-            Self::Selected => selected(),
-            Self::Unselected if active => selected().iter().map(|w| !w).collect(),
-            Self::All | Self::Unselected => Vec::new(),
-            Self::Layer(layer) if placed.key.layer == *layer => all(),
-            Self::Layer(_) => Vec::new(),
-        }
-    }
-}
-
-/// Sets or clears a state flag on some splats. Setting one deselects them
-/// too, since hidden, locked and deleted splats can't be selected.
-struct ChangeStates {
-    name: String,
-    flag: StateFlags,
-    on: bool,
-    indices: Vec<u32>,
-    /// Their states from before.
-    before: Vec<SplatState>,
-}
-
-impl ChangeStates {
-    /// For the selectable splats among `members` when setting the flag, for
-    /// those that have it (and aren't deleted) when clearing it; `None` if
-    /// there are none.
-    fn new(name: &str, doc: &Snapshot, members: &Members<'_>, change: StateChange) -> Option<Self> {
-        let (flag, on) = change.splat_flag();
-        let states = doc.states();
-        let indices = doc.indices_where(|i| {
-            members.contains(doc, i)
-                && if on {
-                    doc.is_selectable(i)
-                } else {
-                    states[i].has(flag) && !states[i].is_deleted()
-                }
-        });
-        if indices.is_empty() {
-            return None;
-        }
-        let before = indices.iter().map(|&i| states[i as usize]).collect();
-        Some(Self {
-            name: name.into(),
-            flag,
-            on,
-            indices,
-            before,
-        })
-    }
-}
-
-impl Command for ChangeStates {
-    fn name(&self) -> &str {
-        &self.name
-    }
-
-    fn apply(&mut self, doc: &mut Document) {
-        let states = doc.edit_states(&self.indices);
-        for &i in &self.indices {
-            let state = &mut states[i as usize];
-            state.set(self.flag, self.on);
-            if self.on {
-                state.set(SplatState::SELECTED, false);
-            }
-        }
-    }
-
-    fn revert(&mut self, doc: &mut Document) {
-        let states = doc.edit_states(&self.indices);
-        for (&i, &before) in self.indices.iter().zip(&self.before) {
-            states[i as usize] = before;
-        }
-    }
 }
 
 #[cfg(test)]
