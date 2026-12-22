@@ -1,0 +1,349 @@
+use gw_plugin_api::gw_core::{Document, SelectionMode, SplatState, assert_edit_undoes};
+
+use super::*;
+
+fn splats(n: usize) -> Splats {
+    Splats {
+        positions: vec![0.0; 3 * n],
+        scales: vec![0.0; 3 * n],
+        rotations: [2.0, 0.0, 0.0, 0.0].repeat(n),
+        opacities: vec![0.0; n],
+        colors: vec![0.0; 3 * n],
+        sh_rest: Vec::new(),
+    }
+}
+
+fn document(n: usize) -> Document {
+    let mut cloud = SplatCloud::with_capacity(n, 0);
+    for i in 0..n {
+        cloud.positions.push([i as f32, 0.0, 0.0]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(0.0);
+        cloud.sh_dc.push([0.0; 3]);
+    }
+    Document::new(cloud, "test")
+}
+
+/// A turned lattice around splats 0 to 9 of [`document`], a corner
+/// moved.
+fn bent_lattice() -> Lattice {
+    let mut lattice = Lattice::around(
+        Vec3::new(0.0, -1.0, -1.0),
+        Vec3::new(9.0, 1.0, 1.0),
+        Quat::from_rotation_z(0.25),
+        [3, 2, 2],
+        Interpolation::Linear,
+    );
+    lattice.points[0] += Vec3::Y;
+    lattice
+}
+
+fn labeled(label: &str, edit: Edit) -> Labeled {
+    Labeled {
+        label: label.into(),
+        edit,
+    }
+}
+
+#[test]
+fn values_are_checked_and_rotations_normalized() {
+    let values = checked(splats(2), 2, 0, true).unwrap();
+    assert_eq!(values.rotations.unwrap()[1], [1.0, 0.0, 0.0, 0.0]);
+    let nan = Splats {
+        opacities: vec![0.0, f32::NAN],
+        ..splats(2)
+    };
+    assert!(checked(nan, 2, 0, true).unwrap_err().contains("finite"));
+    let zero = Splats {
+        rotations: vec![0.0; 8],
+        ..splats(2)
+    };
+    assert!(checked(zero, 2, 0, true).unwrap_err().contains("zero"));
+    // Kept lists may be empty, unless every one must be there.
+    let some = Splats {
+        positions: Vec::new(),
+        ..splats(2)
+    };
+    assert!(
+        checked(some.clone(), 2, 0, false)
+            .unwrap()
+            .positions
+            .is_none()
+    );
+    assert!(checked(some, 2, 0, true).is_err());
+    let rest = Splats {
+        sh_rest: vec![0.0; 9],
+        ..splats(2)
+    };
+    assert!(checked(rest, 2, 9, false).unwrap_err().contains("(9 each)"));
+}
+
+#[test]
+fn indices_past_the_end_are_left_out_with_their_values() {
+    let values = SplatValues {
+        opacities: Some(vec![1.0, 2.0, 3.0]),
+        sh_rest: Some((0..27).map(|k| k as f32).collect()),
+        sh_rest_count: 9,
+        ..SplatValues::default()
+    };
+    let (indices, values) = rows_within(vec![4, 9, 2], values, 5);
+    assert_eq!(indices, [4, 2]);
+    assert_eq!(values.opacities.unwrap(), [1.0, 3.0]);
+    let rest = values.sh_rest.unwrap();
+    assert_eq!(rest.len(), 18);
+    assert_eq!(rest[9], 18.0, "the third splat's row");
+    assert_eq!(within(vec![0, 7, 3], 4), [0, 3]);
+}
+
+#[test]
+fn a_calls_edits_are_one_step_named_by_its_one_edit_or_the_call() {
+    let hide = || {
+        labeled(
+            "Hide",
+            Edit::SetStates {
+                splats: Which::Indices(vec![0]),
+                change: Change::Hide,
+            },
+        )
+    };
+    let select = || {
+        labeled(
+            "Select",
+            Edit::Select {
+                splats: Which::Indices(vec![0, 1, 3]),
+                mode: SelectionMode::Add,
+            },
+        )
+    };
+    let one = outcome("Tool", Vec::new(), vec![hide()]);
+    assert_eq!(one.edit, Some(hide()));
+    let both = outcome("Tool", Vec::new(), vec![hide(), select()])
+        .edit
+        .unwrap();
+    assert_eq!(both.label, "Tool");
+    assert_eq!(both.edit, Edit::Batch(vec![hide().edit, select().edit]));
+}
+
+/// Each kind of edit `editing` makes crosses to a worker apart and back
+/// as it was.
+#[cfg(wire)]
+#[test]
+fn edits_cross_as_bytes_whole() {
+    use crate::wire::{decode, encode};
+    for edit in every_kind_of_edit() {
+        let edit = labeled("Label", edit);
+        let back: Labeled = decode(&encode(&edit)).unwrap();
+        assert_eq!(back, edit);
+    }
+}
+
+/// An edit of each kind `editing` makes, some kinds with more than one
+/// of their variants.
+#[cfg(wire)]
+fn every_kind_of_edit() -> Vec<Edit> {
+    use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
+
+    let values = SplatValues {
+        opacities: Some(vec![1.0, 2.0]),
+        sh_rest: Some(vec![0.5; 18]),
+        sh_rest_count: 9,
+        ..SplatValues::default()
+    };
+    vec![
+        Edit::SetStates {
+            splats: Which::Indices(vec![3, 1]),
+            change: Change::Unlock,
+        },
+        Edit::SetSplats {
+            splats: vec![0, 7],
+            values,
+        },
+        Edit::AddLayer {
+            name: "more".into(),
+            content: NewLayer::Splats(into_cloud(checked(splats(3), 3, 0, true).unwrap(), 3)),
+            settings: Vec::new(),
+            select: true,
+        },
+        Edit::ChangeLayer {
+            layer: 12,
+            change: LayerChange::Visible(true),
+        },
+        Edit::SetPluginData {
+            key: "test/k".into(),
+            layer: Some(12),
+            value: None,
+        },
+        Edit::RemoveLayer { layer: 2 },
+        Edit::DuplicateLayer { layer: 2 },
+        Edit::MoveLayer {
+            layer: 2,
+            target: 0,
+            above: true,
+        },
+        Edit::MergeLayer { src: 2, dst: 1 },
+        Edit::ChangeLayer {
+            layer: 1,
+            change: LayerChange::Name("n".into()),
+        },
+        Edit::ChangeLayer {
+            layer: 1,
+            change: LayerChange::Transform(Trs {
+                translation: Vec3::new(1.0, 2.0, 3.0),
+                rotation: Quat::from_rotation_y(0.5),
+                scale: Vec3::splat(2.0),
+            }),
+        },
+        Edit::ChangeLayer {
+            layer: 1,
+            change: LayerChange::Relit(true),
+        },
+        Edit::ApplyCrop { layer: 1 },
+        Edit::ReduceSh { layer: 1, keep: 2 },
+        Edit::MoveScene {
+            scene_move: SceneMove {
+                rotation: Quat::from_rotation_x(0.25),
+                scale: 2.0,
+                translation: Vec3::Y,
+            },
+        },
+        Edit::SetUnits {
+            per_meter: Some(3.0),
+        },
+        Edit::SetUpAxis { up: UpAxis::PosZ },
+        Edit::MoveSelection {
+            delta: Mat4::from_translation(Vec3::X),
+            soft: Some(0.5),
+        },
+        Edit::MergeSplats {
+            splats: vec![0, 1, 2],
+            sizes: vec![2, 1],
+            weights: vec![1.0, 0.5, 1.0],
+            merged: into_cloud(checked(splats(2), 2, 0, true).unwrap(), 2),
+        },
+        Edit::Paint {
+            splats: vec![2, 0],
+            weights: vec![0.5, 1.0],
+            paint: Paint {
+                mode: PaintMode::Tint,
+                set_opacity: true,
+                ..Paint::default()
+            },
+        },
+        Edit::Deform {
+            lattice: bent_lattice(),
+        },
+        Edit::Select {
+            splats: Which::Mask(vec![5, 1]),
+            mode: SelectionMode::Intersect,
+        },
+        Edit::Select {
+            splats: Which::Layer(3),
+            mode: SelectionMode::Subtract,
+        },
+        Edit::SetStates {
+            splats: Which::Unselected,
+            change: Change::Lock,
+        },
+        Edit::SetLighting {
+            lighting: LightingSettings {
+                sun: true,
+                sun_color: [1.0, 0.5, 0.25],
+                tone_mapping: 1,
+                ..LightingSettings::default()
+            },
+        },
+        Edit::AddMeasurement {
+            measurement: Measurement {
+                name: "tape".into(),
+                visible: false,
+                kind: MeasureKind::Distance {
+                    points: vec![Vec3::ZERO, Vec3::X],
+                },
+            },
+        },
+        Edit::ChangeMeasurement {
+            index: 2,
+            measurement: Measurement {
+                name: "height".into(),
+                visible: true,
+                kind: MeasureKind::FromPlane {
+                    point: Vec3::ZERO,
+                    normal: Vec3::Y,
+                    targets: vec![Vec3::ONE],
+                },
+            },
+        },
+        Edit::RemoveMeasurement { index: 1 },
+        Edit::Batch(vec![
+            Edit::SetUnits { per_meter: None },
+            Edit::Batch(vec![Edit::RemoveLayer { layer: 0 }]),
+        ]),
+    ]
+}
+
+/// The edits `editing` makes undo and redo cleanly, as every edit does.
+#[test]
+fn edits_undo_cleanly() {
+    let doc = || {
+        let mut doc = document(3000);
+        doc.set_flags(&[1], SplatState::LOCKED, true);
+        doc.set_flags(&[2500], SplatState::SELECTED, true);
+        doc
+    };
+    let n = 3000;
+    let set = Splats {
+        positions: (0..3 * n).map(|k| k as f32 * 0.5).collect(),
+        opacities: vec![2.0; n],
+        ..splats(n)
+    };
+    let values = checked(set, n, 0, false).unwrap();
+    let add = Splats {
+        sh_rest: vec![0.5; 1200 * 9],
+        ..splats(1200)
+    };
+    let edits = [
+        Edit::SetStates {
+            splats: Which::Indices((0..3000).collect()),
+            change: Change::Hide,
+        },
+        Edit::SetSplats {
+            splats: (0..3000).collect(),
+            values,
+        },
+        Edit::AddLayer {
+            name: "more".into(),
+            content: NewLayer::Splats(into_cloud(checked(add, 1200, 9, true).unwrap(), 1200)),
+            settings: Vec::new(),
+            select: true,
+        },
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Visible(false),
+        },
+        Edit::SetPluginData {
+            key: "test/k".into(),
+            layer: Some(0),
+            value: Some("v".into()),
+        },
+        Edit::Paint {
+            splats: (0..3000).collect(),
+            weights: vec![0.5; 3000],
+            paint: Paint::default(),
+        },
+        Edit::Deform {
+            lattice: bent_lattice(),
+        },
+        Edit::Select {
+            splats: Which::Unselected,
+            mode: SelectionMode::Set,
+        },
+        Edit::SetStates {
+            splats: Which::Mask(vec![u32::MAX; 3000 / 32]),
+            change: Change::Delete,
+        },
+    ];
+    for edit in edits {
+        assert_eq!(assert_edit_undoes(&mut doc(), edit), Ok(true));
+    }
+}
