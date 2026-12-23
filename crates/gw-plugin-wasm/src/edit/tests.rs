@@ -8,6 +8,7 @@ use gw_plugin_api::gw_core::{
     assert_edit_undoes,
 };
 
+use super::state::EDITS_OR_FILTER;
 use super::*;
 
 fn splats(n: usize) -> Splats {
@@ -51,6 +52,7 @@ fn labeled(label: &str, edit: Edit) -> Labeled {
     Labeled {
         label: label.into(),
         edit,
+        replaces: None,
     }
 }
 
@@ -300,6 +302,83 @@ fn a_previews_edits_are_kept_apart_from_those_made() {
     });
     assert_eq!(state.edits, [labeled("Lock", lock(0))]);
     assert_eq!(state.preview, Some(vec![hide(0)]));
+}
+
+/// A `replace-step` keeps its key, also when it has no edits (it takes back
+/// the last one) or is made one with others.
+#[test]
+fn a_replaced_step_keeps_its_key() {
+    let mut state = EditState::open_with(usize::MAX);
+    state.replace_step(7, "Lock".into()).unwrap();
+    assert!(state.open_step("Inside".into()).is_err());
+    assert!(state.check_made("commit-transform").is_err());
+    state.push("Part".into(), lock(0)).unwrap();
+    state.close_step();
+    state.replace_step(8, "Nothing".into()).unwrap();
+    state.close_step();
+    let cancelled = state.replace_step(9, "Cancelled".into()).unwrap();
+    state.push("Part".into(), lock(1)).unwrap();
+    state.cancel_step(cancelled).unwrap();
+    let replacing = |label: &str, edit, key| Labeled {
+        replaces: Some(key),
+        ..labeled(label, edit)
+    };
+    let made = [
+        replacing("Lock", lock(0), 7),
+        replacing("Nothing", Edit::Batch(Vec::new()), 8),
+    ];
+    assert_eq!(state.edits, made);
+
+    let one = together(
+        "Both",
+        vec![labeled("First", lock(1)), replacing("Lock", lock(0), 7)],
+    );
+    let both = Edit::Batch(vec![lock(1), lock(0)]);
+    assert_eq!(one, Some(replacing("Both", both, 7)));
+}
+
+/// A `select-by-filter` asked for in a `replace-step` is that step, which
+/// then takes no edits; cancelled, it isn't asked for.
+#[test]
+fn a_filter_in_a_replaced_step_is_the_step() {
+    let filter = |state: &mut EditState| {
+        let shader = Shader {
+            source: "s".repeat(20),
+            params: Vec::new(),
+        };
+        state.push_filter(shader, SelectionMode::Add, "Filter".into())
+    };
+    // Room for one filter and its label.
+    let mut state = EditState::open_with(30);
+    let cancelled = state.replace_step(7, "Step".into()).unwrap();
+    filter(&mut state).unwrap();
+    assert_eq!(filter(&mut state), Err(EDITS_OR_FILTER.into()));
+    assert_eq!(
+        state.push("Lock".into(), lock(0)),
+        Err(EDITS_OR_FILTER.into())
+    );
+    state.cancel_step(cancelled).unwrap();
+    assert!(state.actions().is_empty());
+
+    state.replace_step(7, "Step".into()).unwrap();
+    filter(&mut state).unwrap();
+    state.close_step();
+    assert!(state.edits.is_empty());
+    let asked = state.actions();
+    let [
+        Action::SelectByFilter {
+            label, replaces, ..
+        },
+    ] = asked
+    else {
+        panic!("one filter, not {asked:?}");
+    };
+    assert_eq!((label.as_str(), *replaces), ("Step", Some(7)));
+
+    let mut state = EditState::open_with(usize::MAX);
+    state.replace_step(7, "Step".into()).unwrap();
+    state.push("Lock".into(), lock(0)).unwrap();
+    assert_eq!(filter(&mut state), Err(EDITS_OR_FILTER.into()));
 }
 
 fn lock(splat: u32) -> Edit {

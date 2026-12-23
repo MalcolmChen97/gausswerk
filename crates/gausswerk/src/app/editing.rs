@@ -4,7 +4,7 @@
 
 use glam::Mat4;
 use gw_core::{Edit, EditError, Named};
-use gw_plugin_api::{ActiveObject, Busy};
+use gw_plugin_api::{ActiveObject, Busy, StepKey};
 use gw_session::Refused;
 
 use super::{GausswerkApp, Notice};
@@ -16,6 +16,14 @@ impl GausswerkApp {
         let name = named.name.clone();
         let made = self.session.apply(named);
         self.report_edit(&name, made)
+    }
+
+    /// Applies an edit in place of the last one made with `key` (see
+    /// [`gw_session::Session::replace`]), and says why if it can't be.
+    pub(super) fn replace_edit(&mut self, key: StepKey, named: Named) {
+        let name = named.name.clone();
+        let made = self.session.replace(key, named);
+        self.report_edit(&name, made);
     }
 
     /// [`Self::apply_edit`] if edits can run now; else the instructions

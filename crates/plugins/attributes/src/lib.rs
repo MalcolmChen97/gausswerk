@@ -18,8 +18,7 @@ use gw_core::attributes::{
 use gw_core::{SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::{
-    EditorContext, Panel, PanelAbout, PanelKind, Role, SelectionKey, SelectionStep, glam, gw_core,
-    icons,
+    EditorContext, Panel, PanelAbout, PanelKind, Role, SelectionStep, StepKey, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets;
 use gw_plugin_kit::widgets::format_count;
@@ -61,7 +60,7 @@ pub struct AttributePanel {
     references: References,
     mode: SelectionMode,
     /// The panel's selection operation: changes replace its last result.
-    key: SelectionKey,
+    key: StepKey,
     /// The rules changed this frame (select again), or a range is being
     /// dragged (preview).
     changed: bool,
@@ -79,7 +78,7 @@ impl Default for AttributePanel {
             rules: Vec::new(),
             references: References::default(),
             mode: SelectionMode::Set,
-            key: SelectionKey::new(),
+            key: StepKey::new(),
             changed: false,
             dragging: false,
             previewing: false,
@@ -466,7 +465,7 @@ impl Panel for AttributePanel {
                         )
                         .clicked()
                     {
-                        self.key = SelectionKey::new();
+                        self.key = StepKey::new();
                         self.changed = true;
                     }
                     if ui.button("Clear rules").clicked() {

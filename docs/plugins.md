@@ -329,8 +329,9 @@ Read these for more:
   `source_at` gives a splat's source), unless the renderer had no room for a cell per
   pixel.
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
-  `SelectionKey` replaces the last selection instead of adding an undo step (the
-  attribute panel, Select Similar).
+  `StepKey` replaces the last selection instead of adding an undo step (the
+  attribute panel, Select Similar), and `ctx.replace_edit(key, named)` does it for any
+  other edit.
 - **Pending edits with steps of their own**: a tool can undo its own steps before
   applying (`undo`/`redo`) and hand an unfinished edit over when the user switches tools
   (`take_pending`, an edit made against the document it's given): `crates/plugins/lattice`,
@@ -558,6 +559,12 @@ you hand it over in. One made against a document that an undo has since cut shor
 turned away rather than applied to the wrong splats. An edit worked out from an earlier
 frame's document (an answer that took a while) goes with that document's revision:
 `ctx.edit_named(Named::new(name, edit, &earlier))`, so the same check covers it.
+
+An edit made again with other settings, as a slider moves, stays one undo step with
+`ctx.replace_edit(key, named)`: the last one made with that `StepKey` is undone first, if
+nothing has changed the document since. Keep a key per operation and take a new one
+(`StepKey::new()`) for the next. The document you read has the last one in it, but the edit
+is made without it: name only what was there before it.
 
 Deleting only sets a flag; deleted splats are dropped when the file is saved, which
 keeps undo cheap.
@@ -1142,6 +1149,13 @@ ones, or a layer's.
   `cancel` takes its edits back. The Layers panel lists the layers as the app's Layers
   panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
   Apply Crop where a crop is on (the layer's `cropped`).
+- **A result made again** (the Brightness panel's sliders, in `brightness.rs`): a step opened
+  with `replace-step` and a number of the plugin's choosing replaces the last one opened with
+  that number, if nothing has changed the document since, so a slider that selects at each
+  move leaves one undo step, and Delete or any other command acts on what's selected
+  meanwhile. Another number starts the next. The edits are made on the document as it was
+  before the last step, while the call reads it with that step in it. A `select-by-filter`
+  asked for in one, alone, is replaced the same way.
 - **New layers** (`mesh_layers.rs`, and Add Axis Splats in `edits.rs`): `add-layer` adds splats
   and `add-mesh-layer` meshes, each as a `new-layer` says: a name, and where it is, its
   settings and its crop if they're set. The meshes are built in a `mesh-builder` of the

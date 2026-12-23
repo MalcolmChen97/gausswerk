@@ -8,8 +8,8 @@ use std::sync::{Arc, mpsc};
 
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::gw_core::{Document, Named, ShaderColors};
-use gw_plugin_api::{EditorContext, JobHandle, RunState};
+use gw_plugin_api::gw_core::{Base, Document, Named, SelectionShape, ShaderColors, ShaderFilter};
+use gw_plugin_api::{EditorContext, JobHandle, RunState, SelectionStep, StepKey};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimitsBuilder;
 #[cfg(not(wcmp))]
@@ -26,6 +26,7 @@ use crate::bindings::exports::gausswerk::plugin::{
 use crate::calls::Calls;
 #[cfg(not(wcmp))]
 use crate::deadline;
+use crate::edit::Labeled;
 use crate::engine::{HostResult, Resource, ResourceTable, Store};
 use crate::host::{Lent, LentDocument, State};
 use crate::registry::{Change, Looks, MenuLook, ToolLook, ToolSpec};
@@ -34,7 +35,7 @@ use crate::seen::Seen;
 use crate::ticks;
 use crate::viewport::{Camera, Mark};
 use crate::widget::{Event, Widget};
-use crate::{Action, Limits, allowing, apply_gpu, shader_colors};
+use crate::{Action, Limits, allowing, shader_colors, shader_parts};
 
 mod menu_calls;
 mod panel_calls;
@@ -295,6 +296,9 @@ pub(crate) struct Instance {
     /// context they're set with. Set by the frame hook, the hook's would
     /// stay.
     pub(crate) panel_colors: RefCell<BTreeMap<String, Option<ShaderColors>>>,
+    /// The key of the last `replace-step` made: the plugin's, and the app's
+    /// for it ([`Self::step_key`]).
+    pub(crate) step_key: Cell<Option<(u64, StepKey)>>,
     pub(crate) previews: crate::preview::Previews,
     pub(crate) tint: crate::tint::Tint,
 }
@@ -578,6 +582,54 @@ impl Instance {
         }
     }
 
+    /// Asks for `edit`, made on `base`, as its step says.
+    pub(crate) fn make(&self, edit: Labeled, base: Base, ctx: &mut EditorContext<'_>) {
+        let Labeled {
+            label: name,
+            edit,
+            replaces,
+        } = edit;
+        let named = Named { name, edit, base };
+        match replaces {
+            Some(key) => ctx.replace_edit(self.step_key(key), named),
+            None => ctx.edit_named(named),
+        }
+    }
+
+    /// The app's key for the plugin's `key`. Only the last is kept: a step is
+    /// replaced only while it's the last thing that changed the document.
+    fn step_key(&self, key: u64) -> StepKey {
+        let kept = self.step_key.get().filter(|(of, _)| *of == key);
+        let (_, step) = kept.unwrap_or_else(|| (key, StepKey::new()));
+        self.step_key.set(Some((key, step)));
+        step
+    }
+
+    /// Does what a GPU action (`select-by-filter`, `set-splat-colors`) asks.
+    /// Also for those a job or a tool's hits asked for, done once their edit
+    /// is made (see `edit::Outcome`). Other actions are left to the caller.
+    pub(crate) fn apply_gpu(&self, action: Action, ctx: &mut EditorContext<'_>) {
+        match action {
+            Action::SelectByFilter {
+                shader,
+                mode,
+                label,
+                replaces,
+            } => {
+                let (source, params) = shader_parts(shader);
+                let filter = ShaderFilter { source, params };
+                ctx.select(SelectionStep {
+                    mode,
+                    label: Some(label),
+                    amend: replaces.map(|key| self.step_key(key)),
+                    ..SelectionStep::new(SelectionShape::Shader(Arc::new(filter)))
+                });
+            }
+            Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
+            Action::SetFaceTint(_) | Action::Status(_) | Action::Warn(_) => {}
+        }
+    }
+
     /// Does what a call asked for: its edits, each an undo step of its own,
     /// then its GPU work and status, then what it asked of the app, then
     /// the job it started, if any; and says whether it started one. Its
@@ -591,17 +643,13 @@ impl Instance {
             base,
             ..
         } = reply;
-        for crate::edit::Labeled { label, edit } in edits {
-            ctx.edit_named(Named {
-                name: label,
-                edit,
-                base,
-            });
+        for edit in edits {
+            self.make(edit, base, ctx);
         }
         for action in actions {
             match action {
                 Action::Status(message) => ctx.say(message),
-                gpu => apply_gpu(gpu, ctx),
+                gpu => self.apply_gpu(gpu, ctx),
             }
         }
         for request in requests {

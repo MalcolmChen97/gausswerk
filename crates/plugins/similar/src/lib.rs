@@ -17,7 +17,7 @@ use gw_core::attributes::{Sample, Similarity};
 use gw_core::{Document, Named, SelectionMode, SelectionShape};
 use gw_plugin_api::egui::{self, Stroke};
 use gw_plugin_api::{
-    EditorContext, Role, SelectionKey, SelectionStep, SharedOptions, StrokeResult, StrokeUse, Tool,
+    EditorContext, Role, SelectionStep, SharedOptions, StepKey, StrokeResult, StrokeUse, Tool,
     ToolAbout, ToolContext, glam, gw_core, icons,
 };
 use gw_plugin_kit::widgets::{self, to_color32};
@@ -77,7 +77,7 @@ struct Sampling {
 struct LastPick {
     sample: Sample,
     mode: SelectionMode,
-    key: SelectionKey,
+    key: StepKey,
     up: Vec3,
 }
 
@@ -283,7 +283,7 @@ impl Tool for SimilarSelect {
             let last = LastPick {
                 sample,
                 mode,
-                key: SelectionKey::new(),
+                key: StepKey::new(),
                 up: ctx.camera().up_frame * Vec3::Y,
             };
             ctx.select(self.select_step(&last, true));

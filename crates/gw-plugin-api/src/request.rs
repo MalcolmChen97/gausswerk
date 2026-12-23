@@ -31,9 +31,9 @@ pub struct SelectionStep {
     /// Lets a selection made again with other settings replace its earlier
     /// result rather than pile up in the undo history ("adjust last
     /// operation"): when a stroke with a key begins and the last edit is the
-    /// selection made with that key (nothing changed since), that edit is
+    /// one made with that key (nothing changed since), that edit is
     /// undone first, so the new one starts from the selection it started from.
-    pub amend: Option<SelectionKey>,
+    pub amend: Option<StepKey>,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
     /// frames while the stroke lasts ([`crate::StrokeResult::LiveHits`]),
     /// for what it previews. Read at each step: a stroke stops asking once
@@ -61,12 +61,13 @@ impl SelectionStep {
     }
 }
 
-/// Identifies one selection operation across re-runs; see
-/// [`SelectionStep::amend`].
+/// Identifies one operation across re-runs, each an undo step that replaces
+/// the one before: a selection ([`SelectionStep::amend`]) or an edit
+/// ([`crate::EditorContext::replace_edit`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SelectionKey(u64);
+pub struct StepKey(u64);
 
-impl SelectionKey {
+impl StepKey {
     /// A key no other operation has.
     #[expect(
         clippy::new_without_default,

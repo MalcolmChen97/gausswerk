@@ -416,6 +416,93 @@ fn a_sandboxed_plugins_panel_previews_and_selects_in_the_app() {
     assert!(pixels_near(&mut harness, red) <= before + 20);
 }
 
+/// A sandboxed panel's sliders that make a selection again
+/// (`editing.replace-step`): one undo step however often they move, by the
+/// plugin's own edits and by a GPU filter, adding to what was selected
+/// before, until something else changes the document.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_panels_sliders_replace_their_selection_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Brighter from the first splat to the last, by a gray level each.
+    let mut cloud = grid_cloud();
+    let total = cloud.len();
+    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = [(i as f32 / total as f32 - 0.5) * 3.0; 3];
+    }
+    let mut harness = or_skip!(harness_with(cloud));
+    register_wasm_example(harness.state_mut(), component);
+    // The brightest splat, selected before.
+    let brightest = total - 1;
+    let select = Edit::Select {
+        splats: gw_core::Splats::Indices(vec![brightest as u32]),
+        mode: SelectionMode::Set,
+    };
+    harness.state_mut().edit("Select One", select);
+    harness
+        .state_mut()
+        .show_panel("gausswerk.example/brightness");
+    step_answered(&mut harness, 2);
+    harness.get_by_label("Measure").click();
+    step_answered(&mut harness, 12);
+
+    // The slider on the line below its label.
+    let slide = |harness: &mut Harness<'_, GausswerkApp>, label: &str, to: f32| {
+        let below = harness.get_by_label(label).rect().bottom();
+        let sliders = harness.get_all_by_role(egui::accesskit::Role::Slider);
+        let rect = sliders
+            .map(|s| s.rect())
+            .filter(|r| r.center().y > below - 12.0)
+            .min_by(|a, b| a.top().total_cmp(&b.top()))
+            .expect("a slider");
+        let at = |t: f32| pos2(rect.left() + t * rect.width(), rect.center().y);
+        drag(harness, at(0.5), at(to));
+        step_answered(harness, 4);
+        settle(harness);
+        step_answered(harness, 2);
+    };
+    let names = |harness: &Harness<'_, GausswerkApp>| -> Vec<String> {
+        let names = harness.state().session.history().done_names();
+        names.map(str::to_owned).collect()
+    };
+    let by_slider = "Select by Brightness";
+    slide(&mut harness, "Darkest %", 0.2);
+    let few = doc(&harness).selected_count();
+    assert!((1..total / 2).contains(&few), "{few}");
+    assert!(doc(&harness).is_selected(0) && doc(&harness).is_selected(brightest));
+    assert_eq!(names(&harness), ["Select One", by_slider]);
+    slide(&mut harness, "Darkest %", 0.4);
+    let more = doc(&harness).selected_count();
+    assert!(more > few, "{more} after {few}");
+    slide(&mut harness, "Darkest %", 0.2);
+    assert!(
+        doc(&harness).selected_count() < more,
+        "not added to the last"
+    );
+
+    // The filter replaces the other slider's, and that the filter's.
+    slide(&mut harness, "Brighter than", 0.8);
+    assert!(!doc(&harness).is_selected(0) && doc(&harness).is_selected(brightest));
+    assert_eq!(names(&harness), ["Select One", by_slider]);
+    slide(&mut harness, "Darkest %", 0.2);
+    assert!(doc(&harness).is_selected(0) && !doc(&harness).is_selected(brightest - 1));
+    assert_eq!(names(&harness), ["Select One", by_slider]);
+
+    // After another edit, or once it's kept, a step of its own.
+    key(&mut harness, Key::H, Modifiers::NONE);
+    harness.step();
+    let hidden = names(&harness);
+    assert_eq!(hidden.len(), 3, "{hidden:?}");
+    slide(&mut harness, "Darkest %", 0.4);
+    assert_eq!(names(&harness).len(), 4);
+    harness.get_by_label("Keep").click();
+    step_answered(&mut harness, 3);
+    slide(&mut harness, "Brighter than", 0.8);
+    assert_eq!(names(&harness).len(), 5);
+}
+
 /// A plugin dropped on the window is installed: copied into the plugins
 /// folder and asked about, and once allowed, registered at once.
 #[cfg(feature = "wasm-plugins")]

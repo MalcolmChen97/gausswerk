@@ -76,7 +76,7 @@ pub use self::panel::{
 };
 pub use self::registry::{PluginInfo, PluginKey, Registry, Unregistered};
 pub use self::request::{
-    Answer, Asker, Request, RequestId, SelectionKey, SelectionStep, StrokeUse, Values,
+    Answer, Asker, Request, RequestId, SelectionStep, StepKey, StrokeUse, Values,
 };
 pub use self::settings::{
     CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,

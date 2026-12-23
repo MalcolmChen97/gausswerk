@@ -194,7 +194,7 @@ pub fn update(event: &Event) -> Result<(), String> {
 }
 
 /// `indices` as a mask: bit `i % 32` of word `i / 32` for splat `i`.
-fn mask(indices: &[u32]) -> SplatSet {
+pub(crate) fn mask(indices: &[u32]) -> SplatSet {
     let words = indices.iter().max().map_or(0, |&i| i as usize / 32 + 1);
     let mut mask = vec![0u32; words];
     for &i in indices {

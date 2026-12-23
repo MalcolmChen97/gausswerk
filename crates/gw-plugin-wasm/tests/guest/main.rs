@@ -27,8 +27,8 @@ use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
     JobOutput, MeshFormat, Notice, Orientation, OverlayContext, PanelKind, Registry, Request,
     RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
-    StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo,
-    ViewSettings, egui, icons,
+    StepKey, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget,
+    ViewInfo, ViewSettings, egui, icons,
 };
 use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{

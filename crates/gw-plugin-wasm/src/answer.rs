@@ -25,7 +25,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use gw_plugin_api::gw_core::{Base, Document, Named};
+use gw_plugin_api::gw_core::{Base, Document};
 use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 
 use crate::engine::Store;
@@ -33,7 +33,7 @@ use crate::host::State;
 use crate::job::JobRequest;
 use crate::requests::Answered;
 use crate::seen::Seen;
-use crate::{Action, CallError, Instance, app_control, apply_gpu, edit, job};
+use crate::{Action, CallError, Instance, app_control, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
 /// the host while it ran.
@@ -69,15 +69,8 @@ impl Reply {
     /// Makes its edits one undo step named `name` (or the one edit's own,
     /// if there's one).
     pub(crate) fn one_step(&mut self, name: &str) {
-        if self.edits.len() > 1 {
-            let edits = std::mem::take(&mut self.edits);
-            self.edits.push(edit::Labeled {
-                label: name.into(),
-                edit: gw_plugin_api::gw_core::Edit::Batch(
-                    edits.into_iter().map(|e| e.edit).collect(),
-                ),
-            });
-        }
+        let edits = std::mem::take(&mut self.edits);
+        self.edits.extend(edit::together(name, edits));
     }
 
     /// Whether it's for `doc`: not made on a document since closed. Its
@@ -284,12 +277,8 @@ impl Instance {
                         ..
                     } = reply;
                     let done = edit::outcome(&answer.from, actions, edits);
-                    if let Some(edit::Labeled { label, edit }) = done.edit {
-                        ctx.edit_named(Named {
-                            name: label,
-                            edit,
-                            base,
-                        });
+                    if let Some(edit) = done.edit {
+                        self.make(edit, base, ctx);
                     }
                     if let Some(status) = done.status {
                         ctx.say(status);
@@ -297,7 +286,7 @@ impl Instance {
                     // After the edit, as the GPU work is about the
                     // document it leaves.
                     for action in done.gpu {
-                        apply_gpu(action, ctx);
+                        self.apply_gpu(action, ctx);
                     }
                     for request in requests {
                         app_control::apply(request, ctx);
@@ -377,7 +366,7 @@ impl WasmFrameHook {
             // A job's are nobody's in particular: its tint stays.
             (self.instance).keep_tint("", ctx.document(), &mut self.gpu);
             for action in self.gpu.drain(..) {
-                apply_gpu(action, ctx);
+                self.instance.apply_gpu(action, ctx);
             }
         }
     }

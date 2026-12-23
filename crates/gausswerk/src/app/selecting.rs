@@ -12,10 +12,8 @@ use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
-use gw_core::{Base, Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
-use gw_plugin_api::{
-    Answer, Asker, RequestId, SelectionKey, SelectionStep, StrokeResult, StrokeUse,
-};
+use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
+use gw_plugin_api::{Answer, Asker, RequestId, SelectionStep, StepKey, StrokeResult, StrokeUse};
 use gw_render::{Falloff, FinishedStroke, HighlightFaces, SelectionRequest};
 
 use super::frame::DrawnParts;
@@ -29,9 +27,6 @@ pub(super) struct Selecting {
     /// A step of it that a discarded pass couldn't send, for the next pass
     /// (see `act_and_paint`).
     pub(super) unsent: Option<SelectionRequest>,
-    /// The last edit, if it is a selection made with a key (see
-    /// `SelectionStep::amend`): the key and the document as it made it.
-    pub(super) amendable: Option<(SelectionKey, Base)>,
     /// The faces of the last selection stroke, for the next one to reuse.
     pub(super) last_face_stroke: Option<FaceStroke>,
     /// Soft selection's field around the selection, and what it was made
@@ -101,7 +96,7 @@ pub(super) struct PendingSelection {
     /// Its tool gets its hits so far while it goes on
     /// ([`SelectionStep::live`]).
     pub(super) live: bool,
-    pub(super) amend: Option<SelectionKey>,
+    pub(super) amend: Option<StepKey>,
     /// Its last step was sent: the hits are being read back.
     pub(super) finished: bool,
     /// The mesh faces it hits, for a selection (not a tool).
@@ -170,8 +165,11 @@ impl GausswerkApp {
                 StrokeUse::Select => (None, None),
                 StrokeUse::Tool { preview, .. } => (self.tool.active, *preview),
             };
-            if step.amend.is_some() {
-                self.undo_amendable(step.amend);
+            // A selection made again with other settings replaces it.
+            if let Some(key) = step.amend
+                && self.can_edit()
+            {
+                self.session.take_back(key);
             }
             // Attribute and shader filters select splats only,
             // and leave the faces' selection as it is.
@@ -320,7 +318,6 @@ impl GausswerkApp {
         let Some(doc) = self.session.document() else {
             return;
         };
-        self.selecting.amendable = None;
         let made = match pending.tool {
             Some(tool) => {
                 let named = self.registry.tools_mut().get_mut(tool).and_then(|t| {
@@ -379,8 +376,8 @@ impl GausswerkApp {
                 }
             }
         };
-        if made && let (Some(key), Some(doc)) = (pending.amend, self.session.document()) {
-            self.selecting.amendable = Some((key, Base::of(doc)));
+        if made && let Some(key) = pending.amend {
+            self.session.mark_replaceable(key);
         }
         // The next stroke may take its geometry (see `FaceStroke::reusable`).
         self.selecting.last_face_stroke = pending.faces;
@@ -411,19 +408,6 @@ impl GausswerkApp {
         if let Some(t) = self.registry.tools_mut().get_mut(tool) {
             let faces = &faces.unwrap_or_default();
             t.receive(StrokeResult::LiveHits { hits: &hits, faces }, doc);
-        }
-    }
-
-    /// Undoes the last edit if it is the selection made with `key` and
-    /// nothing changed since: a selection made again with other settings
-    /// replaces it (see `SelectionStep::amend`).
-    fn undo_amendable(&mut self, key: Option<SelectionKey>) {
-        let Some((last, made)) = self.selecting.amendable.take() else {
-            return;
-        };
-        let unchanged = self.session.document().map(|doc| Base::of(doc)) == Some(made);
-        if unchanged && self.can_edit() && Some(last) == key {
-            self.session.undo();
         }
     }
 }

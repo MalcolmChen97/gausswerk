@@ -233,6 +233,10 @@ only.
   reference.
 - **Breaking: `TransformTarget` has a field, `soft`**, soft selection's radius if it applies:
   code that builds one sets it (`None` without).
+- **An edit can replace the last one**: `ctx.replace_edit(key, named)` undoes the last one made
+  with `key` first, if nothing has changed the document since, as `SelectionStep::amend`
+  does for a selection.
+- **Breaking: `SelectionKey` is `StepKey`**, as edits have one too: rename it.
 - `gw_core::Preview`: what an edit would change in how the scene is drawn.
 - **Faces marked in a color**: `ctx.tint_faces(tint)` covers a `FaceTint`'s faces in its color for
   a frame, beside the highlight of the selected ones.
@@ -310,6 +314,10 @@ only.
   (`menu-item.set-clipboard`), reads the text pasted (`app-control.pasted`), and any call puts
   text on the clipboard (`app-control.copy-text`).
 - `app-control.show-panel` opens a panel, the plugin's own or another's, by id.
+- **A result made again stays one undo step**: `editing.replace-step` opens a step that takes
+  the place of the last one opened with the same key, if nothing has changed the document
+  since, so a panel's slider can edit or select at each move. It can hold one
+  `select-by-filter` instead of edits.
 - **The view's settings by name**: `app-control.view-setting` and `set-view-setting` read and
   set the grid, rings, projection, SH degree and the rest of how the viewport shows the scene
   (the SDK's `names::view_setting`).

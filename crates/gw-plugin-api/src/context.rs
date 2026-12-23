@@ -22,7 +22,7 @@ use crate::egui::Color32;
 use crate::{
     ActiveObject, Asker, BakeFinish, BakeLightRequest, BakeRequest, CameraFocus, CameraMove,
     FolderJob, Job, JobError, JobHandle, JobOutput, LightingSettings, Progress, Request, RequestId,
-    SelectionSettings, SelectionStep, Span, StrokeUse, TransformSettings, TransformTarget,
+    SelectionSettings, SelectionStep, Span, StepKey, StrokeUse, TransformSettings, TransformTarget,
     ViewImage, ViewJob, ViewRequest, ViewSettings, ViewStream, ViewsOnUi,
 };
 
@@ -129,6 +129,12 @@ impl FaceTint {
 pub enum ToolAction {
     /// Apply an edit through the undo history (see [`EditorContext::edit`]).
     Edit(Named),
+    /// Apply an edit in place of the last one made with `key` (see
+    /// [`EditorContext::replace_edit`]).
+    ReplaceEdit {
+        key: StepKey,
+        named: Named,
+    },
     Select(SelectionStep),
     /// Show what this edit would change this frame, without making it
     /// ([`EditorContext::preview`]).
@@ -587,6 +593,19 @@ impl<'a> EditorContext<'a> {
         // under it.
         if self.busy.preview.is_none() {
             self.actions.push(ToolAction::Edit(named));
+        }
+    }
+
+    /// Asks for an edit, as [`Self::edit_named`], in place of the last one made
+    /// with `key`: if nothing has changed the document since, that one is
+    /// undone first, so an edit made again with other settings stays one undo
+    /// step. It's made on the document without the last one, so what it names
+    /// has to be there without it. If it can't be made, the last one stays. A
+    /// selection made on the GPU does the same with [`SelectionStep::amend`],
+    /// and the two can share a key.
+    pub fn replace_edit(&mut self, key: StepKey, named: Named) {
+        if self.busy.preview.is_none() {
+            self.actions.push(ToolAction::ReplaceEdit { key, named });
         }
     }
 

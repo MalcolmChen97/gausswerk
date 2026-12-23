@@ -1,6 +1,6 @@
 use glam::{Mat4, Quat, Vec3};
 use gw_core::{Edit, SelectionMode, SplatCloud, Splats};
-use gw_plugin_api::{ActiveObject, JobOutcome, JobOutput};
+use gw_plugin_api::{ActiveObject, JobOutcome, JobOutput, StepKey};
 
 use super::*;
 
@@ -212,6 +212,58 @@ fn what_a_plugin_asks_of_the_document_is_done() {
     assert!(left.is_empty());
     let doc = session.document().unwrap();
     assert_eq!((doc.active_layer(), doc.selected_count()), (0, 0));
+}
+
+/// Splat `i` added to the selection, as step "Select" made with `key`.
+fn add_splat(session: &mut Session, key: StepKey, i: u32) -> Vec<ToolAction> {
+    session.run(|ctx| {
+        let (splats, mode) = (Splats::Indices(vec![i]), SelectionMode::Add);
+        let select = Edit::Select { splats, mode };
+        ctx.replace_edit(key, Named::new("Select", select, ctx.document()));
+    })
+}
+
+#[test]
+fn an_edit_replaces_the_last_with_its_key_unless_something_changed() {
+    let mut session = session(4);
+    let selected = |session: &Session| session.document().unwrap().selected_indices();
+    let key = StepKey::new();
+    for i in 0..3 {
+        assert!(add_splat(&mut session, key, i).is_empty());
+        assert_eq!(selected(&session), [i], "on what was there before");
+    }
+    assert_eq!(session.history().done_names().count(), 1);
+
+    // Another key's, then the first's again: neither replaces the other.
+    let other = StepKey::new();
+    add_splat(&mut session, other, 0);
+    assert_eq!(selected(&session), [0, 2]);
+    add_splat(&mut session, key, 1);
+    assert_eq!(selected(&session), [0, 1, 2]);
+    assert_eq!(session.history().done_names().count(), 3);
+
+    // Undone, it's no longer there to replace.
+    assert!(session.undo());
+    add_splat(&mut session, key, 3);
+    assert_eq!(selected(&session), [0, 2, 3]);
+    assert_eq!(session.history().done_names().count(), 3);
+}
+
+#[test]
+fn a_step_stays_when_what_would_replace_it_doesnt_fit() {
+    let mut session = session(4);
+    let key = StepKey::new();
+    add_splat(&mut session, key, 1);
+    let gone = Edit::RemoveLayer { layer: 7 };
+    let named = Named::new("Remove", gone, session.document().unwrap());
+    assert!(session.replace(key, named).is_err());
+    assert_eq!(session.document().unwrap().selected_count(), 1);
+    // And is still the one to replace; an edit of nothing takes it back.
+    let nothing = Edit::Batch(Vec::new());
+    let named = Named::new("Nothing", nothing, session.document().unwrap());
+    assert_eq!(session.replace(key, named), Ok(true));
+    assert_eq!(session.document().unwrap().selected_count(), 0);
+    assert_eq!(session.history().done_names().count(), 0);
 }
 
 #[test]

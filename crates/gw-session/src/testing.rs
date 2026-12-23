@@ -71,6 +71,11 @@ impl Session {
         for action in actions {
             match action {
                 ToolAction::Edit(named) => self.make(named),
+                ToolAction::ReplaceEdit { key, named } => {
+                    let name = named.name.clone();
+                    self.replace(key, named)
+                        .unwrap_or_else(|e| panic!("{name}: {e}"));
+                }
                 ToolAction::CommitTransform { delta, name } => {
                     self.commit_transform(name.as_str(), delta, camera.up_frame)
                         .unwrap_or_else(|e| panic!("{name}: {e}"));

@@ -1566,6 +1566,25 @@ interface editing {
     // a handle kept past the call does nothing. Fails while another is open
     // (steps don't nest) or outside the calls that may edit.
     open-step: func(label: string) -> result<step, string>;
+    // Opens a step as `open-step` does, whose edits replace those of the last
+    // step opened with `key` if nothing has changed the document since: that
+    // one is undone first, so a result made again with other settings (a
+    // slider dragged) stays one undo step. `key` is a number of the plugin's
+    // choosing: the same while the user adjusts one result, another to start
+    // the next (a new pick).
+    //
+    // The call reads the document as the last step left it, but the edits are
+    // made on it as it was before: what they name (a layer, splats) has to be
+    // there without that step, and `add` adds to what was selected before it. A
+    // setting is made with the others of its part (the lighting, a layer's
+    // color) as the call reads them, so with the last step's. If the edits
+    // can't be made, the last step stays.
+    //
+    // Closed without edits, it only takes the last one back; cancelled, it
+    // leaves it. It can hold one `select-by-filter` in place of edits, which
+    // then replaces the last step the same way. `commit-transform` fails while
+    // it's open. Fails as `open-step` does, and in a job.
+    replace-step: func(key: u64, label: string) -> result<step, string>;
     // Opens a step whose edits are shown in the viewport rather than made:
     // the preview of the tool or panel called, in place of its last one. The
     // handle is `open-step`'s, so a drag is one function: the same edits in a
@@ -1672,7 +1691,7 @@ interface selecting {
     select-faces: func(faces: face-set, mode: selection-mode, label: string) -> result<_, string>;
     // Combines the splats `filter` keeps (`fn keep(i: u32) -> bool`) with
     // the selection: GPU work, done after the call's edits, as an undo step
-    // of its own. A filter that doesn't compile keeps none.
+    // of its own, or as the `editing.replace-step` it's asked for in. A filter that doesn't compile keeps none.
     select-by-filter: func(filter: borrow<shader>, mode: selection-mode, label: string) -> result<_, string>;
 }
 

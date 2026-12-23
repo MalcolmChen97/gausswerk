@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gw_core::faces::FaceCounts;
 use gw_core::{Base, Dirty, Document, Edit, EditError, History, Named, StateCounts};
-use gw_plugin_api::{AppEvent, Busy, CameraFocus, EditorContext, ToolAction};
+use gw_plugin_api::{AppEvent, Busy, CameraFocus, EditorContext, StepKey, ToolAction};
 
 pub use self::active::Refused;
 pub use self::shared::Shared;
@@ -32,6 +32,8 @@ pub struct Session {
     history: History,
     /// The document as it was opened, or last saved as a project.
     saved: Option<Base>,
+    /// The last step made with a key, and the document as it left it.
+    replaceable: Option<(StepKey, Base)>,
     /// What happened since the plugins were last told, oldest first. The
     /// session adds what happens to the document; who holds it adds the
     /// rest (another tool picked), and takes them.
@@ -170,6 +172,44 @@ impl Session {
             self.events.push(AppEvent::Edited { name });
         }
         Ok(changed)
+    }
+
+    /// Makes an edit as [`Self::apply`], in place of the last step made with
+    /// `key` if nothing changed since ([`EditorContext::replace_edit`]).
+    /// Whether the document changed.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::apply`]. The step it would have replaced stays then.
+    pub fn replace(&mut self, key: StepKey, named: Named) -> Result<bool, EditError> {
+        let taken_back = self.take_back(key);
+        match self.apply(named) {
+            Ok(made) => {
+                if made {
+                    self.mark_replaceable(key);
+                }
+                Ok(made || taken_back)
+            }
+            Err(e) => {
+                if taken_back && self.redo() {
+                    self.mark_replaceable(key);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// Undoes the last step if it was made with `key` and nothing changed
+    /// the document since. Whether it did.
+    pub fn take_back(&mut self, key: StepKey) -> bool {
+        let made = self.document().map(|doc| (key, Base::of(doc)));
+        made.is_some() && made == self.replaceable && self.undo()
+    }
+
+    /// Notes that the last step was made with `key`, for the next one with it
+    /// to replace.
+    pub fn mark_replaceable(&mut self, key: StepKey) {
+        self.replaceable = self.document().map(|doc| (key, Base::of(doc)));
     }
 
     /// Undoes the last edit. A selection it brings back has its layer active

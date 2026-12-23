@@ -259,7 +259,13 @@ impl From<answer::Reply> for Ran {
 /// warning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
-    SelectByFilter(Shader, SelectionMode, String),
+    SelectByFilter {
+        shader: Shader,
+        mode: SelectionMode,
+        label: String,
+        /// The key of the `replace-step` it is.
+        replaces: Option<u64>,
+    },
     /// None draws the splats as they are again.
     SetSplatColors(Option<Shader>),
     /// Faces of meshes drawn in a display color; none draws them as they are
@@ -669,20 +675,6 @@ fn allowing_tool<R>(
     f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
 ) -> HostResult<R> {
     allowing(store, |store| tool::allowing(store, f))
-}
-
-/// Does what a GPU action (`select-by-filter`, `set-splat-colors`) asks.
-/// Also for those a job or a tool's hits asked for, done once their edit
-/// is made (see `edit::Outcome`). Other actions are left to the caller.
-fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
-    match action {
-        Action::SelectByFilter(shader, mode, label) => {
-            let (source, params) = shader_parts(shader);
-            ctx.select_by_filter(ShaderFilter { source, params }, mode, label);
-        }
-        Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
-        Action::SetFaceTint(_) | Action::Status(_) | Action::Warn(_) => {}
-    }
 }
 
 fn shader_colors(shader: Shader) -> ShaderColors {

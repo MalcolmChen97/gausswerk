@@ -255,6 +255,13 @@ impl GausswerkApp {
                         self.refused_edit();
                     }
                 }
+                ToolAction::ReplaceEdit { key, named } => {
+                    if self.tool_can_edit() {
+                        self.replace_edit(key, named);
+                    } else {
+                        self.refused_edit();
+                    }
+                }
                 ToolAction::Select(step) => {
                     if let Some(step) = self.select_step(ctx, step, &tool_name, None) {
                         previews.selection = Some(step);

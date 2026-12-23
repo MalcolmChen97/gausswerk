@@ -48,8 +48,8 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | lattice | Nothing known | |
 | layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
-| similar | Selections previewed and amended (`SelectionStep::amend`) | design |
-| attributes | An interactive histogram; amended selections | design |
+| similar | A selection by a filter previewed while a value is dragged (`StrokeUse::Preview`) | additive |
+| attributes | An interactive histogram; a selection by a filter previewed | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
@@ -106,15 +106,6 @@ the plugin calling in rather than returning records), before adding a seam:
 4. **Two users first:** the bake, the refine, captures in the document and the project
    format have one each.
 
-### A step made again
-
-Amended selections (Similar, Select by Attributes) aren't previews (`open-preview`): the selection is made, so
-Delete and every other command act on it, and is made again with other settings until
-something else changes the document. That's what a command's Update does too. So it's a third
-way to open a step, after previews, with the same handle: `replace-step(label)`, which takes
-the plugin's last step back first if nothing changed since. `select-by-filter` is GPU work
-done after the call's edits, as a step of its own: how the two go together is open.
-
 ## What to add
 
 ### General as proposed
@@ -133,9 +124,10 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### Settle the shape first
 
-1. **Steps made again** (`replace-step`), as above, and a preview opened in `answered`,
-   for what a job or the GPU found: what ends it if the panel was closed meanwhile. Users:
-   similar, attributes; align.
+1. **More previews**: one opened in `answered`, for what a job or the GPU found (what ends
+   it if the panel was closed meanwhile?), and a `select-by-filter` in one, for a value
+   that's dragged: `replace-step` makes the selection for good, and by a filter each takes
+   the GPU a moment in which nothing can be edited. Users: align; similar, attributes.
 2. **Menu items and panels**, as setters on their handles: a plugin's
    own submenu (`registrar.add-submenu`, whose id then works in menu paths); panels'
    selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users:
@@ -182,4 +174,5 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-Steps made again (`replace-step`), which Similar and Select by Attributes both wait for.
+More previews (under "Settle the shape first"), which Align, Similar and Select by Attributes
+wait for.

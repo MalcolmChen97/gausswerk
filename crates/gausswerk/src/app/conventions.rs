@@ -406,7 +406,7 @@ fn plugin_code_keeps_no_global_state() {
     // Lines that may, by their start, each with why.
     let allowed = [(
         "static NEXT: std::sync::atomic::AtomicU64",
-        "`SelectionKey::new`'s counter, so keys are unique across plugins",
+        "`StepKey::new`'s counter, so keys are unique across plugins",
     )];
     for dir in plugin_side() {
         for (file, code) in code_under(&dir.join("src")) {

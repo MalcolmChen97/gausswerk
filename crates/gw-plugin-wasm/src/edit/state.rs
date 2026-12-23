@@ -9,7 +9,7 @@ use gw_plugin_api::gw_core::crop::CropVolume;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{
-    Edit, Faces, LayerChange, NewLayer, Preview, SplatCloud, Splats as Which,
+    Edit, Faces, LayerChange, NewLayer, Preview, SelectionMode, SplatCloud, Splats as Which,
 };
 
 use crate::bindings::gausswerk::plugin::editing::HostStep;
@@ -17,13 +17,16 @@ use crate::engine::{self, HostResult, Resource, Store};
 use crate::format::too_large;
 use crate::host::{DOCUMENT, Doc as _, State, with_document};
 use crate::settings::layer::{LayerSettings, is_setting};
-use crate::{Action, measure};
+use crate::{Action, Shader, measure};
 
 /// An edit a call asked for, with its undo step's name.
 #[derive(Debug, PartialEq)]
 pub(crate) struct Labeled {
     pub label: String,
     pub edit: Edit,
+    /// The key of the `replace-step` it is: it's made in place of the last one
+    /// with it.
+    pub replaces: Option<u64>,
 }
 
 impl Labeled {
@@ -165,10 +168,21 @@ struct OpenStep {
     kind: StepKind,
 }
 
+/// Why a `replace-step` refuses more.
+pub(crate) const EDITS_OR_FILTER: &str = "a `replace-step` holds edits or one `select-by-filter`";
+
 /// What becomes of a step's edits when it closes.
 enum StepKind {
     /// They're one edit, with this label.
     Made(String),
+    /// They're one edit, in place of the last one with this key.
+    Replacing {
+        key: u64,
+        label: String,
+        /// The `select-by-filter` that is the step instead: where it is among
+        /// the actions, and the bytes it holds.
+        filter: Option<(usize, usize)>,
+    },
     /// They're the preview.
     Shown,
 }
@@ -235,7 +249,20 @@ impl EditState {
         if self.previewing() {
             check_shown(&edit)?;
         }
-        let edit = Labeled { label, edit };
+        if let Some(OpenStep {
+            kind: StepKind::Replacing {
+                filter: Some(_), ..
+            },
+            ..
+        }) = &self.step
+        {
+            return Err(EDITS_OR_FILTER.into());
+        }
+        let edit = Labeled {
+            label,
+            edit,
+            replaces: None,
+        };
         self.hold(edit.bytes())?;
         if let Edit::AddLayer {
             content: NewLayer::Splats(cloud),
@@ -255,6 +282,50 @@ impl EditState {
         }
         self.hold(bytes)?;
         self.actions.push(action);
+        Ok(())
+    }
+
+    /// Keeps a `select-by-filter`, which is the open step if that's a
+    /// `replace-step`, with its label.
+    pub(super) fn push_filter(
+        &mut self,
+        shader: Shader,
+        mode: SelectionMode,
+        mut label: String,
+    ) -> Result<(), String> {
+        if self.previewing() {
+            return Err("`select-by-filter` can't be previewed".into());
+        }
+        let mut replaces = None;
+        if let Some(step) = &self.step
+            && let StepKind::Replacing {
+                key,
+                label: of_step,
+                filter,
+            } = &step.kind
+        {
+            if filter.is_some() || self.edits.len() > step.start {
+                return Err(EDITS_OR_FILTER.into());
+            }
+            label.clone_from(of_step);
+            replaces = Some(*key);
+        }
+        let at = self.actions.len();
+        let bytes = shader.source.len() + label.len();
+        let action = Action::SelectByFilter {
+            shader,
+            mode,
+            label,
+            replaces,
+        };
+        self.push_action(action, bytes)?;
+        if let Some(OpenStep {
+            kind: StepKind::Replacing { filter, .. },
+            ..
+        }) = &mut self.step
+        {
+            *filter = Some((at, bytes));
+        }
         Ok(())
     }
 
@@ -289,6 +360,21 @@ impl EditState {
         self.open(StepKind::Made(label))
     }
 
+    #[cfg(test)]
+    pub(super) fn actions(&self) -> &[Action] {
+        &self.actions
+    }
+
+    /// Opens a step as [`Self::open_step`], in place of the last one with
+    /// `key`.
+    pub(super) fn replace_step(&mut self, key: u64, label: String) -> Result<u64, String> {
+        self.open(StepKind::Replacing {
+            key,
+            label,
+            filter: None,
+        })
+    }
+
     /// Opens a preview: the edits from here on are shown, not made.
     pub(super) fn open_preview(&mut self) -> Result<u64, String> {
         self.check_open()?;
@@ -307,12 +393,15 @@ impl EditState {
         matches!(&self.step, Some(step) if matches!(step.kind, StepKind::Shown))
     }
 
-    /// `Err` while a preview is open, for `what`, which the app does itself
-    /// and so can't show.
+    /// `Err` while a preview or a `replace-step` is open, for `what`, which the
+    /// app does itself and so can't show or replace a step with.
     pub(crate) fn check_made(&self, what: &str) -> Result<(), String> {
-        match self.previewing() {
-            true => Err(format!("`{what}` can't be previewed")),
-            false => Ok(()),
+        match self.step.as_ref().map(|step| &step.kind) {
+            Some(StepKind::Shown) => Err(format!("`{what}` can't be previewed")),
+            Some(StepKind::Replacing { .. }) => {
+                Err(format!("`{what}` can't be in a `replace-step`"))
+            }
+            Some(StepKind::Made(_)) | None => Ok(()),
         }
     }
 
@@ -337,8 +426,13 @@ impl EditState {
             return;
         };
         let parts: Vec<Edit> = self.edits.drain(step.start..).map(|e| e.edit).collect();
-        let label = match step.kind {
-            StepKind::Made(label) => label,
+        let (label, replaces) = match step.kind {
+            StepKind::Made(label) => (label, None),
+            // The filter, among the actions, has its key.
+            StepKind::Replacing {
+                filter: Some(_), ..
+            } => return,
+            StepKind::Replacing { key, label, .. } => (label, Some(key)),
             StepKind::Shown => {
                 self.preview = Some(parts);
                 return;
@@ -346,16 +440,29 @@ impl EditState {
         };
         let edit = match <[Edit; 1]>::try_from(parts) {
             Ok([one]) => one,
-            Err(parts) if parts.is_empty() => return,
+            Err(parts) if parts.is_empty() && replaces.is_none() => return,
+            // Without parts, it takes back what it replaces.
             Err(parts) => Edit::Batch(parts),
         };
-        self.edits.push(Labeled { label, edit });
+        self.edits.push(Labeled {
+            label,
+            edit,
+            replaces,
+        });
     }
 
     /// Takes back step `id`'s edits and closes it, if it's the one open.
     pub(super) fn cancel_step(&mut self, id: u64) -> Result<(), String> {
         match &self.step {
             Some(step) if step.id == id => {
+                if let StepKind::Replacing {
+                    filter: Some((at, bytes)),
+                    ..
+                } = step.kind
+                {
+                    self.actions.remove(at);
+                    self.held -= bytes;
+                }
                 let taken_back = self.edits.drain(step.start..);
                 self.held -= taken_back.map(|e| e.bytes()).sum::<usize>();
                 self.added = added(&self.edits);
@@ -398,6 +505,7 @@ impl EditState {
             && let Some(Labeled {
                 label: last,
                 edit: Edit::SetLighting { lighting: kept },
+                ..
             }) = self.edits.last_mut()
             && *last == label
         {

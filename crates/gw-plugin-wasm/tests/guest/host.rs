@@ -212,7 +212,7 @@ fn a_plugin_can_hand_work_to_the_gpu_and_keep_state() {
         .run_menu_item("brighter", &doc)
         .expect("it runs")
         .actions;
-    let [Action::SelectByFilter(shader, _, _)] = &actions[..] else {
+    let [Action::SelectByFilter { shader, .. }] = &actions[..] else {
         panic!("a GPU selection, not {actions:?}");
     };
     assert!(shader.source.contains("fn keep"));

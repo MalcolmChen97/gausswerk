@@ -451,7 +451,9 @@ fn output(
 ) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits);
     let output = JobOutput {
-        edit: outcome.edit.map(|Labeled { label, edit }| (label, edit)),
+        edit: outcome
+            .edit
+            .map(|Labeled { label, edit, .. }| (label, edit)),
         message: outcome.status.unwrap_or_else(|| format!("{name} done.")),
         warning: outcome.warning,
         ..Default::default()

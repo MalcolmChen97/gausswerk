@@ -70,6 +70,16 @@ impl Host for State {
         })
     }
 
+    fn replace_step(&mut self, key: u64, label: String) -> HostResult<Resource<Step>> {
+        if self.job.progress.is_some() {
+            return Ok(Err("a job's edits can't replace a step".into()));
+        }
+        Ok(match self.edit.replace_step(key, label) {
+            Ok(id) => Ok(self.table.push(Step { id })?),
+            Err(e) => Err(e),
+        })
+    }
+
     fn open_preview(&mut self) -> HostResult<Resource<Step>> {
         Ok(match self.edit.open_preview() {
             Ok(id) => Ok(self.table.push(Step { id })?),
@@ -493,13 +503,8 @@ impl selecting::Host for State {
         mode: WitMode,
         label: String,
     ) -> HostResult {
-        if let Err(why) = self.edit.check_made("select-by-filter") {
-            return Ok(Err(why));
-        }
         let shader = self.table.get(&filter)?.clone();
-        let bytes = shader.source.len() + label.len();
-        let action = Action::SelectByFilter(shader, mode.into(), label);
-        Ok(self.edit.push_action(action, bytes))
+        Ok(self.edit.push_filter(shader, mode.into(), label))
     }
 }
 
@@ -582,7 +587,7 @@ pub(crate) struct Outcome {
 
 /// The [`Outcome`] of `edits` and `actions` asked for by a call named
 /// `name`.
-pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>) -> Outcome {
+pub(crate) fn outcome(name: &str, actions: Vec<Action>, edits: Vec<Labeled>) -> Outcome {
     let (mut gpu, mut status, mut warning) = (Vec::new(), None, None);
     for action in actions {
         match action {
@@ -591,20 +596,25 @@ pub(crate) fn outcome(name: &str, actions: Vec<Action>, mut edits: Vec<Labeled>)
             gpu_work => gpu.push(gpu_work),
         }
     }
-    let edit = match edits.len() {
-        0 => None,
-        1 => edits.pop(),
-        _ => Some(Labeled {
-            label: name.into(),
-            edit: Edit::Batch(edits.into_iter().map(|e| e.edit).collect()),
-        }),
-    };
     Outcome {
-        edit,
+        edit: together(name, edits),
         gpu,
         status,
         warning,
     }
+}
+
+/// `edits` as one, named by its one part's label, or else `name`. With a
+/// `replace-step` among them, it replaces what that would.
+pub(crate) fn together(name: &str, mut edits: Vec<Labeled>) -> Option<Labeled> {
+    if edits.len() <= 1 {
+        return edits.pop();
+    }
+    Some(Labeled {
+        label: name.into(),
+        replaces: edits.iter().find_map(|e| e.replaces),
+        edit: Edit::Batch(edits.into_iter().map(|e| e.edit).collect()),
+    })
 }
 
 #[cfg(test)]

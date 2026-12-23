@@ -150,6 +150,73 @@ fn a_panel_asks_the_gpu_and_hears_its_answers() {
     assert_eq!(status, Some("Brightness: line 2: unknown function"));
 }
 
+/// What the Brightness panel's sliders and its Keep button ask for: the
+/// selection made again with one key, by an edit and by a GPU filter, and
+/// with another once it's kept.
+#[test]
+fn a_panels_sliders_replace_their_last_selection() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Brightness"));
+    harness.run();
+    harness.get_by_label("Measure").click();
+    harness.run();
+    let asked = harness.state_mut().hook_asked();
+    let values = (0..SPLATS).map(|i| i as f32).rev().collect();
+    let answer = Answer::Values(Ok(values));
+    harness.state_mut().answer_hook(asked[0].0, answer);
+    harness.run();
+    harness.state_mut().actions.clear();
+
+    // Drags the slider to its middle, over two frames.
+    let drag = |harness: &mut Harness<'_, App>, slider: usize| {
+        let role = gw_plugin_api::egui::accesskit::Role::Slider;
+        let rect = harness.get_all_by_role(role).nth(slider).unwrap().rect();
+        harness.drag_at(rect.left_center() + egui::vec2(20.0, 0.0));
+        harness.run();
+        harness.hover_at(rect.center());
+        harness.run();
+        harness.drop_at(rect.center());
+        harness.run();
+        std::mem::take(&mut harness.state_mut().actions)
+    };
+    let replaced = |actions: Vec<ToolAction>| -> Vec<(StepKey, Named)> {
+        let replaced = |a| match a {
+            ToolAction::ReplaceEdit { key, named } => Some((key, named)),
+            ToolAction::Edit(named) => panic!("a step of its own: {named:?}"),
+            _ => None,
+        };
+        actions.into_iter().filter_map(replaced).collect()
+    };
+    let made = replaced(drag(&mut harness, 1));
+    assert!(made.len() > 1, "at every move: {made:?}");
+    let key = made[0].0;
+    assert!(made.iter().all(|(k, _)| *k == key));
+    let (_, last) = made.last().unwrap();
+    assert_eq!(last.name, "Select by Brightness");
+    let doc = &mut harness.state_mut().doc;
+    make(last.clone(), doc);
+    // The last splats are the darkest measured.
+    let last = SPLATS - 1;
+    assert!(doc.is_selected(last) && !doc.is_selected(1));
+
+    // The filter, once it's let go: the same operation.
+    let filters = |actions: Vec<ToolAction>| -> Vec<Option<StepKey>> {
+        let amends = |a: &ToolAction| match a {
+            ToolAction::Select(step) => Some(step.amend),
+            _ => None,
+        };
+        actions.iter().filter_map(amends).collect()
+    };
+    assert_eq!(filters(drag(&mut harness, 0)), [Some(key)]);
+
+    harness.get_by_label("Keep").click();
+    harness.run();
+    let next = filters(drag(&mut harness, 0));
+    assert!(matches!(next[..], [Some(k)] if k != key));
+}
+
 /// Runs what a finished job hands back, as the app does once its edit is
 /// made, then the plugin's frame hook, which does its GPU work: what that
 /// asks of the app.
