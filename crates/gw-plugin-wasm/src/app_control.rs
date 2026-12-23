@@ -1,6 +1,6 @@
 //! What a plugin asks of the app that isn't an edit of the document (the
 //! `app-control` interface: a notice, another tool, the active layer, a
-//! camera move), and `editing`'s `commit-transform`, which the app's
+//! camera move, how the view shows the scene), and `editing`'s `commit-transform`, which the app's
 //! editor context makes rather than an edit of the plugin's. Kept in the
 //! store while a call runs, and done once it returns, after its edits and
 //! actions ([`apply`]).
@@ -9,11 +9,13 @@ use gw_plugin_api::glam::Mat4;
 use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, StandardView};
 
 use crate::bindings::gausswerk::plugin::app_control::Host;
+use crate::bindings::gausswerk::plugin::host::SettingValue;
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, with_document};
 use crate::registry::named;
-use crate::{Action, Shader};
+use crate::settings::view::{self, View};
+use crate::{Action, Shader, engine};
 
 /// The most one call may ask for.
 const MAX_REQUESTS: usize = 64;
@@ -23,7 +25,7 @@ pub(crate) const MAX_NOTICE: usize = 1000;
 pub(crate) const MAX_DETAILS: usize = 10_000;
 
 const NOT_NOW: &str = concat!(
-    "notices, tools, layers, camera moves and transforms can only be asked for during ",
+    "notices, tools, layers, camera moves, view settings and transforms can only be asked for during ",
     crate::asking_calls!(),
     ", ",
     crate::tool_calls!(),
@@ -51,6 +53,11 @@ pub(crate) enum Request {
     SetActiveLayer(usize),
     SetActiveObject(ActiveObject),
     MoveCamera(CameraMove),
+    /// Sets the view's settings `names` as `to` has them.
+    SetView {
+        names: Vec<String>,
+        to: View,
+    },
     CommitTransform(Mat4, String),
 }
 
@@ -73,6 +80,39 @@ impl AppState {
         }
         self.asked.push(request);
         Ok(())
+    }
+
+    /// The view's settings as the call's requests leave them, `seen` before
+    /// it.
+    fn view(&self, seen: View) -> View {
+        let set = self.asked.iter().rev().find_map(|r| match r {
+            Request::SetView { to, .. } => Some(*to),
+            _ => None,
+        });
+        set.unwrap_or(seen)
+    }
+
+    /// Keeps that setting `name` is as `to` has it: one request for all of
+    /// the call's, as a projection toggled for each would go by a camera
+    /// not moved yet.
+    fn set_view(&mut self, name: String, to: View) -> Result<(), String> {
+        let set = self.asked.iter_mut().find_map(|r| match r {
+            Request::SetView { names, to } => Some((names, to)),
+            _ => None,
+        });
+        match set {
+            Some((names, kept)) if self.open => {
+                *kept = to;
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+                Ok(())
+            }
+            _ => self.push(Request::SetView {
+                names: vec![name],
+                to,
+            }),
+        }
     }
 }
 
@@ -149,6 +189,20 @@ impl Host for State {
             .map(Request::MoveCamera);
         Ok(request.and_then(|request| self.app.push(request)))
     }
+
+    fn view_setting(&mut self, name: String) -> engine::Result<Option<SettingValue>> {
+        // The view is told with the document.
+        if with_document(|_| ()).is_err() {
+            return Ok(None);
+        }
+        Ok(view::get(&self.app.view(self.seen.view), &name))
+    }
+
+    fn set_view_setting(&mut self, name: String, value: SettingValue) -> HostResult {
+        let mut to = self.app.view(self.seen.view);
+        let set = view::set(&mut to, &name, value);
+        Ok(set.and_then(|()| self.app.set_view(name, to)))
+    }
 }
 
 /// `editing.commit-transform`: kept with the requests, as the app makes it.
@@ -157,6 +211,7 @@ pub(crate) fn commit_transform(
     delta: &[f32],
     label: String,
 ) -> Result<(), String> {
+    state.edit.check_open()?;
     state.edit.check_made("commit-transform")?;
     let finite = delta.iter().all(|v| v.is_finite());
     if delta.len() != 16 || !finite {
@@ -235,6 +290,7 @@ pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
         Request::SetActiveLayer(layer) => ctx.set_active_layer(layer),
         Request::SetActiveObject(object) => ctx.set_active_object(object),
         Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
+        Request::SetView { names, to } => view::show(ctx, &names, &to),
         Request::CommitTransform(delta, label) => ctx.commit_transform(delta, label),
     }
 }

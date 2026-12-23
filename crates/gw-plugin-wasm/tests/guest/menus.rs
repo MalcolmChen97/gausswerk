@@ -245,3 +245,84 @@ fn an_answer_for_a_closed_document_is_dropped() {
     }
     assert!(actions.iter().any(|a| matches!(a, ToolAction::Edit(_))));
 }
+
+/// A view-only item runs while edits can't be made, and what it sets of the
+/// view is there at once, for its own check mark and its next run. Its edits
+/// are refused.
+#[test]
+fn a_view_only_item_runs_while_edits_wait() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let busy = Busy {
+        job: Some("Something".into()),
+        ..Busy::default()
+    };
+    let mut view = ViewSettings::default();
+    let mut actions = Vec::new();
+    // Runs `label` while a job does; its check mark after.
+    let mut run = |view: &mut ViewSettings, label: &str| {
+        with_view_context(&doc, busy.clone(), view, &mut actions, |mut ctx| {
+            let item = menu_item(&mut registry, label);
+            assert!(item.enabled(&ctx), "{label}");
+            item.run(&mut ctx);
+            // The frame that sends its call, and the next, which does its
+            // answer.
+            for _ in 0..2 {
+                frame_hooks_alone(&mut registry, &mut ctx);
+            }
+            menu_item(&mut registry, label).checked(&ctx)
+        })
+    };
+    assert!(view.grid && !view.rings);
+    assert_eq!(run(&mut view, "Show Splat Reach"), Some(true));
+    assert!(view.rings && !view.grid);
+    assert_eq!(run(&mut view, "Show Splat Reach"), Some(false));
+    assert!(view.grid && !view.rings);
+    // Whoever turned them on.
+    view.rings = true;
+    assert_eq!(run(&mut view, "Show Splat Reach"), Some(false));
+
+    run(&mut view, "Edit in Passing");
+    let [ToolAction::Say(why)] = &actions[..] else {
+        panic!("{} actions", actions.len());
+    };
+    assert!(why.contains("can't edit"), "{why}");
+}
+
+#[test]
+fn a_menu_item_has_its_keys_group_and_selection_bar_button() {
+    use egui::{Key, KeyboardShortcut, Modifiers};
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let about = menu_item(&mut registry, "Show Splat Reach").about();
+    let keys = KeyboardShortcut::new(Modifiers::SHIFT, Key::O);
+    assert_eq!(about.shortcut, Some(keys));
+    assert_eq!((about.alt_shortcuts, about.group), (&[][..], "example"));
+    assert_eq!(about.selection_bar, None);
+    let bar = menu_item(&mut registry, "Grey Out Selection")
+        .about()
+        .selection_bar
+        .expect("a button");
+    assert_eq!(
+        (bar.icon, bar.label, bar.order),
+        (icons::DROP_HALF, "Grey Out", 1000)
+    );
+
+    // Loaded after an item with those keys, it goes without.
+    let mut registry = Registry::default();
+    for _ in 0..2 {
+        registry.register(load(limits()).unwrap());
+    }
+    let keys: Vec<_> = (registry.menu_items_mut().iter())
+        .filter(|m| m.about().name == "Show Splat Reach")
+        .map(|m| m.about().shortcut.is_some())
+        .collect();
+    assert_eq!(keys, [true, false]);
+}

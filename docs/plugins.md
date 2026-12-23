@@ -1009,7 +1009,9 @@ item as registered; one kept (in a static) changes it in the plugin's later call
 `set-enabled`, `set-checked` or a tool's `set-takes` do. An error from `register` refuses
 the plugin, with the error in the log. A menu item names its menu (`"file"`, `"edit"`,
 `"view"`), and a submenu the app has in one after it, as a path (`"view/standard-views"`); `set-needs-selection` greys it
-while nothing is selected, saying why.
+while nothing is selected, saying why. Mark one that only changes how the scene is shown
+(the camera, the view's settings, splat colors) with `set-view-only`: it can then be run
+while a job runs or the scene is saved, but can't edit.
 
 Where the contract names a set by strings (menus, roles, icons, keys, commands, kinds of notice, camera
 moves, app events, input kinds, ...), `wit/names.txt` beside the WIT file lists each set's
@@ -1037,7 +1039,12 @@ ones, or a layer's.
   checked toggle, whose state the plugin holds; Grey Out Selection waits for a selection
   (`set-needs-selection`); Show Hidden Layers (`scene.rs`) is greyed, saying why, until
   Hide Other Layers runs. Delete Faint Splats is on the rail too, in Clean up (`set-role`,
-  `set-icon`).
+  `set-icon`), and Grey Out Selection in the selection bar (`set-selection-bar`). Show Splat
+  Reach has a key (`add-shortcut`, "shift+o"; more calls add keys that do the same), a group
+  of its own in its menu (`set-group`) and a check mark that follows the view's rings, whoever
+  turns them on (`set-checked-by`). It only changes how the scene is shown
+  (`set-view-only`), as Color by Opacity does, so both run while a job does too, when items
+  that may edit are greyed out.
 - **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
   egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
   `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
@@ -1141,7 +1148,8 @@ ones, or a layer's.
   crops, the lighting. Any other edit fails while it's open.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `clear-splat-colors`, `set-tool`, `set-active-layer`, `set-active-object`,
-  `move-camera`), done once the call returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
+  `move-camera`, `set-view-setting`), done once the call returns. The view's settings (the
+  grid, the rings, the projection; `names::view_setting`) are read with `view-setting`. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
   ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an

@@ -173,9 +173,19 @@ fn with_busy_context<R>(
     actions: &mut Vec<ToolAction>,
     f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
+    with_view_context(doc, busy, &mut ViewSettings::default(), actions, f)
+}
+
+/// As [`with_busy_context`], with the view's settings in `view`.
+fn with_view_context<R>(
+    doc: &Document,
+    busy: Busy,
+    view: &mut ViewSettings,
+    actions: &mut Vec<ToolAction>,
+    f: impl FnOnce(EditorContext<'_>) -> R,
+) -> R {
     let (mut selection, mut transform) =
         (SelectionSettings::default(), TransformSettings::default());
-    let mut view = ViewSettings::default();
     let target = TransformTarget {
         pivot: Vec3::ZERO,
         orientation: Quat::IDENTITY,
@@ -192,7 +202,7 @@ fn with_busy_context<R>(
         doc,
         &mut selection,
         &mut transform,
-        &mut view,
+        view,
         busy,
         target,
         camera,

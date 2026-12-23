@@ -408,13 +408,46 @@ interface registry {
         // entry does, unless that is greyed out. Fails for a role the app
         // doesn't have.
         set-role: func(role: string) -> result<_, string>;
-        // Its icon on the rail, as `tool.set-icon`.
+        // Its icon on the rail and in the selection bar, as `tool.set-icon`.
         set-icon: func(icon: string) -> result<_, string>;
         // Its place in its menu, and among its role's actions on the rail,
         // lower first. Items that set none come last, by label. The built-in
         // items number theirs 0, 10, 20..., a hundred for each group of a
         // menu.
         set-order: func(order: s32) -> result<_, string>;
+        // Its group in its menu, a name of the plugin's choosing. Items of one
+        // group are listed together, those of a plugin that chose the same
+        // name too, and groups are set apart by a line, each where its first
+        // item is by `set-order`. Items that set none are a group. Fails for a
+        // name over 100 characters.
+        set-group: func(group: string) -> result<_, string>;
+        // Keys that run it from anywhere but a text field, named as
+        // `tool.add-key` names them, after the keys held with it and a `+`
+        // each: "f", "shift+f", "ctrl+alt+home" ("ctrl" is Cmd on a Mac). The
+        // menu shows the first added; more do the same. Letters and digits
+        // don't run it while the camera flies (right drag), and what the app
+        // does with a combo (Ctrl+S) goes before. One that an earlier tool or
+        // menu item has is left out, with a line in the app's log. Fails for
+        // keys that don't exist, the clipboard's (Ctrl+C, X and V), and those
+        // of another of the plugin's menu items.
+        add-shortcut: func(keys: string) -> result<_, string>;
+        // Makes it a button too in the selection bar, which floats at the
+        // bottom of the viewport while anything is selected: for what's most
+        // often done with a selection next. It has the item's icon, then
+        // `label` (empty: the icon alone), and `order` places it there, lower
+        // first.
+        set-selection-bar: func(label: string, order: s32) -> result<_, string>;
+        // Says that it only changes how the scene is shown, so that it can be
+        // run while the scene can't be edited too: while a job runs, the scene
+        // is saved or a command shows its preview. What `app-control` has works
+        // when it's run; edits, selections, jobs and questions for the GPU
+        // fail.
+        set-view-only: func() -> result<_, string>;
+        // Its check mark is the view's setting `setting` (see
+        // `app-control.view-setting`), whoever changed it, rather than
+        // `set-checked`'s. Running it still is what turns it on and off. Fails
+        // for one the app doesn't have or that isn't a flag.
+        set-checked-by: func(setting: string) -> result<_, string>;
     }
 
     // A page, unless `set-section` or `set-command` makes it something else:
@@ -1497,12 +1530,14 @@ interface selecting {
 }
 
 // What a plugin asks of the app that isn't an edit: a notice, another
-// tool, the active layer, a camera move. Asked for during the calls that may
-// edit (see `editing`) but `run-job`, done once the call returns, after its
-// edits, in the order asked; asked for at any other time, they fail, but
-// for `status` and the splat colors, which a job can ask for too.
+// tool, the active layer, a camera move, a setting of the view. Asked for
+// during the calls that may edit (see `editing`) but `run-job`, done once the
+// call returns, after its edits, in the order asked; asked for at any other
+// time, they fail, but for `status` and the splat colors, which a job can ask
+// for too.
 interface app-control {
     use types.{shader, object-ref};
+    use host.{setting-value};
 
     // A notice at the viewport's corner: for what the user should see
     // even while looking elsewhere. Its `kind` says how it looks: `done` for
@@ -1548,6 +1583,26 @@ interface app-control {
     // `look-right`, `look-top` or `look-bottom` (at the camera's target,
     // from that side). More may come: an unknown one fails.
     move-camera: func(camera-move: string) -> result<_, string>;
+    // How the viewport shows the scene: its setting `name`, as
+    // `set-view-setting` left it earlier in the call. None for a name the app
+    // doesn't have, and outside the calls lent the document. In a job, as it
+    // was when the job was asked for. The settings are the user's, in the View
+    // menu and the view bar, not the document's. What a panel shows is asked
+    // for again when one changes. Names are checked when called, as
+    // `document.setting`'s. Each with its kind:
+    //   view.mip-filter     flag: the Mip-Splatting filter, for scenes trained with it
+    //   view.rings          flag: a ring at the edge of every splat
+    //   view.tint-locked    flag: locked splats and faces are gray and darker
+    //   view.grid           flag: a grid on the ground
+    //   view.origin-axes    flag: the axes at the scene's origin
+    //   view.view-cube      flag: the view cube in the viewport's corner
+    //   view.orthographic   flag: without perspective
+    //   view.sh-degree      number: view-dependent color up to this SH degree, 0 to 3
+    view-setting: func(name: string) -> option<setting-value>;
+    // Sets the view's setting `name` (see `view-setting`). Not an edit: it
+    // isn't undone. Fails for a name the app doesn't have and a value the
+    // setting can't have.
+    set-view-setting: func(name: string, value: setting-value) -> result<_, string>;
 }
 
 // What a tool asks the host for during one of its calls (`input`,

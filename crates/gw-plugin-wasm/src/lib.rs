@@ -137,7 +137,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gw_plugin_api::gw_core::{Document, SelectionMode, ShaderColors, ShaderFilter};
-use gw_plugin_api::{EditorContext, MenuAbout, MenuItem, Plugin, Registry, egui};
+use gw_plugin_api::{BarButton, EditorContext, MenuAbout, MenuItem, Plugin, Registry, egui};
 
 use self::answer::WasmFrameHook;
 use self::bindings::gausswerk::plugin::types;
@@ -266,6 +266,14 @@ pub enum Action {
     Warn(gw_plugin_api::Message),
 }
 
+impl Action {
+    /// It changes only what's shown and said, so it can be done while edits
+    /// can't be made.
+    fn only_shows(&self) -> bool {
+        matches!(self, Self::SetSplatColors(_) | Self::Status(_))
+    }
+}
+
 impl types::HostShader for State {
     fn new(&mut self, source: String) -> engine::Result<engine::Resource<Shader>> {
         let shader = Shader {
@@ -364,7 +372,9 @@ impl WasmPlugin {
     /// that drive a plugin.
     pub fn run_menu_item(&self, id: &str, doc: &Document) -> Result<Ran, CallError> {
         let (deliver, pending) = answer::pending();
-        self.instance.run_menu_item(id, deliver);
+        let mut items = self.registered.menu_items.iter();
+        let view_only = items.any(|m| m.id == id && m.view_only);
+        self.instance.run_menu_item(id, view_only, deliver);
         self.instance.send(Some(doc));
         Ok(Ran::from(wait::<answer::Reply>(pending)?))
     }
@@ -437,8 +447,17 @@ impl Plugin for WasmPlugin {
         registry.register_frame_hook(WasmFrameHook::new(Rc::clone(&self.instance)));
         let registered = &self.registered;
         for (index, item) in registered.menu_items.iter().enumerate() {
+            let mut spec = item.clone();
+            spec.shortcuts.retain(|&keys| {
+                let taken = taken(registry, keys);
+                if taken {
+                    let (plugin, item) = (self.name(), &item.look.label);
+                    log::warn!("{plugin}: a shortcut of {item} is taken ({keys:?})");
+                }
+                !taken
+            });
             registry.register_menu_item(WasmMenuItem {
-                spec: item.clone(),
+                spec,
                 index,
                 seen: 0,
                 nothing_selected: Cell::new(false),
@@ -468,7 +487,8 @@ impl Plugin for WasmPlugin {
             registry.register_panel(panel);
         }
         for (index, spec) in registered.tools.iter().enumerate() {
-            let shortcut = spec.shortcut.filter(|&key| !taken(registry, key));
+            let alone = |key| egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
+            let shortcut = spec.shortcut.filter(|&key| !taken(registry, alone(key)));
             if spec.shortcut.is_some() && shortcut.is_none() {
                 log::warn!("{}: the shortcut of {} is taken", self.name(), spec.name);
             }
@@ -493,20 +513,20 @@ impl Plugin for WasmPlugin {
     }
 }
 
-/// Whether the app or another tool already has `key` (pressed on its own).
-fn taken(registry: &mut Registry, key: egui::Key) -> bool {
+/// Whether the app or another tool or menu item already has `keys`. The
+/// app's combos (Ctrl+S) aren't known here: it acts on them first.
+fn taken(registry: &mut Registry, keys: egui::KeyboardShortcut) -> bool {
+    let alone = (keys.modifiers == egui::Modifiers::NONE).then_some(keys.logical_key);
     // Held to edit the selection's axes.
-    let app = [egui::Key::D];
-    let alone = egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
-    app.contains(&key)
+    alone == Some(egui::Key::D)
         || registry
             .tools_mut()
             .iter()
-            .any(|t| t.about().shortcut == Some(key))
+            .any(|t| alone.is_some() && t.about().shortcut == alone)
         || registry
             .menu_items_mut()
             .iter()
-            .any(|m| m.about().shortcut == Some(alone) || m.about().alt_shortcuts.contains(&alone))
+            .any(|m| m.about().shortcut == Some(keys) || m.about().alt_shortcuts.contains(&keys))
 }
 
 /// One of a component's menu items.
@@ -526,7 +546,15 @@ struct WasmMenuItem {
 impl MenuItem for WasmMenuItem {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
+            group: &self.spec.group,
             submenu: self.spec.submenu,
+            shortcut: self.spec.shortcuts.first().copied(),
+            alt_shortcuts: self.spec.shortcuts.get(1..).unwrap_or_default(),
+            selection_bar: self.spec.bar.as_ref().map(|(label, order)| BarButton {
+                label,
+                order: *order,
+                ..BarButton::new(self.spec.icon)
+            }),
             role: self.spec.rail,
             icon: self.spec.icon,
             order: self.spec.order,
@@ -549,15 +577,21 @@ impl MenuItem for WasmMenuItem {
         }
     }
 
-    fn checked(&self, _ctx: &EditorContext<'_>) -> Option<bool> {
-        self.spec.look.checked
+    fn checked(&self, ctx: &EditorContext<'_>) -> Option<bool> {
+        match &self.spec.checked_by {
+            Some(setting) => settings::view::View::of(ctx).flag(setting),
+            None => self.spec.look.checked,
+        }
     }
 
     fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
         let nothing_selected = ctx.counts().selected == 0;
         self.nothing_selected.set(nothing_selected);
         let waits = self.spec.look.needs_selection.is_some() && nothing_selected;
-        ctx.can_edit() && self.spec.look.enabled && !waits && self.instance.broken().is_none()
+        (ctx.can_edit() || self.spec.view_only)
+            && self.spec.look.enabled
+            && !waits
+            && self.instance.broken().is_none()
     }
 
     /// Takes what the plugin's calls changed of it since the last frame.
@@ -570,7 +604,7 @@ impl MenuItem for WasmMenuItem {
     /// Its edits are made by the plugin's frame hook, later in the frame.
     fn run(&mut self, _ctx: &mut EditorContext<'_>) {
         self.instance
-            .ask_menu_item(&self.spec.look.label, &self.spec.id);
+            .ask_menu_item(&self.spec.look.label, &self.spec.id, self.spec.view_only);
     }
 }
 
@@ -602,6 +636,15 @@ fn allowing<R>(
             app_control::allowing(store, |store| requests::allowing(store, f))
         })
     })
+}
+
+/// Calls `f` (a view-only item's `run-menu-item`) with what only shows
+/// allowed: requests of the app, what it says, the splats' colors.
+fn allowing_shows<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
+    edit::allowing_shows(store, |store| app_control::allowing(store, f))
 }
 
 /// Calls `f` (a tool's `input`, `key`, `picked` or `gizmo-moved`) with

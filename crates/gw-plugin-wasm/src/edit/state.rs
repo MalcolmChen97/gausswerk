@@ -125,6 +125,9 @@ enum StepKind {
 pub(crate) struct EditState {
     /// A call that may edit is running.
     open: bool,
+    /// One that may only change how the scene is shown is running: a view-only
+    /// menu item's.
+    showing: bool,
     pub(super) edits: Vec<Labeled>,
     /// The GPU work and status asked for, in order: done once the edits
     /// are made.
@@ -149,6 +152,7 @@ impl EditState {
     pub(crate) fn new(room: usize) -> Self {
         Self {
             open: false,
+            showing: false,
             edits: Vec::new(),
             actions: Vec::new(),
             step: None,
@@ -194,7 +198,9 @@ impl EditState {
 
     /// Keeps `action`, which holds `bytes`.
     pub(crate) fn push_action(&mut self, action: Action, bytes: usize) -> Result<(), String> {
-        self.check_open()?;
+        if !(self.showing && action.only_shows()) {
+            self.check_open()?;
+        }
         self.hold(bytes)?;
         self.actions.push(action);
         Ok(())
@@ -209,9 +215,12 @@ impl EditState {
         Ok(())
     }
 
-    fn check_open(&self) -> Result<(), String> {
+    pub(crate) fn check_open(&self) -> Result<(), String> {
         if self.open {
             return Ok(());
+        }
+        if self.showing {
+            return Err("a view-only menu item (`set-view-only`) can't edit".into());
         }
         Err(concat!(
             "edits can only be made during ",
@@ -426,8 +435,27 @@ pub(crate) fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
 ) -> HostResult<R> {
+    keeping(store, true, f)
+}
+
+/// Calls `f`, a view-only menu item's, with what it says and the splats'
+/// colors kept for [`take_actions`], unless it fails. Edits fail.
+pub(crate) fn allowing_shows<R>(
+    store: &mut Store<State>,
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
+    keeping(store, false, f)
+}
+
+/// Calls `f` with nothing asked for yet, and keeps what it asks for: edits
+/// if it `edits`, else only what shows.
+fn keeping<R>(
+    store: &mut Store<State>,
+    edits: bool,
+    f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
+) -> HostResult<R> {
     let state = &mut store.data_mut().edit;
-    state.open = true;
+    (state.open, state.showing) = (edits, !edits);
     state.edits.clear();
     state.actions.clear();
     state.preview = None;
@@ -438,7 +466,7 @@ pub(crate) fn allowing<R>(
     let state = &mut store.data_mut().edit;
     // A step still open closes with its call.
     state.close_step();
-    state.open = false;
+    (state.open, state.showing) = (false, false);
     if !matches!(result, Ok(Ok(_))) {
         state.edits.clear();
         state.actions.clear();

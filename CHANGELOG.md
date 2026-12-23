@@ -278,6 +278,13 @@ only.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).
+- **Menu items have keys, groups and selection bar buttons** (`add-shortcut("shift+f")`,
+  `set-group`, `set-selection-bar`), a check mark that follows a setting of the view
+  (`set-checked-by`), and run while a job does if they only change how the scene is shown
+  (`set-view-only`).
+- **The view's settings by name**: `app-control.view-setting` and `set-view-setting` read and
+  set the grid, rings, projection, SH degree and the rest of how the viewport shows the scene
+  (the SDK's `names::view_setting`).
 - **A tool's own undo, redo, Escape and Apply**: while it holds work in progress, a tool
   takes the app's Ctrl+Z, Ctrl+Y, Escape and Enter (`set-takes`, heard in `command`), and
   hears when another tool is picked (`deactivate`) to keep what's pending.

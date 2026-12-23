@@ -202,8 +202,13 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "key",
-            "A key a tool hears: `tool.add-key`, `input-event.key`.",
+            "A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`.",
             key_names(),
+        ),
+        (
+            "modifier",
+            "A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.",
+            plain(names_of(&crate::tool::keys::MODIFIERS)),
         ),
         (
             "command",
@@ -243,12 +248,17 @@ fn made_sets() -> Vec<Set> {
         (
             "setting",
             "A scene setting (each one's kind and range are in the WIT file): `document.setting`, `editing.set-setting`.",
-            plain(settings("document")),
+            plain(settings("resource document")),
+        ),
+        (
+            "view-setting",
+            "A setting of how the viewport shows the scene (each one's kind is in the WIT file): `app-control.view-setting`, `app-control.set-view-setting`, `menu-item.set-checked-by`.",
+            plain(settings("interface app-control")),
         ),
         (
             "layer-setting",
             "A layer's setting (each one's kind and range are in the WIT file): `layer.setting`, `editing.set-layer-setting`.",
-            plain(settings("layer")),
+            plain(settings("resource layer")),
         ),
         (
             "tone-mapping",

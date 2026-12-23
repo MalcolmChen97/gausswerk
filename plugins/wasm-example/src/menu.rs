@@ -1,15 +1,18 @@
 //! The menu items that aren't elsewhere: a selection worked out in the
 //! plugin (Select Faint Splats), one the GPU makes with a filter the plugin
 //! writes (Select Brighter than Average), a job whose result is GPU work
-//! (Select Brightest 10%) and colors drawn by a shader (Color by Opacity,
-//! checked while it's on). The list of every menu item, and which module
+//! (Select Brightest 10%), colors drawn by a shader (Color by Opacity,
+//! checked while it's on) and the view's own settings, toggled by a key and
+//! while a job runs too (Show Splat Reach). The list of every menu item, and which module
 //! runs each, is here too, with the handles kept to change two of them
 //! later: Color by Opacity's check, and Show Hidden Layers, greyed out
 //! while there's nothing for it to show. Grey Out Selection is greyed out
-//! while nothing is selected, which the app checks without asking.
+//! while nothing is selected, which the app checks without asking, and has a
+//! button in the selection bar.
 
 use std::sync::Mutex;
 
+use gausswerk_plugin::host::SettingValue;
 use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
@@ -34,7 +37,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 13] = [
+const ITEMS: [(&str, &str, &str, &str); 14] = [
     (
         "faint",
         "Select Faint Splats",
@@ -58,6 +61,12 @@ const ITEMS: [(&str, &str, &str, &str); 13] = [
         "Color by Opacity",
         names::menu::VIEW,
         "Draws faint splats blue and opaque ones red, or as they are again.",
+    ),
+    (
+        "reach",
+        "Show Splat Reach",
+        names::menu::VIEW,
+        "Draws a ring at the edge of every splat, and no grid behind them.",
     ),
     (
         "delete-faint",
@@ -116,7 +125,7 @@ const ITEMS: [(&str, &str, &str, &str); 13] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 19] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 20] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -206,6 +215,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 19] = [
         "Soften View-Dependent Color in a job that didn't ask for the higher SH.",
     ),
     (
+        "view-only-edit",
+        "Edit in Passing",
+        names::menu::VIEW,
+        "Selects from an item that said it only changes the view.",
+    ),
+    (
         "standard-view",
         "Look Down",
         names::menu::VIEW_STANDARD_VIEWS,
@@ -227,9 +242,22 @@ pub fn register(app: &Registrar) -> Result<(), String> {
         match id {
             "by-opacity" => {
                 item.set_checked(Some(false));
+                item.set_view_only()?;
                 *BY_OPACITY_ITEM.lock().unwrap() = Some(item);
             }
-            "grey" => item.set_needs_selection(Some("Select some splats first.")),
+            "reach" => {
+                item.set_checked_by(names::view_setting::VIEW_RINGS)?;
+                item.set_view_only()?;
+                item.add_shortcut("shift+o")?;
+                item.set_group("example")?;
+            }
+            "view-only-edit" => item.set_view_only()?,
+            "grey" => {
+                item.set_needs_selection(Some("Select some splats first."));
+                // After the app's own buttons.
+                item.set_selection_bar("Grey Out", 1000)?;
+                item.set_icon(names::icon::DROP_HALF)?;
+            }
             "show-hidden" => {
                 item.set_enabled(false, Some(NOTHING_HIDDEN));
                 *SHOW_HIDDEN_ITEM.lock().unwrap() = Some(item);
@@ -323,6 +351,10 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
             Ok(())
         }
         "by-opacity" => toggle_colors(),
+        "reach" => toggle_reach(),
+        "view-only-edit" if cfg!(feature = "misbehave") => {
+            selecting::select(&SplatSet::All, SelectionMode::Set, "Select All")
+        }
         "loop" if cfg!(feature = "misbehave") => loop {
             std::hint::black_box(());
         },
@@ -429,6 +461,16 @@ pub(crate) fn select_brightest(doc: &Document, progress: &Progress) -> Result<()
     progress.report(1.0);
     app_control::status(&format!("Brighter than {threshold:.3}"))?;
     select_above(threshold, "Select Brightest 10%")
+}
+
+/// Rings on and the grid off, or back. Whether they're on is the view's to
+/// say: the user may have turned them off in the view bar.
+fn toggle_reach() -> Result<(), String> {
+    use app_control::{set_view_setting, view_setting};
+    use names::view_setting::{VIEW_GRID, VIEW_RINGS};
+    let on = matches!(view_setting(VIEW_RINGS), Some(SettingValue::Flag(true)));
+    set_view_setting(VIEW_RINGS, &SettingValue::Flag(!on))?;
+    set_view_setting(VIEW_GRID, &SettingValue::Flag(on))
 }
 
 /// Draws the splats by opacity, or as they are again, and checks or

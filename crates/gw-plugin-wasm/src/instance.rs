@@ -37,6 +37,7 @@ use crate::viewport::{Camera, Mark};
 use crate::widget::{Event, Widget};
 use crate::{Action, Limits, allowing, apply_gpu, shader_colors};
 
+mod menu_calls;
 mod panel_calls;
 mod tool_calls;
 
@@ -249,6 +250,8 @@ pub(crate) struct Instance {
     /// The answers to its menu items, panels' events and tools' hits, for
     /// its frame hook to do.
     pub(crate) answers: crate::answer::Answers,
+    /// Its view-only menu items' answers, done also while edits can't be made.
+    pub(crate) shows: crate::answer::Answers,
     /// The answers still to come to a tool's calls when it was
     /// deactivated, and its name: the frame hook makes their edits.
     pub(crate) left: RefCell<Vec<(String, Pending<crate::tool::ToolAnswer>)>>,
@@ -360,7 +363,7 @@ impl Instance {
         self.calls.shared.broken.get().map(String::as_str)
     }
 
-    fn changed(&self) {
+    pub(crate) fn changed(&self) {
         self.changes.set(self.changes.get() + 1);
     }
 
@@ -503,30 +506,6 @@ impl Instance {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
         self.call(self.ticks, true, call, deliver);
-    }
-
-    /// Runs menu item `id`; `deliver` gets its reply.
-    pub(crate) fn run_menu_item(
-        &self,
-        id: &str,
-        deliver: impl FnOnce(Result<Reply, CallError>) + Send + 'static,
-    ) {
-        let id = id.to_owned();
-        let call = move |Running { store, menus, .. }: &mut Running, doc| {
-            let menus = menus.as_ref().expect("only menus' plugins have menu items");
-            allowing(store, |store| {
-                crate::engine::now(menus.call_run_menu_item(store, &id, doc))
-            })
-        };
-        self.call_editing(call, deliver);
-    }
-
-    /// Runs menu item `id`, and sends the answer to the frame hook;
-    /// `label` tags a failure.
-    pub(crate) fn ask_menu_item(&self, label: &str, id: &str) {
-        // What it asks the GPU for is asked by the frame hook: a menu item
-        // gets no answers.
-        self.run_menu_item(id, self.answers.deliver(label, false));
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.

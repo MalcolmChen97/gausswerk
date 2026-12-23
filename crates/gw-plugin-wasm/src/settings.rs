@@ -1,12 +1,13 @@
 //! Settings by name (`document.setting` and `editing.set-setting` for the
-//! scene's, which are the lighting; [`layer`] for a layer's), read and set a
-//! value at a time. A name rather than a record of fields, because a record
+//! scene's, which are the lighting; [`layer`] for a layer's, [`view`] for the
+//! viewport's), read and set a value at a time. A name rather than a record of fields, because a record
 //! can't gain a field within a WIT version and a name can be added at any
 //! time; a name the app doesn't have reads none. The WIT file lists the
 //! names, and the lists become `wit/names.txt`'s sets, and so the SDK's
 //! constants.
 
 pub(crate) mod layer;
+pub(crate) mod view;
 
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 
@@ -140,14 +141,13 @@ fn no_setting(name: &str) -> String {
     format!("no setting {name}")
 }
 
-/// The names the WIT file lists above `resource`'s `setting` (`document`
-/// or `layer`), with the kind each says it is.
+/// The names the WIT file lists above the function `block` reads a setting
+/// with (`resource document`, `resource layer` or `interface app-control`),
+/// with the kind each says it is.
 #[cfg(test)]
-pub(crate) fn listed(resource: &str) -> Vec<(String, String)> {
+pub(crate) fn listed(block: &str) -> Vec<(String, String)> {
     let wit = include_str!("../wit/gausswerk.wit");
-    let (_, body) = wit
-        .split_once(&format!("resource {resource} {{"))
-        .expect("the resource");
+    let (_, body) = wit.split_once(&format!("{block} {{")).expect("the block");
     let (above, _) = body.split_once("setting: func(").expect("its `setting`");
     above
         .lines()
@@ -180,7 +180,7 @@ mod tests {
 
     #[test]
     fn the_wit_file_lists_each_setting_with_its_kind() {
-        let listed = listed("document");
+        let listed = listed("resource document");
         // As many as `LightingSettings` has fields.
         assert_eq!(listed.len(), 18);
         let lighting = LightingSettings::default();
@@ -202,7 +202,7 @@ mod tests {
             SettingValue::Color((r, g, b)) => SettingValue::Color((b, g, r)),
             SettingValue::Choice(_) => SettingValue::Choice("aces".into()),
         };
-        for (name, _) in listed("document") {
+        for (name, _) in listed("resource document") {
             let value = set_to(&name);
             set(&mut lighting, &name, value.clone()).unwrap();
             // The WIT's types have no `PartialEq`.

@@ -1,7 +1,9 @@
-//! Keys and icons by the names the contract has for them, and the keys a
-//! tool has claimed.
+//! Keys, shortcuts and icons by the names the contract has for them, and the
+//! keys a tool has claimed.
 
-use gw_plugin_api::{egui, icons};
+use gw_plugin_api::{ClipboardCommand, egui, icons};
+
+use crate::registry::named;
 
 /// The keys a tool can ask for, by their names in the WIT file. Escape
 /// (the app's, to leave a tool), Tab (egui's, to move the keyboard between
@@ -69,6 +71,33 @@ pub(crate) const KEYS: &[(&str, egui::Key)] = {
     ]
 };
 
+/// The keys held with a shortcut's, by the names `menu-item.add-shortcut` takes.
+pub(crate) const MODIFIERS: [(&str, egui::Modifiers); 3] = [
+    // Cmd on a Mac.
+    ("ctrl", egui::Modifiers::COMMAND),
+    ("shift", egui::Modifiers::SHIFT),
+    ("alt", egui::Modifiers::ALT),
+];
+
+/// The shortcut `keys` names, as "ctrl+shift+home" (a key of [`KEYS`], after
+/// the [`MODIFIERS`] held with it), or why it names none.
+pub(crate) fn shortcut_named(keys: &str) -> Result<egui::KeyboardShortcut, String> {
+    let none = || format!("no shortcut {keys:?}");
+    let mut parts = keys.rsplit('+');
+    let (key, _) = parts.next().and_then(tool_key).ok_or_else(none)?;
+    let mut modifiers = egui::Modifiers::NONE;
+    for held in parts {
+        modifiers |= named(&MODIFIERS, held).ok_or_else(none)?;
+    }
+    let shortcut = egui::KeyboardShortcut::new(modifiers, key);
+    use ClipboardCommand::{Copy, Cut, Paste};
+    // The platform sends these as events, never as key presses.
+    if [Copy, Cut, Paste].iter().any(|c| c.shortcut() == shortcut) {
+        return Err(format!("{keys} is the clipboard's"));
+    }
+    Ok(shortcut)
+}
+
 /// A key event taken for the tool before the app's shortcuts, to send at
 /// its next `update`.
 pub(super) struct Claimed {
@@ -123,6 +152,34 @@ mod tests {
         assert_eq!(letter_key("XY"), None);
         assert_eq!(letter_key("1"), None);
         assert_eq!(letter_key(""), None);
+    }
+
+    #[test]
+    fn shortcuts_are_a_key_after_the_modifiers_held() {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        let found = |keys| shortcut_named(keys).unwrap();
+        assert_eq!(found("f"), KeyboardShortcut::new(Modifiers::NONE, Key::F));
+        assert_eq!(
+            found("shift+ctrl+home"),
+            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Home)
+        );
+        assert_eq!(
+            found("alt+-"),
+            KeyboardShortcut::new(Modifiers::ALT, Key::Minus)
+        );
+        for none in [
+            "", "ctrl", "ctrl+", "f+ctrl", "cmd+f", "ctrl + f", "f1", "d",
+        ] {
+            assert_eq!(
+                shortcut_named(none).unwrap_err(),
+                format!("no shortcut {none:?}")
+            );
+        }
+        assert_eq!(
+            shortcut_named("ctrl+v").unwrap_err(),
+            "ctrl+v is the clipboard's"
+        );
+        assert!(shortcut_named("ctrl+shift+v").is_ok());
     }
 
     #[test]

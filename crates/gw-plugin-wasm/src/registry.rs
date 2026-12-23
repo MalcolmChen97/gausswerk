@@ -13,51 +13,23 @@
 
 use std::collections::BTreeMap;
 
-use gw_plugin_api::{AppliesTo, Menu, PanelKind, Role, Section, SectionGroup, egui};
+use gw_plugin_api::{AppliesTo, PanelKind, Role, Section, SectionGroup, egui};
 
-use crate::bindings::gausswerk::plugin::registry::{
-    Host, HostMenuItem, HostPanel, HostRegistrar, HostTool,
-};
+use crate::bindings::gausswerk::plugin::registry::{Host, HostPanel, HostRegistrar, HostTool};
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 use crate::manifest::check_item_id;
 
 mod formats;
 mod keywords;
+mod menu;
 
 use self::formats::format_spec;
 pub(crate) use self::keywords::Keywords;
-
-/// A menu item the plugin added.
-#[derive(Clone, Debug)]
-pub(crate) struct MenuItemSpec {
-    pub id: String,
-    pub menu: Menu,
-    /// The app's submenu of `menu` it's in, by the name the app shows.
-    pub submenu: Option<&'static str>,
-    /// Its role and icon on the tools rail, if it's there too.
-    pub rail: Option<Role>,
-    pub icon: &'static str,
-    /// Its place in its menu and on the rail ([`gw_plugin_api::MenuAbout::order`]).
-    pub order: i32,
-    /// More than its tooltip says ([`gw_plugin_api::MenuAbout::help`]).
-    pub help: String,
-    pub keywords: Keywords,
-    pub look: MenuLook,
-}
-
-/// What a menu item's handle can change after `register`.
-#[derive(Clone, Debug)]
-pub(crate) struct MenuLook {
-    pub label: String,
-    pub description: String,
-    pub enabled: bool,
-    /// Why it's off, for its tooltip.
-    pub why: Option<String>,
-    /// Why it's off while no splat is selected, if it needs a selection.
-    pub needs_selection: Option<String>,
-    pub checked: Option<bool>,
-}
+use self::menu::menu_at;
+pub(crate) use self::menu::{MenuItemSpec, MenuLook};
+#[cfg(test)]
+pub(crate) use self::menu::{SUBMENUS, menus};
 
 #[derive(Clone, Debug)]
 pub(crate) struct PanelSpec {
@@ -377,43 +349,12 @@ pub struct FormatHandle;
 /// Mesh formats' handles count from here.
 const MESH: u32 = 1 << 16;
 
-/// The app's submenus a menu item can be in: the menu, the submenu's name
-/// in a path, and the name the app shows.
-pub(crate) const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
-
 /// What `table`, one of the host's tables of names, has for `name`. A table of an
 /// enum of the API's is made from the enum's `ALL` by a `match` on it, so that a kind
 /// added to the API doesn't compile here until it has its name.
 pub(crate) fn named<T: Copy>(table: &[(&str, T)], name: &str) -> Option<T> {
     let found = table.iter().find(|(n, _)| *n == name);
     found.map(|&(_, value)| value)
-}
-
-/// The app's menus a menu item can be in, by name.
-pub(crate) fn menus() -> [(&'static str, Menu); 3] {
-    Menu::ALL.map(|menu| {
-        let name = match menu {
-            Menu::File => "file",
-            Menu::Edit => "edit",
-            Menu::View => "view",
-        };
-        (name, menu)
-    })
-}
-
-/// The menu and submenu `path` names ("view/standard-views").
-fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
-    let (menu_name, rest) = path
-        .split_once('/')
-        .map_or((path, None), |(m, r)| (m, Some(r)));
-    let menu = named(&menus(), menu_name)?;
-    let Some(rest) = rest else {
-        return Some((menu, None));
-    };
-    SUBMENUS
-        .iter()
-        .find(|(m, name, _)| *m == menu_name && *name == rest)
-        .map(|(_, _, shown)| (menu, Some(*shown)))
 }
 
 /// The app's roles by name (see `tool.set-role` in the WIT file).
@@ -497,27 +438,10 @@ impl HostRegistrar for State {
         if items.iter().any(|m| m.id == id) {
             return Ok(Err(format!("two menu items named {id}")));
         }
-        let Some((menu, submenu)) = menu_at(&menu) else {
+        let Some(place) = menu_at(&menu) else {
             return Ok(Err(format!("no menu {menu:?}")));
         };
-        items.push(MenuItemSpec {
-            id,
-            menu,
-            submenu,
-            rail: None,
-            icon: gw_plugin_api::icons::PUZZLE_PIECE,
-            order: i32::MAX,
-            help: String::new(),
-            keywords: Keywords::default(),
-            look: MenuLook {
-                label,
-                description: String::new(),
-                enabled: true,
-                why: None,
-                needs_selection: None,
-                checked: None,
-            },
-        });
+        items.push(MenuItemSpec::new(id, label, place));
         Ok(Ok(Resource::new_own(items.len() as u32 - 1)))
     }
 
@@ -629,88 +553,6 @@ impl HostRegistrar for State {
     }
 
     fn drop(&mut self, _: Resource<Registrar>) -> engine::Result<()> {
-        Ok(())
-    }
-}
-
-impl HostMenuItem for State {
-    fn set_help(&mut self, item: Resource<MenuItemHandle>, help: String) -> HostResult {
-        let spec = self.registry.menu_spec(&item)?;
-        Ok(spec.map(|spec| spec.help = help))
-    }
-
-    fn set_keywords(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        keywords: Vec<String>,
-    ) -> HostResult {
-        let spec = self.registry.menu_spec(&item)?;
-        Ok(spec.and_then(|spec| spec.keywords.set(keywords)))
-    }
-
-    fn set_label(&mut self, item: Resource<MenuItemHandle>, label: String) -> engine::Result<()> {
-        self.registry.menu_item(&item, |look| look.label = label)
-    }
-
-    fn set_description(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        description: String,
-    ) -> engine::Result<()> {
-        self.registry
-            .menu_item(&item, |look| look.description = description)
-    }
-
-    fn set_enabled(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        on: bool,
-        why: Option<String>,
-    ) -> engine::Result<()> {
-        self.registry
-            .menu_item(&item, |look| (look.enabled, look.why) = (on, why))
-    }
-
-    fn set_needs_selection(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        why: Option<String>,
-    ) -> engine::Result<()> {
-        self.registry
-            .menu_item(&item, |look| look.needs_selection = why)
-    }
-
-    fn set_checked(
-        &mut self,
-        item: Resource<MenuItemHandle>,
-        checked: Option<bool>,
-    ) -> engine::Result<()> {
-        self.registry
-            .menu_item(&item, |look| look.checked = checked)
-    }
-
-    fn set_role(&mut self, item: Resource<MenuItemHandle>, role: String) -> HostResult {
-        let Some(role) = role_named(&role) else {
-            return Ok(Err(format!("no role {role:?}")));
-        };
-        let spec = self.registry.menu_spec(&item)?;
-        Ok(spec.map(|spec| spec.rail = Some(role)))
-    }
-
-    fn set_icon(&mut self, item: Resource<MenuItemHandle>, icon: String) -> HostResult {
-        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
-            return Ok(Err(format!("no icon {icon:?}")));
-        };
-        let spec = self.registry.menu_spec(&item)?;
-        Ok(spec.map(|spec| spec.icon = icon))
-    }
-
-    fn set_order(&mut self, item: Resource<MenuItemHandle>, order: i32) -> HostResult {
-        let spec = self.registry.menu_spec(&item)?;
-        Ok(spec.map(|spec| spec.order = order))
-    }
-
-    fn drop(&mut self, _: Resource<MenuItemHandle>) -> engine::Result<()> {
         Ok(())
     }
 }
@@ -923,17 +765,5 @@ mod tests {
     #[test]
     fn every_object_a_section_can_be_for_has_its_name() {
         assert_eq!(APPLIES_TO.map(|(_, objects)| objects), AppliesTo::ALL);
-    }
-
-    #[test]
-    fn menus_are_found_by_path() {
-        assert_eq!(menu_at("file"), Some((Menu::File, None)));
-        assert_eq!(
-            menu_at("view/standard-views"),
-            Some((Menu::View, Some("Standard Views")))
-        );
-        assert_eq!(menu_at("splats"), None);
-        assert_eq!(menu_at("edit/standard-views"), None);
-        assert_eq!(menu_at("view/"), None);
     }
 }

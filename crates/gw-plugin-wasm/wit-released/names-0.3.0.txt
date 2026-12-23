@@ -43,7 +43,7 @@ create
 output
 more
 
-[key] A key a tool hears: `tool.add-key`, `input-event.key`.
+[key] A key a tool hears, or a shortcut's: `tool.add-key`, `input-event.key`, `menu-item.add-shortcut`.
 enter
 backspace
 delete
@@ -100,6 +100,11 @@ z
 . period
 / slash
 ; semicolon
+
+[modifier] A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.
+ctrl
+shift
+alt
 
 [command] A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.
 undo
@@ -160,6 +165,16 @@ lighting.contact-strength
 lighting.contact-reach
 lighting.relight
 lighting.sky-occlusion
+
+[view-setting] A setting of how the viewport shows the scene (each one's kind is in the WIT file): `app-control.view-setting`, `app-control.set-view-setting`, `menu-item.set-checked-by`.
+view.mip-filter
+view.rings
+view.tint-locked
+view.grid
+view.origin-axes
+view.view-cube
+view.orthographic
+view.sh-degree
 
 [layer-setting] A layer's setting (each one's kind and range are in the WIT file): `layer.setting`, `editing.set-layer-setting`.
 color.hue

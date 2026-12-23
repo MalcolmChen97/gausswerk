@@ -34,7 +34,9 @@ use self::checks::{
 use self::crop::CropVolumeCopy;
 use self::paint::PaintSettings;
 use self::state::Step;
-pub(crate) use self::state::{EditState, Labeled, allowing, take, take_actions, take_preview};
+pub(crate) use self::state::{
+    EditState, Labeled, allowing, allowing_shows, take, take_actions, take_preview,
+};
 use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::selecting;

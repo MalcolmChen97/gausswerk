@@ -24,6 +24,7 @@ use crate::format::FileState;
 use crate::job::JobState;
 use crate::mesh::MeshState;
 use crate::settings::layer::LayerSettings;
+use crate::settings::view::View;
 use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
@@ -56,12 +57,14 @@ pub(crate) struct Lent {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Seen {
     pub active: ActiveObject,
+    pub view: View,
 }
 
 impl Default for Seen {
     fn default() -> Self {
         Self {
             active: ActiveObject::Scene,
+            view: View::default(),
         }
     }
 }

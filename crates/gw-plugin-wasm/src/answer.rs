@@ -29,9 +29,10 @@ use gw_plugin_api::gw_core::{Base, Document, Named};
 use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 
 use crate::engine::Store;
-use crate::host::State;
+use crate::host::{Seen, State};
 use crate::job::JobRequest;
 use crate::requests::Answered;
+use crate::settings::view::View;
 use crate::{Action, CallError, Instance, app_control, apply_gpu, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
@@ -245,7 +246,7 @@ impl Instance {
     /// Does the answers that have come, in the order their calls were made.
     /// They wait while edits can't be made (they'd be dropped), and after
     /// one that starts a job, which keeps them from being made until it
-    /// ends.
+    /// ends. View-only menu items' don't wait.
     ///
     /// From the frame hook, or from a tool with a preview: that of a tool
     /// made a command keeps everyone else's edits from being made, the
@@ -314,6 +315,17 @@ impl Instance {
                     }
                 }
                 Err(_) if answer.run => {}
+                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
+            }
+        }
+        // After the edits, so that framing the selection frames what a call
+        // before it selected.
+        while let Some(answer) = self.shows.next() {
+            match answer.reply {
+                Ok(reply) if reply.is_for(doc) => {
+                    self.finish(reply, ctx);
+                }
+                Ok(_) => log::info!("{}: dropped an answer for a closed document", answer.from),
                 Err(e) => ctx.say(format!("{}: {e}", answer.from)),
             }
         }
@@ -395,15 +407,23 @@ impl FrameHook for WasmFrameHook {
         }
         instance.refresh_settings();
         instance.adopt_left_answers();
-        instance.seen.set(crate::host::Seen {
-            active: ctx.active_object(),
-        });
         // A finished job's GPU work, before the answers that came while it
         // ran.
         self.take_ended_jobs(ctx);
         let instance = &self.instance;
         instance.do_answers(ui, ctx);
         instance.previews.show_panels(ctx);
+        // After the answers, which may have set the view: this frame's calls
+        // are sent with it.
+        let seen = Seen {
+            active: ctx.active_object(),
+            view: View::of(ctx),
+        };
+        if instance.seen.replace(seen).view != seen.view {
+            // What the plugin shows may go by it.
+            instance.changed();
+            ui.request_repaint();
+        }
         // After the answers, which may have started a job to hear the end of.
         self.ask(ctx);
     }

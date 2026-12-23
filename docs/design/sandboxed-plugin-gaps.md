@@ -35,19 +35,19 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | Plugin | What stops it | Rating |
 |---|---|---|
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
-| view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
+| view-menu | Nothing | |
 | transform | The transform target (pivot, axes, selected faces); soft selection and the shared orientation | additive |
 | fill | The transform target's axes; `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
-| edit-menu | Menu items' shortcuts and selection bar buttons; mesh faces | design |
+| edit-menu | Mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
 | paint | The depth limit on strokes; painting mesh faces | design |
 | align | The transform target; previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
 | lattice | The transform target's pivot and axes | additive |
 | layers | Drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
-| linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
+| linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
@@ -141,20 +141,16 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### Settle the shape first
 
-1. **View settings** by name, as the lighting's are (`document.setting`,
-   `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
-   Users: view-menu, similar.
-2. **Steps made again** (`replace-step`), as above, and a preview opened in `answered`,
+1. **Steps made again** (`replace-step`), as above, and a preview opened in `answered`,
    for what a job or the GPU found: what ends it if the panel was closed meanwhile. Users:
    similar, attributes; align.
-3. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
-   selection bar buttons, clipboard commands, a plugin's own submenu
-   (`registrar.add-submenu`, whose id then works in menu paths); panels'
-   selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users: edit-menu, view-menu, clipboard,
-   attributes, layers, every dialog.
-4. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
+2. **Menu items and panels**, as setters on their handles: clipboard commands, a plugin's
+   own submenu (`registrar.add-submenu`, whose id then works in menu paths); panels'
+   selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users:
+   clipboard, attributes, layers, every dialog.
+3. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-5. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
+4. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
    menus, images that hear clicks, slider formatters.
 
 ### Wait for a second user
@@ -188,8 +184,6 @@ done after the call's edits, as a step of its own: how the two go together is op
 ## Smaller losses
 
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
-- Sandboxed menu items are disabled whenever edits can't be made (a job, a selection
-  worked out, a save, another command's preview), those that don't edit too.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
 - A job's progress and cancel show in its panel only when a command's `run-action` started it;
   another panel's, in the top bar.
@@ -198,6 +192,4 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 1. The camera's focus, the transform target and colors as shown: transform, the lattice,
    fill, primitives, paint, similar.
-2. View settings by name, as the lighting's are, and menu items' shortcuts: view-menu,
-   edit-menu for splats.
-3. Mesh layers and faces: the most plugins for one seam.
+2. Mesh layers and faces: the most plugins for one seam.

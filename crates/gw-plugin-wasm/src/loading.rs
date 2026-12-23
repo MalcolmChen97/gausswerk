@@ -632,6 +632,7 @@ impl Prepared {
                 view_ticks: ticks.1,
                 changes: Cell::new(0),
                 answers: crate::answer::Answers::new(),
+                shows: crate::answer::Answers::new(),
                 left: RefCell::new(Vec::new()),
                 owners,
                 settings: RefCell::default(),
