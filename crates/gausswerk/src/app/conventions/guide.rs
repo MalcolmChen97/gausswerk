@@ -140,19 +140,7 @@ fn the_plugin_guide_covers_the_api() {
     ];
     for (file, name) in ENUMS {
         let text = code(&root.join(file));
-        let head = format!("\npub enum {name} {{\n");
-        let at = text
-            .find(&head)
-            .unwrap_or_else(|| panic!("no `pub enum {name}` in {file}"));
-        let body = &text[at + head.len()..];
-        let body = &body[..body.find("\n}").unwrap()];
-        // Kinds start a line at the enum's indent; their fields are deeper.
-        let kinds: Vec<_> = body
-            .lines()
-            .filter_map(|line| line.strip_prefix("    "))
-            .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
-            .map(ident)
-            .collect();
+        let kinds = kinds(&text, name).unwrap_or_else(|| panic!("no `enum {name}` in {file}"));
         assert!(kinds.len() > 1, "no kinds of {name} found in {file}");
         for kind in kinds {
             if !has_word(&code_text, &kind) {

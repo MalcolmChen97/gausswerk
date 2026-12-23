@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod diagrams;
+mod enums;
 mod guide;
 mod sources;
 mod wit;

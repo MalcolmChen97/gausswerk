@@ -55,6 +55,19 @@ pub(super) fn code(file: &Path) -> String {
         .join("\n")
 }
 
+/// The kinds of the enum `name` in `code`, in order; `None` if it isn't there.
+pub(super) fn kinds(code: &str, name: &str) -> Option<Vec<String>> {
+    let (_, body) = code.split_once(&format!("enum {name} {{\n"))?;
+    let (body, _) = body.split_once("\n}")?;
+    // Kinds start a line at the enum's indent; their fields are deeper.
+    let kinds = body
+        .lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        .map(|rest| rest.chars().take_while(|c| c.is_alphanumeric()).collect());
+    Some(kinds.collect())
+}
+
 /// The code gw-core's edits are defined in.
 pub(super) fn edit_code() -> String {
     let src = root().join("crates/gw-core/src");

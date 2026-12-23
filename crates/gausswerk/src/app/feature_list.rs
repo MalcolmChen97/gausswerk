@@ -206,12 +206,9 @@ or open Help → Controls for every shortcut.
         table(&mut out, &heading, &features, |p| p == Place::Role(role));
     }
     out.push_str("\n## In the menus\n");
-    for (heading, menu) in [
-        ("### File", Menu::File),
-        ("### Edit", Menu::Edit),
-        ("### View", Menu::View),
-    ] {
-        table(&mut out, heading, &features, |p| p == Place::Menu(menu));
+    for menu in Menu::ALL {
+        let heading = format!("### {}", super::menus::label(menu));
+        table(&mut out, &heading, &features, |p| p == Place::Menu(menu));
     }
     out.push_str(
         "\n## Panels\n\nThe column on the right lists the scene, and shows the settings of what you \

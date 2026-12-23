@@ -41,13 +41,19 @@ use crate::bindings::gausswerk::plugin::types::{
 };
 use crate::engine::{HostResult, Resource};
 use crate::host::{State, with_document};
+use crate::registry::named;
 use crate::{Action, Shader};
 
 /// How `deform` bends a lattice, by name.
-pub(crate) const INTERPOLATIONS: [(&str, Interpolation); 2] = [
-    ("smooth", Interpolation::Smooth),
-    ("linear", Interpolation::Linear),
-];
+pub(crate) fn interpolations() -> [(&'static str, Interpolation); 2] {
+    Interpolation::ALL.map(|interpolation| {
+        let name = match interpolation {
+            Interpolation::Smooth => "smooth",
+            Interpolation::Linear => "linear",
+        };
+        (name, interpolation)
+    })
+}
 
 impl Host for State {
     fn open_step(&mut self, label: String) -> HostResult<Resource<Step>> {
@@ -330,10 +336,7 @@ impl Host for State {
                 .iter()
                 .map(|&p| vector("points", p))
                 .collect::<Result<_, _>>()?;
-            let interpolation = INTERPOLATIONS
-                .iter()
-                .find(|(name, _)| *name == interpolation)
-                .map(|&(_, i)| i)
+            let interpolation = named(&interpolations(), &interpolation)
                 .ok_or_else(|| format!("no interpolation `{interpolation}`"))?;
             let lattice = Lattice::from_parts(
                 vector("origin", origin)?,

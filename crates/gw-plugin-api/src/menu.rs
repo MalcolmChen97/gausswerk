@@ -14,6 +14,11 @@ pub enum Menu {
     View,
 }
 
+impl Menu {
+    /// In the menu bar's order.
+    pub const ALL: [Menu; 3] = [Self::File, Self::Edit, Self::View];
+}
+
 /// An entry in one of the app's menus, and optionally a keyboard shortcut,
 /// such as Edit → Hide Selected (H). The app greys it out (and ignores its
 /// shortcut) while it isn't [`MenuItem::enabled`].

@@ -53,6 +53,10 @@ pub enum Notice {
     Error,
 }
 
+impl Notice {
+    pub const ALL: [Notice; 4] = [Self::Done, Self::Info, Self::Warning, Self::Error];
+}
+
 /// What a notice says ([`EditorContext::notify`]). Text alone converts into
 /// one; [`Self::with_details`] adds what the headline leaves out.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -87,6 +87,8 @@ only.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").
+- `Menu`, `SectionGroup`, `Notice` and `AppliesTo` have an `ALL` listing their kinds, as
+  `Role` does.
 - `Edit::check()` tells whether an edit's values are in range and its lists go together,
   without a document: for a plugin that makes an edit long before it's applied.
 - `SplatCloud::gaussian(i)` gives a splat as it's drawn, a `Gaussian` (rotation, scale and

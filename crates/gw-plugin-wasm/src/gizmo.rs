@@ -92,9 +92,7 @@ pub(crate) const HANDLES: [(&str, GizmoModeKind); 3] = [
 fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
     let mut modes = EnumSet::new();
     for name in names {
-        let &(_, kind) = HANDLES
-            .iter()
-            .find(|(n, _)| n == name)
+        let kind = crate::registry::named(&HANDLES, name)
             .ok_or_else(|| format!("no gizmo handles {name:?}"))?;
         modes |= GizmoMode::all_from_kind(kind);
     }

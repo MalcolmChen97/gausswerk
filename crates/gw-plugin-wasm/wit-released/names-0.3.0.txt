@@ -127,8 +127,8 @@ frame-selection
 toggle-projection
 look-front
 look-back
-look-left
 look-right
+look-left
 look-top
 look-bottom
 

@@ -189,7 +189,7 @@ fn every_edit_has_its_wit_function() {
         (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")";
     // A kind, and its `editing` function or what it waits for.
     type Kind = (&'static str, Result<&'static str, &'static str>);
-    let kinds: [(&str, &[Kind]); 3] = [
+    let listed_kinds: [(&str, &[Kind]); 3] = [
         (
             "Edit",
             &[
@@ -284,19 +284,9 @@ fn every_edit_has_its_wit_function() {
         &body[..body.find("\n}").unwrap()]
     };
     let (editing, selecting) = (interface("editing"), interface("selecting"));
-    for (name, listed) in kinds {
-        let start = code
-            .find(&format!("pub enum {name} {{"))
-            .unwrap_or_else(|| panic!("gw-core's edits have no `pub enum {name}`"));
-        let body = &code[start..];
-        let body = &body[..body.find("\n}").unwrap()];
-        // The variants start their lines, one indent in.
-        let variants: Vec<&str> = body
-            .lines()
-            .filter_map(|line| line.strip_prefix("    "))
-            .filter(|line| line.starts_with(|c: char| c.is_ascii_uppercase()))
-            .map(|line| line.split(|c: char| !c.is_alphanumeric()).next().unwrap())
-            .collect();
+    for (name, listed) in listed_kinds {
+        let variants =
+            kinds(&code, name).unwrap_or_else(|| panic!("gw-core's edits have no `enum {name}`"));
         let names: Vec<&str> = listed.iter().map(|(v, _)| *v).collect();
         assert_eq!(
             variants, names,

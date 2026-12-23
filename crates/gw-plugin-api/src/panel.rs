@@ -336,6 +336,11 @@ pub enum SectionGroup {
     Information,
 }
 
+impl SectionGroup {
+    /// In the order they're drawn.
+    pub const ALL: [SectionGroup; 3] = [Self::Placement, Self::Appearance, Self::Information];
+}
+
 /// Which active objects a section applies to ([`Section::applies_to`]):
 /// a set of kinds of object, made from its constants joined with `|`
 /// (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`, or with
@@ -364,6 +369,17 @@ impl AppliesTo {
     pub const VIEWS: Self = Self(1 << 6);
     /// The camera paths ([`ActiveObject::Path`]).
     pub const PATHS: Self = Self(1 << 7);
+    /// Each kind of object, as a set of its own.
+    pub const ALL: [Self; 8] = [
+        Self::SCENE,
+        Self::SPLAT_LAYERS,
+        Self::MESH_LAYERS,
+        Self::MESH_NODES,
+        Self::CROP_VOLUMES,
+        Self::MEASUREMENTS,
+        Self::VIEWS,
+        Self::PATHS,
+    ];
     /// Every layer, splats and meshes.
     pub const LAYERS: Self = Self::SPLAT_LAYERS.union(Self::MESH_LAYERS);
 

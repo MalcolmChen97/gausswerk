@@ -12,6 +12,7 @@ use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, with_document};
+use crate::registry::named;
 use crate::{Action, Shader};
 
 /// The most one call may ask for.
@@ -30,12 +31,17 @@ const NOT_NOW: &str = concat!(
 );
 
 /// The kinds of notice by name (see `app-control.notify`).
-pub(crate) const NOTICES: [(&str, Notice); 4] = [
-    ("done", Notice::Done),
-    ("info", Notice::Info),
-    ("warning", Notice::Warning),
-    ("error", Notice::Error),
-];
+pub(crate) fn notices() -> [(&'static str, Notice); 4] {
+    Notice::ALL.map(|notice| {
+        let name = match notice {
+            Notice::Done => "done",
+            Notice::Info => "info",
+            Notice::Warning => "warning",
+            Notice::Error => "error",
+        };
+        (name, notice)
+    })
+}
 
 /// Something asked of the app, checked.
 #[derive(Debug, PartialEq)]
@@ -72,7 +78,7 @@ impl AppState {
 
 impl Host for State {
     fn notify(&mut self, kind: String, message: String) -> HostResult {
-        let Some(&(_, notice)) = NOTICES.iter().find(|(name, _)| *name == kind) else {
+        let Some(notice) = named(&notices(), &kind) else {
             return Ok(Err(format!("no kind of notice {kind:?}")));
         };
         if message.chars().count() > MAX_NOTICE {
@@ -138,7 +144,7 @@ impl Host for State {
     }
 
     fn move_camera(&mut self, camera_move: String) -> HostResult {
-        let request = camera_move_named(&camera_move)
+        let request = named(&camera_moves(), &camera_move)
             .ok_or_else(|| format!("no camera move {camera_move:?}"))
             .map(Request::MoveCamera);
         Ok(request.and_then(|request| self.app.push(request)))
@@ -169,24 +175,32 @@ pub(crate) fn live_layer(layer: u32) -> HostResult<usize> {
 }
 
 /// The camera moves by name (see `move-camera` in the WIT file).
-pub(crate) const CAMERA_MOVES: [(&str, CameraMove); 9] = [
-    ("frame-scene", CameraMove::FrameScene),
-    ("frame-selection", CameraMove::FrameSelection),
-    ("toggle-projection", CameraMove::ToggleProjection),
-    ("look-front", CameraMove::Look(StandardView::Front)),
-    ("look-back", CameraMove::Look(StandardView::Back)),
-    ("look-left", CameraMove::Look(StandardView::Left)),
-    ("look-right", CameraMove::Look(StandardView::Right)),
-    ("look-top", CameraMove::Look(StandardView::Top)),
-    ("look-bottom", CameraMove::Look(StandardView::Bottom)),
-];
+pub(crate) fn camera_moves() -> Vec<(&'static str, CameraMove)> {
+    use CameraMove::{FrameScene, FrameSelection, Look, ToggleProjection};
+    [FrameScene, FrameSelection, ToggleProjection]
+        .into_iter()
+        .chain(StandardView::ALL.map(Look))
+        .filter_map(|camera_move| Some((camera_move_name(camera_move)?, camera_move)))
+        .collect()
+}
 
-/// The camera move `name` names.
-fn camera_move_named(name: &str) -> Option<CameraMove> {
-    CAMERA_MOVES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|&(_, camera_move)| camera_move)
+/// The name of `camera_move`, for [`camera_moves`], which lists the moves; `None`
+/// for one that takes more than a name.
+fn camera_move_name(camera_move: CameraMove) -> Option<&'static str> {
+    Some(match camera_move {
+        CameraMove::FrameScene => "frame-scene",
+        CameraMove::FrameSelection => "frame-selection",
+        CameraMove::ToggleProjection => "toggle-projection",
+        CameraMove::Look(view) => match view {
+            StandardView::Front => "look-front",
+            StandardView::Back => "look-back",
+            StandardView::Left => "look-left",
+            StandardView::Right => "look-right",
+            StandardView::Top => "look-top",
+            StandardView::Bottom => "look-bottom",
+        },
+        CameraMove::Go(_) => return None,
+    })
 }
 
 /// Calls `f` with requests allowed. They're kept in the store for

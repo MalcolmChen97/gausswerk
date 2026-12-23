@@ -352,19 +352,32 @@ const MESH: u32 = 1 << 16;
 /// in a path, and the name the app shows.
 pub(crate) const SUBMENUS: [(&str, &str, &str); 1] = [("view", "standard-views", "Standard Views")];
 
+/// What `table`, one of the host's tables of names, has for `name`. A table of an
+/// enum of the API's is made from the enum's `ALL` by a `match` on it, so that a kind
+/// added to the API doesn't compile here until it has its name.
+pub(crate) fn named<T: Copy>(table: &[(&str, T)], name: &str) -> Option<T> {
+    let found = table.iter().find(|(n, _)| *n == name);
+    found.map(|&(_, value)| value)
+}
+
 /// The app's menus a menu item can be in, by name.
-pub(crate) const MENUS: [(&str, Menu); 3] = [
-    ("file", Menu::File),
-    ("edit", Menu::Edit),
-    ("view", Menu::View),
-];
+pub(crate) fn menus() -> [(&'static str, Menu); 3] {
+    Menu::ALL.map(|menu| {
+        let name = match menu {
+            Menu::File => "file",
+            Menu::Edit => "edit",
+            Menu::View => "view",
+        };
+        (name, menu)
+    })
+}
 
 /// The menu and submenu `path` names ("view/standard-views").
 fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
     let (menu_name, rest) = path
         .split_once('/')
         .map_or((path, None), |(m, r)| (m, Some(r)));
-    let &(_, menu) = MENUS.iter().find(|(name, _)| *name == menu_name)?;
+    let menu = named(&menus(), menu_name)?;
     let Some(rest) = rest else {
         return Some((menu, None));
     };
@@ -375,31 +388,40 @@ fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
 }
 
 /// The app's roles by name (see `tool.set-role` in the WIT file).
-pub(crate) const ROLES: [(&str, Role); 8] = [
-    ("select", Role::Select),
-    ("transform", Role::Transform),
-    ("clean-up", Role::CleanUp),
-    ("color", Role::Color),
-    ("measure", Role::Measure),
-    ("create", Role::Create),
-    ("output", Role::Output),
-    ("more", Role::More),
-];
+pub(crate) fn roles() -> [(&'static str, Role); 8] {
+    Role::ALL.map(|role| {
+        let name = match role {
+            Role::Select => "select",
+            Role::Transform => "transform",
+            Role::CleanUp => "clean-up",
+            Role::Color => "color",
+            Role::Measure => "measure",
+            Role::Create => "create",
+            Role::Output => "output",
+            Role::More => "more",
+        };
+        (name, role)
+    })
+}
 
 /// The app's role named `name`.
 pub(crate) fn role_named(name: &str) -> Option<Role> {
-    ROLES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|&(_, role)| role)
+    named(&roles(), name)
 }
 
-pub(crate) const SECTION_GROUPS: [(&str, SectionGroup); 3] = [
-    ("placement", SectionGroup::Placement),
-    ("appearance", SectionGroup::Appearance),
-    ("information", SectionGroup::Information),
-];
+pub(crate) fn section_groups() -> [(&'static str, SectionGroup); 3] {
+    SectionGroup::ALL.map(|group| {
+        let name = match group {
+            SectionGroup::Placement => "placement",
+            SectionGroup::Appearance => "appearance",
+            SectionGroup::Information => "information",
+        };
+        (name, group)
+    })
+}
 
+/// The objects a section can be for. They're constants, which no `match` has to
+/// cover: a test checks that each has its name.
 pub(crate) const APPLIES_TO: [(&str, AppliesTo); 8] = [
     ("scene", AppliesTo::SCENE),
     ("splat-layer", AppliesTo::SPLAT_LAYERS),
@@ -413,21 +435,16 @@ pub(crate) const APPLIES_TO: [(&str, AppliesTo); 8] = [
 
 /// The section `group` and `applies_to` name, or why they don't.
 fn section_named(group: &str, applies_to: &[String]) -> Result<Section, String> {
-    let group = SECTION_GROUPS
-        .iter()
-        .find(|(n, _)| *n == group)
-        .map(|&(_, g)| g)
-        .ok_or_else(|| format!("no section group {group:?}"))?;
+    let group =
+        named(&section_groups(), group).ok_or_else(|| format!("no section group {group:?}"))?;
     if applies_to.is_empty() {
         return Err("a section for no objects".into());
     }
     let mut set = AppliesTo::NONE;
     for name in applies_to {
-        let (_, objects) = APPLIES_TO
-            .iter()
-            .find(|(n, _)| n == name)
-            .ok_or_else(|| format!("no objects {name:?} for a section"))?;
-        set = set.union(*objects);
+        let objects =
+            named(&APPLIES_TO, name).ok_or_else(|| format!("no objects {name:?} for a section"))?;
+        set = set.union(objects);
     }
     Ok(Section {
         applies_to: set,
@@ -886,6 +903,11 @@ impl Host for State {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_object_a_section_can_be_for_has_its_name() {
+        assert_eq!(APPLIES_TO.map(|(_, objects)| objects), AppliesTo::ALL);
+    }
 
     #[test]
     fn menus_are_found_by_path() {

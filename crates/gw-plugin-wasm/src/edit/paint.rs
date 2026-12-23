@@ -6,19 +6,23 @@ use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use crate::bindings::gausswerk::plugin::editing::HostPaint;
 use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
+use crate::registry::named;
 
 /// The paint modes by name (see `paint.set-mode` in the WIT file).
-pub(crate) const PAINT_MODES: [(&str, PaintMode); 2] =
-    [("paint", PaintMode::Paint), ("tint", PaintMode::Tint)];
+pub(crate) fn paint_modes() -> [(&'static str, PaintMode); 2] {
+    PaintMode::ALL.map(|mode| {
+        let name = match mode {
+            PaintMode::Paint => "paint",
+            PaintMode::Tint => "tint",
+        };
+        (name, mode)
+    })
+}
 
 /// The paint mode named `name`, for `paint` and `hit-preview`, or why
 /// there's none.
 pub(crate) fn paint_mode_named(name: &str) -> Result<PaintMode, String> {
-    PAINT_MODES
-        .iter()
-        .find(|(n, _)| *n == name)
-        .map(|&(_, mode)| mode)
-        .ok_or_else(|| format!("no paint mode `{name}`"))
+    named(&paint_modes(), name).ok_or_else(|| format!("no paint mode `{name}`"))
 }
 
 /// The host's side of a `paint` handle: the settings it's been given.

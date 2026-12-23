@@ -144,9 +144,9 @@ fn kebab(camel: &str) -> String {
 /// takes or gives its names by (the settings from the WIT file, whose
 /// comments list them with their kinds).
 fn made_sets() -> Vec<Set> {
-    use crate::registry::{APPLIES_TO, Command, MENUS, ROLES, SECTION_GROUPS, SUBMENUS};
+    use crate::registry::{APPLIES_TO, Command, SUBMENUS, menus, roles, section_groups};
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
-    let menus = names_of(&MENUS)
+    let menus = names_of(&menus())
         .into_iter()
         .chain(
             SUBMENUS
@@ -183,7 +183,7 @@ fn made_sets() -> Vec<Set> {
         (
             "section-group",
             "The group a section is in: `panel.set-section`.",
-            plain(names_of(&SECTION_GROUPS)),
+            plain(names_of(&section_groups())),
         ),
         (
             "applies-to",
@@ -193,7 +193,7 @@ fn made_sets() -> Vec<Set> {
         (
             "role",
             "The group a tool, command or menu item is in on its rail: `tool.set-role`, `panel.set-command`, `menu-item.set-role`.",
-            plain(names_of(&ROLES)),
+            plain(names_of(&roles())),
         ),
         (
             "key",
@@ -208,22 +208,22 @@ fn made_sets() -> Vec<Set> {
         (
             "paint-mode",
             "How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.",
-            plain(names_of(&crate::edit::paint::PAINT_MODES)),
+            plain(names_of(&crate::edit::paint::paint_modes())),
         ),
         (
             "interpolation",
             "How a lattice bends: `editing.deform`.",
-            plain(names_of(&crate::edit::INTERPOLATIONS)),
+            plain(names_of(&crate::edit::interpolations())),
         ),
         (
             "notice",
             "How a notice looks: `app-control.notify`.",
-            plain(names_of(&crate::app_control::NOTICES)),
+            plain(names_of(&crate::app_control::notices())),
         ),
         (
             "camera-move",
             "A move of the camera: `app-control.move-camera`.",
-            plain(names_of(&crate::app_control::CAMERA_MOVES)),
+            plain(names_of(&crate::app_control::camera_moves())),
         ),
         (
             "gizmo-handle",
