@@ -32,7 +32,7 @@ use super::{GausswerkApp, panel_infos};
 
 /// Opens the command opened last again: F4, Office's Repeat. Free in every
 /// tool: the tools' keys and the fly keys are letters. Not Alt+R, which
-/// Radeon Software's overlay takes system-wide (`tool_keys`' tests list
+/// Radeon Software's overlay takes system-wide (`commands`' tests list
 /// the drivers' keys), nor Ctrl+R or Ctrl+Shift+R, the browsers' reload.
 pub(super) const REPEAT: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F4);

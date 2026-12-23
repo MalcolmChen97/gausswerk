@@ -263,7 +263,7 @@ impl GausswerkApp {
     /// Every key a tool can claim that means something else otherwise, and
     /// what: the app's own, the menu items' and the tools' letters.
     fn shortcuts_a_tool_may_take(&mut self) -> Vec<(egui::KeyboardShortcut, String)> {
-        let mut keys = tool_keys::app_keys();
+        let mut keys = self.claimable_keys();
         for item in self.registry.menu_items_mut() {
             let shortcuts = menus::item_shortcut(item.as_ref())
                 .into_iter()

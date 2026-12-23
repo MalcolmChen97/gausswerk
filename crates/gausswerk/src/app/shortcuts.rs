@@ -13,6 +13,18 @@ pub(super) const SAVE_PROJECT_AS: egui::KeyboardShortcut = egui::KeyboardShortcu
     egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
     egui::Key::S,
 );
+pub(super) const UNDO: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
+pub(super) const REDO: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Y);
+/// Redo's other key, which the menu doesn't show.
+pub(super) const REDO_TOO: egui::KeyboardShortcut = egui::KeyboardShortcut::new(
+    egui::Modifiers::COMMAND.plus(egui::Modifiers::SHIFT),
+    egui::Key::Z,
+);
+/// Opens the controls' help (Help → Controls).
+pub(super) const CONTROLS: egui::KeyboardShortcut =
+    egui::KeyboardShortcut::new(egui::Modifiers::NONE, egui::Key::F1);
 /// Hides the panels, leaving the viewport, or shows them again.
 pub(super) const HIDE_PANELS: egui::KeyboardShortcut =
     egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Space);
@@ -53,12 +65,11 @@ impl GausswerkApp {
 
         // Copy, paste and the view keys are menu items
         // (the Clipboard and View Menu plugins), run by `menu_shortcuts`.
-        let shift_cmd = M::COMMAND | M::SHIFT;
         // `consume_shortcut` ignores extra Shift, so check the Shift variants first.
         let pressed = |s: S| ctx.input_mut(|i| i.consume_shortcut(&s));
-        if pressed(S::new(shift_cmd, Key::Z)) || pressed(S::new(M::COMMAND, Key::Y)) {
+        if pressed(REDO_TOO) || pressed(REDO) {
             self.redo();
-        } else if pressed(S::new(M::COMMAND, Key::Z)) {
+        } else if pressed(UNDO) {
             self.undo();
         }
         if pressed(SAVE_PROJECT_AS) {
@@ -66,7 +77,7 @@ impl GausswerkApp {
         } else if pressed(SAVE_PROJECT) {
             self.save_project(ctx, false);
         }
-        if pressed(S::new(M::NONE, Key::F1)) {
+        if pressed(CONTROLS) {
             self.windows.controls ^= true;
         }
         if pressed(PREFERENCES) {

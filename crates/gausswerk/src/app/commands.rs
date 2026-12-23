@@ -8,7 +8,8 @@ use gw_plugin_api::icons;
 use gw_plugin_kit::widgets;
 
 use super::shortcuts::{
-    HIDE_PANELS, OPEN, PREFERENCES, SAVE_PROJECT, SAVE_PROJECT_AS, close_shortcut,
+    CONTROLS, HIDE_PANELS, OPEN, PREFERENCES, REDO, REDO_TOO, SAVE_PROJECT, SAVE_PROJECT_AS, UNDO,
+    close_shortcut,
 };
 use super::{GausswerkApp, Theme};
 use crate::loader::LoadMode;
@@ -43,6 +44,49 @@ pub(super) enum AppCommand {
     Plugins,
     Licenses,
     About,
+}
+
+impl AppCommand {
+    /// The File menu's before the saves in each format.
+    const BEFORE_SAVES: [Self; 6] = [
+        Self::Open,
+        Self::Close,
+        Self::Import,
+        Self::EnvironmentMap,
+        Self::SaveProject,
+        Self::SaveProjectAs,
+    ];
+    /// The Edit menu's before the themes.
+    const EDIT: [Self; 3] = [Self::Undo, Self::Redo, Self::Preferences];
+    /// The View and Help menus'.
+    const AFTER_THEMES: [Self; 10] = [
+        Self::Grid,
+        Self::OriginAxes,
+        Self::ViewCube,
+        Self::WalkMode,
+        Self::HidePanels,
+        Self::Controls,
+        Self::Messages,
+        Self::Plugins,
+        Self::Licenses,
+        Self::About,
+    ];
+
+    /// Its keys, which `handle_shortcuts` runs it on.
+    fn keys(self) -> Option<KeyboardShortcut> {
+        match self {
+            Self::Open => Some(OPEN),
+            Self::Close => close_shortcut(),
+            Self::SaveProject => Some(SAVE_PROJECT),
+            Self::SaveProjectAs => Some(SAVE_PROJECT_AS),
+            Self::Undo => Some(UNDO),
+            Self::Redo => Some(REDO),
+            Self::Preferences => Some(PREFERENCES),
+            Self::HidePanels => Some(HIDE_PANELS),
+            Self::Controls => Some(CONTROLS),
+            _ => None,
+        }
+    }
 }
 
 /// What a command shows wherever it's listed, as things stand.
@@ -92,35 +136,29 @@ impl Listing {
 /// The keywords of every save in a format.
 const SAVE_KEYWORDS: &[&str] = &["export", "save", "write", "convert"];
 
+/// The app's keys that run no command of a menu's, and what they do.
+fn other_keys() -> [(KeyboardShortcut, &'static str); 4] {
+    let key = |key| KeyboardShortcut::new(Modifiers::NONE, key);
+    [
+        (REDO_TOO, "Redo"),
+        (super::command_panel::REPEAT, "Repeat the last command"),
+        (key(Key::Escape), "Cancel"),
+        // The axes editor's.
+        (key(Key::D), "Edit the local axes (held)"),
+    ]
+}
+
 impl GausswerkApp {
     /// Every command, in its menu's order: File, Edit, View, Help.
     pub(super) fn app_commands(&self) -> Vec<AppCommand> {
         use AppCommand as C;
-        let mut out = vec![
-            C::Open,
-            C::Close,
-            C::Import,
-            C::EnvironmentMap,
-            C::SaveProject,
-            C::SaveProjectAs,
-        ];
+        let mut out = C::BEFORE_SAVES.to_vec();
         out.extend(self.splat_writers().map(C::SaveSplats));
         out.extend(self.mesh_writers().map(C::SaveMeshes));
         out.extend(self.scene_writers().map(C::ExportScene));
-        out.extend([C::Undo, C::Redo, C::Preferences]);
+        out.extend(C::EDIT);
         out.extend(Theme::ALL.map(C::Theme));
-        out.extend([
-            C::Grid,
-            C::OriginAxes,
-            C::ViewCube,
-            C::WalkMode,
-            C::HidePanels,
-            C::Controls,
-            C::Messages,
-            C::Plugins,
-            C::Licenses,
-            C::About,
-        ]);
+        out.extend(C::AFTER_THEMES);
         out
     }
 
@@ -144,20 +182,41 @@ impl GausswerkApp {
             .filter(|&i| formats[i].can_write() && !crate::loader::is_native(&*formats[i]))
     }
 
+    /// The app's keys that a tool may claim, besides the menu items' and the
+    /// tools', and what they do: the commands', and those of no command.
+    pub(super) fn claimable_keys(&self) -> Vec<(KeyboardShortcut, String)> {
+        let commands = self.app_commands().into_iter().filter_map(|command| {
+            let name = match command {
+                // Their listings name the step too.
+                AppCommand::Undo => "Undo".to_owned(),
+                AppCommand::Redo => "Redo".to_owned(),
+                _ => self.listing(command).name.trim_end_matches('…').to_owned(),
+            };
+            Some((command.keys()?, name))
+        });
+        let others = other_keys().map(|(keys, does)| (keys, does.to_owned()));
+        commands.chain(others).collect()
+    }
+
     /// What `command` shows, as things stand.
+    pub(super) fn listing(&self, command: AppCommand) -> Listing {
+        Listing {
+            keys: command.keys(),
+            ..self.listing_without_keys(command)
+        }
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "one arm per command, each its own listing"
     )]
-    pub(super) fn listing(&self, command: AppCommand) -> Listing {
+    fn listing_without_keys(&self, command: AppCommand) -> Listing {
         use AppCommand as C;
         let no_doc = self.session.document().is_none().then(|| NO_DOC.to_owned());
         let view = &self.session.shared.view_settings;
-        let keys = KeyboardShortcut::new;
         match command {
             C::Open => Listing {
                 keywords: &["load", "file", "ply", "spz", "splat", "sog", "gltf", "obj"],
-                keys: Some(OPEN),
                 ..Listing::new(
                     "Open…",
                     "Replaces the scene with a splat, mesh or project file.",
@@ -167,7 +226,6 @@ impl GausswerkApp {
             },
             C::Close => Listing {
                 keywords: &["new", "clear", "empty", "unload", "scene"],
-                keys: close_shortcut(),
                 why_not: no_doc,
                 ..Listing::new(
                     "Close",
@@ -197,7 +255,6 @@ impl GausswerkApp {
             },
             C::SaveProject => Listing {
                 keywords: &["gwproj", "write", "store"],
-                keys: Some(SAVE_PROJECT),
                 why_not: no_doc,
                 ..Listing::new(
                     "Save Project",
@@ -209,7 +266,6 @@ impl GausswerkApp {
             },
             C::SaveProjectAs => Listing {
                 keywords: &["gwproj", "write", "copy"],
-                keys: Some(SAVE_PROJECT_AS),
                 why_not: no_doc,
                 ..Listing::new(
                     "Save Project As…",
@@ -264,7 +320,6 @@ impl GausswerkApp {
                 let step = self.session.history().undo_name();
                 Listing {
                     keywords: &["back", "revert"],
-                    keys: Some(keys(Modifiers::COMMAND, Key::Z)),
                     why_not: self.why_no_edit().or_else(|| {
                         step.is_none()
                             .then(|| "There's nothing to undo.".to_owned())
@@ -281,7 +336,6 @@ impl GausswerkApp {
                 let step = self.session.history().redo_name();
                 Listing {
                     keywords: &["again"],
-                    keys: Some(keys(Modifiers::COMMAND, Key::Y)),
                     why_not: self.why_no_edit().or_else(|| {
                         step.is_none()
                             .then(|| "There's nothing to redo.".to_owned())
@@ -296,7 +350,6 @@ impl GausswerkApp {
             }
             C::Preferences => Listing {
                 keywords: &["settings", "options", "camera", "theme"],
-                keys: Some(PREFERENCES),
                 ..Listing::new(
                     "Preferences",
                     "The theme, how see-through the panels are, and how the camera moves.",
@@ -359,7 +412,6 @@ impl GausswerkApp {
             },
             C::HidePanels => Listing {
                 keywords: &["fullscreen", "focus", "maximize", "column", "show", "hide"],
-                keys: Some(HIDE_PANELS),
                 ..Listing::new(
                     if self.panels_hidden {
                         "Show Panels"
@@ -373,7 +425,6 @@ impl GausswerkApp {
             },
             C::Controls => Listing {
                 keywords: &["keys", "shortcuts", "keyboard", "mouse", "help"],
-                keys: Some(keys(Modifiers::NONE, Key::F1)),
                 ..Listing::new(
                     "Controls",
                     "Every mouse and keyboard control.",
@@ -497,6 +548,36 @@ impl GausswerkApp {
             C::Plugins => self.open_plugins_window(),
             C::Licenses => self.windows.licenses = true,
             C::About => self.windows.about = true,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Graphics drivers' overlays (Radeon Software, the GeForce overlay)
+    /// register these keys system-wide: the app never gets them.
+    #[test]
+    fn app_keys_leave_the_overlays_keys_alone() {
+        let alt = |key| KeyboardShortcut::new(Modifiers::ALT, key);
+        let taken = [
+            alt(Key::R),
+            alt(Key::Z),
+            alt(Key::F1),
+            alt(Key::F9),
+            alt(Key::F10),
+            KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::O),
+        ];
+        let commands = (AppCommand::BEFORE_SAVES.into_iter())
+            .chain(AppCommand::EDIT)
+            .chain(AppCommand::AFTER_THEMES);
+        let keys = commands.filter_map(AppCommand::keys);
+        for shortcut in keys.chain(other_keys().map(|(keys, _)| keys)) {
+            assert!(
+                !taken.contains(&shortcut),
+                "{shortcut:?} is a key the drivers' overlays take"
+            );
         }
     }
 }
