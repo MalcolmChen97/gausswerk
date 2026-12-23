@@ -87,6 +87,31 @@ interface types {
         mask(list<u32>),
     }
 
+    // Triangles of a primitive where a node of a layer of meshes shows it:
+    // those whose bit is set (bit `t % 32` of word `t / 32` for triangle
+    // `t`). `layer` is an index as `document.layer` takes, and `node`,
+    // `primitive` (of the node's mesh) and triangles are numbered as the
+    // layer's scene (`layer.meshes`) has them. Bits past the last triangle are
+    // left out.
+    record face-bits {
+        layer: u32,
+        node: u32,
+        primitive: u32,
+        bits: list<u32>,
+    }
+
+    // Some of the faces of the document's meshes, as `splat-set` for splats:
+    // the ones given (all of one primitive's bits together, if it's there
+    // twice), or those that are something when the request is acted on.
+    // Asking for the ones given fails for a primitive that isn't there.
+    variant face-set {
+        faces(list<face-bits>),
+        all,
+        selected,
+        unselected,
+        layer(u32),
+    }
+
     // Per-splat WGSL run on the GPU (see docs/plugins.md, "Running a rule on
     // the GPU"): `fn keep(i: u32) -> bool` for a filter, `fn color(i: u32) ->
     // vec4<f32>` for colors, `fn value(i: u32) -> f32` for values. The host
@@ -118,6 +143,13 @@ interface host {
         hidden,
         locked,
         deleted,
+    }
+
+    // What is true of a mesh's face. A deleted face is gone from its mesh.
+    flags face-state {
+        selected,
+        hidden,
+        locked,
     }
 
     // What a layer holds. More kinds may come: `other`, which
@@ -278,6 +310,11 @@ interface host {
         // Each splat's state as stored (`selectable` also counts its
         // layer's visibility and crop).
         states: func(start: u32, count: u32) -> list<splat-state>;
+        // The states of triangles `start..start + count` (clamped to the
+        // end) of a primitive where a node shows it, numbered as in
+        // `face-bits`; none for a primitive that isn't there. A job reads
+        // them whether or not it asked for the meshes.
+        face-states: func(layer: u32, node: u32, primitive: u32, start: u32, count: u32) -> list<face-state>;
         // Scene units in a meter, once the user has said (by measuring a
         // known length).
         units-per-meter: func() -> option<f32>;
@@ -1337,7 +1374,7 @@ interface jobs {
 interface editing {
     use splat-io.{splats};
     use mesh-io.{mesh-builder};
-    use types.{point, vector, quaternion, rgb, splat-set};
+    use types.{point, vector, quaternion, rgb, splat-set, face-set, face-bits};
     use host.{crop-volume, measurement, setting-value};
 
     enum state-change {
@@ -1353,6 +1390,12 @@ interface editing {
 
     // Changes what is true of `splats`.
     change-states: func(splats: splat-set, change: state-change, label: string) -> result<_, string>;
+    // `change-states` for faces of meshes. Deleting takes them out of their
+    // meshes, whose triangles and vertices are then numbered anew.
+    change-face-states: func(faces: face-set, change: state-change, label: string) -> result<_, string>;
+    // Moves the faces that can be selected among `faces` to a new layer per
+    // layer that has some, in the same place with the same settings.
+    split-off-faces: func(faces: face-set, label: string) -> result<_, string>;
     // Sets data of the splats at `indices`: each list in `values` is either
     // empty (kept as it is) or has the values of every splat at `indices`,
     // in that order, as `document` reads them (positions and rotations in
@@ -1554,6 +1597,13 @@ interface editing {
     // 0 to 1.
     paint-splats: func(splats: list<u32>, weights: list<f32>, paint: borrow<paint>, label: string) -> result<_, string>;
 
+    // Paints those of `faces` that can be selected, each all over and no
+    // further than its edges, with `paint`'s color, mode and strength (its
+    // opacity and flattening are for splats). Fails for a primitive that
+    // isn't there, and in a job that didn't ask for the meshes
+    // (`job-control.job.set-meshes`).
+    paint-faces: func(faces: list<face-bits>, paint: borrow<paint>, label: string) -> result<_, string>;
+
     // Bends the selected splats by a lattice, as the Lattice tool does. The
     // lattice is a box in the scene, turned by `rotation`, with its minimum
     // corner at `origin` and `size` (each positive) long along its own
@@ -1572,13 +1622,16 @@ interface editing {
 // Splats that can't be selected (hidden, locked, deleted, in a hidden
 // layer) keep their selection.
 interface selecting {
-    use types.{selection-mode, splat-set, shader};
+    use types.{selection-mode, splat-set, face-set, shader};
 
     // Combines `splats` with the selection as `mode` says: `all` with `set`
     // selects everything there is to select, `subtract` nothing, and
     // `unselected` with `set` inverts the selection. Fails for a layer that
     // isn't there or was removed.
     select: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
+    // `select` for faces of meshes: those of the active layer among `faces`.
+    // Splats and faces are selected apart: neither changes the other's.
+    select-faces: func(faces: face-set, mode: selection-mode, label: string) -> result<_, string>;
     // Combines the splats `filter` keeps (`fn keep(i: u32) -> bool`) with
     // the selection: GPU work, done after the call's edits, as an undo step
     // of its own. A filter that doesn't compile keeps none.

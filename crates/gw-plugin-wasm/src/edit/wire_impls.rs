@@ -5,10 +5,10 @@ use gw_plugin_api::gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
-use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
+use gw_plugin_api::gw_core::paint::{FacePaint, Paint, PaintMode};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{
-    Edit, LayerChange, NewLayer, SelectionMode, SplatValues, Splats as Which,
+    Edit, Faces, LayerChange, NewLayer, SelectionMode, SplatValues, Splats as Which,
     StateChange as Change, Trs,
 };
 
@@ -42,7 +42,11 @@ wire!(enum Edit {
     20 ChangeMeasurement { index, measurement },
     21 RemoveMeasurement { index },
     22 Batch(parts),
-    23 SetUpAxis { up };
+    23 SetUpAxis { up },
+    24 SelectFaces { faces, mode },
+    25 SetFaceStates { faces, change },
+    26 SplitOffFaces { faces },
+    27 PaintFaces { faces, paint };
     else "`editing` makes no such edit"
 });
 
@@ -54,6 +58,14 @@ wire!(enum Which {
     4 Unselected,
     5 Layer(layer),
 });
+wire!(enum Faces {
+    0 Hits(hits),
+    1 All,
+    2 Selected,
+    3 Unselected,
+    4 Layer(layer),
+});
+wire!(struct FacePaint { key, weights, only });
 wire!(enum Change { 0 Delete, 1 Hide, 2 Unhide, 3 Lock, 4 Unlock });
 wire!(enum SelectionMode { 0 Set, 1 Add, 2 Subtract, 3 Intersect });
 wire!(struct SplatValues {

@@ -1147,6 +1147,11 @@ ones, or a layer's.
   `set-layer-node-visible` and `set-layer-node-transform` change a node by its number in it:
   Hide Small Parts measures every part. A job has to ask for the meshes
   (`job.set-meshes`), as Spread Parts' does.
+- **Faces of meshes** (`faces.rs`): a `face-set` names them, by bits for a primitive of a
+  node as `layer.meshes` numbers them, or as all, the selected or unselected ones, or a
+  layer's. `selecting.select-faces`, `change-face-states`, `split-off-faces` and
+  `paint-faces` do for them what the splats' functions do, apart from the splats, and
+  the document's `face-states` reads what's true of each.
 - **Previews** (Crop to Box in `crop_box.rs`, the Layers panel's Opacity in `layers.rs`):
   edits asked for while a preview is open (`open-preview`, a step's handle) are shown rather
   than made, until the tool or panel opens another or makes an edit: the app keeps showing

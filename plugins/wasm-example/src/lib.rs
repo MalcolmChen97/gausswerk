@@ -20,6 +20,7 @@
 //! | `crop_box.rs` | Crop to Box | a command's result previewed until it's applied (`open-preview`), a layer's crop read and set |
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
 //! | `mesh_layers.rs` | Add Pyramid, Hide Small Parts, Spread Parts | a layer of meshes built in the plugin (`new-layer`, `mesh-builder`, `add-mesh-layer`); a layer's meshes read (`layer.meshes`), also in a job, and its nodes hidden and moved |
+//! | `faces.rs` | Select Upward Faces, Paint Selected Faces | faces of a mesh by their numbers (`face-set`): their states read, selected and painted in a job |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
@@ -43,6 +44,7 @@ mod box_select;
 mod brightness;
 mod crop_box;
 mod edits;
+mod faces;
 mod floor;
 mod isolated;
 mod layers;
@@ -289,6 +291,9 @@ impl Plugin for Example {
             "isolated" => isolated::run_job(input, doc, progress),
             "soften" => edits::soften(doc),
             "spread" => mesh_layers::spread(doc),
+            "upward" => faces::select_upward(doc),
+            "paint-faces" => faces::paint_selected(doc),
+            "face-edits" if cfg!(feature = "misbehave") => faces::face_edits(),
             "describe" => scene::describe(doc),
             "brightest" => menu::select_brightest(doc, progress),
             "endless" | "gpu" if cfg!(feature = "misbehave") => misbehave::run_job(&job),

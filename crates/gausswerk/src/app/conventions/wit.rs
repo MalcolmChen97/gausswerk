@@ -18,11 +18,11 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "Faces",
-        "bits per placed primitive, as `surface-pick`'s faces will be named",
+        "the `face-set` variant `change-face-states` and `select-faces` take",
     ),
     (
         "FaceHits",
-        "a list of (layer, node, primitive) with `list<u32>` bits",
+        "a list of `face-bits`: numbers for a layer, node and primitive, and bits",
     ),
     (
         "StateChange",
@@ -103,10 +103,7 @@ const CARRIED: &[(&str, &str)] = &[
         "Arc",
         "what it shares, as that's carried: copied into the guest",
     ),
-    (
-        "FacePaint",
-        "a (layer, node, primitive) with `list<f32>` weights and `list<u32>` bits",
-    ),
+    ("FacePaint", "`face-bits`, painted all over"),
     (
         "Lattice",
         "its box, resolution and points as tuples, `interpolation` by name",
@@ -200,7 +197,6 @@ fn kebab(camel: &str) -> String {
 /// fails this until sandboxed plugins can make it too, or it says why not.
 #[test]
 fn every_edit_has_its_wit_function() {
-    const MESHES: &str = "plugins can't change meshes' faces yet";
     const VIEWS: &str = "plugins can't read the saved views and camera paths yet \
         (`sandboxed-plugin-gaps.md`, output)";
     // Each enum, and what its functions' names have before the kind's.
@@ -212,6 +208,7 @@ fn every_edit_has_its_wit_function() {
     // Kinds whose function has another name.
     let renamed = [
         ("Edit::SetStates", "change-states"),
+        ("Edit::SetFaceStates", "change-face-states"),
         // Its parts have a function each.
         ("Edit::ChangeLayer", "set-layer-visible"),
         ("Edit::SetLighting", "set-setting"),
@@ -228,10 +225,6 @@ fn every_edit_has_its_wit_function() {
     ];
     // Kinds without a function, and what they wait for.
     let waiting = [
-        ("Edit::SelectFaces", MESHES),
-        ("Edit::SetFaceStates", MESHES),
-        ("Edit::SplitOffFaces", MESHES),
-        ("Edit::PaintFaces", MESHES),
         (
             "Edit::RewriteSplats",
             "set-splats covers the selectable splats; no plugin has asked \

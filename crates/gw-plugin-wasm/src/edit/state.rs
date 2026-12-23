@@ -8,7 +8,9 @@ use std::mem::discriminant;
 use gw_plugin_api::gw_core::crop::CropVolume;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::mesh::MeshScene;
-use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Preview, SplatCloud, Splats as Which};
+use gw_plugin_api::gw_core::{
+    Edit, Faces, LayerChange, NewLayer, Preview, SplatCloud, Splats as Which,
+};
 
 use crate::bindings::gausswerk::plugin::editing::HostStep;
 use crate::engine::{self, HostResult, Resource, Store};
@@ -70,6 +72,18 @@ fn bytes(edit: &Edit) -> usize {
         Edit::Paint {
             splats, weights, ..
         } => size_of_val(&splats[..]) + size_of_val(&weights[..]),
+        Edit::SelectFaces { faces, .. }
+        | Edit::SetFaceStates { faces, .. }
+        | Edit::SplitOffFaces { faces } => match faces {
+            Faces::Hits(hits) => hits.values().map(|words| size_of_val(&words[..])).sum(),
+            _ => 0,
+        },
+        Edit::PaintFaces { faces, .. } => {
+            let paints = faces.iter();
+            paints
+                .map(|f| size_of_val(&f.weights[..]) + optional(&f.only))
+                .sum()
+        }
         Edit::MergeSplats {
             splats,
             sizes,

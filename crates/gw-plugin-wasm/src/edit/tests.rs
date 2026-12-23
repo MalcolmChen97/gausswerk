@@ -213,7 +213,11 @@ fn every_layer_change() -> [LayerChange; 7] {
 /// of their variants, but for the rest of [`every_layer_change`].
 #[cfg(wire)]
 fn every_kind_of_edit() -> Vec<Edit> {
+    use gw_plugin_api::gw_core::Faces;
+    use gw_plugin_api::gw_core::faces::PlacedPrimitive;
     use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
+    use gw_plugin_api::gw_core::mesh::Id;
+    use gw_plugin_api::gw_core::paint::FacePaint;
 
     let values = SplatValues {
         opacities: Some(vec![1.0, 2.0]),
@@ -221,7 +225,31 @@ fn every_kind_of_edit() -> Vec<Edit> {
         sh_rest_count: 9,
         ..SplatValues::default()
     };
+    let key = PlacedPrimitive {
+        layer: 1,
+        node: 2,
+        primitive: Id::new(),
+    };
     vec![
+        Edit::SelectFaces {
+            faces: Faces::Hits([(key, vec![5, 6])].into()),
+            mode: SelectionMode::Add,
+        },
+        Edit::SetFaceStates {
+            faces: Faces::Unselected,
+            change: Change::Hide,
+        },
+        Edit::SplitOffFaces {
+            faces: Faces::Layer(3),
+        },
+        Edit::PaintFaces {
+            faces: vec![FacePaint {
+                key,
+                weights: vec![0.0, 1.0],
+                only: Some(vec![1]),
+            }],
+            paint: Paint::default(),
+        },
         Edit::SetStates {
             splats: Which::Indices(vec![3, 1]),
             change: Change::Unlock,

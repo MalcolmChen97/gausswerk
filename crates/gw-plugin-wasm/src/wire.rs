@@ -12,6 +12,7 @@
 //! whole and the values agree, as data from another memory should be.
 
 use std::collections::{BTreeMap, HashMap};
+use std::hash::Hash;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -343,6 +344,20 @@ impl<A: Wire, B: Wire> Wire for (A, B) {
 }
 
 impl<K: Wire + Ord, V: Wire> Wire for BTreeMap<K, V> {
+    fn put(&self, out: &mut Out) {
+        out.put(&self.len());
+        for (key, value) in self {
+            out.put(key);
+            out.put(value);
+        }
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(input.get::<Vec<(K, V)>>()?.into_iter().collect())
+    }
+}
+
+impl<K: Wire + Eq + Hash, V: Wire> Wire for HashMap<K, V> {
     fn put(&self, out: &mut Out) {
         out.put(&self.len());
         for (key, value) in self {

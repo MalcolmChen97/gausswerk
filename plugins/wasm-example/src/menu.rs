@@ -16,7 +16,9 @@ use gausswerk_plugin::host::SettingValue;
 use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
-use crate::{BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, looking, mesh_layers, misbehave, scene};
+use crate::{
+    BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, faces, looking, mesh_layers, misbehave, scene,
+};
 
 /// Splats fainter than this are "faint".
 const FAINT: f32 = 0.1;
@@ -37,7 +39,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 20] = [
+const ITEMS: [(&str, &str, &str, &str); 22] = [
     (
         "faint",
         "Select Faint Splats",
@@ -123,6 +125,18 @@ const ITEMS: [(&str, &str, &str, &str); 20] = [
         "Moves the active mesh layer's parts away from its center.",
     ),
     (
+        "upward",
+        "Select Upward Faces",
+        names::menu::EDIT,
+        "Selects the active mesh layer's faces within 30° of facing up.",
+    ),
+    (
+        "paint-faces",
+        "Paint Selected Faces",
+        names::menu::EDIT,
+        "Paints the active mesh layer's selected faces orange.",
+    ),
+    (
         "soften",
         "Soften View-Dependent Color",
         names::menu::EDIT,
@@ -161,7 +175,7 @@ const ITEMS: [(&str, &str, &str, &str); 20] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 22] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 24] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -213,6 +227,18 @@ const MISBEHAVING: [(&str, &str, &str, &str); 22] = [
         "Spread Without Meshes",
         names::menu::EDIT,
         "Spread Parts in a job that didn't ask for the meshes.",
+    ),
+    (
+        "face-edits",
+        "Face Edits",
+        names::menu::EDIT,
+        "Hides a face, splits the others off, and asks for faces that aren't there.",
+    ),
+    (
+        "paint-without",
+        "Paint Without Meshes",
+        names::menu::EDIT,
+        "Paints a face in a job that didn't ask for the meshes.",
     ),
     (
         "merge-two",
@@ -357,6 +383,19 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "pyramid" => mesh_layers::add_pyramid(doc),
         "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(doc),
         "hide-small" => mesh_layers::hide_small(doc),
+        "upward" => {
+            start_job("Select Upward Faces", "upward", &[])?.set_meshes(true);
+            Ok(())
+        }
+        "paint-faces" => {
+            start_job("Paint Selected Faces", "paint-faces", &[])?.set_meshes(true);
+            Ok(())
+        }
+        "face-edits" if cfg!(feature = "misbehave") => faces::face_edits(),
+        "paint-without" if cfg!(feature = "misbehave") => {
+            start_job("Paint Without Meshes", "face-edits", &[])?;
+            Ok(())
+        }
         "spread" => {
             start_job("Spread Parts", "spread", &[])?.set_meshes(true);
             Ok(())

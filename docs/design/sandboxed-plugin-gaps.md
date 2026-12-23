@@ -40,7 +40,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | fill | Nothing known | |
 | primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
-| edit-menu | Mesh faces | design |
+| edit-menu | Nothing known | |
 | clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
 | paint | The depth limit on strokes; painting mesh faces | design |
 | align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
@@ -54,7 +54,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
 | splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
-| outer-shell | Faces (selection, tint preview); rayon | design, slow |
+| outer-shell | Faces' tint preview; rayon | design, slow |
 | output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
 
@@ -119,7 +119,7 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### General as proposed
 
-1. **Faces of meshes:** hit by strokes and picks, selected, tinted in a preview. Users:
+1. **Faces of meshes:** hit by strokes and picks, tinted in a preview. Users:
    layers, outer-shell, and the mesh halves of edit-menu, paint, clipboard and level.
 2. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
 3. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export

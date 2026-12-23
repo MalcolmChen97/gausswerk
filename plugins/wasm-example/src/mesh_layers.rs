@@ -107,7 +107,7 @@ struct Part {
 }
 
 /// The active layer's number and its scene.
-fn active_meshes(doc: &Document) -> Result<(u32, MeshScene), String> {
+pub(crate) fn active_meshes(doc: &Document) -> Result<(u32, MeshScene), String> {
     let layer = doc.active_layer();
     let scene = doc.layer(layer).and_then(|l| l.meshes());
     Ok((

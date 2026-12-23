@@ -16,6 +16,7 @@
 
 mod checks;
 pub(crate) mod crop;
+mod faces;
 pub(crate) mod new_layer;
 pub(crate) mod paint;
 pub(crate) mod state;
@@ -44,7 +45,7 @@ use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, Se
 use crate::bindings::gausswerk::plugin::selecting;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{
-    Quaternion, SelectionMode as WitMode, SplatSet, Vector,
+    FaceBits, FaceSet, Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
 use crate::engine::{HostResult, Resource};
 use crate::host::{State, with_document};
@@ -122,6 +123,31 @@ impl Host for State {
             change: change.into(),
         });
         self.keep(label, edit)
+    }
+
+    fn change_face_states(
+        &mut self,
+        faces: FaceSet,
+        change: StateChange,
+        label: String,
+    ) -> HostResult {
+        let change = change.into();
+        let edit = faces::which(faces)?.map(|faces| Edit::SetFaceStates { faces, change });
+        self.keep(label, edit)
+    }
+
+    fn split_off_faces(&mut self, faces: FaceSet, label: String) -> HostResult {
+        let edit = faces::which(faces)?.map(|faces| Edit::SplitOffFaces { faces });
+        self.keep(label, edit)
+    }
+
+    fn paint_faces(
+        &mut self,
+        faces: Vec<FaceBits>,
+        paint: Resource<PaintSettings>,
+        label: String,
+    ) -> HostResult {
+        self.paint_named_faces(faces, &paint, label)
     }
 
     fn set_splats(&mut self, indices: Vec<u32>, values: Splats, label: String) -> HostResult {
@@ -457,6 +483,12 @@ impl selecting::Host for State {
         self.keep(label, edit)
     }
 
+    fn select_faces(&mut self, faces: FaceSet, mode: WitMode, label: String) -> HostResult {
+        let mode = mode.into();
+        let edit = faces::which(faces)?.map(|faces| Edit::SelectFaces { faces, mode });
+        self.keep(label, edit)
+    }
+
     fn select_by_filter(
         &mut self,
         filter: Resource<Shader>,
@@ -516,7 +548,7 @@ impl State {
         label: String,
         make: impl FnOnce(usize) -> Result<LayerChange, String>,
     ) -> HostResult {
-        let nodes = with_document(|doc| doc.nodes(layer as usize).map(|nodes| nodes.len()))?;
+        let nodes = with_document(|doc| doc.node_count(layer as usize))?;
         self.layer_edit(layer, label, |layer| {
             let nodes = nodes.ok_or_else(|| format!("layer {layer} holds no meshes"))?;
             let node = node as usize;

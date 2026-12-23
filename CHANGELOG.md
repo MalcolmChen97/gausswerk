@@ -282,6 +282,8 @@ only.
   `mesh-builder` of its own.
 - **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with
   `job.set-meshes`), and `set-layer-node-visible` and `set-layer-node-transform` change its nodes.
+- **Meshes' faces**: `document.face-states` reads which are selected, hidden and locked, and
+  `select-faces`, `change-face-states`, `split-off-faces` and `paint-faces` change them.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).

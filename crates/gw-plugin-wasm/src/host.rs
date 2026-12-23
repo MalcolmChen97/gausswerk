@@ -6,6 +6,7 @@ mod meshes;
 use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::crop::Crop;
 use gw_plugin_api::gw_core::encoding::{sh_dc_to_rgb, sigmoid};
+use gw_plugin_api::gw_core::faces::PlacedPrimitive;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::mesh::MeshScene;
@@ -14,10 +15,12 @@ use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatStat
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
-pub(crate) use self::meshes::Part;
+#[cfg(wire)]
+use self::meshes::{CopiedFlags, CopiedMeshes};
+pub(crate) use self::meshes::{Flags, Part, placed};
 use crate::bindings::gausswerk::plugin::host::{
-    Host, HostAppEvent, HostDocument, HostLayer, LayerKind, Measurement as WitMeasurement,
-    SettingValue, SplatState as States,
+    FaceState, Host, HostAppEvent, HostDocument, HostLayer, LayerKind,
+    Measurement as WitMeasurement, SettingValue, SplatState as States,
 };
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::EditState;
@@ -86,8 +89,11 @@ pub(crate) trait Doc {
     fn measurements(&self) -> &[Measurement];
     /// Layer `layer`'s scene, if it holds meshes.
     fn mesh_scene(&self, layer: usize) -> Option<MeshScene>;
-    /// The primitives each node of layer `layer` places, if it holds meshes.
-    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>>;
+    /// How many nodes layer `layer`'s scene has, if it holds meshes.
+    fn node_count(&self, layer: usize) -> Option<usize>;
+    /// A primitive of a node's mesh, by their numbers.
+    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part>;
+    fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_>;
 }
 
 /// What a plugin reads of a layer besides its transform.
@@ -193,8 +199,16 @@ impl Doc for Snapshot {
         meshes::scene_of(self, layer).cloned()
     }
 
-    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>> {
-        meshes::nodes_of(self, layer)
+    fn node_count(&self, layer: usize) -> Option<usize> {
+        Some(meshes::scene_of(self, layer)?.nodes.len())
+    }
+
+    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part> {
+        Part::of(self, layer, node, primitive)
+    }
+
+    fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_> {
+        Flags::of(self, key)
     }
 }
 
@@ -226,10 +240,7 @@ struct Facts {
     plugin_data: PluginData,
     lighting: LightingSettings,
     measurements: Vec<Measurement>,
-    /// Per layer, but empty for a job that doesn't read them.
-    scenes: Vec<Option<MeshScene>>,
-    /// Per layer, as [`Doc::nodes`].
-    nodes: Vec<Option<Vec<Vec<Part>>>>,
+    meshes: CopiedMeshes,
 }
 
 #[cfg(wire)]
@@ -237,7 +248,7 @@ crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, crop, set
 #[cfg(wire)]
 crate::wire::wire!(struct Facts {
     layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
-    units_per_meter, up_axis, plugin_data, lighting, measurements, scenes, nodes,
+    units_per_meter, up_axis, plugin_data, lighting, measurements, meshes,
 });
 #[cfg(wire)]
 crate::wire::wire!(enum UpAxis { 0 PosY, 1 NegY, 2 PosZ, 3 NegZ });
@@ -252,7 +263,6 @@ impl Facts {
     /// Works out each splat's flags, on this thread; with `meshes`, the
     /// layers' scenes too.
     fn of(doc: &Snapshot, meshes: bool) -> Self {
-        let layers = 0..doc.layers().len();
         let flags: Vec<u8> = (0..doc.states().len())
             .map(|i| match doc.is_selectable(i) {
                 true if doc.states()[i].is_selected() => SELECTABLE | SELECTED,
@@ -277,11 +287,7 @@ impl Facts {
             plugin_data: doc.plugin_data().clone(),
             lighting: doc.lighting().clone(),
             measurements: doc.measurements().to_vec(),
-            scenes: match meshes {
-                true => layers.clone().map(|l| doc.mesh_scene(l)).collect(),
-                false => Vec::new(),
-            },
-            nodes: layers.map(|l| doc.nodes(l)).collect(),
+            meshes: CopiedMeshes::of(doc, meshes),
         }
     }
 
@@ -292,7 +298,7 @@ impl Facts {
         }
         let layers = self.layers.len();
         if layers != self.matrices.len()
-            || layers != self.nodes.len()
+            || layers != self.meshes.nodes.len()
             || self.active_layer >= layers.max(1)
         {
             return Err("a document whose layers don't agree".into());
@@ -397,11 +403,21 @@ impl Doc for Copied {
     }
 
     fn mesh_scene(&self, layer: usize) -> Option<MeshScene> {
-        self.facts.scenes.get(layer)?.clone()
+        self.facts.meshes.scenes.get(layer)?.clone()
     }
 
-    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>> {
-        self.facts.nodes.get(layer)?.clone()
+    fn node_count(&self, layer: usize) -> Option<usize> {
+        Some(self.facts.meshes.nodes.get(layer)?.as_ref()?.len())
+    }
+
+    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part> {
+        let nodes = self.facts.meshes.nodes.get(layer)?.as_ref()?;
+        nodes.get(node)?.get(primitive).copied()
+    }
+
+    fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_> {
+        let flags = self.facts.meshes.flags.get(key);
+        flags.map(CopiedFlags::lent).unwrap_or_default()
     }
 }
 
@@ -858,6 +874,26 @@ impl HostDocument for State {
         with_document(|doc| {
             span(start, count, doc.splats().len())
                 .map(|i| states_of(doc.state_bits(i)))
+                .collect()
+        })
+    }
+
+    fn face_states(
+        &mut self,
+        _: Resource<LentDocument>,
+        layer: u32,
+        node: u32,
+        primitive: u32,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<FaceState>> {
+        with_document(|doc| {
+            let Some((key, part)) = placed(doc, layer, node, primitive) else {
+                return Vec::new();
+            };
+            let flags = doc.face_flags(&key);
+            span(start, count, part.triangles as usize)
+                .map(|t| flags.state(t))
                 .collect()
         })
     }
