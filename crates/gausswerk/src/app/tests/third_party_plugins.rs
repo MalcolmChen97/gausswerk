@@ -460,14 +460,12 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
             .query_by_label("Plugins asking for rights")
             .is_none()
     );
-    // Its first page opens, to show what was installed.
-    let isolated = super::column::Page::Panel("gausswerk.example/isolated".into());
-    assert_eq!(harness.state().command_panel.page(), Some(&isolated));
+    // Its pages open when asked for.
+    assert_eq!(harness.state().command_panel.page(), None);
 }
 
-/// A plugin registered once the app runs without the user having just
-/// asked for it, as on the web at every start, opens none of its pages:
-/// the welcome screen keeps the column's room.
+/// A plugin registered once the app runs, as on the web at every start,
+/// opens none of its pages: the welcome screen keeps the column's room.
 #[cfg(feature = "wasm-plugins")]
 #[test]
 fn a_plugin_of_an_earlier_session_opens_no_page_at_start_up() {
@@ -560,7 +558,8 @@ fn a_plugin_removed_or_no_longer_allowed_is_taken_out_at_once() {
 }
 
 /// A sandboxed plugin reloaded in the Plugins window takes the running
-/// one's place at once, and its tool, active, stays active.
+/// one's place at once: its tool, active, stays active, and its page stays
+/// open if it was.
 #[cfg(feature = "wasm-plugins")]
 #[test]
 fn a_plugin_reloaded_takes_the_running_ones_place_at_once() {
@@ -593,6 +592,7 @@ fn a_plugin_reloaded_takes_the_running_ones_place_at_once() {
     assert_eq!(before.len(), 1);
     let brush = (app.registry.tools_mut().iter()).position(|t| t.about().name == "Erase Brush");
     app.set_tool(brush);
+    app.show_panel("gausswerk.example/isolated");
     step_answered(&mut harness, 2);
 
     harness.state_mut().decide_plugin(Decision::Reload(0));
@@ -603,6 +603,15 @@ fn a_plugin_reloaded_takes_the_running_ones_place_at_once() {
     assert_ne!(after, before, "another instance");
     assert_eq!(app.active_tool_name().as_deref(), Some("Erase Brush"));
     assert_eq!(app.toasts.status, format!("Reloaded the plugin {name}."));
+    let isolated = super::column::Page::Panel("gausswerk.example/isolated".into());
+    assert_eq!(app.command_panel.page(), Some(&isolated));
+
+    app.command_panel.close_page();
+    app.decide_plugin(Decision::Reload(0));
+    step_answered(&mut harness, 2);
+    let app = harness.state_mut();
+    assert_ne!(keys(app), after, "another instance");
+    assert_eq!(app.command_panel.page(), None);
     std::fs::remove_dir_all(&dir).ok();
 }
 

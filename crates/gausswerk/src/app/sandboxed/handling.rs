@@ -8,6 +8,7 @@ use eframe::egui;
 use gw_plugin_api::{Plugin as _, PluginKey};
 use gw_plugin_wasm::WasmPlugin;
 
+use super::super::column::Page;
 use super::super::toasts::Notice;
 use super::super::{GausswerkApp, panel_infos};
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,7 +92,7 @@ impl GausswerkApp {
                     "Installed and loaded the plugin {}.",
                     started.plugin.name()
                 ));
-                self.register_and_show(*started);
+                self.register_sandboxed(*started);
             }
             Ok(Installed::Waiting(name)) => {
                 self.say(format!(
@@ -117,7 +118,7 @@ impl GausswerkApp {
         match reloaded {
             Ok(Installed::Started(started)) => {
                 self.say(format!("Reloaded the plugin {}.", started.plugin.name()));
-                self.register_and_show(*started);
+                self.register_sandboxed(*started);
             }
             Ok(Installed::Waiting(name)) => self.say(format!(
                 "The plugin {name}'s file changed: it's reloaded once you allow it."
@@ -158,7 +159,7 @@ impl GausswerkApp {
         match started {
             Ok(started) => {
                 self.say(format!("Loaded the plugin {}.", started.plugin.name()));
-                self.register_and_show(started);
+                self.register_sandboxed(started);
             }
             Err(why) => self.notify(Notice::Error, format!("The plugin couldn't start: {why}")),
         }
@@ -167,9 +168,7 @@ impl GausswerkApp {
     /// Registers `plugin` once the app runs: its tools, panels, menu items
     /// and formats join the others (lists the app reads every frame, but for
     /// the loader's formats), and its settings from an earlier session are
-    /// handed back. None of its panels opens: on the web the plugins of
-    /// earlier sessions, and the built-in ones, are registered this way too,
-    /// at every start.
+    /// handed back. None of its panels opens: that's the user's to ask for.
     pub(in crate::app) fn register_late(&mut self, plugin: WasmPlugin) -> PluginKey {
         let key = self.registry.register(plugin);
         self.registry
@@ -179,32 +178,27 @@ impl GausswerkApp {
         key
     }
 
-    /// Registers the sandboxed plugin `started`, which the user just
-    /// installed, allowed or reloaded ([`Self::register_sandboxed`]), and
-    /// opens its first page in the context area, to show what it brought.
-    /// (Its sections show with the others, its commands open when asked
-    /// for.)
-    fn register_and_show(&mut self, started: Started) {
-        let of_plugin = format!("{}/", started.plugin.id());
-        self.register_sandboxed(started);
-        let panels = panel_infos(&mut self.registry);
-        let page = (panels.iter()).find(|p| p.is_page() && p.id.starts_with(&of_plugin));
-        if let Some(page) = page {
-            self.show_panel(&page.id);
-        }
-    }
-
     /// Registers the sandboxed plugin `started` ([`Self::register_late`]),
     /// noting the key it's registered as, in place of the version it
-    /// updates, if that runs.
+    /// updates, if that runs: that one's tool stays active and its page
+    /// open, if they were, as long as the new version has them.
     pub(super) fn register_sandboxed(&mut self, started: Started) {
+        let open = self.command_panel.page().cloned();
         let older = self.plugins.sandboxed.replaced(started.index);
         let active = older.and_then(|older| self.forget_plugin(older));
         let key = self.register_late(started.plugin);
         self.plugins.sandboxed.registered(started.index, key);
-        // Its tool stays active in the new version, as long as it has it.
         if let Some(i) = active.and_then(|id| self.registry.tool_with_id(&id)) {
             self.set_tool(Some(i));
+        }
+        // Taking the older version out closed its page.
+        if self.command_panel.page().is_none()
+            && let Some(Page::Panel(id)) = open
+            && panel_infos(&mut self.registry)
+                .iter()
+                .any(|p| p.id == id && p.is_page())
+        {
+            self.show_panel(&id);
         }
     }
 }
