@@ -1,8 +1,8 @@
 //! The options tools and panels share through the context: selection and
 //! transform settings, what transforms act on, and where the camera looks.
 
-use glam::{Quat, Vec3};
-use gw_core::{DepthLimit, SelectionMode};
+use glam::{Mat4, Quat, Vec3};
+use gw_core::{DepthLimit, Edit, SelectionMode};
 
 /// Options shared by all selection tools.
 #[derive(Clone, Copy, Debug)]
@@ -139,9 +139,23 @@ pub struct TransformTarget {
     /// Number of selected mesh faces. With neither splats nor faces
     /// selected, the whole active layer is transformed.
     pub faces: usize,
+    /// Soft selection's radius, if it applies: it's on
+    /// ([`TransformSettings::soft`]), the active tool takes it
+    /// ([`crate::SharedOptions::soft_selection`]) and something is selected.
+    pub soft: Option<f32>,
 }
 
 impl TransformTarget {
+    /// The edit that moves the target by `delta` (in world space), soft
+    /// selection taking what's near along: to preview what
+    /// [`crate::EditorContext::commit_transform`] would do.
+    pub fn moved(&self, delta: Mat4) -> Edit {
+        Edit::MoveSelection {
+            delta,
+            soft: self.soft,
+        }
+    }
+
     /// Whether the selection is transformed (rather than the active layer).
     pub fn is_selection(&self) -> bool {
         self.selected > 0 || self.faces > 0

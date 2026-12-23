@@ -498,18 +498,18 @@ impl GausswerkApp {
         } else {
             tool.update(&mut ctx);
         }
-        self.tool.next_preview = actions.iter().find_map(|a| match a {
-            ToolAction::PreviewTransform(delta) => Some(*delta),
-            _ => None,
-        });
-        let previews = actions.iter().any(|a| {
-            matches!(
-                a,
-                ToolAction::PreviewTransform(_)
-                    | ToolAction::PreviewLayer { .. }
-                    | ToolAction::PreviewLattice(_)
-            )
-        });
+        let previewed = || {
+            actions.iter().filter_map(|a| match a {
+                ToolAction::Preview(edit) => Some(edit.clone()),
+                _ => None,
+            })
+        };
+        let previews = previewed().next().is_some();
+        self.tool.next_preview = self
+            .session
+            .document()
+            .and_then(|doc| gw_core::Preview::of(doc, previewed()).motion)
+            .map(|m| m.delta);
         self.frame_actions.extend(actions);
         if previews
             && let Some(i) = self.command_panel.tool_command()

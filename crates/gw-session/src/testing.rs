@@ -40,6 +40,7 @@ impl Session {
     /// With no scene open, or as [`Self::perform`].
     pub fn run(&mut self, plugin: impl FnOnce(&mut EditorContext<'_>)) -> Vec<ToolAction> {
         self.count_states();
+        self.shared.takes_soft = true;
         let camera = CameraFocus::default();
         let mut actions = Vec::new();
         let mut ctx = self
@@ -64,15 +65,14 @@ impl Session {
     /// miss.
     pub fn perform(&mut self, actions: Vec<ToolAction>, camera: CameraFocus) -> Vec<ToolAction> {
         assert!(!self.is_saving(), "the document is shared: it can't change");
+        self.shared.takes_soft = true;
         let free = Busy::default();
         let mut left = Vec::new();
         for action in actions {
             match action {
                 ToolAction::Edit(named) => self.make(named),
                 ToolAction::CommitTransform { delta, name } => {
-                    let settings = self.shared.transform_settings;
-                    let soft = settings.soft.then_some(settings.soft_radius);
-                    self.commit_transform(name.as_str(), delta, soft, camera.up_frame)
+                    self.commit_transform(name.as_str(), delta, camera.up_frame)
                         .unwrap_or_else(|e| panic!("{name}: {e}"));
                 }
                 ToolAction::SetActiveLayer(layer) => {

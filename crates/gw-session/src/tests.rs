@@ -171,7 +171,7 @@ fn a_moved_selection_keeps_its_axes() {
 
     let turn = Quat::from_rotation_z(0.5);
     let delta = Mat4::from_quat(turn);
-    let turned = session.commit_transform("Rotate", delta, None, Quat::IDENTITY);
+    let turned = session.commit_transform("Rotate", delta, Quat::IDENTITY);
     assert_eq!(turned, Ok(true));
     let after = session.transform_target(Quat::IDENTITY).unwrap();
     assert!(after.orientation.angle_between(turn * before.orientation) < 1e-3);

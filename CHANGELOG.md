@@ -210,6 +210,18 @@ only.
 - `selection_color()` on the contexts, and sandboxed plugins' `painter.selection-color`: the
   color of what's selected, which the user can change. Draw what your plugin selects in it.
 - `gw_plugin_kit::widgets::reset_button`: a `value_line`'s reset button on its own.
+- **Breaking: every preview is an edit, shown with `ctx.preview(edit)`**: the scene as the
+  edit would leave it, for a frame, then `ctx.edit` with the same one.
+  `preview_transform(delta)` is `preview` of `ctx.target().moved(delta)`,
+  `preview_lattice(lattice)` of `Edit::Deform { lattice }`, `preview_lighting(lighting)` of
+  `Edit::SetLighting { lighting }`, and `preview_layer(layer, settings)` of an
+  `Edit::ChangeLayer` per part it changes; previews of a layer's parts add up. A mesh layer
+  drawn as another scene, to mark its faces, is `ctx.draw_mesh_as(layer, scene)`.
+  `ToolAction`'s kinds follow, and `ctx.layer_preview` returns a `Layer` rather than a
+  reference.
+- **Breaking: `TransformTarget` has a field, `soft`**, soft selection's radius if it applies:
+  code that builds one sets it (`None` without).
+- `gw_core::Preview`: what an edit would change in how the scene is drawn.
 
 ### Sandboxed plugins
 

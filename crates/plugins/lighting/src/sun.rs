@@ -168,7 +168,8 @@ impl SunHandle {
                 {
                     settings.point_sun(to, camera.up_frame);
                 }
-                ctx.preview_lighting(settings.clone());
+                let lighting = settings.clone();
+                ctx.preview(Edit::SetLighting { lighting });
                 self.held = Some(settings.clone());
             } else {
                 // Let go: one undo step for the whole drag.

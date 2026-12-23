@@ -88,15 +88,14 @@ Docs: `docs/plugins.md`.
     example then.
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
-- The step kept open across calls that sandboxed plugins are to get
-  (`sandboxed-plugin-gaps.md`, `open-preview`), natively too, in place of
-  `PreviewTransform`, `PreviewLattice`, `PreviewLayer` and `PreviewLighting`.
+- Previews of edits for sandboxed plugins, as `ctx.preview` is for compiled-in ones
+  (`sandboxed-plugin-gaps.md`, `open-preview`).
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).
 - An edit made while a sandboxed call or job holds its snapshot copies the whole cloud for
   one changed splat: an `Arc` per block of splats would copy only the blocks it changes.
-- The lattice preview (`ctx.preview_lattice`, its WGSL in `project.wgsl`) moves into the
+- The lattice preview (`ctx.preview` of an `Edit::Deform`, its WGSL in `project.wgsl`) moves into the
   lattice plugin once a second feature previews a deformation (a bend, twist or warp
   tool), which shows which seam fits: a WGSL snippet `fn deform(i: u32, p: vec3<f32>) ->
   vec3<f32>`, with the Jacobian by finite differences (`place_splat` runs in three

@@ -19,6 +19,7 @@ mod highest;
 mod layer_change;
 mod lists;
 mod members;
+mod preview;
 mod value;
 
 use std::fmt;
@@ -29,6 +30,7 @@ use glam::Mat4;
 pub(crate) use self::apply::apply;
 pub(crate) use self::check::ensure;
 pub use self::layer_change::LayerChange;
+pub use self::preview::{Motion, Preview};
 use crate::camera_path::CameraPath;
 use crate::environment::HdrImage;
 use crate::faces::FaceHits;

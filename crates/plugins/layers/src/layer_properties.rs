@@ -102,17 +102,12 @@ impl Panel for LookSection {
             self.color_edit = Some((index, adjust));
         }
         if self.color_edit.is_some_and(|(i, _)| i == index) {
+            let change = LayerChange::Adjust(adjust);
             if active {
-                ctx.preview_layer(
-                    index,
-                    Layer {
-                        adjust,
-                        ..layer.clone()
-                    },
-                );
+                let layer = index;
+                ctx.preview(Edit::ChangeLayer { layer, change });
             } else {
                 self.color_edit = None;
-                let change = LayerChange::Adjust(adjust);
                 LayersPanel::change_layer(ctx, index, "Adjust Layer Color", change);
             }
         }
@@ -171,15 +166,12 @@ impl LightSection {
         if self.captured_edit.is_none_or(|(i, _)| i != index) {
             return;
         }
+        let change = LayerChange::CapturedLight(light);
         if r.dragged() || r.has_focus() {
-            let preview = Layer {
-                captured_light: light,
-                ..layer.clone()
-            };
-            ctx.preview_layer(index, preview);
+            let layer = index;
+            ctx.preview(Edit::ChangeLayer { layer, change });
         } else {
             self.captured_edit = None;
-            let change = LayerChange::CapturedLight(light);
             LayersPanel::change_layer(ctx, index, "Captured Light", change);
         }
     }

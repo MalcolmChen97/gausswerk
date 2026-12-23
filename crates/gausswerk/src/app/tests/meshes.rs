@@ -1015,7 +1015,10 @@ fn previewed_transforms_keep_faces_highlighted() {
         harness
             .state_mut()
             .frame_actions
-            .push(ToolAction::PreviewTransform(delta));
+            .push(ToolAction::Preview(Edit::MoveSelection {
+                delta,
+                soft: None,
+            }));
         harness.step();
     }
     let moved = screen_pos(&harness, delta.transform_point3(inside));

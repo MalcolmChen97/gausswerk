@@ -7,7 +7,7 @@
 
 use glam::{Mat4, Vec3};
 use gw_core::crop::{Crop, CropShape, CropVolume};
-use gw_core::{Edit, Layer, LayerChange, Trs};
+use gw_core::{Edit, LayerChange, Trs};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup,
@@ -89,11 +89,8 @@ fn set_crop(ctx: &mut EditorContext<'_>, layer: usize, crop: Crop, name: &str) {
 
 /// Draws layer `layer` with `crop` this frame.
 fn preview(ctx: &mut EditorContext<'_>, layer: usize, crop: Crop) {
-    let shown = Layer {
-        crop: Some(crop),
-        ..ctx.document().layers()[layer].clone()
-    };
-    ctx.preview_layer(layer, shown);
+    let change = LayerChange::Crop(Some(crop));
+    ctx.preview(Edit::ChangeLayer { layer, change });
 }
 
 /// The active object, if it's a crop volume of a layer that has it: its
@@ -405,7 +402,7 @@ impl Panel for VolumeSection {
         // Else as the tool previews it (Move dragging the volume).
         let shown = dragged.unwrap_or_else(|| {
             ctx.layer_preview(layer)
-                .and_then(|l| l.crop.clone())
+                .and_then(|l| l.crop)
                 .filter(|c| c.volumes.len() == crop.volumes.len())
                 .unwrap_or(crop)
         });

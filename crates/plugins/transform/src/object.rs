@@ -76,27 +76,6 @@ impl Object {
         }
     }
 
-    /// Its layer once `delta` (in world space) moves it.
-    pub(crate) fn moved(self, doc: &Document, delta: Mat4) -> Layer {
-        let layer = &doc.layers()[self.layer()];
-        match self {
-            Self::Node(n) => {
-                let Some(scene) = layer.mesh_scene() else {
-                    return layer.clone();
-                };
-                node::with_local(
-                    layer,
-                    n.node,
-                    node::moved_local(layer, scene, n.node, delta),
-                )
-            }
-            Self::Volume { volume, .. } => Layer {
-                crop: Some(moved_volume(layer, volume, delta)),
-                ..layer.clone()
-            },
-        }
-    }
-
     /// The edit that moves it by `delta` (in world space).
     pub(crate) fn edit(self, doc: &Document, delta: Mat4) -> Edit {
         let layer = &doc.layers()[self.layer()];
@@ -155,8 +134,8 @@ fn moved_volume(layer: &Layer, volume: usize, delta: Mat4) -> Crop {
 
 #[cfg(test)]
 mod tests {
-    use gw_plugin_api::gw_core::SplatCloud;
     use gw_plugin_api::gw_core::crop::{CropShape, CropVolume};
+    use gw_plugin_api::gw_core::{Preview, SplatCloud};
 
     use super::*;
 
@@ -190,8 +169,9 @@ mod tests {
         let (center, _) = object.frame(&doc, Pivot::Center);
         assert!(center.abs_diff_eq(Vec3::new(10.0, 0.0, 0.0), 1e-5));
         let delta = Mat4::from_translation(Vec3::Y);
-        let moved = object.moved(&doc, delta);
-        let v = moved.crop.expect("a crop").volumes[0].volume;
+        let moved = Preview::of(&doc, [object.edit(&doc, delta)]);
+        let layer = moved.layer(0).expect("the layer");
+        let v = layer.crop.as_ref().expect("a crop").volumes[0].volume;
         assert!(v.translation.abs_diff_eq(Vec3::Y, 1e-5));
         assert!(v.scale.abs_diff_eq(Vec3::ONE, 1e-5));
         assert!(

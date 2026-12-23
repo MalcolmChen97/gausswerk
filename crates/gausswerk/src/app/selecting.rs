@@ -131,39 +131,25 @@ pub(super) struct PendingSelection {
 pub(super) type FacePreview = Vec<(PlacedPrimitive, Id, HighlightFaces)>;
 
 impl GausswerkApp {
-    /// Soft selection's field around the selection if it applies now: on,
-    /// with a tool that uses it, and something selected. Made again when
-    /// the document or the radius changes.
-    pub(super) fn soft_field(&mut self) -> Option<Arc<SoftField>> {
-        let settings = self.session.shared.transform_settings;
-        let uses = !self.axes.editing
-            && self.tool.active.is_some_and(|i| {
-                self.registry.tools_mut()[i]
-                    .about()
-                    .shared_options
-                    .soft_selection
-            });
-        let selected =
-            self.session.shared.counts.selected > 0 || self.session.shared.face_counts.selected > 0;
-        let doc = self
-            .session
-            .document()
-            .filter(|_| settings.soft && uses && selected);
-        let Some(doc) = doc else {
+    /// Soft selection's field within `radius` of the selection, `None`
+    /// without one or with nothing selected. Kept, and made again when the
+    /// document or the radius changes.
+    pub(super) fn soft_field(&mut self, radius: Option<f32>) -> Option<Arc<SoftField>> {
+        let (Some(radius), Some(doc)) = (radius, self.session.document()) else {
             self.selecting.soft_field = None;
             return None;
         };
         let key = SoftFieldKey {
             document: doc.id(),
             revision: doc.revision(),
-            radius_bits: settings.soft_radius.to_bits(),
+            radius_bits: radius.to_bits(),
         };
         if let Some((k, field)) = &self.selecting.soft_field
             && *k == key
         {
             return Some(Arc::clone(field));
         }
-        let field = Arc::new(SoftField::around_selection(doc, settings.soft_radius)?);
+        let field = Arc::new(SoftField::around_selection(doc, radius)?);
         self.selecting.soft_field = Some((key, Arc::clone(&field)));
         Some(field)
     }

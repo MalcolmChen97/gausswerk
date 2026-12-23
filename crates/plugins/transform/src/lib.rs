@@ -16,7 +16,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use glam::{Mat4, Quat, Vec3};
-use gw_core::{Edit, Layer, LayerChange, Trs};
+use gw_core::{Edit, LayerChange, Trs};
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
@@ -162,19 +162,24 @@ impl TransformTool {
     ) {
         match object {
             None if done => ctx.commit_transform(delta, self.about().name),
-            None => ctx.preview_transform(delta),
-            Some(o) if done => {
-                self.shared.dragged.set(None);
-                let edit = o.edit(ctx.document(), delta);
-                ctx.edit(o.edit_name(self.kind), edit);
+            None => {
+                let moved = ctx.target().moved(delta);
+                ctx.preview(moved);
             }
             Some(o) => {
-                let moved = o.moved(ctx.document(), delta);
-                if let object::Object::Node(n) = o {
-                    let local = moved.mesh_scene().map(|s| s.nodes[n.node].local);
-                    self.shared.dragged.set(local);
+                let edit = o.edit(ctx.document(), delta);
+                self.shared.dragged.set(match &edit {
+                    Edit::ChangeLayer {
+                        change: LayerChange::NodeTransform { local, .. },
+                        ..
+                    } if !done => Some(*local),
+                    _ => None,
+                });
+                if done {
+                    ctx.edit(o.edit_name(self.kind), edit);
+                } else {
+                    ctx.preview(edit);
                 }
-                ctx.preview_layer(o.layer(), moved);
             }
         }
     }
@@ -426,7 +431,7 @@ impl TransformPanel {
         if let Some((start, fields)) = self.cloud_edit {
             if active {
                 let delta = fields.to_trs().matrix() * start.matrix().inverse();
-                ctx.preview_transform(delta);
+                ctx.preview(ctx.target().moved(delta));
             } else {
                 // The layer's transform as the fields have it, not a move
                 // by their difference: see `TrsFields::onto`.
@@ -476,7 +481,7 @@ impl TransformPanel {
         if fields != TrsFields::IDENTITY {
             if editing {
                 self.relative = fields;
-                ctx.preview_transform(delta);
+                ctx.preview(target.moved(delta));
             } else {
                 ctx.commit_transform(delta, "Transform Selection");
             }
@@ -502,7 +507,7 @@ impl TransformPanel {
             let uniform = ctx.transform().uniform_scale;
             gizmo_fields(ui, TrsFields::from_trs(Trs::from_matrix(local)), uniform);
         } else {
-            self.node_fields(ui, ctx, active, &layer, local);
+            self.node_fields(ui, ctx, active, local);
         }
         // No Reset: an imported node's transform is where its file put it
         // (a wheel on its axle), not the identity, and undo puts it back.
@@ -529,7 +534,6 @@ impl TransformPanel {
         ui: &mut egui::Ui,
         ctx: &mut EditorContext<'_>,
         active: node::NodeRef,
-        layer: &Layer,
         local: Mat4,
     ) {
         let mut fields = self
@@ -548,22 +552,18 @@ impl TransformPanel {
             self.node_edit = Some((active, fields));
         }
         if let Some((n, fields)) = self.node_edit.filter(|(n, _)| *n == active) {
-            let local = fields.to_trs().matrix();
+            let edit = Edit::ChangeLayer {
+                layer: n.layer,
+                change: LayerChange::NodeTransform {
+                    node: n.node,
+                    local: fields.to_trs().matrix(),
+                },
+            };
             if editing {
-                ctx.preview_layer(n.layer, node::with_local(layer, n.node, local));
+                ctx.preview(edit);
             } else {
                 self.node_edit = None;
-                let change = LayerChange::NodeTransform {
-                    node: n.node,
-                    local,
-                };
-                ctx.edit(
-                    "Transform Node",
-                    Edit::ChangeLayer {
-                        layer: n.layer,
-                        change,
-                    },
-                );
+                ctx.edit("Transform Node", edit);
             }
         }
     }

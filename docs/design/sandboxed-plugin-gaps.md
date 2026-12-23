@@ -46,7 +46,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | paint | The depth limit on strokes; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
-| lattice | The preview | design |
+| lattice | Live preview | additive |
 | layers | Crop on and off; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
@@ -100,29 +100,48 @@ the plugin calling in rather than returning records), before adding a seam:
 4. **Two users first:** the bake, the refine, captures in the document and the project
    format have one each.
 
-### A step that stays open
+### Previews
 
-`editing.open-step` makes a call's edits one undo step; the step closes when its handle
-is dropped or its call returns. Previews, amended selections and edits made on leaving a
-tool are the same step kept open past its call: refilled at each round of a drag while
-the host shows it, then closed or cancelled. Kept open is a choice the guest makes when
-it opens one (a new function, as a step closing with its call is fixed within 0.3):
+Natively a preview is an edit shown rather than made: `ctx.preview(edit)`, asked for at each
+frame, then `ctx.edit` with the same edit once the drag ends. `gw_core::Preview` says which
+edits can be shown: those that change a few numbers the renderer reads (a move or a bend of
+the selection, layers' settings, crops included, the lighting). Others aren't shown by
+making and undoing them, which copies the splats they change at every step of a drag.
+
+A sandboxed plugin has no frames, so the host keeps its preview and asks for it each frame:
 
 ```wit
-// In `editing`: a step shown as a preview until it's closed or cancelled,
-// across calls.
-open-preview: func(label: string) -> result<step, string>;
-
-resource step {
-    cancel: func() -> result<_, string>;
-    clear: func();      // for the next round of a drag
-}
+// In `editing`: a step whose edits are shown rather than made.
+open-preview: func() -> result<step, string>;
 ```
 
-The host shows what it can preview cheaply that way (a layer's transform or settings, a
-crop, the selection) and applies and undoes the rest, which copies what it changes: fine
-for a few hundred splats, not a lattice over a million. Open: what a job's preview
-means, and a preview left open when its tool is left (`tools.deactivate` can close it).
+- The edits asked for while the step is open are the preview, in place of the plugin's last
+  one; `step.cancel` leaves the last one shown, and a step without edits shows nothing. The
+  handle is `open-step`'s, so a plugin's drag is one function: open a preview while it's
+  dragged, a step when it's let go, then ask for the same edits.
+- An edit that can't be shown fails when it's asked for.
+- It shows until the plugin shows another, or makes an edit (in the frame the edit is made,
+  so a handle let go doesn't jump back); a tool's, while the tool is active; a panel's,
+  while the panel is open, as its splat colors do.
+- It's asked for on the document as it is then: once that changes so that the edits no longer
+  fit (an undo takes their layer away), it goes.
+- Only a tool's or a panel's calls can open one: a job or a menu item has nothing that would
+  end it. A job hands back what it found (`job-control.hand-back`), and the panel shows that.
+- A tool made a command holds the scene still while its preview shows, as native ones do
+  (`Busy::preview`).
+
+A step kept open from call to call instead, refilled and then closed, needs rules for
+everything a preview made anew at each call doesn't: which later calls' edits are the step's,
+what an undo meanwhile does to it, and what becomes of a handle the plugin forgets.
+
+### A step made again
+
+Amended selections (Similar, Select by Attributes) aren't previews: the selection is made, so
+Delete and every other command act on it, and is made again with other settings until
+something else changes the document. That's what a command's Update does too. So it's a third
+way to open a step, after previews, with the same handle: `replace-step(label)`, which takes
+the plugin's last step back first if nothing changed since. `select-by-filter` is GPU work
+done after the call's edits, as a step of its own: how the two go together is open.
 
 ## What to add
 
@@ -161,9 +180,9 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
    `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
    Users: view-menu, similar.
 2. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
-3. **Previews and amended selections** through a step kept open, not a `preview-*`
-   function or flag each. Users: transform, align, crop, layers, similar, attributes,
-   lighting.
+3. **Previews** (`open-preview`) and **steps made again** (`replace-step`), as above, not a
+   `preview-*` function or flag each. Users: transform, align, crop, layers, lighting; similar
+   and attributes.
 4. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
    selection bar buttons, clipboard commands, a plugin's own submenu
    (`registrar.add-submenu`, whose id then works in menu paths); panels'
@@ -176,7 +195,6 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 
 ### Wait for a second user
 
-- **A lattice preview** (the roadmap's "Plugin API").
 - **The bakes (a mesh's, a layer's relit look) and the refine** as host services with jobs chained after them.
 - **Captures in the document**, shaped after COLMAP, used by one feature's plugins.
 - **Project formats:** the app's own file; it may be best kept native. `ViewSettings` and
@@ -214,8 +232,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 
 ## Where to start
 
-1. The step kept open, with crops by shape name: crop, transform, the lattice's apply on
-   leaving, most of layers.
+1. Previews, with crops by shape name: crop, transform, the lattice, most of layers.
 2. The camera's focus, the transform target and colors as shown: fill, primitives, paint,
    similar and the rest of transform.
 3. View settings by name, as the lighting's are, and menu items' shortcuts: view-menu,

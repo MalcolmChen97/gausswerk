@@ -8,9 +8,8 @@ pub mod visibility;
 use std::sync::Arc;
 
 use glam::{Mat4, Vec3};
-use gw_core::layer::LayerContent;
 use gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive};
-use gw_core::{Edit, Faces, Layer, SelectionMode};
+use gw_core::{Edit, Faces, SelectionMode};
 use gw_plugin_api::{
     CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Role, egui, glam,
     gw_core,
@@ -181,7 +180,7 @@ impl Panel for ShellPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         self.hidden_shown = None;
         let doc = ctx.document();
-        let Some((index, layer, _)) = widgets::mesh_layer(
+        let Some((index, ..)) = widgets::mesh_layer(
             ui,
             doc,
             active_mesh_layer(ctx),
@@ -274,7 +273,7 @@ impl Panel for ShellPanel {
         // A clone, so that `measured_ui` can borrow `self` meanwhile.
         let slot = self.measured.clone();
         slot.with(|measured| match measured.filter(|m| m.key == key) {
-            Some(measured) => self.measured_ui(ui, ctx, &key, layer, measured),
+            Some(measured) => self.measured_ui(ui, ctx, &key, measured),
             None => self.shown = None,
         });
 
@@ -331,7 +330,6 @@ impl ShellPanel {
         ui: &mut egui::Ui,
         ctx: &mut EditorContext<'_>,
         key: &Key,
-        layer: &Layer,
         measured: &Measured,
     ) {
         let (index, scene) = (key.layer, &key.scene);
@@ -390,9 +388,7 @@ impl ShellPanel {
         if self.preview
             && let Some(shown) = shown
         {
-            let mut layer = layer.clone();
-            layer.content = LayerContent::Mesh(shown.preview.clone());
-            ctx.preview_layer(index, layer);
+            ctx.draw_mesh_as(index, shown.preview.clone());
         }
         // How the action's selection combines with the current one.
         widgets::selection_mode(ui, &mut self.mode, false);

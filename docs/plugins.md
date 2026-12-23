@@ -603,7 +603,8 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_view_stream(name, request, work)` | The same, the images handed to the work one at a time as they're drawn |
 | `ctx.run_view_job_on_ui(name, request, work)` | The same, the work on the UI thread, polled until it ends (`ViewsOnUi`) |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
-| `ctx.preview_transform` / `preview_lattice` / `preview_layer` | Shows a change for one frame without making it |
+| `ctx.preview(edit)` | Shows the scene as `edit` would leave it for one frame, without making it: a move of the target (`ctx.target().moved(delta)`), a bend of the selection (`Edit::Deform`), a layer's settings (`Edit::ChangeLayer`), the lighting (`Edit::SetLighting`), or a batch of them. Ask at each frame of a drag, then for the same edit with `ctx.edit` when it ends |
+| `ctx.draw_mesh_as(layer, scene)` | Draws a mesh layer as another scene for one frame, to mark its faces (Outer Shell's hidden ones, in red) |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Splats from Mesh merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
@@ -640,10 +641,10 @@ It also carries the editor's state, read through methods:
 | Call | Gives |
 |---|---|
 | `ctx.selection()`, `ctx.transform()` | The options all selection or transform tools share (`selection_mut()`, `transform_mut()` to change them) |
-| `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview_lighting`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
+| `ctx.lighting()`, `ctx.view_settings()` | The scene's lights (the document's: change them with `Edit::SetLighting`, and show a slider's value while it's dragged with `ctx.preview`) and how the viewport shows it (changed with `view_settings_mut()`). Both changes show next frame. `LightingSettings::sun_direction` and `point_sun` turn the sun's azimuth and elevation into a world direction and back, for the scene's up (`ctx.camera().up_frame`) |
 | `ctx.selection_color()` | The color of what's selected or active in the viewport, the theme's or the user's own: draw a selection's shape and what it picks in it (`OverlayContext` has it too) |
 | `ctx.environment()` | The environment map (`None`: the default sky): the document's, changed with `Edit::SetEnvironment` |
-| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one; `move_camera` also frames the scene or the selection (`FrameScene`, `FrameSelection`), looks from a side (`Look`) and switches the projection (`ToggleProjection`) |
+| `ctx.target()`, `ctx.camera()` | What transforms act on (pivot, axes, how much is selected, soft selection's radius if it applies) and where the camera looks: `camera().pose()` is the camera to save as a view, and `ctx.move_camera(CameraMove::Go(pose))` goes back to one; `move_camera` also frames the scene or the selection (`FrameScene`, `FrameSelection`), looks from a side (`Look`) and switches the projection (`ToggleProjection`) |
 | `ctx.counts()`, `ctx.face_counts()` | Selected, hidden, locked and deleted splats; selected, hidden and locked faces |
 | `ctx.histograms()`, `ctx.sh_usage()` | The last histograms counted (check their `tag`), the SH bands each layer uses |
 | `ctx.tool_preview()` | The transform a tool previewed last frame, to show live |

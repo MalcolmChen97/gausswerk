@@ -20,6 +20,9 @@ use gw_plugin_api::{
 pub struct Shared {
     pub selection_settings: SelectionSettings,
     pub transform_settings: TransformSettings,
+    /// The active tool takes soft selection
+    /// ([`gw_plugin_api::SharedOptions::soft_selection`]).
+    pub takes_soft: bool,
     /// The lighting a section previewed this frame, while one of its
     /// sliders is dragged (`None`: the document's).
     pub lighting_preview: Option<LightingSettings>,

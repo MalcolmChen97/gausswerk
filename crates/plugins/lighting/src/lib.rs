@@ -97,7 +97,8 @@ impl LightingEdit {
         // being worked out) wait the same way.
         let held = ui.ctx().dragged_id().is_some() || ui.ctx().text_edit_focused();
         if held || !ctx.can_edit() {
-            ctx.preview_lighting(settings.clone());
+            let lighting = settings.clone();
+            ctx.preview(Edit::SetLighting { lighting });
             self.held = Some(settings);
             // Released, nothing else may draw a frame: the edit is made in
             // the next one.

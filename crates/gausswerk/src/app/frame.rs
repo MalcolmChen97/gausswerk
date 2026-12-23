@@ -26,8 +26,8 @@ use std::sync::Arc;
 
 use eframe::egui;
 use glam::Mat4;
-use gw_core::lattice::Lattice;
-use gw_core::{Layer, SelectionShape};
+use gw_core::mesh::MeshScene;
+use gw_core::{Preview, SelectionShape};
 use gw_plugin_api::{
     ActiveObject, Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction,
 };
@@ -50,13 +50,11 @@ pub(super) use self::meshes::{DrawnParts, MeshCaches};
 struct Previews {
     /// The selection step for the GPU.
     selection: Option<SelectionRequest>,
-    /// A world-space transform of the target.
-    transform: Option<Mat4>,
-    /// Layers drawn with other settings (e.g. while a color slider is
-    /// dragged).
-    layers: Vec<(usize, Layer)>,
-    /// The selected splats bent by a lattice.
-    lattice: Option<Lattice>,
+    /// What edits not made yet would change.
+    shown: Preview,
+    /// Mesh layers drawn with another scene, by their index
+    /// ([`gw_plugin_api::EditorContext::draw_mesh_as`]).
+    meshes: Vec<(usize, MeshScene)>,
 }
 
 impl GausswerkApp {
@@ -127,6 +125,11 @@ impl GausswerkApp {
             item.refresh();
         }
         self.session.shared.tool_preview = self.tool.next_preview.take();
+        let tool = self.tool.active.filter(|_| !self.axes.editing);
+        self.session.shared.takes_soft = tool.is_some_and(|i| {
+            let options = self.registry.tools_mut()[i].about().shared_options;
+            options.soft_selection
+        });
     }
 
     /// Runs the menu items whose shortcuts were pressed, and the command
@@ -241,8 +244,6 @@ impl GausswerkApp {
         let tool_name = self.active_tool_name();
         let mut previews = Previews::default();
         let before = self.drawn_state();
-        // Shown while a section asks for it each frame.
-        self.session.shared.lighting_preview = None;
         for action in std::mem::take(&mut self.frame_actions) {
             match action {
                 ToolAction::Edit(named) => {
@@ -257,24 +258,24 @@ impl GausswerkApp {
                         previews.selection = Some(step);
                     }
                 }
-                // A flattened (or NaN) preview would draw garbage: show none.
-                ToolAction::PreviewTransform(delta) if gw_core::transform::is_invertible(delta) => {
-                    previews.transform = Some(delta);
+                ToolAction::Preview(edit) => {
+                    if let Some(doc) = self.session.document()
+                        && let Err(why) = previews.shown.add(doc, edit)
+                    {
+                        // Not a warning: a value typed on its way to
+                        // another (a scale of 0) comes here each frame.
+                        log::debug!("a preview not shown: {why}");
+                    }
                 }
-                ToolAction::PreviewTransform(_) => {}
+                ToolAction::DrawMeshAs { layer, scene } => previews.meshes.push((layer, scene)),
                 ToolAction::CommitTransform { delta, name } => {
-                    previews.transform = None;
+                    previews.shown.motion = None;
                     self.commit_transform(delta, &name);
                 }
                 ToolAction::SetActiveLayer(layer) => {
                     self.set_active_layer(layer);
                 }
                 ToolAction::SetActiveObject(object) => self.set_active_object(object),
-                ToolAction::PreviewLayer { index, layer } => previews.layers.push((index, layer)),
-                ToolAction::PreviewLattice(lattice) => previews.lattice = Some(lattice),
-                ToolAction::PreviewLighting(lighting) => {
-                    self.session.shared.lighting_preview = Some(lighting);
-                }
                 ToolAction::SetLocalAxes(axes) => self.session.set_local_axes(axes),
                 ToolAction::BakeMesh(request, finish, handle) => {
                     self.bake_mesh(ctx, &request, finish, handle)
@@ -305,6 +306,8 @@ impl GausswerkApp {
                 ToolAction::RunViewJob(job) => self.run_view_job(job),
             }
         }
+        // Shown while a section asks for it each frame.
+        self.session.shared.lighting_preview = previews.shown.lighting.take();
         self.drop_closed_panels_colors();
         // This pass drew the document and the active object as they were
         // before these actions: shown, a handle let go would jump back to
@@ -383,11 +386,11 @@ impl GausswerkApp {
         };
         let Previews {
             selection,
-            transform: preview,
-            layers: layer_previews,
-            lattice,
+            shown,
+            meshes,
         } = previews;
-        let soft = preview.and_then(|_| self.soft_field());
+        let preview = shown.motion.map(|m| m.delta);
+        let soft = shown.motion.and_then(|m| self.soft_field(m.soft));
         let Some(doc) = self.session.document() else {
             return;
         };
@@ -409,15 +412,17 @@ impl GausswerkApp {
                 delta: Mat4::IDENTITY,
             });
         }
-        // A layer being previewed with a different node tree (like hiding
-        // a node in the outliner) shows that tree.
-        let preview_scenes: Vec<_> = layer_previews
+        // A layer being previewed with a different node tree (a node
+        // dragged) shows that tree, and one drawn as another scene, that:
+        // the first here of a layer shows.
+        let layers_scenes = shown
+            .layers
             .iter()
-            .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())))
-            .collect();
+            .filter_map(|(i, l)| Some((*i, l.mesh_scene()?.clone())));
+        let preview_scenes: Vec<_> = meshes.into_iter().rev().chain(layers_scenes).collect();
         self.meshes
             .sync_previews(self.render_state.as_ref(), doc, &preview_scenes, &parts);
-        let mut layers = gpu_sync::layer_params(doc, &layer_previews);
+        let mut layers = gpu_sync::layer_params(doc, &shown.layers);
         let mut selection_transform = None;
         if let Some(delta) = preview {
             // (Soft selection moves splats near selected faces too.)
@@ -464,7 +469,9 @@ impl GausswerkApp {
             selection_color: self.appearance.selection_color(),
             layers,
             selection_transform,
-            selection_lattice: lattice.filter(|_| self.session.shared.counts.selected > 0),
+            selection_lattice: shown
+                .lattice
+                .filter(|_| self.session.shared.counts.selected > 0),
             selection_soft: soft.filter(|_| selection_transform.is_some()),
             pick: self.picking.request.take(),
             depth_range: self.shown_depth_range(),

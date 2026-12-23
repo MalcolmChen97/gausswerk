@@ -694,7 +694,8 @@ impl Tool for LatticeTool {
         }
 
         if session.edited() {
-            ctx.preview_lattice(session.lattice.clone());
+            let lattice = session.lattice.clone();
+            ctx.preview(Edit::Deform { lattice });
         }
         match (&self.drag, hovered) {
             (Some(Drag::Points { .. }), _) => {

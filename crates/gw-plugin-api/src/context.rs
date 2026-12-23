@@ -9,11 +9,11 @@ use glam::{Mat4, Quat};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
-use gw_core::lattice::Lattice;
+use gw_core::mesh::MeshScene;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Document, Edit, Layer, Named, SelectionMode, SelectionShape, ShaderColors, ShaderFilter,
-    SplatCloud, StateCounts,
+    Document, Edit, Layer, Named, Preview, SelectionMode, SelectionShape, ShaderColors,
+    ShaderFilter, SplatCloud, StateCounts,
 };
 
 use self::viewport::NO_SELECTION_COLOR;
@@ -114,15 +114,15 @@ pub enum ToolAction {
     /// Apply an edit through the undo history (see [`EditorContext::edit`]).
     Edit(Named),
     Select(SelectionStep),
-    /// Show this world-space transform applied to the target, without
-    /// changing the document yet.
-    PreviewTransform(Mat4),
-    /// Show the selected splats bent by this lattice, without changing the
-    /// document yet. Apply it with an [`Edit::Deform`].
-    PreviewLattice(Lattice),
-    /// Light the scene with these settings this frame, without changing
-    /// the document yet ([`EditorContext::preview_lighting`]).
-    PreviewLighting(LightingSettings),
+    /// Show what this edit would change this frame, without making it
+    /// ([`EditorContext::preview`]).
+    Preview(Edit),
+    /// Draw mesh layer `layer` with `scene` this frame
+    /// ([`EditorContext::draw_mesh_as`]).
+    DrawMeshAs {
+        layer: usize,
+        scene: MeshScene,
+    },
     /// Apply a world-space transform to the target as one undoable edit.
     CommitTransform {
         delta: Mat4,
@@ -137,12 +137,6 @@ pub enum ToolAction {
     /// Make this the active object, and its layer the active layer (not an
     /// edit, so not undoable).
     SetActiveObject(ActiveObject),
-    /// Draw layer `index` with these settings this frame, without changing
-    /// the document (e.g. while a color slider is dragged).
-    PreviewLayer {
-        index: usize,
-        layer: Layer,
-    },
     /// Bake mesh layer `layer` into splats (a GPU job the app runs), hand
     /// them to the [`BakeFinish`] if there is one, and add them as a new
     /// layer, hiding the mesh layer; one undoable edit. The handle reports
@@ -425,7 +419,7 @@ impl<'a> EditorContext<'a> {
 
     /// The scene's lights: the document's ([`gw_core::Snapshot::lighting`]),
     /// or while a section drags one of its settings, as it previewed them
-    /// last frame ([`Self::preview_lighting`]). Change them with an
+    /// last frame ([`Self::preview`]). Change them with an
     /// [`Edit::SetLighting`].
     pub fn lighting(&self) -> &'a LightingSettings {
         self.lighting_preview
@@ -475,15 +469,16 @@ impl<'a> EditorContext<'a> {
         self.tool_preview
     }
 
-    /// Layer `index` as previewed so far this frame
-    /// ([`Self::preview_layer`]), if anyone has: the active tool runs
-    /// before [`crate::Panel::handles`], so handles drawn there follow what the
-    /// tool is dragging (Move dragging a crop volume).
-    pub fn layer_preview(&self, index: usize) -> Option<&Layer> {
-        self.actions.iter().rev().find_map(|action| match action {
-            ToolAction::PreviewLayer { index: i, layer } if *i == index => Some(layer),
+    /// Layer `index` as previewed so far this frame ([`Self::preview`]), if
+    /// anyone has: the active tool runs before [`crate::Panel::handles`], so
+    /// handles drawn there follow what the tool is dragging (Move dragging a
+    /// crop volume).
+    pub fn layer_preview(&self, index: usize) -> Option<Layer> {
+        let edits = self.actions.iter().filter_map(|action| match action {
+            ToolAction::Preview(edit) => Some(edit.clone()),
             _ => None,
-        })
+        });
+        Preview::of(self.document, edits).layer(index).cloned()
     }
 
     /// The last histograms counted for anyone's request
@@ -642,27 +637,26 @@ impl<'a> EditorContext<'a> {
         });
     }
 
-    /// Previews a world-space transform of the target for this frame.
-    pub fn preview_transform(&mut self, delta: Mat4) {
-        self.actions
-            .retain(|a| !matches!(a, ToolAction::PreviewTransform(_)));
-        self.actions.push(ToolAction::PreviewTransform(delta));
+    /// Shows the scene for this frame as `edit` would leave it, without
+    /// changing the document: ask at each frame of a drag, then for the
+    /// edit itself ([`Self::edit`]) once it ends, one undo step.
+    ///
+    /// Only edits the renderer can show at once: a move of the target
+    /// ([`TransformTarget::moved`]), a bend of the selection
+    /// ([`Edit::Deform`]), layers' settings ([`Edit::ChangeLayer`]), the
+    /// lighting ([`Edit::SetLighting`]) and batches of them. Any other, or
+    /// one that couldn't be made, shows nothing (and the debug log says
+    /// why). Previews in one frame add up, as [`gw_core::Preview`] says.
+    pub fn preview(&mut self, edit: Edit) {
+        self.actions.push(ToolAction::Preview(edit));
     }
 
-    /// Lights the scene with `lighting` for this frame, as a slider being
-    /// dragged does, without changing the document: apply it with an
-    /// [`Edit::SetLighting`] once the drag ends, one undo step.
-    pub fn preview_lighting(&mut self, lighting: LightingSettings) {
-        self.actions
-            .retain(|a| !matches!(a, ToolAction::PreviewLighting(_)));
-        self.actions.push(ToolAction::PreviewLighting(lighting));
-    }
-
-    /// Previews the selected splats bent by `lattice` for this frame.
-    pub fn preview_lattice(&mut self, lattice: Lattice) {
-        self.actions
-            .retain(|a| !matches!(a, ToolAction::PreviewLattice(_)));
-        self.actions.push(ToolAction::PreviewLattice(lattice));
+    /// Draws mesh layer `layer` with `scene` in place of its own for this
+    /// frame, to mark its faces (tinted by materials of `scene`'s), as
+    /// [`Self::set_splat_colors`] marks splats. Nothing else sees it: what's
+    /// clicked is the layer's own mesh.
+    pub fn draw_mesh_as(&mut self, layer: usize, scene: MeshScene) {
+        self.actions.push(ToolAction::DrawMeshAs { layer, scene });
     }
 
     /// Applies a world-space transform to the target (the selection, or the
@@ -772,12 +766,6 @@ impl<'a> EditorContext<'a> {
     /// Makes `object` the active object, and its layer the active layer.
     pub fn set_active_object(&mut self, object: ActiveObject) {
         self.actions.push(ToolAction::SetActiveObject(object));
-    }
-
-    /// Draws layer `index` with `layer`'s settings this frame only. Several
-    /// layers can be previewed in one frame.
-    pub fn preview_layer(&mut self, index: usize, layer: Layer) {
-        self.actions.push(ToolAction::PreviewLayer { index, layer });
     }
 
     /// Bakes a mesh layer into splats ([`ToolAction::BakeMesh`]); the handle

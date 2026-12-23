@@ -58,6 +58,18 @@ impl Session {
     /// turns +Y to the scene's up ([`gw_plugin_api::CameraFocus::up_frame`]).
     /// `None` with no scene open.
     pub fn transform_target(&mut self, up_frame: Quat) -> Option<TransformTarget> {
+        let target = self.placed_target(up_frame)?;
+        // Not kept with the rest: the settings change without the document.
+        let settings = &self.shared.transform_settings;
+        let soft = settings.soft && self.shared.takes_soft && target.is_selection();
+        Some(TransformTarget {
+            soft: soft.then_some(settings.soft_radius),
+            ..target
+        })
+    }
+
+    /// [`Self::transform_target`], without soft selection.
+    fn placed_target(&mut self, up_frame: Quat) -> Option<TransformTarget> {
         let doc = self.document.as_deref()?;
         if let Some((revision, target)) = self.target.current
             && revision == doc.revision()
@@ -86,6 +98,7 @@ impl Session {
                     orientation,
                     selected: splats,
                     faces: doc.selected_face_count(),
+                    soft: None,
                 }
             }
             None => {
@@ -97,6 +110,7 @@ impl Session {
                     orientation: doc.layers()[layer].transform.rotation,
                     selected: 0,
                     faces: 0,
+                    soft: None,
                 }
             }
         };
@@ -133,8 +147,8 @@ impl Session {
 
     /// Applies a world-space transform to the target as one undoable edit
     /// named `name` ([`gw_plugin_api::ToolAction::CommitTransform`]), what's
-    /// within `soft` of the selection moving along by soft selection's
-    /// field. A transformed selection keeps its axes, turned along. Whether
+    /// near the selection moving along if soft selection applies
+    /// ([`TransformTarget::soft`]). A transformed selection keeps its axes, turned along. Whether
     /// it changed the document.
     ///
     /// # Errors
@@ -144,13 +158,13 @@ impl Session {
         &mut self,
         name: impl Into<String>,
         delta: Mat4,
-        soft: Option<f32>,
         up_frame: Quat,
     ) -> Result<bool, EditError> {
-        let axes = self
-            .transform_target(up_frame)
-            .filter(|t| t.is_selection())
+        let target = self.transform_target(up_frame);
+        let axes = target
+            .filter(TransformTarget::is_selection)
             .map(|t| rotation_part(Mat3::from_mat4(delta)) * t.orientation);
+        let soft = target.and_then(|t| t.soft);
         let moved = self.edit(name, Edit::MoveSelection { delta, soft })?;
         if moved && let (Some(axes), Some(doc)) = (axes, self.document()) {
             self.target.hint = Some((doc.revision(), axes.normalize()));

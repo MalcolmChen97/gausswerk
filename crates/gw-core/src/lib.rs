@@ -72,7 +72,8 @@ pub use self::document::{
     StateCounts, Touch,
 };
 pub use self::edit::{
-    Base, Edit, EditError, Faces, LayerChange, Named, NewLayer, Splats, StateChange,
+    Base, Edit, EditError, Faces, LayerChange, Motion, Named, NewLayer, Preview, Splats,
+    StateChange,
 };
 pub(crate) use self::layer::{
     AddLayer, Batch, MergeLayer, RemoveLayer, SetLayer, SetLayerOrder, boxed,

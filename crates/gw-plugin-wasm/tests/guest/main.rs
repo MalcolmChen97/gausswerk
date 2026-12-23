@@ -180,6 +180,7 @@ fn with_busy_context<R>(
         orientation: Quat::IDENTITY,
         selected: 0,
         faces: 0,
+        soft: None,
     };
     let camera = CameraFocus {
         // +Z up, as many scans are: a frame whose +Y is +Z.

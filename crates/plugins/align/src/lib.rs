@@ -6,6 +6,7 @@
 
 use glam::Vec3;
 use gw_core::align::{FitError, MIN_PAIRS, PairFit, fit_pairs};
+use gw_core::{Edit, LayerChange};
 use gw_plugin_api::egui::{self, Color32, Pos2, Stroke};
 use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Notice, RequestId, Role, Tool, ToolAbout, ToolContext,
@@ -271,14 +272,11 @@ impl AlignTool {
             .iter()
             .enumerate()
             .filter(|(i, layer)| layer.is_shown() && ((*i == active) == (side == Side::Reference)))
-            .map(|(i, layer)| {
-                let mut layer = layer.clone();
-                layer.visible = false;
-                (i, layer)
-            })
+            .map(|(i, _)| i)
             .collect();
-        for (i, layer) in hidden {
-            ctx.preview_layer(i, layer);
+        for layer in hidden {
+            let change = LayerChange::Visible(false);
+            ctx.preview(Edit::ChangeLayer { layer, change });
         }
     }
 
@@ -559,7 +557,8 @@ impl Tool for AlignTool {
             // once it moves: find it again when the preview ends.
             self.picker.moved();
             if let Some(fit) = self.ok_fit() {
-                ctx.preview_transform(fit.motion.matrix());
+                let moved = ctx.target().moved(fit.motion.matrix());
+                ctx.preview(moved);
             }
         }
         self.isolate(ctx);
@@ -597,7 +596,8 @@ impl Tool for AlignTool {
         if self.preview
             && let Some(fit) = self.ok_fit()
         {
-            ctx.preview_transform(fit.motion.matrix());
+            let moved = ctx.target().moved(fit.motion.matrix());
+            ctx.preview(moved);
         }
         self.isolate(ctx);
         self.draw(ctx, None);

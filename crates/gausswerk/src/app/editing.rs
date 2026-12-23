@@ -47,19 +47,13 @@ impl GausswerkApp {
     }
 
     /// Applies a tool's transform of the target
-    /// ([`gw_plugin_api::ToolAction::CommitTransform`]), soft selection's
-    /// field moving what's near too.
+    /// ([`gw_plugin_api::ToolAction::CommitTransform`]).
     pub(super) fn commit_transform(&mut self, delta: Mat4, name: &str) {
         if !self.tool_can_edit() {
             return;
         }
-        // An edit holds the radius, not the field: applying it makes the
-        // field again.
-        let soft = self
-            .soft_field()
-            .map(|_| self.session.shared.transform_settings.soft_radius);
         let up_frame = self.camera_focus().up_frame;
-        let moved = self.session.commit_transform(name, delta, soft, up_frame);
+        let moved = self.session.commit_transform(name, delta, up_frame);
         self.report_edit(name, moved);
     }
 
