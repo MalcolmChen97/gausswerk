@@ -51,11 +51,11 @@ only.
   under More.
 - The Scene's Units section is the new Scene plugin's (feature `gw-plugin-scene`), the Scene
   object's own properties, so a build without Measure still sets the scene's units.
-- **Sandboxed plugins no longer hold up the page** in the threaded web build: their menu
-  items, panels and tools run on a worker each, as on the desktop, Measure's, Scene's and the
-  View menu's too. A call that runs on far past its time limit switches its plugin off, where
-  it froze the page. Their formats and jobs, on another worker each, read the scene and hand
-  back what they made without copying it.
+- **Sandboxed plugins no longer hold up the page** on the web: their menu items, panels and
+  tools run on a worker each, as on the desktop, Measure's, Scene's and the View menu's too.
+  A call that runs on past its time limit is stopped, and its plugin switched off, where it
+  froze the page. Their formats and jobs, on another worker each, read the scene and hand back
+  what they made without copying it, and one cancelled is stopped whatever it's doing.
 - **One web build, with threads**: the slower single-threaded one in the web zip's
   `single-thread/` is gone. The page has to be served over https (or from localhost), as WebGPU
   asks for anyway, and hosts that can't send the isolation headers still get them from a

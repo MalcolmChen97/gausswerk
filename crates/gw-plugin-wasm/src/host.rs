@@ -186,6 +186,15 @@ pub struct LentLayer;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct LentAppEvent;
 
+// The web's page may drop what a worker's store holds (`guard.rs`), so it has
+// to be fit for another thread. Checked here, natively: wasmtime's table takes
+// only what's `Send`, and wcmp's doesn't say.
+#[cfg(not(wcmp))]
+const _: () = {
+    const fn sent<T: Send>() {}
+    sent::<State>();
+};
+
 impl State {
     /// The full id of what `id` names within the plugin: a tool, or a key
     /// of its data in the document. Others' names start with their ids, so

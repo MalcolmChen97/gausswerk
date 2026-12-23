@@ -84,14 +84,14 @@ impl Call {
     /// Runs it on `side`, which may hold `room` bytes for the plugin, with
     /// a job's going to `progress`.
     pub(crate) fn run(
-        self,
+        &self,
         side: &mut Side,
         room: usize,
         progress: Option<Progress>,
     ) -> HostResult<Return> {
         Ok(match self {
             Self::Read { format, path, data } => with_formats(side, |guest, store| {
-                crate::format::read_with(guest, store, &format, path.as_deref(), &data, room)
+                crate::format::read_with(guest, store, format, path.as_deref(), data, room)
             })?
             .map(Return::Splats),
             Self::Write {
@@ -99,16 +99,17 @@ impl Call {
                 cloud,
                 antialiased,
             } => with_formats(side, |guest, store| {
-                crate::format::write_with(guest, store, &format, &cloud, antialiased, room)
+                crate::format::write_with(guest, store, format, cloud, *antialiased, room)
             })?
             .map(Return::Bytes),
             Self::ReadMesh { format, path, data } => with_formats(side, |guest, store| {
-                crate::mesh::read_mesh_with(guest, store, &format, path.as_deref(), data, room)
+                let data = Arc::clone(data);
+                crate::mesh::read_mesh_with(guest, store, format, path.as_deref(), data, room)
             })?
             // It has no splats: the contract's builder takes none.
             .map(|file| Return::Mesh(file.scene, file.left_out)),
             Self::WriteMesh { format, scene } => with_formats(side, |guest, store| {
-                crate::mesh::write_mesh_with(guest, store, &format, &scene, room)
+                crate::mesh::write_mesh_with(guest, store, format, scene, room)
             })?
             .map(Return::Bytes),
             Self::Job {
@@ -116,7 +117,7 @@ impl Call {
                 input,
                 seen,
                 doc,
-            } => crate::job::run_on(side, &job, &input, *seen, &doc, progress)?
+            } => crate::job::run_on(side, job, input, **seen, doc, progress)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }

@@ -17,7 +17,8 @@ const idle = [];
 
 // `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's) or "own"
 // (`spawn_own`: work that may wait for the browser). `here` runs what a worker
-// hands the page (`on_page`), a pointer to it.
+// hands the page (`on_page`), a pointer to it. Returns what ends the worker
+// from outside, as if it had failed.
 export function spawn_worker(glue, module, memory, work, done, kind, here) {
   const job = kind === "job";
   let finished = false;
@@ -62,6 +63,7 @@ export function spawn_worker(glue, module, memory, work, done, kind, here) {
     end(false);
   };
   worker.postMessage([glue, module, memory, work, kind]);
+  return () => end(false);
 }
 
 if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScope) {

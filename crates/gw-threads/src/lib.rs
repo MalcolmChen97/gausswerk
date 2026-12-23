@@ -102,7 +102,7 @@ pub use self::queue::{Bell, Receiver, Sender, queue};
 #[cfg(target_arch = "wasm32")]
 use self::web::background_pool;
 #[cfg(target_arch = "wasm32")]
-pub use self::web::{is_page, on_page, spawn_own};
+pub use self::web::{Worker, is_page, on_page, spawn_own};
 
 #[cfg(target_arch = "wasm32")]
 mod queue;
@@ -111,6 +111,7 @@ mod queue;
 mod web {
     use std::cell::{Cell, RefCell};
     use std::pin::Pin;
+    use std::rc::Rc;
     use std::sync::Arc;
 
     use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -135,7 +136,7 @@ mod web {
             done: JsValue,
             kind: &str,
             here: &JsValue,
-        );
+        ) -> js_sys::Function;
         fn hardware_concurrency() -> usize;
     }
 
@@ -192,22 +193,52 @@ mod web {
     /// Work that may wait for the browser, made on the worker it runs on.
     type OwnWork = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
 
+    /// A worker of the caller's own ([`spawn_own`]), as the page holds it.
+    /// Dropping this leaves the worker be.
+    pub struct Worker {
+        end: js_sys::Function,
+        done: Rc<Cell<bool>>,
+    }
+
+    impl Worker {
+        /// Whether its work is done, or it failed or was ended.
+        #[must_use]
+        pub fn is_done(&self) -> bool {
+            self.done.get()
+        }
+
+        /// Ends it, wherever it is: its `done` hears that it crashed.
+        ///
+        /// Only for a worker known to run none of this program's code, nor
+        /// ever to again: it might hold a lock (the allocator's, for one),
+        /// which would then stay locked.
+        pub fn end(&self) {
+            let _ = self.end.call0(&JsValue::UNDEFINED);
+        }
+    }
+
     /// Starts a worker of the caller's own, which shares this memory, on
     /// `work`: a future made there, so what it holds needn't be `Send` (the
     /// browser's objects, say). It's the thread for work that goes on for
     /// long, waiting in between ([`super::queue`]). `done` runs on this thread
     /// when the future is done, or the worker failed. Parallel loops run on
     /// the worker alone. Call it from the UI thread.
-    ///
-    /// Nothing can end the worker from outside: it might hold a lock (the
-    /// allocator's, for one), which would then stay locked.
     pub fn spawn_own<F: Future<Output = ()> + 'static>(
         work: impl FnOnce() -> F + Send + 'static,
         done: impl FnOnce(Result<(), Crashed>) + 'static,
-    ) {
+    ) -> Worker {
         let work: OwnWork = Box::new(move || Box::pin(work()));
         let work = Box::into_raw(Box::new(work)) as usize;
-        start_worker(work, Box::new(done), "own");
+        let is_done = Rc::new(Cell::new(false));
+        let theirs = Rc::clone(&is_done);
+        let done = move |result| {
+            theirs.set(true);
+            done(result);
+        };
+        Worker {
+            end: start_worker(work, Box::new(done), "own"),
+            done: is_done,
+        }
     }
 
     /// Runs the work [`spawn_own`] handed to a worker (`worker.js` calls it).
@@ -247,7 +278,7 @@ mod web {
     }
 
     /// Starts a worker on `work`, as `kind` says.
-    fn start_worker(work: usize, done: Done, kind: &str) {
+    fn start_worker(work: usize, done: Done, kind: &str) -> js_sys::Function {
         // Called once, on this thread, when the worker has finished (`ok`)
         // or failed. A worker that fails leaks `work`: it may have been
         // half run, so it can't be dropped safely here.
@@ -255,8 +286,8 @@ mod web {
             Closure::once_into_js(move |ok: bool| done(if ok { Ok(()) } else { Err(Crashed) }));
         let (module, memory) = (wasm_bindgen::module(), wasm_bindgen::memory());
         HERE.with(|here| {
-            GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind, here.as_ref()));
-        });
+            GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind, here.as_ref()))
+        })
     }
 
     /// Runs the work [`spawn`] handed to a worker (`worker.js` calls it);

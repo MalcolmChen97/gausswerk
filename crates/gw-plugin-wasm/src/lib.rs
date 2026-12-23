@@ -66,8 +66,8 @@
 //! - wasmtime with Cranelift makes the build bigger and slower (hence the
 //!   feature); compiled components are cached on disk, several times their
 //!   size.
-//! - A slow call holds up only its plugin. On the web nothing can stop a
-//!   call: one that never returns keeps a core busy until the page closes.
+//! - A slow call holds up only its plugin. On the web one is stopped by
+//!   ending its worker (`guard.rs`), a second or more after its limit.
 //! - An edit made while a call or job holds its snapshot copies what it
 //!   changes: the whole cloud for one changed splat.
 //! - Edits are held twice while they're checked, and `set-splats` keeps
@@ -93,6 +93,8 @@ mod engine;
 mod files;
 mod format;
 mod gizmo;
+#[cfg(target_arch = "wasm32")]
+mod guard;
 mod host;
 mod instance;
 mod job;

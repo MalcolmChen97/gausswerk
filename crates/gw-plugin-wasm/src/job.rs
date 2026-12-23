@@ -277,8 +277,7 @@ pub(crate) fn allowing<R>(
     result
 }
 
-/// Runs job `job` with `input` on a side instance (on the page's thread or
-/// the plugin's worker for jobs), with `doc` lent to it: what it asked for, its actions and
+/// Runs job `job` with `input` on a side instance (`side.rs`), with `doc` lent to it: what it asked for, its actions and
 /// edits.
 #[cfg(wcmp)]
 pub(crate) fn run_on(

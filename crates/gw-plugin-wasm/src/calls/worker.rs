@@ -9,11 +9,10 @@
 //!   gw-threads' queue, and nothing here shares a `Mutex` with the page.
 //! - egui's `Context` isn't `Send` here: the page keeps it ([`UI`]), and a
 //!   worker wakes it through `gw_threads::on_page`.
-//! - Nothing can stop a call, or safely end a worker that shares the app's
-//!   memory. A call that hasn't returned a while after its limit is given up
+//! - A call that hasn't returned a while after its limit is given up
 //!   ([`Calls::watch`]): the plugin is switched off, as for a trap, and its
 //!   call traps at its next request to the host ([`wanted`]). One that asks
-//!   for nothing (an endless loop) keeps its worker busy, never the page.
+//!   for nothing (an endless loop) has its worker ended (`guard.rs`).
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -25,12 +24,13 @@ use std::time::Duration;
 
 use gw_plugin_api::egui;
 use js_sys::{Function, Promise};
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_time::Instant;
 
 use super::Shared;
 use crate::engine::{self, Store};
+use crate::guard::{self, Guard, Guarded};
 use crate::loading::Began;
 use crate::side::Source;
 use crate::{Limits, Running};
@@ -140,6 +140,8 @@ pub(crate) struct Calls {
     /// Why the page switched the plugin off. (The worker's reason is
     /// [`Shared::broken`], which the page can't set: it might wait there.)
     given_up: Rc<OnceCell<String>>,
+    /// The worker, until it's being ended.
+    worker: Cell<Option<Guarded>>,
 }
 
 /// How long after its limit a call is given up: it's stopped by its own
@@ -147,12 +149,6 @@ pub(crate) struct Calls {
 const GRACE: Duration = Duration::from_secs(1);
 /// How often the page looks at a call still running.
 const LOOK: Duration = Duration::from_millis(250);
-
-#[wasm_bindgen]
-extern "C" {
-    #[wasm_bindgen(js_name = setTimeout)]
-    fn set_timeout(then: &Function, ms: i32) -> JsValue;
-}
 
 impl Calls {
     /// Starts the plugin on a worker, which runs what's sent to it until
@@ -172,12 +168,13 @@ impl Calls {
         let started = Promise::new(&mut |resolve, _| {
             STARTS.with_borrow_mut(|starts| starts.insert(key, resolve));
         });
-        let late = Promise::new(&mut |resolve, _| {
-            set_timeout(&resolve, patience.as_millis() as i32);
-        });
+        let late = guard::after(patience);
         let (theirs, stopped) = (Arc::clone(&shared), Rc::clone(&given_up));
-        gw_threads::spawn_own(
+        let guard = Guard::new();
+        let guarding = Arc::clone(&guard);
+        let worker = gw_threads::spawn_own(
             move || async move {
+                guarding.stand();
                 heed(Arc::clone(&theirs.clock.given_up));
                 let running = match begin(&seed).await {
                     Ok((running, began)) => {
@@ -202,6 +199,7 @@ impl Calls {
                 }
             },
         );
+        let worker = Guarded { guard, worker };
         let _ = JsFuture::from(Promise::race(&js_sys::Array::of2(&started, &late))).await;
         STARTS.with_borrow_mut(|starts| starts.remove(&key));
         match told.try_recv() {
@@ -212,12 +210,14 @@ impl Calls {
                     sent: Cell::new(0),
                     seen: Cell::new((0, Instant::now())),
                     given_up,
+                    worker: Cell::new(Some(worker)),
                 },
                 began,
             )),
             Ok(Err(why)) => Err(engine::format_err!("{why}")),
             Err(_) => {
                 shared.clock.given_up.store(true, SeqCst);
+                worker.end(shared.name.clone(), Duration::ZERO);
                 Err(match given_up.get() {
                     Some(why) => engine::format_err!("{why}"),
                     None => engine::format_err!("it didn't start within {} s", patience.as_secs()),
@@ -269,11 +269,30 @@ impl Calls {
                 );
                 log::error!("{}: {why}", self.shared.name);
                 let _ = self.given_up.set(why);
+                self.end_worker(Duration::ZERO);
                 ui.request_repaint();
                 return;
             }
         }
         ui.request_repaint_after(LOOK);
+    }
+
+    fn end_worker(&self, patience: Duration) {
+        if let Some(worker) = self.worker.take() {
+            worker.end(self.shared.name.clone(), patience);
+        }
+    }
+}
+
+impl Drop for Calls {
+    /// The worker leaves by itself once the calls sent are made: it's ended
+    /// only if one runs on (nobody watches it any more).
+    fn drop(&mut self) {
+        let clock = &self.shared.clock;
+        if clock.done.load(SeqCst) != self.sent.get() {
+            let limit = Duration::from_millis(clock.limit.load(SeqCst).into());
+            self.end_worker(limit + GRACE);
+        }
     }
 }
 

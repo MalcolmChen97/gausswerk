@@ -10,12 +10,10 @@
 //! (`side.rs`), as natively: one is made ahead, once the last call is
 //! answered.
 //!
-//! Nothing can stop a call, or safely end a worker that shares the app's
-//! memory (it might hold a lock, the allocator's for one). A call cancelled
-//! or over its time limit is given up instead: its caller goes on, another
-//! worker takes the lane over, and the call traps at its next request to the
-//! host (`worker::wanted`), which ends the old worker. A call that asks for
-//! nothing (an endless loop) keeps that worker busy until the page closes.
+//! A call cancelled or over its time limit is given up: its caller goes on,
+//! another worker takes the lane over, and the call traps at its next request
+//! to the host (`worker::wanted`), after which the old worker leaves. In a
+//! call that asks for nothing (an endless loop) it's ended (`guard.rs`).
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -32,6 +30,7 @@ use web_time::Instant;
 use crate::call::{Call, Return};
 use crate::calls::worker::{self, Seed};
 use crate::engine;
+use crate::guard::{self, Guard, Guarded};
 use crate::side::Side;
 
 /// A call in the queue.
@@ -94,6 +93,8 @@ impl Line {
 struct Keeper {
     seed: Seed,
     line: Arc<Line>,
+    /// The worker whose lane it is, or was last.
+    worker: Option<Guarded>,
 }
 
 thread_local! {
@@ -132,6 +133,7 @@ impl Lane {
         let keeper = Keeper {
             seed,
             line: Arc::clone(&line),
+            worker: None,
         };
         KEEPERS.with_borrow_mut(|keepers| keepers.insert(key, keeper));
         fill(key);
@@ -239,7 +241,8 @@ impl Drop for Lane {
     }
 }
 
-/// On the page: starts a worker for lane `key`, if it has none.
+/// On the page: starts a worker for lane `key`, if it has none, and ends the
+/// last if it was given up.
 fn fill(key: u32) {
     let Some((seed, line)) = KEEPERS.with_borrow(|keepers| {
         let keeper = keepers.get(&key)?;
@@ -250,16 +253,30 @@ fn fill(key: u32) {
     };
     let generation = line.generation.load(SeqCst);
     let (name, theirs) = (seed.name.clone(), Arc::clone(&line));
-    gw_threads::spawn_own(
-        move || async move { serve(&theirs, generation, &seed).await },
+    let guard = Guard::new();
+    let guarding = Arc::clone(&guard);
+    let worker = gw_threads::spawn_own(
+        move || async move {
+            guarding.stand();
+            serve(&theirs, generation, &seed).await;
+        },
         move |ended| {
-            if ended.is_err() {
+            // One given up isn't this lane's any more.
+            if ended.is_err() && line.generation.load(SeqCst) == generation {
                 // The next call has another started.
                 log::error!("{name}: its formats' and jobs' worker stopped");
                 line.retire(generation);
             }
         },
     );
+    let last = KEEPERS.with_borrow_mut(|keepers| {
+        let keeper = keepers.get_mut(&key)?;
+        let last = keeper.worker.replace(Guarded { guard, worker })?;
+        Some((last, keeper.seed.name.clone()))
+    });
+    if let Some((last, name)) = last {
+        last.end(name, Duration::ZERO);
+    }
 }
 
 /// On the worker: makes the calls as they come, until the lane is another's
@@ -329,10 +346,19 @@ fn next(line: &Line, generation: u32) -> Option<Posted> {
 /// Runs `call` on `side`: what it came to.
 fn run(
     side: &mut Side,
-    call: Call,
+    mut call: Call,
     seed: &Seed,
     progress: Option<Progress>,
 ) -> Result<Return, String> {
+    // SAFETY: both stay where they are until the call is over. Both are
+    // fit to drop on another thread: the call is `Send`, and `host.rs`
+    // checks the store's data.
+    let _left = unsafe {
+        (
+            guard::leave(&raw mut call),
+            guard::leave(&raw mut *side.store.data_mut()),
+        )
+    };
     call.run(side, seed.limits.host_memory, progress)
         .unwrap_or_else(|trap| {
             let why = engine::why(&trap);

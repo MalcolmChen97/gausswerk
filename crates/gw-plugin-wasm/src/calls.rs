@@ -180,6 +180,11 @@ impl Calls {
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
         self.submit(move |running, shared| {
+            #[cfg(target_arch = "wasm32")]
+            let mut doc = doc;
+            // SAFETY: it stays here until the call is over, and is `Send`.
+            #[cfg(target_arch = "wasm32")]
+            let _doc = unsafe { crate::guard::leave(&raw mut doc) };
             deliver(running.call(shared, ticks, doc.as_ref(), f));
         });
     }
@@ -199,6 +204,10 @@ impl Running {
         if let Some(why) = shared.broken.get() {
             return Err(CallError::Trapped(why.clone()));
         }
+        // SAFETY: the store, which holds it, isn't moved or dropped in here.
+        // `State` is fit to drop on another thread: `host.rs` checks it.
+        #[cfg(target_arch = "wasm32")]
+        let _state = unsafe { crate::guard::leave(&raw mut *self.store.data_mut()) };
         #[cfg(target_arch = "wasm32")]
         shared.clock.begin(crate::time_of(ticks));
         crate::deadline(&mut self.store, ticks);

@@ -69,15 +69,12 @@ Docs: `docs/plugins.md`.
     version, contract version, download URL, SHA-256, size and rights; a default one and
     others users add). Ids are global (`author.plugin`), whatever the repository. Open: who
     keeps the default repository. Installing from a file works everywhere.
-  - Web: a call can't be stopped: one that never returns keeps a core busy until the page
-    closes. A way that works: rewrite a plugin's core
-    modules as they're compiled, through a wcmp backend wrapped around the browser's
-    (`Engine::with_backend`), so that loops and function entries count and call back into
-    the host (`wasm-encoder`'s `reencode`). Tried on the test plugins it stopped an endless
-    loop at its limit, for about a tenth more time in typical calls and up to 60% in tight
-    loops, so measure before turning it on for all.
   - Web: a plugin is compiled once for each of its workers.
-  - Web plugins are checked in Chromium and Firefox, not yet Safari.
+  - Web plugins are checked in Chromium and Firefox, not yet Safari, nor is ending the worker
+    of a call that hangs (`guard.rs`) there.
+  - Web: a worker ended in a call that hangs leaves its stack and the engine's data in the app's
+    memory. wasm-bindgen's `__wbindgen_thread_destroy` takes a stack to free, so another thread
+    could perhaps do it (not tried).
   - The engine adds to every visitor's bundle: a second bundle fetched with the first
     plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
