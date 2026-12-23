@@ -139,58 +139,58 @@ fn files_stay_short() {
     );
 }
 
-/// The app doesn't find plugins' tools, panels or menu items by name: a
+/// The app doesn't find plugins' tools, panels or menu items by name or id: a
 /// third party's couldn't be offered that way, and a renamed one would
 /// go missing without a word. So no string in its code (outside tests)
-/// is one's name, or starts with one (a hover text "Frame Selection (F)"
-/// would copy the item's name and its shortcut too); plugins say what they
-/// want shown where, as [`gw_plugin_api::MenuAbout::selection_bar`] does.
+/// holds a built-in one's id, or starts with its name (a hover text "Frame
+/// Selection (F)" would copy the item's name and its shortcut too), and none is
+/// compared with an item's name; plugins say what they want shown where, as
+/// [`gw_plugin_api::MenuAbout::selection_bar`] does.
+///
+/// Names of one word aren't looked for ("Light", "Copy"): the app's own texts
+/// use such words too, so a plugin would fail this by naming its tool with one.
 #[test]
 fn the_app_names_no_plugin_items() {
-    let registry = super::plugins::registry();
+    let mut registry = super::plugins::registry();
     let mut names = BTreeSet::new();
     for plugin in registry.plugins() {
         names.extend(plugin.tools.into_iter().chain(plugin.panels));
         names.extend(plugin.menu_items);
     }
-    // The app's own words that are items' names too.
-    let own = [
-        // The camera's projection, in the view bar's toggle.
-        "Orthographic",
-        // The light theme (`theme.rs`), and light as in an HDRI's, which
-        // the layer's Light section shares a word with.
-        "Light",
-        // The environment map the app loads (File → Environment map…, its
-        // file dialog), which the Scene's Environment section is about.
-        "Environment",
-    ];
+    let names: Vec<String> = (names.into_iter())
+        .filter(|name| name.contains(' '))
+        .map(str::to_owned)
+        .collect();
+    let (tools, panels, items) = (
+        registry.tools_mut().len(),
+        registry.panels_mut().len(),
+        registry.menu_items_mut().len(),
+    );
+    let ids: Vec<String> = (0..tools)
+        .map(|i| registry.tool_id(i))
+        .chain((0..panels).map(|i| registry.panel_id(i)))
+        .chain((0..items).map(|i| registry.menu_item_id(i)))
+        .collect();
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    // The app's own texts that start with one, each with why.
-    let own_texts = [
-        ("Copy version", "the About window's own button"),
-        ("Copy messages", "Help → Messages' own button"),
-        ("Right drag", "the mouse button, in the controls' help"),
-        ("Right click", "the mouse button, in the controls' help"),
-        (
-            "Look speed",
-            "the fly camera's mouse look, in the View menu",
-        ),
-        (
-            "Look smoothing",
-            "the fly camera's mouse look, in the View menu",
-        ),
-    ];
     let app = src.join("app");
     let here = |f: &Path| f == app.join("conventions.rs") || f.starts_with(app.join("conventions"));
     let mut found = Vec::new();
     for (file, code) in code_under(&src).into_iter().filter(|(f, _)| !here(f)) {
         for (line, text) in string_literals(&code) {
-            let names_one = names.iter().filter(|n| !own.contains(n)).any(|name| {
-                let rest = text.strip_prefix(*name);
+            let names_one = names.iter().any(|name| {
+                let rest = text.strip_prefix(name.as_str());
                 rest.is_some_and(|r| r.is_empty() || r.starts_with([' ', '(']))
             });
-            if names_one && !own_texts.iter().any(|(t, _)| *t == text) {
+            if names_one || ids.iter().any(|id| text.contains(id.as_str())) {
                 found.push(format!("{}:{line}: \"{text}\"", file.display()));
+            }
+        }
+        for (n, line) in code.lines().enumerate() {
+            if ["about().name == \"", "about().name != \""]
+                .iter()
+                .any(|compared| line.contains(compared))
+            {
+                found.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
             }
         }
     }
