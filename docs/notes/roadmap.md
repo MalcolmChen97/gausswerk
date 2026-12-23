@@ -63,8 +63,8 @@ Docs: `docs/plugins.md`.
 
 - Sandboxed plugins, what's left:
   - The gaps between what they and compiled-in plugins can do
-    (`docs/design/sandboxed-plugin-gaps.md`, "Where to start"): the step kept open for
-    previews first, then the transform target and the camera's focus.
+    (`docs/design/sandboxed-plugin-gaps.md`): first what the next release waits for
+    ("Before 0.3.0 is released"), then "Where to start".
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web
     app, repositories (a catalog, after Blender's extensions: an index URL listing id,
     version, contract version, download URL, SHA-256, size and rights; a default one and
@@ -92,7 +92,7 @@ Docs: `docs/plugins.md`.
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
 - The step kept open across calls that sandboxed plugins are to get
   (`sandboxed-plugin-gaps.md`, `open-preview`), natively too, in place of
-  `PreviewTransform`, `PreviewLattice` and `PreviewLayer`.
+  `PreviewTransform`, `PreviewLattice`, `PreviewLayer` and `PreviewLighting`.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes
   to one layer property.
 - See-through geometry is drawn over all splats (there's no splat depth to test it against).

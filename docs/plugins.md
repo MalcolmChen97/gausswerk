@@ -956,7 +956,7 @@ plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one
-required, `menus`, `panels`, `sections`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
+required, `menus`, `panels`, `sections`, `commands`, `tools`, `formats`, `jobs`, `events`, `answering`) and imports
 what the app provides (`host`, `registry`, `selecting`, `editing`, `app-control`,
 `job-control`, `tool-control`, `requests`, `widgets`, `viewport`). The plugin tells the app
 things by calling it, on handles the app lends or returns, never by returning records: so
@@ -1113,8 +1113,8 @@ ones, or a layer's.
   panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
   Apply Crop where a crop is on (the layer's `cropped`).
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
-  `show-splat-colors`, `set-tool`, `set-active-layer`, `move-camera`), done once the call
-  returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
+  `show-splat-colors`, `clear-splat-colors`, `set-tool`, `set-active-layer`, `set-active-object`,
+  `move-camera`), done once the call returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
   ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an

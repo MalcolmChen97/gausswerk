@@ -1,7 +1,9 @@
 # Design note: what sandboxed plugins can't do yet
 
 What stops each built-in plugin from being written as a sandboxed one against contract
-0.3.0. How sandboxed plugins work is in `gw-plugin-wasm`'s crate docs.
+0.3.0, which isn't released: until it is, its shapes can change, and "Before 0.3.0 is
+released" lists those to settle. How sandboxed plugins work is in `gw-plugin-wasm`'s crate
+docs.
 
 They're a main way for others to extend the app, whose users then needn't build or download
 another one, so the contract isn't kept to formats or other simple kinds: each gap here is
@@ -10,11 +12,15 @@ one to close, or to give the sandbox as the reason for. "Where to start" has the
 ## The finding
 
 Measure is written against it: `plugins/measure`, a sandboxed plugin built into the app
-(what it needed is below). None of the plugins in `crates/plugins/` can be, with the same
-behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+(what it needed is below). Of the plugins in `crates/plugins/`, Scene comes close; none of
+the others can be, with the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
-`app/conventions.rs` lists with what they wait for.
+`app/conventions/wit.rs` lists with what they wait for.
+
+The table below measures the contract; it isn't a plan to port them all. Small built-ins are
+ported to prove a seam (Measure, then Scene and the View menu); the others stay compiled in,
+on every core and the document itself.
 
 One more holds for every plugin: `gw-plugin-kit` is on egui, so a guest can't use it.
 What it shares that isn't UI is in `gw-maths`, which the SDK re-exports as `maths` (planes,
@@ -29,6 +35,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 
 | Plugin | What stops it | Rating |
 |---|---|---|
+| scene | Its sections' keywords; saying why edits can't be made (`why_no_edit`); a tooltip per option of a `choice` | additive |
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
 | view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
 | crop | Reading and setting a layer's crop, previewed while dragged | additive |
@@ -39,15 +46,15 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | edit-menu | Menu items' shortcuts and selection bar buttons; mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
-| align | Preview of the fit; hiding layers while isolated | design |
-| level | The surface fit on meshes | design |
-| lattice | The preview | design |
-| layers | Crop on and off, color and contact shadows; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
+| align | A tool's main action; preview of the fit; hiding layers while isolated | design |
+| level | A tool's main action; the surface fit on meshes | design |
+| lattice | A tool's main action; the preview | design |
+| layers | Crop on and off, color, contact shadows, captured light and light baked in; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
-| lighting | Previewing a setting while it's dragged; the environment map (`set-environment`, the map's pixels); capturing one (GPU views); a file dialog | design |
+| lighting | Previewing a setting while it's dragged; the environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
 | splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
 | outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
@@ -150,7 +157,8 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 1. **View settings** by name, as the lighting's are (`document.setting`,
    `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
    Users: view-menu, similar.
-2. **Layers' color adjustment** read as its effect, set by name like contact shadows.
+2. **Layers' settings** (color adjustment, contact shadows, captured light, light baked in)
+   by name, as the lighting's are, with the color adjustment read as its effect too.
    Users: paint, similar, attributes, clipboard, fill, layers.
 3. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
 4. **Previews and amended selections** through a step kept open, not a `preview-*`
@@ -169,7 +177,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 ### Wait for a second user
 
 - **A lattice preview** (the roadmap's "Plugin API").
-- **The bake and the refine** as host services with jobs chained after them.
+- **The bakes (a mesh's, a layer's relit look) and the refine** as host services with jobs chained after them.
 - **Captures in the document**, shaped after COLMAP, used by one feature's plugins.
 - **Project formats:** the app's own file; it may be best kept native. `ViewSettings` and
   `LightingSettings` would want versioned records or their JSON.
@@ -205,7 +213,24 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 - A job's progress and cancel show in its panel only when a command's `run-action` started it;
   another panel's, in the top bar.
 
+## Before 0.3.0 is released
+
+The release waits for these: afterwards each takes a parallel interface or a 0.4, as an
+exported interface can't gain a function or an argument, nor a function change what it does.
+
+1. **A tool's main action** (`Tool::action`, `run_action`): the command panel with its
+   button, outcome and why it can't run, which `set-takes`' Apply button lacks. The
+   `commands` export has it for panels only.
+2. **Splat formats' neighbouring files:** whether `formats.read` is lent a `resolver`, as
+   `read-mesh` is.
+3. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
+   whether `open-step` takes that choice or a function of its own does.
+4. **Layers' settings by name** ("Settle the shape first"), and so whether
+   `set-layer-relit` stays a function of its own.
+
 ## Where to start
+
+After those, and Scene ported:
 
 1. The step kept open, with crops by shape name: crop, transform, the lattice's apply on
    leaving, most of layers.

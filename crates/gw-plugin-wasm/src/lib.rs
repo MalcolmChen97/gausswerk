@@ -6,9 +6,9 @@
 //! interface (reading the document it's lent, logging) and the parts of WASI
 //! that Rust's std and other languages' runtimes need (clocks, random
 //! numbers, stderr, a filesystem with no folders; see `wasi.rs`), with no
-//! files, network or environment variables granted. It asks for edits by returning
-//! [`Action`]s and calling the `editing` interface, which the host turns into
-//! the same kind of commands a compiled-in plugin would make (see `edit.rs`).
+//! files, network or environment variables granted. It asks for edits by calling
+//! the `editing` interface, which the host turns into the same kind of
+//! commands a compiled-in plugin would make (see `edit.rs`).
 //! Each call has a time limit and each plugin a memory limit; a plugin that
 //! traps (crashes, overruns either) is switched off, and the app carries on.
 //! Natively its calls run on a thread of its own and the app never waits
