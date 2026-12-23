@@ -67,6 +67,7 @@ pub(crate) struct Template {
     /// The plugin's file name, to tag its log lines.
     pub(crate) name: String,
     /// The plugin's id ([`crate::Manifest::id`]).
+    #[cfg(not(web_threads))]
     pub(crate) id: String,
     /// The component, compiled and linked.
     #[cfg(not(wcmp))]
@@ -120,6 +121,7 @@ pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> Sta
 
 impl Template {
     /// The data of a store for one instance.
+    #[cfg(not(web_threads))]
     pub(crate) fn state(&self) -> State {
         #[cfg(not(wcmp))]
         let jobs = self.jobs.is_some();
@@ -358,7 +360,7 @@ pub(crate) type ToolCall =
 impl Instance {
     /// Why the plugin was switched off, if it was.
     pub(crate) fn broken(&self) -> Option<&str> {
-        self.calls.shared.broken.get().map(String::as_str)
+        self.calls.broken()
     }
 
     pub(crate) fn changed(&self) {

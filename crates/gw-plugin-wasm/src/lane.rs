@@ -24,7 +24,6 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::AtomicU32;
 use std::sync::atomic::Ordering::SeqCst;
 use std::time::Duration;
@@ -35,40 +34,11 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 
 use crate::call::{Call, Return};
-use crate::calls::Marking;
+use crate::calls::worker::Seed;
 use crate::job::Reporting;
 use crate::side::{self, Side, Source};
 use crate::wire::{self, wire};
 use crate::{Limits, engine};
-
-/// What a plugin's worker makes its side instance from, sent there as
-/// bytes.
-pub(crate) struct Seed {
-    /// The component, its memories limited (`memory.rs`).
-    pub bytes: Arc<Vec<u8>>,
-    pub name: String,
-    pub id: String,
-    pub limits: Limits,
-    pub jobs: bool,
-}
-
-impl Seed {
-    /// Compiles the component and links it, on this thread.
-    async fn source(&self) -> engine::Result<Source> {
-        let engine = engine::engine()?;
-        let linker = crate::loading::linker(&engine)?;
-        let component = wcmp::Component::new(&engine, &self.bytes).await?;
-        let (name, id) = (self.name.clone(), self.id.clone());
-        let (limits, jobs) = (self.limits, self.jobs);
-        Ok(Source {
-            engine,
-            linker: Rc::new(linker),
-            component,
-            state: Box::new(move || crate::instance::new_state(&name, &id, limits, jobs)),
-            marking: Marking::new(&self.id, None),
-        })
-    }
-}
 
 wire!(struct Limits { time, view_time, file_time, memory, host_memory });
 wire!(struct Seed { bytes, name, id, limits, jobs });

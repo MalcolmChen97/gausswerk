@@ -2672,6 +2672,7 @@ dependencies = [
  "log",
  "rayon",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

@@ -16,10 +16,12 @@ const jobs = new Set();
 // and instantiating the module takes some milliseconds.
 const idle = [];
 
-// `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's) or "apart"
+// `kind`: "job" (lib.rs's `spawn`), "pool" (the background pool's), "own"
+// (`spawn_own`: work that may wait for the browser) or "apart"
 // (`spawn_apart`: `work` is the name of an export and its arguments, and the
-// function returned ends it).
-export function spawn_worker(glue, module, memory, work, done, kind) {
+// function returned ends it). `here` runs what a worker hands the page
+// (`on_page`), a pointer to it.
+export function spawn_worker(glue, module, memory, work, done, kind, here) {
   const job = kind === "job";
   let finished = false;
   const worker =
@@ -53,7 +55,13 @@ export function spawn_worker(glue, module, memory, work, done, kind) {
   if (job) {
     jobs.add(end);
   }
-  worker.onmessage = (event) => end(event.data === true);
+  worker.onmessage = (event) => {
+    if (typeof event.data === "number") {
+      here(event.data);
+    } else {
+      end(event.data === true);
+    }
+  };
   worker.onerror = (event) => {
     console.error("Gausswerk worker failed:", event.message);
     end(false);
@@ -93,6 +101,8 @@ if (typeof WorkerGlobalScope !== "undefined" && self instanceof WorkerGlobalScop
       if (apart) {
         const [entry, args] = work;
         ok = await bindings[entry](...args);
+      } else if (kind === "own") {
+        ok = await bindings.gw_threads_run_own(work);
       } else {
         ok = bindings.gw_threads_run(work);
       }

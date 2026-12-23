@@ -98,13 +98,19 @@ fn background_pool() -> &'static rayon::ThreadPool {
 }
 
 #[cfg(all(threads, target_arch = "wasm32"))]
+pub use self::queue::{Bell, Receiver, Sender, queue};
+#[cfg(all(threads, target_arch = "wasm32"))]
 use self::web::background_pool;
 #[cfg(all(threads, target_arch = "wasm32"))]
-pub use self::web::{Apart, alone, spawn_apart};
+pub use self::web::{Apart, alone, on_page, spawn_apart, spawn_own};
+
+#[cfg(all(threads, target_arch = "wasm32"))]
+mod queue;
 
 #[cfg(all(threads, target_arch = "wasm32"))]
 mod web {
     use std::cell::{Cell, RefCell};
+    use std::pin::Pin;
     use std::sync::Arc;
 
     use rayon::{ThreadPool, ThreadPoolBuilder};
@@ -130,6 +136,7 @@ mod web {
             work: JsValue,
             done: JsValue,
             kind: &str,
+            here: &JsValue,
         ) -> js_sys::Function;
         fn hardware_concurrency() -> usize;
     }
@@ -140,6 +147,82 @@ mod web {
         /// it), which each worker imports.
         #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
         static GLUE: String;
+
+        /// On a worker: sends `message` to the page.
+        #[wasm_bindgen(js_name = postMessage)]
+        fn post_message(message: &JsValue);
+    }
+
+    /// What a worker hands the page to run ([`on_page`]), boxed twice as
+    /// [`Work`] is.
+    type Handed = Box<dyn FnOnce() + Send>;
+
+    thread_local! {
+        /// Runs a [`Handed`] on the page: `worker.js` calls it with the
+        /// pointer a worker sent.
+        static HERE: Closure<dyn Fn(usize)> = Closure::new(|handed: usize| {
+            // SAFETY: `handed` came from `Box::into_raw` in `on_page`, whose
+            // worker sent it once.
+            let handed = unsafe { Box::from_raw(handed as *mut Handed) };
+            handed();
+        });
+    }
+
+    /// Runs `work` on the page's thread once that's back in its event loop:
+    /// from a worker, for what only the page may touch (an `egui::Context`
+    /// it keeps in a thread-local, say). Never waits.
+    pub fn on_page(work: impl FnOnce() + Send + 'static) {
+        let handed: Handed = Box::new(work);
+        post_message(&(Box::into_raw(Box::new(handed)) as usize).into());
+    }
+
+    /// Work that may wait for the browser, made on the worker it runs on.
+    type OwnWork = Box<dyn FnOnce() -> Pin<Box<dyn Future<Output = ()>>> + Send>;
+
+    /// Starts a worker of the caller's own, which shares this memory, on
+    /// `work`: a future made there, so what it holds needn't be `Send` (the
+    /// browser's objects, say). It's the thread for work that goes on for
+    /// long, waiting in between ([`super::queue`]). `done` runs on this thread
+    /// when the future is done, or the worker failed. Parallel loops run on
+    /// the worker alone. Call it from the UI thread.
+    ///
+    /// Nothing can end the worker from outside: it might hold a lock (the
+    /// allocator's, for one), which would then stay locked.
+    pub fn spawn_own<F: Future<Output = ()> + 'static>(
+        work: impl FnOnce() -> F + Send + 'static,
+        done: impl FnOnce(Result<(), Crashed>) + 'static,
+    ) {
+        let work: OwnWork = Box::new(move || Box::pin(work()));
+        let work = Box::into_raw(Box::new(work)) as usize;
+        start_worker(work.into(), Box::new(done), "own");
+    }
+
+    /// Runs the work [`spawn_own`] handed to a worker (`worker.js` calls it).
+    #[wasm_bindgen]
+    #[expect(
+        unreachable_pub,
+        reason = "worker.js calls it by name: wasm-bindgen exports it whatever its path"
+    )]
+    pub fn gw_threads_run_own(work: usize) -> js_sys::Promise {
+        // SAFETY: `work` came from `Box::into_raw` in `spawn_own` and is
+        // taken back exactly once, by the one worker it was sent to.
+        let work = unsafe { Box::from_raw(work as *mut OwnWork) };
+        // A pool of this thread alone. Without one its loops would go to
+        // rayon's global pool, which is the UI thread's, and wait for that.
+        match ThreadPoolBuilder::new()
+            .num_threads(1)
+            .use_current_thread()
+            .build()
+        {
+            // This thread belongs to it from now on, through a thread-local
+            // of rayon's.
+            Ok(pool) => std::mem::forget(pool),
+            Err(e) => log::warn!("a worker's parallel loops have no pool: {e}"),
+        }
+        wasm_bindgen_futures::future_to_promise(async move {
+            work().await;
+            Ok(JsValue::TRUE)
+        })
     }
 
     /// Runs `work` on a worker, then `done` on this thread. `job` is true
@@ -158,7 +241,9 @@ mod web {
         let done =
             Closure::once_into_js(move |ok: bool| done(if ok { Ok(()) } else { Err(Crashed) }));
         let (module, memory) = (wasm_bindgen::module(), wasm_bindgen::memory());
-        GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind))
+        HERE.with(|here| {
+            GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind, here.as_ref()))
+        })
     }
 
     /// A worker apart, from [`spawn_apart`]. Dropping this leaves it

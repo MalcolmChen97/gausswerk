@@ -12,26 +12,35 @@
 //! A `Store` may be moved to another thread (it's `Send`) but not shared,
 //! which is why it moves to this thread for good and only closures cross.
 //!
-//! On wcmp (the web) there is no such thread: a store there holds the
-//! browser's objects, which stay on the thread that made them. The calls
-//! are made as they're sent, on the UI thread, and their answers delivered
-//! the same way, so the rest of the host doesn't change, and the UI waits
-//! for them (formats and jobs run apart: `side.rs`). A call there can't be
-//! stopped (see `CallMarks`).
+//! On wcmp (the web) a store holds the browser's objects, which stay on the
+//! thread that made them. In the threaded build that's a worker, where the
+//! plugin is started (`calls/worker.rs`). In the single-threaded one (and
+//! natively, for the tests) there is no such thread: the calls are made as
+//! they're sent, on the UI thread, and their answers delivered the same way,
+//! so the rest of the host doesn't change, and the UI waits for them. A call
+//! there can't be stopped (see `CallMarks`).
 
-#[cfg(wcmp)]
+#[cfg(all(wcmp, not(web_threads)))]
 use std::cell::RefCell;
 #[cfg(wcmp)]
 use std::rc::Rc;
+use std::sync::OnceLock;
 #[cfg(not(wcmp))]
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, OnceLock};
+#[cfg(not(web_threads))]
+use std::sync::{Arc, Condvar, Mutex};
 
+#[cfg(not(web_threads))]
 use gw_plugin_api::egui;
 
+#[cfg(web_threads)]
+pub(crate) use self::worker::Calls;
 use crate::engine::Resource;
 use crate::host::{self, Lent, LentDocument};
 use crate::{CallError, Running, engine};
+
+#[cfg(web_threads)]
+pub(crate) mod worker;
 
 /// Where calls into plugins are marked while they run, on the web, where a
 /// call can't be stopped: one that ran over its time limit switches the
@@ -101,7 +110,10 @@ pub(crate) struct Shared {
     pub broken: OnceLock<String>,
     /// The UI to wake when an answer has been sent, once known (the frame
     /// hook sets it).
+    #[cfg(not(web_threads))]
     pub wake: OnceLock<egui::Context>,
+    #[cfg(web_threads)]
+    clock: worker::Clock,
 }
 
 /// Work for the plugin's thread: usually one call, with what to do with
@@ -111,6 +123,7 @@ pub(crate) struct Shared {
 type Job = Box<dyn FnOnce(&mut Running, &Shared) + Send>;
 
 /// The UI's side of a plugin's thread.
+#[cfg(not(web_threads))]
 pub(crate) struct Calls {
     #[cfg(not(wcmp))]
     jobs: mpsc::Sender<Job>,
@@ -120,6 +133,7 @@ pub(crate) struct Calls {
     pub shared: Arc<Shared>,
 }
 
+#[cfg(not(web_threads))]
 impl Calls {
     /// Starts the thread for plugin `name`, which owns `running` from now
     /// on and runs what's sent to it until this is dropped (the channel
@@ -147,14 +161,6 @@ impl Calls {
     /// Keeps `running` for plugin `name`'s calls, made as they're sent.
     #[cfg(wcmp)]
     pub(crate) fn start(running: Running, name: String) -> std::io::Result<Self> {
-        #[cfg_attr(
-            web_threads,
-            expect(
-                clippy::arc_with_non_send_sync,
-                reason = "egui's Context is Send and Sync on the web only without atomics; \
-                          these calls stay on the page's thread, and Arc is the desktop's type"
-            )
-        )]
         let shared = Arc::new(Shared {
             name,
             broken: OnceLock::new(),
@@ -206,6 +212,23 @@ impl Calls {
         }
     }
 
+    /// Why the plugin was switched off, if it was.
+    pub(crate) fn broken(&self) -> Option<&str> {
+        self.shared.broken.get().map(String::as_str)
+    }
+
+    /// Has answers sent from now on wake `ui`. Those sent before are picked
+    /// up by one more frame. Called each frame.
+    pub(crate) fn watch(&self, ui: &egui::Context) {
+        let wake = &self.shared.wake;
+        if wake.get().is_none() {
+            wake.get_or_init(|| ui.clone());
+            ui.request_repaint();
+        }
+    }
+}
+
+impl Calls {
     /// Makes a call into the plugin (`f`) on its thread, with `doc` lent
     /// to it, if any, stopping it after `ticks`, and hands `deliver` its
     /// answer there. A trap switches the plugin off.
@@ -236,6 +259,8 @@ impl Running {
         if let Some(why) = shared.broken.get() {
             return Err(CallError::Trapped(why.clone()));
         }
+        #[cfg(web_threads)]
+        shared.clock.begin(crate::time_of(ticks));
         crate::deadline(&mut self.store, ticks);
         #[cfg(wcmp)]
         let (marked, started) = (self.marking.begin(), web_time::Instant::now());
@@ -266,6 +291,8 @@ impl Running {
                 ))
             })
         };
+        #[cfg(web_threads)]
+        shared.clock.end();
         result.map_err(|trap| {
             // With its cause, e.g. "wasm trap: interrupt".
             let why = engine::why(&trap);
@@ -278,14 +305,18 @@ impl Running {
 /// How many jobs have been sent to plugins' threads and not run yet, all
 /// plugins together, for [`wait_for_calls`]. The UI only ever holds the
 /// lock for a moment, as does a plugin's thread.
+#[cfg(not(web_threads))]
 static IN_FLIGHT: Mutex<usize> = Mutex::new(0);
+#[cfg(not(web_threads))]
 static SETTLED: Condvar = Condvar::new();
 
 /// One job in flight, counted in [`IN_FLIGHT`] until it's dropped: once
 /// its job has run, or when the job is dropped unrun (its thread ended, or
 /// it panicked, which drops what the closure held while unwinding).
+#[cfg(not(web_threads))]
 struct Flight;
 
+#[cfg(not(web_threads))]
 impl Flight {
     fn start() -> Self {
         *lock() += 1;
@@ -293,6 +324,7 @@ impl Flight {
     }
 }
 
+#[cfg(not(web_threads))]
 impl Drop for Flight {
     fn drop(&mut self) {
         let mut count = lock();
@@ -305,6 +337,7 @@ impl Drop for Flight {
 
 /// [`IN_FLIGHT`], whether or not a thread panicked holding it (a count
 /// stays right: it's changed in one step).
+#[cfg(not(web_threads))]
 fn lock() -> std::sync::MutexGuard<'static, usize> {
     IN_FLIGHT
         .lock()
@@ -314,6 +347,7 @@ fn lock() -> std::sync::MutexGuard<'static, usize> {
 /// Waits until every call sent to a plugin (of any plugin) has been made
 /// and its answer sent: for tests, which can then step a frame and find
 /// the answers there. The app itself never waits for a plugin.
+#[cfg(not(web_threads))]
 pub fn wait_for_calls() {
     let count = lock();
     let _settled = SETTLED

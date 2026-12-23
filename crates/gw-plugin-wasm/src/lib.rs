@@ -145,6 +145,7 @@ use self::answer::WasmFrameHook;
 use self::bindings::gausswerk::plugin::types;
 #[cfg(wcmp)]
 pub use self::calls::CallMarks;
+#[cfg(not(web_threads))]
 pub use self::calls::wait_for_calls;
 pub use self::engine::{Error, why};
 use self::engine::{HostResult, Store};

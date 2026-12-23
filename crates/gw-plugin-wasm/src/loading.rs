@@ -16,21 +16,26 @@ use wasmtime::{Config, Engine};
 
 #[cfg(not(wcmp))]
 use crate::TICK;
+#[cfg(not(web_threads))]
+use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
-    about, answering, commands, events, formats, menus, panels, sections, tools,
+    about, answering, commands, events, menus, panels, sections, tools,
 };
 #[cfg(wcmp)]
 use crate::calls::CallMarks;
 use crate::calls::Calls;
 #[cfg(wcmp)]
 use crate::calls::Marking;
+#[cfg(web_threads)]
+use crate::calls::worker::Seed;
 use crate::engine::{HasSelf, Linker, Store};
 use crate::host::State;
 #[cfg(all(wcmp, not(web_threads)))]
 use crate::instance::new_state;
 use crate::manifest::Manifest;
+use crate::registry::Registered;
 use crate::rights::Right;
 use crate::{Instance, Owner, Running, Template, WIT_VERSION, WasmPlugin, deadline, ticks};
 
@@ -78,7 +83,7 @@ pub struct PluginHost {
     linker: Linker<State>,
     /// Shared with the plugins prepared, which link to it when started:
     /// wcmp has no `InstancePre`.
-    #[cfg(wcmp)]
+    #[cfg(all(wcmp, not(web_threads)))]
     linker: Rc<Linker<State>>,
     limits: Limits,
     /// Where compiled plugins are kept between runs, if anywhere. Not on
@@ -92,7 +97,7 @@ pub struct PluginHost {
     )]
     cache: Option<PathBuf>,
     /// Where calls are marked while they run, on wcmp, if anywhere.
-    #[cfg(wcmp)]
+    #[cfg(all(wcmp, not(web_threads)))]
     marks: Option<Rc<dyn CallMarks>>,
 }
 
@@ -138,19 +143,29 @@ impl PluginHost {
     pub fn new(limits: Limits) -> crate::engine::Result<Self> {
         let engine = crate::engine::engine()?;
         Ok(Self {
+            #[cfg(not(web_threads))]
             linker: Rc::new(linker(&engine)?),
             engine,
             limits,
             cache: None,
+            #[cfg(not(web_threads))]
             marks: None,
         })
     }
 
     /// Marks each call into a plugin in `marks` while it runs (and the
     /// calls that ask a plugin what it adds as it starts): a call that never
-    /// returns can't be stopped on the web, and leaves its mark.
+    /// returns can't be stopped on the web, and leaves its mark. In the
+    /// threaded web build none is marked: calls run on workers, where one
+    /// that never returns doesn't hang the page.
     #[cfg(wcmp)]
     pub fn with_call_marks(self, marks: Rc<dyn CallMarks>) -> Self {
+        #[cfg(web_threads)]
+        {
+            let _ = marks;
+            self
+        }
+        #[cfg(not(web_threads))]
         Self {
             marks: Some(marks),
             ..self
@@ -327,6 +342,7 @@ impl PluginHost {
         #[cfg(wcmp)]
         let template = Template {
             name: file_name.into_owned(),
+            #[cfg(not(web_threads))]
             id: manifest.id.clone(),
             limits: self.limits,
             jobs: exports
@@ -340,12 +356,20 @@ impl PluginHost {
             template,
             #[cfg(wcmp)]
             linked: Linked {
+                #[cfg(not(web_threads))]
                 engine: self.engine.clone(),
+                #[cfg(not(web_threads))]
                 linker: Rc::clone(&self.linker),
+                #[cfg(not(web_threads))]
                 component,
+                #[cfg(not(web_threads))]
                 marks: self.marks.clone(),
                 #[cfg(web_threads)]
                 bytes: Arc::new(self.limited(bytes)?),
+                #[cfg(web_threads)]
+                formats: exports
+                    .iter()
+                    .any(|name| name.starts_with("gausswerk:plugin/formats@")),
             },
             path: path.to_owned(),
             cached,
@@ -400,16 +424,24 @@ pub struct Prepared {
 
 /// What starting a plugin takes on wcmp, besides its [`Template`]: the
 /// engine, the linker and the compiled component.
-#[cfg(wcmp)]
+#[cfg(all(wcmp, not(web_threads)))]
 pub(crate) struct Linked {
     engine: wcmp::Engine,
     linker: Rc<Linker<State>>,
     component: wcmp::Component,
     /// Where its calls are marked while they run, if anywhere.
     marks: Option<Rc<dyn CallMarks>>,
-    /// The component, its memories limited: its worker compiles it again.
-    #[cfg(web_threads)]
+}
+
+/// What starting a plugin takes in the threaded web build, besides its
+/// [`Template`]: its workers compile it themselves, as what the page
+/// compiled stays there.
+#[cfg(web_threads)]
+pub(crate) struct Linked {
+    /// The component, its memories limited.
     bytes: Arc<Vec<u8>>,
+    /// Whether it exports `formats`.
+    formats: bool,
 }
 
 impl Prepared {
@@ -477,39 +509,16 @@ impl Prepared {
 
     /// [`Self::start`], waiting for the browser to instantiate the plugin.
     /// Its calls (asking what it adds, and all later ones) don't wait.
-    #[cfg(wcmp)]
-    pub async fn start_async(
-        #[cfg_attr(
-            not(web_threads),
-            allow(
-                unused_mut,
-                reason = "only the threaded web build gives the plugin a lane"
-            )
-        )]
-        mut self,
-    ) -> crate::engine::Result<WasmPlugin> {
+    #[cfg(all(wcmp, not(web_threads)))]
+    pub async fn start_async(self) -> crate::engine::Result<WasmPlugin> {
         let mut store = Store::new(&self.linked.engine, self.template.state())?;
         let linked = &self.linked;
         let instance = linked
             .linker
             .instantiate(&mut store, &linked.component)
             .await?;
-        let side = self.template.jobs || formats::Guest::new(&instance).is_ok();
-        // In the threaded build, on a worker of their own (`lane.rs`).
-        #[cfg(web_threads)]
-        if side {
-            let seed = crate::lane::Seed {
-                bytes: Arc::clone(&linked.bytes),
-                name: self.template.name.clone(),
-                id: self.id().to_owned(),
-                limits: self.template.limits,
-                jobs: self.template.jobs,
-            };
-            self.template.lane = Some(crate::lane::Lane::new(seed));
-        }
         // Its formats and jobs get an instance of their own (`side.rs`).
-        #[cfg(not(web_threads))]
-        if side {
+        if self.template.jobs || formats::Guest::new(&instance).is_ok() {
             let template = &self.template;
             let (name, id) = (template.name.clone(), template.id.clone());
             let (limits, jobs) = (template.limits, template.jobs);
@@ -525,19 +534,49 @@ impl Prepared {
         self.started(store, instance)
     }
 
+    /// Starts the plugin on a worker of its own (`calls/worker.rs`), and
+    /// waits for what it adds. Its formats and jobs get another
+    /// (`lane.rs`).
+    #[cfg(web_threads)]
+    pub async fn start_async(mut self) -> crate::engine::Result<WasmPlugin> {
+        let seed = Seed {
+            bytes: Arc::clone(&self.linked.bytes),
+            name: self.template.name.clone(),
+            id: self.id().to_owned(),
+            limits: self.template.limits,
+            jobs: self.template.jobs,
+        };
+        let (calls, began) = Calls::start(seed.clone()).await?;
+        if self.template.jobs || self.linked.formats {
+            self.template.lane = Some(crate::lane::Lane::new(seed));
+        }
+        Ok(self.assembled(calls, began))
+    }
+
     /// The rest of starting, once instantiated: asks the plugin what it
-    /// adds.
+    /// adds, and hands its store to its thread.
+    #[cfg(not(web_threads))]
     fn started(
         self,
-        mut store: Store<State>,
+        store: Store<State>,
         instance: crate::engine::ComponentInstance,
     ) -> crate::engine::Result<WasmPlugin> {
-        // Marked while it's asked what it adds (instantiating may wait for
-        // the browser, so it isn't: another plugin may start meanwhile).
+        let limits = self.template.limits;
+        #[cfg(not(wcmp))]
+        let (running, began) = begin(store, &instance, limits, &self.template)?;
         #[cfg(wcmp)]
-        let marking = Marking::new(self.id(), self.linked.marks.clone());
-        #[cfg(wcmp)]
-        let marked = marking.begin();
+        let (running, began) = {
+            let marking = Marking::new(self.id(), self.linked.marks.clone());
+            begin(store, &instance, limits, marking)?
+        };
+        // From here on, its calls are made on its own thread.
+        let calls = Calls::start(running, self.template.name.clone())
+            .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
+        Ok(self.assembled(calls, began))
+    }
+
+    /// The plugin, started, its calls made through `calls`.
+    fn assembled(self, calls: Calls, began: Began) -> WasmPlugin {
         let Self {
             template,
             path,
@@ -546,49 +585,12 @@ impl Prepared {
             manifest,
             ..
         } = self;
+        let Began {
+            registered,
+            hears_events,
+            takes_answers,
+        } = began;
         let limits = template.limits;
-        let template = Arc::new(template);
-        let ticks = (ticks(limits.time), ticks(limits.view_time));
-        // Each export is looked up on its own: a component built for the
-        // `plugin` world has only menus. (A macro, since each interface's
-        // `Guest` is a different type.)
-        #[cfg(not(wcmp))]
-        macro_rules! export {
-            ($interface:ident) => {
-                match $interface::GuestIndices::new(&template.pre) {
-                    Ok(indices) => Some(indices.load(&mut store, &instance)?),
-                    Err(_) => None,
-                }
-            };
-        }
-        #[cfg(wcmp)]
-        macro_rules! export {
-            ($interface:ident) => {
-                $interface::Guest::new(&instance).ok()
-            };
-        }
-        let about = export!(about)
-            .ok_or_else(|| crate::engine::format_err!("the plugin doesn't export `about`"))?;
-        let menus = export!(menus);
-        let panels = export!(panels);
-        let sections = export!(sections);
-        let commands = export!(commands);
-        let tools = export!(tools);
-        let events = export!(events);
-        let hears_events = events.is_some();
-        let answering = export!(answering);
-        let takes_answers = answering.is_some();
-        store.data_mut().requests.answering = takes_answers;
-        deadline(&mut store, ticks.0);
-        // What it adds, through the registrar lent to `register`.
-        store.data_mut().registry.begin();
-        let registering = crate::engine::now(
-            about.call_register(&mut store, crate::engine::Resource::new_borrow(0)),
-        );
-        let registered = store.data_mut().registry.end();
-        if let Err(why) = registering? {
-            crate::engine::bail!("its `register` failed: {why}");
-        }
         let owners = registered
             .panels
             .iter()
@@ -596,25 +598,7 @@ impl Prepared {
             .chain(registered.tools.iter().map(|t| Owner::Tool(t.id.clone())))
             .collect();
         let (change_sender, change_receiver) = std::sync::mpsc::channel();
-        // From here on, its calls are made on its own thread.
-        #[cfg(wcmp)]
-        drop(marked);
-        let running = Running {
-            store,
-            menus,
-            panels,
-            sections,
-            commands,
-            tools,
-            events,
-            answering,
-            #[cfg(wcmp)]
-            marking,
-        };
-        let calls = Calls::start(running, template.name.clone())
-            .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
-        let outbox = RefCell::default();
-        Ok(WasmPlugin {
+        WasmPlugin {
             path,
             cached,
             rights,
@@ -626,10 +610,10 @@ impl Prepared {
                 looks_changed: Cell::new(0),
                 seen: Cell::new(crate::seen::Seen::default()),
                 calls,
-                outbox,
-                template: Arc::clone(&template),
-                ticks: ticks.0,
-                view_ticks: ticks.1,
+                outbox: RefCell::default(),
+                template: Arc::new(template),
+                ticks: ticks(limits.time),
+                view_ticks: ticks(limits.view_time),
                 changes: Cell::new(0),
                 answers: crate::answer::Answers::new(),
                 shows: crate::answer::Answers::new(),
@@ -649,8 +633,91 @@ impl Prepared {
                 tint: crate::tint::Tint::default(),
             }),
             registered,
-        })
+        }
     }
+}
+
+/// What a started plugin said it adds, and which optional calls it hears.
+pub(crate) struct Began {
+    registered: Registered,
+    /// It exports `events`.
+    hears_events: bool,
+    /// It exports `answering`.
+    takes_answers: bool,
+}
+
+/// Finds the exports of the plugin instantiated in `store` and asks it what
+/// it adds, on this thread.
+pub(crate) fn begin(
+    mut store: Store<State>,
+    instance: &crate::engine::ComponentInstance,
+    limits: Limits,
+    #[cfg(not(wcmp))] template: &Template,
+    #[cfg(wcmp)] marking: Marking,
+) -> crate::engine::Result<(Running, Began)> {
+    // Marked while it's asked what it adds (instantiating may wait for
+    // the browser, so it isn't: another plugin may start meanwhile).
+    #[cfg(wcmp)]
+    let marked = marking.begin();
+    // Each export is looked up on its own: a component built for the
+    // `plugin` world has only menus. (A macro, since each interface's
+    // `Guest` is a different type.)
+    #[cfg(not(wcmp))]
+    macro_rules! export {
+        ($interface:ident) => {
+            match $interface::GuestIndices::new(&template.pre) {
+                Ok(indices) => Some(indices.load(&mut store, instance)?),
+                Err(_) => None,
+            }
+        };
+    }
+    #[cfg(wcmp)]
+    macro_rules! export {
+        ($interface:ident) => {
+            $interface::Guest::new(instance).ok()
+        };
+    }
+    let about = export!(about)
+        .ok_or_else(|| crate::engine::format_err!("the plugin doesn't export `about`"))?;
+    let menus = export!(menus);
+    let panels = export!(panels);
+    let sections = export!(sections);
+    let commands = export!(commands);
+    let tools = export!(tools);
+    let events = export!(events);
+    let hears_events = events.is_some();
+    let answering = export!(answering);
+    let takes_answers = answering.is_some();
+    store.data_mut().requests.answering = takes_answers;
+    deadline(&mut store, ticks(limits.time));
+    // What it adds, through the registrar lent to `register`.
+    store.data_mut().registry.begin();
+    let registering =
+        crate::engine::now(about.call_register(&mut store, crate::engine::Resource::new_borrow(0)));
+    let registered = store.data_mut().registry.end();
+    if let Err(why) = registering? {
+        crate::engine::bail!("its `register` failed: {why}");
+    }
+    #[cfg(wcmp)]
+    drop(marked);
+    let running = Running {
+        store,
+        menus,
+        panels,
+        sections,
+        commands,
+        tools,
+        events,
+        answering,
+        #[cfg(wcmp)]
+        marking,
+    };
+    let began = Began {
+        registered,
+        hears_events,
+        takes_answers,
+    };
+    Ok((running, began))
 }
 
 /// The contract version in an import's or export's name, as

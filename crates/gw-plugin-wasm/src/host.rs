@@ -599,6 +599,8 @@ impl HostAppEvent for State {
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
 pub(crate) fn with_document<R>(f: impl FnOnce(&dyn Doc) -> R) -> engine::Result<R> {
+    #[cfg(web_threads)]
+    crate::calls::worker::wanted()?;
     if DOCUMENT.is_set() {
         return Ok(DOCUMENT.with(|doc| f(doc)));
     }

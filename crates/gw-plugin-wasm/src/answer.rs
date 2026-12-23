@@ -406,13 +406,7 @@ impl WasmFrameHook {
 impl FrameHook for WasmFrameHook {
     fn frame(&mut self, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
         let instance = &self.instance;
-        // Answers sent from now on wake the UI; those sent before are
-        // picked up by one more frame.
-        let wake = &instance.calls.shared.wake;
-        if wake.get().is_none() {
-            wake.get_or_init(|| ui.clone());
-            ui.request_repaint();
-        }
+        instance.calls.watch(ui);
         instance.refresh_settings();
         instance.adopt_left_answers();
         // A finished job's GPU work, before the answers that came while it
@@ -465,8 +459,9 @@ impl FrameHook for WasmFrameHook {
 
     /// Sends the calls the plugin's menu items, panels, tools and frame
     /// hook asked for this frame, with the document as its edits left it.
-    fn after_frame(&mut self, _ui: &egui::Context, doc: Option<&Document>) {
+    fn after_frame(&mut self, ui: &egui::Context, doc: Option<&Document>) {
         self.instance.send(doc);
+        self.instance.calls.watch(ui);
     }
 
     /// Told to the plugin, if it hears events, with the next calls sent.
