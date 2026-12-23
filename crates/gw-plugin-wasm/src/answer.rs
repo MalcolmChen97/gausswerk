@@ -275,6 +275,7 @@ impl Instance {
                 }
                 Ok(mut reply) if answer.one_step => {
                     self.previews.hear(&answer.from, &mut reply);
+                    self.keep_tint(&answer.from, doc, &mut reply.actions);
                     let Reply {
                         actions,
                         edits,
@@ -304,6 +305,7 @@ impl Instance {
                 }
                 Ok(mut reply) => {
                     self.previews.hear(&answer.from, &mut reply);
+                    self.keep_tint(&answer.from, doc, &mut reply.actions);
                     // Asked for by the frame hook, after the answers.
                     self.keep_asks(&answer.from, &mut reply);
                     // Set by the panel, next frame.
@@ -322,7 +324,8 @@ impl Instance {
         // before it selected.
         while let Some(answer) = self.shows.next() {
             match answer.reply {
-                Ok(reply) if reply.is_for(doc) => {
+                Ok(mut reply) if reply.is_for(doc) => {
+                    self.keep_tint(&answer.from, doc, &mut reply.actions);
                     self.finish(reply, ctx);
                 }
                 Ok(_) => log::info!("{}: dropped an answer for a closed document", answer.from),
@@ -371,6 +374,8 @@ impl WasmFrameHook {
             }
         }
         if ctx.can_edit() {
+            // A job's are nobody's in particular: its tint stays.
+            (self.instance).keep_tint("", ctx.document(), &mut self.gpu);
             for action in self.gpu.drain(..) {
                 apply_gpu(action, ctx);
             }
@@ -415,7 +420,9 @@ impl FrameHook for WasmFrameHook {
         self.take_ended_jobs(ctx);
         let instance = &self.instance;
         instance.do_answers(ui, ctx);
-        instance.previews.show_panels(ctx);
+        let previews = &instance.previews;
+        instance.tint.show(ctx, |title| previews.is_shown(title));
+        previews.show_panels(ctx);
         // After the answers, which may have set the view: this frame's calls
         // are sent with it.
         let seen = Seen::of(ctx);

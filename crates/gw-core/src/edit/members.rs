@@ -84,7 +84,7 @@ impl Faces {
 
     /// The triangles of `placed` it holds, a bit each as in
     /// [`FaceBits::words`](crate::faces::FaceBits::words).
-    pub(super) fn words(&self, doc: &Snapshot, placed: &Placed<'_>) -> Vec<u32> {
+    pub fn words(&self, doc: &Snapshot, placed: &Placed<'_>) -> Vec<u32> {
         let triangles = placed.primitive.triangle_count();
         let selected = || doc.faces().selected.words(&placed.key, triangles);
         let all = || vec![!0; triangles.div_ceil(32)];

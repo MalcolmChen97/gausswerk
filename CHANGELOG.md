@@ -189,7 +189,9 @@ only.
 - `MenuItem::refresh(&mut self)`, called at the start of every frame: where an item takes a
   new name or description from what `&self` can't read.
 - The kit's `plane::fit_surface` takes a `&Snapshot` (a `&Document` still converts), so it
-  also fits the document a sandboxed plugin's call is lent.
+  also fits the document a sandboxed plugin's call is lent. `plane::face_at` is the face of a
+  mesh a picked point is on, and `Faces::words(doc, placed)` the faces a set names of a
+  primitive.
 
 - **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
   `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
@@ -283,7 +285,9 @@ only.
 - **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with
   `job.set-meshes`), and `set-layer-node-visible` and `set-layer-node-transform` change its nodes.
 - **Meshes' faces**: `document.face-states` reads which are selected, hidden and locked, and
-  `select-faces`, `change-face-states`, `split-off-faces` and `paint-faces` change them.
+  `select-faces`, `change-face-states`, `split-off-faces` and `paint-faces` change them. A
+  tool's strokes (`stroke-step.with-faces`, `stroke-hits.faces`) and picks
+  (`surface-pick.face`) find them, and `app-control.show-face-tint` marks them in a color.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).

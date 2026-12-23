@@ -110,6 +110,11 @@ impl Previews {
         self.panels.borrow_mut().insert(title.to_owned());
     }
 
+    /// Whether panel `title` is shown this frame, until [`Self::show_panels`].
+    pub(crate) fn is_shown(&self, title: &str) -> bool {
+        self.panels.borrow().contains(title)
+    }
+
     /// Asks for the previews of the panels shown this frame. From the frame
     /// hook, after the answers it does: asked for by the panel, which is
     /// drawn before them, a preview would show once more over the edit that

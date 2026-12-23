@@ -16,7 +16,7 @@
 
 mod checks;
 pub(crate) mod crop;
-mod faces;
+pub(crate) mod faces;
 pub(crate) mod new_layer;
 pub(crate) mod paint;
 pub(crate) mod state;

@@ -257,7 +257,7 @@ impl Instance {
 
     /// Hands tool `tool` (named `name`) a stroke's hits; the frame hook
     /// makes what it asks for, as one undo step.
-    pub(crate) fn ask_hits(&self, name: &str, tool: &str, hits: Vec<u32>) {
+    pub(crate) fn ask_hits(&self, name: &str, tool: &str, hits: crate::tool::Hits) {
         self.changed();
         let tool = tool.to_owned();
         let call = move |running: &mut Running, doc| {

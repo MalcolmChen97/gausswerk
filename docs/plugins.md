@@ -1151,7 +1151,10 @@ ones, or a layer's.
   node as `layer.meshes` numbers them, or as all, the selected or unselected ones, or a
   layer's. `selecting.select-faces`, `change-face-states`, `split-off-faces` and
   `paint-faces` do for them what the splats' functions do, apart from the splats, and
-  the document's `face-states` reads what's true of each.
+  the document's `face-states` reads what's true of each. A tool finds them with a stroke
+  handed to it (`stroke-step.with-faces`, then `stroke-hits.faces`: the Erase Brush) or a
+  pick (`surface-pick.face`), and `app-control.show-face-tint` marks them in a color until
+  it's cleared, or for a panel's while it's open: Pick Face, in `face_tool.rs`, does both.
 - **Previews** (Crop to Box in `crop_box.rs`, the Layers panel's Opacity in `layers.rs`):
   edits asked for while a preview is open (`open-preview`, a step's handle) are shown rather
   than made, until the tool or panel opens another or makes an edit: the app keeps showing
@@ -1162,7 +1165,7 @@ ones, or a layer's.
   can show what `ctx.preview` can: moves and bends of the selection, layers' settings and
   crops, the lighting. Any other edit fails while it's open.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
-  `show-splat-colors`, `clear-splat-colors`, `set-tool`, `set-active-layer`, `set-active-object`,
+  `show-splat-colors`, `clear-splat-colors`, `show-face-tint`, `clear-face-tint`, `set-tool`, `set-active-layer`, `set-active-object`,
   `move-camera`, `set-view-setting`), done once the call returns. The view's settings (the
   grid, the rings, the projection; `names::view_setting`) are read with `view-setting`.
   `focus` is where the camera looks, for placing new things in view, and `target` what

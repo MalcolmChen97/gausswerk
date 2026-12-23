@@ -8,7 +8,7 @@ use super::*;
 
 /// [`document`] with +Z up and a layer of meshes, active: a triangle that
 /// faces up and two that face down.
-fn with_faces() -> Document {
+pub(super) fn with_faces() -> Document {
     let up = [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
     let down = [up[0], up[2], up[1]];
     let corners = [up, down, down].as_flattened().to_vec();
@@ -29,7 +29,7 @@ fn with_faces() -> Document {
 }
 
 /// The faces of layer `layer`'s one primitive with `flag`.
-fn flagged(doc: &Document, layer: usize, flag: FaceFlag) -> u32 {
+pub(super) fn flagged(doc: &Document, layer: usize, flag: FaceFlag) -> u32 {
     let scene = doc.layers()[layer].mesh_scene().expect("meshes");
     let mesh = scene.nodes[0].mesh.as_ref().expect("a mesh");
     let key = PlacedPrimitive {

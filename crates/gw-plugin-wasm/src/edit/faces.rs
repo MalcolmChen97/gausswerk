@@ -15,7 +15,7 @@ use crate::engine::{HostResult, Resource};
 use crate::host::{Doc, State, placed, with_document};
 
 /// The faces `set` names.
-pub(super) fn which(set: FaceSet) -> HostResult<Faces> {
+pub(crate) fn which(set: FaceSet) -> HostResult<Faces> {
     Ok(Ok(match set {
         FaceSet::Faces(faces) => match with_document(|doc| hits(doc, faces))? {
             Ok(hits) => Faces::Hits(hits),

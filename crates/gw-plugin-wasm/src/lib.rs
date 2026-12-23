@@ -123,6 +123,7 @@ mod settings;
 #[cfg(wcmp)]
 mod side;
 mod stderr;
+mod tint;
 mod tool;
 mod viewport;
 mod wasi;
@@ -265,6 +266,9 @@ pub enum Action {
     SelectByFilter(Shader, SelectionMode, String),
     /// None draws the splats as they are again.
     SetSplatColors(Option<Shader>),
+    /// Faces of meshes drawn in a display color; none draws them as they are
+    /// again. The host's to do ([`Instance::keep_tint`]), not the app's.
+    SetFaceTint(Option<(gw_plugin_api::gw_core::Faces, gw_plugin_api::glam::Vec3)>),
     Status(String),
     /// What a job left out (`job-control.warn`).
     Warn(gw_plugin_api::Message),
@@ -274,7 +278,10 @@ impl Action {
     /// It changes only what's shown and said, so it can be done while edits
     /// can't be made.
     fn only_shows(&self) -> bool {
-        matches!(self, Self::SetSplatColors(_) | Self::Status(_))
+        matches!(
+            self,
+            Self::SetSplatColors(_) | Self::SetFaceTint(_) | Self::Status(_)
+        )
     }
 }
 
@@ -671,7 +678,7 @@ fn apply_gpu(action: Action, ctx: &mut EditorContext<'_>) {
             ctx.select_by_filter(ShaderFilter { source, params }, mode, label);
         }
         Action::SetSplatColors(shader) => ctx.set_splat_colors(shader.map(shader_colors)),
-        Action::Status(_) | Action::Warn(_) => {}
+        Action::SetFaceTint(_) | Action::Status(_) | Action::Warn(_) => {}
     }
 }
 

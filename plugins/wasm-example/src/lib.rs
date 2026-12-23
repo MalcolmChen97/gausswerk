@@ -21,6 +21,7 @@
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
 //! | `mesh_layers.rs` | Add Pyramid, Hide Small Parts, Spread Parts | a layer of meshes built in the plugin (`new-layer`, `mesh-builder`, `add-mesh-layer`); a layer's meshes read (`layer.meshes`), also in a job, and its nodes hidden and moved |
 //! | `faces.rs` | Select Upward Faces, Paint Selected Faces | faces of a mesh by their numbers (`face-set`): their states read, selected and painted in a job |
+//! | `face_tool.rs` | Pick Face | the face of a mesh picked (`surface-pick.face`) and marked (`show-face-tint`) |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
@@ -44,6 +45,7 @@ mod box_select;
 mod brightness;
 mod crop_box;
 mod edits;
+mod face_tool;
 mod faces;
 mod floor;
 mod isolated;
@@ -77,13 +79,14 @@ fn color(i: u32) -> vec4<f32> {
 ";
 
 /// The panels the `misbehave` feature adds, for the host's tests.
-const MISBEHAVING: [&str; 6] = [
+const MISBEHAVING: [&str; 7] = [
     "widgets",
     "bad-image",
     "bad-plot",
     "views",
     "slow",
     "unclosed",
+    "tint",
 ];
 
 struct Example;
@@ -134,6 +137,7 @@ impl Plugin for Example {
             "layers" => layers::update(event, doc),
             notes::ID => notes::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
+            "tint" if cfg!(feature = "misbehave") => misbehave::update_tint(event),
             "views" if cfg!(feature = "misbehave") => Ok(()),
             _ => Err(format!("no panel {panel}")),
         }

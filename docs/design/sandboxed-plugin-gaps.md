@@ -41,8 +41,8 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Nothing known | |
-| clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
-| paint | The depth limit on strokes; painting mesh faces | design |
+| clipboard | The clipboard commands, `copy-text`, pasted text | design |
+| paint | The depth limit on strokes; faces painted with a soft edge (a weight per vertex) | additive |
 | align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
@@ -54,7 +54,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
 | splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
-| outer-shell | Faces' tint preview; rayon | design, slow |
+| outer-shell | Rayon | slow |
 | output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
 
@@ -119,22 +119,20 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### General as proposed
 
-1. **Faces of meshes:** hit by strokes and picks, tinted in a preview. Users:
-   layers, outer-shell, and the mesh halves of edit-menu, paint, clipboard and level.
-2. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
-3. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
+1. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
+2. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
-4. **GPU views** of the splats from given cameras, color or depth, as a job
+3. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-5. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+4. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-6. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
+5. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
    nothing), the depth limit and the splat behind on a repeated click, a `set-option`
    that answers and can edit, and a letter shared by several tools. Additive. Users:
    select, similar, paint, transform, lattice, align.
-7. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
+6. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
    snapping, dragged handle, several targets and the shared Global / Local setting;
    pressure, tilt and scroll on `input-event`. Additive.
 
@@ -189,4 +187,4 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-Faces of meshes: the most plugins for one seam.
+Tools' options by name: the most plugins for one seam.

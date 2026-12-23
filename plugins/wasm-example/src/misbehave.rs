@@ -1,13 +1,15 @@
 //! Panels for the host's tests (feature `misbehave`): one with each of the
 //! newer widgets, which says what it last heard from them; two whose
 //! picture and plot the host has to turn away; one that counts how often
-//! it's viewed, one whose view never ends and one whose row isn't closed.
+//! it's viewed, one whose view never ends, one whose row isn't closed and one
+//! that tints the selected faces.
 //! And jobs: one that never ends, one whose edit comes before its GPU work.
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use gausswerk_plugin::prelude::*;
+use gausswerk_plugin::types::{FaceBits, FaceSet};
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{hand_back, start_job, warn};
@@ -29,6 +31,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         "Views",
         "Slow View",
         "Unclosed Row",
+        "Tint Test",
     ]) {
         app.add_panel(id, title)?;
     }
@@ -147,6 +150,10 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
             std::hint::black_box(());
         },
         "unclosed" => ui.begin_row(),
+        "tint" => {
+            ui.button("tint", "Tint");
+            ui.button("clear", "Clear");
+        }
         "widgets" => {
             let amount = ui.number("amount", "Amount", w.amount);
             amount.set_range(Some(0.0), Some(10.0))?;
@@ -180,6 +187,27 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
         _ => return Err(format!("no panel {panel}")),
     }
     Ok(())
+}
+
+/// The Tint Test's buttons: Tint asks for one with no color and one of a
+/// primitive that isn't there too, and says why they're refused.
+pub fn update_tint(event: &Event) -> Result<(), String> {
+    if event.id() == "clear" {
+        return app_control::clear_face_tint();
+    }
+    app_control::show_face_tint(&FaceSet::Selected, (0.0, 1.0, 0.0))?;
+    let nowhere = FaceSet::Faces(vec![FaceBits {
+        layer: 1,
+        node: 0,
+        primitive: 7,
+        bits: vec![1],
+    }]);
+    let refused = [
+        app_control::show_face_tint(&FaceSet::Selected, (2.0, 0.0, 0.0)),
+        app_control::show_face_tint(&nowhere, (1.0, 0.0, 0.0)),
+    ]
+    .map(|r| r.err().unwrap_or_default());
+    app_control::status(&refused.join("; "))
 }
 
 pub fn update(event: &Event) -> Result<(), String> {

@@ -127,12 +127,12 @@ impl ToolApp {
 
     /// A position in the viewport, from viewport pixels (a point each, in
     /// these tests).
-    fn at(&self, x: f32, y: f32) -> egui::Pos2 {
+    pub(super) fn at(&self, x: f32, y: f32) -> egui::Pos2 {
         self.viewport.min + egui::vec2(x, y)
     }
 
     /// The selection step asked for since the last call, if any.
-    fn step(&mut self) -> Option<SelectionStep> {
+    pub(super) fn step(&mut self) -> Option<SelectionStep> {
         let k = self
             .actions
             .iter()
@@ -204,7 +204,7 @@ impl ToolApp {
 
     /// The last status message asked for since the last call; drops the
     /// rest of what was asked for.
-    fn status(&mut self) -> Option<String> {
+    pub(super) fn status(&mut self) -> Option<String> {
         self.actions
             .drain(..)
             .filter_map(|a| match a {
@@ -219,6 +219,11 @@ impl ToolApp {
     /// its plugin's frame hook makes then, as the app's would later in the
     /// frame. What else the plugin asks for stays in `actions`.
     fn hits(&mut self, splats: &[usize]) -> Option<Named> {
+        self.hits_with(splats, &FaceHits::default())
+    }
+
+    /// [`Self::hits`], for a stroke that hit `faces` too.
+    pub(super) fn hits_with(&mut self, splats: &[usize], faces: &FaceHits) -> Option<Named> {
         let mut bits = vec![0u32; SPLATS.div_ceil(32)];
         for &i in splats {
             bits[i / 32] |= 1 << (i % 32);
@@ -228,11 +233,7 @@ impl ToolApp {
         let name = self.tool;
         let tools = self.registry.tools_mut().iter_mut();
         let tool = tools.into_iter().find(|t| t.about().name == name)?;
-        let faces = FaceHits::default();
-        let hits = StrokeResult::Hits {
-            hits: &bits,
-            faces: &faces,
-        };
+        let hits = StrokeResult::Hits { hits: &bits, faces };
         let edit = tool.receive(hits, &self.doc);
         assert!(edit.is_none(), "made by the frame hook");
         // The frame that sends the call, and the next, which does its
@@ -310,7 +311,7 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     assert_eq!(tool.about().icon, icons::ERASER);
     assert_eq!(
         tool.about().description,
-        "Deletes the splats painted over with a round brush."
+        "Deletes the splats and faces painted over with a round brush."
     );
     assert!(tool.about().help.starts_with("Paint over splats"));
     assert_eq!(tool.about().shortcut, Some(egui::Key::X));

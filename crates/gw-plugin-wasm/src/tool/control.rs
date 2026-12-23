@@ -4,15 +4,15 @@
 
 use gw_plugin_api::glam::{self, Mat4, Vec3};
 use gw_plugin_api::gw_core::paint::{Paint, PaintPreview};
-use gw_plugin_kit::plane::{FitError, fit_surface};
+use gw_plugin_kit::plane::{FitError, face_at, fit_surface};
 
 use super::stroke::check_shape;
 use super::{
-    HitPreview, LentHits, LentPick, NOT_NOW, PickRequest, StrokeRequest, StrokeStep,
+    HitPreview, Hits, LentHits, LentPick, NOT_NOW, PickRequest, StrokeRequest, StrokeStep,
     SurfaceFitHandle,
 };
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
-use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
+use crate::bindings::gausswerk::plugin::types::{FaceBits, FaceRef, SelectionMode as WitMode};
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::engine;
 use crate::engine::{HostResult, Resource, format_err};
@@ -61,6 +61,7 @@ impl tool_control::Host for State {
             begin: false,
             finish: false,
             for_tool: false,
+            with_faces: false,
         });
         // A new stroke's preview is asked for with it.
         state.asked.preview = None;
@@ -119,6 +120,13 @@ impl tool_control::HostStrokeStep for State {
     fn for_tool(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
         if let Some(stroke) = self.tool.stroke(&step)? {
             stroke.for_tool = true;
+        }
+        Ok(())
+    }
+
+    fn with_faces(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
+        if let Some(stroke) = self.tool.stroke(&step)? {
+            stroke.with_faces = true;
         }
         Ok(())
     }
@@ -217,6 +225,26 @@ impl tool_control::HostSurfacePick for State {
         Ok(lent_pick(self)?.1.map(|p| (p.x, p.y, p.z)))
     }
 
+    fn face(&mut self, _: Resource<LentPick>) -> engine::Result<Option<FaceRef>> {
+        let Some(at) = lent_pick(self)?.1 else {
+            return Ok(None);
+        };
+        let camera = self.tool.pick_camera.as_ref();
+        let Some(within) = camera.and_then(|camera| world_radius(camera, at, FACE_REACH)) else {
+            return Ok(None);
+        };
+        // As in `fit`: a tool's calls are lent the app's document.
+        Ok(host::DOCUMENT.with(|doc| {
+            let (key, triangle) = face_at(doc, at, within)?;
+            Some(FaceRef {
+                layer: key.layer as u32,
+                node: key.node as u32,
+                primitive: host::number_of(doc, &key)?,
+                triangle: triangle as u32,
+            })
+        }))
+    }
+
     fn eye(&mut self, _: Resource<LentPick>) -> engine::Result<(f32, f32, f32)> {
         lent_pick(self)?;
         let camera = self.tool.pick_camera.as_ref();
@@ -256,6 +284,10 @@ impl tool_control::HostSurfacePick for State {
         Ok(())
     }
 }
+
+/// The `radius` ([`face_at`]) a picked point's face is looked for with, in
+/// points on screen: as the built-in tools fit a plane around a click.
+const FACE_REACH: f32 = 25.0;
 
 fn lent_pick(state: &State) -> engine::Result<&(PickRequest, Option<Vec3>)> {
     state
@@ -319,7 +351,7 @@ fn world_radius(camera: &Camera, at: Vec3, points: f32) -> Option<f32> {
 
 impl tool_control::HostStrokeHits for State {
     fn count(&mut self, _: Resource<LentHits>) -> engine::Result<u32> {
-        Ok(lent_hits(self)?.len() as u32)
+        Ok(lent_hits(self)?.splats.len() as u32)
     }
 
     fn indices(
@@ -328,8 +360,12 @@ impl tool_control::HostStrokeHits for State {
         start: u32,
         count: u32,
     ) -> engine::Result<Vec<u32>> {
-        let hits = lent_hits(self)?;
+        let hits = &lent_hits(self)?.splats;
         Ok(hits[host::span(start, count, hits.len())].to_vec())
+    }
+
+    fn faces(&mut self, _: Resource<LentHits>) -> engine::Result<Vec<FaceBits>> {
+        Ok(lent_hits(self)?.faces.clone())
     }
 
     fn drop(&mut self, _: Resource<LentHits>) -> engine::Result<()> {
@@ -337,10 +373,10 @@ impl tool_control::HostStrokeHits for State {
     }
 }
 
-fn lent_hits(state: &State) -> engine::Result<&[u32]> {
+fn lent_hits(state: &State) -> engine::Result<&Hits> {
     state
         .tool
         .hits
-        .as_deref()
+        .as_ref()
         .ok_or_else(|| format_err!("a `stroke-hits` is only lent during `hits`"))
 }

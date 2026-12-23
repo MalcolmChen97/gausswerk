@@ -246,6 +246,7 @@ mod encodings {
         1 SetSplatColors(shader),
         2 Status(message),
         3 Warn(message),
+        4 SetFaceTint(tint),
     });
     wire!(struct Message { text, details });
 

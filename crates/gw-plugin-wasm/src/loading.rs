@@ -646,6 +646,7 @@ impl Prepared {
                 runs: RefCell::default(),
                 panel_colors: RefCell::default(),
                 previews: crate::preview::Previews::default(),
+                tint: crate::tint::Tint::default(),
             }),
             registered,
         })

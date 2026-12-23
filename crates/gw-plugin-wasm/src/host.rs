@@ -17,7 +17,7 @@ use wasmtime::StoreLimits;
 
 #[cfg(wire)]
 use self::meshes::{CopiedFlags, CopiedMeshes};
-pub(crate) use self::meshes::{Flags, Part, placed};
+pub(crate) use self::meshes::{Flags, Part, number_of, numbered, placed};
 use crate::bindings::gausswerk::plugin::host::{
     FaceState, Host, HostAppEvent, HostDocument, HostLayer, LayerKind,
     Measurement as WitMeasurement, SettingValue, SplatState as States,

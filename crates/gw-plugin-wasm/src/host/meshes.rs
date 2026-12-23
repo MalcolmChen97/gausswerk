@@ -3,13 +3,14 @@
 //! faces.
 
 use gw_plugin_api::gw_core::Snapshot;
-use gw_plugin_api::gw_core::faces::{FaceFlag, PlacedPrimitive};
+use gw_plugin_api::gw_core::faces::{FaceFlag, FaceHits, PlacedPrimitive};
 #[cfg(wire)]
 use gw_plugin_api::gw_core::mesh::Primitive;
 use gw_plugin_api::gw_core::mesh::{Id, MeshScene};
 
 use super::Doc;
 use crate::bindings::gausswerk::plugin::host::FaceState;
+use crate::bindings::gausswerk::plugin::types::FaceBits;
 
 /// A primitive of a node's mesh.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,6 +82,34 @@ pub(crate) fn placed(
         primitive: part.id,
     };
     Some((key, part))
+}
+
+/// The number of `key`'s primitive in its node's mesh, if it's still there.
+pub(crate) fn number_of(doc: &Snapshot, key: &PlacedPrimitive) -> Option<u32> {
+    let mesh = scene_of(doc, key.layer)?
+        .nodes
+        .get(key.node)?
+        .mesh
+        .as_ref()?;
+    let at = mesh.primitives.iter().position(|p| p.id == key.primitive)?;
+    Some(at as u32)
+}
+
+/// `hits` by the numbers a plugin knows them by.
+pub(crate) fn numbered(doc: &Snapshot, hits: &FaceHits) -> Vec<FaceBits> {
+    let mut faces: Vec<FaceBits> = hits
+        .iter()
+        .filter_map(|(key, words)| {
+            Some(FaceBits {
+                layer: key.layer as u32,
+                node: key.node as u32,
+                primitive: number_of(doc, key)?,
+                bits: words.clone(),
+            })
+        })
+        .collect();
+    faces.sort_unstable_by_key(|f| (f.layer, f.node, f.primitive));
+    faces
 }
 
 /// Layer `layer`'s scene, if it holds meshes.

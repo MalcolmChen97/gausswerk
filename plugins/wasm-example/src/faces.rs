@@ -53,7 +53,7 @@ fn faces_where(
 }
 
 /// How many faces `faces` names.
-fn count(faces: &[FaceBits]) -> u32 {
+pub(crate) fn count(faces: &[FaceBits]) -> u32 {
     let words = faces.iter().flat_map(|f| &f.bits);
     words.map(|word| word.count_ones()).sum()
 }

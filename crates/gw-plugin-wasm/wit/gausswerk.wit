@@ -100,6 +100,14 @@ interface types {
         bits: list<u32>,
     }
 
+    // One face, numbered as in `face-bits`.
+    record face-ref {
+        layer: u32,
+        node: u32,
+        primitive: u32,
+        triangle: u32,
+    }
+
     // Some of the faces of the document's meshes, as `splat-set` for splats:
     // the ones given (all of one primitive's bits together, if it's there
     // twice), or those that are something when the request is acted on.
@@ -1642,10 +1650,10 @@ interface selecting {
 // tool, the active layer, a camera move, a setting of the view. Asked for
 // during the calls that may edit (see `editing`) but `run-job`, done once the
 // call returns, after its edits, in the order asked; asked for at any other
-// time, they fail, but for `status` and the splat colors, which a job can ask
-// for too.
+// time, they fail, but for `status`, the splat colors and the face tint, which a job
+// can ask for too.
 interface app-control {
-    use types.{shader, object-ref, point, quaternion};
+    use types.{shader, object-ref, point, quaternion, rgb, face-set};
     use host.{setting-value};
 
     // Where the camera looked when the call was made (`focus`).
@@ -1708,6 +1716,14 @@ interface app-control {
     show-splat-colors: func(shader: borrow<shader>) -> result<_, string>;
     // Draws the splats as they are again.
     clear-splat-colors: func() -> result<_, string>;
+    // Draws `faces` in `color`, unlit, from now on: to mark them, as
+    // `show-splat-colors` does splats, and ending as those colors do. The
+    // plugin has one tint, which this replaces. It follows the document: sets by name (`selected`, ...)
+    // are what they name now, and faces given are gone once their primitive
+    // is changed. Fails for a primitive or layer that isn't there.
+    show-face-tint: func(faces: face-set, color: rgb) -> result<_, string>;
+    // Draws the faces as they are again.
+    clear-face-tint: func() -> result<_, string>;
     // Picks a tool, or with `none` no tool, as the user would: one of the
     // plugin's own by the `id` it was added with, or any plugin's by its
     // plugin's id and its own ("gausswerk.select/box-select";
@@ -1767,7 +1783,7 @@ interface app-control {
 // once the call returns, as `start-job` is. Asked for at any other time,
 // they fail. With what the tool is lent about its strokes, picks and gizmo.
 interface tool-control {
-    use types.{point, pixel, vector, quaternion, rgb, selection-mode};
+    use types.{point, pixel, vector, quaternion, rgb, selection-mode, face-bits, face-ref};
 
     // Asks the GPU for the surface seen at `at`: the nearest splat or mesh
     // there. The answer comes to `tools.picked` with `tag` (the tool's to
@@ -1790,6 +1806,9 @@ interface tool-control {
         // scene, as the camera saw it when asked; none if nothing solid is
         // seen there.
         point: func() -> option<point>;
+        // The face of a mesh `point` is on; none where it's on splats, or
+        // there's no point.
+        face: func() -> option<face-ref>;
         // Where the camera was when the pick was answered: which side of a
         // surface it saw.
         eye: func() -> point;
@@ -1851,6 +1870,10 @@ interface tool-control {
         // combining them with the selection. The step that begins a stroke
         // decides for all of it.
         for-tool: func();
+        // Finds faces of meshes too, for `stroke-hits.faces`: for a stroke
+        // whose hits go to the tool, as the step that begins it decides.
+        // (Hits combined with the selection always have both.)
+        with-faces: func();
         // Shows the hits, from step to step until the stroke finishes,
         // painted as the handle it returns says; without, they aren't shown.
         // Only on the step that begins a stroke for the tool (after `begin`
@@ -1889,6 +1912,10 @@ interface tool-control {
         // Indices into the document, in order, from the `start`th, at most
         // `count` of them (fewer once the end is reached).
         indices: func(start: u32, count: u32) -> list<u32>;
+        // The faces of meshes hit, if the stroke asked for them
+        // (`stroke-step.with-faces`): each primitive hit once. None are
+        // hidden or locked.
+        faces: func() -> list<face-bits>;
     }
 
     // Where a gizmo is: something of this scale, turned by this rotation,

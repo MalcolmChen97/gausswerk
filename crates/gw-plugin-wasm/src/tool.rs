@@ -38,6 +38,7 @@ mod stroke;
 
 use self::command::MainAction;
 use self::keys::Claimed;
+pub(crate) use self::stroke::Hits;
 use self::stroke::{indices, step};
 
 /// A surface point a tool asked for (`pick-surface`).
@@ -61,6 +62,8 @@ pub(crate) struct StrokeRequest {
     pub finish: bool,
     /// Its hits go to the tool's `hits` rather than the selection.
     pub for_tool: bool,
+    /// Its hits for the tool have faces of meshes too.
+    pub with_faces: bool,
 }
 
 /// What a tool asked for with `tool-control` during one call.
@@ -106,7 +109,7 @@ pub(crate) struct ToolState {
     /// The camera when the pick lent to `picked` was answered.
     pub pick_camera: Option<Camera>,
     /// The hits lent to `hits`.
-    pub hits: Option<Vec<u32>>,
+    pub hits: Option<Hits>,
     /// The drag lent to `gizmo-moved`: where it took the gizmo, and
     /// whether it's over.
     pub drag: Option<(Trs, bool)>,
@@ -241,8 +244,9 @@ pub(crate) struct WasmTool {
     /// What the tool draws, from its last `marks`.
     marks: Vec<Mark>,
     /// Whether the stroke under way is the tool's (`for-tool` on its first
-    /// step), which its later steps are too.
-    stroke_for_tool: bool,
+    /// step), which its later steps are too, and whether it finds faces
+    /// (`with-faces`).
+    stroke_for: (bool, bool),
     /// How the viewport saw the scene last frame: the camera of the marks
     /// a call that asks for a redraw gets with its answer.
     camera: Option<Camera>,
@@ -295,7 +299,7 @@ impl WasmTool {
             drag_cancelled: false,
             marks: Vec::new(),
             camera: None,
-            stroke_for_tool: false,
+            stroke_for: (false, false),
             marks_asked: None,
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
@@ -560,13 +564,14 @@ impl WasmTool {
         // answers whether or not the tool is still active.
         (self.instance).keep_asks(&self.spec.name, &mut reply);
         self.instance.previews.hear(&self.spec.name, &mut reply);
+        (self.instance).keep_tint(&self.spec.name, ctx.document(), &mut reply.actions);
         self.instance.finish(reply, ctx);
         if let Some(mut stroke) = asked.stroke {
             // The step that begins a stroke decides for all of it whether
-            // its hits are the tool's.
+            // its hits are the tool's, and have faces.
             match stroke.begin {
-                true => self.stroke_for_tool = stroke.for_tool,
-                false => stroke.for_tool = self.stroke_for_tool,
+                true => self.stroke_for = (stroke.for_tool, stroke.with_faces),
+                false => (stroke.for_tool, stroke.with_faces) = self.stroke_for,
             }
             let settings = if self.selects() {
                 *ctx.selection()
@@ -611,13 +616,16 @@ impl Tool for WasmTool {
     }
 
     fn receive(&mut self, result: StrokeResult<'_>, doc: &Document) -> Option<Named> {
-        let StrokeResult::Hits { hits, .. } = result else {
+        let StrokeResult::Hits { hits, faces } = result else {
             return None;
         };
-        let indices = indices(hits, doc.states().len());
+        let hits = Hits {
+            splats: indices(hits, doc.states().len()),
+            faces: crate::host::numbered(doc, faces),
+        };
         // Its edit is made by the plugin's frame hook, later in the frame.
         let (name, id) = (&self.spec.name, &self.spec.id);
-        self.instance.ask_hits(name, id, indices);
+        self.instance.ask_hits(name, id, hits);
         None
     }
 

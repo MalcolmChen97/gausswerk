@@ -74,10 +74,7 @@ fn bytes(edit: &Edit) -> usize {
         } => size_of_val(&splats[..]) + size_of_val(&weights[..]),
         Edit::SelectFaces { faces, .. }
         | Edit::SetFaceStates { faces, .. }
-        | Edit::SplitOffFaces { faces } => match faces {
-            Faces::Hits(hits) => hits.values().map(|words| size_of_val(&words[..])).sum(),
-            _ => 0,
-        },
+        | Edit::SplitOffFaces { faces } => faces_bytes(faces),
         Edit::PaintFaces { faces, .. } => {
             let paints = faces.iter();
             paints
@@ -98,6 +95,13 @@ fn bytes(edit: &Edit) -> usize {
         Edit::Deform { lattice } => size_of_val(&lattice.points[..]),
         Edit::Batch(parts) => parts.iter().map(bytes).sum(),
         // The other kinds `editing` makes are a few numbers.
+        _ => 0,
+    }
+}
+
+pub(crate) fn faces_bytes(faces: &Faces) -> usize {
+    match faces {
+        Faces::Hits(hits) => hits.values().map(|words| size_of_val(&words[..])).sum(),
         _ => 0,
     }
 }

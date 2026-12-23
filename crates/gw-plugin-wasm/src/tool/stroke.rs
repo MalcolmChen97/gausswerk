@@ -9,7 +9,15 @@ use gw_plugin_api::{SelectionSettings, SelectionStep, StrokeUse};
 
 use super::StrokeRequest;
 use crate::bindings::gausswerk::plugin::tool_control::ScreenShape;
+use crate::bindings::gausswerk::plugin::types::FaceBits;
 use crate::viewport::MAX_POINTS;
+
+/// What a stroke for the tool hit, as the plugin knows it.
+pub(crate) struct Hits {
+    /// Indices, in order.
+    pub splats: Vec<u32>,
+    pub faces: Vec<FaceBits>,
+}
 
 /// The splats set in `hits` (bit `i % 32` of word `i / 32`), below `n`.
 pub(super) fn indices(hits: &[u32], n: usize) -> Vec<u32> {
@@ -60,7 +68,7 @@ pub(super) fn step(
         false => StrokeUse::Select,
         true => StrokeUse::Tool {
             preview,
-            faces: false,
+            faces: stroke.with_faces,
         },
     };
     SelectionStep {

@@ -298,6 +298,7 @@ pub(crate) struct Instance {
     /// stay.
     pub(crate) panel_colors: RefCell<BTreeMap<String, Option<ShaderColors>>>,
     pub(crate) previews: crate::preview::Previews,
+    pub(crate) tint: crate::tint::Tint,
 }
 
 /// A started component's store and the exports called on it, on its

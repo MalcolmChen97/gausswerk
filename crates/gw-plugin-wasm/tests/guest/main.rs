@@ -38,6 +38,7 @@ use gw_plugin_wasm::{
 
 mod cache;
 mod edits;
+mod face_tint;
 mod formats;
 mod host;
 mod jobs;

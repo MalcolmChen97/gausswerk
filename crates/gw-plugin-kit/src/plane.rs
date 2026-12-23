@@ -4,6 +4,7 @@
 
 use glam::{Mat3, Vec3};
 use gw_core::Snapshot;
+use gw_core::faces::PlacedPrimitive;
 use gw_core::scene_setup::flat_normal;
 pub use gw_maths::Plane;
 use gw_maths::median;
@@ -127,15 +128,17 @@ fn weighted_fit(points: &[(Vec3, f32)]) -> Result<(Vec3, Vec3), FitError> {
     Ok((centroid, normal))
 }
 
-/// The plane of the mesh faces within `radius` of `at`, if `at` is on one
-/// (`None`: it isn't, so the splats decide). The faces' normals, weighted
-/// by area, must agree within about 18°.
-fn fit_mesh(doc: &Snapshot, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, FitError>> {
-    struct Face {
-        distance: f32,
-        /// The normal times twice the area.
-        normal: Vec3,
-    }
+/// A mesh's face near a point.
+struct Face {
+    key: PlacedPrimitive,
+    triangle: usize,
+    distance: f32,
+    /// The normal times twice the area.
+    normal: Vec3,
+}
+
+/// The shown faces within `radius` of `at`.
+fn faces_within(doc: &Snapshot, at: Vec3, radius: f32) -> Vec<Face> {
     let mut faces = Vec::new();
     for placed in doc.placed_primitives() {
         let p = placed.primitive;
@@ -157,18 +160,40 @@ fn fit_mesh(doc: &Snapshot, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, 
             let distance = closest_on_triangle(at, a, b, c).distance(at);
             if distance <= radius {
                 faces.push(Face {
+                    key: placed.key,
+                    triangle: t,
                     distance,
                     normal: (b - a).cross(c - a),
                 });
             }
         }
     }
+    faces
+}
+
+/// The nearest of `faces`, those within `radius` of a point, if the point is
+/// on it.
+fn nearest_on_mesh(faces: &[Face], radius: f32) -> Option<&Face> {
     let nearest = faces
         .iter()
         .min_by(|a, b| a.distance.total_cmp(&b.distance))?;
-    if nearest.distance > radius * ON_MESH {
-        return None;
-    }
+    (nearest.distance <= radius * ON_MESH).then_some(nearest)
+}
+
+/// The face of a mesh `at` (a point on a surface, e.g. picked) is on, by its
+/// primitive and its triangle there: `None` where [`fit_surface`], with the
+/// same `radius`, goes by the splats.
+pub fn face_at(doc: &Snapshot, at: Vec3, radius: f32) -> Option<(PlacedPrimitive, usize)> {
+    let faces = faces_within(doc, at, radius);
+    nearest_on_mesh(&faces, radius).map(|face| (face.key, face.triangle))
+}
+
+/// The plane of the mesh faces within `radius` of `at`, if `at` is on one
+/// (`None`: it isn't, so the splats decide). The faces' normals, weighted
+/// by area, must agree within about 18°.
+fn fit_mesh(doc: &Snapshot, at: Vec3, radius: f32) -> Option<Result<SurfaceFit, FitError>> {
+    let faces = faces_within(doc, at, radius);
+    let nearest = nearest_on_mesh(&faces, radius)?;
     let side = nearest.normal;
     let (sum, area) = faces.iter().fold((Vec3::ZERO, 0.0), |(s, a), f| {
         let n = if f.normal.dot(side) < 0.0 {
@@ -372,6 +397,18 @@ mod tests {
             fit_surface(&doc, Vec3::new(-0.5, 0.0, 0.5), 0.2),
             Err(FitError::TooFew)
         );
+    }
+
+    #[test]
+    fn the_face_a_point_is_on() {
+        let mut doc = folded_mesh();
+        let triangle = |doc: &Document, at| face_at(doc, at, 0.2).map(|(_, t)| t);
+        assert_eq!(triangle(&doc, Vec3::new(-0.2, -0.5, 0.0)), Some(0));
+        assert_eq!(triangle(&doc, Vec3::new(-0.8, 0.5, 0.0)), Some(1));
+        assert_eq!(triangle(&doc, Vec3::new(0.0, 0.5, 0.2)), Some(3));
+        assert_eq!(triangle(&doc, Vec3::new(-0.5, 0.0, 0.5)), None, "off it");
+        doc.layer_mut(0).visible = false;
+        assert_eq!(triangle(&doc, Vec3::new(-0.2, -0.5, 0.0)), None);
     }
 
     #[test]

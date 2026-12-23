@@ -5,12 +5,12 @@
 //! edit of the plugin's. Kept in the store while a call runs, and done once it
 //! returns, after its edits and actions ([`apply`]).
 
-use gw_plugin_api::glam::Mat4;
+use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, StandardView};
 
 use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::host::SettingValue;
-use crate::bindings::gausswerk::plugin::types::ObjectRef;
+use crate::bindings::gausswerk::plugin::types::{FaceSet, ObjectRef};
 use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, with_document};
 use crate::registry::named;
@@ -166,6 +166,23 @@ impl Host for State {
 
     fn clear_splat_colors(&mut self) -> HostResult {
         Ok(self.edit.push_action(Action::SetSplatColors(None), 0))
+    }
+
+    fn show_face_tint(&mut self, faces: FaceSet, (r, g, b): (f32, f32, f32)) -> HostResult {
+        if ![r, g, b].iter().all(|c| (0.0..=1.0).contains(c)) {
+            return Ok(Err(format!(
+                "a color of {r}, {g}, {b} (0 to 1 each expected)"
+            )));
+        }
+        Ok(crate::edit::faces::which(faces)?.and_then(|faces| {
+            let bytes = crate::edit::state::faces_bytes(&faces);
+            let tint = Action::SetFaceTint(Some((faces, Vec3::new(r, g, b))));
+            self.edit.push_action(tint, bytes)
+        }))
+    }
+
+    fn clear_face_tint(&mut self) -> HostResult {
+        Ok(self.edit.push_action(Action::SetFaceTint(None), 0))
     }
 
     fn set_tool(&mut self, id: Option<String>) -> HostResult {

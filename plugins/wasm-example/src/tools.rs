@@ -14,20 +14,23 @@
 //! Escape drops them, and Enter or its Apply button keeps the path in the
 //! scene (`add-measurement`), as does picking another tool
 //! (`deactivate`). Box Select 3D is in `box_select.rs`, Crop to Box in
-//! `crop_box.rs` and Set Floor in `floor.rs`; their calls are passed on from
+//! `crop_box.rs`, Set Floor in `floor.rs` and Pick Face in `face_tool.rs`; their calls are passed on from
 //! here.
 
 use std::sync::Mutex;
 
 use gausswerk_plugin::prelude::*;
+use gausswerk_plugin::types::FaceSet;
 
-use crate::gausswerk::plugin::editing::{StateChange, add_measurement, change_states};
+use crate::gausswerk::plugin::editing::{
+    StateChange, add_measurement, change_face_states, change_states,
+};
 use crate::gausswerk::plugin::host::Measurement;
 use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
     pick_surface, redraw, show_gizmo, stroke,
 };
-use crate::{box_select, crop_box, floor, thousands};
+use crate::{box_select, crop_box, face_tool, faces, floor, thousands};
 
 /// The Tape Measure's.
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
@@ -99,8 +102,10 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     // On the rail with cleaning up, though it paints.
     erase.set_role(names::role::CLEAN_UP)?;
     erase.set_icon(names::icon::ERASER)?;
-    erase.set_description("Deletes the splats painted over with a round brush.")?;
-    erase.set_help("Paint over splats to delete them, or to hide them until you decide.")?;
+    erase.set_description("Deletes the splats and faces painted over with a round brush.")?;
+    erase.set_help(
+        "Paint over splats, or faces of meshes, to delete them, or to hide them until you decide.",
+    )?;
     erase.set_keywords(&["rubber".into(), "remove".into()])?;
     erase.set_instructions("Drag: delete the splats (or hide them)");
     erase.set_shortcut("x")?;
@@ -123,6 +128,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     box_select::register(app)?;
     crop_box::register(app)?;
     floor::register(app)?;
+    face_tool::register(app)?;
     if cfg!(feature = "misbehave") {
         register_mark_test(app)?;
     }
@@ -137,12 +143,14 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
         box_select::ID => box_select::input(input, doc),
         crop_box::ID => crop_box::input(input),
         floor::ID => floor::input(input),
+        face_tool::ID => face_tool::input(input),
         "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
     }
 }
 
 pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(), String> {
+    let faces = hits.faces();
     let hits = gausswerk_plugin::read_stroke_hits(hits);
     if tool == "marks" && cfg!(feature = "misbehave") {
         // Not in `hits`: there's no pointer to pick under.
@@ -151,7 +159,7 @@ pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(
         crate::menu::select_above(0.5, "Select Brighter than Grey")?;
         return app_control::status(&format!("{} hits ({refused})", hits.len()));
     }
-    if tool != "erase" || hits.is_empty() {
+    if tool != "erase" || (hits.is_empty() && faces.is_empty()) {
         return Ok(());
     }
     let hide = BRUSH.lock().unwrap().hide;
@@ -159,9 +167,16 @@ pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(
         true => (StateChange::Hide, "hidden"),
         false => (StateChange::Delete, "erased"),
     };
-    let n = thousands(hits.len() as u32);
-    change_states(&SplatSet::Indices(hits), change, "Erase")?;
-    app_control::status(&format!("{n} splats {done}"))
+    let mut erased = Vec::new();
+    if !hits.is_empty() {
+        erased.push(format!("{} splats", thousands(hits.len() as u32)));
+        change_states(&SplatSet::Indices(hits), change, "Erase")?;
+    }
+    if !faces.is_empty() {
+        erased.push(format!("{} faces", thousands(faces::count(&faces))));
+        change_face_states(&FaceSet::Faces(faces), change, "Erase")?;
+    }
+    app_control::status(&format!("{} {done}", erased.join(" and ")))
 }
 
 pub(crate) fn command(tool: String, name: String, doc: &Document) -> Result<(), String> {
@@ -226,6 +241,7 @@ pub(crate) fn deactivate(tool: String, _doc: &Document) -> Result<(), String> {
         }
         box_select::ID => box_select::deactivate(),
         crop_box::ID => crop_box::deactivate(),
+        face_tool::ID => face_tool::deactivate()?,
         _ => {}
     }
     Ok(())
@@ -310,6 +326,9 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result
     }
     if tool == floor::ID {
         return floor::picked(pick);
+    }
+    if tool == face_tool::ID {
+        return face_tool::picked(pick);
     }
     if tool != "tape" {
         return Err(format!("no picks for {tool}"));
@@ -445,6 +464,7 @@ fn erase(input: &InputEvent) -> Result<(), String> {
             let step = stroke(&ScreenShape::Capsule((at, at, radius)), SelectionMode::Set)?;
             step.begin();
             step.for_tool();
+            step.with_faces();
             // What the stroke hits shows red until it's let go, and erased.
             let red = step.preview()?;
             red.set_color(Some((1.0, 0.15, 0.1)))?;
