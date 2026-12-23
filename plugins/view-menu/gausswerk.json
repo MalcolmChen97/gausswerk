@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.view-menu",
+  "version": "0.1.0",
+  "name": "View Menu",
+  "description": "The View menu's camera moves and toggles, with their keys.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

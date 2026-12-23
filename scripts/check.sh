@@ -65,7 +65,7 @@ step "Tests, the guests in plugins/" test_guests
 # Linux-only dependencies (Wayland's window decorations, say) that a Windows or
 # macOS build never compiles, as CI does. A check, not clippy, and without the
 # default features: it builds no C, so it needs no Linux compiler, which
-# wasmtime (the sandbox the built-in Measure and Scene run in) does. The Linux-only
+# wasmtime (the sandbox the built-in Measure, say, runs in) does. The Linux-only
 # dependencies are the window's, there either way. CI runs on Linux, so it has
 # no step for this.
 if [ "$(uname -s)" != Linux ]; then

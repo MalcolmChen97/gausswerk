@@ -1993,7 +1993,6 @@ dependencies = [
  "gw-plugin-similar",
  "gw-plugin-splats-to-mesh",
  "gw-plugin-transform",
- "gw-plugin-view-menu",
  "gw-plugin-wasm",
  "gw-render",
  "gw-session",
@@ -2603,13 +2602,6 @@ version = "0.8.0"
 dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
-]
-
-[[package]]
-name = "gw-plugin-view-menu"
-version = "0.8.0"
-dependencies = [
- "gw-plugin-api",
 ]
 
 [[package]]

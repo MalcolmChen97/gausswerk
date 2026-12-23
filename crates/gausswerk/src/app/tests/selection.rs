@@ -977,6 +977,7 @@ fn clicking_selects_the_splat_seen_then_the_ones_behind() {
     assert_eq!(selected(&harness), 0);
     // With rings, the nearest ring around the click comes first.
     key(&mut harness, Key::O, Modifiers::NONE);
+    settle_plugins(&mut harness);
     click_at(&mut harness, at);
     assert!(only(&harness, order[0]));
     // A drag is a box again: all three.

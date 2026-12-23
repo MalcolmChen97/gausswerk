@@ -436,7 +436,7 @@ say what it waits for ("Select some splats first."). `run` runs it. Besides plai
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
   `clipboard` (`crates/plugins/clipboard`).
-- **On/off settings**: `checked` draws a checkbox (`crates/plugins/view-menu`).
+- **On/off settings**: `checked` draws a checkbox (`Some` of whether it's on).
 - **Submenus**: `submenu`, such as View → Standard Views.
 - **More keys**: `alt_shortcuts`, for other platforms' habits (Backspace for Delete).
 - **A name that changes**: `about` borrows its `name` and `description` through `&self`; `refresh(&mut self)`,
@@ -444,13 +444,13 @@ say what it waits for ("Select some splats first."). `run` runs it. Besides plai
   `&self` can't read (a channel, say).
 - **Selection bar**: `selection_bar` gives it a button (an icon, maybe a label) in the bar
   at the bottom of the viewport while anything is selected, and the viewport's right-click
-  menu lists it (Hide, Delete and Frame Selection are, from `crates/plugins/edit-menu` and
-  `view-menu`).
+  menu lists it (Hide and Delete are, from `crates/plugins/edit-menu`).
 - **On the tools rail**: `role` puts it in that role's group, after the tools, with its `icon`,
   for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
   makes it the active object, whose section and handles do the rest).
 
-The built-in Edit and View menus are menu items too (`crates/plugins/edit-menu`, `view-menu`).
+The built-in Edit and View menus are menu items too (`crates/plugins/edit-menu`, and
+`plugins/view-menu`, a sandboxed one).
 
 ### Frame hooks
 
@@ -1183,7 +1183,8 @@ file's `plugin` world), as a component in another language with WIT tools would 
 is the app's own Measure tool and its Measurement section, built into the app:
 a whole tool on the SDK, with surface picks and fits, sections with handles and labels in
 the scene. `plugins/scene` is the Scene's Units and Up Axis sections, built in the same way
-and short enough to read first. None is part of the workspace. Build and run the example:
+and short enough to read first, and `plugins/view-menu` the View menu's camera moves and
+toggles. None is part of the workspace. Build and run the example:
 
 ```sh
 rustup target add wasm32-wasip2

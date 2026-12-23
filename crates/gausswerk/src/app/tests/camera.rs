@@ -266,6 +266,13 @@ fn real_scene_walk() {
     harness.step();
 }
 
+/// Presses a key of the View menu's, and waits for what its plugin, a
+/// sandboxed one, does of it.
+fn view_key(harness: &mut Harness<'_, GausswerkApp>, pressed: Key, modifiers: Modifiers) {
+    key(harness, pressed, modifiers);
+    settle_plugins(harness);
+}
+
 /// F frames the selection, or the scene when nothing is selected; Home and
 /// Shift+F always the scene.
 #[test]
@@ -275,7 +282,7 @@ fn f_frames_the_selection_and_home_the_scene() {
         // Look from elsewhere first, so framing has something to do.
         harness.state_mut().camera.distance *= 3.0;
         harness.state_mut().camera.target += glam::Vec3::X;
-        key(harness, key_, modifiers);
+        view_key(harness, key_, modifiers);
         let camera = &harness.state().camera;
         (camera.target, camera.distance)
     };
@@ -498,7 +505,7 @@ fn orthographic_views_and_standard_views() {
     // The grid faces the camera in the target's plane, so switching keeps it
     // the same size on screen.
     let perspective = lit_pixels(&mut harness);
-    key(&mut harness, Key::Num5, Modifiers::NONE);
+    view_key(&mut harness, Key::Num5, Modifiers::NONE);
     assert_eq!(harness.state().camera.projection, Projection::Orthographic);
     let ortho = lit_pixels(&mut harness);
     shot(&mut harness, "ortho");
@@ -528,14 +535,34 @@ fn orthographic_views_and_standard_views() {
     assert_eq!((camera.yaw, camera.pitch), (yaw, pitch));
 
     // Blender's number keys: 7 = top, Ctrl+1 = back; 5 switches back.
-    key(&mut harness, Key::Num7, Modifiers::NONE);
+    view_key(&mut harness, Key::Num7, Modifiers::NONE);
     let camera = &harness.state().camera;
     assert_eq!(camera.pitch, std::f32::consts::FRAC_PI_2);
-    key(&mut harness, Key::Num1, Modifiers::COMMAND);
+    view_key(&mut harness, Key::Num1, Modifiers::COMMAND);
     let camera = &harness.state().camera;
     assert_eq!((camera.yaw, camera.pitch), (std::f32::consts::PI, 0.0));
-    key(&mut harness, Key::Num5, Modifiers::NONE);
+    view_key(&mut harness, Key::Num5, Modifiers::NONE);
     assert_eq!(harness.state().camera.projection, Projection::Perspective);
+}
+
+/// The View menu's toggles say what the view bar's do: its plugin is
+/// sandboxed, so it can't share the texts.
+#[test]
+fn the_view_menus_toggles_say_what_the_view_bars_do() {
+    use gw_plugin_api::ViewSettings;
+    let mut harness = or_skip!(harness());
+    let registry = &mut harness.state_mut().registry;
+    for (name, help) in [
+        ("Mip-Splatting Filter", ViewSettings::MIP_FILTER_HELP),
+        ("Splat Rings", ViewSettings::RINGS_HELP),
+    ] {
+        let items = registry.menu_items_mut().iter();
+        let said: Vec<_> = (items.map(|m| m.about()))
+            .filter(|about| about.name == name)
+            .map(|about| about.description)
+            .collect();
+        assert_eq!(said, [help]);
+    }
 }
 
 /// The view keys and toggles are View menu items (the View Menu plugin):
@@ -547,7 +574,7 @@ fn view_menu_items_and_their_keys() {
     // F frames the scene (the grid, around the origin).
     harness.state_mut().camera.target += glam::Vec3::new(5.0, 0.0, 0.0);
     harness.step();
-    key(&mut harness, Key::F, Modifiers::NONE);
+    view_key(&mut harness, Key::F, Modifiers::NONE);
     let target = harness.state().camera.target;
     assert!(target.length() < 0.1, "{target}");
 
@@ -555,7 +582,7 @@ fn view_menu_items_and_their_keys() {
     harness.get_by_label("View").click();
     harness.run_steps(2);
     harness.get_by_label("Mip-Splatting Filter (M)").click();
-    harness.step();
+    settle_plugins(&mut harness);
     assert!(harness.state().session.shared.view_settings.mip_filter);
     // (Like any click in a menu, it closes the menu.)
     harness.get_by_label("View").click();
@@ -566,7 +593,7 @@ fn view_menu_items_and_their_keys() {
         .last()
         .unwrap()
         .click();
-    harness.step();
+    settle_plugins(&mut harness);
     assert_eq!(harness.state().camera.projection, Projection::Orthographic);
 
     // The standard views are in a submenu.
@@ -577,7 +604,7 @@ fn view_menu_items_and_their_keys() {
     harness.run_steps(2);
     // (A button's label includes its shortcut.)
     harness.get_by_label_contains("Top").click();
-    harness.step();
+    settle_plugins(&mut harness);
     assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
     key(&mut harness, Key::Escape, Modifiers::NONE);
 
@@ -592,11 +619,11 @@ fn view_menu_items_and_their_keys() {
     harness.event(Event::PointerMoved(center));
     harness.event(right(true));
     harness.step();
-    key(&mut harness, Key::Num1, Modifiers::NONE);
+    view_key(&mut harness, Key::Num1, Modifiers::NONE);
     assert_eq!(harness.state().camera.pitch, std::f32::consts::FRAC_PI_2);
     harness.event(right(false));
     harness.step();
-    key(&mut harness, Key::Num1, Modifiers::NONE);
+    view_key(&mut harness, Key::Num1, Modifiers::NONE);
     assert_eq!(harness.state().camera.pitch, 0.0, "front, once landed");
 }
 

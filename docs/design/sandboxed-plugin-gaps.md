@@ -10,15 +10,15 @@ one to close, or to give the sandbox as the reason for. "Where to start" has the
 
 ## The finding
 
-Measure and Scene are written against it: `plugins/measure` and `plugins/scene`, sandboxed
-plugins built into the app (what they needed is below). Of the plugins in
+Measure, Scene and the View menu are written against it: `plugins/measure`, `plugins/scene`
+and `plugins/view-menu`, sandboxed plugins built into the app (what they needed is below). Of the plugins in
 `crates/plugins/` only Crop could be, with the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions/wit.rs` lists with what they wait for.
 
 The table below measures the contract; it isn't a plan to port them all. Small built-ins are
-ported to prove a seam (Measure and Scene, then the View menu); the others stay compiled in,
+ported to prove a seam (Measure, Scene and the View menu); the others stay compiled in,
 on every core and the document itself.
 
 One more holds for every plugin: `gw-plugin-kit` is on egui, so a guest can't use it.
@@ -35,7 +35,6 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | Plugin | What stops it | Rating |
 |---|---|---|
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
-| view-menu | Nothing | |
 | transform | The transform target (pivot, axes, selected faces); soft selection and the shared orientation | additive |
 | fill | The transform target's axes; `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
@@ -79,6 +78,13 @@ No reads or edits, only looks: keywords (`set-keywords`), values laid out as the
 panels' are, with a tooltip per option (`widget.set-option-hints`) and a reset at the line's
 end (`widget.set-reset`, `event.reset`), explanations in small text (`ui.note`), and a
 greyed-out panel saying why. The exported interfaces lacked nothing.
+
+## What the View menu's port needed
+
+The view's settings by name (`app-control.view-setting`, `set-view-setting`), and of its
+menu items keys, groups, a selection bar button, a check mark that follows a setting
+(`set-checked-by`) and running while edits can't be made (`set-view-only`). A key's effect
+comes a frame or two after it's pressed, once the plugin's thread has answered.
 
 ## Keeping seams general
 
