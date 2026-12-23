@@ -1,5 +1,7 @@
 /target
 dist/
+# JetBrains IDEs' project settings.
+.idea/
 *.ply
 *.splat
 *.ksplat
