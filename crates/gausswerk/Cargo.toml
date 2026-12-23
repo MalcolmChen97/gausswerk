@@ -12,10 +12,11 @@ default = ["builtin-plugins"]
 # (`crates/plugins/`), or a sandboxed plugin built into the app (Measure),
 # written against the plugin API or the WIT contract only, as a third
 # party's would be. A plugin's feature is its crate's name, the optional
-# dependency's own, and build.rs registers each one that's on (a test in
-# `src/app/plugins.rs` says what a new one lacks). `--no-default-features`
-# builds the bare app, which shows that it doesn't depend on any of them;
-# add some back with e.g. `--features gw-plugin-layers,gw-plugin-formats`.
+# dependency's own, and build.rs registers each one that's on. The plugins'
+# lines in this file are made from their folders by scripts/sync.sh, or by the
+# tests. `--no-default-features` builds the bare app, which shows that it
+# doesn't depend on any of them; add some back with e.g.
+# `--features gw-plugin-layers,gw-plugin-formats`.
 builtin-plugins = [
     "gw-plugin-align",
     "gw-plugin-attributes",

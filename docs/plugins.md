@@ -127,8 +127,8 @@ To load it in this repository (or see [In a repository of your own](#in-a-reposi
    ```
    Its name is its feature: the app's build script registers each `gw-plugin-*` crate
    whose feature is on. Crates in `crates/plugins/` are workspace members already; a
-   built-in one is also listed in the app's default `builtin-plugins` (a test says what
-   one lacks).
+   built-in one is also listed in the app's default `builtin-plugins`. In this repository
+   `scripts/sync.sh` writes both lines (as does `cargo test`, failing once to say so).
 
 Then `cargo run --features gw-plugin-my-plugin`. Help → Plugins lists what each plugin added.
 

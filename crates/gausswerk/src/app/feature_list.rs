@@ -2,7 +2,8 @@
 //! built-in plugins say of themselves (each `about()`'s `help`, or its
 //! `description`), so it can't fall behind them. `scripts/sync.sh` writes
 //! it, and so does the test here that finds it stale. Also the ids
-//! of the built-in tools, panels and menu items, which stay.
+//! of the built-in tools, panels and menu items, which stay, and the app's
+//! Cargo.toml's lines for the built-in plugins, made from their folders.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -293,6 +294,101 @@ fn built_in_ids_stay() {
     );
     let all: String = ids.iter().map(|id| format!("{id}\n")).collect();
     keep(FILE, &all);
+}
+
+/// `text` with its lines that `listed` picks, which are together, replaced by
+/// `lines`: kept as they are where one starts as a new one does, up to its `=`.
+fn relisted(text: &str, listed: impl Fn(&str) -> bool, lines: Vec<String>) -> String {
+    let key = |line: &str| line.split('=').next().unwrap_or("").trim().to_owned();
+    let old: Vec<&str> = text.lines().filter(|l| listed(l)).collect();
+    let at = (text.lines().position(&listed)).expect("a plugin to list the others beside");
+    let mut out: Vec<String> = text
+        .lines()
+        .filter(|l| !listed(l))
+        .map(str::to_owned)
+        .collect();
+    let new = lines.into_iter().map(|line| {
+        let kept = old.iter().find(|l| key(l) == key(&line));
+        kept.map_or(line, |l| l.to_string())
+    });
+    out.splice(at..at, new);
+    out.join("\n") + "\n"
+}
+
+/// Each built-in plugin is a feature of the app, `gw-plugin-<name>`, on
+/// in the default `builtin-plugins`, which build.rs registers: a plugin
+/// crate (`crates/plugins/<name>`) as an optional dependency, a sandboxed
+/// plugin built into the app (a `plugins/<name>` whose Cargo.toml says
+/// `built-in = true`) as a feature turning on the sandbox. The app's
+/// Cargo.toml has these lines made from the folders.
+#[test]
+fn every_built_in_plugin_is_a_feature() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // The folders in `dir` whose Cargo.toml has the line `has` makes of their name.
+    let folders = |dir: &str, has: &dyn Fn(&str) -> String| -> (BTreeSet<String>, Vec<String>) {
+        let (mut with, mut without) = (BTreeSet::new(), Vec::new());
+        for entry in std::fs::read_dir(root.join(dir)).expect(dir) {
+            let path = entry.expect("a folder's entry").path();
+            let Ok(manifest) = std::fs::read_to_string(path.join("Cargo.toml")) else {
+                continue;
+            };
+            let name = path.file_name().and_then(|n| n.to_str()).expect("a name");
+            let line = has(name);
+            if manifest.lines().any(|l| l.trim() == line) {
+                with.insert(name.to_owned());
+            } else {
+                without.push(name.to_owned());
+            }
+        }
+        (with, without)
+    };
+    let (crates, misnamed) = folders("crates/plugins", &|name| {
+        format!("name = \"gw-plugin-{name}\"")
+    });
+    assert!(
+        misnamed.is_empty(),
+        "crates/plugins/<name> is named gw-plugin-<name>: its feature, which build.rs registers \
+         by that prefix: {misnamed:?}"
+    );
+    let (guests, _) = folders("plugins", &|_| "built-in = true".into());
+    for name in &guests {
+        // The app embeds it, so it wouldn't compile with the feature alone.
+        let component = root.join(format!("crates/gausswerk/plugins/{name}.wasm"));
+        assert!(
+            component.exists(),
+            "plugins/{name} isn't built into the app yet: run scripts/sync.sh"
+        );
+    }
+
+    const FILE: &str = "crates/gausswerk/Cargo.toml";
+    let manifest = std::fs::read_to_string(root.join(FILE)).expect("the app's Cargo.toml");
+    let features = (crates.union(&guests))
+        .map(|name| format!("    \"gw-plugin-{name}\","))
+        .collect();
+    let made = relisted(
+        &manifest,
+        |l| l.starts_with("    \"gw-plugin-") && l.ends_with("\","),
+        features,
+    );
+    let sandboxed = (guests.iter())
+        .map(|name| format!("gw-plugin-{name} = [\"wasm-plugins\"]"))
+        .collect();
+    let made = relisted(
+        &made,
+        |l| l.starts_with("gw-plugin-") && l.ends_with("= [\"wasm-plugins\"]"),
+        sandboxed,
+    );
+    let dependencies = (crates.iter())
+        .map(|name| {
+            format!("gw-plugin-{name} = {{ path = \"../plugins/{name}\", optional = true }}")
+        })
+        .collect();
+    let made = relisted(
+        &made,
+        |l| l.starts_with("gw-plugin-") && l.contains("path = \"../plugins/"),
+        dependencies,
+    );
+    keep(FILE, &made);
 }
 
 /// Every built-in tool, panel and menu item says what it does, in a

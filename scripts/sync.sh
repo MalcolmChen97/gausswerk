@@ -14,6 +14,10 @@
 #   contract takes and gives by strings, made from the host's tables by a test of
 #   gw-plugin-wasm's (`src/names.rs`).
 #   Before the built-in plugins, whose sources include it.
+# - `crates/gausswerk/Cargo.toml`'s lines for the built-in plugins, a feature each, made from
+#   their folders (`crates/plugins/`, and `plugins/` for the sandboxed ones) by a test of the
+#   app's (`src/app/feature_list.rs`). After the sandboxed ones are built, as the app embeds
+#   each whose feature is on, and before what's read from the plugins.
 # - `crates/gausswerk/built_in_ids.txt`, the ids of the built-in tools, panels and menu
 #   items, which stay: a test of the app's (`src/app/feature_list.rs`) adds new ones, and
 #   fails for one that's gone (a line is taken out by hand when its item is removed). The
@@ -96,6 +100,12 @@ names() {
   echo "sync: made crates/gw-plugin-wasm/wit/names.txt"
 }
 
+plugins() {
+  GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
+    feature_list::every_built_in_plugin_is_a_feature >/dev/null
+  echo "sync: made crates/gausswerk/Cargo.toml's list of plugins"
+}
+
 features() {
   GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
     feature_list::features_md_is_made_from_the_plugins >/dev/null
@@ -137,6 +147,7 @@ else
   # built components.
   names
   built_in
+  plugins
   ids
   features
   licenses
