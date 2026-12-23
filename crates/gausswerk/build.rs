@@ -46,6 +46,10 @@ fn plugins() {
     let var =
         |key: &str| std::env::var(key).unwrap_or_else(|_| panic!("{key} is set for build scripts"));
     let here = PathBuf::from(var("CARGO_MANIFEST_DIR"));
+    // A plugin crate that becomes a sandboxed plugin keeps its feature's name, so
+    // the features alone don't tell Cargo to run this again: the dependency
+    // it loses here does.
+    println!("cargo:rerun-if-changed=Cargo.toml");
     let mut names: Vec<String> = std::env::vars()
         .filter_map(|(key, _)| Some(key.strip_prefix("CARGO_FEATURE_GW_PLUGIN_")?.to_lowercase()))
         .collect();

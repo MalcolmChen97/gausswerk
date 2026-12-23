@@ -42,9 +42,10 @@ only.
   for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
   commands do; Unhide All and Unlock All are greyed out when it has nothing hidden or locked.
-- **Measure runs sandboxed**: the Measure tool and the Measurement section are a
-  WebAssembly plugin built into the app (`plugins/measure`), written against the plugin
-  contract as anyone's would be, so the default build includes the sandbox. Its labels follow
+- **Measure and Scene run sandboxed**: the Measure tool and the Measurement section, and the
+  Scene's Units and Up Axis sections, are WebAssembly plugins built into the app
+  (`plugins/measure`, `plugins/scene`), written against the plugin contract as anyone's would
+  be, so the default build includes the sandbox. Measure's labels follow
   the camera as before; Fit area, Axis legs and Units only sit in the options bar rather than
   under More.
 - The Scene's Units section is the new Scene plugin's (feature `gw-plugin-scene`), the Scene

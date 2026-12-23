@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.scene",
+  "version": "0.1.0",
+  "name": "Scene",
+  "description": "The scene's own properties: its real-world units and which way is up.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

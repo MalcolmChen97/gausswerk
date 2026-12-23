@@ -45,10 +45,11 @@ builtin-plugins = [
     "gw-plugin-transform",
     "gw-plugin-view-menu",
 ]
-# A sandboxed plugin built into the app (`plugins/measure`, built by
-# scripts/sync.sh into `plugins/measure.wasm`), named as a plugin crate
-# would be, and on with the sandbox it runs in.
+# The sandboxed plugins built into the app (`plugins/measure` at the
+# workspace's root, built by scripts/sync.sh into `plugins/measure.wasm`
+# here), named as plugin crates would be, and on with the sandbox they run in.
 gw-plugin-measure = ["wasm-plugins"]
+gw-plugin-scene = ["wasm-plugins"]
 # Loads sandboxed plugins (WebAssembly components) at start-up: from a folder
 # on the desktop, from the browser's storage for the site on the web (which
 # adds the engine, wcmp, to the bundle). See "Sandboxed plugins" in
@@ -94,7 +95,6 @@ gw-plugin-outer-shell = { path = "../plugins/outer-shell", optional = true }
 gw-plugin-output = { path = "../plugins/output", optional = true }
 gw-plugin-paint = { path = "../plugins/paint", optional = true }
 gw-plugin-primitives = { path = "../plugins/primitives", optional = true }
-gw-plugin-scene = { path = "../plugins/scene", optional = true }
 gw-plugin-select = { path = "../plugins/select", optional = true }
 gw-plugin-similar = { path = "../plugins/similar", optional = true }
 gw-plugin-splats-to-mesh = { path = "../plugins/splats-to-mesh", optional = true }

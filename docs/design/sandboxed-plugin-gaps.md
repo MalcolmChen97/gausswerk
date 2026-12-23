@@ -1,8 +1,7 @@
 # Design note: what sandboxed plugins can't do yet
 
 What stops each built-in plugin from being written as a sandboxed one against contract
-0.3.0, which isn't released: until it is, its shapes can change, and "Before 0.3.0 is
-released" lists those to settle. How sandboxed plugins work is in `gw-plugin-wasm`'s crate
+0.3.0, which isn't released: until it is, its shapes can change. How sandboxed plugins work is in `gw-plugin-wasm`'s crate
 docs.
 
 They're a main way for others to extend the app, whose users then needn't build or download
@@ -11,15 +10,15 @@ one to close, or to give the sandbox as the reason for. "Where to start" has the
 
 ## The finding
 
-Measure is written against it: `plugins/measure`, a sandboxed plugin built into the app
-(what it needed is below). Of the plugins in `crates/plugins/`, Scene comes close; none of
-the others can be, with the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+Measure and Scene are written against it: `plugins/measure` and `plugins/scene`, sandboxed
+plugins built into the app (what they needed is below). None of the plugins in
+`crates/plugins/` can be, with the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions/wit.rs` lists with what they wait for.
 
 The table below measures the contract; it isn't a plan to port them all. Small built-ins are
-ported to prove a seam (Measure, then Scene and the View menu); the others stay compiled in,
+ported to prove a seam (Measure and Scene, then the View menu); the others stay compiled in,
 on every core and the document itself.
 
 One more holds for every plugin: `gw-plugin-kit` is on egui, so a guest can't use it.
@@ -35,7 +34,6 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 
 | Plugin | What stops it | Rating |
 |---|---|---|
-| scene | Its sections' keywords; saying why edits can't be made (`why_no_edit`); a tooltip per option of a `choice` | additive |
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
 | view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
 | crop | Reading and setting a layer's crop, previewed while dragged | additive |
@@ -75,6 +73,13 @@ so the tool's options show what it measured.
 
 Set length checks the layers' transforms itself, as the
 app refuses a move that leaves one uninvertible only after the call.
+
+## What Scene's port needed
+
+No reads or edits, only looks: keywords (`set-keywords`), values laid out as the built-in
+panels' are, with a tooltip per option (`widget.set-option-hints`) and a reset at the line's
+end (`widget.set-reset`, `event.reset`), explanations in small text (`ui.note`), and a
+greyed-out panel saying why. The exported interfaces lacked nothing.
 
 ## Keeping seams general
 
@@ -207,16 +212,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 - A job's progress and cancel show in its panel only when a command's `run-action` started it;
   another panel's, in the top bar.
 
-## Before 0.3.0 is released
-
-The release waits for Scene, ported to a sandboxed plugin (`plugins/scene`): the port may find
-something an exported interface lacks, and those can't gain a function or an argument
-afterwards, nor a function change what it does. What the port finds missing elsewhere is
-additive.
-
 ## Where to start
-
-After Scene is ported:
 
 1. The step kept open, with crops by shape name: crop, transform, the lattice's apply on
    leaving, most of layers.

@@ -294,13 +294,16 @@ fn the_units_section_shows_and_clears_the_scale() {
     let set = Edit::SetUnits {
         per_meter: Some(2.0),
     };
-    make_edit(&mut harness, "Set Units", set);
-    harness.step();
-    harness.get_by_label("1 unit = 50.0 cm");
-    harness.get_by_label("Reset Units section").click();
-    harness.step();
-    assert_eq!(doc(&harness).units_per_meter(), None);
-    harness.get_by_label("Not set");
+    // The section's reset, then the value's own.
+    for reset in ["Reset Units section", "Reset Units per meter"] {
+        make_edit(&mut harness, "Set Units", set.clone());
+        settle_plugins(&mut harness);
+        harness.get_by_label("1 unit = 50.0 cm");
+        harness.get_by_label(reset).click();
+        settle_plugins(&mut harness);
+        assert_eq!(doc(&harness).units_per_meter(), None, "{reset}");
+        harness.get_by_label("Not set");
+    }
 }
 
 #[test]
