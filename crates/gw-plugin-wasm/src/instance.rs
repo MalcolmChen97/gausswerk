@@ -102,7 +102,7 @@ pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> Sta
         #[cfg(not(wcmp))]
         limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
         file: Default::default(),
-        mesh: Default::default(),
+        builders: crate::mesh::builder::Room::new(limits.host_memory),
         files: Default::default(),
         job: crate::job::JobState::new(jobs),
         edit: crate::edit::EditState::new(limits.host_memory),
@@ -182,21 +182,17 @@ impl Template {
         })
     }
 
-    /// As [`Self::file_call`], for mesh formats: `setup` readies the store
-    /// for `f`, and `take` takes what it made.
+    /// Calls `f` with a fresh instance's `formats` exports, as
+    /// [`Self::file_call`], for what `f` returns.
     #[cfg(not(wcmp))]
     pub(crate) fn mesh_call<R>(
         &self,
-        setup: impl FnOnce(&mut State),
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult,
-        take: impl FnOnce(&mut State) -> R,
+        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult<R>,
     ) -> Result<R, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
         self.fresh_call(|store, instance| {
-            setup(store.data_mut());
             let guest = indices.load(&mut *store, instance)?;
-            let result = f(&guest, store)?;
-            Ok(result.map(|()| take(store.data_mut())))
+            f(&guest, store)
         })
     }
 

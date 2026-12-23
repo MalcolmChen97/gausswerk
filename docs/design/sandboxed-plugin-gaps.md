@@ -12,7 +12,8 @@ one to close, or to give the sandbox as the reason for. "Where to start" has the
 
 Measure, Scene and the View menu are written against it: `plugins/measure`, `plugins/scene`
 and `plugins/view-menu`, sandboxed plugins built into the app (what they needed is below). Of the plugins in
-`crates/plugins/` only Crop could be, with the same behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
+`crates/plugins/`, Crop and those with nothing known to stop them below could be, with the same
+behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
 `editing` has a function for every `gw_core::Edit` kind but those
 `app/conventions/wit.rs` lists with what they wait for.
@@ -36,8 +37,8 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 |---|---|---|
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
 | transform | Setting the shared orientation and soft selection, turning the local axes | additive |
-| fill | `add-layer` with a layer transform | additive |
-| primitives | As fill; making a mesh layer | additive |
+| fill | Nothing known | |
+| primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
@@ -52,7 +53,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
-| splats-to-mesh | Making a mesh layer; depth views on the GPU; the capture and its priors | design |
+| splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
 | outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
 | output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
@@ -118,25 +119,24 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### General as proposed
 
-1. **Mesh layers:** `document.mesh-scene(layer)`, a `mesh-builder` for new layers, a
-   node's visibility and transform; then faces, hit by strokes and picks, selected,
-   tinted in a preview. Design. Users: layers, outer-shell, primitives, mesh-to-splats,
-   splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard and level.
-2. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
-3. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
-4. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
+1. **Mesh layers:** `document.mesh-scene(layer)`, a node's visibility and transform; then
+   faces, hit by strokes and picks, selected, tinted in a preview (new layers are
+   `editing.add-mesh-layer`'s). Users: layers, outer-shell, mesh-to-splats, and the mesh
+   halves of edit-menu, paint, clipboard and level.
+2. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
+3. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
-5. **GPU views** of the splats from given cameras, color or depth, as a job
+4. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-6. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+5. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-7. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
+6. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
    nothing), the depth limit and the splat behind on a repeated click, a `set-option`
    that answers and can edit, and a letter shared by several tools. Additive. Users:
    select, similar, paint, transform, lattice, align.
-8. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
+7. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
    snapping, dragged handle, several targets and the shared Global / Local setting;
    pressure, tilt and scroll on `input-event`. Additive.
 

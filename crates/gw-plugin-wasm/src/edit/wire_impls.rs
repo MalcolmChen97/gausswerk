@@ -59,7 +59,7 @@ wire!(enum SelectionMode { 0 Set, 1 Add, 2 Subtract, 3 Intersect });
 wire!(struct SplatValues {
     positions, scales, rotations, opacities, sh_dc, sh_rest, sh_rest_count,
 });
-wire!(enum NewLayer { 0 Splats(cloud); else "`editing` adds no such layer" });
+wire!(enum NewLayer { 0 Splats(cloud), 1 Mesh(scene) });
 wire!(enum LayerChange {
     0 Visible(visible),
     1 Name(name),

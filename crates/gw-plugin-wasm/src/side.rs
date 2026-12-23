@@ -237,7 +237,6 @@ pub(crate) fn call<R>(
 pub(crate) fn afresh(state: &mut State, fresh: State) {
     let State {
         file,
-        mesh,
         files,
         job,
         edit,
@@ -245,7 +244,6 @@ pub(crate) fn afresh(state: &mut State, fresh: State) {
         ..
     } = fresh;
     state.file = file;
-    state.mesh = mesh;
     state.files = files;
     state.job = job;
     state.edit = edit;

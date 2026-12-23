@@ -45,6 +45,7 @@ mod limits;
 mod loading;
 mod looking;
 mod menus;
+mod mesh_layers;
 mod meshes;
 mod panels;
 mod previews;
@@ -261,6 +262,24 @@ fn run_in_app(registry: &mut Registry, label: &str, doc: &Document) -> Option<Ve
         });
     }
     ran.then_some(actions)
+}
+
+/// Runs the menu item `label` as `looking` has it, for what it leaves. The
+/// frame before has the plugin told of it, as in the app.
+fn run_looking(label: &str, doc: &Document, looking: &Looking) -> Option<Vec<ToolAction>> {
+    let mut registry = Registry::default();
+    registry.register(load(limits())?);
+    let mut actions = Vec::new();
+    let mut view = ViewSettings::default();
+    for run in [false, true, false] {
+        with_view_context(doc, looking.clone(), &mut view, &mut actions, |mut ctx| {
+            if run {
+                menus::menu_item(&mut registry, label).run(&mut ctx);
+            }
+            frame_hooks_alone(&mut registry, &mut ctx);
+        });
+    }
+    Some(actions)
 }
 
 /// Ends a frame as the app does: calls the frame hooks (which do the

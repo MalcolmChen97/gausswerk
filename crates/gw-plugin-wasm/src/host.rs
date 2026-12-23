@@ -23,7 +23,7 @@ use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
-use crate::mesh::MeshState;
+use crate::mesh::builder::Room;
 use crate::seen::Seen;
 use crate::settings::layer::LayerSettings;
 use crate::tool::ToolState;
@@ -384,8 +384,8 @@ pub(crate) struct State {
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).
     pub file: FileState,
-    /// What a mesh format's call reads into or writes (see `mesh.rs`).
-    pub mesh: MeshState,
+    /// The room for the scenes of meshes it builds (see `mesh/builder.rs`).
+    pub builders: Room,
     /// The files a mesh format's read may fetch (see `files.rs`).
     pub files: Files,
     /// A job asked for, or the one running (see `job.rs`).

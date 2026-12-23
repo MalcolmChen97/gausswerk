@@ -5,7 +5,7 @@
 use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{
-    Paint, StateChange, add_layer, change_states, deform, duplicate_layer, merge_splats,
+    NewLayer, Paint, StateChange, add_layer, change_states, deform, duplicate_layer, merge_splats,
     move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_setting,
     set_layer_transform, set_splats, set_units, set_up_axis,
 };
@@ -105,7 +105,7 @@ pub fn add_axes() -> Result<(), String> {
             splats.colors.extend(c);
         }
     }
-    add_layer("Axes", &splats, false, "Add Axis Splats")?;
+    add_layer(&NewLayer::new("Axes"), &splats, false, "Add Axis Splats")?;
     app_control::status(&format!("{} splats added", 3 * PER_AXIS))
 }
 

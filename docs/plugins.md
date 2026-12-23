@@ -1118,7 +1118,7 @@ ones, or a layer's.
   the GPU how bright they are and plots that, and its buttons select or delete them by a
   mask.
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
-  `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
+  `merge-splats`, `add-layer` and `add-mesh-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name` and `-transform`,
   `set-layer-setting` (its color and lighting by name, read with the layer's `setting`),
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `set-layer-crop` (its volumes, read with
@@ -1137,6 +1137,11 @@ ones, or a layer's.
   `cancel` takes its edits back. The Layers panel lists the layers as the app's Layers
   panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
   Apply Crop where a crop is on (the layer's `cropped`).
+- **New layers** (`mesh_layers.rs`, and Add Axis Splats in `edits.rs`): `add-layer` adds splats
+  and `add-mesh-layer` meshes, each as a `new-layer` says: a name, and where it is, its
+  settings and its crop if they're set. The meshes are built in a `mesh-builder` of the
+  plugin's own, with the functions a mesh format's read builds with: Add Pyramid's stands
+  where the camera looks.
 - **Previews** (Crop to Box in `crop_box.rs`, the Layers panel's Opacity in `layers.rs`):
   edits asked for while a preview is open (`open-preview`, a step's handle) are shown rather
   than made, until the tool or panel opens another or makes an edit: the app keeps showing

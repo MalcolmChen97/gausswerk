@@ -16,6 +16,7 @@
 
 mod checks;
 pub(crate) mod crop;
+pub(crate) mod new_layer;
 pub(crate) mod paint;
 pub(crate) mod state;
 #[cfg(wire)]
@@ -23,15 +24,16 @@ mod wire_impls;
 
 use gw_plugin_api::Message;
 use gw_plugin_api::glam::Mat4;
-use gw_plugin_api::gw_core::crop::{Crop, CropVolume};
+use gw_plugin_api::gw_core::crop::Crop;
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
-use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Splats as Which, Trs, UpAxis};
+use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Splats as Which, UpAxis};
 
 use self::checks::{
-    check_sh, checked, floats, into_cloud, rotation_from, rows_within, vector, within,
+    check_sh, checked, floats, into_cloud, placement, rotation_from, rows_within, vector, within,
 };
 use self::crop::CropVolumeCopy;
+use self::new_layer::LayerDraft;
 use self::paint::PaintSettings;
 use self::state::Step;
 pub(crate) use self::state::{
@@ -44,8 +46,9 @@ use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{
     Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
-use crate::engine::{self, HostResult, Resource};
+use crate::engine::{HostResult, Resource};
 use crate::host::{State, with_document};
+use crate::mesh::builder::Builder;
 use crate::registry::named;
 use crate::{Action, Shader};
 
@@ -133,7 +136,7 @@ impl Host for State {
 
     fn add_layer(
         &mut self,
-        name: String,
+        layer: Resource<LayerDraft>,
         splats: Splats,
         select: bool,
         label: String,
@@ -144,12 +147,27 @@ impl Host for State {
         }
         let sh = splats.sh_rest.len() / n;
         let values = check_sh(sh).and_then(|()| checked(splats, n, sh, true));
-        let edit = values.map(|values| Edit::AddLayer {
-            name,
-            content: NewLayer::Splats(into_cloud(values, n)),
-            settings: Vec::new(),
-            select,
+        let layer = self.layer_draft(&layer)?;
+        let edit = values.and_then(|values| {
+            let content = NewLayer::Splats(into_cloud(values, n));
+            layer.holding(content, select)
         });
+        self.keep(label, edit)
+    }
+
+    fn add_mesh_layer(
+        &mut self,
+        layer: Resource<LayerDraft>,
+        mesh: Resource<Builder>,
+        select: bool,
+        label: String,
+    ) -> HostResult {
+        let scene = self.table.delete(mesh)?.finish().scene;
+        if scene.stats().triangles == 0 {
+            return Ok(Err("no triangles to add".into()));
+        }
+        let layer = self.layer_draft(&layer)?;
+        let edit = layer.holding(NewLayer::Mesh(scene), select);
         self.keep(label, edit)
     }
 
@@ -217,14 +235,10 @@ impl Host for State {
         label: String,
     ) -> HostResult {
         self.layer_edit(layer, label, |layer| {
-            let trs = Trs {
-                translation: vector("translation", translation)?,
-                rotation: rotation_from(rotation)?,
-                scale: vector("scale", scale)?,
-            };
+            let placement = placement(translation, rotation, scale)?;
             Ok(Edit::ChangeLayer {
                 layer,
-                change: LayerChange::Transform(trs),
+                change: LayerChange::Transform(placement),
             })
         })
     }
@@ -264,10 +278,7 @@ impl Host for State {
         volumes: Vec<Resource<CropVolumeCopy>>,
         label: String,
     ) -> HostResult {
-        let volumes: Vec<CropVolume> = volumes
-            .iter()
-            .map(|volume| Ok(self.table.get(volume)?.0))
-            .collect::<engine::Result<_>>()?;
+        let volumes = self.crop_volumes(&volumes)?;
         if with_document(|doc| {
             doc.layer_facts()
                 .get(layer as usize)

@@ -120,7 +120,7 @@ impl Call {
             })?
             .map(Return::Bytes),
             Self::ReadMesh { format, path, data } => with_formats(side, |guest, store| {
-                crate::mesh::read_mesh_with(guest, store, &format, path.as_deref(), &data, room)
+                crate::mesh::read_mesh_with(guest, store, &format, path.as_deref(), data, room)
             })?
             // It has no splats: the contract's builder takes none.
             .map(|file| Return::Mesh(file.scene, file.left_out)),

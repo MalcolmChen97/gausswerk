@@ -19,6 +19,7 @@
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
 //! | `crop_box.rs` | Crop to Box | a command's result previewed until it's applied (`open-preview`), a layer's crop read and set |
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
+//! | `mesh_layers.rs` | Add Pyramid | a layer of meshes built in the plugin (`new-layer`, `mesh-builder`, `add-mesh-layer`) |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
@@ -47,6 +48,7 @@ mod isolated;
 mod layers;
 mod looking;
 mod menu;
+mod mesh_layers;
 mod meshes;
 mod misbehave;
 mod notes;

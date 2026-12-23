@@ -218,6 +218,7 @@ fn every_edit_has_its_wit_function() {
         ("Edit::Paint", "paint-splats"),
         ("Edit::Batch", "open-step"),
         ("NewLayer::Splats", "add-layer"),
+        ("NewLayer::Mesh", "add-mesh-layer"),
         // Settings by name.
         ("LayerChange::Adjust", "set-layer-setting"),
         ("LayerChange::ContactShadows", "set-layer-setting"),
@@ -233,7 +234,6 @@ fn every_edit_has_its_wit_function() {
         ("Edit::PaintFaces", MESHES),
         ("LayerChange::NodeVisible", MESHES),
         ("LayerChange::NodeTransform", MESHES),
-        ("NewLayer::Mesh", MESHES),
         (
             "Edit::RewriteSplats",
             "set-splats covers the selectable splats; no plugin has asked \

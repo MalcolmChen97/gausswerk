@@ -123,6 +123,11 @@ fn setting(name: &str) -> Option<Setting> {
     })
 }
 
+/// Whether only splat layers have setting `name`.
+pub(crate) fn splats_only(name: &str) -> bool {
+    setting(name).is_some_and(|s| s.splats_only)
+}
+
 /// Setting `name` of `settings`, if a layer of meshes (`meshes`) or of
 /// splats has it.
 pub(crate) fn get(settings: &LayerSettings, meshes: bool, name: &str) -> Option<SettingValue> {

@@ -1,11 +1,14 @@
+use std::sync::Arc;
+
 use gw_plugin_api::glam::{Quat, Vec3};
 #[cfg(wire)]
 use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::mesh::{Mesh, MeshScene, Primitive};
 use gw_plugin_api::gw_core::paint::Paint;
 #[cfg(wire)]
 use gw_plugin_api::gw_core::paint::PaintMode;
 #[cfg(wire)]
-use gw_plugin_api::gw_core::{ColorAdjust, ContactShadowSettings};
+use gw_plugin_api::gw_core::{ColorAdjust, ContactShadowSettings, Trs};
 use gw_plugin_api::gw_core::{
     Document, SelectionMode, SplatCloud, SplatState, SplatValues, StateChange as Change,
     assert_edit_undoes,
@@ -491,4 +494,62 @@ fn a_crops_volumes_are_checked() {
     assert_eq!(refused("cone", half), "no crop shape `cone`");
     assert!(refused("box", (1.0, 0.0, 1.0)).contains("scale of zero"));
     assert!(refused("box", (f32::NAN, 1.0, 1.0)).contains("finite"));
+}
+
+/// A scene of a triangle that two nodes show.
+fn triangle_twice() -> MeshScene {
+    let corners = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let primitive = Primitive::new(corners, None, vec![0, 1, 2], Arc::default());
+    let mut scene = MeshScene::single(Mesh::new("tri", vec![primitive]));
+    scene.nodes.push(scene.nodes[0].clone());
+    scene
+}
+
+/// What two nodes share counts once against the room, and the layer's crop
+/// and name count too.
+#[test]
+fn a_new_layer_of_meshes_counts_what_it_holds() {
+    let add = |scene| Edit::AddLayer {
+        name: "mesh".into(),
+        content: NewLayer::Mesh(scene),
+        settings: Vec::new(),
+        select: true,
+    };
+    // Three positions and normals, three indices, the name and the label.
+    let held = 3 * 12 * 2 + 3 * 4 + 4 + 3;
+    let push = |room| EditState::open_with(room).push("Add".into(), add(triangle_twice()));
+    assert_eq!(push(held), Ok(()));
+    assert!(push(held - 1).is_err());
+    assert_eq!(
+        assert_edit_undoes(&mut document(2), add(triangle_twice())),
+        Ok(true)
+    );
+}
+
+/// Meshes get new ids where they arrive, so what they hold is compared.
+#[cfg(wire)]
+#[test]
+fn a_new_layer_of_meshes_crosses_to_another_worker() {
+    use crate::wire::{decode, encode};
+
+    let edit = labeled(
+        "Add",
+        Edit::AddLayer {
+            name: "mesh".into(),
+            content: NewLayer::Mesh(triangle_twice()),
+            settings: vec![LayerChange::Relit(false)],
+            select: true,
+        },
+    );
+    let back: Labeled = decode(&encode(&edit)).unwrap();
+    let Edit::AddLayer {
+        content: NewLayer::Mesh(scene),
+        settings,
+        ..
+    } = back.edit
+    else {
+        panic!("another edit");
+    };
+    assert_eq!(scene.stats(), triangle_twice().stats());
+    assert_eq!(settings, [LayerChange::Relit(false)]);
 }

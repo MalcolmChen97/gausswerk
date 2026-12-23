@@ -4,7 +4,7 @@
 use gw_plugin_api::gw_core::Trs;
 use gw_plugin_api::gw_core::crop::{CropShape, CropVolume};
 
-use super::checks::{rotation_from, vector};
+use super::checks::placement;
 use crate::bindings::gausswerk::plugin::host::HostCropVolume;
 use crate::bindings::gausswerk::plugin::types::{Quaternion, Vector};
 use crate::engine::{self, HostResult, Resource};
@@ -34,18 +34,10 @@ fn placed(
     rotation: Quaternion,
     scale: Vector,
 ) -> Result<CropVolume, String> {
-    let volume = CropVolume {
-        volume: Trs {
-            translation: vector("translation", translation)?,
-            rotation: rotation_from(rotation)?,
-            scale: vector("scale", scale)?,
-        },
+    Ok(CropVolume {
+        volume: placement(translation, rotation, scale)?,
         ..volume
-    };
-    match volume.is_valid() {
-        true => Ok(volume),
-        false => Err("a crop volume with a scale of zero".into()),
-    }
+    })
 }
 
 /// The volume `make-crop-volume` makes, or why it can't.

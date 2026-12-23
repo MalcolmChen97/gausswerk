@@ -16,7 +16,7 @@ use gausswerk_plugin::host::SettingValue;
 use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
-use crate::{BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, looking, misbehave, scene};
+use crate::{BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, looking, mesh_layers, misbehave, scene};
 
 /// Splats fainter than this are "faint".
 const FAINT: f32 = 0.1;
@@ -37,7 +37,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 17] = [
+const ITEMS: [(&str, &str, &str, &str); 18] = [
     (
         "faint",
         "Select Faint Splats",
@@ -105,6 +105,12 @@ const ITEMS: [(&str, &str, &str, &str); 17] = [
         "Adds a layer of red, green and blue splats along the axes.",
     ),
     (
+        "pyramid",
+        "Add Pyramid",
+        names::menu::EDIT,
+        "Adds a layer with a pyramid where the camera looks, its faces selected.",
+    ),
+    (
         "soften",
         "Soften View-Dependent Color",
         names::menu::EDIT,
@@ -143,7 +149,7 @@ const ITEMS: [(&str, &str, &str, &str); 17] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 20] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 21] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -183,6 +189,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 20] = [
         "Light and Measure",
         names::menu::EDIT,
         "Keeps two measurements, changes and removes them, and brightens by a stop.",
+    ),
+    (
+        "bad-layers",
+        "Bad Layers",
+        names::menu::EDIT,
+        "Layers of meshes that can't be added.",
     ),
     (
         "merge-two",
@@ -324,6 +336,8 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "delete-faint" => edits::delete_faint(doc),
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
+        "pyramid" => mesh_layers::add_pyramid(doc),
+        "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(),
         "describe" => scene::describe(doc),
         "golden" => scene::golden_hour(),
         "meters" => scene::scale_to_meters(doc),

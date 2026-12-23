@@ -2,7 +2,7 @@
 //! long as they should be, indices within the document's splats.
 
 use gw_plugin_api::glam::{Quat, Vec3};
-use gw_plugin_api::gw_core::{SplatCloud, SplatValues, StateChange as Change};
+use gw_plugin_api::gw_core::{SplatCloud, SplatValues, StateChange as Change, Trs};
 
 use crate::bindings::gausswerk::plugin::editing::StateChange;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
@@ -36,6 +36,24 @@ pub(super) fn rotation_from((w, x, y, z): Quaternion) -> Result<Quat, String> {
         return Err("a rotation of zero length".into());
     }
     Ok(q / length)
+}
+
+/// Where something is: scaled, then turned, then moved. Not by a scale of
+/// zero.
+pub(super) fn placement(
+    translation: Vector,
+    rotation: Quaternion,
+    scale: Vector,
+) -> Result<Trs, String> {
+    let placement = Trs {
+        translation: vector("translation", translation)?,
+        rotation: rotation_from(rotation)?,
+        scale: vector("scale", scale)?,
+    };
+    match placement.is_valid() {
+        true => Ok(placement),
+        false => Err("a scale of zero".into()),
+    }
 }
 
 impl From<StateChange> for Change {

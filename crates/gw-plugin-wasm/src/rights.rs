@@ -95,7 +95,8 @@ impl Right {
             }
             // `splat-io` and `mesh-io`: the handles a file format is lent
             // for a file the user opens or saves with it, nothing the plugin
-            // can reach by itself. `registry`, `widgets` and `viewport`:
+            // can reach by itself, and scenes it builds, which do nothing until
+            // `editing` adds them. `registry`, `widgets` and `viewport`:
             // what it adds to the app and draws in its own panels, options
             // and marks. `types`: shaders, which do nothing until another
             // interface's function runs them.

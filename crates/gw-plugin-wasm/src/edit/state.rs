@@ -2,10 +2,12 @@
 //! while a call that may edit runs, gathered into steps, and no larger
 //! together than the host holds for a plugin.
 
+use std::collections::HashSet;
 use std::mem::discriminant;
 
 use gw_plugin_api::gw_core::crop::CropVolume;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
+use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Preview, SplatCloud, Splats as Which};
 
 use crate::bindings::gausswerk::plugin::editing::HostStep;
@@ -49,17 +51,17 @@ fn bytes(edit: &Edit) -> usize {
         }
         Edit::AddLayer {
             name,
-            content: NewLayer::Splats(cloud),
+            content,
+            settings,
             ..
-        } => name.len() + cloud_bytes(cloud),
-        Edit::ChangeLayer {
-            change: LayerChange::Name(name),
-            ..
-        } => name.len(),
-        Edit::ChangeLayer {
-            change: LayerChange::Crop(Some(crop)),
-            ..
-        } => crop.volumes.len() * size_of::<CropVolume>(),
+        } => {
+            let content = match content {
+                NewLayer::Splats(cloud) => cloud_bytes(cloud),
+                NewLayer::Mesh(scene) => scene_bytes(scene),
+            };
+            name.len() + settings.iter().map(change_bytes).sum::<usize>() + content
+        }
+        Edit::ChangeLayer { change, .. } => change_bytes(change),
         Edit::AddMeasurement { measurement } | Edit::ChangeMeasurement { measurement, .. } => {
             measure::bytes(measurement)
         }
@@ -88,6 +90,38 @@ fn bytes(edit: &Edit) -> usize {
 
 fn optional<T>(list: &Option<Vec<T>>) -> usize {
     list.as_ref().map_or(0, |l| size_of_val(&l[..]))
+}
+
+fn change_bytes(change: &LayerChange) -> usize {
+    match change {
+        LayerChange::Name(name) => name.len(),
+        LayerChange::Crop(Some(crop)) => crop.volumes.len() * size_of::<CropVolume>(),
+        _ => 0,
+    }
+}
+
+/// Each mesh and texture once, however many use it.
+fn scene_bytes(scene: &MeshScene) -> usize {
+    let mut counted = HashSet::new();
+    let mut bytes = 0;
+    for mesh in scene.nodes.iter().filter_map(|n| n.mesh.as_ref()) {
+        if !counted.insert(mesh.id) {
+            continue;
+        }
+        for p in &mesh.primitives {
+            bytes += size_of_val(&p.positions[..])
+                + size_of_val(&p.normals[..])
+                + p.uvs.iter().map(optional).sum::<usize>()
+                + optional(&p.colors)
+                + size_of_val(&p.indices[..]);
+            for (used, _) in p.material.textures() {
+                if counted.insert(used.texture.id) {
+                    bytes += used.texture.pixels.len();
+                }
+            }
+        }
+    }
+    bytes
 }
 
 fn cloud_bytes(cloud: &SplatCloud) -> usize {

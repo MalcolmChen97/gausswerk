@@ -1014,15 +1014,16 @@ interface splat-io {
     }
 }
 
-// What a mesh format is lent: the scene it reads a file into, or the scene
-// it writes.
+// Scenes of meshes: the one a mesh format reads a file into or writes, and
+// those a plugin builds for new layers (`editing.add-mesh-layer`).
 //
 // A scene is the app's mesh model, glTF's: nodes, each with a transform
 // relative to its parent and maybe a mesh; a mesh's primitives, each
 // triangles with one material; materials (metallic-roughness PBR) that may
 // use textures. Each is named by its number: the order it was added in,
-// from 0. Positions are in the file's units, Y up (the app stands an
-// imported mesh upright in the scene's up axis).
+// from 0. A file's positions are in its units, Y up (the app stands an
+// imported mesh upright in the scene's up axis); a new layer's are in the
+// layer's space.
 interface mesh-io {
     // Vertices: the same number in each list that isn't empty (times the
     // values per vertex).
@@ -1140,12 +1141,14 @@ interface mesh-io {
         primitives: list<primitive-info>,
     }
 
-    // The scene a format reads a file into, a piece at a time, so the
-    // plugin needn't hold it all. Each function checks what it's given (a
+    // A scene being built, a piece at a time, so the plugin needn't hold it
+    // all: the one a format reads a file into, or one of the plugin's own. Each function checks what it's given (a
     // number names something added before, lists agree, numbers are
     // numbers) and fails with the reason, adding nothing; so does going
     // past the host's limit on how much it holds for the plugin.
     resource mesh-builder {
+        // An empty scene, for `editing.add-mesh-layer`.
+        constructor();
         // Returns the texture's number.
         add-texture: func(texture: texture) -> result<u32, string>;
         // Returns the material's number.
@@ -1161,13 +1164,14 @@ interface mesh-io {
         // Adds triangles to a primitive: three numbers each, of vertices
         // added to it before (counted from its first, 0).
         add-triangles: func(mesh: u32, primitive: u32, indices: list<u32>) -> result<_, string>;
-        // Returns the node's number. A file read without nodes gets one at
-        // the top for each mesh.
+        // Returns the node's number. A scene without nodes gets one at the
+        // top for each mesh.
         add-node: func(node: node) -> result<u32, string>;
         // Says what the file has that the scene goes without, or shows
         // otherwise, in a few words ("texture wood.png not found"): the app
         // warns with them all once the file is open, rather than the read
-        // failing. Fails for more than 1000 characters.
+        // failing. Fails for more than 1000 characters, and for a scene that
+        // is no file's.
         leave-out: func(what: string) -> result<_, string>;
     }
 
@@ -1319,6 +1323,7 @@ interface jobs {
 // at once, with an error saying why, and the call can carry on.
 interface editing {
     use splat-io.{splats};
+    use mesh-io.{mesh-builder};
     use types.{point, vector, quaternion, rgb, splat-set};
     use host.{crop-volume, measurement, setting-value};
 
@@ -1342,11 +1347,35 @@ interface editing {
     // per splat. Fails for values that aren't finite, or a rotation of zero
     // (others are normalized).
     set-splats: func(indices: list<u32>, values: splats, label: string) -> result<_, string>;
-    // Adds `splats` (every list full but `sh-rest`, which may be empty;
-    // positions and rotations in the scene) as a new layer named `name`,
-    // shown above the active layer, which it becomes; with `select`, they
-    // come in selected. Same checks as `set-splats`.
-    add-layer: func(name: string, splats: splats, select: bool, label: string) -> result<_, string>;
+    // What a layer to add is besides its contents: a name, and what's set
+    // here, which `add-layer` and `add-mesh-layer` copy, so one can be used
+    // again. Each setter that fails changes nothing.
+    resource new-layer {
+        // Named `name` (adding it fails if that's empty), shown, its space
+        // the scene's, its settings the app's defaults, without a crop.
+        constructor(name: string);
+        // Its local space to the scene's: scaled, then turned, then moved.
+        // Fails as `set-layer-transform` does.
+        set-transform: func(translation: vector, rotation: quaternion, scale: vector) -> result<_, string>;
+        set-visible: func(visible: bool);
+        // Sets its setting `name` (see `layer.setting`). Fails for a name
+        // the app doesn't have, or a value of another kind or out of its
+        // range.
+        set-setting: func(name: string, value: setting-value) -> result<_, string>;
+        // Its crop, as `set-layer-crop` sets one.
+        set-crop: func(volumes: list<borrow<crop-volume>>);
+    }
+
+    // Adds a layer of `splats` (every list full but `sh-rest`, which may be
+    // empty; positions and rotations in the layer's space), shown above the
+    // active layer, which it becomes; with `select`, they come in selected.
+    // Same checks as `set-splats`.
+    add-layer: func(layer: borrow<new-layer>, splats: splats, select: bool, label: string) -> result<_, string>;
+    // Adds a layer of the meshes built in `mesh`, as `add-layer`; with
+    // `select`, their faces come in selected. Fails for a scene without
+    // triangles, and for a layer with a crop or a setting only splat layers
+    // have.
+    add-mesh-layer: func(layer: borrow<new-layer>, mesh: mesh-builder, select: bool, label: string) -> result<_, string>;
     // Shows or hides layer `layer` (an index as `document.layer` takes), as
     // its eye in the Layers panel does. Fails for a layer that isn't there
     // or was removed.
