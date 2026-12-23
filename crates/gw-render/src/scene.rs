@@ -55,7 +55,7 @@ pub use self::face_ids::FaceIdDraw;
 use self::frame::{FrameCamera, FrameGroup};
 use self::geometry::GeometryRenderer;
 use self::highlight::Highlights;
-pub use self::highlight::{FaceHighlight, HighlightFaces};
+pub use self::highlight::{FaceHighlight, HighlightFaces, HighlightLook};
 use self::mipmap::MipGenerator;
 // For `fxc_tests`, which runs on Windows only.
 #[cfg(all(test, windows))]

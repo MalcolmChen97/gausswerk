@@ -29,7 +29,7 @@ use glam::Mat4;
 use gw_core::mesh::MeshScene;
 use gw_core::{Preview, SelectionShape};
 use gw_plugin_api::{
-    ActiveObject, Answer, Asker, OpenMode, Request, RequestId, SelectionStep, ToolAction,
+    ActiveObject, Answer, Asker, FaceTint, OpenMode, Request, RequestId, SelectionStep, ToolAction,
 };
 use gw_render::SelectionRequest;
 use gw_session::framing;
@@ -55,6 +55,8 @@ struct Previews {
     /// Mesh layers drawn with another scene, by their index
     /// ([`gw_plugin_api::EditorContext::draw_mesh_as`]).
     meshes: Vec<(usize, MeshScene)>,
+    /// Faces marked in a color ([`gw_plugin_api::EditorContext::tint_faces`]).
+    tints: Vec<Arc<FaceTint>>,
 }
 
 impl GausswerkApp {
@@ -268,6 +270,7 @@ impl GausswerkApp {
                     }
                 }
                 ToolAction::DrawMeshAs { layer, scene } => previews.meshes.push((layer, scene)),
+                ToolAction::TintFaces(tint) => previews.tints.push(tint),
                 ToolAction::CommitTransform { delta, name } => {
                     previews.shown.motion = None;
                     self.commit_transform(delta, &name);
@@ -388,6 +391,7 @@ impl GausswerkApp {
             selection,
             shown,
             meshes,
+            tints,
         } = previews;
         let preview = shown.motion.map(|m| m.delta);
         let soft = shown.motion.and_then(|m| self.soft_field(m.soft));
@@ -436,11 +440,13 @@ impl GausswerkApp {
             }
         }
         let (mesh_draws, placed) = self.meshes.draws(doc, &layers, &preview_scenes, &parts);
+        let masks = masks_faces(self.render_state.as_ref());
+        self.meshes.sync_tints(doc, &tints, masks);
         let face_highlights = self.meshes.highlights(
             self.selecting.pending.as_ref(),
             doc,
             [tint_selected, self.session.shared.view_settings.tint_locked],
-            masks_faces(self.render_state.as_ref()),
+            masks,
             &placed,
             &parts,
         );

@@ -138,6 +138,9 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.gw-render]
 opt-level = 2
+# Its surface fit goes over every triangle at each move of the pointer.
+[profile.dev.package.gw-plugin-kit]
+opt-level = 2
 
 [profile.release]
 # For local runs and `cargo test --release` timings, so built for rebuilding

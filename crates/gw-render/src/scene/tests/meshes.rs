@@ -311,12 +311,12 @@ fn highlights_by_index_list_and_by_bitset_match() {
     };
     let primitive = wall.nodes[0].mesh.as_ref().unwrap().primitives[0].id;
     // Its first triangle: below the diagonal from bottom left to top right.
-    let shot = |faces: HighlightFaces, needs_masks: bool, locked: bool| {
+    let shot = |faces: HighlightFaces, needs_masks: bool, look: HighlightLook| {
         let layers = TestLayers {
             highlights: vec![FaceHighlight {
                 draw: 0,
                 primitive,
-                locked,
+                look,
                 faces,
                 key: Id::new(),
             }],
@@ -325,9 +325,19 @@ fn highlights_by_index_list_and_by_bitset_match() {
         };
         render_layers(&[&wall], None, &layers, Lighting::default(), 1.0, 0)
     };
-    let indices = |locked| shot(HighlightFaces::Indices(Arc::from([0, 1, 2])), false, locked);
-    let bits = |locked| shot(HighlightFaces::Bits(Arc::from([0b01])), true, locked);
-    let Some(by_index) = indices(false) else {
+    let indices = |look| shot(HighlightFaces::Indices(Arc::from([0, 1, 2])), false, look);
+    let bits = |look| shot(HighlightFaces::Bits(Arc::from([0b01])), true, look);
+    let blue = HighlightLook::Tint(Vec3::Z);
+    let tinted = indices(blue);
+    if let Some(tinted) = &tinted {
+        let (marked, unmarked) = (pixel(tinted, 50, 50), pixel(tinted, 14, 14));
+        assert!(
+            marked[2] > 200 && marked[2] > marked[0],
+            "blue over red: {marked:?}"
+        );
+        assert!(unmarked[0] > 200 && unmarked[2] < 50, "red: {unmarked:?}");
+    }
+    let Some(by_index) = indices(HighlightLook::Selected) else {
         eprintln!("no GPU adapter; skipping");
         return;
     };
@@ -337,14 +347,18 @@ fn highlights_by_index_list_and_by_bitset_match() {
         "amber over red: {marked:?}"
     );
     assert!(unmarked[0] > 200 && unmarked[1] < 50, "red: {unmarked:?}");
-    let Some(by_bits) = bits(false) else {
+    let Some(by_bits) = bits(HighlightLook::Selected) else {
         eprintln!("no primitive indices; skipping the bitset");
         return;
     };
     let differing = |a: &[[u8; 4]], b: &[[u8; 4]]| a.iter().zip(b).filter(|(a, b)| a != b).count();
     assert_eq!(differing(&by_index, &by_bits), 0);
+    assert_eq!(differing(&tinted.unwrap(), &bits(blue).unwrap()), 0);
     // Locked faces (`fs_locked_mask`, shaded from the varyings alone).
-    let (by_index, by_bits) = (indices(true).unwrap(), bits(true).unwrap());
+    let (by_index, by_bits) = (
+        indices(HighlightLook::Locked).unwrap(),
+        bits(HighlightLook::Locked).unwrap(),
+    );
     assert_ne!(
         pixel(&by_index, 50, 50),
         marked,
@@ -367,7 +381,7 @@ fn selected_faces_are_covered_in_the_selection_color() {
             highlights: vec![FaceHighlight {
                 draw: 0,
                 primitive,
-                locked: false,
+                look: HighlightLook::Selected,
                 faces: HighlightFaces::Indices(Arc::from([0, 1, 2, 0, 2, 3])),
                 key: Id::new(),
             }],

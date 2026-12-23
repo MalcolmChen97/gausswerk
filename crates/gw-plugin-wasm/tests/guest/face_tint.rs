@@ -2,26 +2,22 @@
 //! (`app-control.show-face-tint`) that marks them.
 
 use gw_plugin_api::StrokeUse;
+use gw_plugin_api::gw_core::Faces;
 use gw_plugin_api::gw_core::faces::{FaceFlag, PlacedPrimitive};
-use gw_plugin_api::gw_core::{Edit, Faces, SelectionMode, StateChange};
 
 use super::mesh_faces::{flagged, with_faces};
 use super::tools::{ToolApp, step_answered, tool_harness};
 use super::*;
 
-/// How many faces of layer 1 are drawn as they are and tinted, and the
-/// tint's color, in the last frame that drew it as another scene.
-fn drawn(actions: &mut Vec<ToolAction>) -> Option<(usize, usize, [f32; 4])> {
-    let mut scenes = actions.drain(..).filter_map(|a| match a {
-        ToolAction::DrawMeshAs { layer: 1, scene } => Some(scene),
+/// The faces tinted in the last frame, and the color.
+fn tinted(actions: &mut Vec<ToolAction>) -> Option<(Faces, Vec3)> {
+    let mut tints = actions.drain(..).filter_map(|a| match a {
+        ToolAction::TintFaces(tint) => Some((tint.faces.clone(), tint.color)),
         _ => None,
     });
-    let scene = scenes.next_back()?;
-    let primitives = &scene.nodes[0].mesh.as_ref()?.primitives;
-    let (tinted, plain): (Vec<_>, Vec<_>) = primitives.iter().partition(|p| p.material.unlit);
-    let count = |parts: &[&Primitive]| parts.iter().map(|p| p.triangle_count()).sum();
-    let color = tinted.first()?.material.base_color;
-    Some((count(&plain), count(&tinted), color))
+    let tint = tints.next_back();
+    assert!(tints.next().is_none(), "one a frame");
+    tint
 }
 
 fn harness_of(tool: &'static str) -> Option<Harness<'static, ToolApp>> {
@@ -58,22 +54,11 @@ fn a_tool_tints_the_face_under_the_pointer_and_selects_it() {
     for _ in 0..3 {
         harness.state_mut().actions.clear();
         harness.step();
-        let (plain, tinted, color) = drawn(&mut harness.state_mut().actions).expect("a tint");
-        assert_eq!((plain, tinted), (2, 1));
-        // Orange, in linear light.
-        assert!(color[0] == 1.0 && (0.2..0.22).contains(&color[1]) && color[2] == 0.0);
+        let state = harness.state_mut();
+        let (faces, color) = tinted(&mut state.actions).expect("a tint");
+        assert_eq!(faces, Faces::Hits(first_face(&state.doc)));
+        assert_eq!(color, Vec3::new(1.0, 0.5, 0.0));
     }
-
-    // The face hidden meanwhile isn't drawn, tinted or not.
-    let state = harness.state_mut();
-    let hide = Edit::SetFaceStates {
-        faces: Faces::Hits(first_face(&state.doc)),
-        change: StateChange::Hide,
-    };
-    let mut hidden = make(Named::new("Hide", hide, &state.doc), &mut state.doc);
-    harness.step();
-    assert_eq!(drawn(&mut harness.state_mut().actions), None);
-    hidden.undo(&mut harness.state_mut().doc);
 
     // Off the mesh it goes.
     harness.state_mut().picks();
@@ -82,7 +67,7 @@ fn a_tool_tints_the_face_under_the_pointer_and_selects_it() {
     answer(&mut harness, Some(Vec3::new(0.2, 0.2, 0.5)));
     harness.state_mut().actions.clear();
     harness.step();
-    assert_eq!(drawn(&mut harness.state_mut().actions), None);
+    assert_eq!(tinted(&mut harness.state_mut().actions), None);
 
     harness.drag_at(at);
     step_answered(&mut harness);
@@ -145,7 +130,7 @@ fn a_tools_stroke_hits_faces_when_it_asks_for_them() {
 }
 
 #[test]
-fn a_panels_tint_shows_while_its_open_and_follows_the_selection() {
+fn a_panels_tint_shows_while_its_open() {
     let Some(plugin) = load(limits()) else {
         return;
     };
@@ -153,10 +138,10 @@ fn a_panels_tint_shows_while_its_open_and_follows_the_selection() {
     app.doc = with_faces();
     let mut harness = harness(app);
     harness.run();
-    let tinted = |harness: &mut Harness<'_, App>| {
+    let named = |harness: &mut Harness<'_, App>| {
         harness.state_mut().actions.clear();
         harness.step();
-        drawn(&mut harness.state_mut().actions).map(|(_, tinted, _)| tinted)
+        tinted(&mut harness.state_mut().actions).map(|(faces, _)| faces)
     };
     harness.get_by_label("Tint").click();
     harness.run();
@@ -169,30 +154,22 @@ fn a_panels_tint_shows_while_its_open_and_follows_the_selection() {
         said.starts_with("a color of 2, 0, 0 (0 to 1 each expected); ") && said.contains('7'),
         "{said}"
     );
-    assert_eq!(tinted(&mut harness), None, "nothing selected");
-
-    // What's selected now, not when it was asked for.
-    let doc = &mut harness.state_mut().doc;
-    let select = Edit::SelectFaces {
-        faces: Faces::Hits(first_face(doc)),
-        mode: SelectionMode::Set,
-    };
-    make(Named::new("Select", select, doc), doc);
-    assert_eq!(tinted(&mut harness), Some(1));
+    // By name: what's selected when it's drawn.
+    assert_eq!(named(&mut harness), Some(Faces::Selected));
 
     harness.state_mut().panel = "Brightness";
-    assert_eq!(tinted(&mut harness), None, "another panel is open");
+    assert_eq!(named(&mut harness), None, "another panel is open");
     harness.state_mut().panel = "Tint Test";
-    assert_eq!(tinted(&mut harness), Some(1));
+    assert_eq!(named(&mut harness), Some(Faces::Selected));
 
     harness.get_by_label("Clear").click();
     harness.run();
-    assert_eq!(tinted(&mut harness), None);
+    assert_eq!(named(&mut harness), None);
 
     // Another scene has none of its faces.
     harness.get_by_label("Tint").click();
     harness.run();
-    assert_eq!(tinted(&mut harness), Some(1));
+    assert_eq!(named(&mut harness), Some(Faces::Selected));
     harness.state_mut().doc = with_faces();
-    assert_eq!(tinted(&mut harness), None);
+    assert_eq!(named(&mut harness), None);
 }

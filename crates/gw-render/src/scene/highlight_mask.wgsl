@@ -23,6 +23,14 @@ fn fs_highlight_mask(@builtin(primitive_index) t: u32) -> @location(0) vec4<f32>
     return highlight_color();
 }
 
+@fragment
+fn fs_tint_mask(@builtin(primitive_index) t: u32) -> @location(0) vec4<f32> {
+    if !marked(t) {
+        discard;
+    }
+    return vec4<f32>(FACE_SELECTION_COVER);
+}
+
 // `VsOut` without its position (see the top of the file).
 struct MaskIn {
     @location(0) world: vec3<f32>,

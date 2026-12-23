@@ -219,6 +219,13 @@ fn fs_highlight(in: VsOut) -> @location(0) vec4<f32> {
     return highlight_color();
 }
 
+// Tinted faces, covered as selected ones are: blending multiplies this by the
+// tint's color, the blend constant.
+@fragment
+fn fs_tint(in: VsOut) -> @location(0) vec4<f32> {
+    return vec4<f32>(FACE_SELECTION_COVER);
+}
+
 // Locked faces, drawn again over themselves gray and darker, like locked
 // splats (their `LOCKED_DIM`, 0.6 in sRGB, in linear light).
 const FACE_LOCKED_DIM = 0.325;

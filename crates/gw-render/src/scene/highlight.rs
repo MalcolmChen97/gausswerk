@@ -1,11 +1,12 @@
-//! Faces drawn over their mesh in the selection's color (or the locked
-//! one): the same triangles again, at the same depth, after the mesh. The
+//! Faces drawn over their mesh in the selection's color, the locked one or a
+//! tint's: the same triangles again, at the same depth, after the mesh. The
 //! faces come as index lists, or as bitsets where the device can read
 //! `primitive_index` in a fragment shader.
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use glam::Vec3;
 use gw_core::mesh::Id;
 
 use super::cache::{MeshCache, Vertex};
@@ -22,7 +23,18 @@ pub(crate) fn mask_source() -> String {
     )
 }
 
-/// Some triangles of a draw, highlighted as selected (or locked).
+/// How a [`FaceHighlight`]'s faces look.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HighlightLook {
+    /// Covered in [`SceneFrame::selection_color`].
+    Selected,
+    /// Gray and darker.
+    Locked,
+    /// Covered in this color (sRGB, 0–1), as the selection is in its own.
+    Tint(Vec3),
+}
+
+/// Some triangles of a draw, highlighted.
 #[derive(Clone, Debug)]
 pub struct FaceHighlight {
     /// Index into [`SceneFrame::draws`].
@@ -30,8 +42,7 @@ pub struct FaceHighlight {
     /// The primitive the triangles are of: the draw's, or the one a
     /// [`super::FaceSubset`] the draw names is made from.
     pub primitive: Id,
-    /// Grayed as locked rather than tinted as selected.
-    pub locked: bool,
+    pub look: HighlightLook,
     pub faces: HighlightFaces,
     /// Identifies `faces`: they're uploaded again when it changes.
     pub key: Id,
@@ -85,10 +96,17 @@ struct HighlightKey {
     /// Culled as the faces' own pipeline culls ([`super::draws::PipelineKey`]).
     double_sided: bool,
     mirrored: bool,
-    /// [`FaceHighlight::locked`].
-    locked: bool,
+    /// The look, but for a tint's color: that's the blend constant.
+    shade: Shade,
     /// The faces are a bitset ([`HighlightFaces::Bits`]) rather than a list.
     masked: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shade {
+    Selected,
+    Locked,
+    Tint,
 }
 
 impl HighlightKey {
@@ -97,7 +115,11 @@ impl HighlightKey {
         Self {
             double_sided: item.key.double_sided,
             mirrored: item.key.mirrored,
-            locked: highlight.locked,
+            shade: match highlight.look {
+                HighlightLook::Selected => Shade::Selected,
+                HighlightLook::Locked => Shade::Locked,
+                HighlightLook::Tint(_) => Shade::Tint,
+            },
             masked: matches!(highlight.faces, HighlightFaces::Bits(_)),
         }
     }
@@ -257,6 +279,11 @@ impl Highlights {
                 continue;
             };
             pass.set_pipeline(pipeline);
+            if let HighlightLook::Tint(color) = h.look {
+                // As `frame.selection_color` is made linear.
+                let [r, g, b] = color.powf(2.2).to_array().map(f64::from);
+                pass.set_blend_constant(wgpu::Color { r, g, b, a: 1.0 });
+            }
             pass.set_bind_group(1, &cache.materials[&p.material].bind_group, &[]);
             pass.set_bind_group(2, draw_bind_group, &[item.offset]);
             pass.set_vertex_buffer(0, p.vertices.slice(..));
@@ -278,22 +305,38 @@ impl Highlights {
         let HighlightKey {
             double_sided,
             mirrored,
-            locked,
+            shade,
             masked,
         } = key;
         let (Shading { module, layout }, entry) = match (&self.mask, masked) {
             (Some(mask), true) => (
                 &mask.shading,
-                if locked {
-                    "fs_locked_mask"
-                } else {
-                    "fs_highlight_mask"
+                match shade {
+                    Shade::Selected => "fs_highlight_mask",
+                    Shade::Locked => "fs_locked_mask",
+                    Shade::Tint => "fs_tint_mask",
                 },
             ),
             _ => (
                 &self.plain,
-                if locked { "fs_locked" } else { "fs_highlight" },
+                match shade {
+                    Shade::Selected => "fs_highlight",
+                    Shade::Locked => "fs_locked",
+                    Shade::Tint => "fs_tint",
+                },
             ),
+        };
+        let blend = match shade {
+            // A color per highlight without a uniform each: the shader
+            // gives how much it covers, the blend constant the color.
+            Shade::Tint => wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Constant,
+                    ..wgpu::BlendComponent::OVER
+                },
+                alpha: wgpu::BlendComponent::OVER,
+            },
+            Shade::Selected | Shade::Locked => wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING,
         };
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("selected faces"),
@@ -332,7 +375,7 @@ impl Highlights {
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
                     format: COLOR_FORMAT,
-                    blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    blend: Some(blend),
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
             }),

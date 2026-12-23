@@ -1029,6 +1029,71 @@ fn previewed_transforms_keep_faces_highlighted() {
     assert!(is_red(p), "{p:?}");
 }
 
+/// Faces tinted ([`gw_plugin_api::EditorContext::tint_faces`]) are drawn in the
+/// color beside the selection's highlight, hidden ones not at all, and
+/// follow a preview.
+#[test]
+fn tinted_faces_show_beside_the_selected_ones() {
+    let mut harness = or_skip!(harness());
+    select_in_yellow(&mut harness);
+    let z = harness.state().camera.eye().z * 0.5;
+    let mut layer = harness
+        .state()
+        .mesh_layer("quad.glb", red_quad(-1.2, 0.0, -1.2, 1.2, z));
+    layer.transform = gw_core::Trs::IDENTITY;
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.step();
+    let select = Edit::SelectFaces {
+        faces: every_primitive(&harness, &[0b01]),
+        mode: SelectionMode::Set,
+    };
+    make_edit(&mut harness, "Select", select);
+    harness.step();
+
+    let faces = every_primitive(&harness, &[0b10]);
+    let tint = Arc::new(gw_plugin_api::FaceTint::new(faces.clone(), glam::Vec3::Z));
+    let show = |harness: &mut Harness<'_, GausswerkApp>, preview: Option<Edit>| {
+        for _ in 0..3 {
+            let actions = &mut harness.state_mut().frame_actions;
+            actions.push(ToolAction::TintFaces(tint.clone()));
+            actions.extend(preview.clone().map(ToolAction::Preview));
+            harness.step();
+        }
+    };
+    let is_selected = |p: [u8; 4]| p[0] > 180 && p[1] > 100 && p[2] < 60;
+    let is_blue = |p: [u8; 4]| p[2] > 150 && p[2] > p[0];
+    let selected = screen_pos(&harness, glam::Vec3::new(-0.1, -0.3, z));
+    let marked = screen_pos(&harness, glam::Vec3::new(-0.7, 0.25, z));
+    show(&mut harness, None);
+    let (a, b) = (
+        pixel_at(&mut harness, selected),
+        pixel_at(&mut harness, marked),
+    );
+    assert!(is_selected(a) && is_blue(b), "{a:?} {b:?}");
+
+    // The selected face dragged off: the other stretches after it, still
+    // tinted.
+    let delta = glam::Mat4::from_translation(glam::Vec3::new(0.3, 0.0, 0.0));
+    show(
+        &mut harness,
+        Some(Edit::MoveSelection { delta, soft: None }),
+    );
+    let p = pixel_at(&mut harness, marked);
+    assert!(is_blue(p), "previewed: {p:?}");
+
+    // Hidden: what's behind shows, not the tint.
+    let hide = Edit::SetFaceStates {
+        faces,
+        change: gw_core::StateChange::Hide,
+    };
+    make_edit(&mut harness, "Hide", hide);
+    show(&mut harness, None);
+    let p = pixel_at(&mut harness, marked);
+    assert!(!is_blue(p), "hidden: {p:?}");
+}
+
 /// Meshes a real splat scene and saves matching views of the splats and the
 /// (lit) mesh:
 /// `GAUSSWERK_TEST_SPLATS=scene.spz GAUSSWERK_TEST_SHOTS=<dir> cargo test --release -p gausswerk -- --ignored real_splats_to_mesh --nocapture`.

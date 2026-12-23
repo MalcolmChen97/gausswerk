@@ -11,7 +11,8 @@ use gw_core::Document;
 use gw_core::faces::{FaceFlag, FaceMove, PlacedPrimitive, PreviewParts};
 use gw_core::mesh::{Id, Mesh, MeshScene, Primitive};
 use gw_core::soft::SoftField;
-use gw_render::{FaceHighlight, FaceSubset, HighlightFaces, LayerParams, MeshDraw};
+use gw_plugin_api::FaceTint;
+use gw_render::{FaceHighlight, FaceSubset, HighlightFaces, HighlightLook, LayerParams, MeshDraw};
 
 use crate::app::gpu_sync;
 use crate::app::selecting::{PendingSelection, highlight_faces, shown_faces};
@@ -39,6 +40,59 @@ pub(crate) struct MeshCaches {
     /// faces, to highlight them.
     /// (`None`: the part shows none of them.)
     pub(crate) part_highlights: HashMap<(Id, Id), Option<(Id, HighlightFaces)>>,
+    /// The tints drawn last frame, in order.
+    tints: Vec<ShownTint>,
+}
+
+/// A tint, and the faces it marks in the document at `revision`.
+struct ShownTint {
+    tint: Arc<FaceTint>,
+    revision: u64,
+    faces: HashMap<PlacedPrimitive, TintedFaces>,
+}
+
+/// The shown faces of a placed primitive that a tint marks.
+struct TintedFaces {
+    /// Identifies them.
+    id: Id,
+    /// A bit each ([`gw_core::faces::FaceBits::words`]).
+    words: Vec<u32>,
+    faces: HighlightFaces,
+}
+
+impl ShownTint {
+    fn new(doc: &Document, tint: Arc<FaceTint>, masks: bool) -> Self {
+        let mut faces = HashMap::new();
+        for placed in doc.placed_primitives() {
+            let mut words = tint.faces.words(doc, &placed);
+            words.resize(placed.primitive.triangle_count().div_ceil(32), 0);
+            // A highlight draws the faces it marks whether the mesh's draw
+            // did or not.
+            if let Some(hidden) = doc.faces().hidden.get(&placed.key) {
+                for (word, hidden) in words.iter_mut().zip(&hidden.words) {
+                    *word &= !hidden;
+                }
+            }
+            if words.iter().all(|&word| word == 0) {
+                continue;
+            }
+            let marked = TintedFaces {
+                id: Id::new(),
+                faces: highlight_faces(placed.primitive, &words, masks),
+                words,
+            };
+            faces.insert(placed.key, marked);
+        }
+        Self {
+            tint,
+            revision: doc.revision(),
+            faces,
+        }
+    }
+
+    fn look(&self) -> HighlightLook {
+        HighlightLook::Tint(self.tint.color)
+    }
 }
 
 /// Placed primitives drawn in parts while an edit is previewed
@@ -294,9 +348,23 @@ impl MeshCaches {
         (mesh_draws, placed)
     }
 
+    /// Works out what this frame's `tints` mark, for [`Self::highlights`]:
+    /// again only for new ones and once the document changed.
+    pub(crate) fn sync_tints(&mut self, doc: &Document, tints: &[Arc<FaceTint>], masks: bool) {
+        let mut before = std::mem::take(&mut self.tints);
+        let shown = tints.iter().map(|tint| {
+            let same = |s: &ShownTint| Arc::ptr_eq(&s.tint, tint) && s.revision == doc.revision();
+            match before.iter().position(same) {
+                Some(at) => before.swap_remove(at),
+                None => ShownTint::new(doc, Arc::clone(tint), masks),
+            }
+        });
+        self.tints = shown.collect();
+    }
+
     /// The faces to highlight on the draws showing `placed` (see
     /// [`shown_faces`] for `show` and `masks`), `parts` those drawn in
-    /// parts.
+    /// parts. The tints come last, over the rest.
     pub(crate) fn highlights(
         &mut self,
         pending: Option<&PendingSelection>,
@@ -316,9 +384,23 @@ impl MeshCaches {
                     out.extend(faces.map(|f| FaceHighlight {
                         draw,
                         primitive: key.primitive,
-                        locked: f.locked,
+                        look: if f.locked {
+                            HighlightLook::Locked
+                        } else {
+                            HighlightLook::Selected
+                        },
                         faces: f.faces.clone(),
                         key: f.key,
+                    }));
+                    out.extend(self.tints.iter().filter_map(|tint| {
+                        let marked = tint.faces.get(key)?;
+                        Some(FaceHighlight {
+                            draw,
+                            primitive: key.primitive,
+                            look: tint.look(),
+                            faces: marked.faces.clone(),
+                            key: marked.id,
+                        })
                     }));
                 }
                 Some(DrawnFaces::Part { key, shown, part }) => {
@@ -327,14 +409,14 @@ impl MeshCaches {
                         PartFaces::Subset(_) => key.primitive,
                         PartFaces::Patch(_) => part.id,
                     };
-                    for (locked, faces) in
+                    for (look, faces) in
                         self.part_faces(doc, show, masks, key, &parts[*shown].parts, part)
                     {
                         used.push((part.id, faces.0));
                         out.push(FaceHighlight {
                             draw,
                             primitive,
-                            locked,
+                            look,
                             faces: faces.2,
                             key: faces.1,
                         });
@@ -348,9 +430,9 @@ impl MeshCaches {
     }
 
     /// The flagged faces `part` of placed primitive `key` shows, as
-    /// [`shown_faces`] picks them: whether they're the locked ones, and
-    /// the `FaceBits::id`, an id and the faces in the numbering of the
-    /// part's own draw.
+    /// [`shown_faces`] picks them, then the tinted ones: their look, and
+    /// the id of what marks them (`FaceBits::id`, [`TintedFaces::id`]), an id
+    /// and the faces in the numbering of the part's own draw.
     fn part_faces(
         &mut self,
         doc: &Document,
@@ -359,22 +441,33 @@ impl MeshCaches {
         key: &PlacedPrimitive,
         parts: &DrawnParts,
         part: &PartDraw,
-    ) -> Vec<(bool, (Id, Id, HighlightFaces))> {
-        let flags = [(FaceFlag::Selected, selected), (FaceFlag::Locked, locked)];
+    ) -> Vec<(HighlightLook, (Id, Id, HighlightFaces))> {
+        let flags = [
+            (FaceFlag::Selected, HighlightLook::Selected, selected),
+            (FaceFlag::Locked, HighlightLook::Locked, locked),
+        ];
+        let flagged = flags
+            .into_iter()
+            .filter(|(.., show)| *show)
+            .filter_map(|(flag, look, _)| {
+                let bits = doc.faces().get(flag).get(key)?;
+                Some((look, bits.id, &bits.words))
+            });
+        let tinted = self.tints.iter().filter_map(|tint| {
+            let marked = tint.faces.get(key)?;
+            Some((tint.look(), marked.id, &marked.words))
+        });
         let mut out = Vec::new();
-        for (flag, show) in flags {
-            let Some(bits) = doc.faces().get(flag).get(key).filter(|_| show) else {
-                continue;
-            };
+        for (look, marks, words) in flagged.chain(tinted) {
             let cached = self
                 .part_highlights
-                .entry((part.id, bits.id))
+                .entry((part.id, marks))
                 .or_insert_with(|| {
-                    let faces = part_highlight(doc, key, parts, part, &bits.words, masks);
+                    let faces = part_highlight(doc, key, parts, part, words, masks);
                     faces.map(|f| (Id::new(), f))
                 });
             if let Some((id, faces)) = cached {
-                out.push((flag == FaceFlag::Locked, (bits.id, *id, faces.clone())));
+                out.push((look, (marks, *id, faces.clone())));
             }
         }
         out

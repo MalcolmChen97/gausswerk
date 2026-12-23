@@ -5,14 +5,14 @@ mod viewport;
 
 use std::sync::Arc;
 
-use glam::{Mat4, Quat};
+use glam::{Mat4, Quat, Vec3};
 use gw_core::attributes::{HistogramRequest, Histograms};
 use gw_core::environment::HdrImage;
 use gw_core::faces::FaceCounts;
 use gw_core::mesh::MeshScene;
 use gw_core::sh_bands::ShUsage;
 use gw_core::{
-    Document, Edit, Layer, Named, Preview, SelectionMode, SelectionShape, ShaderColors,
+    Document, Edit, Faces, Layer, Named, Preview, SelectionMode, SelectionShape, ShaderColors,
     ShaderFilter, SplatCloud, StateCounts,
 };
 
@@ -109,6 +109,22 @@ impl std::fmt::Display for Message {
     }
 }
 
+/// Faces of meshes to mark in a color ([`EditorContext::tint_faces`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceTint {
+    /// Sets by name ([`Faces::Selected`], ...) are what they name when it's
+    /// drawn.
+    pub faces: Faces,
+    /// sRGB, 0 to 1.
+    pub color: Vec3,
+}
+
+impl FaceTint {
+    pub fn new(faces: Faces, color: Vec3) -> Self {
+        Self { faces, color }
+    }
+}
+
 /// What a tool or panel asks the app to do.
 pub enum ToolAction {
     /// Apply an edit through the undo history (see [`EditorContext::edit`]).
@@ -123,6 +139,8 @@ pub enum ToolAction {
         layer: usize,
         scene: MeshScene,
     },
+    /// Mark faces in a color this frame ([`EditorContext::tint_faces`]).
+    TintFaces(Arc<FaceTint>),
     /// Apply a world-space transform to the target as one undoable edit.
     CommitTransform {
         delta: Mat4,
@@ -651,10 +669,19 @@ impl<'a> EditorContext<'a> {
         self.actions.push(ToolAction::Preview(edit));
     }
 
+    /// Covers the shown faces among `tint`'s in its color for this frame, over
+    /// what highlights the selected ones: later tints over earlier ones. Keep
+    /// the `Arc` and pass it at each frame: what it marks is worked out
+    /// again only for another one, or once the document changes.
+    pub fn tint_faces(&mut self, tint: Arc<FaceTint>) {
+        self.actions.push(ToolAction::TintFaces(tint));
+    }
+
     /// Draws mesh layer `layer` with `scene` in place of its own for this
-    /// frame, to mark its faces (tinted by materials of `scene`'s), as
-    /// [`Self::set_splat_colors`] marks splats. Nothing else sees it: what's
-    /// clicked is the layer's own mesh.
+    /// frame, as Outer Shell shows the faces it would delete from both sides.
+    /// Nothing else sees it: what's clicked is the layer's own mesh, and its
+    /// selected faces aren't highlighted, so mark faces with
+    /// [`Self::tint_faces`] where that will do.
     pub fn draw_mesh_as(&mut self, layer: usize, scene: MeshScene) {
         self.actions.push(ToolAction::DrawMeshAs { layer, scene });
     }

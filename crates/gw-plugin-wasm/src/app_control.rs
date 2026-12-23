@@ -6,7 +6,9 @@
 //! returns, after its edits and actions ([`apply`]).
 
 use gw_plugin_api::glam::{Mat4, Vec3};
-use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, StandardView};
+use gw_plugin_api::{
+    ActiveObject, CameraMove, EditorContext, FaceTint, Message, Notice, StandardView,
+};
 
 use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::host::SettingValue;
@@ -176,7 +178,7 @@ impl Host for State {
         }
         Ok(crate::edit::faces::which(faces)?.and_then(|faces| {
             let bytes = crate::edit::state::faces_bytes(&faces);
-            let tint = Action::SetFaceTint(Some((faces, Vec3::new(r, g, b))));
+            let tint = Action::SetFaceTint(Some(FaceTint::new(faces, Vec3::new(r, g, b))));
             self.edit.push_action(tint, bytes)
         }))
     }

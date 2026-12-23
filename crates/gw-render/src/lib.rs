@@ -40,8 +40,8 @@ pub use self::placement::LayerParams;
 pub use self::relight::Relight;
 pub use self::scene::{
     Background, BakeInput, BakeJob, BakeSettings, BakeSplats, ContactShadows, FaceHighlight,
-    FaceIdDraw, FaceSubset, HighlightFaces, Lighting, MeshDraw, SceneFrame, SceneRenderer, Sun,
-    ToneMapping,
+    FaceIdDraw, FaceSubset, HighlightFaces, HighlightLook, Lighting, MeshDraw, SceneFrame,
+    SceneRenderer, Sun, ToneMapping,
 };
 pub use self::selection::{Falloff, SelectionRequest};
 pub use self::splat::{

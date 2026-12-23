@@ -1,6 +1,7 @@
 //! A job's edits come back from a worker apart (`lane.rs`) as bytes. Only
 //! the kinds `editing` makes cross.
 
+use gw_plugin_api::FaceTint;
 use gw_plugin_api::gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
@@ -66,6 +67,7 @@ wire!(enum Faces {
     4 Layer(layer),
 });
 wire!(struct FacePaint { key, weights, only });
+wire!(struct FaceTint { faces, color });
 wire!(enum Change { 0 Delete, 1 Hide, 2 Unhide, 3 Lock, 4 Unlock });
 wire!(enum SelectionMode { 0 Set, 1 Add, 2 Subtract, 3 Intersect });
 wire!(struct SplatValues {

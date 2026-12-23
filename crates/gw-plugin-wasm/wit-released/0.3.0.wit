@@ -1716,9 +1716,10 @@ interface app-control {
     show-splat-colors: func(shader: borrow<shader>) -> result<_, string>;
     // Draws the splats as they are again.
     clear-splat-colors: func() -> result<_, string>;
-    // Draws `faces` in `color`, unlit, from now on: to mark them, as
-    // `show-splat-colors` does splats, and ending as those colors do. The
-    // plugin has one tint, which this replaces. It follows the document: sets by name (`selected`, ...)
+    // Covers `faces` in `color` from now on, as the app covers the selected
+    // ones in its own, beside or over those: to mark them, as
+    // `show-splat-colors` does splats, and ending as those colors do. Hidden
+    // faces stay hidden. The plugin has one tint, which this replaces. It follows the document: sets by name (`selected`, ...)
     // are what they name now, and faces given are gone once their primitive
     // is changed. Fails for a primitive or layer that isn't there.
     show-face-tint: func(faces: face-set, color: rgb) -> result<_, string>;

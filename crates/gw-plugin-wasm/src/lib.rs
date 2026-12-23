@@ -268,7 +268,7 @@ pub enum Action {
     SetSplatColors(Option<Shader>),
     /// Faces of meshes drawn in a display color; none draws them as they are
     /// again. The host's to do ([`Instance::keep_tint`]), not the app's.
-    SetFaceTint(Option<(gw_plugin_api::gw_core::Faces, gw_plugin_api::glam::Vec3)>),
+    SetFaceTint(Option<gw_plugin_api::FaceTint>),
     Status(String),
     /// What a job left out (`job-control.warn`).
     Warn(gw_plugin_api::Message),

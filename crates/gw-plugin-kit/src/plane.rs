@@ -147,26 +147,34 @@ fn faces_within(doc: &Snapshot, at: Vec3, radius: f32) -> Vec<Face> {
             continue;
         }
         let hidden = doc.faces().hidden.get(&placed.key);
-        let world: Vec<Vec3> = p
-            .positions
-            .iter()
-            .map(|v| placed.matrix.transform_point3((*v).into()))
-            .collect();
-        for (t, tri) in p.indices.as_chunks::<3>().0.iter().enumerate() {
-            if hidden.is_some_and(|h| h.contains(t)) {
-                continue;
+        // The box around the sphere, in the mesh's own space: most
+        // triangles are ruled out there, before they're moved to the world's.
+        let reach = Vec3::splat(radius);
+        let to_mesh = placed.matrix.inverse();
+        let (lo, hi) = gw_core::bounds::transformed_box(to_mesh, at - reach, at + reach);
+        let near = |(t, tri): (usize, &[u32; 3])| {
+            let [a, b, c] = tri.map(|i| Vec3::from(p.positions[i as usize]));
+            let apart = a.max(b).max(c).cmplt(lo) | a.min(b).min(c).cmpgt(hi);
+            if apart.any() || hidden.is_some_and(|h| h.contains(t)) {
+                return None;
             }
-            let [a, b, c] = tri.map(|i| world[i as usize]);
+            let [a, b, c] = [a, b, c].map(|v| placed.matrix.transform_point3(v));
             let distance = closest_on_triangle(at, a, b, c).distance(at);
-            if distance <= radius {
-                faces.push(Face {
-                    key: placed.key,
-                    triangle: t,
-                    distance,
-                    normal: (b - a).cross(c - a),
-                });
-            }
-        }
+            (distance <= radius).then(|| Face {
+                key: placed.key,
+                triangle: t,
+                distance,
+                normal: (b - a).cross(c - a),
+            })
+        };
+        let triangles = p.indices.as_chunks::<3>().0;
+        faces.par_extend(
+            triangles
+                .par_iter()
+                .with_min_len(4096)
+                .enumerate()
+                .filter_map(near),
+        );
     }
     faces
 }

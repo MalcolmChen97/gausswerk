@@ -604,7 +604,8 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_view_job_on_ui(name, request, work)` | The same, the work on the UI thread, polled until it ends (`ViewsOnUi`) |
 | `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
 | `ctx.preview(edit)` | Shows the scene as `edit` would leave it for one frame, without making it: a move of the target (`ctx.target().moved(delta)`), a bend of the selection (`Edit::Deform`), a layer's settings (`Edit::ChangeLayer`), the lighting (`Edit::SetLighting`), or a batch of them. Ask at each frame of a drag, then for the same edit with `ctx.edit` when it ends |
-| `ctx.draw_mesh_as(layer, scene)` | Draws a mesh layer as another scene for one frame, to mark its faces (Outer Shell's hidden ones, in red) |
+| `ctx.tint_faces(tint)` | Covers faces of meshes in a color for one frame, as the selected ones are in theirs: a `FaceTint`, kept in an `Arc` from frame to frame |
+| `ctx.draw_mesh_as(layer, scene)` | Draws a mesh layer as another scene for one frame (Outer Shell's hidden faces in red, from both sides) |
 | `ctx.commit_transform(delta, name)` | Moves the selection, or the active layer |
 | `ctx.bake_mesh(request)`, `bake_mesh_then(request, then)`, `bake_mesh_with(request, finish)` | Bakes a mesh layer into splats on the GPU; `then` gets them first, in the background (Splats from Mesh merges them down), and a `BakeFinish` built `.refined(RefineRequest::new(cameras))` has the app train them against views of the layer from `cameras`, lit as baked, on the GPU |
 | `ctx.bake_light(request)` | Bakes relit splat layers' look into their colors on the GPU (`BakeLightRequest::new(layers)`), then turns their relighting off, marks their light baked in and resets their color adjustment, in one undo step |
