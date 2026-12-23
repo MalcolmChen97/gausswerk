@@ -7,14 +7,14 @@
 //! wakes it, and is acted on in the next frame ([`GausswerkApp::receive_sandboxed`])
 //! by the same code as on the desktop.
 //!
-//! A call on the page's thread (menus, panels and tools; everything in the
-//! single-threaded build) can't be stopped, so the host marks each while
-//! it runs, in the site's
-//! localStorage ([`LocalMarks`]): one that never returns hangs the page,
-//! which the user closes, and its mark is still there at the next start,
-//! which switches that plugin off (its rights taken back, as if the user
-//! had). `?safe` in the address starts without plugins, for when that
-//! isn't enough.
+//! In the single-threaded build a plugin's calls run on the page's thread,
+//! where they can't be stopped, so the host marks each while it runs, in
+//! the site's localStorage ([`LocalMarks`]): one that never returns hangs
+//! the page, which the user closes, and its mark is still there at the next
+//! start, which switches that plugin off (its rights taken back, as if the
+//! user had). In the threaded build they run on workers, which can't hang
+//! the page, and none is marked. `?safe` in the address starts without
+//! plugins, for when that isn't enough.
 
 use std::path::Path;
 use std::rc::Rc;

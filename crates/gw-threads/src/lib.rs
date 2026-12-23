@@ -102,7 +102,7 @@ pub use self::queue::{Bell, Receiver, Sender, queue};
 #[cfg(all(threads, target_arch = "wasm32"))]
 use self::web::background_pool;
 #[cfg(all(threads, target_arch = "wasm32"))]
-pub use self::web::{Apart, alone, on_page, spawn_apart, spawn_own};
+pub use self::web::{is_page, on_page, spawn_own};
 
 #[cfg(all(threads, target_arch = "wasm32"))]
 mod queue;
@@ -126,18 +126,16 @@ mod web {
 
     #[wasm_bindgen(module = "/src/worker.js")]
     extern "C" {
-        /// Returns the function that ends the worker. `work`: a pointer to
-        /// a boxed [`Work`], or for a worker apart, the name of an export
-        /// and its arguments.
+        /// `work`: a pointer to a boxed [`Work`] or [`OwnWork`].
         fn spawn_worker(
             glue: &str,
             module: &JsValue,
             memory: &JsValue,
-            work: JsValue,
+            work: usize,
             done: JsValue,
             kind: &str,
             here: &JsValue,
-        ) -> js_sys::Function;
+        );
         fn hardware_concurrency() -> usize;
     }
 
@@ -168,10 +166,25 @@ mod web {
         });
     }
 
-    /// Runs `work` on the page's thread once that's back in its event loop:
-    /// from a worker, for what only the page may touch (an `egui::Context`
-    /// it keeps in a thread-local, say). Never waits.
+    /// Whether this is the page's thread (the UI's), which may not wait.
+    #[must_use]
+    pub fn is_page() -> bool {
+        thread_local! {
+            static IS_PAGE: bool =
+                js_sys::Reflect::has(&js_sys::global(), &"document".into()).unwrap_or(false);
+        }
+        IS_PAGE.with(|&is_page| is_page)
+    }
+
+    /// Runs `work` on the page's thread, for what only the page may touch
+    /// (an `egui::Context` it keeps in a thread-local, say): at once if
+    /// that's this one, from a worker when the page is back in its event
+    /// loop. Never waits.
     pub fn on_page(work: impl FnOnce() + Send + 'static) {
+        if is_page() {
+            work();
+            return;
+        }
         let handed: Handed = Box::new(work);
         post_message(&(Box::into_raw(Box::new(handed)) as usize).into());
     }
@@ -194,7 +207,7 @@ mod web {
     ) {
         let work: OwnWork = Box::new(move || Box::pin(work()));
         let work = Box::into_raw(Box::new(work)) as usize;
-        start_worker(work.into(), Box::new(done), "own");
+        start_worker(work, Box::new(done), "own");
     }
 
     /// Runs the work [`spawn_own`] handed to a worker (`worker.js` calls it).
@@ -230,11 +243,11 @@ mod web {
     /// left idle; false for a pool thread, which always gets a new worker.
     pub(super) fn spawn(work: Work, done: Done, job: bool) {
         let work = Box::into_raw(Box::new(work)) as usize;
-        start_worker(work.into(), done, if job { "job" } else { "pool" });
+        start_worker(work, done, if job { "job" } else { "pool" });
     }
 
-    /// Starts a worker on `work`, as `kind` says, and returns what ends it.
-    fn start_worker(work: JsValue, done: Done, kind: &str) -> js_sys::Function {
+    /// Starts a worker on `work`, as `kind` says.
+    fn start_worker(work: usize, done: Done, kind: &str) {
         // Called once, on this thread, when the worker has finished (`ok`)
         // or failed. A worker that fails leaks `work`: it may have been
         // half run, so it can't be dropped safely here.
@@ -242,56 +255,8 @@ mod web {
             Closure::once_into_js(move |ok: bool| done(if ok { Ok(()) } else { Err(Crashed) }));
         let (module, memory) = (wasm_bindgen::module(), wasm_bindgen::memory());
         HERE.with(|here| {
-            GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind, here.as_ref()))
-        })
-    }
-
-    /// A worker apart, from [`spawn_apart`]. Dropping this leaves it
-    /// running.
-    pub struct Apart {
-        end: js_sys::Function,
-    }
-
-    impl Apart {
-        /// Ends the worker at once, wherever it is in its work (its `done`
-        /// hears it crashed). It holds nothing of this memory, so nothing
-        /// stays locked or leaked: the browser frees its own memory.
-        pub fn terminate(&self) {
-            let _ = self.end.call0(&JsValue::NULL);
-        }
-    }
-
-    /// Starts a worker apart: one that instantiates the module on a memory
-    /// of its own rather than this one, so nothing of this side's (no lock,
-    /// no allocation) is ever its, and ending it can't harm this side. It
-    /// runs the module's `main` there first (which must return at once off
-    /// the page), then calls its export `entry` (a `#[wasm_bindgen]`
-    /// function returning a promise) with `args`, which must be things the
-    /// browser can post to a worker: numbers, strings, typed arrays, this
-    /// side's `WebAssembly.Memory`. `done` runs on this thread when the
-    /// promise settles, or the worker fails. Call it from the UI thread.
-    pub fn spawn_apart(
-        entry: &str,
-        args: &js_sys::Array,
-        done: impl FnOnce(Result<(), Crashed>) + 'static,
-    ) -> Apart {
-        let work = js_sys::Array::of2(&entry.into(), args);
-        Apart {
-            end: start_worker(work.into(), Box::new(done), "apart"),
-        }
-    }
-
-    /// For the instance on a worker apart: rayon's parallel loops run on
-    /// its thread alone (it has no workers of its own, and threads can't
-    /// be spawned on the web). Call it before anything uses rayon there.
-    pub fn alone() {
-        if let Err(e) = ThreadPoolBuilder::new()
-            .num_threads(1)
-            .use_current_thread()
-            .build_global()
-        {
-            log::warn!("a worker apart's parallel loops have no pool: {e}");
-        }
+            GLUE.with(|glue| spawn_worker(glue, &module, &memory, work, done, kind, here.as_ref()));
+        });
     }
 
     /// Runs the work [`spawn`] handed to a worker (`worker.js` calls it);

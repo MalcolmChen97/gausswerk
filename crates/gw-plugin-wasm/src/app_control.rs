@@ -14,7 +14,7 @@ use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::host::SettingValue;
 use crate::bindings::gausswerk::plugin::types::{FaceSet, ObjectRef};
 use crate::engine::{HostResult, Resource, Store};
-use crate::host::{State, with_document};
+use crate::host::{Doc as _, State, with_document};
 use crate::registry::named;
 use crate::seen::{Focus, Target};
 use crate::settings::view::{self, View};

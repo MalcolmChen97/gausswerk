@@ -224,12 +224,6 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
     use eframe::wasm_bindgen::JsCast as _;
 
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-    // In the threaded build a plugin's formats and jobs run on a worker
-    // apart (gw-threads' `spawn_apart`): an instance of this module on a
-    // memory of its own, which starts here too, but has no page to run.
-    if web_sys::window().is_none() {
-        return Ok(());
-    }
     // Before anything uses rayon: in the threaded build, the UI thread's
     // parallel loops get workers.
     gw_threads::start();

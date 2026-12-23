@@ -1,31 +1,24 @@
 //! On wcmp a plugin's formats' and jobs' calls are values ([`Call`]), run on
 //! its side instance ([`Call::run`]): on the page's thread (`side.rs`), or in
-//! the threaded web build on a worker apart (`lane.rs`), which gets them,
-//! and gives back what they came to ([`Return`]), as bytes (`wire.rs`).
+//! the threaded web build on the plugin's worker for them (`lane.rs`), which
+//! they're sent to, and which hands back what they came to ([`Return`]).
 
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(wire)]
-use gw_plugin_api::ActiveObject;
 use gw_plugin_api::SplatFile;
 use gw_plugin_api::gw_core::mesh::{MeshFile, MeshScene};
+use gw_plugin_api::gw_core::progress::Progress;
 use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 
 use crate::bindings::exports::gausswerk::plugin::formats;
-#[cfg(wire)]
-use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::Labeled;
 use crate::engine::{HostResult, Store};
-#[cfg(wire)]
-use crate::host::Copied;
 use crate::host::State;
-use crate::job::{Reads, Reporting};
+use crate::job::Reads;
 use crate::seen::Seen;
 use crate::side::Side;
-#[cfg(wire)]
-use crate::wire::{In, Out, Result as WireResult, Wire, wire};
 use crate::{Action, Limits};
 
 /// A call to a plugin's formats or jobs, with what it reads.
@@ -65,16 +58,7 @@ pub(crate) enum Call {
 /// The document a job reads.
 pub(crate) struct JobDoc {
     pub reads: Reads,
-    pub splats: JobSplats,
-}
-
-/// A job's document, its splats with what the rest of it comes to.
-pub(crate) enum JobSplats {
-    /// The app's, on its side.
-    Shared(Snapshot),
-    /// What the job reads of it, on a worker apart.
-    #[cfg(wire)]
-    Copied(Box<Copied>),
+    pub doc: Snapshot,
 }
 
 /// What a [`Call`] came to.
@@ -98,12 +82,12 @@ impl Call {
     }
 
     /// Runs it on `side`, which may hold `room` bytes for the plugin, with
-    /// a job's progress going to `reporting`.
+    /// a job's going to `progress`.
     pub(crate) fn run(
         self,
         side: &mut Side,
         room: usize,
-        reporting: Option<Reporting>,
+        progress: Option<Progress>,
     ) -> HostResult<Return> {
         Ok(match self {
             Self::Read { format, path, data } => with_formats(side, |guest, store| {
@@ -132,7 +116,7 @@ impl Call {
                 input,
                 seen,
                 doc,
-            } => crate::job::run_on(side, &job, &input, *seen, &doc, reporting)?
+            } => crate::job::run_on(side, &job, &input, *seen, &doc, progress)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
@@ -186,99 +170,4 @@ impl Return {
             _ => Err(unexpected()),
         }
     }
-}
-
-/// The encodings of calls and what they come to, for a worker apart.
-#[cfg(wire)]
-mod encodings {
-    use gw_plugin_api::Message;
-
-    use super::*;
-    use crate::Shader;
-
-    wire!(enum Call {
-        0 Read { format, path, data },
-        1 Write { format, cloud, antialiased },
-        2 ReadMesh { format, path, data },
-        3 WriteMesh { format, scene },
-        4 Job { job, input, seen, doc },
-    });
-    wire!(struct ObjectRef { kind, at });
-
-    impl Wire for ActiveObject {
-        fn put(&self, out: &mut Out) {
-            out.put(&crate::object::to_wit(*self));
-        }
-
-        fn get(input: &mut In<'_>) -> WireResult<Self> {
-            // A kind this host can't name back is no object the job can ask
-            // about: the scene.
-            Ok(crate::object::from_wit(&input.get()?).unwrap_or(Self::Scene))
-        }
-    }
-
-    impl Wire for JobDoc {
-        fn put(&self, out: &mut Out) {
-            out.put(&self.reads);
-            match &self.splats {
-                JobSplats::Shared(doc) => Copied::put(out, doc, self.reads),
-                JobSplats::Copied(_) => unreachable!("a document crosses once"),
-            }
-        }
-
-        fn get(input: &mut In<'_>) -> WireResult<Self> {
-            Ok(Self {
-                reads: input.get()?,
-                splats: JobSplats::Copied(Box::new(Copied::get(input)?)),
-            })
-        }
-    }
-
-    wire!(enum Return {
-        0 Splats(file),
-        1 Bytes(bytes),
-        2 Mesh(scene, left_out),
-        3 Job(actions, edits, result),
-    });
-    wire!(struct SplatFile { cloud, antialiased });
-    wire!(enum Action {
-        0 SelectByFilter(shader, mode, label),
-        1 SetSplatColors(shader),
-        2 Status(message),
-        3 Warn(message),
-        4 SetFaceTint(tint),
-    });
-    wire!(struct Message { text, details });
-
-    impl Wire for Shader {
-        fn put(&self, out: &mut Out) {
-            out.put(&self.source);
-            let params = self.params.iter().map(|&(a, b, c, d)| [a, b, c, d]);
-            out.put(&params.collect::<Vec<_>>());
-        }
-
-        fn get(input: &mut In<'_>) -> WireResult<Self> {
-            let source = input.get()?;
-            let params: Vec<[f32; 4]> = input.get()?;
-            Ok(Self {
-                source,
-                params: params.into_iter().map(<_>::from).collect(),
-            })
-        }
-    }
-}
-
-/// `call` as it would reach a worker apart, read back: natively (the tests
-/// on wcmp) every call goes through the encoding, so the tests cover it.
-#[cfg(all(wire, not(target_arch = "wasm32")))]
-pub(crate) fn through_wire(call: Call) -> Result<Call, String> {
-    crate::wire::decode(&crate::wire::encode(&call))
-        .map_err(|why| format!("a call didn't come back: {why}"))
-}
-
-/// What a call came to, as it would come back from a worker apart.
-#[cfg(all(wire, not(target_arch = "wasm32")))]
-pub(crate) fn back_through_wire(made: Return) -> Result<Return, String> {
-    crate::wire::decode(&crate::wire::encode(&made))
-        .map_err(|why| format!("a call's result didn't come back: {why}"))
 }

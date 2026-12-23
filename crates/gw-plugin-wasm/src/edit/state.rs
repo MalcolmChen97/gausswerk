@@ -15,7 +15,7 @@ use gw_plugin_api::gw_core::{
 use crate::bindings::gausswerk::plugin::editing::HostStep;
 use crate::engine::{self, HostResult, Resource, Store};
 use crate::format::too_large;
-use crate::host::{DOCUMENT, State, with_document};
+use crate::host::{DOCUMENT, Doc as _, State, with_document};
 use crate::settings::layer::{LayerSettings, is_setting};
 use crate::{Action, measure};
 

@@ -67,9 +67,10 @@
 //! - wasmtime with Cranelift makes the build bigger and slower (hence the
 //!   feature); compiled components are cached on disk, several times their
 //!   size.
-//! - Natively a slow call holds up only its plugin; on the web menus,
-//!   panels and tools run on the page, which waits for them (formats and
-//!   jobs too, in the single-threaded build).
+//! - A slow call holds up only its plugin, but in the single-threaded web
+//!   build, where the page waits for each. On the web nothing can stop a
+//!   call: one that never returns hangs that page, or in the threaded build
+//!   keeps a core busy until the page closes.
 //! - An edit made while a call or job holds its snapshot copies what it
 //!   changes: the whole cloud for one changed splat.
 //! - Edits are held twice while they're checked, and `set-splats` keeps
@@ -81,9 +82,8 @@
 //!   slow hover lags rather than queues.
 //! - A plugin that isn't allowed is still compiled at start-up, to read
 //!   its imports.
-//! - In the threaded web build a call to a worker apart copies its data
-//!   twice each way, and each plugin with formats or jobs has a worker
-//!   holding the app's whole module.
+//! - In the threaded web build each plugin has a worker, and one with
+//!   formats or jobs another, which each compile it.
 
 mod answer;
 mod app_control;
@@ -128,8 +128,6 @@ mod tool;
 mod viewport;
 mod wasi;
 mod widget;
-#[cfg(wire)]
-mod wire;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;

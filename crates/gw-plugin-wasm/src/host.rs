@@ -7,17 +7,13 @@ use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::crop::Crop;
 use gw_plugin_api::gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_plugin_api::gw_core::faces::PlacedPrimitive;
-use gw_plugin_api::gw_core::lighting::LightingSettings;
-use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
-use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState, UpAxis};
+use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
-#[cfg(wire)]
-use self::meshes::{CopiedFlags, CopiedMeshes};
-pub(crate) use self::meshes::{Flags, Part, number_of, numbered, placed};
+pub(crate) use self::meshes::{Flags, number_of, numbered, placed, primitive_of};
 use crate::bindings::gausswerk::plugin::host::{
     FaceState, Host, HostAppEvent, HostDocument, HostLayer, LayerKind,
     Measurement as WitMeasurement, SettingValue, SplatState as States,
@@ -30,8 +26,6 @@ use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
-#[cfg(wire)]
-use crate::job::Reads;
 use crate::mesh::builder::Room;
 use crate::mesh::scene::Catalog;
 use crate::seen::Seen;
@@ -50,11 +44,6 @@ use crate::tool::ToolState;
 // It's a `Snapshot`: each call and job lends the one it took.
 scoped_tls::scoped_thread_local!(pub(crate) static DOCUMENT: Snapshot);
 
-// Or, for a job on a worker apart (`lane.rs`), what it reads of one, copied
-// there.
-#[cfg(wire)]
-scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
-
 /// The document lent to a call, with what the app says about the scene
 /// besides.
 #[derive(Clone)]
@@ -63,36 +52,20 @@ pub(crate) struct Lent {
     pub seen: Seen,
 }
 
-/// What a plugin reads of the document lent to it: a [`Snapshot`] of the
-/// app's, or a `Copied` one.
+/// What a plugin reads of the document lent to it, beyond what a
+/// [`Snapshot`] says itself.
 pub(crate) trait Doc {
-    fn splats(&self) -> &SplatCloud;
-    /// Each splat's layer.
-    fn layer_of(&self) -> &[u16];
-    fn layer_matrix(&self, layer: usize) -> glam::Mat4;
-    fn is_selectable(&self, i: usize) -> bool;
-    fn is_selected(&self, i: usize) -> bool;
-    fn selected_count(&self) -> usize;
     /// See [`revision`].
     fn tag(&self) -> u64;
     /// Splat `i`'s state flags, as [`SplatState::bits`].
     fn state_bits(&self, i: usize) -> u8;
     fn layer_facts(&self) -> Vec<LayerFacts>;
-    fn active_layer(&self) -> usize;
-    /// The layers' indices, bottom to top.
-    fn layer_order(&self) -> Vec<u32>;
-    fn units_per_meter(&self) -> Option<f32>;
-    fn up_axis(&self) -> UpAxis;
     /// The scene's plugin data (`None`), or layer `layer`'s.
-    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
-    fn lighting(&self) -> &LightingSettings;
-    fn measurements(&self) -> &[Measurement];
+    fn plugin_data_of(&self, layer: Option<usize>) -> Option<&PluginData>;
     /// Layer `layer`'s scene, if it holds meshes.
     fn mesh_scene(&self, layer: usize) -> Option<MeshScene>;
     /// How many nodes layer `layer`'s scene has, if it holds meshes.
     fn node_count(&self, layer: usize) -> Option<usize>;
-    /// A primitive of a node's mesh, by their numbers.
-    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part>;
     fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_>;
 }
 
@@ -108,47 +81,7 @@ pub(crate) struct LayerFacts {
     pub plugin_data: PluginData,
 }
 
-/// `doc`'s layers' facts.
-fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
-    doc.layers()
-        .iter()
-        .map(|l| LayerFacts {
-            name: l.name.clone(),
-            meshes: matches!(l.content, LayerContent::Mesh(_)),
-            visible: l.visible,
-            removed: l.removed,
-            crop: l.crop.clone(),
-            settings: LayerSettings::of(l),
-            plugin_data: l.plugin_data.clone(),
-        })
-        .collect()
-}
-
 impl Doc for Snapshot {
-    fn splats(&self) -> &SplatCloud {
-        Snapshot::splats(self)
-    }
-
-    fn layer_of(&self) -> &[u16] {
-        Snapshot::layer_of(self)
-    }
-
-    fn layer_matrix(&self, layer: usize) -> glam::Mat4 {
-        Snapshot::layer_matrix(self, layer)
-    }
-
-    fn is_selectable(&self, i: usize) -> bool {
-        Snapshot::is_selectable(self, i)
-    }
-
-    fn is_selected(&self, i: usize) -> bool {
-        Snapshot::is_selected(self, i)
-    }
-
-    fn selected_count(&self) -> usize {
-        Snapshot::selected_count(self)
-    }
-
     fn tag(&self) -> u64 {
         revision(self)
     }
@@ -158,41 +91,25 @@ impl Doc for Snapshot {
     }
 
     fn layer_facts(&self) -> Vec<LayerFacts> {
-        facts_of(self)
-    }
-
-    fn active_layer(&self) -> usize {
-        Snapshot::active_layer(self)
-    }
-
-    fn layer_order(&self) -> Vec<u32> {
-        Snapshot::layer_order(self)
+        self.layers()
             .iter()
-            .map(|&l| l as u32)
+            .map(|l| LayerFacts {
+                name: l.name.clone(),
+                meshes: matches!(l.content, LayerContent::Mesh(_)),
+                visible: l.visible,
+                removed: l.removed,
+                crop: l.crop.clone(),
+                settings: LayerSettings::of(l),
+                plugin_data: l.plugin_data.clone(),
+            })
             .collect()
     }
 
-    fn units_per_meter(&self) -> Option<f32> {
-        Snapshot::units_per_meter(self)
-    }
-
-    fn up_axis(&self) -> UpAxis {
-        Snapshot::up_axis(self)
-    }
-
-    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
+    fn plugin_data_of(&self, layer: Option<usize>) -> Option<&PluginData> {
         match layer {
-            None => Some(Snapshot::plugin_data(self)),
+            None => Some(self.plugin_data()),
             Some(l) => self.layers().get(l).map(|l| &l.plugin_data),
         }
-    }
-
-    fn lighting(&self) -> &LightingSettings {
-        Snapshot::lighting(self)
-    }
-
-    fn measurements(&self) -> &[Measurement] {
-        Snapshot::measurements(self)
     }
 
     fn mesh_scene(&self, layer: usize) -> Option<MeshScene> {
@@ -203,221 +120,8 @@ impl Doc for Snapshot {
         Some(meshes::scene_of(self, layer)?.nodes.len())
     }
 
-    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part> {
-        Part::of(self, layer, node, primitive)
-    }
-
     fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_> {
         Flags::of(self, key)
-    }
-}
-
-/// What a job reads of a document, copied to a worker apart in the
-/// threaded web build.
-#[cfg(wire)]
-pub(crate) struct Copied {
-    splats: SplatCloud,
-    facts: Facts,
-}
-
-/// What the rest of a document (its layers, their transforms, crops and
-/// visibility) comes to for each splat and layer.
-#[cfg(wire)]
-struct Facts {
-    layer_of: Vec<u16>,
-    matrices: Vec<glam::Mat4>,
-    /// Per splat: [`SELECTABLE`], [`SELECTED`] (only if selectable).
-    flags: Vec<u8>,
-    selected: usize,
-    tag: u64,
-    /// Per splat, as [`SplatState::bits`].
-    states: Vec<u8>,
-    layers: Vec<LayerFacts>,
-    active_layer: usize,
-    layer_order: Vec<u32>,
-    units_per_meter: Option<f32>,
-    up_axis: UpAxis,
-    plugin_data: PluginData,
-    lighting: LightingSettings,
-    measurements: Vec<Measurement>,
-    meshes: CopiedMeshes,
-}
-
-#[cfg(wire)]
-crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, crop, settings, plugin_data });
-#[cfg(wire)]
-crate::wire::wire!(struct Facts {
-    layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
-    units_per_meter, up_axis, plugin_data, lighting, measurements, meshes,
-});
-#[cfg(wire)]
-crate::wire::wire!(enum UpAxis { 0 PosY, 1 NegY, 2 PosZ, 3 NegZ });
-
-#[cfg(wire)]
-const SELECTABLE: u8 = 1;
-#[cfg(wire)]
-const SELECTED: u8 = 2;
-
-#[cfg(wire)]
-impl Facts {
-    /// Works out each splat's flags, on this thread; with `meshes`, the
-    /// layers' scenes too.
-    fn of(doc: &Snapshot, meshes: bool) -> Self {
-        let flags: Vec<u8> = (0..doc.states().len())
-            .map(|i| match doc.is_selectable(i) {
-                true if doc.states()[i].is_selected() => SELECTABLE | SELECTED,
-                true => SELECTABLE,
-                false => 0,
-            })
-            .collect();
-        Self {
-            layer_of: doc.layer_of().to_vec(),
-            matrices: (0..doc.layers().len())
-                .map(|l| doc.layer_matrix(l))
-                .collect(),
-            selected: flags.iter().filter(|&&f| f & SELECTED != 0).count(),
-            flags,
-            tag: revision(doc),
-            states: doc.states().iter().map(|s| s.bits()).collect(),
-            layers: facts_of(doc),
-            active_layer: doc.active_layer(),
-            layer_order: Doc::layer_order(doc),
-            units_per_meter: doc.units_per_meter(),
-            up_axis: doc.up_axis(),
-            plugin_data: doc.plugin_data().clone(),
-            lighting: doc.lighting().clone(),
-            measurements: doc.measurements().to_vec(),
-            meshes: CopiedMeshes::of(doc, meshes),
-        }
-    }
-
-    /// Fails unless they agree with each other, for `n` splats.
-    fn check(&self, n: usize) -> crate::wire::Result<()> {
-        if self.layer_of.len() != n || self.flags.len() != n || self.states.len() != n {
-            return Err("a document whose splats and states don't agree".into());
-        }
-        let layers = self.layers.len();
-        if layers != self.matrices.len()
-            || layers != self.meshes.nodes.len()
-            || self.active_layer >= layers.max(1)
-        {
-            return Err("a document whose layers don't agree".into());
-        }
-        let mut ordered = self.layer_order.clone();
-        ordered.sort_unstable();
-        if !ordered.iter().copied().eq(0..layers as u32) {
-            return Err("a document whose layer order doesn't list each layer once".into());
-        }
-        if self.layer_of.iter().any(|&l| l as usize >= layers) {
-            return Err("a document with splats in layers it hasn't".into());
-        }
-        Ok(())
-    }
-}
-
-#[cfg(wire)]
-impl Copied {
-    /// Writes what a [`Copied`] of `doc` holds, without a copy of its
-    /// splats: of the higher SH coefficients only their count, and no meshes,
-    /// unless the job `reads` them.
-    pub(crate) fn put(out: &mut crate::wire::Out, doc: &Snapshot, reads: Reads) {
-        crate::wire::put_cloud(out, doc.splats(), reads.sh_rest);
-        out.put(&Facts::of(doc, reads.meshes));
-    }
-
-    pub(crate) fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
-        let splats = crate::wire::get_cloud(input, true)?;
-        let facts: Facts = input.get()?;
-        facts.check(splats.len())?;
-        Ok(Self { splats, facts })
-    }
-}
-
-#[cfg(wire)]
-impl Doc for Copied {
-    fn splats(&self) -> &SplatCloud {
-        &self.splats
-    }
-
-    fn layer_of(&self) -> &[u16] {
-        &self.facts.layer_of
-    }
-
-    fn layer_matrix(&self, layer: usize) -> glam::Mat4 {
-        self.facts.matrices[layer]
-    }
-
-    fn is_selectable(&self, i: usize) -> bool {
-        self.facts.flags[i] & SELECTABLE != 0
-    }
-
-    fn is_selected(&self, i: usize) -> bool {
-        self.facts.flags[i] & SELECTED != 0
-    }
-
-    fn selected_count(&self) -> usize {
-        self.facts.selected
-    }
-
-    fn tag(&self) -> u64 {
-        self.facts.tag
-    }
-
-    fn state_bits(&self, i: usize) -> u8 {
-        self.facts.states[i]
-    }
-
-    fn layer_facts(&self) -> Vec<LayerFacts> {
-        self.facts.layers.clone()
-    }
-
-    fn active_layer(&self) -> usize {
-        self.facts.active_layer
-    }
-
-    fn layer_order(&self) -> Vec<u32> {
-        self.facts.layer_order.clone()
-    }
-
-    fn units_per_meter(&self) -> Option<f32> {
-        self.facts.units_per_meter
-    }
-
-    fn up_axis(&self) -> UpAxis {
-        self.facts.up_axis
-    }
-
-    fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData> {
-        match layer {
-            None => Some(&self.facts.plugin_data),
-            Some(l) => self.facts.layers.get(l).map(|l| &l.plugin_data),
-        }
-    }
-
-    fn lighting(&self) -> &LightingSettings {
-        &self.facts.lighting
-    }
-
-    fn measurements(&self) -> &[Measurement] {
-        &self.facts.measurements
-    }
-
-    fn mesh_scene(&self, layer: usize) -> Option<MeshScene> {
-        self.facts.meshes.scenes.get(layer)?.clone()
-    }
-
-    fn node_count(&self, layer: usize) -> Option<usize> {
-        Some(self.facts.meshes.nodes.get(layer)?.as_ref()?.len())
-    }
-
-    fn part(&self, layer: usize, node: usize, primitive: usize) -> Option<Part> {
-        let nodes = self.facts.meshes.nodes.get(layer)?.as_ref()?;
-        nodes.get(node)?.get(primitive).copied()
-    }
-
-    fn face_flags(&self, key: &PlacedPrimitive) -> Flags<'_> {
-        let flags = self.facts.meshes.flags.get(key);
-        flags.map(CopiedFlags::lent).unwrap_or_default()
     }
 }
 
@@ -500,7 +204,7 @@ impl State {
 /// `f` with layer `layer`'s facts and index in the lent document.
 fn with_layer<R>(
     layer: &Resource<LentLayer>,
-    f: impl FnOnce(&dyn Doc, LayerFacts, usize) -> R,
+    f: impl FnOnce(&Snapshot, LayerFacts, usize) -> R,
 ) -> engine::Result<R> {
     let i = layer.rep() as usize;
     with_document(|doc| {
@@ -598,15 +302,11 @@ impl HostAppEvent for State {
 
 /// `f` with the lent document, or a trap if there is none (a handle used
 /// outside the call it was lent for).
-pub(crate) fn with_document<R>(f: impl FnOnce(&dyn Doc) -> R) -> engine::Result<R> {
+pub(crate) fn with_document<R>(f: impl FnOnce(&Snapshot) -> R) -> engine::Result<R> {
     #[cfg(web_threads)]
     crate::calls::worker::wanted()?;
     if DOCUMENT.is_set() {
         return Ok(DOCUMENT.with(|doc| f(doc)));
-    }
-    #[cfg(wire)]
-    if COPIED.is_set() {
-        return Ok(COPIED.with(|doc| f(doc)));
     }
     Err(format_err!("the document is only lent during a call"))
 }
@@ -849,7 +549,7 @@ impl HostDocument for State {
     }
 
     fn layer_order(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<u32>> {
-        with_document(|doc| doc.layer_order())
+        with_document(|doc| doc.layer_order().iter().map(|&l| l as u32).collect())
     }
 
     fn layer_of(
@@ -920,7 +620,7 @@ impl HostDocument for State {
     ) -> engine::Result<Option<String>> {
         let key = self.own(&key);
         with_document(|doc| {
-            doc.plugin_data(layer.map(|l| l as usize))
+            doc.plugin_data_of(layer.map(|l| l as usize))
                 .and_then(|data| data.get(&key).cloned())
         })
     }
@@ -950,7 +650,7 @@ impl HostDocument for State {
 
 /// What each layer's color adjustment does to its splats: a matrix for
 /// their colors, and a factor for their opacities.
-fn looks(doc: &dyn Doc) -> Vec<(glam::Mat3, f32)> {
+fn looks(doc: &Snapshot) -> Vec<(glam::Mat3, f32)> {
     let layers = doc.layer_facts().into_iter();
     layers
         .map(|l| (l.settings.adjust.matrix(), l.settings.adjust.opacity))

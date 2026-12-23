@@ -69,11 +69,15 @@ Docs: `docs/plugins.md`.
     version, contract version, download URL, SHA-256, size and rights; a default one and
     others users add). Ids are global (`author.plugin`), whatever the repository. Open: who
     keeps the default repository. Installing from a file works everywhere.
-  - Web: menus, panels and tools run on the page, where a call can't be stopped (only
-    marked, so a plugin that hung the page is switched off at the next start); the
-    single-threaded build runs formats and jobs there too. The threaded build's worker
-    apart has its own open points: its calls aren't marked, data is copied
-    twice each way, and each plugin worker costs memory of its own.
+  - Web: a call can't be stopped. In the threaded build one that never returns keeps a
+    core busy until the page closes; in the single-threaded one it hangs the page (its
+    plugin is switched off at the next start). A way that works: rewrite a plugin's core
+    modules as they're compiled, through a wcmp backend wrapped around the browser's
+    (`Engine::with_backend`), so that loops and function entries count and call back into
+    the host (`wasm-encoder`'s `reencode`). Tried on the test plugins it stopped an endless
+    loop at its limit, for about a tenth more time in typical calls and up to 60% in tight
+    loops, so measure before turning it on for all.
+  - Threaded web build: a plugin is compiled once for each of its workers.
   - Web plugins are checked in Chromium and Firefox (the threaded build), not yet Safari.
   - The engine adds to every visitor's bundle: a second bundle fetched with the first
     plugin would spare that, at the price of a JS bridge and a more involved trunk build.

@@ -110,9 +110,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   between the two one to close or to give the sandbox as the reason for
   (`gw-plugin-wasm`, contract in its `wit/gausswerk.wit`;
   menu items, panels, splat and mesh formats, jobs, splat edits and tools; on the web, kept in
-  the browser's storage, with calls not stopped at their limit, and formats and jobs on
-  the page's thread, or in the threaded build on a worker apart of the plugin's own,
-  on a memory of its own).
+  the browser's storage, with calls not stopped at their limit: in the threaded build they
+  run on workers of the plugin's own that share the app's memory, one for menus, panels and
+  tools and one for formats and jobs, in the single-threaded build on the page's thread).
   Keep the WIT file additive within its minor version (never change a type or exported
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with

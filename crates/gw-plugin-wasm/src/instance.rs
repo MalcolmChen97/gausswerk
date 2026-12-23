@@ -82,7 +82,7 @@ pub(crate) struct Template {
     #[cfg(wcmp)]
     pub(crate) jobs: bool,
     /// Its formats' and jobs' instance, on wcmp (see `side.rs`).
-    #[cfg(wcmp)]
+    #[cfg(all(wcmp, not(web_threads)))]
     pub(crate) side: crate::side::Key,
     /// Its formats' and jobs' worker, in the threaded web build, if it has
     /// either (`lane.rs`).
@@ -139,9 +139,9 @@ impl Template {
     }
 
     /// Makes `call` on the plugin's side instance (`side.rs`), or in the
-    /// threaded build on its worker apart (`lane.rs`), with its time limit
-    /// and a job's `progress`. A trap ends only the side instance (or the
-    /// worker): the plugin's menus, panels and tools carry on.
+    /// threaded build on its worker for them (`lane.rs`), with its time limit
+    /// and a job's `progress`. A trap ends only the side instance: the
+    /// plugin's menus, panels and tools carry on.
     #[cfg(wcmp)]
     pub(crate) fn call(
         &self,
@@ -150,19 +150,17 @@ impl Template {
     ) -> Result<crate::call::Return, String> {
         let limit = call.limit(&self.limits);
         #[cfg(web_threads)]
-        if let Some(lane) = &self.lane {
-            return lane.call(&self.name, &call, limit, progress);
+        {
+            let lane = (self.lane.as_ref()).ok_or("the plugin has no formats or jobs")?;
+            lane.call(&self.name, call, limit, progress)
         }
-        let room = self.limits.host_memory;
-        let reporting = progress.map(|progress| crate::job::Reporting::To(progress.clone()));
-        #[cfg(not(target_arch = "wasm32"))]
-        let call = crate::call::through_wire(call)?;
-        let made = crate::side::call(&self.side, &self.name, limit, move |side| {
-            call.run(side, room, reporting)
-        })?;
-        #[cfg(not(target_arch = "wasm32"))]
-        let made = crate::call::back_through_wire(made)?;
-        Ok(made)
+        #[cfg(not(web_threads))]
+        {
+            let (room, progress) = (self.limits.host_memory, progress.cloned());
+            crate::side::call(&self.side, &self.name, limit, move |side| {
+                call.run(side, room, progress)
+            })
+        }
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, with `file` in

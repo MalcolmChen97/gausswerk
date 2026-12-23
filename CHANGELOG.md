@@ -54,7 +54,8 @@ only.
 - **Sandboxed plugins no longer hold up the page** in the threaded web build: their menu
   items, panels and tools run on a worker each, as on the desktop, Measure's, Scene's and the
   View menu's too. A call that runs on far past its time limit switches its plugin off, where
-  it froze the page.
+  it froze the page. Their formats and jobs, on another worker each, read the scene and hand
+  back what they made without copying it.
 - Every tool, command and menu item has a tooltip saying what it does.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 - A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather

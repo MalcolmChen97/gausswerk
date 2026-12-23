@@ -105,13 +105,6 @@ impl Target {
     }
 }
 
-#[cfg(wire)]
-crate::wire::wire!(struct Seen { active, view, focus, target });
-#[cfg(wire)]
-crate::wire::wire!(struct Focus { eye, target, distance, fov_y });
-#[cfg(wire)]
-crate::wire::wire!(struct Target { pivot, axes, local_axes, splats, faces, soft });
-
 fn to_wit(q: Quat) -> Quaternion {
     (q.w, q.x, q.y, q.z)
 }

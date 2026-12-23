@@ -7,12 +7,12 @@ use std::collections::hash_map::Entry;
 use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::mesh::Primitive;
 use gw_plugin_api::gw_core::paint::FacePaint;
-use gw_plugin_api::gw_core::{Edit, Faces};
+use gw_plugin_api::gw_core::{Edit, Faces, Snapshot};
 
 use super::paint::PaintSettings;
 use crate::bindings::gausswerk::plugin::types::{FaceBits, FaceSet};
 use crate::engine::{HostResult, Resource};
-use crate::host::{Doc, State, placed, with_document};
+use crate::host::{Doc, State, placed, primitive_of, with_document};
 
 /// The faces `set` names.
 pub(crate) fn which(set: FaceSet) -> HostResult<Faces> {
@@ -32,7 +32,7 @@ pub(crate) fn which(set: FaceSet) -> HostResult<Faces> {
 }
 
 /// `faces` by the app's ids, without the bits past the last triangle.
-fn hits(doc: &dyn Doc, faces: Vec<FaceBits>) -> Result<FaceHits, String> {
+fn hits(doc: &Snapshot, faces: Vec<FaceBits>) -> Result<FaceHits, String> {
     let mut hits = FaceHits::new();
     for face in faces {
         let (key, part) =
@@ -66,26 +66,17 @@ fn missing(face: &FaceBits) -> String {
 
 /// Paint all over the faces of `faces` that can be selected, for the
 /// vertices of `doc`'s primitives.
-fn paints(doc: &dyn Doc, faces: Vec<FaceBits>) -> Result<Vec<FacePaint>, String> {
-    // The primitives by number: a copied scene's have ids of its own.
-    let mut numbers = std::collections::HashMap::new();
-    for face in &faces {
-        if let Some((key, _)) = placed(doc, face.layer, face.node, face.primitive) {
-            numbers.insert(key, face.primitive as usize);
-        }
-    }
+fn paints(doc: &Snapshot, faces: Vec<FaceBits>) -> Result<Vec<FacePaint>, String> {
     let mut paints = Vec::new();
     for (key, mut words) in hits(doc, faces)? {
         let flags = doc.face_flags(&key);
         for (i, word) in words.iter_mut().enumerate() {
             *word &= !flags.blocked(i);
         }
-        let scene = doc.mesh_scene(key.layer);
-        let mesh = scene.and_then(|scene| scene.nodes.get(key.node)?.mesh.clone());
-        let mesh = mesh.ok_or("the meshes weren't copied for this job")?;
+        let primitive = primitive_of(doc, &key).ok_or("the primitive is gone")?;
         paints.push(FacePaint {
             key,
-            weights: weights(&mesh.primitives[numbers[&key]], &words),
+            weights: weights(primitive, &words),
             only: Some(words),
         });
     }

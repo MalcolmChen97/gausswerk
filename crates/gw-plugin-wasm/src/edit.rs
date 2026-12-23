@@ -20,8 +20,6 @@ pub(crate) mod faces;
 pub(crate) mod new_layer;
 pub(crate) mod paint;
 pub(crate) mod state;
-#[cfg(wire)]
-mod wire_impls;
 
 use gw_plugin_api::Message;
 use gw_plugin_api::glam::Mat4;
@@ -48,7 +46,7 @@ use crate::bindings::gausswerk::plugin::types::{
     FaceBits, FaceSet, Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
 use crate::engine::{HostResult, Resource};
-use crate::host::{State, with_document};
+use crate::host::{Doc as _, State, with_document};
 use crate::mesh::builder::Builder;
 use crate::registry::named;
 use crate::{Action, Shader};

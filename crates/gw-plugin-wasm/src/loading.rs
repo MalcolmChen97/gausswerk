@@ -348,6 +348,7 @@ impl PluginHost {
             jobs: exports
                 .iter()
                 .any(|name| name.starts_with("gausswerk:plugin/jobs@")),
+            #[cfg(not(web_threads))]
             side: crate::side::Key::new(),
             #[cfg(web_threads)]
             lane: None,

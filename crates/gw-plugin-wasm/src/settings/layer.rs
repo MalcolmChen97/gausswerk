@@ -19,15 +19,6 @@ pub(crate) struct LayerSettings {
     light_baked: bool,
 }
 
-#[cfg(wire)]
-crate::wire::wire!(struct LayerSettings {
-    adjust, contact_shadows, relit, captured_light, light_baked,
-});
-#[cfg(wire)]
-crate::wire::wire!(struct ColorAdjust { hue_deg, saturation, brightness, opacity });
-#[cfg(wire)]
-crate::wire::wire!(struct ContactShadowSettings { casts, receives, captured });
-
 impl LayerSettings {
     pub(crate) fn of(layer: &Layer) -> Self {
         Self {

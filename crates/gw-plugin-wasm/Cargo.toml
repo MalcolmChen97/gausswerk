@@ -10,9 +10,6 @@ repository.workspace = true
 gw-plugin-api.workspace = true
 gw-plugin-kit.workspace = true
 log = "0.4.34"
-# Copies lists of plain values whole, as bytes, where a call crosses to a
-# plugin's worker apart (`wire.rs`).
-bytemuck.workspace = true
 # Lends the document to the plugin's calls back into the host.
 scoped-tls = "1.0.1"
 # The manifest a plugin carries in a custom section (`manifest.rs`): JSON,
@@ -66,10 +63,9 @@ getrandom = { version = "0.3.4", features = ["wasm_js"] }
 js-sys = "0.3"
 # Makes a plugin's side instance again after it stopped (`side.rs`).
 wasm-bindgen-futures = "0.4"
-# The threaded web build's workers apart for formats and jobs (`lane.rs`),
-# their calls, and the export each runs.
+# The threaded web build's workers (`calls/worker.rs`, `lane.rs`), and the
+# browser's timer, which bounds the wait for a plugin to start on one.
 gw-threads.workspace = true
-async-channel = "2.5.0"
 wasm-bindgen = "0.2.129"
 
 [dev-dependencies]

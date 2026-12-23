@@ -21,11 +21,6 @@ pub(crate) struct View {
     orthographic: bool,
 }
 
-#[cfg(wire)]
-crate::wire::wire!(struct View {
-    sh_degree, mip_filter, rings, tint_locked, grid, origin_axes, view_cube, orthographic,
-});
-
 impl Default for View {
     fn default() -> Self {
         Self::new(&ViewSettings::default(), false)

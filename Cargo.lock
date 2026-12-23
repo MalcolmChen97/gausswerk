@@ -2609,8 +2609,6 @@ name = "gw-plugin-wasm"
 version = "0.8.0"
 dependencies = [
  "anyhow",
- "async-channel",
- "bytemuck",
  "egui_kittest",
  "getrandom 0.3.4",
  "gw-plugin-api",

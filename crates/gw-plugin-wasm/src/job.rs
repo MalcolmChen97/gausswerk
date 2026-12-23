@@ -90,34 +90,9 @@ pub(crate) struct Reads {
     pub meshes: bool,
 }
 
-#[cfg(wire)]
-crate::wire::wire!(struct Reads { sh_rest, meshes });
-
 /// What a job asked for: its actions and edits, and the result it handed
 /// back (empty if none).
 pub(crate) type Asked = (Vec<Action>, Vec<Labeled>, Vec<u8>);
-
-/// Where a job's progress goes.
-pub(crate) enum Reporting {
-    To(Progress),
-    /// On a worker apart (`lane.rs`): to the caller, through its mailbox.
-    #[cfg(web_threads)]
-    Through(Box<dyn Fn(f32)>),
-}
-
-impl Reporting {
-    fn report(&self, fraction: f32) {
-        match self {
-            // Cancelling is checked by the clock natively (see
-            // `Template::run_job`), and by the caller on the web.
-            Self::To(progress) => {
-                let _ = progress.set(fraction);
-            }
-            #[cfg(web_threads)]
-            Self::Through(report) => report(fraction),
-        }
-    }
-}
 
 /// A store's part in jobs.
 pub(crate) struct JobState {
@@ -128,7 +103,7 @@ pub(crate) struct JobState {
     /// The job it asked for.
     request: Option<JobRequest>,
     /// Where the running job's progress goes, in a job's own store.
-    pub(crate) progress: Option<Reporting>,
+    pub(crate) progress: Option<Progress>,
     /// A job's store: what it asked to read.
     reads: Option<Reads>,
     /// A job's store: the result it handed back (`hand-back`).
@@ -268,8 +243,12 @@ impl HostProgress for State {
     fn report(&mut self, _: Resource<LentProgress>, fraction: f32) -> engine::Result<()> {
         let progress = self.job.progress.as_ref();
         let progress = progress.ok_or_else(|| format_err!("no job is running"))?;
+        #[cfg(web_threads)]
+        crate::calls::worker::wanted()?;
         if fraction.is_finite() {
-            progress.report(fraction.clamp(0.0, 1.0));
+            // Cancelling is checked by the clock natively (see
+            // `Template::run_job`), and in the threaded web build above.
+            let _ = progress.set(fraction.clamp(0.0, 1.0));
         }
         Ok(())
     }
@@ -298,8 +277,8 @@ pub(crate) fn allowing<R>(
     result
 }
 
-/// Runs job `job` with `input` on a side instance (on the page's thread or a
-/// worker apart), with `doc` lent to it: what it asked for, its actions and
+/// Runs job `job` with `input` on a side instance (on the page's thread or
+/// the plugin's worker for jobs), with `doc` lent to it: what it asked for, its actions and
 /// edits.
 #[cfg(wcmp)]
 pub(crate) fn run_on(
@@ -308,26 +287,21 @@ pub(crate) fn run_on(
     input: &[u8],
     seen: Seen,
     doc: &crate::call::JobDoc,
-    reporting: Option<Reporting>,
+    progress: Option<Progress>,
 ) -> HostResult<Asked> {
     let crate::side::Side { store, jobs, .. } = side;
     let Some(guest) = jobs else {
         return Ok(Err("the plugin has no jobs".into()));
     };
-    store.data_mut().job.progress = reporting;
+    store.data_mut().job.progress = progress;
     store.data_mut().job.reads = Some(doc.reads);
     store.data_mut().seen = seen;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
-    let run = || {
+    let ran = host::DOCUMENT.set(&doc.doc, || {
         edit::allowing(store, |store| {
             engine::now(guest.call_run_job(store, job, input, doc_handle, progress_handle))
         })
-    };
-    let ran = match &doc.splats {
-        crate::call::JobSplats::Shared(doc) => host::DOCUMENT.set(doc, run),
-        #[cfg(wire)]
-        crate::call::JobSplats::Copied(doc) => host::COPIED.set(doc, run),
-    }?;
+    })?;
     Ok(ran.map(|()| (edit::take_actions(store), edit::take(store), handed(store))))
 }
 
@@ -363,10 +337,9 @@ pub(crate) fn start(
 
 impl Template {
     /// Runs a job in the plugin's side instance (`side.rs`), with `doc`
-    /// lent to it, or in the threaded build on the plugin's worker apart
-    /// (`lane.rs`), with what it reads of `doc` copied there. No time limit,
-    /// as natively; on the page's thread nothing can cancel it while it
-    /// runs, but on a worker apart cancelling ends the worker.
+    /// lent to it, or in the threaded build on the plugin's worker for them
+    /// (`lane.rs`). No time limit, as natively; on the page's thread nothing
+    /// can cancel it while it runs, but one on a worker is given up.
     #[cfg(wcmp)]
     fn run_job(
         &self,
@@ -390,7 +363,7 @@ impl Template {
             doc: crate::call::JobDoc {
                 reads,
                 // A snapshot of the snapshot, which copies nothing.
-                splats: crate::call::JobSplats::Shared(doc.clone()),
+                doc: doc.clone(),
             },
         };
         let asked = self
@@ -416,7 +389,7 @@ impl Template {
         let indices = self.jobs.as_ref().ok_or("the plugin has no jobs")?;
         let run = || -> HostResult<Asked> {
             let mut store = self.store();
-            store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
+            store.data_mut().job.progress = Some(progress.clone());
             store.data_mut().job.reads = Some(request.reads);
             store.data_mut().seen = request.seen;
             // No time limit: instead the clock's every tick checks whether
