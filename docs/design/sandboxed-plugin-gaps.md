@@ -142,8 +142,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
 7. **Files:** a folder the user picks, read through a `resolver` in a job; an open
-   dialog; a splat format's neighbouring files (`read-with`, e.g. SOG's `meta.json`).
-   Design. Users: capture, lighting, splats-to-mesh, formats.
+   dialog. Design. Users: capture, lighting, splats-to-mesh.
 8. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
    nothing), the depth limit and the splat behind on a repeated click, a `set-option`
    that answers and can edit, and a letter shared by several tools. Additive. Users:
@@ -218,11 +217,9 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 The release waits for these: afterwards each takes a parallel interface or a 0.4, as an
 exported interface can't gain a function or an argument, nor a function change what it does.
 
-1. **Splat formats' neighbouring files:** whether `formats.read` is lent a `resolver`, as
-   `read-mesh` is.
-2. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
+1. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
    whether `open-step` takes that choice or a function of its own does.
-3. **Layers' settings by name** ("Settle the shape first"), and so whether
+2. **Layers' settings by name** ("Settle the shape first"), and so whether
    `set-layer-relit` stays a function of its own.
 
 ## Where to start

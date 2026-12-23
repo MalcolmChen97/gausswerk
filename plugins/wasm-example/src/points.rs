@@ -3,18 +3,20 @@
 //! write them. Each point becomes a small round splat. A `# antialiased`
 //! line says the scene was trained with anti-aliasing, as a PLY's comment
 //! does: read, the viewport turns its filter on (`set-antialiased`), and
-//! it's written when the filter is on (`antialiased`). It's read as a
-//! stream, a line at a time (a `Reader` over the file's `source`).
+//! it's written when the filter is on (`antialiased`). A `# include more.xyz`
+//! line adds the points of another list in its folder (`resolver`). It's read
+//! as a stream, a line at a time (a `Reader` over the file's `source`).
 //!
 //! The app reads and writes files on a worker thread, each in a fresh
 //! instance of this plugin, so nothing here may rely on state kept from
 //! other calls (the Opacity Filter's settings aren't there).
 
 use std::fmt::Write;
-use std::io::BufRead;
+use std::io::{BufRead, BufReader};
 
 use gausswerk_plugin::prelude::*;
 
+use crate::gausswerk::plugin::files::Resolver;
 use crate::gausswerk::plugin::splat_io::{Cloud, CloudBuilder, Output, Source, Splats};
 use crate::{CHUNK, SH_C0};
 
@@ -23,6 +25,10 @@ const RADIUS: f32 = 0.01;
 
 /// The line that says the scene was trained with anti-aliasing.
 const ANTIALIASED: &str = "# antialiased";
+
+/// What starts a line that names another list, whose points come in too. A
+/// list included includes no more.
+const INCLUDE: &str = "# include ";
 
 /// The splats' opacity, before the sigmoid: about 95%.
 const OPAQUE: f32 = 3.0;
@@ -38,9 +44,14 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
+pub(crate) fn read(
+    format: String,
+    file: &Source,
+    out: &CloudBuilder,
+    files: &Resolver,
+) -> Result<(), String> {
     match format.as_str() {
-        "xyz" => read_points(file, out),
+        "xyz" => read_points(BufReader::new(Reader::new(file)), out, Some(files)),
         "misbehave" if cfg!(feature = "misbehave") => misbehave(&Reader::read_all(file)?, out),
         _ => Err(format!("no format {format}")),
     }
@@ -75,15 +86,27 @@ fn push(splats: &mut Splats, position: [f32; 3], rgb: [f32; 3]) {
 }
 
 /// Parses the file a line at a time as it's read, handing the host a chunk
-/// of splats at a time: neither the file nor the cloud is held here.
-fn read_points(file: &Source, out: &CloudBuilder) -> Result<(), String> {
-    let lines = std::io::BufReader::new(Reader::new(file)).lines();
+/// of splats at a time: neither the file nor the cloud is held here. The lists
+/// it includes are fetched from `files`, if there are any to follow.
+fn read_points(
+    file: impl BufRead,
+    out: &CloudBuilder,
+    files: Option<&Resolver>,
+) -> Result<(), String> {
     let mut splats = no_splats();
-    for (n, line) in lines.enumerate() {
+    for (n, line) in file.lines().enumerate() {
         let line = line.map_err(|e| format!("line {}: {e}", n + 1))?;
         let line = line.trim();
         if line == ANTIALIASED {
             out.set_antialiased(true);
+            continue;
+        }
+        if let (Some(path), Some(files)) = (line.strip_prefix(INCLUDE), files) {
+            let path = path.trim();
+            let list = files
+                .resolve(path)
+                .map_err(|e| format!("line {}: {e}", n + 1))?;
+            read_points(&list[..], out, None).map_err(|e| format!("{path}: {e}"))?;
             continue;
         }
         if line.is_empty() || line.starts_with('#') {

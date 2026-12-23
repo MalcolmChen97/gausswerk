@@ -53,7 +53,7 @@ impl ProjectFormat for XyzSceneFormat {
     }
 
     /// The points are all in the file, so `_resolve` goes unused.
-    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<Scene, String> {
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<Scene, String> {
         let text = std::str::from_utf8(data).map_err(|_| "not a text file")?;
         let mut lines = text.lines();
         if lines.next().map(str::trim) != Some(HEADER) {
@@ -80,7 +80,7 @@ impl ProjectFormat for XyzSceneFormat {
         let mut document: Option<Document> = None;
         for (name, points) in layers {
             let cloud = XyzFormat
-                .read(points.as_bytes())
+                .read(points.as_bytes(), resolve)
                 .map_err(|e| format!("layer {name}: {e}"))?
                 .cloud;
             let Some(doc) = &mut document else {

@@ -5,15 +5,17 @@
 //! interface is what those calls are lent: the cloud being built or written,
 //! and the file being written.
 
+use std::path::Path;
 use std::sync::Arc;
 
 use gw_plugin_api::gw_core::SplatCloud;
-use gw_plugin_api::{SplatFile, SplatFormat};
+use gw_plugin_api::{Resolver, SplatFile, SplatFormat};
 
 use crate::bindings::gausswerk::plugin::splat_io::{
     Host, HostCloud, HostCloudBuilder, HostOutput, HostSource, Splats,
 };
 use crate::engine::{HostResult, Resource, format_err};
+use crate::files::{Files, file_name};
 use crate::host::{State, span};
 use crate::registry::FormatSpec;
 use crate::{Template, engine};
@@ -303,34 +305,51 @@ impl SplatFormat for WasmFormat {
         self.info.writes
     }
 
-    /// Copies `data`: the app calls [`Self::read_shared`].
-    fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
-        self.read_shared(Arc::new(data.to_vec()))
+    /// Without the file's path, there are no files to fetch. Copies `data`:
+    /// the app calls [`Self::read_from`].
+    fn read(&self, data: &[u8], resolve: Resolver<'_>) -> Result<SplatFile, String> {
+        self.read_from(None, Arc::new(data.to_vec()), resolve)
     }
 
-    /// The call owns the file: on wcmp it's a value ([`crate::call::Call`]),
-    /// which in the threaded web build goes to the plugin's worker apart.
+    /// The app's `_resolve` isn't used: the plugin fetches files from
+    /// `path`'s folder alone (see `files.rs`). The call owns the file: on
+    /// wcmp it's a value ([`crate::call::Call`]), which in the threaded web
+    /// build goes to the plugin's worker apart.
     #[cfg(wcmp)]
-    fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
+    fn read_from(
+        &self,
+        path: Option<&Path>,
+        data: Arc<Vec<u8>>,
+        _resolve: Resolver<'_>,
+    ) -> Result<SplatFile, String> {
         let call = crate::call::Call::Read {
             format: self.info.id.clone(),
+            path: path.map(Path::to_path_buf),
             data,
         };
         self.template.call(call, None)?.into_splats()
     }
 
     #[cfg(not(wcmp))]
-    fn read_shared(&self, data: Arc<Vec<u8>>) -> Result<SplatFile, String> {
-        let file = FileState::new(self.template.limits.host_memory);
+    fn read_from(
+        &self,
+        path: Option<&Path>,
+        data: Arc<Vec<u8>>,
+        _resolve: Resolver<'_>,
+    ) -> Result<SplatFile, String> {
+        let room = self.template.limits.host_memory;
+        let (files, name) = (Files::new(path, room), file_name(path));
         let id = self.info.id.clone();
-        let file = self.template.file_call(file, move |guest, store| {
-            store.data_mut().source = Some(Source {
-                name: String::new(),
-                data,
-            });
-            let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
-            engine::now(guest.call_read(store, &id, source, out))
-        })?;
+        let file = self
+            .template
+            .file_call(FileState::new(room), move |guest, store| {
+                let state = store.data_mut();
+                state.files = files;
+                state.source = Some(Source { name, data });
+                let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
+                let files = Resource::new_borrow(0);
+                engine::now(guest.call_read(store, &id, source, out, files))
+            })?;
         Ok(SplatFile {
             cloud: file
                 .cloud
@@ -349,7 +368,7 @@ impl SplatFormat for WasmFormat {
         self.write_shared(Arc::new(cloud.clone()), antialiased, out)
     }
 
-    /// The call owns `cloud`, as [`Self::read_shared`]'s the file.
+    /// The call owns `cloud`, as [`Self::read_from`]'s the file.
     #[cfg(wcmp)]
     fn write_shared(
         &self,
@@ -388,23 +407,28 @@ impl SplatFormat for WasmFormat {
     }
 }
 
-/// Reads `data` with format `id` of `guest`, holding up to `room` bytes of
-/// it in the host.
+/// Reads the file `data` (at `path`, if known: the files it refers to are
+/// fetched from its folder) with format `id` of `guest`, holding up to `room`
+/// bytes of it in the host.
 #[cfg(wcmp)]
 pub(crate) fn read_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
     id: &str,
+    path: Option<&Path>,
     data: &Arc<Vec<u8>>,
     room: usize,
 ) -> HostResult<SplatFile> {
-    store.data_mut().file = FileState::new(room);
-    store.data_mut().source = Some(Source {
-        name: String::new(),
+    let state = store.data_mut();
+    state.file = FileState::new(room);
+    state.files = Files::new(path, room);
+    state.source = Some(Source {
+        name: file_name(path),
         data: Arc::clone(data),
     });
     let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
-    let result = engine::now(guest.call_read(store, id, source, out));
+    let files = Resource::new_borrow(0);
+    let result = engine::now(guest.call_read(store, id, source, out, files));
     store.data_mut().source = None;
     let result = result?;
     let file = std::mem::take(&mut store.data_mut().file);

@@ -17,7 +17,7 @@
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
-//! | `points.rs` | point lists (.xyz) | a splat format read as a stream, anti-aliasing |
+//! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
@@ -242,8 +242,13 @@ impl Plugin for Example {
         tools::load_tool_settings(tool, saved)
     }
 
-    fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
-        points::read(format, file, out)
+    fn read(
+        format: String,
+        file: &Source,
+        out: &CloudBuilder,
+        files: &Resolver,
+    ) -> Result<(), String> {
+        points::read(format, file, out, files)
     }
 
     fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {

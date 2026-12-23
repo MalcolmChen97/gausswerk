@@ -22,7 +22,7 @@ use crate::bindings::gausswerk::plugin::mesh_io::{
     self as wit, Host, HostMeshBuilder, HostMeshScene,
 };
 use crate::engine::{HostResult, Resource, format_err};
-use crate::files::Files;
+use crate::files::{Files, file_name};
 use crate::format::{FileState, too_large};
 use crate::host::{State, span};
 use crate::{Template, engine};
@@ -794,7 +794,7 @@ impl MeshFormat for WasmMeshFormat {
 
     /// The app's `_resolve` isn't used: the plugin fetches files from
     /// `path`'s folder alone (see `files.rs`). The call owns the file, as
-    /// `WasmFormat::read_shared`'s.
+    /// `WasmFormat::read_from`'s.
     #[cfg(wcmp)]
     fn read_from(
         &self,
@@ -868,13 +868,6 @@ impl MeshFormat for WasmMeshFormat {
         )?;
         out.write_all(&file.output).map_err(|e| e.to_string())
     }
-}
-
-/// `path`'s file name, as `source.name` gives it; empty without one.
-fn file_name(path: Option<&Path>) -> String {
-    let name = path.and_then(Path::file_name);
-    name.map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
 }
 
 /// Reads the mesh file `data` (at `path`, if known: the files it refers to

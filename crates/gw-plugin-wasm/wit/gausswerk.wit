@@ -1080,9 +1080,10 @@ interface mesh-io {
 }
 
 // The files a file refers to (an OBJ's materials, a glTF's buffers and
-// textures), for a mesh format to fetch while it reads.
+// textures, the pictures beside a splat format's `meta.json`), for a format
+// to fetch while it reads.
 interface files {
-    // Lent to a mesh format's read for that call.
+    // Lent to a format's read for that call.
     //
     // Only files in the folder of the file being read, or in folders under
     // it, can be fetched, by a path relative to that folder: `/` (or `\`)
@@ -1110,12 +1111,12 @@ interface formats {
     use mesh-io.{mesh-builder, mesh-scene};
     use files.{resolver};
 
-    // Reads splat format `format`'s `file` into `out`.
-    read: func(format: string, file: borrow<source>, out: borrow<cloud-builder>) -> result<_, string>;
+    // Reads splat format `format`'s `file` into `out`, fetching the files it
+    // refers to from `files`.
+    read: func(format: string, file: borrow<source>, out: borrow<cloud-builder>, files: borrow<resolver>) -> result<_, string>;
     // Writes `cloud` to `out` in splat format `format`.
     write: func(format: string, cloud: borrow<cloud>, out: borrow<output>) -> result<_, string>;
-    // Reads mesh format `format`'s `file` into `out`, fetching the files it
-    // refers to from `files`.
+    // Reads mesh format `format`'s `file` into `out`, as `read`.
     read-mesh: func(format: string, file: borrow<source>, out: borrow<mesh-builder>, files: borrow<resolver>) -> result<_, string>;
     // Writes `scene` to `out` in mesh format `format`.
     write-mesh: func(format: string, scene: borrow<mesh-scene>, out: borrow<output>) -> result<_, string>;

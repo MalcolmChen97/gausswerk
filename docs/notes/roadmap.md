@@ -197,6 +197,8 @@ Camera Path) fly through the scene, and Render Video saves a path's flight; what
   bake it into the scales and opacities (`SplatCloud::gaussian`), as compressed PLY and glTF do.
 - glTF splats: the SPZ compression (`KHR_gaussian_splatting_compression_spz_2`), once
   it's ratified: files that require it are refused.
+- SOG unzipped (`meta.json` and its pictures in a folder): a splat format's `read` has a
+  `resolve` for it, but `gw_io::sog` reads the zip only.
 - SOG: smaller files. Needs a better lossless WebP encoder: ours come out bigger than
   splat-transform's, by far on near-constant images.
 - Projects: keep a texture's or HDRI's original bytes, so saving again doesn't re-encode it.

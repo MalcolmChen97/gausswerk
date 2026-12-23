@@ -21,7 +21,7 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
         // With the viewport's anti-aliasing filter on, which it says.
         xyz.unwrap().write(document().splats(), true, &mut data)?;
         let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
-        format.read(&data).map(|read| (data, read))
+        format.read(&data, &|_| None).map(|read| (data, read))
     })
     .expect("written and read");
     let head = b"# x y z r g b\n# antialiased\n0 0 0 128 128 128\n1 0 0 255 255 255\n";
@@ -38,6 +38,45 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
         assert!((base(a[0]) - base(b[0])).abs() < 0.6 / 255.0, "{a:?} {b:?}");
     }
     assert!(read.cloud.opacities.iter().all(|&o| o == 3.0));
+}
+
+/// A splat file's neighbours, fetched from its folder as a mesh file's are.
+#[test]
+fn a_splat_format_fetches_files_from_its_folder() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("splat-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("more.xyz"), "4 5 6\n# include more.xyz\n").unwrap();
+    std::fs::write(dir.join("broken.xyz"), "4 5\n").unwrap();
+    let path = dir.join("points.xyz");
+    let formats = registry.formats().to_vec();
+    let format = format_for(&formats, "points.xyz", b"").expect("found by extension");
+    let read = |path: Option<&Path>, list: &str| {
+        format.read_from(path, Arc::new(list.as_bytes().to_vec()), &|_| None)
+    };
+    let file = read(Some(&path), "1 2 3\n# include more.xyz\n7 8 9\n").expect("read");
+    let mut positions = file.cloud.positions;
+    positions.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    assert_eq!(
+        positions,
+        [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]
+    );
+
+    let error = |path, list| read(path, list).err().expect("an error");
+    assert_eq!(
+        error(Some(&path), "# include gone.xyz\n"),
+        "line 1: gone.xyz: not found"
+    );
+    assert_eq!(
+        error(Some(&path), "# include broken.xyz\n"),
+        "broken.xyz: line 1: 2 numbers, not 3 or 6"
+    );
+    let nowhere = error(None, "# include more.xyz\n");
+    assert!(nowhere.contains("isn't in a folder"), "{nowhere}");
 }
 
 #[test]
@@ -63,7 +102,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let formats = registry.formats().to_vec();
     let read = |name: &str, data: &[u8]| {
         let format = format_for(&formats, name, data).expect("a format");
-        format.read(data).err().expect("an error")
+        format.read(data, &|_| None).err().expect("an error")
     };
     assert_eq!(
         read("a.xyz", b"1 2 3\n4 5\n"),
@@ -115,6 +154,7 @@ fn a_format_over_its_time_limit_fails_once_it_returns_on_wcmp() {
             .read(
                 b"1 2 3
 ",
+                &|_| None,
             )
             .err()
             .expect("over its limit");

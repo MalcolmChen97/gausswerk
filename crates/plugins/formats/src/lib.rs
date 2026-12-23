@@ -74,7 +74,7 @@ impl SplatFormat for IoFormat {
         self.format == Format::GltfSplats
     }
 
-    fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
+    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<SplatFile, String> {
         let imported = gw_io::read_format(self.format, data).map_err(|e| e.to_string())?;
         // Every field, not `..SplatFile::new`: a field added to the API
         // should stop this building until the formats say what they read.

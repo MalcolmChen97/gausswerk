@@ -11,7 +11,7 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::gw_core::bounds::points_box;
 use gw_plugin_api::gw_core::encoding::{rgb_to_sh_dc, sh_dc_to_rgb};
-use gw_plugin_api::{SplatFile, SplatFormat};
+use gw_plugin_api::{Resolver, SplatFile, SplatFormat};
 
 /// Points without a color are this gray.
 const GRAY: Vec3 = Vec3::splat(0.7);
@@ -37,7 +37,7 @@ impl SplatFormat for XyzFormat {
         true
     }
 
-    fn read(&self, data: &[u8]) -> Result<SplatFile, String> {
+    fn read(&self, data: &[u8], _resolve: Resolver<'_>) -> Result<SplatFile, String> {
         let text = std::str::from_utf8(data).map_err(|_| "not a text file")?;
         let mut points = Vec::new();
         for (n, line) in text.lines().enumerate() {
@@ -129,7 +129,7 @@ mod tests {
     #[test]
     fn reads_points_with_and_without_colors_and_writes_them_back() {
         let text = "# a comment\n0 0 0 255 0 0\n1, 0, 0, 0, 255, 0\n0 1 0\n\n1 1 0 0 0 255\n";
-        let file = XyzFormat.read(text.as_bytes()).unwrap();
+        let file = XyzFormat.read(text.as_bytes(), &|_| None).unwrap();
         let cloud = &file.cloud;
         assert_eq!(cloud.len(), 4);
         assert_eq!(cloud.positions[1], [1.0, 0.0, 0.0]);
@@ -142,7 +142,7 @@ mod tests {
 
         let mut out = Vec::new();
         XyzFormat.write(cloud, false, &mut out).unwrap();
-        let back = XyzFormat.read(&out).unwrap();
+        let back = XyzFormat.read(&out, &|_| None).unwrap();
         assert_eq!(back.cloud.positions, cloud.positions);
         let rgb = sh_dc_to_rgb(back.cloud.sh_dc[3]);
         assert!(rgb.abs_diff_eq(Vec3::Z, 1e-5), "{rgb}");
@@ -150,8 +150,8 @@ mod tests {
 
     #[test]
     fn says_which_line_is_wrong() {
-        let error = XyzFormat.read(b"0 0 0\n1 2\n").err().unwrap();
+        let error = XyzFormat.read(b"0 0 0\n1 2\n", &|_| None).err().unwrap();
         assert!(error.contains("line 2"), "{error}");
-        assert!(XyzFormat.read(b"").is_err());
+        assert!(XyzFormat.read(b"", &|_| None).is_err());
     }
 }

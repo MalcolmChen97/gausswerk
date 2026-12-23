@@ -478,8 +478,9 @@ for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
 A `SplatFormat` has a `name`, `extensions` (it saves with the first), `read` and/or
 `write` with `can_read`/`can_write` saying which (both `false` by default), and `sniff` if
-files can be recognized by their content. A `MeshFormat` is the same for meshes (`read`
-gets a `resolve` to fetch the files it refers to, and returns a `MeshFile`: the meshes,
+files can be recognized by their content. `read` gets a `resolve` to fetch the files it
+refers to, for a format of more than one file. A `MeshFormat` is the same for meshes (its
+`read` returns a `MeshFile`: the meshes,
 and any splats the file places among them, which the app adds as splat layers). What the
 file has that its meshes can go without, such as a texture that isn't found, goes in the
 `MeshFile`'s `left_out`, a short line each, rather than failing the read: the app warns with
@@ -490,7 +491,7 @@ asks for the same, off by default (glTF splats turn it on). A `ProjectFormat` re
 whole scenes; one that writes is listed under File → Export scene as. Formats run on
 worker threads, so they must be `Send + Sync` (a plain struct is).
 
-The app calls `read_shared` and `write_shared` (for meshes, `read_from`), whose defaults
+The app calls `read_from`, with the file's path, and `write_shared`, whose defaults
 call `read` and `write`: keep them, unless the format reads on a thread that may go on
 after its caller stops waiting, as sandboxed plugins' formats do.
 
@@ -1079,8 +1080,8 @@ ones, or a layer's.
 - **File formats** (`points.rs`, `meshes.rs`): a format reads its file from a `source`, a
   piece at a time (in the SDK, a `Reader`, for `std::io`), so a large file needn't fit in
   the plugin's memory. Splat formats add splats to a builder a chunk at a time, mesh
-  formats build a scene piece by piece and may fetch the files next to the one being
-  read. Each call runs in a fresh instance of the plugin, which sees nothing kept from
+  formats build a scene piece by piece, and both may fetch the files next to the one being
+  read (`files.resolve`). Each call runs in a fresh instance of the plugin, which sees nothing kept from
   other calls. A format registered with `set-magic` is picked by its file's first bytes
   (STL's `solid`), and a mesh format with `set-y-up(false)` writes the scene in its own axes rather than turned to +Y up.
   What a mesh file has that its scene goes without (a texture not found) it says with
@@ -1303,8 +1304,8 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
 
 - Render passes of a plugin's own: plugins can't run shaders on meshes or the image, nor
   compute passes with buffers of their own (the roadmap's "Plugin API" has what they'd take).
-- Sandboxed plugins have no project formats, and their splat formats can't fetch other
-  files (`docs/design/sandboxed-plugin-gaps.md` has the rest).
+- Sandboxed plugins have no project formats (`docs/design/sandboxed-plugin-gaps.md` has the
+  rest).
 
 If your plugin needs one of these, open an issue. New seams are added when a feature
 needs them.

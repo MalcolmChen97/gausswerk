@@ -265,9 +265,8 @@ fn a_new_plugin_waits_for_the_user_and_is_remembered_once_allowed() {
     harness.get_by_label("gausswerk.example 0.1.0");
     harness.get_by_label("https://github.com/Mistale/gausswerk");
     harness.get_by_label(&format!("• {}", Right::Files.description()));
-    harness.get_by_label(
-        "Why: Its mesh list format reads the meshes the list names, from its folder.",
-    );
+    harness
+        .get_by_label("Why: Its mesh and point lists read the files they name, from their folder.");
     // Everything is new for a new plugin: nothing is marked.
     assert!(harness.query_by_label("(new)").is_none());
     let started = click(&mut harness, "Allow", &mut approvals);

@@ -91,6 +91,10 @@ only.
   `Role` does.
 - `Edit::check()` tells whether an edit's values are in range and its lists go together,
   without a document: for a plugin that makes an edit long before it's applied.
+- **Breaking: `SplatFormat::read` takes a `resolve`**, as `MeshFormat::read` does, which fetches
+  the files a file refers to, for splat formats of more than one file: add the argument
+  (`_resolve: Resolver<'_>`). `read_shared` is `read_from(path, data, resolve)` now, as a mesh
+  format's.
 - `Tool::run_state` says where a tool's main action is, as `Panel::run_state` does: a command
   with handles stays active while its action is worked out elsewhere, and shows why in its
   panel when it fails.
@@ -240,6 +244,8 @@ only.
     `stroke-step`, draw with a lent `painter` in `marks` (panels' overlays too), and hear their
     hits from a `stroke-hits` handle; `key` is gone.
   - A mesh format says what it left out of a file with `mesh-builder.leave-out`.
+  - `formats.read` is lent a `resolver`, as `read-mesh` is: a splat format fetches the files
+    beside its own (`files.resolve(path)`), and `source.name` is its file's name.
   - A job says what it left out with `job-control.warn`, and the lines of its error after the
     first show under Details.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file

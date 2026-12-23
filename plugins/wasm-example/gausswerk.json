@@ -7,6 +7,6 @@
   "rights": {
     "edit": "Its menu items, panels and tools delete, recolor and add splats.",
     "jobs": "Isolated Splats and Select Brightest 10% count in the background.",
-    "files": "Its mesh list format reads the meshes the list names, from its folder."
+    "files": "Its mesh and point lists read the files they name, from their folder."
   }
 }

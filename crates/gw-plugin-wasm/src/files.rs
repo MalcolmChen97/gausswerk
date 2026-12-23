@@ -1,6 +1,6 @@
 //! The files a file refers to (an OBJ's materials, a glTF's textures), as
-//! the `files` interface lends them to a mesh format's read: only from the
-//! folder of the file being read, or the folders under it.
+//! the `files` interface lends them to a format's read: only from the folder
+//! of the file being read, or the folders under it.
 //!
 //! The app's own formats fetch them through its resolver, which also looks
 //! elsewhere (`../textures`, an absolute path an exporter wrote, a file by
@@ -88,6 +88,13 @@ impl Files {
         self.fetched += 1;
         Ok(bytes)
     }
+}
+
+/// `path`'s file name, as `source.name` gives it; empty without one.
+pub(crate) fn file_name(path: Option<&Path>) -> String {
+    let name = path.and_then(Path::file_name);
+    name.map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn not_found(e: std::io::Error) -> String {

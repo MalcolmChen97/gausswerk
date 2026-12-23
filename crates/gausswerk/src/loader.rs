@@ -204,7 +204,7 @@ fn read_with_formats(
 ) -> Result<Content, Message> {
     match formats.reader_for(name, bytes) {
         Some(Reader::Splats(format)) => {
-            let mut file = format.read_shared(Arc::clone(bytes))?;
+            let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
             let order = file.cloud.morton_order();
             file.cloud.permute(&order);
             Ok(Content::Splats {

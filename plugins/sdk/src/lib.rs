@@ -318,9 +318,14 @@ pub trait Plugin {
     // set elsewhere aren't seen.
 
     /// Reads `file` (a [`Reader`] reads it as a stream) of splat format
-    /// `format` into `out`.
-    fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
-        let _ = (file, out);
+    /// `format` into `out`, fetching the files it refers to from `files`.
+    fn read(
+        format: String,
+        file: &Source,
+        out: &CloudBuilder,
+        files: &Resolver,
+    ) -> Result<(), String> {
+        let _ = (file, out, files);
         Err(format!("no format {format}"))
     }
 
@@ -695,8 +700,13 @@ macro_rules! export {
             }
 
             impl e::formats::Guest for Exports {
-                fn read(format: String, file: &Source, out: &CloudBuilder) -> Result<(), String> {
-                    <P as Plugin>::read(format, file, out)
+                fn read(
+                    format: String,
+                    file: &Source,
+                    out: &CloudBuilder,
+                    files: &files::Resolver,
+                ) -> Result<(), String> {
+                    <P as Plugin>::read(format, file, out, files)
                 }
                 fn write(format: String, cloud: &Cloud, out: &Output) -> Result<(), String> {
                     <P as Plugin>::write(format, cloud, out)

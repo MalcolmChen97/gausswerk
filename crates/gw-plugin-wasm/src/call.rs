@@ -32,6 +32,8 @@ pub(crate) enum Call {
     /// Reads the splat file `data` with `format`.
     Read {
         format: String,
+        /// Where the file is, if known, for the files it refers to.
+        path: Option<PathBuf>,
         data: Arc<Vec<u8>>,
     },
     Write {
@@ -39,9 +41,9 @@ pub(crate) enum Call {
         cloud: Arc<SplatCloud>,
         antialiased: bool,
     },
+    /// As `Read`, a mesh file.
     ReadMesh {
         format: String,
-        /// Where the file is, if known, for the files it refers to.
         path: Option<PathBuf>,
         data: Arc<Vec<u8>>,
     },
@@ -104,8 +106,8 @@ impl Call {
         reporting: Option<Reporting>,
     ) -> HostResult<Return> {
         Ok(match self {
-            Self::Read { format, data } => with_formats(side, |guest, store| {
-                crate::format::read_with(guest, store, &format, &data, room)
+            Self::Read { format, path, data } => with_formats(side, |guest, store| {
+                crate::format::read_with(guest, store, &format, path.as_deref(), &data, room)
             })?
             .map(Return::Splats),
             Self::Write {
@@ -195,7 +197,7 @@ mod encodings {
     use crate::Shader;
 
     wire!(enum Call {
-        0 Read { format, data },
+        0 Read { format, path, data },
         1 Write { format, cloud, antialiased },
         2 ReadMesh { format, path, data },
         3 WriteMesh { format, scene },
