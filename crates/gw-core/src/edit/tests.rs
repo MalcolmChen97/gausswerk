@@ -3,11 +3,15 @@ use std::collections::BTreeSet;
 use glam::{Quat, Vec3};
 
 use super::*;
+use crate::capture::{Capture, CaptureRef, LostCapture};
 use crate::crop::{Crop, CropShape};
 use crate::faces::FaceFlag;
 use crate::lattice::Interpolation;
 use crate::mesh::{Material, Mesh, Primitive};
-use crate::{Document, History, Layer, SelectionChange, Trs, assert_edit_undoes, boxed};
+use crate::{
+    ColorAdjust, ContactShadowSettings, Document, History, Layer, SelectionChange, Trs,
+    assert_edit_undoes, boxed,
+};
 
 fn cloud(n: usize, at: f32) -> SplatCloud {
     let mut c = SplatCloud::with_capacity(n, 9);
@@ -97,19 +101,29 @@ impl Rng {
     }
 }
 
-/// The kinds of edit, as `Edit` lists them, so a new one is tried here without
-/// being added to a list; and `AddMeshLayer`, an `AddLayer` whose layer is a mesh.
-fn kinds() -> Vec<&'static str> {
-    let source = include_str!("../edit.rs");
-    let (_, body) = source.split_once("pub enum Edit {").expect("the enum");
+/// The kinds of the public enum `name` in `source`, so that a new one is tried
+/// here without being added to a list.
+fn kinds(source: &'static str, name: &str) -> Vec<&'static str> {
+    let start = format!("pub enum {name} {{");
+    let (_, body) = source.split_once(&start).expect("the enum");
     let (body, _) = body.split_once("\n}").expect("its end");
     // Kinds start a line at the enum's indent; their fields are deeper.
     body.lines()
         .filter_map(|line| line.strip_prefix("    "))
         .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
         .filter_map(|rest| rest.split(|c: char| !c.is_alphanumeric()).next())
-        .chain(["AddMeshLayer"])
         .collect()
+}
+
+/// The kinds of `Edit`, and `AddMeshLayer`, an `AddLayer` whose layer is a mesh.
+fn edit_kinds() -> Vec<&'static str> {
+    let mut all = kinds(include_str!("../edit.rs"), "Edit");
+    all.push("AddMeshLayer");
+    all
+}
+
+fn layer_change_kinds() -> Vec<&'static str> {
+    kinds(include_str!("layer_change.rs"), "LayerChange")
 }
 
 /// A change to the scene's lighting or environment map.
@@ -266,32 +280,68 @@ fn bounds(doc: &Document) -> (Vec3, Vec3) {
     crate::bounds::points_box(doc.splats().positions.iter().copied())
 }
 
-fn layer_change(rng: &mut Rng, doc: &Document, layer: usize) -> LayerChange {
-    let mesh = doc.layers()[layer].is_mesh();
-    let (lo, hi) = bounds(doc);
-    match (rng.below(5), mesh) {
-        (0, _) => LayerChange::Name(format!("l{}", rng.below(100))),
-        (1, _) => LayerChange::Visible(rng.chance(2)),
-        (2, _) => LayerChange::Transform(Trs::from_matrix(Mat4::from_translation(Vec3::new(
+fn layer_change(rng: &mut Rng, doc: &Document, kind: &str) -> LayerChange {
+    match kind {
+        "Name" => LayerChange::Name(format!("l{}", rng.below(100))),
+        "Visible" => LayerChange::Visible(rng.chance(2)),
+        "Transform" => LayerChange::Transform(Trs::from_matrix(Mat4::from_translation(Vec3::new(
             rng.unit(),
             0.0,
             1.0,
         )))),
-        (3, _) => LayerChange::Relit(rng.chance(2)),
-        (_, false) => LayerChange::Crop(Some(Crop::around(
-            CropShape::Box,
-            lo,
-            lo.lerp(hi, 0.3 + 0.5 * rng.unit()),
-        ))),
-        (_, true) if rng.chance(2) => LayerChange::NodeVisible {
+        "Adjust" => LayerChange::Adjust(ColorAdjust {
+            hue_deg: 90.0 * rng.unit(),
+            opacity: rng.unit(),
+            ..ColorAdjust::IDENTITY
+        }),
+        "ContactShadows" => LayerChange::ContactShadows(ContactShadowSettings {
+            casts: rng.chance(2),
+            receives: rng.chance(2),
+            captured: rng.chance(2),
+        }),
+        "Relit" => LayerChange::Relit(rng.chance(2)),
+        "CapturedLight" => LayerChange::CapturedLight(0.5 + rng.unit()),
+        "LightBaked" => LayerChange::LightBaked(rng.chance(2)),
+        "Crop" => {
+            let (lo, hi) = bounds(doc);
+            let far = lo.lerp(hi, 0.3 + 0.5 * rng.unit());
+            LayerChange::Crop(Some(Crop::around(CropShape::Box, lo, far)))
+        }
+        "Capture" => {
+            let capture = || CaptureRef::new(Capture::default());
+            LayerChange::Capture((!rng.chance(3)).then(capture))
+        }
+        "LostCapture" => LayerChange::LostCapture(lost_capture(rng.below(100))),
+        "NodeVisible" => LayerChange::NodeVisible {
             node: 0,
             visible: rng.chance(2),
         },
-        (_, true) => LayerChange::NodeTransform {
+        "NodeTransform" => LayerChange::NodeTransform {
             node: 0,
             local: Mat4::from_rotation_z(rng.unit()),
         },
+        _ => panic!("a new kind of layer change: make a random {kind} here"),
     }
+}
+
+fn lost_capture(folder: usize) -> LostCapture {
+    LostCapture {
+        root: format!("captures/{folder}"),
+        frame: Capture::default().frame,
+    }
+}
+
+/// A [`LayerChange`] of `kind`, and a layer that takes it (some are for splat
+/// layers or for meshes only), or any layer if none does.
+fn change_layer(rng: &mut Rng, doc: &Document, kind: &str) -> (usize, LayerChange) {
+    let change = layer_change(rng, doc, kind);
+    let layers = doc.layers();
+    let takes = |&i: &usize| change.clone().set(&mut layers[i].clone(), i).is_ok();
+    let mut able: Vec<usize> = (0..layers.len()).filter(takes).collect();
+    if able.is_empty() {
+        able.extend(0..layers.len());
+    }
+    (able[rng.below(able.len())], change)
 }
 
 /// A few groups of 1 to 3 splats not deleted yet, each first one moved
@@ -469,10 +519,12 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
             src: layer,
             dst: rng.below(layers),
         },
-        "ChangeLayer" => Edit::ChangeLayer {
-            layer,
-            change: layer_change(rng, doc, layer),
-        },
+        "ChangeLayer" => {
+            let kinds = layer_change_kinds();
+            let kind = kinds[rng.below(kinds.len())];
+            let (layer, change) = change_layer(rng, doc, kind);
+            Edit::ChangeLayer { layer, change }
+        }
         "MoveScene" => Edit::MoveScene {
             scene_move: SceneMove {
                 rotation: Quat::from_rotation_y(rng.unit()),
@@ -517,10 +569,8 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
             Edit::Deform { lattice }
         }
         "ApplyCrop" => {
-            let crop = Edit::ChangeLayer {
-                layer,
-                change: layer_change(&mut Rng(4), doc, layer),
-            };
+            let (layer, change) = change_layer(rng, doc, "Crop");
+            let crop = Edit::ChangeLayer { layer, change };
             Edit::Batch(vec![crop, Edit::ApplyCrop { layer }])
         }
         "ReduceSh" => Edit::ReduceSh {
@@ -532,7 +582,7 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
             _ => unreachable!("set_splats makes a SetSplats"),
         },
         "Batch" => {
-            let mut parts = kinds();
+            let mut parts = edit_kinds();
             parts.retain(|kind| *kind != "Batch");
             let mut part = || {
                 let kind = parts[rng.below(parts.len())];
@@ -545,25 +595,51 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
     }
 }
 
-/// Every kind of edit undoes and redoes cleanly, made on documents that
-/// earlier edits left: whatever an edit makes, and whatever came before.
+/// Every kind of edit, and of change to a layer, undoes and redoes cleanly,
+/// made on documents that earlier edits left: whatever an edit makes, and
+/// whatever came before.
 #[test]
 fn every_kind_of_edit_undoes_and_redoes() {
-    let kinds = kinds();
+    let (edits, changes) = (edit_kinds(), layer_change_kinds());
+    let kinds: Vec<_> = edits.iter().chain(&changes).collect();
     let mut changed = BTreeSet::new();
     for seed in 1..=6u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut doc = doc();
-        for step in 0..120 {
-            let kind = kinds[step % kinds.len()];
-            let edit = random_edit(&mut rng, &doc, kind);
+        for step in 0..4 * kinds.len() {
+            let at = step % kinds.len();
+            let edit = if at < edits.len() {
+                random_edit(&mut rng, &doc, kinds[at])
+            } else {
+                let (layer, change) = change_layer(&mut rng, &doc, kinds[at]);
+                Edit::ChangeLayer { layer, change }
+            };
             if assert_edit_undoes(&mut doc, edit) == Ok(true) {
-                changed.insert(kind);
+                changed.insert(at);
             }
         }
     }
-    let missing: Vec<_> = kinds.iter().filter(|k| !changed.contains(*k)).collect();
+    let missing: Vec<_> = (0..kinds.len())
+        .filter(|at| !changed.contains(at))
+        .map(|at| kinds[at])
+        .collect();
     assert!(missing.is_empty(), "never changed anything: {missing:?}");
+}
+
+/// A layer has a capture or a lost one: setting either takes the other's
+/// place, and undoing it brings the other back.
+#[test]
+fn a_capture_and_a_lost_one_replace_each_other() {
+    let mut doc = doc();
+    let capture = || LayerChange::Capture(Some(CaptureRef::new(Capture::default())));
+    let lost = || LayerChange::LostCapture(lost_capture(0));
+    for (change, has_capture) in [(lost(), false), (capture(), true), (lost(), false)] {
+        let edit = Edit::ChangeLayer { layer: 0, change };
+        assert_eq!(assert_edit_undoes(&mut doc, edit), Ok(true));
+        let layer = &doc.layers()[0];
+        assert_eq!(layer.capture.is_some(), has_capture);
+        assert_eq!(layer.lost_capture.is_some(), !has_capture);
+    }
 }
 
 #[test]
