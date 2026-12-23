@@ -78,13 +78,13 @@ Docs: `docs/plugins.md`.
   - The engine adds to every visitor's bundle: a second bundle fetched with the first
     plugin would spare that, at the price of a JS bridge and a more involved trunk build.
   - Drop `engine.rs`'s `without_jspi` for an option in wcmp's backend, once it has one.
-  - Plugins in JavaScript or TypeScript (jco): StarlingMonkey builds work (with
-    `--disable all`, using the host's `log`, as `console` makes jco import an
-    interface of its own) but carry a JavaScript engine of over 10 MB, slow to load
-    on the web and far slower than Go at per-splat loops; QuickJS builds are small but
-    can't give a lent handle back (their `drop` refuses a borrowed one), so every call
-    that's lent the document traps. Look again as componentize-qjs matures, and add an
-    example then.
+  - Plugins in JavaScript or TypeScript carry a QuickJS engine each. If many come to be
+    written, the app could ship one engine for all: `jco componentize --script-only` builds
+    an engine component and one of a few kB per script. Each plugin needs an instance of
+    its own (scripts in one share their globals), and rights of its own to declare and the
+    host to enforce, as the engine imports the whole contract.
+  - `document.selectable` gives a `list<bool>`, slow to read in JavaScript: a bit mask, as
+    `splat-set` takes, would be faster there.
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes

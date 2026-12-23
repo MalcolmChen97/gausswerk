@@ -1201,7 +1201,8 @@ ones, or a layer's.
 `plugins/starter` is the least of a menu item, a panel and a tool, to copy and start from.
 `plugins/wasm-minimal` is Select Faint Splats without the SDK (raw wit-bindgen on the WIT
 file's `plugin` world), as a component in another language with WIT tools would be, and
-`plugins/wasm-go` is one in Go (see [Other languages](#other-languages)). `plugins/measure`
+`plugins/wasm-go` and `plugins/wasm-js` are the same in Go and TypeScript, with a panel
+(see [Other languages](#other-languages)). `plugins/measure`
 is the app's own Measure tool and its Measurement section, built into the app:
 a whole tool on the SDK, with surface picks and fits, sections with handles and labels in
 the scene. `plugins/scene` is the Scene's Units and Up Axis sections, built in the same way
@@ -1224,15 +1225,17 @@ already there replaces it once allowed, the one running staying until then. Relo
 same window, reads a plugin's file again: copy a rebuild over the installed file and reload
 it to try it without restarting the app (a changed file is asked about, as an update is).
 The host's tests (`cargo test -p gw-plugin-wasm`) build the
-example and skip without the `wasm32-wasip2` target; they run the Go example from its
-build kept in `crates/gw-plugin-wasm/tests/fixtures/`.
+example and skip without the `wasm32-wasip2` target; they run the Go and
+TypeScript examples from their builds kept in `crates/gw-plugin-wasm/tests/fixtures/`.
 
 ### Other languages
 
 A plugin can be written in any language whose tools make WebAssembly components (WASI
-0.2) from a WIT file. `plugins/wasm-go` is the Go example: Edit → Select Faint Splats
-(Go), and a panel that counts and selects the splats below an opacity set with a slider.
-It needs Go 1.27 or later and [componentize-go](https://github.com/bytecodealliance/componentize-go)
+0.2) from a WIT file. There are two examples, which do the same: an Edit → Select Faint
+Splats of their own, and a panel that counts and selects the splats below an opacity set
+with a slider.
+
+**Go**, `plugins/wasm-go`, needs Go 1.27 or later and [componentize-go](https://github.com/bytecodealliance/componentize-go)
 0.5 (`go install github.com/bytecodealliance/componentize-go@latest` fetches a release;
 on Windows, which has none, build it with
 `cargo install --git https://github.com/bytecodealliance/componentize-go --tag v0.5.4`):
@@ -1240,6 +1243,25 @@ on Windows, which has none, build it with
 ```sh
 cd plugins/wasm-go && ./build.sh   # gw_wasm_go.wasm, with its manifest
 ```
+
+**TypeScript** (or JavaScript), `plugins/wasm-js`, needs Node 22 or later; npm installs the
+rest, [componentize-qjs](https://github.com/andreiltd/componentize-qjs) among it:
+
+```sh
+cd plugins/wasm-js && npm install && npm run build   # gw_wasm_js.wasm, with its manifest
+```
+
+The component holds the QuickJS engine, which interprets the plugin's code:
+
+- **Loops over every splat are slow**, many times slower than in Rust or Go. Menus, panels
+  and most tools don't notice. For the rest, have the GPU do it
+  (`selecting.select-by-filter` with a WGSL filter), or write the plugin in Rust or Go.
+- **It adds over a megabyte** to each plugin.
+- **There's no browser and no Node**: no `fetch`, `setTimeout` or `TextEncoder`, and no
+  `node:` modules. npm packages work if they need none of that.
+- **The contract is typed.** `build.mjs` makes `types/` from the WIT file, with its
+  comments, so run it once before opening the folder in an editor. `list<u32>`,
+  `list<f32>` and the like are typed arrays, and a `u64` is a `bigint`.
 
 What a plugin in any language needs to know:
 
@@ -1252,19 +1274,20 @@ What a plugin in any language needs to know:
   returns, or the call fails ("borrow handles still remain at the end of the call"), as
   must the handles it got from them and doesn't keep (a `widget`, a `mark`, a `layer`).
   Rust's bindings do it when theirs go out of scope; in Go, each export starts with
-  `defer doc.Drop()` and the like, and drops what each call returns.
-- **Errors are results.** Return the error of a `result` to show it in a notice.
+  `defer doc.Drop()` and the like, and drops what each call returns. QuickJS does it too: a
+  lent handle kept in a global throws when it's used after the call.
+- **Errors are results.** Return the error of a `result` to show it in a notice; in
+  TypeScript, throw it (a string or an `Error`), as calls into the app throw theirs.
   A trap (a Go panic, or an exception the bindings don't turn into an error) stops the
   plugin, and the app switches it off.
 - **WASI is stood in for.** The app links WASI's CLI interfaces, clocks, random numbers
   (secure ones too: Go's runtime seeds itself from them) and filesystem, with no folders
   in it, so no file can be opened. Others (sockets, HTTP) aren't there: a component that
   imports one doesn't load, and the log says which. Log with the host's `log`, or to
-  stderr; stdout goes nowhere.
+  stderr (`console.error`); stdout (`console.log`) goes nowhere.
 - **The manifest is added after the build**, as a custom section ([Manifest](#manifest)):
-  the Go example's `build.sh` runs `go run ./cmd/add-manifest`.
-
-JavaScript and TypeScript don't work well yet (`docs/notes/roadmap.md`, Plugin API).
+  the Go example's `build.sh` runs `go run ./cmd/add-manifest`, and the TypeScript one's
+  `build.mjs` appends it.
 
 ### Versions
 
@@ -1331,7 +1354,7 @@ Unknown fields are skipped; a plugin without a manifest, or with one that's wron
 loaded, with why in the log. In Rust,
 `gausswerk_plugin::manifest!("gausswerk.json")` adds the section, as the example does;
 in another language, use your linker or `wasm-tools`, or append it after the build, as
-`plugins/wasm-go/cmd/add-manifest` does.
+`plugins/wasm-go/cmd/add-manifest` and `plugins/wasm-js/build.mjs` do.
 
 ## Rules
 

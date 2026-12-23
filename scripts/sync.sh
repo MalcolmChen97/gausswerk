@@ -16,9 +16,9 @@
 #   Before the built-in plugins, whose sources include it.
 # - While the contract's version is unreleased (the last release's WIT file has another), what's
 #   kept of it in `crates/gw-plugin-wasm`: the copies of the WIT file and the names in
-#   `wit-released/`, and the guests built for it in `tests/fixtures/`. The Go one only if it has a
-#   build of this version there, and componentize-go is installed. A released version's stay as
-#   they are (`tests/compat.rs` says what to do with a change then).
+#   `wit-released/`, and the guests built for it in `tests/fixtures/`. The Go and TypeScript ones
+#   only if they have a build of this version there, and componentize-go or npm is installed. A
+#   released version's stay as they are (`tests/compat.rs` says what to do with a change then).
 # - `crates/gausswerk/Cargo.toml`'s lines for the built-in plugins, a feature each, made from
 #   their folders (`crates/plugins/`, and `plugins/` for the sandboxed ones) by a test of the
 #   app's (`src/app/feature_list.rs`). After the sandboxed ones are built, as the app embeds
@@ -122,6 +122,22 @@ wit_version() {
   sed -n 's/^package gausswerk:plugin@\(.*\);.*/\1/p' | tr -d '\r'
 }
 
+# Build the examples in other languages, or fail, saying why, without their tools.
+build_go() {
+  if ! command -v componentize-go >/dev/null; then
+    echo "sync: componentize-go not installed" >&2
+    return 1
+  fi
+  plugins/wasm-go/build.sh >/dev/null
+}
+build_js() {
+  if ! command -v npm >/dev/null; then
+    echo "sync: npm not installed" >&2
+    return 1
+  fi
+  (cd plugins/wasm-js && npm ci --silent && npm run --silent build >/dev/null)
+}
+
 contract() {
   local dir=crates/gw-plugin-wasm version tag released guest
   version=$(wit_version <"$dir/wit/gausswerk.wit")
@@ -141,17 +157,18 @@ contract() {
   for guest in example minimal; do
     component "wasm-$guest" "$dir/tests/fixtures/$guest-$version.wasm"
   done
-  # Two builds of the Go one differ, so only when what it's made from changed.
-  if [ -e "$dir/tests/fixtures/go-$version.wasm" ] \
-    && ! { cmp -s "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit" \
-      && [ -z "$(git status --porcelain -- plugins/wasm-go)" ]; }; then
-    if command -v componentize-go >/dev/null; then
-      plugins/wasm-go/build.sh >/dev/null
-      cp plugins/wasm-go/gw_wasm_go.wasm "$dir/tests/fixtures/go-$version.wasm"
-    else
-      echo "sync: componentize-go not installed, so go-$version.wasm isn't remade" >&2
+  # Two builds of these differ, so only when what they're made from changed.
+  for guest in go js; do
+    if [ -e "$dir/tests/fixtures/$guest-$version.wasm" ] \
+      && ! { cmp -s "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit" \
+        && [ -z "$(git status --porcelain -- "plugins/wasm-$guest")" ]; }; then
+      if "build_$guest"; then
+        cp "plugins/wasm-$guest/gw_wasm_$guest.wasm" "$dir/tests/fixtures/$guest-$version.wasm"
+      else
+        echo "sync: $guest-$version.wasm isn't remade" >&2
+      fi
     fi
-  fi
+  done
   # Last: they say the guests above are built.
   cp "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit"
   cp "$dir/wit/names.txt" "$dir/wit-released/names-$version.txt"

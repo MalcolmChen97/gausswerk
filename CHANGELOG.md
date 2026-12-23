@@ -361,6 +361,10 @@ only.
 - **A plugin to start from**: `plugins/starter`, one file with a menu item, a panel and a
   tool, each the least it can be, and a test that runs with `cargo test` on the computer
   it's built on, as a plugin's logic can when it doesn't call the app.
+- **Sandboxed plugins in TypeScript or JavaScript**: `plugins/wasm-js` is the Go example's menu
+  item and panel in TypeScript, checked against types made from the contract and built with npm
+  into a component that holds the QuickJS engine. `docs/plugins.md`, "Other languages", says what
+  it suits: panels, menus and tools, less so loops over every splat.
 
 ### Fixed
 

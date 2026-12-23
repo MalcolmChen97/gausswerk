@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.js-example",
+  "version": "0.1.0",
+  "name": "TypeScript Example",
+  "description": "Shows a sandboxed plugin written in TypeScript: a menu item and a panel.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

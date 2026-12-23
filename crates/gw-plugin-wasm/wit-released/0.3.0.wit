@@ -3,7 +3,7 @@
 // host (crate gw-plugin-wasm) and guests generate their bindings from this
 // file, in any language with WIT tooling (Rust: the `gausswerk-plugin`
 // crate in plugins/sdk, or wit-bindgen; Go: componentize-go; JS/TS:
-// ComponentizeJS + jco).
+// componentize-qjs).
 //
 // This is how others extend the app without their users having to build or
 // download another one, so it covers what a plugin compiled in can do

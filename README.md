@@ -128,7 +128,7 @@ flowchart TD
 
 | You want to | Start from |
 |---|---|
-| Make a plugin others can install | `plugins/starter` (Rust) or `plugins/wasm-go` (Go), and [docs/plugins.md](docs/plugins.md) |
+| Make a plugin others can install | `plugins/starter` (Rust), `plugins/wasm-go` (Go) or `plugins/wasm-js` (TypeScript), and [docs/plugins.md](docs/plugins.md) |
 | Add a feature to the app itself | `crates/gw-plugin-example`, and [CONTRIBUTING.md](CONTRIBUTING.md) |
 | Fix or improve something | [CONTRIBUTING.md](CONTRIBUTING.md) |
 

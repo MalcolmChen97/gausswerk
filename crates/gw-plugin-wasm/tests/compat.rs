@@ -24,9 +24,11 @@
 //! `wit-released/<version>.wit` and the names to
 //! `wit-released/names-<version>.txt` (`src/names.rs` checks they only
 //! grow), and keeps the example and the minimal guest built for it as
-//! `tests/fixtures/*-<version>.wasm`. The Go guest
-//! (`plugins/wasm-go/build.sh`) is kept as `go-<version>.wasm` only when it
-//! starts using a newer contract, the first time by hand: its build is big, and CI has no Go.
+//! `tests/fixtures/*-<version>.wasm`. The Go and
+//! TypeScript guests (`plugins/wasm-go/build.sh`, `npm run build` in
+//! `plugins/wasm-js`) are kept as `go-<version>.wasm` and `js-<version>.wasm`
+//! only when they start using a newer contract, the first time by hand: their
+//! builds are big, and CI installs neither's tools.
 //! `plugins/sdk`'s version follows the file's. A minor bump refuses every
 //! older guest, so the file is shaped never to need one (its header's
 //! rules). If one comes anyway, the host keeps the previous minor version
@@ -238,8 +240,8 @@ fn guests_built_for_every_release_still_load() {
             }
             // Only menus.
             "minimal" => assert_eq!(plugin.panels().count(), 0, "{name}"),
-            // A menu item and a panel, in Go (`plugins/wasm-go`; see `tests/go.rs`).
-            "go" => assert_eq!(plugin.panels().count(), 1, "{name}"),
+            // A menu item and a panel each, in Go and TypeScript (see `tests/languages.rs`).
+            "go" | "js" => assert_eq!(plugin.panels().count(), 1, "{name}"),
             _ => panic!("a fixture of no known guest: {name}"),
         }
         loaded += 1;

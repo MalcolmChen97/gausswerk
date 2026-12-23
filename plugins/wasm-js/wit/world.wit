@@ -1,0 +1,10 @@
+// What the TypeScript example uses of the app's contract (`gausswerk:plugin`,
+// read from crates/gw-plugin-wasm/wit): the smallest plugin's menu items, and
+// panels drawn with the widget builder.
+package gausswerk:js-example;
+
+world plugin {
+    include gausswerk:plugin/plugin@0.3.0;
+    import gausswerk:plugin/widgets@0.3.0;
+    export gausswerk:plugin/panels@0.3.0;
+}
