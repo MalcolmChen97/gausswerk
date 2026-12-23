@@ -1,9 +1,9 @@
 //! What a plugin asks of the app that isn't an edit of the document (the
 //! `app-control` interface: a notice, another tool, the active layer, a
-//! camera move, how the view shows the scene), and `editing`'s `commit-transform`, which the app's
-//! editor context makes rather than an edit of the plugin's. Kept in the
-//! store while a call runs, and done once it returns, after its edits and
-//! actions ([`apply`]).
+//! camera move, how the view shows the scene), and `editing`'s
+//! `commit-transform`, which the app's editor context makes rather than an
+//! edit of the plugin's. Kept in the store while a call runs, and done once it
+//! returns, after its edits and actions ([`apply`]).
 
 use gw_plugin_api::glam::Mat4;
 use gw_plugin_api::{ActiveObject, CameraMove, EditorContext, Message, Notice, StandardView};
@@ -14,6 +14,7 @@ use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::engine::{HostResult, Resource, Store};
 use crate::host::{State, with_document};
 use crate::registry::named;
+use crate::seen::{Focus, Target};
 use crate::settings::view::{self, View};
 use crate::{Action, Shader, engine};
 
@@ -196,6 +197,21 @@ impl Host for State {
             return Ok(None);
         }
         Ok(view::get(&self.app.view(self.seen.view), &name))
+    }
+
+    fn focus(&mut self) -> engine::Result<Option<Resource<Focus>>> {
+        // The camera is told with the document.
+        match self.seen.focus.filter(|_| with_document(|_| ()).is_ok()) {
+            Some(focus) => Ok(Some(self.table.push(focus)?)),
+            None => Ok(None),
+        }
+    }
+
+    fn target(&mut self) -> engine::Result<Option<Resource<Target>>> {
+        match self.seen.target.filter(|_| with_document(|_| ()).is_ok()) {
+            Some(target) => Ok(Some(self.table.push(target)?)),
+            None => Ok(None),
+        }
     }
 
     fn set_view_setting(&mut self, name: String, value: SettingValue) -> HostResult {

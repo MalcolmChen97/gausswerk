@@ -118,6 +118,7 @@ mod preview;
 mod registry;
 mod requests;
 mod rights;
+mod seen;
 mod settings;
 #[cfg(wcmp)]
 mod side;
@@ -203,6 +204,8 @@ mod bindings {
             "gausswerk:plugin/viewport.painter": crate::viewport::LentPainter,
             "gausswerk:plugin/viewport.mark": crate::viewport::MarkHandle,
             "gausswerk:plugin/viewport.handle-drag": crate::viewport::LentHandleDrag,
+            "gausswerk:plugin/app-control.camera-focus": crate::seen::Focus,
+            "gausswerk:plugin/app-control.transform-target": crate::seen::Target,
             "gausswerk:plugin/tool-control.surface-fit": crate::tool::SurfaceFitHandle,
             "gausswerk:plugin/splat-io.source": crate::format::LentSource,
             "gausswerk:plugin/job-control.job": crate::job::AskedJob,

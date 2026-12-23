@@ -25,10 +25,10 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
-    JobOutput, MeshFormat, Notice, OverlayContext, PanelKind, Registry, Request, RequestId, Role,
-    ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat, StrokeUse, Tool,
-    ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo, ViewSettings, egui,
-    icons,
+    JobOutput, MeshFormat, Notice, Orientation, OverlayContext, PanelKind, Registry, Request,
+    RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
+    StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget, ViewInfo,
+    ViewSettings, egui, icons,
 };
 use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{
@@ -43,6 +43,7 @@ mod host;
 mod jobs;
 mod limits;
 mod loading;
+mod looking;
 mod menus;
 mod meshes;
 mod panels;
@@ -173,39 +174,65 @@ fn with_busy_context<R>(
     actions: &mut Vec<ToolAction>,
     f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
-    with_view_context(doc, busy, &mut ViewSettings::default(), actions, f)
+    let looking = Looking {
+        busy,
+        ..Looking::default()
+    };
+    with_view_context(doc, looking, &mut ViewSettings::default(), actions, f)
 }
 
-/// As [`with_busy_context`], with the view's settings in `view`.
+/// What a context says of the app besides the document and the settings.
+#[derive(Clone)]
+struct Looking {
+    busy: Busy,
+    target: TransformTarget,
+    camera: CameraFocus,
+    orientation: Orientation,
+}
+
+impl Default for Looking {
+    fn default() -> Self {
+        Self {
+            busy: Busy::default(),
+            target: TransformTarget {
+                pivot: Vec3::ZERO,
+                orientation: Quat::IDENTITY,
+                selected: 0,
+                faces: 0,
+                soft: None,
+            },
+            camera: CameraFocus {
+                // +Z up, as many scans are: a frame whose +Y is +Z.
+                up_frame: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+                ..CameraFocus::default()
+            },
+            orientation: Orientation::default(),
+        }
+    }
+}
+
+/// As [`with_busy_context`], as `looking` has it and with the view's settings
+/// in `view`.
 fn with_view_context<R>(
     doc: &Document,
-    busy: Busy,
+    looking: Looking,
     view: &mut ViewSettings,
     actions: &mut Vec<ToolAction>,
     f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
-    let (mut selection, mut transform) =
-        (SelectionSettings::default(), TransformSettings::default());
-    let target = TransformTarget {
-        pivot: Vec3::ZERO,
-        orientation: Quat::IDENTITY,
-        selected: 0,
-        faces: 0,
-        soft: None,
-    };
-    let camera = CameraFocus {
-        // +Z up, as many scans are: a frame whose +Y is +Z.
-        up_frame: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
-        ..CameraFocus::default()
+    let mut selection = SelectionSettings::default();
+    let mut transform = TransformSettings {
+        orientation: looking.orientation,
+        ..TransformSettings::default()
     };
     let ctx = EditorContext::new(
         doc,
         &mut selection,
         &mut transform,
         view,
-        busy,
-        target,
-        camera,
+        looking.busy,
+        looking.target,
+        looking.camera,
         actions,
     )
     .with_counts(doc.state_counts(), doc.face_counts());

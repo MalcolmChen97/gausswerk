@@ -20,8 +20,9 @@ use crate::edit::Labeled;
 use crate::engine::{HostResult, Store};
 #[cfg(wire)]
 use crate::host::Copied;
-use crate::host::{Seen, State};
+use crate::host::State;
 use crate::job::Reporting;
+use crate::seen::Seen;
 use crate::side::Side;
 #[cfg(wire)]
 use crate::wire::{In, Out, Result as WireResult, Wire, wire};
@@ -56,7 +57,7 @@ pub(crate) enum Call {
         job: String,
         input: Vec<u8>,
         /// What the app says about the scene.
-        seen: Seen,
+        seen: Box<Seen>,
         doc: JobDoc,
     },
 }
@@ -132,7 +133,7 @@ impl Call {
                 input,
                 seen,
                 doc,
-            } => crate::job::run_on(side, &job, &input, seen, &doc, reporting)?
+            } => crate::job::run_on(side, &job, &input, *seen, &doc, reporting)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }
@@ -203,7 +204,6 @@ mod encodings {
         3 WriteMesh { format, scene },
         4 Job { job, input, seen, doc },
     });
-    wire!(struct Seen { active, view });
     wire!(struct ObjectRef { kind, at });
 
     impl Wire for ActiveObject {

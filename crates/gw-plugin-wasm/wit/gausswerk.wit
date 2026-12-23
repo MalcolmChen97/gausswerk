@@ -228,6 +228,12 @@ interface host {
         opacities: func(start: u32, count: u32) -> list<f32>;
         // Base colors as stored: SH DC coefficients, r, g, b per splat.
         colors: func(start: u32, count: u32) -> list<f32>;
+        // Opacities as shown, 0 to 1, with each layer's (`color.opacity`).
+        shown-opacities: func(start: u32, count: u32) -> list<f32>;
+        // Base colors as shown, sRGB-encoded r, g, b per splat, with each
+        // layer's color adjustment (`layer.setting`), before the scene's
+        // lighting. Those outside 0 to 1 are drawn clamped to it.
+        shown-colors: func(start: u32, count: u32) -> list<f32>;
         // Whether each splat can be selected now (not hidden, locked or
         // deleted, and in a shown layer).
         selectable: func(start: u32, count: u32) -> list<bool>;
@@ -1536,8 +1542,46 @@ interface selecting {
 // time, they fail, but for `status` and the splat colors, which a job can ask
 // for too.
 interface app-control {
-    use types.{shader, object-ref};
+    use types.{shader, object-ref, point, quaternion};
     use host.{setting-value};
+
+    // Where the camera looked when the call was made (`focus`).
+    resource camera-focus {
+        // Where the camera is.
+        eye: func() -> point;
+        // The point it orbits around, in the middle of the view: where to
+        // put something new.
+        target: func() -> point;
+        // From `eye` to `target`, above 0: how large what's in view is, which
+        // a new thing's size can go by.
+        distance: func() -> f32;
+        // How much it sees from bottom to top, in radians; without
+        // perspective (`view.orthographic`), at `target`.
+        field-of-view: func() -> f32;
+    }
+
+    // What transforms act on, as the Transform tools have it
+    // (`target`): the selection, or with nothing selected the whole
+    // active layer.
+    resource transform-target {
+        // What it turns and grows around: the selection's or layer's middle.
+        pivot: func() -> point;
+        // The axes to move, turn and scale it along, as the rotation that
+        // turns the scene's to them: the scene's own, or `local-axes` if the
+        // user picked Local.
+        axes: func() -> quaternion;
+        // Its own axes: a layer's, or a selection's, worked out from its
+        // shape (X along its longest side and Y up, or across a flat patch)
+        // unless the user turned them.
+        local-axes: func() -> quaternion;
+        // How many splats and how many mesh faces are selected.
+        splats: func() -> u32;
+        faces: func() -> u32;
+        // How far from the selection soft selection reaches, as
+        // `editing.move-selection` takes it; none unless the user turned it
+        // on and the active tool takes it.
+        soft-radius: func() -> option<f32>;
+    }
 
     // A notice at the viewport's corner: for what the user should see
     // even while looking elsewhere. Its `kind` says how it looks: `done` for
@@ -1603,6 +1647,16 @@ interface app-control {
     // isn't undone. Fails for a name the app doesn't have and a value the
     // setting can't have.
     set-view-setting: func(name: string, value: setting-value) -> result<_, string>;
+    // Where the camera looks; none outside the calls lent the document. A
+    // panel isn't asked again when the camera moves, so use it when the user
+    // does something rather than show it. In a job, as it was when the job was
+    // asked for.
+    focus: func() -> option<camera-focus>;
+    // What transforms act on (the selection, or the active layer); none
+    // outside the calls lent the document, and for splats that aren't
+    // anywhere. What a panel shows is asked for again when it changes. As it
+    // was before the call's edits, and in a job as when the job was asked for.
+    target: func() -> option<transform-target>;
 }
 
 // What a tool asks the host for during one of its calls (`input`,

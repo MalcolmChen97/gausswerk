@@ -29,8 +29,9 @@ use crate::calls::Marking;
 #[cfg(not(wcmp))]
 use crate::deadline;
 use crate::engine::{HostResult, Resource, ResourceTable, Store};
-use crate::host::{Lent, LentDocument, Seen, State};
+use crate::host::{Lent, LentDocument, State};
 use crate::registry::{Change, Looks, MenuLook, ToolLook, ToolSpec};
+use crate::seen::Seen;
 #[cfg(not(wcmp))]
 use crate::ticks;
 use crate::viewport::{Camera, Mark};

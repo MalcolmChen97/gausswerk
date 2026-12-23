@@ -3,9 +3,9 @@
 //! writes (Select Brighter than Average), a job whose result is GPU work
 //! (Select Brightest 10%), colors drawn by a shader (Color by Opacity,
 //! checked while it's on) and the view's own settings, toggled by a key and
-//! while a job runs too (Show Splat Reach). The list of every menu item, and which module
-//! runs each, is here too, with the handles kept to change two of them
-//! later: Color by Opacity's check, and Show Hidden Layers, greyed out
+//! while a job runs too (Show Splat Reach). The list of every menu item, and
+//! which module runs each, is here too, with the handles kept to change two of
+//! them later: Color by Opacity's check, and Show Hidden Layers, greyed out
 //! while there's nothing for it to show. Grey Out Selection is greyed out
 //! while nothing is selected, which the app checks without asking, and has a
 //! button in the selection bar.
@@ -16,7 +16,7 @@ use gausswerk_plugin::host::SettingValue;
 use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
-use crate::{BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, misbehave, scene};
+use crate::{BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, looking, misbehave, scene};
 
 /// Splats fainter than this are "faint".
 const FAINT: f32 = 0.1;
@@ -37,7 +37,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 14] = [
+const ITEMS: [(&str, &str, &str, &str); 17] = [
     (
         "faint",
         "Select Faint Splats",
@@ -67,6 +67,24 @@ const ITEMS: [(&str, &str, &str, &str); 14] = [
         "Show Splat Reach",
         names::menu::VIEW,
         "Draws a ring at the edge of every splat, and no grid behind them.",
+    ),
+    (
+        "turn",
+        "Turn a Quarter",
+        names::menu::EDIT,
+        "Turns the selection, or the active layer, 90° around the scene's up.",
+    ),
+    (
+        "measure-camera",
+        "Measure from the Camera",
+        names::menu::VIEW,
+        "Keeps a measurement from the camera to the point it looks at.",
+    ),
+    (
+        "describe-view",
+        "Describe What's in View",
+        names::menu::VIEW,
+        "Says what transforms act on, how far the camera is and the splats' average color.",
     ),
     (
         "delete-faint",
@@ -352,6 +370,9 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         }
         "by-opacity" => toggle_colors(),
         "reach" => toggle_reach(),
+        "turn" => looking::turn_a_quarter(doc),
+        "measure-camera" => looking::measure_from_camera(),
+        "describe-view" => looking::describe(doc),
         "view-only-edit" if cfg!(feature = "misbehave") => {
             selecting::select(&SplatSet::All, SelectionMode::Set, "Select All")
         }

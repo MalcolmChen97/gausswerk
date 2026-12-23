@@ -1022,7 +1022,7 @@ send names newer than the plugin (an event or input kind), so a `match` on them 
 `_` arm.
 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
-`opacities`, `colors`, `selected`, `states`, `layer-of`, ...), with its `layer`s, the
+`opacities`, `colors`, or both as shown (`shown-opacities`, `shown-colors`), `selected`, `states`, `layer-of`, ...), with its `layer`s, the
 `active-layer`, `units-per-meter`, the scene's `up` direction and the `active-object`
 whole. While a call runs, the plugin selects
 (`selecting`: `select`, `select-by-filter` with a WGSL rule as in [Running a
@@ -1149,7 +1149,10 @@ ones, or a layer's.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `clear-splat-colors`, `set-tool`, `set-active-layer`, `set-active-object`,
   `move-camera`, `set-view-setting`), done once the call returns. The view's settings (the
-  grid, the rings, the projection; `names::view_setting`) are read with `view-setting`. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
+  grid, the rings, the projection; `names::view_setting`) are read with `view-setting`.
+  `focus` is where the camera looks, for placing new things in view, and `target` what
+  transforms act on: its middle, its axes as the user picked them, what's selected
+  (`looking.rs`). `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
   ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an

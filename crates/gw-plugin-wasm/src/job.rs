@@ -17,7 +17,8 @@ use crate::app_control::{MAX_DETAILS, MAX_NOTICE};
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{HostResult, Resource, Store, format_err};
-use crate::host::{Seen, State};
+use crate::host::State;
+use crate::seen::Seen;
 use crate::{Action, Template, engine, host};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
@@ -365,7 +366,7 @@ impl Template {
         let call = crate::call::Call::Job {
             job,
             input,
-            seen,
+            seen: Box::new(seen),
             doc: crate::call::JobDoc {
                 sh_rest,
                 // A snapshot of the snapshot, which copies nothing.

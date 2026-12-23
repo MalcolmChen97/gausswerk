@@ -29,10 +29,10 @@ use gw_plugin_api::gw_core::{Base, Document, Named};
 use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 
 use crate::engine::Store;
-use crate::host::{Seen, State};
+use crate::host::State;
 use crate::job::JobRequest;
 use crate::requests::Answered;
-use crate::settings::view::View;
+use crate::seen::Seen;
 use crate::{Action, CallError, Instance, app_control, apply_gpu, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
@@ -346,6 +346,8 @@ pub(crate) struct WasmFrameHook {
     /// What finished jobs handed back, by the id of their end, until the
     /// app says they ended.
     results: HashMap<u64, Vec<u8>>,
+    /// The document's revision last frame.
+    revision: u64,
 }
 
 impl WasmFrameHook {
@@ -355,6 +357,7 @@ impl WasmFrameHook {
             asked: Vec::new(),
             gpu: Vec::new(),
             results: HashMap::new(),
+            revision: 0,
         }
     }
 
@@ -415,11 +418,11 @@ impl FrameHook for WasmFrameHook {
         instance.previews.show_panels(ctx);
         // After the answers, which may have set the view: this frame's calls
         // are sent with it.
-        let seen = Seen {
-            active: ctx.active_object(),
-            view: View::of(ctx),
-        };
-        if instance.seen.replace(seen).view != seen.view {
+        let seen = Seen::of(ctx);
+        let before = instance.seen.replace(seen);
+        let revision = ctx.document().revision();
+        let same_document = std::mem::replace(&mut self.revision, revision) == revision;
+        if seen.shows_anew(&before, same_document) {
             // What the plugin shows may go by it.
             instance.changed();
             ui.request_repaint();

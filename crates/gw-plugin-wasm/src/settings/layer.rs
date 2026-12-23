@@ -12,7 +12,7 @@ use crate::bindings::gausswerk::plugin::host::SettingValue;
 /// A layer's parts that have settings.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct LayerSettings {
-    adjust: ColorAdjust,
+    pub(crate) adjust: ColorAdjust,
     contact_shadows: ContactShadowSettings,
     relit: bool,
     captured_light: f32,

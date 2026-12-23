@@ -286,6 +286,10 @@ only.
 - **The view's settings by name**: `app-control.view-setting` and `set-view-setting` read and
   set the grid, rings, projection, SH degree and the rest of how the viewport shows the scene
   (the SDK's `names::view_setting`).
+- **Where the camera looks and what transforms act on**: `app-control.focus` (the eye, the
+  point it orbits, how much it sees) and `target` (its middle and axes, what's selected, soft
+  selection's reach). `document.shown-colors` and `shown-opacities` read the splats' colors
+  and opacities as shown, with their layers' adjustments.
 - **A tool's own undo, redo, Escape and Apply**: while it holds work in progress, a tool
   takes the app's Ctrl+Z, Ctrl+Y, Escape and Enter (`set-takes`, heard in `command`), and
   hears when another tool is picked (`deactivate`) to keep what's pending.

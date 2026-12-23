@@ -6,13 +6,14 @@
 //!
 //! | Module | What it adds | What it shows |
 //! |---|---|---|
-//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader |
+//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity, Show Splat Reach | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader, the view's settings by name, a key |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting` and the SDK's `names`), measurements, edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`) |
+//! | `looking.rs` | Turn a Quarter, Measure from the Camera, Describe What's in View | what transforms act on (`app-control.target`), where the camera looks (`focus`), colors as shown |
 //! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
@@ -44,6 +45,7 @@ mod edits;
 mod floor;
 mod isolated;
 mod layers;
+mod looking;
 mod menu;
 mod meshes;
 mod misbehave;

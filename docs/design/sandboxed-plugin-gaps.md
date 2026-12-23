@@ -35,19 +35,19 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | Plugin | What stops it | Rating |
 |---|---|---|
 | select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
-| transform | The transform target (pivot, axes, selected faces); soft selection and the shared orientation | additive |
-| fill | The transform target's axes; `add-layer` with a layer transform | additive |
+| transform | Setting the shared orientation and soft selection, turning the local axes | additive |
+| fill | `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
 | paint | The depth limit on strokes; painting mesh faces | design |
-| align | The transform target; previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
+| align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
-| lattice | The transform target's pivot and axes | additive |
+| lattice | Nothing known | |
 | layers | Drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
-| similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
+| similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
@@ -123,25 +123,20 @@ done after the call's edits, as a step of its own: how the two go together is op
    tinted in a preview. Design. Users: layers, outer-shell, primitives, mesh-to-splats,
    splats-to-mesh, and the mesh halves of edit-menu, paint, clipboard and level.
 2. **Layers:** `add-layer` with a layer transform. Additive. Users: fill, primitives.
-3. **What the app knows, as resources:** the camera's focus (on `camera`; panels'
-   `view` and menu items get none), a layer's color as shown (on `layer`), and
-   the transform target (pivot, axes, what's selected, faces). Additive.
-   Users: transform, align, level, lattice, primitives, fill, similar,
-   attributes, decimate, lighting.
-4. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
-5. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
+3. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
+4. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
-6. **GPU views** of the splats from given cameras, color or depth, as a job
+5. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-7. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+6. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-8. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
+7. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
    nothing), the depth limit and the splat behind on a repeated click, a `set-option`
    that answers and can edit, and a letter shared by several tools. Additive. Users:
    select, similar, paint, transform, lattice, align.
-9. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
+8. **More from tools:** a pick's normal and what it hit (on `surface-pick`); the gizmo's
    snapping, dragged handle, several targets and the shared Global / Local setting;
    pressure, tilt and scroll on `input-event`. Additive.
 
@@ -196,6 +191,4 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-1. The camera's focus, the transform target and colors as shown: transform, the lattice,
-   fill, primitives, paint, similar.
-2. Mesh layers and faces: the most plugins for one seam.
+Mesh layers and faces: the most plugins for one seam.

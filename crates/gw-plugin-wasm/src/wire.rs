@@ -321,6 +321,16 @@ impl<T: Wire> Wire for Arc<T> {
     }
 }
 
+impl<T: Wire> Wire for Box<T> {
+    fn put(&self, out: &mut Out) {
+        out.put(&**self);
+    }
+
+    fn get(input: &mut In<'_>) -> Result<Self> {
+        Ok(Self::new(input.get()?))
+    }
+}
+
 impl<A: Wire, B: Wire> Wire for (A, B) {
     fn put(&self, out: &mut Out) {
         out.put(&self.0);

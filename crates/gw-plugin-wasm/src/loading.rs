@@ -624,7 +624,7 @@ impl Prepared {
                 change_sender,
                 change_receiver,
                 looks_changed: Cell::new(0),
-                seen: Cell::new(crate::host::Seen::default()),
+                seen: Cell::new(crate::seen::Seen::default()),
                 calls,
                 outbox,
                 template: Arc::clone(&template),

@@ -1,12 +1,13 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
+use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::crop::Crop;
+use gw_plugin_api::gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState, UpAxis};
-use gw_plugin_api::{ActiveObject, glam};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
@@ -23,8 +24,8 @@ use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
 use crate::mesh::MeshState;
+use crate::seen::Seen;
 use crate::settings::layer::LayerSettings;
-use crate::settings::view::View;
 use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
@@ -50,23 +51,6 @@ scoped_tls::scoped_thread_local!(pub(crate) static COPIED: Copied);
 pub(crate) struct Lent {
     pub doc: Snapshot,
     pub seen: Seen,
-}
-
-/// What the app says about the scene besides the document: its state of
-/// the editor rather than of the scene, lent to calls and jobs with it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Seen {
-    pub active: ActiveObject,
-    pub view: View,
-}
-
-impl Default for Seen {
-    fn default() -> Self {
-        Self {
-            active: ActiveObject::Scene,
-            view: View::default(),
-        }
-    }
 }
 
 /// What a plugin reads of the document lent to it: a [`Snapshot`] of the
@@ -655,6 +639,39 @@ impl HostDocument for State {
         })
     }
 
+    fn shown_opacities(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<f32>> {
+        with_document(|doc| {
+            let layers = looks(doc);
+            let opacities = &doc.splats().opacities;
+            span(start, count, opacities.len())
+                .map(|i| sigmoid(opacities[i]) * layers[doc.layer_of()[i] as usize].1)
+                .collect()
+        })
+    }
+
+    fn shown_colors(
+        &mut self,
+        _: Resource<LentDocument>,
+        start: u32,
+        count: u32,
+    ) -> engine::Result<Vec<f32>> {
+        with_document(|doc| {
+            let layers = looks(doc);
+            let dc = &doc.splats().sh_dc;
+            span(start, count, dc.len())
+                .flat_map(|i| {
+                    let (color, _) = layers[doc.layer_of()[i] as usize];
+                    (color * sh_dc_to_rgb(dc[i])).to_array()
+                })
+                .collect()
+        })
+    }
+
     fn selectable(
         &mut self,
         _: Resource<LentDocument>,
@@ -841,6 +858,15 @@ impl HostDocument for State {
     fn drop(&mut self, _: Resource<LentDocument>) -> engine::Result<()> {
         Ok(())
     }
+}
+
+/// What each layer's color adjustment does to its splats: a matrix for
+/// their colors, and a factor for their opacities.
+fn looks(doc: &dyn Doc) -> Vec<(glam::Mat3, f32)> {
+    let layers = doc.layer_facts().into_iter();
+    layers
+        .map(|l| (l.settings.adjust.matrix(), l.settings.adjust.opacity))
+        .collect()
 }
 
 /// The WIT flags for a splat's state `bits`.

@@ -85,7 +85,7 @@ fn a_menu_items_edits_wait_for_the_frame_hook_and_for_edits_to_be_allowed() {
 }
 
 /// The menu item `label` of the plugin in `registry`.
-fn menu_item<'r>(
+pub(super) fn menu_item<'r>(
     registry: &'r mut Registry,
     label: &str,
 ) -> &'r mut Box<dyn gw_plugin_api::MenuItem> {
@@ -257,15 +257,18 @@ fn a_view_only_item_runs_while_edits_wait() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let doc = document();
-    let busy = Busy {
-        job: Some("Something".into()),
-        ..Busy::default()
+    let looking = Looking {
+        busy: Busy {
+            job: Some("Something".into()),
+            ..Busy::default()
+        },
+        ..Looking::default()
     };
     let mut view = ViewSettings::default();
     let mut actions = Vec::new();
     // Runs `label` while a job does; its check mark after.
     let mut run = |view: &mut ViewSettings, label: &str| {
-        with_view_context(&doc, busy.clone(), view, &mut actions, |mut ctx| {
+        with_view_context(&doc, looking.clone(), view, &mut actions, |mut ctx| {
             let item = menu_item(&mut registry, label);
             assert!(item.enabled(&ctx), "{label}");
             item.run(&mut ctx);
