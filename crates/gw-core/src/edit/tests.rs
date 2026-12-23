@@ -97,45 +97,20 @@ impl Rng {
     }
 }
 
-const KINDS: [&str; 37] = [
-    "Select",
-    "SelectFaces",
-    "SetStates",
-    "SetFaceStates",
-    "SplitOffFaces",
-    "SetSplats",
-    "MoveSelection",
-    "AddLayer",
-    "AddMeshLayer",
-    "DuplicateLayer",
-    "RemoveLayer",
-    "MoveLayer",
-    "MergeLayer",
-    "ChangeLayer",
-    "MoveScene",
-    "SetUnits",
-    "SetUpAxis",
-    "SetPluginData",
-    "AddMeasurement",
-    "ChangeMeasurement",
-    "RemoveMeasurement",
-    "AddView",
-    "ChangeView",
-    "RemoveView",
-    "AddPath",
-    "ChangePath",
-    "RemovePath",
-    "SetLighting",
-    "SetEnvironment",
-    "Paint",
-    "PaintFaces",
-    "MergeSplats",
-    "Deform",
-    "ApplyCrop",
-    "ReduceSh",
-    "RewriteSplats",
-    "Batch",
-];
+/// The kinds of edit, as `Edit` lists them, so a new one is tried here without
+/// being added to a list; and `AddMeshLayer`, an `AddLayer` whose layer is a mesh.
+fn kinds() -> Vec<&'static str> {
+    let source = include_str!("../edit.rs");
+    let (_, body) = source.split_once("pub enum Edit {").expect("the enum");
+    let (body, _) = body.split_once("\n}").expect("its end");
+    // Kinds start a line at the enum's indent; their fields are deeper.
+    body.lines()
+        .filter_map(|line| line.strip_prefix("    "))
+        .filter(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+        .filter_map(|rest| rest.split(|c: char| !c.is_alphanumeric()).next())
+        .chain(["AddMeshLayer"])
+        .collect()
+}
 
 /// A change to the scene's lighting or environment map.
 fn lighting(rng: &mut Rng, kind: &str) -> Edit {
@@ -556,14 +531,17 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
             Edit::SetSplats { splats, values } => Edit::RewriteSplats { splats, values },
             _ => unreachable!("set_splats makes a SetSplats"),
         },
-        _ => {
+        "Batch" => {
+            let mut parts = kinds();
+            parts.retain(|kind| *kind != "Batch");
             let mut part = || {
-                let kind = KINDS[rng.below(KINDS.len() - 1)];
+                let kind = parts[rng.below(parts.len())];
                 random_edit(rng, doc, kind)
             };
             let first = part();
             Edit::Batch(vec![first, part()])
         }
+        _ => panic!("a new kind of edit: make a random {kind} here"),
     }
 }
 
@@ -571,19 +549,20 @@ fn random_edit(rng: &mut Rng, doc: &Document, kind: &str) -> Edit {
 /// earlier edits left: whatever an edit makes, and whatever came before.
 #[test]
 fn every_kind_of_edit_undoes_and_redoes() {
+    let kinds = kinds();
     let mut changed = BTreeSet::new();
     for seed in 1..=6u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut doc = doc();
         for step in 0..120 {
-            let kind = KINDS[step % KINDS.len()];
+            let kind = kinds[step % kinds.len()];
             let edit = random_edit(&mut rng, &doc, kind);
             if assert_edit_undoes(&mut doc, edit) == Ok(true) {
                 changed.insert(kind);
             }
         }
     }
-    let missing: Vec<_> = KINDS.iter().filter(|k| !changed.contains(*k)).collect();
+    let missing: Vec<_> = kinds.iter().filter(|k| !changed.contains(*k)).collect();
     assert!(missing.is_empty(), "never changed anything: {missing:?}");
 }
 
