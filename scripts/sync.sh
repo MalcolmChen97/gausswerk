@@ -9,16 +9,15 @@
 #   `built_in_plugins_are_built_from_their_sources` compares that list with
 #   the files as they are; the component isn't compared, as its bytes differ
 #   from one rustc to the next.
-# - `crates/gw-plugin-wasm/src/built_in_tools.txt`, the built-in tools' ids, made from the
-#   plugins by a test of the app's (`src/app/feature_list.rs`), for the next.
 # - `crates/gw-plugin-wasm/wit/names.txt`, the names the sandboxed plugins'
 #   contract takes and gives by strings, made from the host's tables by a test of
 #   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
-#   The built-in plugins are built before it, for their tools, and after it, as their
-#   sources include it.
+#   Before the built-in plugins, whose sources include it.
 # - `crates/gausswerk/built_in_ids.txt`, the ids of the built-in tools, panels and menu
 #   items, which stay: a test of the app's (`src/app/feature_list.rs`) adds new ones, and
-#   fails for one that's gone (a line is taken out by hand when its item is removed).
+#   fails for one that's gone (a line is taken out by hand when its item is removed). The
+#   plugins' SDK makes constants of the tools' ids, but it isn't among a built-in plugin's
+#   sources, as a tool more changes none of their components.
 # - `docs/features.md`, the list of features, made from what the built-in plugins say of
 #   themselves by a test of the app's (`src/app/feature_list.rs`), which otherwise fails
 #   while it's stale. After the built-in sandboxed plugins, as they're in it.
@@ -91,12 +90,6 @@ built_in() {
   done
 }
 
-tools() {
-  GW_SYNC=1 cargo test --quiet -p gausswerk --lib \
-    feature_list::the_built_in_tools_are_listed_for_the_contract >/dev/null
-  echo "sync: made crates/gw-plugin-wasm/src/built_in_tools.txt"
-}
-
 names() {
   GW_SYNC=1 cargo test --quiet -p gw-plugin-wasm --lib \
     names::names_txt_is_made_from_the_hosts_tables >/dev/null
@@ -140,10 +133,8 @@ if $check; then
 elif [ "$what" = built-in ]; then
   built_in
 else
-  # Before the tools, which are read from the built components, and after the names, which
-  # the components are built from.
-  built_in
-  tools
+  # After the names, which the components are built from, and before what's read from the
+  # built components.
   names
   built_in
   ids

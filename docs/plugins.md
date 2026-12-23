@@ -1115,7 +1115,8 @@ ones, or a layer's.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `set-tool`, `set-active-layer`, `move-camera`), done once the call
   returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's
-  with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
+  with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
+  ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an
   `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
   `AppEvent::happened` saying what it is. It can't ask the app for anything there but

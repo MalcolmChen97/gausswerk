@@ -1,15 +1,25 @@
 //! Makes the `names` module (`$OUT_DIR/names.rs`) from the app's
 //! `wit/names.txt`: a module per set the WIT file names by strings, a
 //! constant per name, upper case with `_` for what isn't a letter or
-//! digit, or the identifier the file gives a name that makes none.
+//! digit, or the identifier the file gives a name that makes none. And its
+//! `tool` module, from the ids the app keeps of its built-in tools.
 
 use std::fmt::Write;
 
 const NAMES: &str = "../../crates/gw-plugin-wasm/wit/names.txt";
+/// The app's built-in items, `<kind> <id>` a line.
+const IDS: &str = "../../crates/gausswerk/built_in_ids.txt";
 
 fn main() {
     println!("cargo::rerun-if-changed={NAMES}");
-    let text = std::fs::read_to_string(NAMES).expect("the app's wit/names.txt");
+    println!("cargo::rerun-if-changed={IDS}");
+    let mut text = std::fs::read_to_string(NAMES).expect("the app's wit/names.txt");
+    let ids = std::fs::read_to_string(IDS).expect("the app's built_in_ids.txt");
+    text.push_str("\n[tool] A built-in tool: `app-control.set-tool`, `app-event.name`.\n");
+    for id in ids.lines().filter_map(|line| line.strip_prefix("tool ")) {
+        text.push_str(id);
+        text.push('\n');
+    }
     let mut out = String::new();
     let mut open = false;
     for line in text.lines().map(str::trim) {

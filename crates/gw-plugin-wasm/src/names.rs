@@ -1,7 +1,10 @@
 //! The names of the sets the contract names by strings (menus, roles,
 //! icons, keys, commands, ...): `wit/names.txt`, made here from the
 //! host's tables (`scripts/sync.sh` writes it), and the checks that a set
-//! only grows within a minor version.
+//! only grows within a minor version. The built-in tools' ids aren't in it:
+//! they're the app's, not the contract's, so that adding a tool neither bumps
+//! the contract's version nor rebuilds the sandboxed plugins. The app keeps
+//! them in `crates/gausswerk/built_in_ids.txt`, which the SDK reads too.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -9,10 +12,6 @@ use std::path::Path;
 use crate::WIT_VERSION;
 
 const NAMES: &str = include_str!("../wit/names.txt");
-
-/// The built-in tools' ids, a line each: from the plugins, which this crate
-/// doesn't know, so the app's `feature_list.rs` makes the file.
-const BUILT_IN_TOOLS: &str = include_str!("built_in_tools.txt");
 
 /// A names file's sets: each one's names in order, with the identifier
 /// given after a name that isn't one.
@@ -205,11 +204,6 @@ fn made_sets() -> Vec<Set> {
             "command",
             "A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.",
             plain(strs(&Command::ALL.map(Command::name))),
-        ),
-        (
-            "tool",
-            "A built-in tool: `app-control.set-tool`, `app-event.name`.",
-            plain(BUILT_IN_TOOLS.lines().map(str::to_owned).collect()),
         ),
         (
             "paint-mode",

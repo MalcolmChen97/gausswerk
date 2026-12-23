@@ -69,8 +69,8 @@ pub mod bindings {
 /// The names of the sets the WIT file names by strings: a module per set
 /// (menus, roles, icons, keys, commands, kinds of notice, camera moves,
 /// app events, input kinds, ...), a constant per name, made from
-/// `wit/names.txt` beside the WIT file. A misspelled constant doesn't
-/// compile, where a misspelled string fails only when the app is asked:
+/// `wit/names.txt` beside the WIT file, and the built-in tools' ids (`tool`).
+/// A misspelled constant doesn't compile, where a misspelled string fails only when the app is asked:
 ///
 /// ```ignore
 /// tool.set_role(names::role::CLEAN_UP)?;

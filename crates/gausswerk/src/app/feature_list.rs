@@ -1,10 +1,8 @@
 //! `docs/features.md`, the list of features for users, made from what the
 //! built-in plugins say of themselves (each `about()`'s `help`, or its
 //! `description`), so it can't fall behind them. `scripts/sync.sh` writes
-//! it, by the test here that otherwise fails while it's stale. Also the
-//! built-in tools' ids, for the sandboxed plugins' contract to name
-//! (`wit/names.txt`), made here as gw-plugin-wasm doesn't know the plugins,
-//! and the ids of all built-in tools, panels and menu items, which stay.
+//! it, by the test here that otherwise fails while it's stale. Also the ids
+//! of the built-in tools, panels and menu items, which stay.
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -262,22 +260,11 @@ fn features_md_is_made_from_the_plugins() {
     keep("docs/features.md", &page(&mut registry));
 }
 
-#[test]
-fn the_built_in_tools_are_listed_for_the_contract() {
-    let (mut registry, _sandboxed) = built_in();
-    let tools = 0..registry.tools_mut().len();
-    let mut ids: Vec<String> = tools.map(|i| registry.tool_id(i) + "\n").collect();
-    ids.sort_unstable();
-    keep(
-        "crates/gw-plugin-wasm/src/built_in_tools.txt",
-        &ids.concat(),
-    );
-}
-
 /// The built-in tools', panels' and menu items' ids stay: settings and recent
-/// commands are saved under them, and plugins name them. `built_in_ids.txt` keeps
-/// them; `scripts/sync.sh` adds new ones to it but takes none out, so an id
-/// changed by mistake fails here rather than being written over.
+/// commands are saved under them, and plugins name them (the sandboxed plugins' SDK
+/// makes its `names::tool` from the file). `built_in_ids.txt` keeps them;
+/// `scripts/sync.sh` adds new ones to it but takes none out, so an id changed by
+/// mistake fails here rather than being written over.
 #[test]
 fn built_in_ids_stay() {
     const FILE: &str = "crates/gausswerk/built_in_ids.txt";

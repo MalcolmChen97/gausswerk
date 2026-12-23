@@ -36,8 +36,7 @@
 // - What the host hands the plugin and may grow is a resource, with a
 //   method per fact.
 // - Sets that grow are names, checked when called (an unknown one fails, so
-//   a typo shows): menus, roles, icons, keys, commands, kinds of notice,
-//   the built-in tools.
+//   a typo shows): menus, roles, icons, keys, commands, kinds of notice.
 //   `names.txt`, beside this file, lists each set's names.
 //   Enums are for closed sets; one the host hands over that may still grow
 //   has an `other` case and a method naming the kind.
@@ -1403,7 +1402,7 @@ interface app-control {
     // Picks a tool, or with `none` no tool, as the user would: one of the
     // plugin's own by the `id` it was added with, or any plugin's by its
     // plugin's id and its own ("gausswerk.select/box-select";
-    // `names.txt` lists the built-in ones). An id no tool has changes
+    // the app's `built_in_ids.txt` lists the built-in ones). An id no tool has changes
     // nothing and is logged.
     set-tool: func(id: option<string>) -> result<_, string>;
     // Makes layer `layer` the active one (not an edit: it isn't undone).

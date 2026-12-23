@@ -254,10 +254,10 @@ only.
   own axes (`set-y-up(false)`).
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
   roles, icons, keys, commands, kinds of notice, paint modes, camera moves, gizmo handles,
-  settings, measurement kinds, app events, input kinds, layer kinds, rights and the
-  built-in tools' ids. Within 0.3
-  a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, in
-  its `names` module (`names::role::CLEAN_UP`): a misspelled one doesn't compile.
+  settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
+  a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, and of
+  the built-in tools' ids, in its `names` module (`names::role::CLEAN_UP`): a misspelled one
+  doesn't compile.
 - `splat-set`'s `all` and `unselected` are the active layer's, in `change-states` too.
 - **Breaking: the setting `lighting.captured-light` is gone**: captured light is each layer's.
 - `document.up`: the scene's up direction, as the user set its up axis, and
