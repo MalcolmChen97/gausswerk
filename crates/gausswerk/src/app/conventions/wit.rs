@@ -175,11 +175,22 @@ fn edits_hold_only_what_the_wit_can_carry() {
     );
 }
 
-/// Every kind of edit, of a layer's parts and of new layer has the `editing`
-/// function sandboxed plugins ask for it with, or is listed with what it
-/// waits for, so that a kind
-/// added to gw-core fails this until sandboxed plugins can make it too, or
-/// it says why not.
+/// `SetUpAxis` as the WIT writes it: `set-up-axis`.
+fn kebab(camel: &str) -> String {
+    let mut name = String::new();
+    for c in camel.chars() {
+        if c.is_ascii_uppercase() && !name.is_empty() {
+            name.push('-');
+        }
+        name.push(c.to_ascii_lowercase());
+    }
+    name
+}
+
+/// Every kind of edit, of a layer's parts and of new layer has the function
+/// sandboxed plugins ask for it with: the one with its name, or one listed
+/// here, or it's listed with what it waits for. So a kind added to gw-core
+/// fails this until sandboxed plugins can make it too, or it says why not.
 #[test]
 fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
@@ -187,89 +198,60 @@ fn every_edit_has_its_wit_function() {
         (`sandboxed-plugin-gaps.md`, output)";
     const BY_NAME: &str = "settings set by name, a part at a time \
         (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")";
-    // A kind, and its `editing` function or what it waits for.
-    type Kind = (&'static str, Result<&'static str, &'static str>);
-    let listed_kinds: [(&str, &[Kind]); 3] = [
+    // Each enum, and what its functions' names have before the kind's.
+    let enums = [
+        ("Edit", ""),
+        ("LayerChange", "set-layer-"),
+        ("NewLayer", ""),
+    ];
+    // Kinds whose function has another name.
+    let renamed = [
+        ("Edit::SetStates", "change-states"),
+        // Its parts have a function each.
+        ("Edit::ChangeLayer", "set-layer-visible"),
+        ("Edit::SetLighting", "set-setting"),
+        ("Edit::Paint", "paint-splats"),
+        ("Edit::Batch", "open-step"),
+        ("NewLayer::Splats", "add-layer"),
+    ];
+    // Kinds without a function, and what they wait for.
+    let waiting = [
+        ("Edit::SelectFaces", MESHES),
+        ("Edit::SetFaceStates", MESHES),
+        ("Edit::SplitOffFaces", MESHES),
+        ("Edit::PaintFaces", MESHES),
+        ("LayerChange::NodeVisible", MESHES),
+        ("LayerChange::NodeTransform", MESHES),
+        ("NewLayer::Mesh", MESHES),
         (
-            "Edit",
-            &[
-                ("Select", Ok("select")),
-                ("SelectFaces", Err(MESHES)),
-                ("SetStates", Ok("change-states")),
-                ("SetFaceStates", Err(MESHES)),
-                ("SplitOffFaces", Err(MESHES)),
-                ("SetSplats", Ok("set-splats")),
-                (
-                    "RewriteSplats",
-                    Err(
-                        "set-splats covers the selectable splats; no plugin has asked \
-                     for hidden, locked and cropped ones yet",
-                    ),
-                ),
-                ("MoveSelection", Ok("move-selection")),
-                ("AddLayer", Ok("add-layer")),
-                ("DuplicateLayer", Ok("duplicate-layer")),
-                ("RemoveLayer", Ok("remove-layer")),
-                ("MoveLayer", Ok("move-layer")),
-                ("MergeLayer", Ok("merge-layer")),
-                // Its parts' functions are below.
-                ("ChangeLayer", Ok("set-layer-visible")),
-                ("MoveScene", Ok("move-scene")),
-                ("SetUnits", Ok("set-units")),
-                ("SetUpAxis", Ok("set-up-axis")),
-                ("AddMeasurement", Ok("add-measurement")),
-                ("ChangeMeasurement", Ok("change-measurement")),
-                ("RemoveMeasurement", Ok("remove-measurement")),
-                ("AddView", Err(VIEWS)),
-                ("ChangeView", Err(VIEWS)),
-                ("RemoveView", Err(VIEWS)),
-                ("AddPath", Err(VIEWS)),
-                ("ChangePath", Err(VIEWS)),
-                ("RemovePath", Err(VIEWS)),
-                ("SetLighting", Ok("set-setting")),
-                (
-                    "SetEnvironment",
-                    Err("plugins can't hand over an environment map's pixels yet \
-                     (`sandboxed-plugin-gaps.md`, lighting)"),
-                ),
-                ("SetPluginData", Ok("set-plugin-data")),
-                ("Paint", Ok("paint-splats")),
-                ("PaintFaces", Err(MESHES)),
-                ("MergeSplats", Ok("merge-splats")),
-                ("Deform", Ok("deform")),
-                ("ApplyCrop", Ok("apply-crop")),
-                ("ReduceSh", Ok("reduce-sh")),
-                ("Batch", Ok("open-step")),
-            ],
+            "Edit::RewriteSplats",
+            "set-splats covers the selectable splats; no plugin has asked \
+             for hidden, locked and cropped ones yet",
+        ),
+        ("Edit::AddView", VIEWS),
+        ("Edit::ChangeView", VIEWS),
+        ("Edit::RemoveView", VIEWS),
+        ("Edit::AddPath", VIEWS),
+        ("Edit::ChangePath", VIEWS),
+        ("Edit::RemovePath", VIEWS),
+        (
+            "Edit::SetEnvironment",
+            "plugins can't hand over an environment map's pixels yet \
+             (`sandboxed-plugin-gaps.md`, lighting)",
+        ),
+        ("LayerChange::Adjust", BY_NAME),
+        ("LayerChange::ContactShadows", BY_NAME),
+        ("LayerChange::CapturedLight", BY_NAME),
+        ("LayerChange::LightBaked", BY_NAME),
+        ("LayerChange::Crop", BY_NAME),
+        (
+            "LayerChange::Capture",
+            "plugins can't read a dataset folder yet \
+             (`sandboxed-plugin-gaps.md`, \"Files\")",
         ),
         (
-            "LayerChange",
-            &[
-                ("Name", Ok("set-layer-name")),
-                ("Visible", Ok("set-layer-visible")),
-                ("Transform", Ok("set-layer-transform")),
-                ("Adjust", Err(BY_NAME)),
-                ("ContactShadows", Err(BY_NAME)),
-                ("Relit", Ok("set-layer-relit")),
-                ("CapturedLight", Err(BY_NAME)),
-                ("LightBaked", Err(BY_NAME)),
-                ("Crop", Err(BY_NAME)),
-                (
-                    "Capture",
-                    Err("plugins can't read a dataset folder yet \
-                     (`sandboxed-plugin-gaps.md`, \"Files\")"),
-                ),
-                (
-                    "LostCapture",
-                    Err("only a project that didn't find its capture's folder has one"),
-                ),
-                ("NodeVisible", Err(MESHES)),
-                ("NodeTransform", Err(MESHES)),
-            ],
-        ),
-        (
-            "NewLayer",
-            &[("Splats", Ok("add-layer")), ("Mesh", Err(MESHES))],
+            "LayerChange::LostCapture",
+            "only a project that didn't find its capture's folder has one",
         ),
     ];
     let code = edit_code();
@@ -284,22 +266,51 @@ fn every_edit_has_its_wit_function() {
         &body[..body.find("\n}").unwrap()]
     };
     let (editing, selecting) = (interface("editing"), interface("selecting"));
-    for (name, listed) in listed_kinds {
-        let variants =
+    let declared = |function: &str| {
+        let function = format!(" {function}: func(");
+        editing.contains(&function) || selecting.contains(&function)
+    };
+
+    let mut listed: BTreeSet<&str> = renamed.iter().chain(&waiting).map(|(k, _)| *k).collect();
+    assert_eq!(
+        listed.len(),
+        renamed.len() + waiting.len(),
+        "a kind is listed twice"
+    );
+    let mut wrong = Vec::new();
+    for (name, prefix) in enums {
+        let kinds =
             kinds(&code, name).unwrap_or_else(|| panic!("gw-core's edits have no `enum {name}`"));
-        let names: Vec<&str> = listed.iter().map(|(v, _)| *v).collect();
-        assert_eq!(
-            variants, names,
-            "`{name}`'s kinds, in order, each with its `editing` function or what it waits for"
-        );
-        for (variant, function) in listed {
-            if let Ok(function) = function {
-                let declared = format!(" {function}: func(");
-                assert!(
-                    editing.contains(&declared) || selecting.contains(&declared),
-                    "{name}::{variant}: neither `editing` nor `selecting` has `{function}`"
-                );
+        for kind in kinds {
+            let function = format!("{prefix}{}", kebab(&kind));
+            let kind = format!("{name}::{kind}");
+            let is_listed = listed.remove(kind.as_str());
+            let other = renamed.iter().find(|(k, _)| *k == kind);
+            match (other, is_listed, declared(&function)) {
+                (Some((_, other)), ..) if !declared(other) => {
+                    wrong.push(format!("{kind}: the WIT has no `{other}`"));
+                }
+                (_, true, true) => {
+                    wrong.push(format!(
+                        "{kind}: the WIT has `{function}`: take it off the list"
+                    ));
+                }
+                (_, false, false) => wrong.push(format!(
+                    "{kind}: the WIT has no `{function}`: add it, or list the kind with \
+                     its function's other name or what it waits for"
+                )),
+                _ => {}
             }
         }
     }
+    wrong.extend(
+        listed
+            .iter()
+            .map(|kind| format!("{kind}: listed, but no such kind")),
+    );
+    assert!(
+        wrong.is_empty(),
+        "edits against `editing` and `selecting`:\n{}",
+        wrong.join("\n")
+    );
 }
