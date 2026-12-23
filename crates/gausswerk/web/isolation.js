@@ -1,9 +1,8 @@
-// The threaded web build shares wasm memory between workers, which browsers
-// allow only in cross-origin isolated pages (COOP/COEP headers). Hosts that
-// can't send the headers get them from a service worker (isolation-sw.js)
-// after one reload. Where that can't work either (no service workers, plain
-// http), the single-threaded build is opened instead if it was shipped in
-// `single-thread/` next to this one.
+// The web app shares its memory between workers, which browsers allow only in
+// cross-origin isolated pages (COOP/COEP headers). Hosts that can't send the
+// headers get them from a service worker (isolation-sw.js) after one reload.
+// Where that can't work either (no service workers, plain http), the page
+// says what it needs.
 (() => {
   if (window.crossOriginIsolated) {
     return;
@@ -16,28 +15,28 @@
       return null; // Storage can be blocked.
     }
   };
-  const fallBack = () => {
+  const say = () => {
+    // In place of the loading screen, so that the app's own failure to
+    // start isn't shown over it.
+    document.body.textContent =
+      "Gausswerk needs a cross-origin isolated page: serve it with the headers " +
+      "Cross-Origin-Opener-Policy: same-origin and " +
+      "Cross-Origin-Embedder-Policy: require-corp, over https or on localhost.";
+    document.body.style.color = "#ddd";
+    document.body.style.font = "16px sans-serif";
+    document.body.style.padding = "2em";
+  };
+  const fail = () => {
     storage((s) => s.removeItem(reloaded));
-    fetch("single-thread/index.html", { method: "HEAD" })
-      .then((response) => response.ok)
-      .catch(() => false)
-      .then((found) => {
-        if (found) {
-          location.replace("single-thread/");
-        } else {
-          document.body.textContent =
-            "Gausswerk's threaded build needs a cross-origin isolated page: serve it " +
-            "with the headers Cross-Origin-Opener-Policy: same-origin and " +
-            "Cross-Origin-Embedder-Policy: require-corp, over https or on localhost.";
-          document.body.style.color = "#ddd";
-          document.body.style.font = "16px sans-serif";
-          document.body.style.padding = "2em";
-        }
-      });
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", say);
+    } else {
+      say();
+    }
   };
   // A reload that didn't make the page isolated won't the second time.
   if (!window.isSecureContext || !("serviceWorker" in navigator) || storage((s) => s.getItem(reloaded))) {
-    fallBack();
+    fail();
     return;
   }
   navigator.serviceWorker.register("isolation-sw.js").then(() => {
@@ -47,5 +46,5 @@
     } else {
       navigator.serviceWorker.addEventListener("controllerchange", () => location.reload());
     }
-  }, fallBack);
+  }, fail);
 })();

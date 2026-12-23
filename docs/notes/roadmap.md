@@ -220,8 +220,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
 - DX12 (only machines without Vulkan land on it) is slow to start: FXC takes long on the big
   shaders. Ship a `dxcompiler.dll` (v1.8.2502+, 22 MB) next to the exe, which wgpu picks up,
   or use its `static-dxc`; check first which files DXC's `LICENSE-MS.txt` covers.
-- Fewer full CPU passes per edit on huge scenes: they run in parallel now, but the
-  single-threaded web build still does them on one thread.
+- Fewer full CPU passes per edit on huge scenes: they run in parallel now.
   Next: counts kept up to date by the commands, and caches keyed by a content revision that
   selection changes don't bump (scene sphere, walk grid, layer counts).
 - Lower memory peaks when big edits add splats. Duplicating most of a big scene peaks at
@@ -249,9 +248,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
 
 ## Web
 
-- The threaded build (jobs, file reading and saving, walk tiles on Web Workers, their
+- Threads (jobs, file reading and saving, walk tiles on Web Workers, their
   parallel loops on a rayon pool of workers, the UI thread's loops on a pool of it and
-  workers) is in place. Open:
+  workers) are in place. Open:
   - Work the UI thread still waits for, though on every core now: the walk source
     (`CollisionSource::new` reads the document; a `Snapshot` can go to a worker), applying and undoing big commands, `sync_gpu`.
   - Time the UI pool's gain on a big scene (not measured yet).

@@ -1,6 +1,4 @@
 //! Work on other threads ([`gw_threads`]), waking the UI up when it's done.
-//! Only where there are other threads (`cfg(threads)`, set by `build.rs`);
-//! the single-threaded web build's callers do the work on the UI thread.
 
 use eframe::egui;
 

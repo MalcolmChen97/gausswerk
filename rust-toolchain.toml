@@ -6,4 +6,4 @@
 channel = "1.100.0"
 components = ["rustfmt", "clippy"]
 # Linux: for scripts/check.sh's check of the Linux build on other systems.
-targets = ["wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"]
+targets = ["x86_64-unknown-linux-gnu"]

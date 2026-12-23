@@ -61,14 +61,17 @@ earlier, Control-click the app and choose Open.
 <details>
 <summary><b>Web:</b> hosting it</summary>
 
-Put the files on any static web server. The browser needs WebGPU. The app uses several threads
-when the server sends the cross-origin isolation headers, and otherwise switches to a slower
-single-threaded build:
+Put the files on any static web server. The browser needs WebGPU. Browsers let the app
+use several threads only on a page isolated from other sites, over https or on localhost, so have
+the server send these headers:
 
 ```
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Embedder-Policy: require-corp
 ```
+
+A host that can't send them, such as GitHub Pages, works too: a service worker adds them, after
+one reload.
 
 </details>
 
@@ -90,11 +93,11 @@ cargo run                                   # the app
 cargo run -p gw-cli --release -- --help     # gwcli
 ```
 
-Web (requires [trunk](https://trunkrs.dev) and `rustup target add wasm32-unknown-unknown`):
+Web (requires [trunk](https://trunkrs.dev); on Windows, run it in Git Bash). The script installs
+the nightly toolchain it needs the first time:
 
 ```sh
-cd crates/gausswerk
-trunk serve --open
+crates/gausswerk/web.sh serve --open
 ```
 
 ## How it's built

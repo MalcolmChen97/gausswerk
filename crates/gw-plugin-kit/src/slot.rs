@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// Clones share the value.
 ///
 /// `hand_back` runs on the UI thread, as the panel does, so the lock inside
-/// is never waited for: the threaded web build traps a UI thread that waits
+/// is never waited for: browsers trap a UI thread that waits
 /// for one a worker holds. Put a value only from `hand_back`, never from the
 /// job's work itself.
 ///

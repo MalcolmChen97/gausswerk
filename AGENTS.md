@@ -16,7 +16,8 @@ introducing them.
   panels (a column beside the viewport, no docking).
 - Crates: `glam` + `bytemuck` (math/GPU data), `gltf` + `tobj` (mesh import), `image` (png/jpeg
   textures, hdr/exr environment maps), `rfd` (file dialogs, works on web).
-- Web build via **trunk** (`crates/gausswerk/index.html`, canvas id `gausswerk_canvas`).
+- Web build via **trunk** (`crates/gausswerk/web.sh` runs it on `index.html`, canvas id
+  `gausswerk_canvas`), with threads: Web Workers that share the wasm memory.
 - Bevy and Tauri were considered and rejected: Bevy because of API churn and its complex
   custom-render APIs; Tauri because it would mean two UI stacks.
 
@@ -122,7 +123,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   makes from the host's tables (`src/names.rs`), and which only grows within the minor
   version and bumps the patch version as the WIT file does.
 - Web constraints: chunk large GPU buffers to fit per-device buffer size limits; wasm32 memory
-  is capped at 4 GB; keep multithreading optional.
+  is capped at 4 GB.
 
 ## License
 
@@ -159,17 +160,17 @@ cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
 scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
-cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
-crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (the nightly scripts/nightly.sh pins; Git Bash)
-trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
+crates/gausswerk/web.sh serve --open   # web app (on the nightly scripts/nightly.sh pins; Git Bash)
+crates/gausswerk/web.sh serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
+crates/gausswerk/web.sh cargo clippy -p gausswerk   # cargo for the web
 git push origin main, then git tag vX.Y.Z && git push origin vX.Y.Z    # release (X.Y.Z = Cargo.toml's new version), after bumping it and writing CHANGELOG.md's section; tag only once CI passed on that commit, as release.yml doesn't wait for it: release.yml checks the tag, builds the Windows, macOS, Linux and web packages and attaches them to the release
 ```
 
 ## Environment
 
-Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, `wasm32-unknown-unknown`
-and `wasm32-wasip2` targets installed, the nightly `scripts/nightly.sh` pins (installed on first
-use, by `fmt.sh` and the threaded web build), trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
+Windows 11, VS Code. Rust stable (rustup), MSVC from VS 2022 Community, the
+`wasm32-wasip2` target installed, the nightly `scripts/nightly.sh` pins (installed on first
+use, by `fmt.sh` and `web.sh`), trunk 0.21.14 installed as a prebuilt binary in `~/.cargo/bin`. Heavy
 parallel builds can run out of virtual memory ("paging file too small"); use fewer `-j` jobs.
 
 ## Testing
@@ -200,10 +201,10 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
 - egui_kittest: a menu's first frame is a sizing pass (buttons disabled), so step twice after
   opening one.
 - Don't drive the native app with OS-level input (SendInput/PostMessage).
-- Threaded web build: the UI thread can't wait for a lock (browsers trap it), so don't share a
+- Web: the UI thread can't wait for a lock (browsers trap it), so don't share a
   `Mutex` between a job or worker and the UI; hand results back through a channel or
   `JobOutput::then`. The UI thread's parallel loops run on workers too (`gw_threads::start`),
-  so they must not lock a `Mutex` or wait on a `OnceLock` either. Gate code that needs another thread on `cfg(threads)`, not `target_arch`.
+  so they must not lock a `Mutex` or wait on a `OnceLock` either.
   Write parallel loops with rayon, never `std::thread::spawn`/`scope` (no threads on the web).
   Don't block inside a rayon task waiting for another one (it may never be run).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`

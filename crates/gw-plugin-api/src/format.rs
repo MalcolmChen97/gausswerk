@@ -81,8 +81,7 @@ pub trait SplatFormat: Send + Sync {
     /// data that isn't a file's), shared rather than lent, which is what
     /// the app calls. Most formats keep this default, which leaves `path`
     /// aside. One that reads on another thread, which may go on after its
-    /// caller stops waiting (a sandboxed plugin's, in the threaded web
-    /// build), keeps the file alive for that thread. Sandboxed plugins'
+    /// caller stops waiting (a sandboxed plugin's, on the web), keeps the file alive for that thread. Sandboxed plugins'
     /// formats fetch the files a file refers to themselves, from its folder
     /// (and the folders under it) only, rather than through `resolve`, which
     /// looks further: an OBJ's textures may be in `../textures`.

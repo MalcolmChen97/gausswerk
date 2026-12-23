@@ -18,7 +18,6 @@ mod loader;
 #[cfg(target_arch = "wasm32")]
 mod pointer_lock;
 mod theme;
-#[cfg(threads)]
 mod threads;
 mod viewport;
 mod walk;
@@ -224,8 +223,7 @@ fn start(registry: Registry) -> Result<(), Box<dyn std::error::Error>> {
     use eframe::wasm_bindgen::JsCast as _;
 
     eframe::WebLogger::init(log::LevelFilter::Debug).ok();
-    // Before anything uses rayon: in the threaded build, the UI thread's
-    // parallel loops get workers.
+    // Before anything uses rayon: the UI thread's parallel loops get workers.
     gw_threads::start();
     pointer_lock::install();
 

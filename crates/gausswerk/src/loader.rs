@@ -303,9 +303,8 @@ fn parse_batch(
 }
 
 /// Parses `files` with [`parse_batch`] and sends what `finish` makes of the
-/// results (as many as the caller counted in `pending`: `count`). In the
-/// threaded web build that's on a worker; if parsing crashes there, `count`
-/// errors are sent instead.
+/// results (as many as the caller counted in `pending`: `count`), on a
+/// worker; if parsing crashes there, `count` errors are sent instead.
 #[cfg(target_arch = "wasm32")]
 fn parse_in_background(
     ctx: &egui::Context,
@@ -333,18 +332,11 @@ fn parse_in_background(
             let _ = tx.send((None, result));
         }
     };
-    #[cfg(threads)]
     crate::threads::spawn(ctx, parse, move || {
         for _ in 0..count {
             let _ = crash_tx.send((None, FileResult::Loaded(Err(crash_message.clone()))));
         }
     });
-    #[cfg(not(threads))]
-    {
-        let _ = (crash_tx, crash_message, count);
-        parse();
-        ctx.request_repaint();
-    }
 }
 
 impl Loader {
@@ -767,7 +759,7 @@ impl Loader {
     }
 
     /// On the web, "saving" downloads the file under `name`: `write` writes
-    /// it to memory (on a worker in the threaded build), then `poll`
+    /// it to memory (on a worker), then `poll`
     /// downloads it.
     #[cfg(target_arch = "wasm32")]
     fn save_with(
@@ -806,15 +798,9 @@ impl Loader {
                 send(name, written);
             }
         };
-        #[cfg(threads)]
         crate::threads::spawn(ctx, encode, move || {
             send(name, Err("the format failed (it crashed)".into()));
         });
-        #[cfg(not(threads))]
-        {
-            let _ = (ctx, send, name);
-            encode();
-        }
         true
     }
 }
@@ -842,7 +828,7 @@ pub(crate) fn disk_file(path: std::path::PathBuf) -> gw_plugin_api::FileTarget {
 #[cfg(target_arch = "wasm32")]
 impl Loader {
     /// A plugin's file ([`gw_plugin_api::Request::SaveFile`]) downloaded as
-    /// `name`: written to memory (on a worker in the threaded build), then
+    /// `name`: written to memory (on a worker), then
     /// downloaded by `poll`, as only the UI thread can.
     pub(crate) fn download_file(&self, name: &str) -> gw_plugin_api::FileTarget {
         struct Memory {

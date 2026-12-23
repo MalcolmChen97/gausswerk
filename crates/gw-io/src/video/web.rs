@@ -237,7 +237,7 @@ impl Browser {
             width, height, fps, ..
         } = state.settings;
         // A copy of the frame's own, apart from this module's memory (which
-        // the threaded build shares between threads).
+        // is shared between threads).
         let data = Uint8Array::new_with_length(rgba.len() as u32);
         data.copy_from(rgba);
         let tick = 1.0e6 / f64::from(fps);

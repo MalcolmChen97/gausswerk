@@ -1,8 +1,23 @@
 # transform-gizmo pulls in ahash's runtime RNG, which uses getrandom 0.3. On the
 # web, getrandom needs its browser backend selected explicitly (together with
 # its `wasm_js` feature, enabled in crates/gausswerk/Cargo.toml).
+#
+# The rest is for the web app's threads (crates/gausswerk/web.sh): the memory is
+# shared, imported (each worker instantiates the module on the page's memory) and
+# allowed to grow to 4 GB, wasm32's limit; wasm-bindgen sets up each thread's
+# thread-locals with the exports.
 [target.wasm32-unknown-unknown]
-rustflags = ['--cfg', 'getrandom_backend="wasm_js"']
+rustflags = [
+    '--cfg', 'getrandom_backend="wasm_js"',
+    '-C', 'target-feature=+atomics,+bulk-memory',
+    '-C', 'link-arg=--shared-memory',
+    '-C', 'link-arg=--import-memory',
+    '-C', 'link-arg=--max-memory=4294967296',
+    '-C', 'link-arg=--export=__wasm_init_tls',
+    '-C', 'link-arg=--export=__tls_size',
+    '-C', 'link-arg=--export=__tls_align',
+    '-C', 'link-arg=--export=__tls_base',
+]
 
 # Links the C runtime into the Windows executables, so they don't need the Visual
 # C++ Redistributable (VCRUNTIME140.dll) on the machine they run on. Adds ~0.2 MB.

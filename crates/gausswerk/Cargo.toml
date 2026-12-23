@@ -57,7 +57,7 @@ gw-plugin-view-menu = ["wasm-plugins"]
 # docs/plugins.md.
 wasm-plugins = ["dep:gw-plugin-wasm"]
 # Puts a JavaScript API on `window.gausswerk` in the web app, to drive it
-# from the console or a script: `trunk serve --features automation`. See
+# from the console or a script: `web.sh serve --features automation`. See
 # docs/notes/testing.md.
 automation = ["dep:kittest"]
 
@@ -132,7 +132,7 @@ windows-sys = { version = "0.61.2", features = [
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # eframe's defaults less its `wgpu`, which turns on egui-wgpu's
 # `fragile-send-sync-non-atomic-wasm`: that makes egui-wgpu's callback
-# resources need `Send`, which wgpu's types aren't in the threaded web build.
+# resources need `Send`, which wgpu's types aren't on the web, with its threads.
 # The wgpu backends it brought (WebGPU, and WebGL to say what's missing)
 # are asked for directly.
 eframe = { version = "0.36.2", default-features = false, features = [

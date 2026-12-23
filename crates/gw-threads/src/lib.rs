@@ -1,18 +1,14 @@
 //! Threads for Gausswerk, natively and on the web.
 //!
 //! - [`spawn`] runs work away from the calling thread: on a thread of its
-//!   own natively, or in the threaded web build on a Web Worker that shares
-//!   the wasm memory (`worker.js`).
+//!   own natively, on the web on a Web Worker that shares the wasm memory
+//!   (`worker.js`).
 //! - Parallel loops use [rayon]. In work started with [`spawn`] they run on
 //!   the background pool: rayon serves calls from outside a pool only after
 //!   the work already in it, so a long job doesn't hold up the UI thread's
 //!   loops. The UI thread's run on a pool of their own, a thread per core:
 //!   natively rayon's global pool; on the web the one [`start`] makes, of
 //!   the UI thread and workers.
-//!
-//! `cfg(threads)` (set by `build.rs`) says whether there are other threads:
-//! always natively, on the web only in the threaded build. Without them
-//! there is no [`spawn`], and rayon runs everything on the calling thread.
 //!
 //! On the web the UI thread may never wait for a lock (the browser traps
 //! `memory.atomic.wait` there). Rayon's own waits spin there instead
@@ -25,6 +21,11 @@
 // Deep nesting, which the workspace leaves off for egui's closures: on in
 // the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
 #![warn(clippy::excessive_nesting)]
+
+// Built without them, the web app would start and fail at its first job.
+// (Stable Rust never sets the feature, whatever its flags.)
+#[cfg(all(target_arch = "wasm32", not(target_feature = "atomics")))]
+compile_error!("the web app needs std built with atomics: build it with crates/gausswerk/web.sh");
 
 /// The work handed to [`spawn`] panicked (on the web: or its worker failed).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,24 +46,23 @@ pub trait MaybeSend {}
 impl<T> MaybeSend for T {}
 
 /// Gives the calling thread's parallel loops a thread per core. Call it once,
-/// on the UI thread, before anything else uses rayon. Only the threaded web
-/// build needs it: there the UI thread joins a pool with a worker per other
-/// core (rayon's global pool can't have workers: making it would wait for
-/// them to start, which they can't while the UI thread waits). Elsewhere it
-/// does nothing; natively rayon's global pool has a thread per core.
+/// on the UI thread, before anything else uses rayon. Only the web needs it:
+/// there the UI thread joins a pool with a worker per other core (rayon's
+/// global pool can't have workers: making it would wait for them to start,
+/// which they can't while the UI thread waits). Natively it does nothing:
+/// rayon's global pool has a thread per core.
 ///
 /// On the web a worker that traps during one of the UI thread's loops (a
 /// panic: the web build can't unwind) leaves the UI thread waiting for it
 /// for good, as a panic on the UI thread itself would stop the app.
 pub fn start() {
-    #[cfg(all(threads, target_arch = "wasm32"))]
+    #[cfg(target_arch = "wasm32")]
     web::start();
 }
 
 /// Runs `work` on a new thread, with its parallel loops on the background
 /// pool, then calls `done`: natively on the new thread, on the web on this
 /// one once it's back in its event loop (call `spawn` from the UI thread).
-#[cfg(threads)]
 pub fn spawn(
     work: impl FnOnce() + Send + 'static,
     done: impl FnOnce(Result<(), Crashed>) + MaybeSend + 'static,
@@ -86,7 +86,7 @@ pub fn spawn(
 
 /// The pool [`spawn`]'s work runs on (with its parallel loops), a thread per
 /// core, started by the first `spawn`.
-#[cfg(all(threads, not(target_arch = "wasm32")))]
+#[cfg(not(target_arch = "wasm32"))]
 fn background_pool() -> &'static rayon::ThreadPool {
     static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
@@ -97,17 +97,17 @@ fn background_pool() -> &'static rayon::ThreadPool {
     })
 }
 
-#[cfg(all(threads, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 pub use self::queue::{Bell, Receiver, Sender, queue};
-#[cfg(all(threads, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 use self::web::background_pool;
-#[cfg(all(threads, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 pub use self::web::{is_page, on_page, spawn_own};
 
-#[cfg(all(threads, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 mod queue;
 
-#[cfg(all(threads, target_arch = "wasm32"))]
+#[cfg(target_arch = "wasm32")]
 mod web {
     use std::cell::{Cell, RefCell};
     use std::pin::Pin;
@@ -372,7 +372,7 @@ mod web {
     }
 }
 
-#[cfg(all(test, threads))]
+#[cfg(test)]
 mod tests {
     use std::sync::mpsc;
 

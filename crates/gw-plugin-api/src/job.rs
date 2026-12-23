@@ -1,7 +1,6 @@
 //! Background jobs: long edits (filling holes, baking meshes) that run while
-//! the UI stays responsive. Natively and in the threaded web build a job
-//! runs on a worker; in the single-threaded web build it runs on the UI
-//! thread a frame after it was asked for, so its progress shows first.
+//! the UI stays responsive. A job runs on a thread of its own, on the web a
+//! Web Worker.
 //!
 //! One job runs at a time, and the document can't be edited meanwhile, so
 //! the job's result still fits the document it was computed from.
@@ -300,10 +299,9 @@ pub trait ViewSink: Send {
     /// Work to start in the background before the views are drawn, which
     /// [`ViewSink::view`] then hands them to as they come; `None` (the
     /// default) when the work waits for them all ([`ViewSink::finish`]).
-    /// The app asks once, at the start, and only where work can run beside
-    /// the UI thread. After `Some`, it drops the sink once the last view
-    /// is handed over, which ends the work's views, instead of calling
-    /// `finish`.
+    /// The app asks once, at the start. After `Some`, it drops the sink once
+    /// the last view is handed over, which ends the work's views, instead of
+    /// calling `finish`.
     fn start(&mut self) -> Option<ViewWork> {
         None
     }
@@ -402,17 +400,10 @@ const STREAM_AHEAD: usize = 4;
 /// before it (the job was cancelled, or a view couldn't be drawn), it
 /// yields an error first.
 pub struct ViewStream {
-    from: StreamFrom,
+    from: std::sync::mpsc::Receiver<ViewImage>,
     next: usize,
     len: usize,
     stopped: bool,
-}
-
-enum StreamFrom {
-    /// Drawn beside the work, handed over one by one.
-    Channel(std::sync::mpsc::Receiver<ViewImage>),
-    /// Drawn before it, all held.
-    Held(std::vec::IntoIter<ViewImage>),
 }
 
 impl ViewStream {
@@ -433,12 +424,8 @@ impl Iterator for ViewStream {
         if self.next == self.len || self.stopped {
             return None;
         }
-        let image = match &mut self.from {
-            // The work runs on a thread of its own here, which may wait.
-            StreamFrom::Channel(views) => views.recv().ok(),
-            StreamFrom::Held(views) => views.next(),
-        };
-        let Some(image) = image else {
+        // The work runs on a thread of its own, which may wait.
+        let Ok(image) = self.from.recv() else {
             self.stopped = true;
             return Some(Err(JobError::from("A view didn't come back.")));
         };
@@ -449,46 +436,39 @@ impl Iterator for ViewStream {
 
 /// [`ViewSink`] for [`crate::EditorContext::run_view_stream`]: views are handed
 /// on in the cameras' order (they may come back out of it), through a
-/// channel to work started beforehand, or held for work run after.
-struct StreamSink<Work> {
-    work: Option<Work>,
+/// channel to work started beforehand.
+struct StreamSink {
+    /// Until it's started.
+    work: Option<ViewWork>,
     len: usize,
     /// Views back but not handed on yet, by index.
     back: std::collections::BTreeMap<usize, ViewImage>,
     /// The next view to hand on.
     next: usize,
-    /// To the work, once it's started.
-    to: Option<std::sync::mpsc::SyncSender<ViewImage>>,
-    /// For the work, while it isn't.
-    held: Vec<ViewImage>,
+    /// To the work.
+    to: std::sync::mpsc::SyncSender<ViewImage>,
 }
 
-impl<Work> StreamSink<Work> {
+impl StreamSink {
     /// Hands on the views next in order, as many as the work takes.
     fn hand_on(&mut self) {
         use std::sync::mpsc::TrySendError;
         while let Some(image) = self.back.remove(&self.next) {
-            match &self.to {
-                Some(to) => match to.try_send(image) {
-                    Ok(()) => {}
-                    Err(TrySendError::Full(image)) => {
-                        self.back.insert(self.next, image);
-                        return;
-                    }
-                    // The work has ended: it doesn't need the views.
-                    Err(TrySendError::Disconnected(_)) => {}
-                },
-                None => self.held.push(image),
+            match self.to.try_send(image) {
+                Ok(()) => {}
+                Err(TrySendError::Full(image)) => {
+                    self.back.insert(self.next, image);
+                    return;
+                }
+                // The work has ended: it doesn't need the views.
+                Err(TrySendError::Disconnected(_)) => {}
             }
             self.next += 1;
         }
     }
 }
 
-impl<Work> ViewSink for StreamSink<Work>
-where
-    Work: FnOnce(ViewStream, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
-{
+impl ViewSink for StreamSink {
     fn view(&mut self, index: usize, image: ViewImage) {
         if index >= self.next && index < self.len {
             self.back.insert(index, image);
@@ -496,31 +476,12 @@ where
         self.hand_on();
     }
 
-    fn finish(self: Box<Self>, progress: Span<'_>) -> Result<JobOutput, JobError> {
-        let StreamSink {
-            work, len, held, ..
-        } = *self;
-        let work = work.ok_or_else(|| JobError::from("The work has run already."))?;
-        let views = ViewStream {
-            from: StreamFrom::Held(held.into_iter()),
-            next: 0,
-            len,
-            stopped: false,
-        };
-        work(views, progress)
+    fn finish(self: Box<Self>, _progress: Span<'_>) -> Result<JobOutput, JobError> {
+        Err("This job's work runs beside its views.".into())
     }
 
     fn start(&mut self) -> Option<ViewWork> {
-        let work = self.work.take()?;
-        let (to, from) = std::sync::mpsc::sync_channel(STREAM_AHEAD);
-        self.to = Some(to);
-        let views = ViewStream {
-            from: StreamFrom::Channel(from),
-            next: 0,
-            len: self.len,
-            stopped: false,
-        };
-        Some(Box::new(move |progress| work(views, progress)))
+        self.work.take()
     }
 
     fn ready(&mut self) -> bool {
@@ -534,13 +495,19 @@ pub(crate) fn stream_sink(
     views: usize,
     work: impl FnOnce(ViewStream, Span<'_>) -> Result<JobOutput, JobError> + Send + 'static,
 ) -> Box<dyn ViewSink> {
+    let (to, from) = std::sync::mpsc::sync_channel(STREAM_AHEAD);
+    let stream = ViewStream {
+        from,
+        next: 0,
+        len: views,
+        stopped: false,
+    };
     Box::new(StreamSink {
-        work: Some(work),
+        work: Some(Box::new(move |progress| work(stream, progress))),
         len: views,
         back: std::collections::BTreeMap::new(),
         next: 0,
-        to: None,
-        held: Vec::new(),
+        to,
     })
 }
 
@@ -769,14 +736,16 @@ mod tests {
     }
 
     #[test]
-    fn views_held_for_the_work_come_in_the_cameras_order() {
+    fn a_streams_views_come_in_the_cameras_order() {
         let (mut sink, took) = sink(3);
+        let work = sink.start().expect("a stream starts its work");
         sink.view(2, view(20));
         sink.view(0, view(0));
         assert!(sink.ready());
         sink.view(1, view(10));
+        drop(sink);
         let progress = Progress::default();
-        sink.finish(progress.span(0.0, 1.0)).unwrap();
+        work(progress.span(0.0, 1.0)).unwrap();
         let took = took.recv().unwrap();
         assert_eq!(took, [Ok((0, 0)), Ok((1, 10)), Ok((2, 20))]);
     }

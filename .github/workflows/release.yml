@@ -88,13 +88,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install trunk
         run: curl -sL https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz | tar xz -C ~/.cargo/bin
-      # The threaded build at the top, the single-threaded one in `single-thread/`:
-      # the threaded page opens that one where it can't be cross-origin isolated
-      # (crates/gausswerk/web/isolation.js). A relative public URL lets the builds
-      # be served from any folder. Both load sandboxed plugins (wasm-plugins), kept
-      # in the browser's storage. `--release` runs wasm-opt; the cargo profile is dist.
-      - run: bash crates/gausswerk/trunk-threads.sh build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist
-      - run: trunk build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist/single-thread
+      # A relative public URL lets the build be served from any folder. It loads
+      # sandboxed plugins (wasm-plugins), kept in the browser's storage. `--release`
+      # runs wasm-opt; the cargo profile is dist.
+      - run: bash crates/gausswerk/web.sh build --release --cargo-profile dist --features wasm-plugins --public-url ./ --dist web-dist
       - run: cd web-dist && zip -r ../gausswerk-${{ github.ref_name }}-web.zip .
       - uses: actions/upload-artifact@v4
         with: { name: web, path: "gausswerk-*" }

@@ -169,10 +169,9 @@ sandboxed plugins with an installed Gausswerk. Its executable has no icon of its
 Windows until your build script gives it one, as `crates/gausswerk/build.rs` does.
 
 Cargo takes some settings from your repository only, so copy `.cargo/config.toml` (the web's
-random numbers, and Windows programs that need no Visual C++ runtime installed). For the web,
-copy `crates/gausswerk/index.html` and `assets/icon.ico` too, and run `trunk serve`. The
-threaded web build also needs `index-threads.html`, the `web` folder and the settings
-`trunk-threads.sh` makes.
+random numbers and threads, and Windows programs that need no Visual C++ runtime installed).
+For the web, copy `index.html`, `assets/icon.ico`, the `web` folder and `web.sh` from
+`crates/gausswerk` too, with `Trunk.toml` and `scripts/nightly.sh`, and run `web.sh serve`.
 
 ### Across releases
 
@@ -704,8 +703,8 @@ if let Some(JobOutcome::Done(_)) = answer.job()
 - Hand results back to your panel through `hand_back`, into a kit `Slot` your panel
   keeps a clone of (`slot.put(value)` in `hand_back`, `slot.with(..)` or `take()` in
   `ui` or `answered`), or a channel. Never lock an `Arc<Mutex<..>>` from the job's work that your `ui` locks too: in
-  the threaded web build the job runs in a Web Worker, and the browser traps a UI thread
-  that waits for a lock.
+  the browser the job runs in a Web Worker, and a UI thread is trapped
+  if it waits for a lock.
 
 ## Running a rule on the GPU
 
@@ -798,9 +797,8 @@ from the viewport's camera.
 For more views than fit in memory at once, such as a video's frames,
 `ctx.run_view_stream(name, request, work)` hands `work` a `ViewStream` instead: an
 iterator of `Result<(index, ViewImage), JobError>` in the cameras' order, which waits for
-each view to be drawn. Where there are threads (the desktop, the threaded web build) the
-work starts at once and the app draws only a few views ahead of it; in the single-threaded
-web build the views are all drawn and held first. Behind it is the stream's `ViewSink`:
+each view to be drawn. The work starts at once, and the app draws only a few views ahead of
+it. Behind it is the stream's `ViewSink`:
 `ViewSink::start` hands the app the work to start, and `ViewSink::ready` says whether the
 work has taken what it was handed, so the app draws no more until it has. Render Video
 (`crates/plugins/output/src/video.rs`) encodes its frames this way with `gw_io::video` on
@@ -1366,8 +1364,8 @@ in another language, use your linker or `wasm-tools`, or append it after the bui
   dependency, regenerate `THIRD_PARTY_LICENSES.txt` (see the README).
 - egui is 0.36, whose API differs from most examples online; see the notes in
   `AGENTS.md`.
-- The web build is part of the app: check it with `cargo check --target
-  wasm32-unknown-unknown -p gausswerk --features gw-plugin-my-plugin`. There are no folders, memory
+- The web build is part of the app: check it with `crates/gausswerk/web.sh
+  cargo check -p gausswerk --features gw-plugin-my-plugin`. There are no folders, memory
   is capped at 4 GB, and `std::thread` doesn't work: use rayon for parallel loops, and
   don't lock a `Mutex` (or wait on a `OnceLock` or channel) in a loop the UI thread runs,
   since its pieces run on workers and the browser traps a UI thread that waits.

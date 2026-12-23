@@ -1,4 +1,4 @@
-// Web Workers for the threaded web build (see lib.rs). This file is both the
+// Web Workers for the web app (see lib.rs). This file is both the
 // page's helper (`spawn_worker`) and each worker's script: a worker loads the
 // wasm-bindgen glue, instantiates the page's module on its shared memory and
 // runs pieces of work.

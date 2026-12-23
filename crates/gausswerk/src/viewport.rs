@@ -27,7 +27,7 @@ pub(crate) struct ViewportResources {
     pub target: ViewportTarget,
     /// To ask for more frames while contact shadows are worked out. Kept
     /// here rather than in the callback, which must be `Send`: a `Context`
-    /// isn't in the threaded web build.
+    /// isn't on the web.
     pub ctx: egui::Context,
 }
 

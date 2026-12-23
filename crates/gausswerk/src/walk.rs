@@ -120,13 +120,6 @@ struct Collision {
 
 /// The channel background tile builds send their tiles back on.
 struct Built {
-    #[cfg_attr(
-        not(threads),
-        expect(
-            dead_code,
-            reason = "without threads, tiles are built in place and nothing sends"
-        )
-    )]
     sender: mpsc::Sender<(u64, Tile)>,
     receiver: mpsc::Receiver<(u64, Tile)>,
 }
@@ -164,8 +157,7 @@ impl Collision {
             .all(|key| self.grid.has_tile(key))
     }
 
-    /// Builds the tiles needed at `at` right away, side by side (natively;
-    /// in the single-threaded web build the UI thread builds them all).
+    /// Builds the tiles needed at `at` right away, side by side.
     fn build_now(&mut self, at: Vec3) {
         let missing: Vec<TileKey> = self
             .tiles_near(at, NEEDED_CELLS)
@@ -183,8 +175,7 @@ impl Collision {
     }
 
     /// Starts building the missing tiles near `at`, nearest first, in the
-    /// background (in the single-threaded web build: one per frame, on this
-    /// thread).
+    /// background.
     fn request(&mut self, ctx: &egui::Context, built: &Built, at: Vec3) {
         for key in self.tiles_near(at, AHEAD_CELLS) {
             if self.building.len() >= MAX_BUILDS {
@@ -193,30 +184,21 @@ impl Collision {
             if self.grid.has_tile(key) || self.building.contains(&key) {
                 continue;
             }
-            #[cfg(threads)]
-            {
-                self.building.insert(key);
-                let source = Arc::clone(&self.source);
-                let sender = built.sender.clone();
-                let generation = self.generation;
-                // A tile whose build crashed stays "building": it isn't
-                // tried again during this walk.
-                crate::threads::spawn(
-                    ctx,
-                    move || {
-                        let tile = source.build_tile(key);
-                        // The walk may have ended (and the receiver with it).
-                        let _ = sender.send((generation, tile));
-                    },
-                    || {},
-                );
-            }
-            #[cfg(not(threads))]
-            {
-                let _ = (ctx, built);
-                self.grid.insert(self.source.build_tile(key));
-                return;
-            }
+            self.building.insert(key);
+            let source = Arc::clone(&self.source);
+            let sender = built.sender.clone();
+            let generation = self.generation;
+            // A tile whose build crashed stays "building": it isn't tried
+            // again during this walk.
+            crate::threads::spawn(
+                ctx,
+                move || {
+                    let tile = source.build_tile(key);
+                    // The walk may have ended (and the receiver with it).
+                    let _ = sender.send((generation, tile));
+                },
+                || {},
+            );
         }
     }
 
@@ -378,11 +360,11 @@ impl Walk {
             let source = Arc::new(CollisionSource::new(doc, frame, &params));
             self.generation += 1;
             let mut next = Collision::new(key, source, self.generation);
-            // Nothing to walk on meanwhile: build what's needed now. In the
-            // threaded web build `request` below builds those tiles on job
-            // workers instead, so the page keeps drawing (the note shows)
-            // while walking waits for them.
-            if self.collision.is_none() && !cfg!(all(target_arch = "wasm32", threads)) {
+            // Nothing to walk on meanwhile: build what's needed now. On the
+            // web `request` below builds those tiles on job workers instead,
+            // so the page keeps drawing (the note shows) while walking waits
+            // for them.
+            if self.collision.is_none() && !cfg!(target_arch = "wasm32") {
                 next.build_now(at);
             }
             self.next = Some(next);

@@ -68,13 +68,9 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy, the app with its optional features
         run: cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
+      # On the pinned nightly, as it rebuilds std (the script installs what that needs).
       - name: Clippy, the web build
-        run: cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins,automation -- -D warnings
-      # What only the threaded web build compiles (`cfg(threads)` on the web, gw-plugin-wasm's
-      # `web_threads`), which no other step lints; on the pinned nightly, as it rebuilds std
-      # (the script installs what that needs).
-      - name: Clippy, the threaded web build
-        run: crates/gausswerk/trunk-threads.sh cargo clippy -p gausswerk --target wasm32-unknown-unknown -- -D warnings
+        run: crates/gausswerk/web.sh cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
       - name: Clippy, sandboxed plugins on the web's engine (wcmp)
         run: cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
       - name: The app without its default features

@@ -881,11 +881,8 @@ impl<'a> EditorContext<'a> {
 
     /// [`EditorContext::run_view_job`] for views too many to hold at once,
     /// such as a video's frames: `work` gets them one by one, in the
-    /// cameras' order, from a [`ViewStream`]. Where work can run beside the
-    /// UI thread (the desktop, the web's threaded build), it starts at
-    /// once, and the views are drawn as it takes them, a few ahead of it;
-    /// elsewhere they're all drawn first and held, then the work runs.
-    /// Its [`Span`] covers what [`ViewRequest::progress_share`] leaves:
+    /// cameras' order, from a [`ViewStream`]. It starts at once, and the views
+    /// are drawn as it takes them, a few ahead of it. Its [`Span`] covers what [`ViewRequest::progress_share`] leaves:
     /// give drawing none of it when the work keeps pace with the views.
     pub fn run_view_stream(
         &mut self,

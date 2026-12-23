@@ -11,15 +11,14 @@ rayon.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # Its locks spin instead of waiting on the browser's UI thread, which traps
-# a wait (only the threaded web build has more than one thread).
+# a wait.
 rayon = { workspace = true, features = ["web_spin_lock"] }
 wasm-bindgen = "0.2.129"
 # What a worker waits on (`queue.rs`), and `spawn_own`'s promise.
 js-sys = "0.3"
 # Runs `spawn_own`'s work, which may wait for the browser, on its worker.
 wasm-bindgen-futures = "0.4"
-# Reports from the threaded web build's workers (`cfg(threads)`, which a
-# target table can't name).
+# Reports from the workers.
 log = "0.4.34"
 
 [lints]

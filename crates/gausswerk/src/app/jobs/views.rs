@@ -176,28 +176,19 @@ impl ViewTask {
     }
 }
 
-/// Starts the work `sink` runs beside its views, if it has such work and
-/// there are threads to run it on ([`ViewSink::start`]).
-#[cfg_attr(
-    not(threads),
-    expect(unused_variables, reason = "no work starts without threads")
-)]
+/// Starts the work `sink` runs beside its views, if it has such work
+/// ([`ViewSink::start`]).
 fn start_work(
     ctx: &egui::Context,
     sink: &mut dyn ViewSink,
     handle: &JobHandle,
     share: f32,
 ) -> Option<Background<Result<JobOutput, JobError>>> {
-    #[cfg(threads)]
-    {
-        let work = sink.start()?;
-        let progress = handle.progress().clone();
-        Some(Background::spawn(ctx, move || {
-            work(progress.span(share, 1.0))
-        }))
-    }
-    #[cfg(not(threads))]
-    None
+    let work = sink.start()?;
+    let progress = handle.progress().clone();
+    Some(Background::spawn(ctx, move || {
+        work(progress.span(share, 1.0))
+    }))
 }
 
 /// How a view job draws `doc`'s splats: placed and shown as in the viewport

@@ -4,7 +4,12 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Gausswerk</title>
-  <link data-trunk rel="rust" data-wasm-opt="z" />
+  <!-- Built by web.sh. -->
+  <script src="isolation.js"></script>
+  <link data-trunk rel="copy-file" href="web/isolation.js" />
+  <link data-trunk rel="copy-file" href="web/isolation-sw.js" />
+  <link data-trunk rel="rust" data-wasm-opt="z"
+        data-wasm-opt-params="--enable-threads --enable-bulk-memory" />
   <link data-trunk rel="icon" href="assets/icon.ico" />
   <style>
     html, body { margin: 0; height: 100%; overflow: hidden; background: #1b1b1b; }

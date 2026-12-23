@@ -38,11 +38,7 @@ step "Clippy" cargo clippy --workspace --all-targets -- -D warnings
 step "Clippy, the app with its optional features" \
   cargo clippy -p gausswerk --all-targets --features wasm-plugins,automation -- -D warnings
 step "Clippy, the web build" \
-  cargo clippy -p gausswerk --target wasm32-unknown-unknown --features wasm-plugins,automation -- -D warnings
-# What only the threaded web build compiles (`cfg(threads)` on the web, gw-plugin-wasm's
-# `web_threads`), which no other step lints.
-step "Clippy, the threaded web build" \
-  crates/gausswerk/trunk-threads.sh cargo clippy -p gausswerk --target wasm32-unknown-unknown -- -D warnings
+  crates/gausswerk/web.sh cargo clippy -p gausswerk --features wasm-plugins,automation -- -D warnings
 step "Clippy, sandboxed plugins on the web's engine (wcmp)" \
   cargo clippy -p gw-plugin-wasm --all-targets --features wcmp -- -D warnings
 step "The app without its default features" cargo check -p gausswerk --no-default-features

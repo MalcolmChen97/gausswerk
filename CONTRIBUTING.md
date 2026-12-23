@@ -18,12 +18,13 @@ people. For something to work on, see the [roadmap](docs/notes/roadmap.md).
 ```sh
 cargo run                                       # the app
 cargo run -p gw-cli -- --help                   # the command line
-cd crates/gausswerk && trunk serve --open       # the web app
+crates/gausswerk/web.sh serve --open            # the web app
 git config core.hooksPath .githooks             # checks each commit (once per clone)
 ```
 
 - **Rust:** `rust-toolchain.toml` installs the right version the first time you run `cargo`.
-- **Web build:** needs [trunk](https://trunkrs.dev).
+- **Web build:** needs [trunk](https://trunkrs.dev). `web.sh` installs the pinned nightly
+  toolchain the first time: the app's threads need the standard library rebuilt.
 - **Sandboxed plugins' tests:** need `rustup target add wasm32-wasip2`, and skip without it.
 - **Windows:** if a build fails with "paging file too small" (os error 1455), use fewer jobs:
   `cargo build -j 4`. The scripts run in Git Bash.

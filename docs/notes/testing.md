@@ -43,7 +43,7 @@
   | Crate | Test | Variables |
   |---|---|---|
   | gausswerk | `large_scene_selection_timing` (selection, transforms, duplicate, hide) | `_PLY` |
-  | gausswerk | `large_scene_paint_timing` (frame times of a brush selection, a Paint stroke and Blend strokes, and from release to the edit; `RAYON_NUM_THREADS=1` as on the single-threaded web) | `_PLY` |
+  | gausswerk | `large_scene_paint_timing` (frame times of a brush selection, a Paint stroke and Blend strokes, and from release to the edit; `RAYON_NUM_THREADS=1` for one thread) | `_PLY` |
   | gausswerk | `real_scene_walk`, `real_scene_relit` | `_PLY`, `_UP` (+z for the house), `_UNITS` |
   | gausswerk | `real_project_pick_latency`, `real_project_contact_shadows` | `_PROJECT` |
   | gausswerk | `real_mesh_renders` (DamagedHelmet works) | `_MESH`, `_HDRI`, `_UP`, `_YAW`, `_PITCH`, `_ZOOM` |
@@ -62,14 +62,14 @@
   | gw-plugin-capture | `real_frame` | `_SPLATS`, `_CAPTURE` |
   | gw-plugin-mesh-to-splats | `refining_at_a_chosen_size` (a bake refined against its views, measured on 32 views from all around and 32 from closer that it never trains on, by how far behind the surface the splats are and by how much of the mesh the splats on its visible surface cover alone; 8–12 GB at the defaults on real meshes) | `_REFINE_MESH` (a mesh file instead of the box), `_REFINE_SPLATS`, `_REFINE_OVERSAMPLE`, `_REFINE_STEPS`, `_REFINE_VIEWS`, `_REFINE_CLOSE` (close-up views besides; both follow `_REFINE_STEPS` otherwise), `_REFINE_SIZE`, `_SHOTS` |
   | gw-plugin-fill | `large_fill_timing` | none |
-  | gw-plugin-paint | `long_stroke_timing` (weighing a stroke's hits; `RAYON_NUM_THREADS=1` as on the single-threaded web) | none |
+  | gw-plugin-paint | `long_stroke_timing` (weighing a stroke's hits; `RAYON_NUM_THREADS=1` for one thread) | none |
 
   `_X` is short for `GAUSSWERK_TEST_X`. Benchmarks outside the tests:
   `gw-render/examples/render_bench.rs` (a `.gwproj`'s saved camera, GPU timestamps;
   `RELIGHT=1`, `UNCHUNKED=1`, `FILE_ORDER=1`), `ops/collision/examples/collision.rs` (walk tiles around a file's middle;
   `ALL=1` for every tile), and `gw-io`'s examples (`inspect`, `convert`, `sh_bands`).
-- Driving the web app (`automation.rs`, feature `automation`: `trunk serve --features
-  automation`, also with `trunk-threads.sh`): `window.gausswerk` reads the UI through egui's
+- Driving the web app (`automation.rs`, feature `automation`:
+  `crates/gausswerk/web.sh serve --features automation`): `window.gausswerk` reads the UI through egui's
   AccessKit tree, queried with `kittest` as the egui_kittest tests do (an egui `Plugin` copies
   each frame's tree, which eframe's web runner otherwise drops, and adds queued input at the
   start of a frame). AccessKit is on from start-up in that build (~1 ms per 1000 widgets

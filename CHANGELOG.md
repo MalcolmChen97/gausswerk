@@ -56,6 +56,10 @@ only.
   View menu's too. A call that runs on far past its time limit switches its plugin off, where
   it froze the page. Their formats and jobs, on another worker each, read the scene and hand
   back what they made without copying it.
+- **One web build, with threads**: the slower single-threaded one in the web zip's
+  `single-thread/` is gone. The page has to be served over https (or from localhost), as WebGPU
+  asks for anyway, and hosts that can't send the isolation headers still get them from a
+  service worker. Building it takes `crates/gausswerk/web.sh` rather than `trunk` alone.
 - Every tool, command and menu item has a tooltip saying what it does.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 - A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather

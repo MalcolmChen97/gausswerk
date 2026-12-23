@@ -798,7 +798,7 @@ mod tests {
     /// Weighing the hits of a stroke zigzagging over a whole 2000 × 1200
     /// viewport (radius 25 px, so some 12,000 segments) on 4M splats
     /// covering it, every one of them hit. `RAYON_NUM_THREADS=1` times it
-    /// as the single-threaded web build runs it.
+    /// on one thread.
     #[test]
     #[ignore]
     fn long_stroke_timing() {

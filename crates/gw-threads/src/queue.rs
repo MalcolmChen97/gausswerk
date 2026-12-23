@@ -1,4 +1,4 @@
-//! A queue to a worker, for the threaded web build: [`Sender::send`] never
+//! A queue to a worker, for the web: [`Sender::send`] never
 //! waits for a lock, so the UI thread may call it, which std's channels only
 //! allow the other way round (a receiver waiting in `recv` shares a `Mutex`
 //! with its senders). Here the receiver only ever looks (`try_recv`), and
