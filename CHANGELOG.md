@@ -391,6 +391,8 @@ only.
 - A splat whose rotation in the file is all zeros, which is drawn unturned, turns and
   stretches with a selection, rather than ignoring the turn or vanishing, and can't spoil a
   fill, a mesh or a decimation it's part of.
+- On the web, a sandboxed plugin's panel no longer opens by itself, over the welcome screen's
+  room, each time the page loads: only when the plugin is installed, allowed or reloaded.
 
 ## 0.8.0
 

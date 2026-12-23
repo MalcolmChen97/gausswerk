@@ -91,7 +91,7 @@ impl GausswerkApp {
                     "Installed and loaded the plugin {}.",
                     started.plugin.name()
                 ));
-                self.register_sandboxed(*started);
+                self.register_and_show(*started);
             }
             Ok(Installed::Waiting(name)) => {
                 self.say(format!(
@@ -117,7 +117,7 @@ impl GausswerkApp {
         match reloaded {
             Ok(Installed::Started(started)) => {
                 self.say(format!("Reloaded the plugin {}.", started.plugin.name()));
-                self.register_sandboxed(*started);
+                self.register_and_show(*started);
             }
             Ok(Installed::Waiting(name)) => self.say(format!(
                 "The plugin {name}'s file changed: it's reloaded once you allow it."
@@ -158,29 +158,40 @@ impl GausswerkApp {
         match started {
             Ok(started) => {
                 self.say(format!("Loaded the plugin {}.", started.plugin.name()));
-                self.register_sandboxed(started);
+                self.register_and_show(started);
             }
             Err(why) => self.notify(Notice::Error, format!("The plugin couldn't start: {why}")),
         }
     }
 
-    /// Registers `plugin` after start-up: its tools, menu items and
-    /// formats join the others (lists the app reads every frame, but for
-    /// the loader's formats), its first page opens in the context area (its
-    /// sections show with the others, its commands open when asked for),
-    /// and its settings from an earlier session are handed back.
-    pub(super) fn register_late(&mut self, plugin: WasmPlugin) -> PluginKey {
-        let before = panel_infos(&mut self.registry).len();
+    /// Registers `plugin` once the app runs: its tools, panels, menu items
+    /// and formats join the others (lists the app reads every frame, but for
+    /// the loader's formats), and its settings from an earlier session are
+    /// handed back. None of its panels opens: on the web the plugins of
+    /// earlier sessions, and the built-in ones, are registered this way too,
+    /// at every start.
+    pub(in crate::app) fn register_late(&mut self, plugin: WasmPlugin) -> PluginKey {
         let key = self.registry.register(plugin);
         self.registry
             .load_last_plugin_settings(&self.plugins.settings);
         self.loader
             .set_formats(crate::loader::Formats::of(&self.registry));
-        let panels = panel_infos(&mut self.registry);
-        if let Some(page) = panels[before..].iter().find(|p| p.is_page()) {
-            self.show_panel(&page.id.clone());
-        }
         key
+    }
+
+    /// Registers the sandboxed plugin `started`, which the user just
+    /// installed, allowed or reloaded ([`Self::register_sandboxed`]), and
+    /// opens its first page in the context area, to show what it brought.
+    /// (Its sections show with the others, its commands open when asked
+    /// for.)
+    fn register_and_show(&mut self, started: Started) {
+        let of_plugin = format!("{}/", started.plugin.id());
+        self.register_sandboxed(started);
+        let panels = panel_infos(&mut self.registry);
+        let page = (panels.iter()).find(|p| p.is_page() && p.id.starts_with(&of_plugin));
+        if let Some(page) = page {
+            self.show_panel(&page.id);
+        }
     }
 
     /// Registers the sandboxed plugin `started` ([`Self::register_late`]),

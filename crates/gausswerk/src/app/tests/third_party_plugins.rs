@@ -460,6 +460,33 @@ fn a_plugin_dropped_on_the_window_is_installed_and_asked_about() {
             .query_by_label("Plugins asking for rights")
             .is_none()
     );
+    // Its first page opens, to show what was installed.
+    let isolated = super::column::Page::Panel("gausswerk.example/isolated".into());
+    assert_eq!(harness.state().command_panel.page(), Some(&isolated));
+}
+
+/// A plugin registered once the app runs without the user having just
+/// asked for it, as on the web at every start, opens none of its pages:
+/// the welcome screen keeps the column's room.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_plugin_of_an_earlier_session_opens_no_page_at_start_up() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(empty_harness());
+    let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
+    let app = harness.state_mut();
+    app.register_late(host.load(component).expect("it loads"));
+    step_answered(&mut harness, 2);
+    let app = harness.state_mut();
+    assert!(
+        app.registry
+            .panel_with_id("gausswerk.example/isolated")
+            .is_some()
+    );
+    assert_eq!(app.command_panel.page(), None);
+    assert!(!app.column_shown());
 }
 
 /// A sandboxed plugin removed, or no longer allowed, in the Plugins window
