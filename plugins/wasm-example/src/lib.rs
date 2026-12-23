@@ -15,8 +15,8 @@
 //! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`) |
 //! | `looking.rs` | Turn a Quarter, Measure from the Camera, Describe What's in View | what transforms act on (`app-control.target`), where the camera looks (`focus`), colors as shown |
 //! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
-//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
-//! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
+//! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, the options tools share (`set-shared-options`), surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
+//! | `box_select.rs` | Box Select 3D | a gizmo that follows the shared orientation, a letter two tools share, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
 //! | `crop_box.rs` | Crop to Box | a command's result previewed until it's applied (`open-preview`), a layer's crop read and set |
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
 //! | `mesh_layers.rs` | Add Pyramid, Hide Small Parts, Spread Parts | a layer of meshes built in the plugin (`new-layer`, `mesh-builder`, `add-mesh-layer`); a layer's meshes read (`layer.meshes`), also in a job, and its nodes hidden and moved |

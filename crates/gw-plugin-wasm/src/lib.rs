@@ -493,9 +493,14 @@ impl Plugin for WasmPlugin {
             let panel = panel::WasmPanel::new(info, title, instance);
             registry.register_panel(panel);
         }
-        for (index, spec) in registered.tools.iter().enumerate() {
-            let alone = |key| egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
-            let shortcut = spec.shortcut.filter(|&key| !taken(registry, alone(key)));
+        // Before any of them is registered, as they may share a letter.
+        let alone = |key| egui::KeyboardShortcut::new(egui::Modifiers::NONE, key);
+        let free = |spec: &registry::ToolSpec| {
+            let free = |&key: &egui::Key| !taken(registry, alone(key));
+            spec.shortcut.filter(free)
+        };
+        let shortcuts: Vec<_> = registered.tools.iter().map(free).collect();
+        for (index, (spec, shortcut)) in registered.tools.iter().zip(shortcuts).enumerate() {
             if spec.shortcut.is_some() && shortcut.is_none() {
                 log::warn!("{}: the shortcut of {} is taken", self.name(), spec.name);
             }

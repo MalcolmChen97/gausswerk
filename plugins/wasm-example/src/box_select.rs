@@ -15,8 +15,7 @@ use gausswerk_plugin::prelude::*;
 use crate::gausswerk::plugin::editing::move_selection;
 use crate::gausswerk::plugin::requests::ask_hits;
 use crate::gausswerk::plugin::tool_control::{
-    GizmoDrag, GizmoOrientation, GizmoTransform, SurfacePick, hide_gizmo, pick_surface, redraw,
-    show_gizmo,
+    GizmoDrag, GizmoTransform, SurfacePick, hide_gizmo, pick_surface, redraw, show_gizmo,
 };
 use crate::tools::scene_line;
 use crate::{read_hits, thousands};
@@ -72,7 +71,14 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     tool.set_role(names::role::SELECT)?;
     tool.set_icon(names::icon::CUBE)?;
     tool.set_instructions("Click the surface: place a box · Drag the gizmo: move, turn or size it");
-    tool.set_selects(true);
+    // What's in the box goes by neither the view nor the splats' sizes, so
+    // the other selection options stay out.
+    tool.set_shared_options(&[
+        names::shared_option::SELECTION_MODE.into(),
+        names::shared_option::ORIENTATION.into(),
+    ])?;
+    // Band Select has it too: B goes from one to the other.
+    tool.set_shortcut("b")?;
     tool.add_key(names::key::ENTER, "select what's inside")?;
     tool.add_key(names::key::C, "count it")?;
     tool.add_key(names::key::DELETE, "remove it")?;
@@ -243,14 +249,14 @@ impl BoxTool {
         redraw()
     }
 
-    /// Shows the gizmo on the box, with the handles picked.
+    /// Shows the gizmo on the box, with the handles picked, along the axes
+    /// the shared orientation says.
     fn show(&self) -> Result<(), String> {
         let Some(transform) = self.placed else {
             return Ok(());
         };
         let gizmo = show_gizmo(transform)?;
         gizmo.set_handles(&[MODES[self.mode as usize].1.to_string()])?;
-        gizmo.set_orientation(GizmoOrientation::Local);
         Ok(())
     }
 }

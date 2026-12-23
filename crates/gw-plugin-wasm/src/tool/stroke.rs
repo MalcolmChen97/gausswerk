@@ -36,8 +36,8 @@ pub(super) fn indices(hits: &[u32], n: usize) -> Vec<u32> {
     indices
 }
 
-/// The selection step `stroke` asks for, with the shared `settings`'
-/// "whole Gaussian" and depth limit, and its hits shown painted as
+/// The selection step `stroke` asks for, with the "whole Gaussian" and depth
+/// limit of `settings` (the shared ones, as they hold for the tool), and its hits shown painted as
 /// `preview` says (a tool's stroke's; the app takes it from the step that
 /// begins one).
 pub(super) fn step(
@@ -61,22 +61,22 @@ pub(super) fn step(
         },
         ScreenShape::Click(at) => SelectionShape::Click {
             at: px(at),
-            behind: 0,
+            behind: stroke.behind,
         },
     };
-    let purpose = match stroke.for_tool {
+    let purpose = match stroke.rules.for_tool {
         false => StrokeUse::Select,
         true => StrokeUse::Tool {
             preview,
-            faces: stroke.with_faces,
+            faces: stroke.rules.with_faces,
         },
     };
     SelectionStep {
         mode: stroke.mode,
         whole_gaussian: settings.whole_gaussian,
-        depth: match purpose {
-            StrokeUse::Select => settings.depth,
-            _ => DepthLimit::Off,
+        depth: match settings.depth {
+            DepthLimit::Off if stroke.rules.on_surface => DepthLimit::SURFACE,
+            depth => depth,
         },
         begin: stroke.begin,
         finish: stroke.finish,
@@ -108,7 +108,58 @@ pub(super) fn check_shape(shape: &ScreenShape) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use gw_plugin_api::gw_core::SelectionMode;
+
     use super::*;
+    use crate::tool::StrokeRules;
+
+    /// A click for the tool, on the surface if `on_surface`.
+    fn click(on_surface: bool) -> StrokeRequest {
+        StrokeRequest {
+            shape: ScreenShape::Click((3.0, 4.0)),
+            mode: SelectionMode::Set,
+            begin: true,
+            finish: true,
+            rules: StrokeRules {
+                for_tool: true,
+                on_surface,
+                ..StrokeRules::default()
+            },
+            behind: 2,
+        }
+    }
+
+    #[test]
+    fn a_stroke_keeps_to_the_surface_unless_the_user_limits_it_otherwise() {
+        let range = DepthLimit::Range {
+            near: 1.0,
+            far: 2.0,
+        };
+        let cases = [
+            (DepthLimit::Off, false, DepthLimit::Off),
+            (DepthLimit::Off, true, DepthLimit::SURFACE),
+            (range, false, range),
+            (range, true, range),
+        ];
+        for (depth, on_surface, reaches) in cases {
+            let settings = SelectionSettings {
+                depth,
+                ..SelectionSettings::default()
+            };
+            let step = step(click(on_surface), &settings, None);
+            assert_eq!(
+                step.depth, reaches,
+                "{depth:?}, on the surface: {on_surface}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_takes_the_splat_as_far_behind_as_asked() {
+        let step = step(click(false), &SelectionSettings::default(), None);
+        let at = [3.0, 4.0];
+        assert_eq!(step.shape, SelectionShape::Click { at, behind: 2 });
+    }
 
     #[test]
     fn hits_become_indices_below_the_end() {

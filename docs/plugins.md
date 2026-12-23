@@ -1188,7 +1188,13 @@ ones, or a layer's.
   (`move-selection`, with Shift a soft falloff), the box with it. Registering, a tool
   says what it does (`set-description`, and `set-help` for more) and how to use it
   (`set-instructions`), its role on the rail (`set-role`: an eraser cleans up, though it
-  paints), its keys (`add-key`) and its shortcut. A tool that holds work in progress
+  paints), its keys (`add-key`) and its shortcut, which the plugin's tools may share (B goes
+  from Band Select to Box Select 3D and back). `set-shared-options` shows options all tools
+  share before its own, by name (`names::shared_option`): the selection mode, whole Gaussian and
+  the depth limit, which its strokes then go by, Global / Local, which its gizmo follows, and
+  soft selection. A `stroke-step` can also keep to the surface (`on-surface`: the Erase Brush
+  with Shift) or take the splat behind the one clicked (`set-behind`: Band Select, clicked
+  again). A tool that holds work in progress
   takes the app's undo, redo, Escape and Enter while it has some (`set-takes` on its kept
   handle, heard in `command`): the Tape Measure measures a path, where undo takes its last
   point back, Escape clears it and Enter (or its Keep button) keeps it as a measurement;

@@ -166,8 +166,12 @@ fn key_names() -> Vec<(String, Option<String>)> {
 /// The sets in the file's order, each from the table or function the host
 /// takes or gives its names by (the settings from the WIT file, whose
 /// comments list them with their kinds).
+#[expect(
+    clippy::too_many_lines,
+    reason = "a table, an entry of a few lines per set"
+)]
 fn made_sets() -> Vec<Set> {
-    use crate::registry::{APPLIES_TO, Command, roles, section_groups};
+    use crate::registry::{APPLIES_TO, Command, SHARED_OPTIONS, roles, section_groups};
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
     let settings = |of| {
         let listed = crate::settings::listed(of).into_iter();
@@ -214,6 +218,11 @@ fn made_sets() -> Vec<Set> {
             "command",
             "A command a tool takes in place of the app: `tool.set-takes`, `tools.command`.",
             plain(strs(&Command::ALL.map(Command::name))),
+        ),
+        (
+            "shared-option",
+            "An option tools share: `tool.set-shared-options`.",
+            plain(names_of(&SHARED_OPTIONS)),
         ),
         (
             "paint-mode",

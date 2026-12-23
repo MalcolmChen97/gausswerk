@@ -35,20 +35,20 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 
 | Plugin | What stops it | Rating |
 |---|---|---|
-| select | A repeated click doesn't reach the splat behind; its tools can't share Q and cycle with it | additive |
-| transform | Setting the shared orientation and soft selection, turning the local axes | additive |
+| select | Nothing known | |
+| transform | Setting the shared options from its panel and keys (orientation, soft selection's reach, uniform scale), turning the local axes | additive |
 | fill | Nothing known | |
 | primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Nothing known | |
 | clipboard | The clipboard commands, `copy-text`, pasted text | design |
-| paint | The depth limit on strokes; faces painted with a soft edge (a weight per vertex) | additive |
+| paint | Faces painted with a soft edge (a weight per vertex) | additive |
 | align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
 | layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
-| similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit | design |
+| similar | Selections previewed and amended (`SelectionStep::amend`) | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
@@ -128,13 +128,9 @@ done after the call's edits, as a step of its own: how the two go together is op
    splats-to-mesh.
 4. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-5. **Tools' options by name:** the shared options a tool takes (`set-selects` is all or
-   nothing), the depth limit and the splat behind on a repeated click, a `set-option`
-   that answers and can edit, and a letter shared by several tools. Additive. Users:
-   select, similar, paint, transform, lattice, align.
-6. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
-   snapping, dragged handle, several targets and the shared Global / Local setting;
-   pressure, tilt and scroll on `input-event`. Additive.
+5. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
+   snapping, dragged handle and several targets; the shared options set by a plugin, by the
+   names `tool.set-shared-options` has; pressure, tilt and scroll on `input-event`. Additive.
 
 ### Settle the shape first
 
@@ -187,4 +183,5 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-Tools' options by name: the most plugins for one seam.
+The small requests (`show-panel`, `copy-text`, the pasted text), then steps made again
+(`replace-step`), which Similar and Select by Attributes both wait for.

@@ -8,8 +8,8 @@ use gw_plugin_kit::plane::{FitError, face_at, fit_surface};
 
 use super::stroke::check_shape;
 use super::{
-    HitPreview, Hits, LentHits, LentPick, NOT_NOW, PickRequest, StrokeRequest, StrokeStep,
-    SurfaceFitHandle,
+    HitPreview, Hits, LentHits, LentPick, NOT_NOW, PickRequest, StrokeRequest, StrokeRules,
+    StrokeStep, SurfaceFitHandle,
 };
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
 use crate::bindings::gausswerk::plugin::types::{FaceBits, FaceRef, SelectionMode as WitMode};
@@ -60,8 +60,8 @@ impl tool_control::Host for State {
             mode: mode.into(),
             begin: false,
             finish: false,
-            for_tool: false,
-            with_faces: false,
+            rules: StrokeRules::default(),
+            behind: 0,
         });
         // A new stroke's preview is asked for with it.
         state.asked.preview = None;
@@ -119,23 +119,41 @@ impl tool_control::HostStrokeStep for State {
 
     fn for_tool(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
         if let Some(stroke) = self.tool.stroke(&step)? {
-            stroke.for_tool = true;
+            stroke.rules.for_tool = true;
         }
         Ok(())
     }
 
     fn with_faces(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
         if let Some(stroke) = self.tool.stroke(&step)? {
-            stroke.with_faces = true;
+            stroke.rules.with_faces = true;
         }
         Ok(())
+    }
+
+    fn on_surface(&mut self, step: Resource<StrokeStep>) -> engine::Result<()> {
+        if let Some(stroke) = self.tool.stroke(&step)? {
+            stroke.rules.on_surface = true;
+        }
+        Ok(())
+    }
+
+    fn set_behind(&mut self, step: Resource<StrokeStep>, count: u32) -> HostResult {
+        let Some(stroke) = self.tool.stroke(&step)? else {
+            return Ok(Err("another stroke was asked for since".into()));
+        };
+        if !matches!(stroke.shape, ScreenShape::Click(_)) {
+            return Ok(Err("only a click takes a splat behind another".into()));
+        }
+        stroke.behind = count;
+        Ok(Ok(()))
     }
 
     fn preview(&mut self, step: Resource<StrokeStep>) -> HostResult<Resource<HitPreview>> {
         let Some(stroke) = self.tool.stroke(&step)? else {
             return Ok(Err("another stroke was asked for since".into()));
         };
-        if !(stroke.begin && stroke.for_tool) {
+        if !(stroke.begin && stroke.rules.for_tool) {
             return Ok(Err(
                 "only the step that begins a stroke for the tool is previewed".into(),
             ));

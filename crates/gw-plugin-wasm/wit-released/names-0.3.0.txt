@@ -112,6 +112,13 @@ redo
 cancel
 apply
 
+[shared-option] An option tools share: `tool.set-shared-options`.
+selection-mode
+whole-gaussian
+depth-limit
+orientation
+soft-selection
+
 [paint-mode] How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.
 paint
 tint

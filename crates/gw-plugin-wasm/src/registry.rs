@@ -13,7 +13,7 @@
 
 use std::collections::BTreeMap;
 
-use gw_plugin_api::{AppliesTo, PanelKind, Role, Section, SectionGroup, egui};
+use gw_plugin_api::{AppliesTo, PanelKind, Role, Section, SectionGroup, SharedOptions, egui};
 
 use crate::bindings::gausswerk::plugin::registry::{Host, HostPanel, HostRegistrar, HostTool};
 use crate::engine::{self, HostResult, Resource, format_err};
@@ -95,8 +95,8 @@ pub(crate) struct ToolSpec {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ToolLook {
     pub instructions: Option<String>,
-    /// Shows the shared selection options with it.
-    pub selects: bool,
+    /// The options tools share that it shows.
+    pub shared: SharedOptions,
     /// The commands it takes, with their labels.
     pub takes: BTreeMap<Command, String>,
     /// A command with handles (`tool.set-command`): its main action is
@@ -355,6 +355,30 @@ const MESH: u32 = 1 << 16;
 pub(crate) fn named<T: Copy>(table: &[(&str, T)], name: &str) -> Option<T> {
     let found = table.iter().find(|(n, _)| *n == name);
     found.map(|&(_, value)| value)
+}
+
+/// Finds an option's switch in a [`SharedOptions`].
+type SharedOption = fn(&mut SharedOptions) -> &mut bool;
+
+/// The options tools share, by name (see `tool.set-shared-options` in the
+/// WIT file).
+pub(crate) const SHARED_OPTIONS: [(&str, SharedOption); 5] = [
+    ("selection-mode", |o| &mut o.selection_mode),
+    ("whole-gaussian", |o| &mut o.whole_gaussian),
+    ("depth-limit", |o| &mut o.depth_limit),
+    ("orientation", |o| &mut o.orientation),
+    ("soft-selection", |o| &mut o.soft_selection),
+];
+
+/// The shared options named `names`, and no others.
+fn shared_options_named(names: &[String]) -> Result<SharedOptions, String> {
+    let mut shared = SharedOptions::NONE;
+    for name in names {
+        let option =
+            named(&SHARED_OPTIONS, name).ok_or_else(|| format!("no shared option {name:?}"))?;
+        *option(&mut shared) = true;
+    }
+    Ok(shared)
 }
 
 /// The app's roles by name (see `tool.set-role` in the WIT file).
@@ -674,25 +698,20 @@ impl HostTool for State {
                 "no shortcut {key:?} (a letter, a to z, but d)"
             )));
         };
-        let i = tool.rep() as usize;
-        let taken = self
-            .registry
-            .registered
-            .tools
-            .iter()
-            .enumerate()
-            .any(|(j, t)| j != i && t.shortcut == Some(letter));
-        if taken {
-            return Ok(Err(format!("another of the plugin's tools has {key:?}")));
-        }
         Ok(self
             .registry
             .tool_spec(&tool)?
             .map(|spec| spec.shortcut = Some(letter)))
     }
 
-    fn set_selects(&mut self, tool: Resource<ToolHandle>, on: bool) -> engine::Result<()> {
-        self.registry.tool_look(&tool, |look| look.selects = on)
+    fn set_shared_options(&mut self, tool: Resource<ToolHandle>, names: Vec<String>) -> HostResult {
+        let shared = match shared_options_named(&names) {
+            Ok(shared) => shared,
+            Err(why) => return Ok(Err(why)),
+        };
+        self.registry
+            .tool_look(&tool, |look| look.shared = shared)
+            .map(Ok)
     }
 
     fn add_key(&mut self, tool: Resource<ToolHandle>, key: String, does: String) -> HostResult {

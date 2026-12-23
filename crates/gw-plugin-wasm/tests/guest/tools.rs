@@ -1,6 +1,7 @@
 //! Tools: strokes, boxes, keys, bad answers, picking the surface, gizmos,
 //! nudges and settings.
 
+use gw_plugin_api::gw_core::DepthLimit;
 use gw_plugin_api::{RunState, StrokeResult, ToolAbout};
 
 use super::*;
@@ -18,6 +19,8 @@ pub(super) struct ToolApp {
     /// How the viewport sees the scene: identity matrices unless a test
     /// says otherwise.
     pub(super) view: ViewInfo,
+    /// The shared selection options, as the user set them.
+    selection: SelectionSettings,
     /// What's selected shows in this color.
     selection_color: egui::Color32,
     /// The viewport, in points.
@@ -43,6 +46,7 @@ impl ToolApp {
                 view: Mat4::IDENTITY,
                 proj: Mat4::IDENTITY,
             },
+            selection: SelectionSettings::default(),
             selection_color: egui::Color32::from_rgb(200, 100, 250),
             viewport: egui::Rect::NOTHING,
             unclaimed: Vec::new(),
@@ -96,7 +100,12 @@ impl ToolApp {
         let scene = ScenePainter::new(1.0);
         let (view, color) = (self.view, self.selection_color);
         let before = self.actions.len();
-        with_context(&self.doc, &mut self.actions, |editor| {
+        let looking = Looking {
+            selection: self.selection,
+            ..Looking::default()
+        };
+        let settings = &mut ViewSettings::default();
+        with_view_context(&self.doc, looking, settings, &mut self.actions, |editor| {
             let mut editor = editor.with_selection_color(color);
             editor.set_asker(Some(Asker::Tool(0)));
             let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
@@ -317,7 +326,11 @@ fn a_tool_brushes_strokes_and_erases_the_splats_they_hit() {
     assert_eq!(tool.about().shortcut, Some(egui::Key::X));
     // From `roles`: its group, paint, would make it Color.
     assert_eq!(tool.about().role, Role::CleanUp);
-    assert_eq!(tool.about().shared_options, SharedOptions::NONE);
+    let shared = SharedOptions {
+        depth_limit: true,
+        ..SharedOptions::NONE
+    };
+    assert_eq!(tool.about().shared_options, shared);
 
     let (a, b) = (
         harness.state().at(100.0, 100.0),
@@ -406,14 +419,8 @@ fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
     registry.register(plugin);
     let mut harness = tool_harness(ToolApp::new(registry, "Band Select"));
     harness.run();
-    assert!(
-        harness
-            .state_mut()
-            .tool()
-            .about()
-            .shared_options
-            .selection_mode
-    );
+    let shared = harness.state_mut().tool().about().shared_options;
+    assert_eq!(shared, SharedOptions::SELECTION);
     let width = harness.state().viewport.width();
 
     let (a, b) = (
@@ -441,6 +448,121 @@ fn a_tool_selects_with_a_box_in_the_mode_the_keys_pick() {
     let step = harness.state_mut().step().expect("the last box");
     assert_eq!(step.shape, band);
     assert!(step.begin && step.finish);
+}
+
+/// The user's choice holds for the shared options a tool shows, and the
+/// default for the others.
+#[test]
+fn a_tools_strokes_go_by_the_shared_options_it_shows() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    harness.run();
+    let at = harness.state().at(100.0, 100.0);
+    harness.hover_at(at);
+    harness.run();
+    let range = DepthLimit::Range {
+        near: 1.0,
+        far: 2.0,
+    };
+    // The step a press makes with `depth` set, and the one letting go does
+    // with nothing held any more.
+    let mut stroke = |depth, held| {
+        harness.state_mut().selection = SelectionSettings {
+            whole_gaussian: false,
+            depth,
+            ..SelectionSettings::default()
+        };
+        harness.event(egui::Event::ModifiersChanged(held));
+        harness.drag_at(at);
+        harness.run();
+        let begun = harness.state_mut().step().expect("a stroke begins");
+        assert!(begun.whole_gaussian, "not shown: its default");
+        harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+        harness.drop_at(at);
+        harness.run();
+        let ended = harness.state_mut().step().expect("it ends");
+        harness.hover_at(at);
+        harness.run();
+        (begun.depth, ended.depth)
+    };
+    let (none, shift) = (egui::Modifiers::NONE, egui::Modifiers::SHIFT);
+    assert_eq!(
+        stroke(DepthLimit::Off, none),
+        (DepthLimit::Off, DepthLimit::Off)
+    );
+    assert_eq!(stroke(range, none), (range, range));
+    // Shift keeps all of the stroke to the surface, but for the user's limit.
+    let surface = DepthLimit::SURFACE;
+    assert_eq!(stroke(DepthLimit::Off, shift), (surface, surface));
+    assert_eq!(stroke(range, shift), (range, range));
+}
+
+#[test]
+fn a_tool_clicks_through_to_the_splats_behind() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Band Select"));
+    harness.run();
+    let mut click = |x: f32| {
+        let pos = harness.state().at(x, 50.0);
+        harness.hover_at(pos);
+        harness.run();
+        harness.drag_at(pos);
+        harness.run();
+        assert!(harness.state_mut().step().is_none(), "not a drag");
+        harness.drop_at(pos);
+        harness.run();
+        let step = harness.state_mut().step().expect("a click");
+        assert!(step.begin && step.finish);
+        match step.shape {
+            SelectionShape::Click { at, behind } => (at, behind),
+            shape => panic!("not a click: {shape:?}"),
+        }
+    };
+    assert_eq!(click(10.0), ([10.0, 50.0], 0));
+    assert_eq!(click(11.0), ([11.0, 50.0], 1));
+    assert_eq!(click(90.0), ([90.0, 50.0], 0), "elsewhere: from the front");
+}
+
+#[test]
+fn a_plugins_tools_share_a_letter_no_one_else_has() {
+    /// A tool of the app's that has B.
+    struct Taken;
+
+    impl Tool for Taken {
+        fn about(&self) -> ToolAbout<'_> {
+            ToolAbout {
+                shortcut: Some(egui::Key::B),
+                ..ToolAbout::new("taken", "Taken")
+            }
+        }
+
+        fn update(&mut self, _ctx: &mut ToolContext<'_>) {}
+    }
+
+    for taken in [false, true] {
+        let Some(plugin) = load(limits()) else {
+            return;
+        };
+        let mut registry = Registry::default();
+        if taken {
+            registry.register_tool(Taken);
+        }
+        registry.register(plugin);
+        for name in ["Band Select", "Box Select 3D"] {
+            let mut tools = registry.tools_mut().iter();
+            let tool = tools.find(|t| t.about().name == name).expect("the tool");
+            let expected = (!taken).then_some(egui::Key::B);
+            assert_eq!(tool.about().shortcut, expected, "{name}, taken: {taken}");
+        }
+    }
 }
 
 #[test]
@@ -569,6 +691,12 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     let tool = harness.state_mut().tool();
     assert_eq!(tool.about().shortcut, None, "Box Select has Q");
     assert_eq!(tool.about().icon, icons::PUZZLE_PIECE);
+    // Those it set first: a name the app doesn't have changed nothing.
+    let shared = SharedOptions {
+        soft_selection: true,
+        ..SharedOptions::NONE
+    };
+    assert_eq!(tool.about().shared_options, shared);
 
     let (a, b) = (
         harness.state().at(100.0, 100.0),
@@ -578,9 +706,10 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status().unwrap();
     assert!(status.contains("Hover"), "{status}");
-    // It asked for a preview outside a stroke's first step, and a paint
-    // that isn't a number, which were refused.
+    // It asked for a box behind another, a preview outside a stroke's first
+    // step, and a paint that isn't a number, which were refused.
     for why in [
+        "only a click takes a splat behind another",
         "only the step that begins a stroke for the tool is previewed",
         "a strength of NaN",
     ] {

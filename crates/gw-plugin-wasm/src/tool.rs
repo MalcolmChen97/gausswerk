@@ -14,7 +14,7 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::paint::PaintPreview;
 use gw_plugin_api::gw_core::{Document, Named, SelectionMode, Trs};
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, RequestId, RunState, SelectionSettings, SharedOptions,
+    Answer, CommandAction, EditorContext, Orientation, RequestId, RunState, SelectionSettings,
     StrokeResult, Tool, ToolAbout, ToolContext, ToolKey, egui,
 };
 use gw_plugin_kit::plane::SurfaceFit;
@@ -60,10 +60,20 @@ pub(crate) struct StrokeRequest {
     pub mode: SelectionMode,
     pub begin: bool,
     pub finish: bool,
+    pub rules: StrokeRules,
+    /// For a click: how many splats before the one it takes.
+    pub behind: u32,
+}
+
+/// What the step that begins a stroke decides for all of it.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct StrokeRules {
     /// Its hits go to the tool's `hits` rather than the selection.
     pub for_tool: bool,
     /// Its hits for the tool have faces of meshes too.
     pub with_faces: bool,
+    /// It only reaches the surface seen, where nothing else limits it.
+    pub on_surface: bool,
 }
 
 /// What a tool asked for with `tool-control` during one call.
@@ -243,10 +253,8 @@ pub(crate) struct WasmTool {
     drag_cancelled: bool,
     /// What the tool draws, from its last `marks`.
     marks: Vec<Mark>,
-    /// Whether the stroke under way is the tool's (`for-tool` on its first
-    /// step), which its later steps are too, and whether it finds faces
-    /// (`with-faces`).
-    stroke_for: (bool, bool),
+    /// The stroke under way's, from its first step.
+    stroke_rules: StrokeRules,
     /// How the viewport saw the scene last frame: the camera of the marks
     /// a call that asks for a redraw gets with its answer.
     camera: Option<Camera>,
@@ -299,7 +307,7 @@ impl WasmTool {
             drag_cancelled: false,
             marks: Vec::new(),
             camera: None,
-            stroke_for: (false, false),
+            stroke_rules: StrokeRules::default(),
             marks_asked: None,
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
@@ -318,9 +326,32 @@ impl WasmTool {
         self.instance.with_tool_look(self.index, f)
     }
 
-    /// Whether it selects, with the shared selection options.
-    fn selects(&self) -> bool {
-        self.look(|look| look.selects)
+    /// The shared selection options as they hold for it: the user's
+    /// choice for those it shows, the others' defaults.
+    fn selection(&self, ctx: &ToolContext<'_>) -> SelectionSettings {
+        let shown = self.look(|look| look.shared);
+        let (chosen, default) = (ctx.selection(), SelectionSettings::default());
+        SelectionSettings {
+            mode: match shown.selection_mode {
+                true => chosen.mode,
+                false => default.mode,
+            },
+            whole_gaussian: match shown.whole_gaussian {
+                true => chosen.whole_gaussian,
+                false => default.whole_gaussian,
+            },
+            depth: match shown.depth_limit {
+                true => chosen.depth,
+                false => default.depth,
+            },
+        }
+    }
+
+    /// The axes its gizmo follows by the shared orientation, if it shows
+    /// that.
+    fn shared_orientation(&self, ctx: &ToolContext<'_>) -> Option<Orientation> {
+        let shown = self.look(|look| look.shared.orientation);
+        shown.then_some(ctx.transform().orientation)
     }
 
     /// Whether it's a command with handles (`tool.set-command`).
@@ -386,6 +417,7 @@ impl WasmTool {
 
     /// The input event `kind` at `position` with `modifiers` held.
     fn input_event(
+        &self,
         ctx: &ToolContext<'_>,
         kind: InputKind,
         position: Option<[f32; 2]>,
@@ -400,7 +432,7 @@ impl WasmTool {
             alt: modifiers.alt,
             ctrl: modifiers.ctrl,
             command: modifiers.command,
-            mode: ctx.selection().mode_with(modifiers),
+            mode: self.selection(ctx).mode_with(modifiers),
             camera: camera(ctx),
         }
     }
@@ -408,7 +440,7 @@ impl WasmTool {
     /// Asks the plugin what to do about `kind` at `at`, and does it.
     fn send(&mut self, ctx: &mut ToolContext<'_>, kind: InputKind, at: [f32; 2]) {
         let modifiers = self.last.map_or_else(Default::default, |(_, m)| m);
-        let input = Self::input_event(ctx, kind, Some(at), modifiers);
+        let input = self.input_event(ctx, kind, Some(at), modifiers);
         let dragged = self.gizmo_dragged();
         let answer = (self.instance).ask_input(&self.spec.id, input, dragged);
         self.take_answers(ctx, answer);
@@ -424,7 +456,7 @@ impl WasmTool {
         let input = InputEvent {
             key: Some(key.name.into()),
             repeat: key.repeat,
-            ..Self::input_event(ctx, kind, position, key.modifiers)
+            ..self.input_event(ctx, kind, position, key.modifiers)
         };
         let dragged = self.gizmo_dragged();
         let answer = (self.instance).ask_input(&self.spec.id, input, dragged);
@@ -451,10 +483,11 @@ impl WasmTool {
     /// Feeds the pointer to the gizmo, if one is shown, and tells the
     /// plugin where a drag took it.
     fn update_gizmo(&mut self, ctx: &mut ToolContext<'_>) {
+        let shared = self.shared_orientation(ctx);
         // `as_mut` lends the gizmo in the `Option` (an `Option<&mut
         // Shown>`) rather than moving it out.
-        let Some(Moved { transform, done }) = self.gizmo.as_mut().and_then(|g| g.update(ctx))
-        else {
+        let moved = self.gizmo.as_mut().and_then(|g| g.update(ctx, shared));
+        let Some(Moved { transform, done }) = moved else {
             return;
         };
         let dragged = self.gizmo_dragged();
@@ -567,17 +600,11 @@ impl WasmTool {
         (self.instance).keep_tint(&self.spec.name, ctx.document(), &mut reply.actions);
         self.instance.finish(reply, ctx);
         if let Some(mut stroke) = asked.stroke {
-            // The step that begins a stroke decides for all of it whether
-            // its hits are the tool's, and have faces.
             match stroke.begin {
-                true => self.stroke_for = (stroke.for_tool, stroke.with_faces),
-                false => (stroke.for_tool, stroke.with_faces) = self.stroke_for,
+                true => self.stroke_rules = stroke.rules,
+                false => stroke.rules = self.stroke_rules,
             }
-            let settings = if self.selects() {
-                *ctx.selection()
-            } else {
-                SelectionSettings::default()
-            };
+            let settings = self.selection(ctx);
             ctx.select(step(stroke, &settings, asked.preview));
         }
     }
@@ -599,11 +626,7 @@ impl Tool for WasmTool {
             description: &self.spec.description,
             help: &self.spec.help,
             keywords: self.spec.keywords.kept(),
-            shared_options: if self.selects() {
-                SharedOptions::SELECTION
-            } else {
-                SharedOptions::NONE
-            },
+            shared_options: self.look(|look| look.shared),
             ..ToolAbout::new(&self.spec.id, &self.spec.name)
         }
     }
@@ -819,8 +842,9 @@ impl Tool for WasmTool {
         // After the answers above: an edit one asked for ends it.
         self.instance.previews.show(&self.spec.name, ctx);
         self.draw_marks(ctx);
+        let shared = self.shared_orientation(ctx);
         if let Some(gizmo) = &mut self.gizmo {
-            gizmo.draw(ctx);
+            gizmo.draw(ctx, shared);
         }
     }
 

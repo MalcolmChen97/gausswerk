@@ -4,7 +4,6 @@
 //! gizmo tools do (`gw_plugin_kit::gizmo`), and tells the plugin where a
 //! drag takes it (`tools.gizmo-moved`).
 
-use gw_plugin_api::ToolContext;
 use gw_plugin_api::glam::{Quat, Vec3};
 use gw_plugin_api::gw_core::Trs;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
@@ -12,6 +11,7 @@ use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
     EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoVisuals, mint,
 };
+use gw_plugin_api::{Orientation, ToolContext};
 use gw_plugin_kit::gizmo::{self, row_matrix};
 
 use crate::bindings::gausswerk::plugin::tool_control::{
@@ -220,6 +220,16 @@ fn from_target(t: &Transform) -> Option<Trs> {
     (finite && trs.scale.abs().min_element() >= MIN_SCALE).then_some(trs)
 }
 
+/// The axes a gizmo's handles follow: the `shared` orientation's, if the
+/// tool shows that option, else those it `asked` for.
+fn axes(shared: Option<Orientation>, asked: GizmoOrientation) -> GizmoOrientation {
+    match shared {
+        Some(Orientation::Local) => GizmoOrientation::Local,
+        Some(_) => GizmoOrientation::Global,
+        None => asked,
+    }
+}
+
 /// The gizmo a tool shows, and the drag of it under way.
 pub(crate) struct Shown {
     spec: Spec,
@@ -265,13 +275,15 @@ impl Shown {
         self.drag.is_some()
     }
 
-    fn configure(&mut self, ctx: &ToolContext<'_>) {
+    /// Sets it up for this frame's view, along the axes `shared` says (the
+    /// shared orientation, if the tool shows it), else those asked for.
+    fn configure(&mut self, ctx: &ToolContext<'_>, shared: Option<Orientation>) {
         self.gizmo.update_config(GizmoConfig {
             view_matrix: row_matrix(ctx.view().view),
             projection_matrix: row_matrix(ctx.view().proj),
             viewport: ctx.response().rect,
             modes: self.spec.modes,
-            orientation: self.spec.orientation,
+            orientation: axes(shared, self.spec.orientation),
             pixels_per_point: ctx.ui().ctx().pixels_per_point(),
             // The size of the app's Move, Rotate and Scale tools' gizmo.
             visuals: GizmoVisuals {
@@ -291,8 +303,12 @@ impl Shown {
     /// begin while edits can be made (`can_edit`); one under way goes on,
     /// as a tool's own drag does. Returns where a drag took it, if it
     /// moved, or that it ended (then it stays there).
-    pub(crate) fn update(&mut self, ctx: &ToolContext<'_>) -> Option<Moved> {
-        self.configure(ctx);
+    pub(crate) fn update(
+        &mut self,
+        ctx: &ToolContext<'_>,
+        shared: Option<Orientation>,
+    ) -> Option<Moved> {
+        self.configure(ctx, shared);
         self.updated = true;
         let targets = [self.current()];
         if !(ctx.can_edit() || self.dragged()) {
@@ -332,10 +348,10 @@ impl Shown {
     }
 
     /// Draws it, over what the tool drew.
-    pub(crate) fn draw(&mut self, ctx: &ToolContext<'_>) {
+    pub(crate) fn draw(&mut self, ctx: &ToolContext<'_>, shared: Option<Orientation>) {
         if !std::mem::take(&mut self.updated) {
             // Shown since this frame's update: placed, but not hovered.
-            self.configure(ctx);
+            self.configure(ctx, shared);
             let targets = [self.current()];
             self.gizmo.update(GizmoInteraction::default(), &targets);
         }
@@ -392,6 +408,14 @@ mod tests {
             let e = check(&bad).unwrap_err();
             assert!(e.contains(why), "{e}");
         }
+    }
+
+    #[test]
+    fn a_gizmo_follows_the_shared_orientation_where_its_tool_shows_it() {
+        use GizmoOrientation::{Global, Local};
+        assert_eq!(axes(None, Local), Local);
+        assert_eq!(axes(Some(Orientation::Global), Local), Global);
+        assert_eq!(axes(Some(Orientation::Local), Global), Local);
     }
 
     #[test]

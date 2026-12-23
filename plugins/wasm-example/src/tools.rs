@@ -3,8 +3,11 @@
 //! draws its marks when the app asks (`marks`, asked again after a call
 //! that calls `redraw`). The Erase Brush has its strokes' hits handed back
 //! (`hits`) and deletes them, showing them red while it's dragged (a
-//! stroke's `preview`); Band Select has the app select what its box
-//! covers. The Erase Brush's options are kept between sessions, and [ and ]
+//! stroke's `preview`), as deep as the shared depth limit lets it
+//! (`set-shared-options`), or on the surface alone with Shift
+//! (`on-surface`); Band Select has the app select what its box
+//! covers, or the splat clicked, then the one behind it (`set-behind`). It
+//! shares B with Box Select 3D. The Erase Brush's options are kept between sessions, and [ and ]
 //! change its size (`add-key`). The Tape Measure asks the GPU for the
 //! surface under the pointer (`pick-surface`, answered in `picked`) and
 //! measures along the points clicked, with each part's length beside it,
@@ -60,18 +63,52 @@ static BRUSH: Mutex<Brush> = Mutex::new(Brush {
     pixels_per_point: 1.0,
 });
 
-/// Band Select: where its drag started (y) with the mode it started with,
-/// where the pointer is, and the viewport's width.
+/// Band Select: where its drag started with the mode it started with,
+/// whether it's gone far enough to be one rather than a click, where the
+/// pointer is, the viewport's width, and the last click.
 struct Band {
-    start: Option<(f32, SelectionMode)>,
+    start: Option<(Pixel, SelectionMode)>,
+    dragged: bool,
     at: Option<Pixel>,
     width: f32,
+    clicks: Clicks,
+}
+
+/// How far a press moves before it's a drag, in points.
+const CLICK_SLOP: f32 = 4.0;
+
+/// The last click: where it was, how the camera saw the scene, and how
+/// many splats back it went.
+struct Clicks {
+    last: Option<(Pixel, Vec<f32>, u32)>,
+}
+
+impl Clicks {
+    /// How many splats back a click at `at` goes: one more than the last,
+    /// if that was at about the same spot of the same view.
+    fn behind(&mut self, at: Pixel, camera: &Camera) -> u32 {
+        let slop = CLICK_SLOP * camera.pixels_per_point();
+        let seen = [camera.view(), camera.projection()].concat();
+        let behind = match &self.last {
+            Some((last, view, behind)) if apart(*last, at) <= slop && *view == seen => behind + 1,
+            _ => 0,
+        };
+        self.last = Some((at, seen, behind));
+        behind
+    }
+}
+
+/// How far `a` is from `b`, in pixels.
+fn apart(a: Pixel, b: Pixel) -> f32 {
+    (a.0 - b.0).hypot(a.1 - b.1)
 }
 
 static BAND: Mutex<Band> = Mutex::new(Band {
     start: None,
+    dragged: false,
     at: None,
     width: 0.0,
+    clicks: Clicks { last: None },
 });
 
 /// The Tape Measure: the points clicked, those Ctrl+Z took back (for
@@ -107,7 +144,10 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         "Paint over splats, or faces of meshes, to delete them, or to hide them until you decide.",
     )?;
     erase.set_keywords(&["rubber".into(), "remove".into()])?;
-    erase.set_instructions("Drag: delete the splats (or hide them)");
+    erase.set_instructions(
+        "Drag: delete the splats (or hide them) · Shift: only those on the surface",
+    );
+    erase.set_shared_options(&[names::shared_option::DEPTH_LIMIT.into()])?;
     erase.set_shortcut("x")?;
     erase.add_key(names::key::OPEN_BRACKET, "smaller")?;
     erase.add_key(names::key::CLOSE_BRACKET, "larger")?;
@@ -115,8 +155,16 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let band = app.add_tool("band", "Band Select")?;
     band.set_role(names::role::SELECT)?;
     band.set_icon(names::icon::ROWS)?;
-    band.set_instructions("Drag up or down: select a band across the view");
-    band.set_selects(true);
+    band.set_instructions(
+        "Drag up or down: select a band across the view · Click: select the splat seen there · \
+         Click again: the one behind it",
+    );
+    band.set_shared_options(&[
+        names::shared_option::SELECTION_MODE.into(),
+        names::shared_option::WHOLE_GAUSSIAN.into(),
+        names::shared_option::DEPTH_LIMIT.into(),
+    ])?;
+    band.set_shortcut("b")?;
 
     // Not "Measure": the app's own tool has that name.
     let tape = app.add_tool("tape", "Tape Measure")?;
@@ -465,6 +513,9 @@ fn erase(input: &InputEvent) -> Result<(), String> {
             step.begin();
             step.for_tool();
             step.with_faces();
+            if input.shift() {
+                step.on_surface();
+            }
             // What the stroke hits shows red until it's let go, and erased.
             let red = step.preview()?;
             red.set_color(Some((1.0, 0.15, 0.1)))?;
@@ -490,7 +541,8 @@ fn erase(input: &InputEvent) -> Result<(), String> {
 
 /// Band Select: a box across the whole view, from where the drag started
 /// to the pointer, selected again at every move as the app's Box Select
-/// does.
+/// does; or for a click, the splat seen there, and the one behind it for
+/// another.
 fn band(input: &InputEvent) -> Result<(), String> {
     let mut band = BAND.lock().unwrap();
     band.width = input.camera().size().0;
@@ -499,15 +551,28 @@ fn band(input: &InputEvent) -> Result<(), String> {
         InputKind::Leave => None,
         _ => input.position().or(band.at),
     };
-    let Some((_, y)) = band.at else {
+    let Some(at) = band.at else {
         return redraw();
     };
     if kind == InputKind::Press {
-        band.start = Some((y, input.mode()));
+        band.start = Some((at, input.mode()));
+        band.dragged = false;
     }
-    // Nothing for a press: a band of no height.
-    if let (Some((top, mode)), InputKind::Drag | InputKind::Release) = (band.start, kind) {
-        let step = stroke(&ScreenShape::Rect(((0.0, top), (band.width, y))), mode)?;
+    if let (Some((from, mode)), InputKind::Drag | InputKind::Release) = (band.start, kind) {
+        let camera = input.camera();
+        band.dragged |= apart(from, at) > CLICK_SLOP * camera.pixels_per_point();
+        let step = if band.dragged {
+            stroke(
+                &ScreenShape::Rect(((0.0, from.1), (band.width, at.1))),
+                mode,
+            )?
+        } else if kind == InputKind::Release {
+            let click = stroke(&ScreenShape::Click(at), mode)?;
+            click.set_behind(band.clicks.behind(at, &camera))?;
+            click
+        } else {
+            return redraw();
+        };
         step.begin();
         if kind == InputKind::Release {
             step.finish();
@@ -526,7 +591,7 @@ fn band_marks(band: &Band, painter: &Painter) -> Result<(), String> {
         return Ok(());
     };
     let color = painter.selection_color();
-    let Some((top, mode)) = band.start else {
+    let Some(((_, top), mode)) = band.start else {
         painter
             .path(&[(0.0, y), (band.width, y)], false)
             .set_color(color);
@@ -677,15 +742,20 @@ const UNMOVED: GizmoTransform = GizmoTransform {
     scale: (1.0, 1.0, 1.0),
 };
 
-/// Adds the Mark Test, asking on the way for a shortcut the app has (Box
-/// Select's) and keys a tool can't have, which fail, as the log says: a
-/// plugin that `?`s them isn't loaded.
+/// Adds the Mark Test with a shortcut the app has (Box Select's), which it
+/// goes without, asking on the way for keys and a shared option a tool can't
+/// have, which fail, as the log says: a plugin that `?`s them isn't loaded.
 fn register_mark_test(app: &Registrar) -> Result<(), String> {
     let test = app.add_tool("marks", "Mark Test")?;
-    let mut refused = vec![test.set_shortcut("q").err().unwrap_or_default()];
+    test.set_shortcut("q")?;
+    let mut refused = Vec::new();
     for key in ["delete", "h", "escape", "d", "f5"] {
         refused.push(test.add_key(key, "").err().unwrap_or_default());
     }
+    // A name the app doesn't have leaves those shown as they were.
+    test.set_shared_options(&[names::shared_option::SOFT_SELECTION.into()])?;
+    let sideways = test.set_shared_options(&["sideways".into()]);
+    refused.push(sideways.err().unwrap_or_default());
     log(&format!("Mark Test: {}", refused.join("; ")));
     Ok(())
 }
@@ -731,8 +801,12 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
             return Err("released".into());
         }
         InputKind::Hover => {
-            // A preview outside a stroke's first step, and one that isn't a
-            // number, are refused; the call carries on.
+            // Refused, and the call carries on: a box behind another, a
+            // preview outside a stroke's first step, and one that isn't a
+            // number.
+            let corners = ((0.0, 0.0), (1.0, 1.0));
+            let rect = stroke(&ScreenShape::Rect(corners), SelectionMode::Set)?;
+            refused.push(rect.set_behind(1).err().unwrap_or_default());
             let step = stroke(&ScreenShape::Click((0.0, 0.0)), SelectionMode::Set)?;
             refused.push(step.preview().err().unwrap_or_default());
             step.begin();

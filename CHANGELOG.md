@@ -319,6 +319,14 @@ only.
 - **Tools and panels say what they do**: `set-description` gives them a tooltip and a line in
   the command palette, and `set-help`, which menu items have too, says more for lists of
   features and help. `set-keywords`, on all three, gives the palette other words to find them by. `set-order` places tools, panels and menu items among the others.
+- **Tools pick which shared options they show, by name** (`tool.set-shared-options`, in place of
+  `set-selects`): the selection mode, whole Gaussian and the depth limit, which hold for the
+  strokes handed to the tool too, Global / Local, which its gizmo follows, and soft selection. One
+  a tool doesn't show counts as its default.
+- **Strokes reach the surface alone, or the splat behind**: `stroke-step.on-surface` keeps one
+  from reaching through everything, and `stroke-step.set-behind` has a click take a splat
+  further back, as clicking again with the app's selection tools does.
+- A plugin's tools can share a letter, which goes from one to the next as Q does.
 - **Panels look like the built-in ones**: a value's label is in a column before it, a choice's
   options are side by side where they fit, each with a tooltip of its own if the plugin gives
   one (`widget.set-option-hints`), and a value that isn't at its default ends in ↺

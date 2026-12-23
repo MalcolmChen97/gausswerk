@@ -191,6 +191,7 @@ struct Looking {
     target: TransformTarget,
     camera: CameraFocus,
     orientation: Orientation,
+    selection: SelectionSettings,
 }
 
 impl Default for Looking {
@@ -210,6 +211,7 @@ impl Default for Looking {
                 ..CameraFocus::default()
             },
             orientation: Orientation::default(),
+            selection: SelectionSettings::default(),
         }
     }
 }
@@ -223,7 +225,7 @@ fn with_view_context<R>(
     actions: &mut Vec<ToolAction>,
     f: impl FnOnce(EditorContext<'_>) -> R,
 ) -> R {
-    let mut selection = SelectionSettings::default();
+    let mut selection = looking.selection;
     let mut transform = TransformSettings {
         orientation: looking.orientation,
         ..TransformSettings::default()

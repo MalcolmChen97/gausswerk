@@ -586,12 +586,32 @@ interface registry {
         // does" ("Drag: select in a box"); a part without ": " says the
         // tool's state.
         set-instructions: func(instructions: string);
-        // A letter, "a" to "z", that picks the tool. Fails for one the app
-        // or an earlier tool has.
+        // A letter, "a" to "z", that picks the tool. The plugin's tools may
+        // share one: it picks the one of them used last, then each press the
+        // next in their order, and Shift + the letter the one before. Fails
+        // for what isn't a letter, and for "d", which the app holds. A letter
+        // the app or another plugin has stays theirs, and the tool goes
+        // without.
         set-shortcut: func(key: string) -> result<_, string>;
-        // Shows the shared selection options (mode, whole Gaussian, depth
-        // limit) with it, applied to its strokes. Off at first.
-        set-selects: func(on: bool);
+        // Which of the options that tools share are shown with it, before
+        // its own, in place of those set before; none at first. The user's
+        // choice then holds for the tool, and is the same in every tool that
+        // shows the option. One that isn't shown counts as its default.
+        //   selection-mode   Set (the default), Add, Subtract or Intersect:
+        //                    `input-event.mode`
+        //   whole-gaussian   strokes find every splat they touch (the
+        //                    default), or those whose center they hold
+        //   depth-limit      how deep strokes reach, those for the tool too:
+        //                    through everything (the default), the surface
+        //                    seen (see `stroke-step.on-surface`) or a range
+        //   orientation      Global (the default) or Local: the axes the
+        //                    tool's gizmo follows, in place of
+        //                    `gizmo.set-orientation`. `transform-target.axes`
+        //                    goes by the user's choice, shown or not
+        //   soft-selection   whether `commit-transform` moves what's near the
+        //                    selection too, and how far off (off by default)
+        // Fails for a name the app doesn't have, keeping those shown.
+        set-shared-options: func(names: list<string>) -> result<_, string>;
         // A key of its own it hears while it's active (`tools.input`), by
         // name, with what it does shown in its instructions ("Enter:
         // apply"); an empty `does` shows nothing.
@@ -898,9 +918,10 @@ interface viewport {
         ctrl: func() -> bool;
         // Ctrl, or Cmd on macOS: the key shortcuts use.
         command: func() -> bool;
-        // The mode the shared selection setting and the held keys pick
-        // (Shift adds, Ctrl subtracts, both intersect), as the app's
-        // selection tools use it.
+        // The mode the held keys pick (Shift adds, Ctrl subtracts, both
+        // intersect), or with neither the shared selection mode if the tool
+        // shows it (`tool.set-shared-options`), else `set`: as the app's
+        // selection tools have it.
         mode: func() -> selection-mode;
         camera: func() -> camera;
     }
@@ -1875,6 +1896,17 @@ interface tool-control {
         // whose hits go to the tool, as the step that begins it decides.
         // (Hits combined with the selection always have both.)
         with-faces: func();
+        // Finds only what's on the surface seen, or in front of it, where the
+        // stroke would reach through everything: the depth limit isn't shown
+        // with the tool, or is off. A limit the user set holds. For all of
+        // the stroke, as the step that begins it decides.
+        on-surface: func();
+        // For a `click`: takes the splat `count` places behind the one seen
+        // most there (0, as at first), coming round to it again past the
+        // last. The app's selection tools count one more for each click at
+        // about the same spot while the camera stays where it was. Faces are
+        // only found with 0. Fails for another shape.
+        set-behind: func(count: u32) -> result<_, string>;
         // Shows the hits, from step to step until the stroke finishes,
         // painted as the handle it returns says; without, they aren't shown.
         // Only on the step that begins a stroke for the tool (after `begin`
@@ -1960,7 +1992,9 @@ interface tool-control {
         // an outer ring that scales it evenly). Fails for none or a name the
         // app doesn't have, keeping those it had.
         set-handles: func(names: list<string>) -> result<_, string>;
-        // Which axes its handles follow: global at first.
+        // Which axes its handles follow: global at first. While the tool
+        // shows the shared orientation (`tool.set-shared-options`), they
+        // follow that instead.
         set-orientation: func(orientation: gizmo-orientation);
     }
 
