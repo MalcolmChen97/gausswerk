@@ -288,6 +288,9 @@ the blending of the fragments in front, at low ones taking in the triangles.
 Goal: simple stand-ins (like Outer Shell blockers) need no other app.
 
 - More mesh tools (extrude, merge vertices).
+- Outer Shell's preview hides the highlight of the layer's selected faces, as it draws the
+  layer as another scene (`ctx.draw_mesh_as`). `ctx.tint_faces` keeps it, but doesn't cover a
+  one-sided face's back, which the preview shows red too.
 - An edit that sets a mesh layer's geometry in place (`LayerChange`), for mesh tools: a
   plugin now removes the layer and adds another, at a new index.
 
@@ -362,5 +365,4 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   copy of it, lowered, lists them).
 
 - Kept by hand still, against AGENTS.md's rule: the shaders `fxc_tests` lists (a glob over
-  `gw-render`'s `.wgsl` files could find them), and, until 0.3 of the plugin contract is
-  released, its snapshot in `wit-released/`, which changes with each change to the WIT file.
+  `gw-render`'s `.wgsl` files could find them).

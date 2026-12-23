@@ -31,7 +31,8 @@
   click at a hidden button's rect lands on what covers it. `cargo test -p gw-plugin-wasm` needs no GPU: it draws
   sandboxed panels with egui_kittest alone, reads and writes files with their formats,
   runs their jobs on threads of their own, applies and undoes their edits, and drives
-  their tools with simulated pointer input.
+  their tools with simulated pointer input. The panics it prints from the example's
+  `misbehave` feature are meant: they test what the host makes of a plugin that crashes.
 - Real-scene tests and timings are `#[ignore]`d; run one with `cargo test --release -p <crate>
   -- --ignored --nocapture <name>` and the variables it needs (its `ignore` reason names
   them; the optional ones are read at its top). `GAUSSWERK_TEST_SHOTS=<dir>` saves frames

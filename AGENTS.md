@@ -148,7 +148,7 @@ its copyright notice in a comment.
 
 ```sh
 scripts/check.sh                  # all of CI's checks (Git Bash); run before calling a change done
-scripts/check.sh quick            # formatting and clippy only; --no-gpu skips the GPU tests
+scripts/check.sh quick            # formatting and clippy on the workspace only (for gw-plugin-wasm, also run its clippy with --all-targets --features wcmp); --no-gpu skips the GPU tests
 scripts/health.sh                 # the health check's measurements (docs/notes/health-check.md)
 git config core.hooksPath .githooks   # once per clone: formatting, and CHANGELOG.md for plugin/API commits ("Changelog: none (why)" if none)
 cargo run                         # native app
@@ -158,7 +158,7 @@ cargo clippy --workspace          # clippy.toml forbids some calls, each with it
 cargo test --workspace            # plain `cargo test` leaves out gw-cli
 scripts/fmt.sh                    # cargo fmt, plus imports grouped and merged (a pinned nightly rustfmt)
 cargo deny check                  # dependency licenses, advisories, sources
-scripts/sync.sh                   # remakes the generated files: the contract's names, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
+scripts/sync.sh                   # remakes the generated files: the contract's names, its copies and test guests while it's unreleased, built-in sandboxed plugins (the pre-commit hook does too), the built-in items' ids (adds new ones only), docs/features.md, license notices
 cd crates/gausswerk && trunk serve --open   # web app (single-threaded)
 crates/gausswerk/trunk-threads.sh serve --open   # threaded web app (the nightly scripts/nightly.sh pins; Git Bash)
 trunk serve --features automation   # web app with window.gausswerk, a JS API to drive it (docs/notes/testing.md)
@@ -208,6 +208,8 @@ parallel builds can run out of virtual memory ("paging file too small"); use few
   Don't block inside a rayon task waiting for another one (it may never be run).
 - When editing files from the shell, avoid perl substitutions whose pattern contains `\|`
   (perl treats it as alternation); use the editor tool instead.
+- A compile error saying an item just added to another crate isn't there, when it is: stale
+  cargo metadata. `touch` the file it's in and build again.
 - glam 0.34 removed `Mat4::look_at_*`/`perspective_*`; use `glam::camera::rh::{view, proj::directx}`.
 
 ## Docs

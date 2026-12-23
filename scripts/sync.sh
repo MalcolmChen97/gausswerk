@@ -14,6 +14,11 @@
 #   contract takes and gives by strings, made from the host's tables by a test of
 #   gw-plugin-wasm's (`src/names.rs`).
 #   Before the built-in plugins, whose sources include it.
+# - While the contract's version is unreleased (the last release's WIT file has another), what's
+#   kept of it in `crates/gw-plugin-wasm`: the copies of the WIT file and the names in
+#   `wit-released/`, and the guests built for it in `tests/fixtures/`. The Go one only if it has a
+#   build of this version there, and componentize-go is installed. A released version's stay as
+#   they are (`tests/compat.rs` says what to do with a change then).
 # - `crates/gausswerk/Cargo.toml`'s lines for the built-in plugins, a feature each, made from
 #   their folders (`crates/plugins/`, and `plugins/` for the sandboxed ones) by a test of the
 #   app's (`src/app/feature_list.rs`). After the sandboxed ones are built, as the app embeds
@@ -31,6 +36,7 @@
 #
 #   scripts/sync.sh                     # all of it
 #   scripts/sync.sh --check             # fails while the notices are stale (check.sh, CI)
+#   scripts/sync.sh contract            # the unreleased contract's copies and guests only
 #   scripts/sync.sh built-in --staged   # the built-in plugins whose files are staged,
 #                                       # built and staged (the pre-commit hook)
 set -euo pipefail
@@ -42,9 +48,10 @@ check=false
 for arg in "$@"; do
   case "$arg" in
     built-in) what=built-in ;;
+    contract) what=contract ;;
     --staged) staged=true ;;
     --check) check=true ;;
-    *) echo "usage: scripts/sync.sh [built-in [--staged] | --check]" >&2; exit 2 ;;
+    *) echo "usage: scripts/sync.sh [contract | built-in [--staged] | --check]" >&2; exit 2 ;;
   esac
 done
 
@@ -68,12 +75,18 @@ remap() {
   printf -- '--remap-path-prefix=%s=~\x1f--remap-path-prefix=%s=.' "$home" "$repo"
 }
 
+# Builds the guest in `plugins/$1` into the file `$2`.
+component() {
+  local crate
+  crate=$(sed -n 's/^name = "\(.*\)"/\1/p' "plugins/$1/Cargo.toml" | head -n 1 | tr - _)
+  CARGO_ENCODED_RUSTFLAGS=$(remap) cargo build --quiet --release --target wasm32-wasip2 --manifest-path "plugins/$1/Cargo.toml"
+  cp "plugins/$1/target/wasm32-wasip2/release/$crate.wasm" "$2"
+}
+
 build() {
-  local name=$1 crate out=crates/gausswerk/plugins
-  crate=$(sed -n 's/^name = "\(.*\)"/\1/p' "plugins/$name/Cargo.toml" | head -n 1 | tr - _)
-  CARGO_ENCODED_RUSTFLAGS=$(remap) cargo build --quiet --release --target wasm32-wasip2 --manifest-path "plugins/$name/Cargo.toml"
+  local name=$1 out=crates/gausswerk/plugins
   mkdir -p "$out"
-  cp "plugins/$name/target/wasm32-wasip2/release/$crate.wasm" "$out/$name.wasm"
+  component "$name" "$out/$name.wasm"
   sources "$name" | while read -r f; do echo "$(git hash-object "$f") $f"; done > "$out/$name.sources"
   echo "sync: built $name into $out/$name.wasm"
   if $staged; then
@@ -86,6 +99,10 @@ built_in() {
   for manifest in plugins/*/Cargo.toml; do
     grep -qx 'built-in = true' "$manifest" || continue
     name=$(basename "$(dirname "$manifest")")
+    # One not in git yet stays out of a commit of something else.
+    if $staged && ! git ls-files --error-unmatch "$manifest" >/dev/null 2>&1; then
+      continue
+    fi
     if $staged && ! git diff --cached --name-only \
         | grep -qE "^(plugins/$name/|plugins/sdk/|crates/gw-maths/|crates/gw-plugin-wasm/wit/)"; then
       continue
@@ -98,6 +115,47 @@ names() {
   GW_SYNC=1 cargo test --quiet -p gw-plugin-wasm --lib \
     names::names_txt_is_made_from_the_hosts_tables >/dev/null
   echo "sync: made crates/gw-plugin-wasm/wit/names.txt"
+}
+
+# The version in the `package` line of the WIT file on stdin.
+wit_version() {
+  sed -n 's/^package gausswerk:plugin@\(.*\);.*/\1/p' | tr -d '\r'
+}
+
+contract() {
+  local dir=crates/gw-plugin-wasm version tag released guest
+  version=$(wit_version <"$dir/wit/gausswerk.wit")
+  if [ -z "$version" ]; then
+    echo "sync: no version in $dir/wit/gausswerk.wit" >&2
+    return 1
+  fi
+  if ! tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null); then
+    echo "sync: no release's tag here, so the contract's copies aren't remade" >&2
+    return
+  fi
+  released=$(git show "$tag:$dir/wit/gausswerk.wit" 2>/dev/null | wit_version || true)
+  if [ "$released" = "$version" ]; then
+    echo "sync: contract $version is released: its copies stay"
+    return
+  fi
+  for guest in example minimal; do
+    component "wasm-$guest" "$dir/tests/fixtures/$guest-$version.wasm"
+  done
+  # Two builds of the Go one differ, so only when what it's made from changed.
+  if [ -e "$dir/tests/fixtures/go-$version.wasm" ] \
+    && ! { cmp -s "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit" \
+      && [ -z "$(git status --porcelain -- plugins/wasm-go)" ]; }; then
+    if command -v componentize-go >/dev/null; then
+      plugins/wasm-go/build.sh >/dev/null
+      cp plugins/wasm-go/gw_wasm_go.wasm "$dir/tests/fixtures/go-$version.wasm"
+    else
+      echo "sync: componentize-go not installed, so go-$version.wasm isn't remade" >&2
+    fi
+  fi
+  # Last: they say the guests above are built.
+  cp "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit"
+  cp "$dir/wit/names.txt" "$dir/wit-released/names-$version.txt"
+  echo "sync: made the copies and guests of contract $version, not released yet"
 }
 
 plugins() {
@@ -142,10 +200,14 @@ if $check; then
   licenses
 elif [ "$what" = built-in ]; then
   built_in
+elif [ "$what" = contract ]; then
+  names
+  contract
 else
   # After the names, which the components are built from, and before what's read from the
   # built components.
   names
+  contract
   built_in
   plugins
   ids
