@@ -73,8 +73,7 @@ anchored in the scene (`painter.scene-text`: marks are asked for again when the 
 the document changes, not when the camera moves), and a click's pick counting as a change,
 so the tool's options show what it measured.
 
-Lost on the way, for want of a setter: the tool's and the section's keywords. (The Scene's Units section stayed native, in
-the Scene plugin: it describes the scene, which Measure's Set length only writes to.) Set length checks the layers' transforms itself, as the
+Set length checks the layers' transforms itself, as the
 app refuses a move that leaves one uninvertible only after the call.
 
 ## Keeping seams general
@@ -163,7 +162,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 4. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
    selection bar buttons, clipboard commands, a plugin's own submenu
    (`registrar.add-submenu`, whose id then works in menu paths); panels'
-   selection bar buttons (`Panel::selection_bar`), keywords, and modifier keys in events. Users: edit-menu, view-menu, clipboard,
+   selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users: edit-menu, view-menu, clipboard,
    attributes, layers, every dialog.
 5. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
@@ -201,7 +200,6 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 
 ## Smaller losses
 
-- No keywords in the command palette.
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
 - Sandboxed menu items are disabled whenever edits can't be made (a job, a selection
   worked out, a save, another command's preview), those that don't edit too.

@@ -98,6 +98,9 @@ pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     let field = ui.text_input("note", "Note", &note(doc).unwrap_or_default());
     field.set_hint("A line about this layer, kept in the project.");
+    if note(doc).is_none() {
+        ui.note("A note shows at a pin in the viewport, which any tool can drag.");
+    }
     Ok(())
 }
 

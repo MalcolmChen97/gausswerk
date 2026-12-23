@@ -20,7 +20,7 @@ use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
 use crate::answer::Asking;
-use crate::registry::PanelSpec;
+use crate::registry::{Keywords, PanelSpec};
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
 use crate::widget::{Images, Row, Widget, draw};
 use crate::{CallError, Instance, Owner, host};
@@ -52,6 +52,7 @@ pub(crate) struct WasmPanel {
     title: String,
     description: String,
     help: String,
+    keywords: Keywords,
     icon: &'static str,
     /// A page, a section or a command.
     kind: PanelKind,
@@ -101,6 +102,7 @@ impl WasmPanel {
             title,
             description: info.description.clone(),
             help: info.help.clone(),
+            keywords: info.keywords.clone(),
             icon: info.icon,
             kind: info.kind,
             order: info.order,
@@ -228,6 +230,7 @@ impl Panel for WasmPanel {
             icon: self.icon,
             description: &self.description,
             help: &self.help,
+            keywords: self.keywords.kept(),
             ..PanelAbout::new(&self.id, &self.title)
         }
     }
@@ -260,7 +263,13 @@ impl Panel for WasmPanel {
                 // Events may ask for edits, which can't be made while one is
                 // under way.
                 let images = &self.images;
-                ui.add_enabled_ui(ctx.can_edit(), |ui| draw(ui, widgets, images, &mut events));
+                let why_not = ctx.why_no_edit();
+                let shown = ui.add_enabled_ui(why_not.is_none(), |ui| {
+                    draw(ui, widgets, images, &mut events);
+                });
+                if let Some(why) = why_not {
+                    shown.response.on_disabled_hover_text(why);
+                }
             }
             Err(message) => {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());

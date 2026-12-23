@@ -239,6 +239,7 @@ pub fn register(app: &Registrar) -> Result<(), String> {
             "delete-faint" => {
                 item.set_role(names::role::CLEAN_UP)?;
                 item.set_icon(names::icon::BROOM)?;
+                item.set_keywords(&["clean".into(), "transparent".into()])?;
             }
             _ => {}
         }

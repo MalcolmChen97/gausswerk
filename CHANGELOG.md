@@ -98,6 +98,8 @@ only.
 - `Tool::run_state` says where a tool's main action is, as `Panel::run_state` does: a command
   with handles stays active while its action is worked out elsewhere, and shows why in its
   panel when it fails.
+- `gw_plugin_kit::widgets::line_with_reset` is `value_line` for a widget that names itself: its
+  reset button takes a name of its own.
 - `SplatCloud::gaussian(i)` gives a splat as it's drawn, a `Gaussian` (rotation, scale and
   opacity, with Mip-Splatting's 3D filter applied), and its `axes()` what its covariance is
   made from, so a plugin needn't work them out from the stored values.
@@ -263,7 +265,12 @@ only.
   hears when another tool is picked (`deactivate`) to keep what's pending.
 - **Tools and panels say what they do**: `set-description` gives them a tooltip and a line in
   the command palette, and `set-help`, which menu items have too, says more for lists of
-  features and help. `set-order` places tools, panels and menu items among the others.
+  features and help. `set-keywords`, on all three, gives the palette other words to find them by. `set-order` places tools, panels and menu items among the others.
+- **Panels look like the built-in ones**: a value's label is in a column before it, a choice's
+  options are side by side where they fit, each with a tooltip of its own if the plugin gives
+  one (`widget.set-option-hints`), and a value that isn't at its default ends in ↺
+  (`widget.set-reset`, heard with `event.reset`). `ui.note` explains in small, dim text. While
+  edits can't be made, the greyed-out panel's tooltip says why.
 - **Panels' overlays draw on the screen too**: given the camera, they draw paths, circles
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its

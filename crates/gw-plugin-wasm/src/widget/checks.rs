@@ -28,7 +28,9 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     for widget in widgets {
         let id = &widget.id;
         let keeps_state = match &widget.kind {
-            WidgetKind::Heading | WidgetKind::Text | WidgetKind::Separator => false,
+            WidgetKind::Heading | WidgetKind::Text | WidgetKind::Note | WidgetKind::Separator => {
+                false
+            }
             WidgetKind::Row => {
                 depth += 1;
                 false

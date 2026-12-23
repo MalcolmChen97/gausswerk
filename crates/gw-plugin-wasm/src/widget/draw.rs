@@ -4,10 +4,11 @@
 use std::collections::{HashMap, HashSet};
 
 use gw_plugin_api::egui::{self, Pos2, Rect, Vec2};
+use gw_plugin_kit::widgets::{self, line_with_reset, reset_button};
 
 #[cfg(doc)]
 use super::check;
-use super::{Event, Number, Plot, Value, Widget, WidgetKind};
+use super::{Choice, Event, Number, Plot, Value, Widget, WidgetKind};
 
 /// The textures of a view's images, by picture, kept while they're shown:
 /// a plugin draws its view again after every event (while a slider is
@@ -84,26 +85,161 @@ pub(crate) fn draw(
             [contents @ .., _end] => contents,
             [] => body,
         };
-        // Ids from the plugin's names rather than from the widgets'
-        // positions, so a slider being dragged keeps its drag when a line
-        // above it appears.
-        // (An `Id` is a hash, so it doesn't keep `widget` borrowed.)
-        let id = egui::Id::new(widget.id.as_str());
-        ui.push_id(id, |ui| {
-            ui.add_enabled_ui(widget.enabled, |ui| {
-                let response = draw_one(ui, widget, body, images, events);
-                if let (Some(response), Some(hint)) = (response, &widget.hint) {
-                    response.on_hover_text(hint);
-                }
-            });
-        });
+        let response = if widget.kind.has_line() {
+            Some(draw_line(ui, widget, events))
+        } else {
+            // Plots keep no state, and needn't have ids of their own.
+            let id = match widget.kind {
+                WidgetKind::Plot(_) => "",
+                _ => widget.id.as_str(),
+            };
+            let scope = scope_of(ui.id(), id, widget.enabled);
+            ui.scope_builder(scope, |ui| draw_other(ui, widget, body, images, events))
+                .inner
+        };
+        if let (Some(response), Some(hint)) = (response, &widget.hint) {
+            response.on_hover_text(hint);
+        }
         i = end + 1;
     }
 }
 
-/// Draws one widget (with `body`, if it's a group) and returns its
+/// The scope a widget named `id` is drawn in, in the `Ui` with id `parent`:
+/// its own id comes from the plugin's name rather than from its place, which
+/// egui's count, so a slider being dragged keeps its drag when a line above it
+/// appears.
+fn scope_of(parent: egui::Id, id: &str, enabled: bool) -> egui::UiBuilder {
+    let scope = match id {
+        "" => egui::UiBuilder::new(),
+        id => egui::UiBuilder::new().id(parent.with(id)),
+    };
+    if enabled { scope } else { scope.disabled() }
+}
+
+/// Draws a widget that [has a line](WidgetKind::has_line) and returns its
+/// response, for the tooltip. In a panel, it's laid out as the built-in ones'
+/// lines are (`gw_plugin_kit::widgets::value_line`); in a row or an options
+/// bar, its label follows it.
+fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) -> egui::Response {
+    let Widget {
+        id,
+        label,
+        enabled,
+        reset,
+        kind,
+        ..
+    } = widget;
+    // A checkbox's text is the widget's own.
+    let column = match kind {
+        WidgetKind::Checkbox(_) => "",
+        _ => label.as_str(),
+    };
+    // So is a slider's in a row, by which egui names its number too.
+    let own_label = column.is_empty() || matches!(kind, WidgetKind::Slider(_));
+    let to = reset.as_deref().filter(|_| *enabled);
+    let name = format!("Reset {label}");
+    let in_row = ui.layout().is_horizontal();
+    // The lines share `ui`, by whose id their columns line up: only the value is in a
+    // scope of its own.
+    let scope = scope_of(ui.id(), id, *enabled);
+    let value = |ui: &mut egui::Ui| {
+        let mut send = |value, done| {
+            events.push(Event {
+                id: id.clone(),
+                value,
+                done,
+            });
+        };
+        ui.scope_builder(scope, |ui| draw_value(ui, label, kind, in_row, &mut send))
+            .inner
+    };
+    let (response, was_reset) = if in_row {
+        let response = value(ui);
+        if !own_label {
+            ui.add_enabled(*enabled, egui::Label::new(column));
+        }
+        let clicked = to.is_some_and(|to| reset_button(ui, &name, to).clicked());
+        (response, clicked)
+    } else {
+        // The plugin has the default: the line is told only whether the value
+        // is off it, which a click on ↺ takes back.
+        let mut off_default = to.is_some();
+        let response = line_with_reset(
+            ui,
+            (column, &name),
+            (&mut off_default, &false),
+            to.unwrap_or_default(),
+            |ui, _| value(ui),
+        );
+        (response, to.is_some() && !off_default)
+    };
+    if was_reset {
+        events.push(Event {
+            id: id.clone(),
+            value: Value::Reset,
+            done: true,
+        });
+    }
+    response
+}
+
+/// Draws the value of a widget that [has a line](WidgetKind::has_line).
+fn draw_value(
+    ui: &mut egui::Ui,
+    label: &str,
+    kind: &mut WidgetKind,
+    in_row: bool,
+    send: &mut impl FnMut(Value, bool),
+) -> egui::Response {
+    match kind {
+        WidgetKind::Checkbox(on) => {
+            let response = ui.checkbox(on, label);
+            if response.changed() {
+                send(Value::Toggled(*on), true);
+            }
+            response
+        }
+        WidgetKind::Slider(slider) => {
+            let mut widget = egui::Slider::new(&mut slider.value, slider.min..=slider.max)
+                .logarithmic(slider.logarithmic)
+                .suffix(&slider.suffix);
+            if in_row {
+                widget = widget.text(label);
+            }
+            if let Some(step) = slider.step {
+                widget = widget.step_by(step);
+            }
+            if let Some(decimals) = slider.decimals {
+                widget = widget.fixed_decimals(decimals as usize);
+            }
+            let response = ui.add(widget);
+            // Done once the drag ends, or straight away for a click or a
+            // typed number.
+            if response.changed() {
+                send(Value::Number(slider.value), !response.dragged());
+            } else if response.drag_stopped() {
+                send(Value::Number(slider.value), true);
+            }
+            response
+        }
+        WidgetKind::Number(number) => draw_number(ui, number, send),
+        WidgetKind::TextInput(text) => {
+            let mut field = egui::TextEdit::singleline(text);
+            if !in_row {
+                field = field.desired_width(f32::INFINITY);
+            }
+            let response = ui.add(field);
+            send_text(response, text, send)
+        }
+        WidgetKind::Choice(choice) => draw_choice(ui, choice, in_row, send),
+        WidgetKind::Color(color) => draw_color(ui, color, send),
+        other => unreachable!("{other:?} has no line"),
+    }
+}
+
+/// Draws a widget without a line (with `body`, if it's a group) and returns its
 /// response, for the tooltip.
-fn draw_one(
+fn draw_other(
     ui: &mut egui::Ui,
     widget: &mut Widget,
     body: &mut [Widget],
@@ -121,6 +257,7 @@ fn draw_one(
     Some(match &mut widget.kind {
         WidgetKind::Heading => ui.heading(label),
         WidgetKind::Text => ui.label(label),
+        WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
         WidgetKind::Separator => ui.separator(),
         WidgetKind::Button => {
             let response = ui.button(label);
@@ -129,49 +266,17 @@ fn draw_one(
             }
             response
         }
-        WidgetKind::Checkbox(on) => {
-            let response = ui.checkbox(on, label);
-            if response.changed() {
-                send(Value::Toggled(*on), true);
-            }
-            response
-        }
-        WidgetKind::Slider(slider) => {
-            let mut widget = egui::Slider::new(&mut slider.value, slider.min..=slider.max)
-                .logarithmic(slider.logarithmic)
-                .suffix(&slider.suffix)
-                .text(label);
-            if let Some(step) = slider.step {
-                widget = widget.step_by(step);
-            }
-            if let Some(decimals) = slider.decimals {
-                widget = widget.fixed_decimals(decimals as usize);
-            }
-            let response = ui.add(widget);
-            // Done once the drag ends, or straight away for a click or a
-            // typed number.
-            if response.changed() {
-                send(Value::Number(slider.value), !response.dragged());
-            } else if response.drag_stopped() {
-                send(Value::Number(slider.value), true);
-            }
-            response
-        }
-        WidgetKind::Number(number) => draw_number(ui, label, number, &mut send),
-        WidgetKind::TextInput(text) => {
+        WidgetKind::TextArea(area) => {
             ui.horizontal(|ui| {
                 if !label.is_empty() {
                     ui.label(label);
                 }
-                let response = ui.text_edit_singleline(text);
-                send_text(response, text, &mut send)
-            })
-            .inner
-        }
-        WidgetKind::TextArea(area) => {
-            if !label.is_empty() {
-                ui.label(label);
-            }
+                if let Some(to) = &widget.reset
+                    && reset_button(ui, &format!("Reset {label}"), to).clicked()
+                {
+                    send(Value::Reset, true);
+                }
+            });
             let response = ui.add(
                 egui::TextEdit::multiline(&mut area.text)
                     .desired_rows(area.rows as usize)
@@ -179,22 +284,6 @@ fn draw_one(
             );
             send_text(response, &area.text, &mut send)
         }
-        WidgetKind::Choice(choice) => {
-            let selected = choice.options[choice.selected as usize].as_str();
-            egui::ComboBox::from_label(label)
-                .selected_text(selected)
-                .show_ui(ui, |ui| {
-                    for (k, option) in choice.options.iter().enumerate() {
-                        let k = k as u32;
-                        if ui.selectable_label(choice.selected == k, option).clicked() {
-                            choice.selected = k;
-                            send(Value::Picked(k), true);
-                        }
-                    }
-                })
-                .response
-        }
-        WidgetKind::Color(color) => draw_color(ui, label, color, &mut send),
         WidgetKind::Image(image) => {
             // `Images::update` made it when the view came in.
             let texture = images.texture(image.picture)?;
@@ -219,72 +308,118 @@ fn draw_one(
         }
         // Consumed by the group it closes; `check` turned away stray ones.
         WidgetKind::End => return None,
+        // On a line of its own ([`draw_line`]).
+        WidgetKind::Checkbox(_)
+        | WidgetKind::Slider(_)
+        | WidgetKind::Number(_)
+        | WidgetKind::TextInput(_)
+        | WidgetKind::Choice(_)
+        | WidgetKind::Color(_) => return None,
     })
 }
 
-/// A number dragged or typed in, with its `label` after it.
+/// A choice's options: side by side on one track, as the built-in ones are, where
+/// there's a line to fill and they fit in it, else a list that opens.
+fn draw_choice(
+    ui: &mut egui::Ui,
+    choice: &mut Choice,
+    in_row: bool,
+    send: &mut impl FnMut(Value, bool),
+) -> egui::Response {
+    let Choice {
+        options,
+        selected,
+        hints,
+    } = choice;
+    let was = *selected;
+    let shown = options[was as usize].as_str();
+    let fit = !in_row && side_by_side(ui, options) <= ui.available_width();
+    let mut add = |ui: &mut egui::Ui| {
+        for (k, option) in options.iter().enumerate() {
+            let k = k as u32;
+            let mut response = ui.selectable_value(selected, k, option);
+            if let Some(hint) = hints.get(k as usize).filter(|hint| !hint.is_empty()) {
+                response = response.on_hover_text(hint);
+            }
+            drop(response);
+        }
+    };
+    let response = if fit {
+        ui.scope(|ui| widgets::choice(ui, add)).response
+    } else {
+        egui::ComboBox::from_id_salt("choice")
+            .selected_text(shown)
+            .show_ui(ui, &mut add)
+            .response
+    };
+    if *selected != was {
+        send(Value::Picked(*selected), true);
+    }
+    response
+}
+
+/// How wide `options` are beside each other, as buttons without gaps.
+fn side_by_side(ui: &egui::Ui, options: &[String]) -> f32 {
+    let wrap = Some(egui::TextWrapMode::Extend);
+    let text = |option: &String| {
+        egui::WidgetText::from(option)
+            .into_galley(ui, wrap, f32::INFINITY, egui::TextStyle::Button)
+            .size()
+            .x
+    };
+    let padding = 2.0 * ui.spacing().button_padding.x;
+    options.iter().map(|option| text(option) + padding).sum()
+}
+
+/// A number dragged or typed in.
 fn draw_number(
     ui: &mut egui::Ui,
-    label: &str,
     number: &mut Number,
     send: &mut impl FnMut(Value, bool),
 ) -> egui::Response {
-    ui.horizontal(|ui| {
-        let (min, max) = (
-            number.min.unwrap_or(f64::NEG_INFINITY),
-            number.max.unwrap_or(f64::INFINITY),
-        );
-        let mut drag = egui::DragValue::new(&mut number.value)
-            .range(min..=max)
-            .speed(number.speed)
-            .suffix(number.suffix.as_str());
-        if let Some(decimals) = number.decimals {
-            drag = drag.fixed_decimals(decimals as usize);
+    let (min, max) = (
+        number.min.unwrap_or(f64::NEG_INFINITY),
+        number.max.unwrap_or(f64::INFINITY),
+    );
+    let mut drag = egui::DragValue::new(&mut number.value)
+        .range(min..=max)
+        .speed(number.speed)
+        .suffix(number.suffix.as_str());
+    if let Some(decimals) = number.decimals {
+        drag = drag.fixed_decimals(decimals as usize);
+    }
+    let mut response = ui.add(drag);
+    // A drag value has no steps of its own: the value is rounded to
+    // them as it changes.
+    if let Some(step) = number.step
+        && response.changed()
+    {
+        let stepped = ((number.value / step).round() * step).clamp(min, max);
+        if stepped != number.value {
+            number.value = stepped;
+            response.mark_changed();
         }
-        let mut response = ui.add(drag);
-        // A drag value has no steps of its own: the value is rounded to
-        // them as it changes.
-        if let Some(step) = number.step
-            && response.changed()
-        {
-            let stepped = ((number.value / step).round() * step).clamp(min, max);
-            if stepped != number.value {
-                number.value = stepped;
-                response.mark_changed();
-            }
-        }
-        if !label.is_empty() {
-            ui.label(label);
-        }
-        // Dragged, or typed in (each key changes it): done once the
-        // drag ends or the field is left.
-        let busy = response.dragged() || response.has_focus();
-        if response.changed() {
-            send(Value::Number(number.value), !busy);
-        } else if response.drag_stopped() || response.lost_focus() {
-            send(Value::Number(number.value), true);
-        }
-        response
-    })
-    .inner
+    }
+    // Dragged, or typed in (each key changes it): done once the
+    // drag ends or the field is left.
+    let busy = response.dragged() || response.has_focus();
+    if response.changed() {
+        send(Value::Number(number.value), !busy);
+    } else if response.drag_stopped() || response.lost_focus() {
+        send(Value::Number(number.value), true);
+    }
+    response
 }
 
-/// A color button, with its `label` after it.
+/// A color button, which opens a picker.
 fn draw_color(
     ui: &mut egui::Ui,
-    label: &str,
     color: &mut (f32, f32, f32),
     send: &mut impl FnMut(Value, bool),
 ) -> egui::Response {
     let byte = |c: f32| (c.clamp(0.0, 1.0) * 255.0).round() as u8;
     let mut rgb = [byte(color.0), byte(color.1), byte(color.2)];
-    let response = ui
-        .horizontal(|ui| {
-            let response = ui.color_edit_button_srgb(&mut rgb);
-            ui.label(label);
-            response
-        })
-        .inner;
+    let response = ui.color_edit_button_srgb(&mut rgb);
     // The picker is dragged in a popup, which this response doesn't
     // see: done once no button is held. A change made by a drag
     // ends with the release, which changes nothing, so a flag in

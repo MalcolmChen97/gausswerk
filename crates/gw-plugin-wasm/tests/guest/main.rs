@@ -262,6 +262,8 @@ struct App {
     /// What the panels drew in the scene last frame.
     scene: SceneGeometry,
     panel: &'static str,
+    /// What keeps edits from being made.
+    busy: Busy,
 }
 
 impl App {
@@ -274,6 +276,7 @@ impl App {
             actions: Vec::new(),
             scene: SceneGeometry::default(),
             panel,
+            busy: Busy::default(),
         }
     }
 
@@ -284,7 +287,8 @@ impl App {
             .iter_mut()
             .find(|p| p.about().name == self.panel)
             .expect("the panel is registered");
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
+        let busy = self.busy.clone();
+        with_busy_context(&self.doc, busy, &mut self.actions, |mut ctx| {
             ctx.set_asker(Some(Asker::Panel(0)));
             panel.ui(ui, &mut ctx)
         });

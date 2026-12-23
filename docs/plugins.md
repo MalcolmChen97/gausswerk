@@ -1000,7 +1000,7 @@ gausswerk_plugin::manifest!("gausswerk.json");
 have: `{ "id": "you.hello", "version": "0.1.0", "name": "Hello" }` is enough.
 
 `register` runs once, when the plugin loads: each `add-` (menu items, panels, tools, splat
-and mesh formats) takes the item's id and returns a handle to set the item up with (a description, a role, an
+and mesh formats) takes the item's id and returns a handle to set the item up with (a description, keywords, a role, an
 order and an icon on the rail, a tool's keys and shortcut, a format's first bytes). The id is the plugin's own
 name for the item, 1 to 64 lowercase letters, digits, `-` and `_`: a tool's and a panel's
 settings are saved by it and the plugin's id, so keep it when the item's name changes. A dropped handle leaves the
@@ -1040,7 +1040,11 @@ ones, or a layer's.
 - **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
   egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
   `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
-  it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, ...), and `update` hears
+  it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, `set-option-hints` for a
+  choice's options, ...). The app lays them out as the built-in panels': a value's label in a
+  column, a choice's options side by side where they fit, and at the line's end, for a value
+  the plugin says isn't at its default (`set-reset`), a ↺, whose click is an event of its own
+  (`event.reset`). While edits can't be made it greys them out, saying why. And `update` hears
   the user's `event`s (the Elm architecture). The plugin owns every value; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
   make one undoable edit at the end. `view` runs while a frame is drawn and has a short

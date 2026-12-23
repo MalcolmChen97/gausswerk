@@ -28,13 +28,16 @@ fn color(i: u32) -> vec4<f32> {
 /// because statics must be safe to share between threads, though a
 /// component has only one; it never waits.)
 static FILTER: Mutex<Filter> = Mutex::new(Filter {
-    threshold: 0.1,
+    threshold: THRESHOLD,
     mode: 0,
     preview: false,
     color: (1.0, 0.15, 0.1),
     dragging: false,
     count: None,
 });
+
+/// The threshold until the user sets one, which ↺ puts back.
+const THRESHOLD: f64 = 0.1;
 
 /// Up to how many splats `view` counts (about 18 ms).
 const COUNT_IN_VIEW: u32 = 2_000_000;
@@ -49,10 +52,15 @@ const MAP: usize = 48;
 /// count shows the same.
 const MAP_SAMPLE: usize = 1 << 16;
 
-const MODES: [(&str, SelectionMode); 3] = [
-    ("Set", SelectionMode::Set),
-    ("Add", SelectionMode::Add),
-    ("Subtract", SelectionMode::Subtract),
+/// The ways to combine with the selection: a name, what it does, the mode.
+const MODES: [(&str, &str, SelectionMode); 3] = [
+    ("Set", "Selects the splats below alone.", SelectionMode::Set),
+    ("Add", "Adds them to the selection.", SelectionMode::Add),
+    (
+        "Subtract",
+        "Takes them out of the selection.",
+        SelectionMode::Subtract,
+    ),
 ];
 
 struct Filter {
@@ -112,6 +120,9 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     slider.set_logarithmic(true)?;
     slider.set_decimals(3)?;
     slider.set_hint("Splats less opaque than this count.");
+    if filter.threshold != THRESHOLD {
+        slider.set_reset(&THRESHOLD.to_string())?;
+    }
     ui.begin_row();
     // Greyed out while it's out of date.
     ui.text(&count).set_enabled(fresh);
@@ -119,8 +130,12 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         ui.button("recount", "Count");
     }
     ui.end();
-    let modes: Vec<String> = MODES.iter().map(|(name, _)| name.to_string()).collect();
-    ui.choice("mode", "Selection", &modes, filter.mode);
+    let modes = MODES.map(|(name, ..)| name.to_owned());
+    let mode = ui.choice("mode", "Selection", &modes, filter.mode);
+    mode.set_option_hints(&MODES.map(|(_, does, _)| does.to_owned()))?;
+    if filter.mode != 0 {
+        mode.set_reset(MODES[0].0)?;
+    }
     ui.begin_collapsing("preview-group", "Preview", true);
     let show = ui.checkbox("preview", "Show", filter.preview);
     show.set_hint("Draws the splats below in the color, while the slider moves.");
@@ -191,8 +206,10 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let id = event.id();
     let preview_changed = match id.as_str() {
         "threshold" => {
-            let v = event.number().ok_or("not a number")?;
-            filter.threshold = v.clamp(0.001, 1.0);
+            filter.threshold = match event.reset() {
+                true => THRESHOLD,
+                false => event.number().ok_or("not a number")?.clamp(0.001, 1.0),
+            };
             filter.dragging = !event.done();
             if event.done() {
                 filter.count = Some(count_below(doc, filter.threshold, doc.revision())?);
@@ -204,8 +221,13 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
             false
         }
         "mode" => {
-            let k = event.picked().ok_or("not a pick")?;
-            filter.mode = k.min(MODES.len() as u32 - 1);
+            filter.mode = match event.reset() {
+                true => 0,
+                false => event
+                    .picked()
+                    .ok_or("not a pick")?
+                    .min(MODES.len() as u32 - 1),
+            };
             false
         }
         "preview" => {
@@ -301,7 +323,7 @@ impl Filter {
     fn select(&self, doc: &Document) -> Result<(), String> {
         let mut below = Vec::new();
         for_each_below(doc, self.threshold, |i| below.push(i));
-        let (_, mode) = MODES[self.mode as usize];
+        let (.., mode) = MODES[self.mode as usize];
         app_control::status(&format!("{} splats below", thousands(below.len() as u32)))?;
         selecting::select(&SplatSet::Indices(below), mode, "Select by Opacity")
     }

@@ -710,8 +710,8 @@ pub fn checkbox_line(ui: &mut Ui, text: &str, (value, default): (&mut bool, bool
 }
 
 /// A [`value_line`] labelled `label` (none if empty), its reset button
-/// named `name`.
-fn line_with_reset<T: PartialEq + Clone>(
+/// named `name`: for a widget that names itself.
+pub fn line_with_reset<T: PartialEq + Clone>(
     ui: &mut Ui,
     (label, name): (&str, &str),
     (value, default): (&mut T, &T),

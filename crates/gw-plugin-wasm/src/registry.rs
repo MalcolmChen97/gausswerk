@@ -16,11 +16,17 @@ use std::collections::BTreeMap;
 use gw_plugin_api::{AppliesTo, Menu, PanelKind, Role, Section, SectionGroup, egui};
 
 use crate::bindings::gausswerk::plugin::registry::{
-    Host, HostFormat, HostMenuItem, HostPanel, HostRegistrar, HostTool,
+    Host, HostMenuItem, HostPanel, HostRegistrar, HostTool,
 };
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 use crate::manifest::check_item_id;
+
+mod formats;
+mod keywords;
+
+use self::formats::format_spec;
+pub(crate) use self::keywords::Keywords;
 
 /// A menu item the plugin added.
 #[derive(Clone, Debug)]
@@ -36,6 +42,7 @@ pub(crate) struct MenuItemSpec {
     pub order: i32,
     /// More than its tooltip says ([`gw_plugin_api::MenuAbout::help`]).
     pub help: String,
+    pub keywords: Keywords,
     pub look: MenuLook,
 }
 
@@ -59,6 +66,7 @@ pub(crate) struct PanelSpec {
     /// What it's for, in a sentence, and in a few ([`gw_plugin_api::PanelAbout::help`]).
     pub description: String,
     pub help: String,
+    pub keywords: Keywords,
     pub icon: &'static str,
     /// A page, a section or a command.
     pub kind: PanelKind,
@@ -99,6 +107,7 @@ pub(crate) struct ToolSpec {
     /// What it's for, in a sentence, and in a few ([`gw_plugin_api::ToolAbout::help`]).
     pub description: String,
     pub help: String,
+    pub keywords: Keywords,
     pub role: Role,
     /// Its place among its role's tools ([`gw_plugin_api::ToolAbout::order`]).
     pub order: i32,
@@ -226,7 +235,15 @@ impl Registering {
             .map(|t| t.look.clone())
             .collect();
         self.changes.clear();
-        std::mem::take(&mut self.registered)
+        let mut registered = std::mem::take(&mut self.registered);
+        let menu_items = registered.menu_items.iter_mut().map(|m| &mut m.keywords);
+        let panels = registered.panels.iter_mut().map(|p| &mut p.keywords);
+        let tools = registered.tools.iter_mut().map(|t| &mut t.keywords);
+        menu_items
+            .chain(panels)
+            .chain(tools)
+            .for_each(Keywords::keep);
+        registered
     }
 
     /// The changes made through handles since the last time.
@@ -464,39 +481,6 @@ fn section_named(group: &str, applies_to: &[String]) -> Result<Section, String> 
     })
 }
 
-/// A format's spec, checked.
-fn format_spec(
-    id: String,
-    name: String,
-    extensions: Vec<String>,
-    reads: bool,
-    writes: bool,
-) -> Result<FormatSpec, String> {
-    if extensions.is_empty() {
-        return Err(format!("format {id}: no extensions"));
-    }
-    if let Some(bad) = extensions
-        .iter()
-        .find(|e| e.is_empty() || e.starts_with('.') || e.chars().any(char::is_uppercase))
-    {
-        return Err(format!(
-            "format {id}: extension {bad:?} (lower case, without the dot)"
-        ));
-    }
-    if !reads && !writes {
-        return Err(format!("format {id}: neither reads nor writes"));
-    }
-    Ok(FormatSpec {
-        id,
-        name,
-        extensions,
-        magic: Vec::new(),
-        reads,
-        writes,
-        y_up: true,
-    })
-}
-
 impl HostRegistrar for State {
     fn add_menu_item(
         &mut self,
@@ -524,6 +508,7 @@ impl HostRegistrar for State {
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
             order: i32::MAX,
             help: String::new(),
+            keywords: Keywords::default(),
             look: MenuLook {
                 label,
                 description: String::new(),
@@ -555,6 +540,7 @@ impl HostRegistrar for State {
             title,
             description: String::new(),
             help: String::new(),
+            keywords: Keywords::default(),
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
             kind: PanelKind::Page,
             order: i32::MAX,
@@ -581,6 +567,7 @@ impl HostRegistrar for State {
             name,
             description: String::new(),
             help: String::new(),
+            keywords: Keywords::default(),
             role: Role::More,
             order: i32::MAX,
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
@@ -650,6 +637,15 @@ impl HostMenuItem for State {
     fn set_help(&mut self, item: Resource<MenuItemHandle>, help: String) -> HostResult {
         let spec = self.registry.menu_spec(&item)?;
         Ok(spec.map(|spec| spec.help = help))
+    }
+
+    fn set_keywords(
+        &mut self,
+        item: Resource<MenuItemHandle>,
+        keywords: Vec<String>,
+    ) -> HostResult {
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.and_then(|spec| spec.keywords.set(keywords)))
     }
 
     fn set_label(&mut self, item: Resource<MenuItemHandle>, label: String) -> engine::Result<()> {
@@ -730,6 +726,11 @@ impl HostPanel for State {
         Ok(spec.map(|spec| spec.help = help))
     }
 
+    fn set_keywords(&mut self, panel: Resource<PanelHandle>, keywords: Vec<String>) -> HostResult {
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.and_then(|spec| spec.keywords.set(keywords)))
+    }
+
     fn set_icon(&mut self, panel: Resource<PanelHandle>, icon: String) -> HostResult {
         let Some(icon) = crate::tool::keys::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
@@ -788,6 +789,11 @@ impl HostTool for State {
     fn set_help(&mut self, tool: Resource<ToolHandle>, help: String) -> HostResult {
         let spec = self.registry.tool_spec(&tool)?;
         Ok(spec.map(|spec| spec.help = help))
+    }
+
+    fn set_keywords(&mut self, tool: Resource<ToolHandle>, keywords: Vec<String>) -> HostResult {
+        let spec = self.registry.tool_spec(&tool)?;
+        Ok(spec.and_then(|spec| spec.keywords.set(keywords)))
     }
 
     fn set_role(&mut self, tool: Resource<ToolHandle>, role: String) -> HostResult {
@@ -905,44 +911,6 @@ impl HostTool for State {
     fn drop(&mut self, _: Resource<ToolHandle>) -> engine::Result<()> {
         Ok(())
     }
-}
-
-impl HostFormat for State {
-    fn set_magic(&mut self, format: Resource<FormatHandle>, bytes: Vec<u8>) -> HostResult {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
-        format_of(&mut self.registry.registered, &format)?.magic = bytes;
-        Ok(Ok(()))
-    }
-
-    fn set_y_up(&mut self, format: Resource<FormatHandle>, on: bool) -> HostResult {
-        if !self.registry.open {
-            return Ok(Err(ONLY_IN_REGISTER.into()));
-        }
-        if format.rep() < MESH {
-            return Ok(Err("only mesh formats are written Y up".into()));
-        }
-        format_of(&mut self.registry.registered, &format)?.y_up = on;
-        Ok(Ok(()))
-    }
-
-    fn drop(&mut self, _: Resource<FormatHandle>) -> engine::Result<()> {
-        Ok(())
-    }
-}
-
-/// The format `handle` names.
-fn format_of<'a>(
-    registered: &'a mut Registered,
-    handle: &Resource<FormatHandle>,
-) -> engine::Result<&'a mut FormatSpec> {
-    let rep = handle.rep();
-    let found = match rep.checked_sub(MESH) {
-        Some(i) => registered.mesh_formats.get_mut(i as usize),
-        None => registered.formats.get_mut(rep as usize),
-    };
-    found.ok_or_else(|| format_err!("no format {rep}"))
 }
 
 // `registry` has only resources, but every imported interface gets a trait.

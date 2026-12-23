@@ -100,6 +100,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     erase.set_icon(names::icon::ERASER)?;
     erase.set_description("Deletes the splats painted over with a round brush.")?;
     erase.set_help("Paint over splats to delete them, or to hide them until you decide.")?;
+    erase.set_keywords(&["rubber".into(), "remove".into()])?;
     erase.set_instructions("Drag: delete the splats (or hide them)");
     erase.set_shortcut("x")?;
     erase.add_key(names::key::OPEN_BRACKET, "smaller")?;

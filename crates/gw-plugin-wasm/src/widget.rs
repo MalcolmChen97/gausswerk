@@ -29,6 +29,8 @@ pub struct Widget {
     pub label: String,
     pub hint: Option<String>,
     pub enabled: bool,
+    /// Its default as text, while it isn't at it: offers to reset it.
+    pub reset: Option<String>,
     pub kind: WidgetKind,
 }
 
@@ -37,6 +39,7 @@ pub struct Widget {
 pub enum WidgetKind {
     Heading,
     Text,
+    Note,
     Separator,
     Button,
     Checkbox(bool),
@@ -53,6 +56,27 @@ pub enum WidgetKind {
     /// Open at first.
     Collapsing(bool),
     End,
+}
+
+impl WidgetKind {
+    /// Whether it takes a line in a panel: its label, then a value the user
+    /// changes.
+    pub(crate) fn has_line(&self) -> bool {
+        matches!(
+            self,
+            Self::Checkbox(_)
+                | Self::Slider(_)
+                | Self::Number(_)
+                | Self::TextInput(_)
+                | Self::Choice(_)
+                | Self::Color(_)
+        )
+    }
+
+    /// Whether it has a value, which can be reset.
+    pub(crate) fn has_value(&self) -> bool {
+        self.has_line() || matches!(self, Self::TextArea(_))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +111,8 @@ pub struct TextArea {
 pub struct Choice {
     pub options: Vec<String>,
     pub selected: u32,
+    /// The options' tooltips, one each (empty for none), or none at all.
+    pub hints: Vec<String>,
 }
 
 /// A picture the plugin made (`make-picture`), shown at `size` points.
@@ -128,6 +154,8 @@ pub struct Event {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Clicked,
+    /// Its ↺ was clicked.
+    Reset,
     Toggled(bool),
     Number(f64),
     Text(String),
@@ -311,6 +339,7 @@ impl Building {
                 label,
                 hint: None,
                 enabled: true,
+                reset: None,
                 kind,
             });
         }
@@ -375,6 +404,11 @@ impl HostUi for State {
         text: String,
     ) -> engine::Result<Resource<WidgetHandle>> {
         self.ui.add(String::new(), text, WidgetKind::Text)
+    }
+
+    fn note(&mut self, _: Resource<LentUi>, text: String) -> engine::Result<()> {
+        self.ui.add(String::new(), text, WidgetKind::Note)?;
+        Ok(())
     }
 
     fn separator(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
@@ -463,6 +497,7 @@ impl HostUi for State {
         let choice = Choice {
             options,
             selected: picked,
+            hints: Vec::new(),
         };
         self.ui.add(id, label, WidgetKind::Choice(choice))
     }
@@ -562,6 +597,38 @@ impl HostWidget for State {
             widget.enabled = on;
         }
         Ok(())
+    }
+
+    fn set_reset(&mut self, widget: Resource<WidgetHandle>, to: String) -> HostResult {
+        let Some(widget) = self.ui.widget(&widget)? else {
+            return Ok(Ok(()));
+        };
+        if !widget.kind.has_value() {
+            return Ok(Err(format!(
+                "`set-reset` doesn't fit widget {:?}",
+                widget.id
+            )));
+        }
+        widget.reset = Some(to);
+        Ok(Ok(()))
+    }
+
+    fn set_option_hints(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        hints: Vec<String>,
+    ) -> HostResult {
+        setting(self, &widget, "set-option-hints", |kind| match kind {
+            WidgetKind::Choice(c) if c.options.len() == hints.len() => {
+                c.hints = hints;
+                Some(Ok(()))
+            }
+            WidgetKind::Choice(c) => {
+                let (n, options) = (hints.len(), c.options.len());
+                Some(Err(format!("{n} hints for {options} options")))
+            }
+            _ => None,
+        })
     }
 
     fn set_range(
@@ -738,6 +805,10 @@ impl HostEvent for State {
 
     fn clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
         Ok(self.ui.lent_event()?.value == Value::Clicked)
+    }
+
+    fn reset(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.value == Value::Reset)
     }
 
     fn on(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<bool>> {

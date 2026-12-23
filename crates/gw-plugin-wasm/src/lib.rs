@@ -530,6 +530,7 @@ impl MenuItem for WasmMenuItem {
             order: self.spec.order,
             description: &self.spec.look.description,
             help: &self.spec.help,
+            keywords: self.spec.keywords.kept(),
             why_disabled: {
                 let look = &self.spec.look;
                 let why = if !look.enabled {

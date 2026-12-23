@@ -102,6 +102,76 @@ fn is_count(widget: &Widget) -> bool {
         && (widget.label.ends_with("splats below") || widget.label == "Not counted")
 }
 
+/// Values are lines, as the built-in panels': the label first, a choice's options
+/// side by side, and ↺ on a value that isn't its default, which the plugin
+/// puts back.
+#[test]
+fn values_are_lines_with_a_reset() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    harness.run();
+    let label = harness.get_by_label("Selection").rect();
+    let options = ["Set", "Add", "Subtract"].map(|o| harness.get_by_label(o).rect());
+    assert!(label.right() <= options[0].left(), "{label} {options:?}");
+    for (left, right) in [(0, 1), (1, 2)] {
+        assert!(options[left].right() <= options[right].left() + 0.5);
+        assert_eq!(options[left].top(), options[right].top());
+    }
+    assert!(harness.query_by_label("Reset Selection").is_none());
+
+    harness.get_by_label("Add").click();
+    harness.run();
+    harness.get_by_label("Reset Selection").click();
+    harness.run();
+    assert!(harness.query_by_label("Reset Selection").is_none());
+    let saved = harness.state_mut().registry.save_settings();
+    let mine = &saved["panel/gausswerk.example/filter"];
+    assert!(mine.starts_with("1 0.1 0 0 "), "{mine}");
+
+    // An option says what it does.
+    harness.get_by_label("Subtract").hover();
+    harness.run_steps(30);
+    harness.get_by_label("Takes them out of the selection.");
+}
+
+/// While edits can't be made its widgets are greyed out, saying why.
+#[test]
+fn a_panel_says_why_edits_wait() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    harness.run();
+    harness.state_mut().busy.saving = true;
+    harness.run();
+    harness.get_by_label("Subtract").hover();
+    harness.run_steps(30);
+    harness.get_by_label("Wait for the project to be saved.");
+    harness.get_by_label("Subtract").click();
+    harness.run();
+    assert!(harness.query_by_label("Reset Selection").is_none());
+}
+
+#[test]
+fn items_are_found_by_the_keywords_they_set() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut panels = registry.panels_mut().iter_mut();
+    let filter = panels.find(|p| p.about().name == "Opacity Filter").unwrap();
+    assert_eq!(filter.about().keywords, ["transparent", "faint"]);
+    let mut tools = registry.tools_mut().iter_mut();
+    let erase = tools.find(|t| t.about().name == "Erase Brush").unwrap();
+    assert_eq!(erase.about().keywords, ["rubber", "remove"]);
+    let mut items = registry.menu_items_mut().iter_mut();
+    let faint = items.find(|m| m.about().id == "delete-faint").unwrap();
+    assert_eq!(faint.about().keywords, ["clean", "transparent"]);
+}
+
 #[test]
 fn a_slider_previews_while_dragged_and_counts_when_let_go() {
     let Some(plugin) = load(limits()) else {
@@ -195,6 +265,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
         label: String::new(),
         hint: None,
         enabled: true,
+        reset: None,
         kind,
     };
     let (row, end) = (
@@ -490,6 +561,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
         label: String::new(),
         hint: None,
         enabled: true,
+        reset: None,
         kind,
     };
     let image = |side: u32, bytes: usize| {

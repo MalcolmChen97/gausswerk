@@ -121,6 +121,20 @@ pub fn register(app: &Registrar) -> Result<(), String> {
          as the height between two floors. Set length scales the scene from one length you know, \
          and Keep saves a measurement with the project.",
     )?;
+    let keywords = [
+        "distance",
+        "ruler",
+        "length",
+        "units",
+        "scale",
+        "height",
+        "plane",
+        "perpendicular",
+        "delta",
+        "keep",
+        "annotation",
+    ];
+    tool.set_keywords(&keywords.map(String::from))?;
     tool.set_role(names::role::MEASURE)?;
     tool.set_icon(names::icon::RULER)?;
     tool.set_shortcut("u")?;

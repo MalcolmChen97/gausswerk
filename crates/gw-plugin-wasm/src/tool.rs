@@ -591,6 +591,7 @@ impl Tool for WasmTool {
             order: self.spec.order,
             description: &self.spec.description,
             help: &self.spec.help,
+            keywords: self.spec.keywords.kept(),
             shared_options: if self.selects() {
                 SharedOptions::SELECTION
             } else {

@@ -358,6 +358,10 @@ interface registry {
         // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
+        // Other words to find it by in the command palette (Ctrl+K), such as
+        // "trim" for a crop; its name and description are always searched. At
+        // most 50, of up to 100 characters. Fails after `about.register`.
+        set-keywords: func(keywords: list<string>) -> result<_, string>;
         // Greys it out while off (it's on at first), with `why` in its
         // tooltip.
         set-enabled: func(on: bool, why: option<string>);
@@ -397,6 +401,10 @@ interface registry {
         // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
+        // Other words to find it by in the command palette (Ctrl+K), such as
+        // "trim" for a crop; its name and description are always searched. At
+        // most 50, of up to 100 characters. Fails after `about.register`.
+        set-keywords: func(keywords: list<string>) -> result<_, string>;
         // Its icon in the View menu, the command palette and on the commands
         // rail, as `tool.set-icon`.
         set-icon: func(icon: string) -> result<_, string>;
@@ -436,6 +444,10 @@ interface registry {
         // features and help. Until set, the description stands in. Fails after
         // `about.register`.
         set-help: func(help: string) -> result<_, string>;
+        // Other words to find it by in the command palette (Ctrl+K), such as
+        // "trim" for a crop; its name and description are always searched. At
+        // most 50, of up to 100 characters. Fails after `about.register`.
+        set-keywords: func(keywords: list<string>) -> result<_, string>;
         // Its place among its role's tools on the rail, lower first. Tools
         // that set none come last, by name. The built-in ones number theirs
         // 0, 10, 20...
@@ -550,6 +562,10 @@ interface about {
 // between views, so the host can keep the widget's state (an open header, a
 // text cursor). Mistakes found once the call returns (an id used twice, an
 // `end` with nothing open) are shown in place of the widgets.
+//
+// In a panel, a widget with a value takes a line, as in the built-in ones: its
+// label in a column the lines share, then the value, as wide as the rest. In a
+// row (`ui.begin-row`) and in a tool's options bar its label follows it.
 interface widgets {
     use types.{rgb};
 
@@ -557,6 +573,9 @@ interface widgets {
         // `text` in large type.
         heading: func(text: string);
         text: func(text: string) -> widget;
+        // `text` small and dim: a sentence or two on what's around it, such as
+        // what a value that isn't set means.
+        note: func(text: string);
         separator: func();
         button: func(id: string, label: string) -> widget;
         checkbox: func(id: string, label: string, on: bool) -> widget;
@@ -567,7 +586,8 @@ interface widgets {
         number: func(id: string, label: string, value: f64) -> widget;
         // Text typed in, on one line (see `widget.set-rows`).
         text-input: func(id: string, label: string, value: string) -> widget;
-        // One of `options`, the `picked`th.
+        // One of `options`, the `picked`th: side by side where a panel has
+        // room for them all, else a list that opens.
         choice: func(id: string, label: string, options: list<string>, picked: u32) -> widget;
         // Like the colors shaders return.
         color: func(id: string, label: string, value: rgb) -> widget;
@@ -595,6 +615,14 @@ interface widgets {
         set-hint: func(hint: string);
         // Greys it out while off (it's on at first).
         set-enabled: func(on: bool);
+        // Offers to reset it, for a value that isn't at its default: a ↺ at the
+        // end of its line, whose tooltip says the default, `to` ("Reset to
+        // 0.5"). A click sends an event of its own (`event.reset`). For what
+        // has a value: a checkbox, slider, number, text input, choice or color.
+        set-reset: func(to: string) -> result<_, string>;
+        // The tooltips of a choice's options, one for each in their order; empty
+        // for none.
+        set-option-hints: func(hints: list<string>) -> result<_, string>;
         // A number's limits, which dragging and typing stop at; none (as at
         // first) for no limit.
         set-range: func(min: option<f64>, max: option<f64>) -> result<_, string>;
@@ -649,6 +677,9 @@ interface widgets {
         done: func() -> bool;
         // A button was clicked.
         clicked: func() -> bool;
+        // Its ↺ was clicked (`widget.set-reset`): put the default back, as one
+        // undoable edit if it's the document's. The methods below give none.
+        reset: func() -> bool;
         // A checkbox's state now; none for other widgets, as for the methods
         // below.
         on: func() -> option<bool>;

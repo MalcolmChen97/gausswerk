@@ -84,8 +84,9 @@ impl Plugin for Example {
     fn register(app: &Registrar) -> Result<(), String> {
         menu::register(app)?;
         let edit = |id, title| app.add_panel(id, title).map(drop);
-        app.add_panel("filter", "Opacity Filter")?
-            .set_command(names::role::SELECT)?;
+        let filter = app.add_panel("filter", "Opacity Filter")?;
+        filter.set_command(names::role::SELECT)?;
+        filter.set_keywords(&["transparent".into(), "faint".into()])?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
         app.add_panel("layers", "Layers (Example)")?
