@@ -13,91 +13,31 @@
 //! which is why it moves to this thread for good and only closures cross.
 //!
 //! On wcmp (the web) a store holds the browser's objects, which stay on the
-//! thread that made them. In the threaded build that's a worker, where the
-//! plugin is started (`calls/worker.rs`). In the single-threaded one (and
-//! natively, for the tests) there is no such thread: the calls are made as
-//! they're sent, on the UI thread, and their answers delivered the same way,
-//! so the rest of the host doesn't change, and the UI waits for them. A call
-//! there can't be stopped (see `CallMarks`).
+//! thread that made them: a worker, where the plugin is started
+//! (`calls/worker.rs`). On wcmp natively, for the tests, there is no such
+//! thread: the calls are made as they're sent, on the UI thread, and their
+//! answers delivered the same way, so the rest of the host doesn't change.
+//! A call there can't be stopped.
 
-#[cfg(all(wcmp, not(web_threads)))]
+#[cfg(all(wcmp, not(target_arch = "wasm32")))]
 use std::cell::RefCell;
-#[cfg(wcmp)]
-use std::rc::Rc;
 use std::sync::OnceLock;
 #[cfg(not(wcmp))]
 use std::sync::mpsc;
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Condvar, Mutex};
 
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 use gw_plugin_api::egui;
 
-#[cfg(web_threads)]
+#[cfg(target_arch = "wasm32")]
 pub(crate) use self::worker::Calls;
 use crate::engine::Resource;
 use crate::host::{self, Lent, LentDocument};
 use crate::{CallError, Running, engine};
 
-#[cfg(web_threads)]
+#[cfg(target_arch = "wasm32")]
 pub(crate) mod worker;
-
-/// Where calls into plugins are marked while they run, on the web, where a
-/// call can't be stopped: one that ran over its time limit switches the
-/// plugin off once it returns (`Running::call`), and one that never returns
-/// (an endless loop) hangs the page, which the user closes, and leaves its
-/// mark. The app keeps the
-/// marks where they outlast the page, and switches off a plugin whose mark
-/// it finds when it starts. Calls into one plugin don't overlap; another
-/// plugin's may begin while one starts (instantiating waits for the
-/// browser, so it isn't marked: what the plugin is asked then is).
-#[cfg(wcmp)]
-pub trait CallMarks {
-    /// A call into the plugin `id` (as [`crate::Prepared::id`] says) begins.
-    fn begin(&self, id: &str);
-    /// It returned, or trapped.
-    fn end(&self, id: &str);
-}
-
-/// A plugin's id, with where its calls are marked, if anywhere.
-#[cfg(wcmp)]
-#[derive(Clone)]
-pub(crate) struct Marking {
-    id: Rc<str>,
-    marks: Option<Rc<dyn CallMarks>>,
-}
-
-#[cfg(wcmp)]
-impl Marking {
-    pub(crate) fn new(id: &str, marks: Option<Rc<dyn CallMarks>>) -> Self {
-        Self {
-            id: id.into(),
-            marks,
-        }
-    }
-
-    /// Marks a call, until what's returned is dropped (also when the call
-    /// traps; not if it never returns).
-    pub(crate) fn begin(&self) -> Marked {
-        if let Some(marks) = &self.marks {
-            marks.begin(&self.id);
-        }
-        Marked(self.clone())
-    }
-}
-
-/// A call marked, until it's dropped.
-#[cfg(wcmp)]
-pub(crate) struct Marked(Marking);
-
-#[cfg(wcmp)]
-impl Drop for Marked {
-    fn drop(&mut self) {
-        if let Some(marks) = &self.0.marks {
-            marks.end(&self.0.id);
-        }
-    }
-}
 
 /// What the plugin's thread and the UI's side both read.
 pub(crate) struct Shared {
@@ -110,9 +50,9 @@ pub(crate) struct Shared {
     pub broken: OnceLock<String>,
     /// The UI to wake when an answer has been sent, once known (the frame
     /// hook sets it).
-    #[cfg(not(web_threads))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub wake: OnceLock<egui::Context>,
-    #[cfg(web_threads)]
+    #[cfg(target_arch = "wasm32")]
     clock: worker::Clock,
 }
 
@@ -123,7 +63,7 @@ pub(crate) struct Shared {
 type Job = Box<dyn FnOnce(&mut Running, &Shared) + Send>;
 
 /// The UI's side of a plugin's thread.
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Calls {
     #[cfg(not(wcmp))]
     jobs: mpsc::Sender<Job>,
@@ -133,7 +73,7 @@ pub(crate) struct Calls {
     pub shared: Arc<Shared>,
 }
 
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Calls {
     /// Starts the thread for plugin `name`, which owns `running` from now
     /// on and runs what's sent to it until this is dropped (the channel
@@ -259,11 +199,11 @@ impl Running {
         if let Some(why) = shared.broken.get() {
             return Err(CallError::Trapped(why.clone()));
         }
-        #[cfg(web_threads)]
+        #[cfg(target_arch = "wasm32")]
         shared.clock.begin(crate::time_of(ticks));
         crate::deadline(&mut self.store, ticks);
         #[cfg(wcmp)]
-        let (marked, started) = (self.marking.begin(), web_time::Instant::now());
+        let started = web_time::Instant::now();
         // A borrowed handle: the component model drops it when the call
         // returns, so the plugin can't keep the document.
         let handle = Resource::<LentDocument>::new_borrow(0);
@@ -278,7 +218,6 @@ impl Running {
         // have been.
         #[cfg(wcmp)]
         let result = {
-            drop(marked);
             let (took, limit) = (started.elapsed(), crate::time_of(ticks));
             result.and_then(|answer| {
                 if took <= limit {
@@ -291,7 +230,7 @@ impl Running {
                 ))
             })
         };
-        #[cfg(web_threads)]
+        #[cfg(target_arch = "wasm32")]
         shared.clock.end();
         result.map_err(|trap| {
             // With its cause, e.g. "wasm trap: interrupt".
@@ -305,18 +244,18 @@ impl Running {
 /// How many jobs have been sent to plugins' threads and not run yet, all
 /// plugins together, for [`wait_for_calls`]. The UI only ever holds the
 /// lock for a moment, as does a plugin's thread.
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 static IN_FLIGHT: Mutex<usize> = Mutex::new(0);
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 static SETTLED: Condvar = Condvar::new();
 
 /// One job in flight, counted in [`IN_FLIGHT`] until it's dropped: once
 /// its job has run, or when the job is dropped unrun (its thread ended, or
 /// it panicked, which drops what the closure held while unwinding).
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 struct Flight;
 
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Flight {
     fn start() -> Self {
         *lock() += 1;
@@ -324,7 +263,7 @@ impl Flight {
     }
 }
 
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for Flight {
     fn drop(&mut self) {
         let mut count = lock();
@@ -337,7 +276,7 @@ impl Drop for Flight {
 
 /// [`IN_FLIGHT`], whether or not a thread panicked holding it (a count
 /// stays right: it's changed in one step).
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 fn lock() -> std::sync::MutexGuard<'static, usize> {
     IN_FLIGHT
         .lock()
@@ -347,7 +286,7 @@ fn lock() -> std::sync::MutexGuard<'static, usize> {
 /// Waits until every call sent to a plugin (of any plugin) has been made
 /// and its answer sent: for tests, which can then step a frame and find
 /// the answers there. The app itself never waits for a plugin.
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 pub fn wait_for_calls() {
     let count = lock();
     let _settled = SETTLED

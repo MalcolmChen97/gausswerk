@@ -271,9 +271,6 @@ fn new_host() -> Option<PluginHost> {
         Some(cache) => host.with_cache(cache.join("plugin-cache")),
         None => host,
     };
-    // Calls can't be stopped there: one that never returns leaves its mark.
-    #[cfg(target_arch = "wasm32")]
-    let host = host.with_call_marks(Rc::new(web::LocalMarks));
     Some(host)
 }
 

@@ -1,5 +1,5 @@
-//! A plugin's lane: in the threaded web build its formats and jobs run on a
-//! worker of their own, apart from its menus, panels and tools
+//! A plugin's lane: on the web its formats and jobs run on a worker of
+//! their own, apart from its menus, panels and tools
 //! (`calls/worker.rs`), so a long job holds up neither those nor the page. The
 //! worker shares the app's memory: a call takes the file, or a snapshot of
 //! the document, as it is, and what it came to is handed back the same way.
@@ -151,11 +151,9 @@ impl Lane {
         progress: Option<&Progress>,
     ) -> Result<Return, String> {
         if gw_threads::is_page() {
-            return Err(
-                "a plugin's formats and jobs run on its worker in the threaded build, which the \
+            return Err("a plugin's formats and jobs run on its worker, which the \
                  page's own thread can't wait for"
-                    .into(),
-            );
+                .into());
         }
         let cancelled = || progress.is_some_and(Progress::is_cancelled);
         let turn = Arc::new(Turn::default());

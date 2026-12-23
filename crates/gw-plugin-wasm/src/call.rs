@@ -1,7 +1,7 @@
 //! On wcmp a plugin's formats' and jobs' calls are values ([`Call`]), run on
-//! its side instance ([`Call::run`]): on the page's thread (`side.rs`), or in
-//! the threaded web build on the plugin's worker for them (`lane.rs`), which
-//! they're sent to, and which hands back what they came to ([`Return`]).
+//! its side instance ([`Call::run`]): on the web on the plugin's worker for
+//! them (`lane.rs`), which they're sent to, and which hands back what they
+//! came to ([`Return`]); natively, for the tests, in place (`side.rs`).
 
 use std::path::PathBuf;
 use std::sync::Arc;

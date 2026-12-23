@@ -954,11 +954,9 @@ call has a time limit and the plugin a memory limit; a plugin that runs over or 
 is switched off, and the app carries on. What it writes to stderr (`eprintln!`, a panic's
 message) goes to the app's log as warnings, a line each, tagged with its file name. The
 released builds, desktop and web, load them
-(feature `wasm-plugins`). On the web a call can't be stopped yet. In the threaded
-build calls run on workers, so the page carries on without one that runs over, which goes on
-in the background until it next asks the app for something. In the single-threaded build one
-that never returns hangs the page, and its plugin is switched off at the next start; `?safe`
-in the address starts without plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
+(feature `wasm-plugins`). On the web a call can't be stopped yet: the page
+carries on without one that runs over, which goes on in the background until it next asks the
+app for something. `?safe` in the address starts without plugins. How the host is built, and why, is in `gw-plugin-wasm`'s crate docs.
 
 The contract is `crates/gw-plugin-wasm/wit/gausswerk.wit`, whose comments describe every
 function and its limits. A plugin exports the interfaces it uses (`about`, the only one

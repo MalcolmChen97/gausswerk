@@ -1,4 +1,4 @@
-//! In the threaded web build a plugin's calls are made on a Web Worker of its
+//! On the web a plugin's calls are made on a Web Worker of its
 //! own, which shares the app's memory: the desktop's thread, but for what
 //! the browser asks.
 //!
@@ -29,7 +29,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 use web_time::Instant;
 
-use super::{Marking, Shared};
+use super::Shared;
 use crate::engine::{self, Store};
 use crate::loading::Began;
 use crate::side::Source;
@@ -60,8 +60,6 @@ impl Seed {
             linker: Rc::new(linker),
             component,
             state: Box::new(move || crate::instance::new_state(&name, &id, limits, jobs)),
-            // Not marked: a call that never returns doesn't hang the page.
-            marking: Marking::new(&self.id, None),
         })
     }
 }
@@ -293,7 +291,7 @@ async fn begin(seed: &Seed) -> engine::Result<(Running, Began)> {
     let instance = (source.linker)
         .instantiate(&mut store, &source.component)
         .await?;
-    crate::loading::begin(store, &instance, seed.limits, source.marking)
+    crate::loading::begin(store, &instance, seed.limits)
 }
 
 /// On the worker: runs the jobs as they come, until the page's side has

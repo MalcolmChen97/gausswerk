@@ -1,5 +1,4 @@
-//! The limits a plugin runs within (time, memory, panics), and calls marked
-//! while they run on wcmp.
+//! The limits a plugin runs within: time, memory, panics.
 
 use super::*;
 
@@ -41,46 +40,4 @@ fn a_call_over_its_time_limit_switches_the_plugin_off() {
     } else {
         assert!(why.contains("interrupt"), "{why}");
     }
-}
-
-/// On wcmp, each call into a plugin is marked while it runs, from what
-/// it's asked as it starts, so one that never returns leaves its mark; a
-/// call that traps doesn't.
-#[cfg(wcmp)]
-#[test]
-fn calls_are_marked_while_they_run_on_wcmp() {
-    use std::cell::RefCell;
-    use std::rc::Rc;
-
-    use gw_plugin_wasm::CallMarks;
-
-    #[derive(Default)]
-    struct Log(RefCell<Vec<String>>);
-
-    impl CallMarks for Log {
-        fn begin(&self, id: &str) {
-            self.0.borrow_mut().push(format!("begin {id}"));
-        }
-
-        fn end(&self, id: &str) {
-            self.0.borrow_mut().push(format!("end {id}"));
-        }
-    }
-
-    let Some(component) = component() else {
-        return;
-    };
-    let log = Rc::new(Log::default());
-    let host = PluginHost::new(limits())
-        .unwrap()
-        .with_call_marks(log.clone());
-    let plugin = host.load(component).unwrap();
-    let pairs = ["begin gausswerk.example", "end gausswerk.example"];
-    assert_eq!(*log.0.borrow(), pairs, "asked what it adds, in one mark");
-    log.0.borrow_mut().clear();
-    plugin.run_menu_item("faint", &document()).unwrap();
-    assert_eq!(*log.0.borrow(), pairs);
-    log.0.borrow_mut().clear();
-    plugin.run_menu_item("panic", &document()).unwrap_err();
-    assert_eq!(*log.0.borrow(), pairs, "a trap ends its mark");
 }

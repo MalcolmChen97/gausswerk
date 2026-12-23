@@ -1,11 +1,10 @@
-//! Where side instances are kept, but in the threaded web build (whose
-//! workers keep their own, `lane.rs`).
+//! Where side instances are kept on wcmp natively, for the tests (on the
+//! web a worker makes its own, `lane.rs`).
 //!
-//! The browser's objects stay on the thread that made them, so side
+//! wcmp's stores stay on the thread that made them, so side
 //! instances are in a thread-local map, and a [`crate::Template`] (which
 //! formats and jobs share, and which must be `Send + Sync`) holds only its
-//! [`Key`]. Formats and jobs run on the thread the plugin started on: the
-//! page's.
+//! [`Key`]. Formats and jobs run on the thread the plugin started on.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -62,7 +61,7 @@ impl Drop for Key {
     }
 }
 
-/// Makes `key`'s side instance from `source`, waiting for the browser.
+/// Makes `key`'s side instance from `source`.
 /// Failing doesn't stop the plugin starting: its formats and jobs then fail,
 /// saying why.
 pub(crate) async fn start(key: &Key, source: Source) {
@@ -96,22 +95,16 @@ fn settle(key: u64, made: engine::Result<Side>) {
     });
 }
 
-/// Makes `key`'s side instance again, after the last stopped. In the
-/// browser that waits, so it's spawned, and calls meanwhile fail saying so.
+/// Makes `key`'s side instance again, after the last stopped.
 fn remake(key: u64, source: Rc<Source>) {
     SIDES.with(|sides| {
         if let Some(entry) = sides.borrow_mut().get_mut(&key) {
             entry.slot = Slot::Busy(STARTING_AGAIN);
         }
     });
-    let made = async move { settle(key, Side::make(&source).await) };
-    #[cfg(target_arch = "wasm32")]
-    wasm_bindgen_futures::spawn_local(made);
-    // Natively (the tests, over wasmtime) instantiating finishes when first
-    // polled.
-    #[cfg(not(target_arch = "wasm32"))]
+    // Over wasmtime, instantiating finishes when first polled.
     let _ = engine::now(async move {
-        made.await;
+        settle(key, Side::make(&source).await);
         Ok::<_, engine::Error>(())
     });
 }
@@ -129,10 +122,9 @@ pub(crate) fn call<R>(
 ) -> Result<R, String> {
     let (mut side, source) = SIDES.with(|sides| {
         let mut sides = sides.borrow_mut();
-        let entry = sides.get_mut(&key.0).ok_or(
-            "a plugin's formats and jobs run only on the thread it started on (on the web, the \
-             page's own)",
-        )?;
+        let entry = sides
+            .get_mut(&key.0)
+            .ok_or("a plugin's formats and jobs run only on the thread it started on")?;
         match std::mem::replace(&mut entry.slot, Slot::Busy(LENT)) {
             Slot::Ready(side) => Ok((side, Rc::clone(&entry.source))),
             Slot::Busy(why) => {
@@ -146,10 +138,8 @@ pub(crate) fn call<R>(
         }
     })?;
     afresh(side.store.data_mut(), (source.state)());
-    let marked = source.marking.begin();
     let started = web_time::Instant::now();
     let result = f(&mut side);
-    drop(marked);
     let took = started.elapsed();
     let why = match result {
         Err(trap) => engine::why(&trap),

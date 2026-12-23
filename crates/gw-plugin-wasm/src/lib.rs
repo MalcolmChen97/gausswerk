@@ -11,9 +11,9 @@
 //! commands a compiled-in plugin would make (see `edit.rs`).
 //! Each call has a time limit and each plugin a memory limit; a plugin that
 //! traps (crashes, overruns either) is switched off, and the app carries on.
-//! Natively its calls run on a thread of its own and the app never waits
-//! for them; on the web they run on the page. Their answers are used when
-//! they come (see `calls.rs` and `answer.rs`).
+//! Its calls run on a thread of its own (on the web a Web Worker) and the
+//! app never waits for them: their answers are used when they come (see
+//! `calls.rs` and `answer.rs`).
 //!
 //! Each loaded component becomes an ordinary [`gw_plugin_api::Plugin`]
 //! ([`WasmPlugin`]) whose menu items and panels forward to it, so the rest
@@ -24,8 +24,7 @@
 //! it answers with selection strokes and marks to draw (see `tool.rs` and
 //! `gizmo.rs`). Its file formats and background jobs run on worker
 //! threads, each call in a fresh instance (see `format.rs`,
-//! `mesh.rs` and `job.rs`; on the web, in a second instance kept for them,
-//! `side.rs`); a mesh format may fetch the files a file refers
+//! `mesh.rs` and `job.rs`; on the web on a worker for them, `lane.rs`); a mesh format may fetch the files a file refers
 //! to, from its folder only (see `files.rs`). Compiled code can be kept
 //! between runs (see `cache.rs`). Loading and starting a component is
 //! `loading.rs`; the started instance its parts call through, `instance.rs`.
@@ -67,10 +66,8 @@
 //! - wasmtime with Cranelift makes the build bigger and slower (hence the
 //!   feature); compiled components are cached on disk, several times their
 //!   size.
-//! - A slow call holds up only its plugin, but in the single-threaded web
-//!   build, where the page waits for each. On the web nothing can stop a
-//!   call: one that never returns hangs that page, or in the threaded build
-//!   keeps a core busy until the page closes.
+//! - A slow call holds up only its plugin. On the web nothing can stop a
+//!   call: one that never returns keeps a core busy until the page closes.
 //! - An edit made while a call or job holds its snapshot copies what it
 //!   changes: the whole cloud for one changed splat.
 //! - Edits are held twice while they're checked, and `set-splats` keeps
@@ -82,7 +79,7 @@
 //!   slow hover lags rather than queues.
 //! - A plugin that isn't allowed is still compiled at start-up, to read
 //!   its imports.
-//! - In the threaded web build each plugin has a worker, and one with
+//! - On the web each plugin has a worker, and one with
 //!   formats or jobs another, which each compile it.
 
 mod answer;
@@ -99,7 +96,7 @@ mod gizmo;
 mod host;
 mod instance;
 mod job;
-#[cfg(web_threads)]
+#[cfg(target_arch = "wasm32")]
 mod lane;
 mod loading;
 mod manifest;
@@ -141,9 +138,7 @@ use gw_plugin_api::{BarButton, EditorContext, MenuAbout, MenuItem, Plugin, Regis
 
 use self::answer::WasmFrameHook;
 use self::bindings::gausswerk::plugin::types;
-#[cfg(wcmp)]
-pub use self::calls::CallMarks;
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 pub use self::calls::wait_for_calls;
 pub use self::engine::{Error, why};
 use self::engine::{HostResult, Store};
@@ -330,7 +325,7 @@ fn time_of(ticks: u64) -> Duration {
 }
 
 /// Gives the store's next call `ticks` of the clock to run (wcmp has no
-/// clock: see `CallMarks`).
+/// clock: `calls.rs`).
 fn deadline(store: &mut Store<State>, ticks: u64) {
     // One tick more: the clock's next tick may come right after the call
     // starts, so `ticks` of them could make up to a tick less than the

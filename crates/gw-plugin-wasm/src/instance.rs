@@ -24,8 +24,6 @@ use crate::bindings::exports::gausswerk::plugin::{
     answering, commands, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
-#[cfg(wcmp)]
-use crate::calls::Marking;
 #[cfg(not(wcmp))]
 use crate::deadline;
 use crate::engine::{HostResult, Resource, ResourceTable, Store};
@@ -67,7 +65,7 @@ pub(crate) struct Template {
     /// The plugin's file name, to tag its log lines.
     pub(crate) name: String,
     /// The plugin's id ([`crate::Manifest::id`]).
-    #[cfg(not(web_threads))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) id: String,
     /// The component, compiled and linked.
     #[cfg(not(wcmp))]
@@ -81,12 +79,12 @@ pub(crate) struct Template {
     /// Whether it exports `jobs`, so it may ask for one.
     #[cfg(wcmp)]
     pub(crate) jobs: bool,
-    /// Its formats' and jobs' instance, on wcmp (see `side.rs`).
-    #[cfg(all(wcmp, not(web_threads)))]
+    /// Its formats' and jobs' instance, on wcmp natively (see `side.rs`).
+    #[cfg(all(wcmp, not(target_arch = "wasm32")))]
     pub(crate) side: crate::side::Key,
-    /// Its formats' and jobs' worker, in the threaded web build, if it has
-    /// either (`lane.rs`).
-    #[cfg(web_threads)]
+    /// Its formats' and jobs' worker, on the web, if it has either
+    /// (`lane.rs`).
+    #[cfg(target_arch = "wasm32")]
     pub(crate) lane: Option<crate::lane::Lane>,
 }
 
@@ -121,7 +119,7 @@ pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> Sta
 
 impl Template {
     /// The data of a store for one instance.
-    #[cfg(not(web_threads))]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn state(&self) -> State {
         #[cfg(not(wcmp))]
         let jobs = self.jobs.is_some();
@@ -138,8 +136,8 @@ impl Template {
         store
     }
 
-    /// Makes `call` on the plugin's side instance (`side.rs`), or in the
-    /// threaded build on its worker for them (`lane.rs`), with its time limit
+    /// Makes `call` on the plugin's worker for formats and jobs (`lane.rs`),
+    /// or natively on its side instance (`side.rs`), with its time limit
     /// and a job's `progress`. A trap ends only the side instance: the
     /// plugin's menus, panels and tools carry on.
     #[cfg(wcmp)]
@@ -149,12 +147,12 @@ impl Template {
         progress: Option<&Progress>,
     ) -> Result<crate::call::Return, String> {
         let limit = call.limit(&self.limits);
-        #[cfg(web_threads)]
+        #[cfg(target_arch = "wasm32")]
         {
             let lane = (self.lane.as_ref()).ok_or("the plugin has no formats or jobs")?;
             lane.call(&self.name, call, limit, progress)
         }
-        #[cfg(not(web_threads))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
             let (room, progress) = (self.limits.host_memory, progress.cloned());
             crate::side::call(&self.side, &self.name, limit, move |side| {
@@ -312,9 +310,6 @@ pub(crate) struct Running {
     pub(crate) tools: Option<tools::Guest>,
     pub(crate) events: Option<events::Guest>,
     pub(crate) answering: Option<answering::Guest>,
-    /// Where its calls are marked while they run, on wcmp.
-    #[cfg(wcmp)]
-    pub(crate) marking: Marking,
 }
 
 /// A panel or tool, by id, whose settings are kept.

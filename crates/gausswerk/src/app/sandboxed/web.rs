@@ -7,21 +7,15 @@
 //! wakes it, and is acted on in the next frame ([`GausswerkApp::receive_sandboxed`])
 //! by the same code as on the desktop.
 //!
-//! In the single-threaded build a plugin's calls run on the page's thread,
-//! where they can't be stopped, so the host marks each while it runs, in
-//! the site's localStorage ([`LocalMarks`]): one that never returns hangs
-//! the page, which the user closes, and its mark is still there at the next
-//! start, which switches that plugin off (its rights taken back, as if the
-//! user had). In the threaded build they run on workers, which can't hang
-//! the page, and none is marked. `?safe` in the address starts without
-//! plugins, for when that isn't enough.
+//! `?safe` in the address starts without plugins, for when one keeps the app
+//! from being used.
 
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use eframe::egui;
-use gw_plugin_wasm::{CallMarks, PluginHost, Prepared, WasmPlugin, why};
+use gw_plugin_wasm::{PluginHost, Prepared, WasmPlugin, why};
 use wasm_bindgen_futures::spawn_local;
 
 use super::super::GausswerkApp;
@@ -30,7 +24,7 @@ use super::super::toasts::Notice;
 use super::handling::take_plugins;
 use super::{
     Decided, Installed, Installing, SandboxedPlugins, State, Target, built_in_failed,
-    built_in_path, cant_load, couldnt_start, keys, new_host, not_a_plugin,
+    built_in_path, cant_load, couldnt_start, new_host, not_a_plugin,
 };
 
 /// What a future came to, for the app to act on.
@@ -96,9 +90,6 @@ pub(super) struct Web {
     reading: bool,
     /// The events waiting for that.
     later: Vec<Event>,
-    /// The plugins whose call never returned when the page was last open:
-    /// switched off once they're found.
-    interrupted: Vec<String>,
     /// Started without the plugins kept (`?safe`).
     safe: bool,
 }
@@ -112,7 +103,6 @@ impl Default for Web {
             ctx: egui::Context::default(),
             reading: false,
             later: Vec::new(),
-            interrupted: Vec::new(),
             safe: false,
         }
     }
@@ -158,8 +148,6 @@ impl SandboxedPlugins {
                  They're still kept, and load without it."
                     .into(),
             ));
-        } else {
-            plugins.web.interrupted = LocalMarks::left();
         }
         plugins.web.reading = true;
         spawn_local(async move {
@@ -469,36 +457,9 @@ impl GausswerkApp {
                         plugins.spawn_start_built_in(file, prepared);
                     }
                 }
-                // Switched off as if the user had taken their rights back:
-                // Help → Plugins can allow them again.
-                let interrupted = std::mem::take(&mut plugins.web.interrupted);
-                for prepared in found.iter().filter_map(|(_, p)| p.as_ref().ok()) {
-                    if interrupted.iter().any(|id| id == prepared.id()) {
-                        let approval = self.plugins.approvals.entry(prepared.id().into());
-                        let approval = approval.or_default();
-                        approval.allowed.clear();
-                        approval.refused = Some(keys(prepared.rights()));
-                    }
-                }
                 for (i, prepared) in plugins.add_found(found, &self.plugins.approvals) {
                     plugins.spawn_start(i, prepared, Cause::AtStartUp);
                 }
-                let names: Vec<String> = (plugins.plugins.iter())
-                    .filter(|p| interrupted.contains(&p.id))
-                    .map(|p| p.name.clone())
-                    .collect();
-                for name in names {
-                    log::warn!("switched off {name}: a call into it didn't return");
-                    self.notify(
-                        Notice::Warning,
-                        format!(
-                            "Switched off the plugin {name}: a call into it didn't return when \
-                             the page was last open (it may run forever). Help → Plugins can \
-                             allow it again."
-                        ),
-                    );
-                }
-                let plugins = &mut self.plugins.sandboxed;
                 plugins.web.reading = false;
                 for event in std::mem::take(&mut plugins.web.later) {
                     self.on_sandboxed(event);
@@ -590,52 +551,6 @@ fn safe() -> bool {
     let search = web_sys::window().and_then(|w| w.location().search().ok());
     let params = search.and_then(|s| web_sys::UrlSearchParams::new_with_str(&s).ok());
     params.is_some_and(|p| p.has("safe"))
-}
-
-/// Calls marked in the site's localStorage, a key per plugin with a call
-/// running: it outlasts the page, and setting it doesn't wait. (Another
-/// tab of the app starting while a call runs here would take its mark for
-/// one left: calls are short, so that's rare.)
-pub(super) struct LocalMarks;
-
-impl LocalMarks {
-    const PREFIX: &str = "gausswerk.plugin-call:";
-
-    fn storage() -> Option<web_sys::Storage> {
-        web_sys::window()?.local_storage().ok()?
-    }
-
-    /// The plugins whose marks are left, which are cleared.
-    fn left() -> Vec<String> {
-        let Some(storage) = Self::storage() else {
-            return Vec::new();
-        };
-        let length = storage.length().unwrap_or(0);
-        let keys: Vec<String> = (0..length)
-            .filter_map(|i| storage.key(i).ok().flatten())
-            .filter(|key| key.starts_with(Self::PREFIX))
-            .collect();
-        for key in &keys {
-            let _ = storage.remove_item(key);
-        }
-        keys.iter()
-            .map(|key| key[Self::PREFIX.len()..].to_owned())
-            .collect()
-    }
-}
-
-impl CallMarks for LocalMarks {
-    fn begin(&self, id: &str) {
-        if let Some(storage) = Self::storage() {
-            let _ = storage.set_item(&format!("{}{id}", Self::PREFIX), "");
-        }
-    }
-
-    fn end(&self, id: &str) {
-        if let Some(storage) = Self::storage() {
-            let _ = storage.remove_item(&format!("{}{id}", Self::PREFIX));
-        }
-    }
 }
 
 /// The `plugins` folder of the origin private file system.
@@ -755,7 +670,7 @@ mod storage {
         let handle: FileSystemFileHandle = handle.unchecked_into();
         let stream: FileSystemWritableFileStream =
             wait(handle.create_writable()).await?.unchecked_into();
-        // Copied out of the wasm memory first: in the threaded build it's
+        // Copied out of the wasm memory first: it's
         // shared, which the browser won't write from.
         let bytes = js_sys::Uint8Array::from(bytes);
         wait(stream.write_with_js_u8_array(&bytes).map_err(text)?).await?;

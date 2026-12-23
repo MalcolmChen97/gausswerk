@@ -313,8 +313,8 @@ impl SplatFormat for WasmFormat {
 
     /// The app's `_resolve` isn't used: the plugin fetches files from
     /// `path`'s folder alone (see `files.rs`). The call owns the file: on
-    /// wcmp it's a value ([`crate::call::Call`]), which in the threaded web
-    /// build goes to the plugin's worker for them.
+    /// wcmp it's a value ([`crate::call::Call`]), which on the web goes
+    /// to the plugin's worker for them.
     #[cfg(wcmp)]
     fn read_from(
         &self,

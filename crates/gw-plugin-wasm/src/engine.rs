@@ -13,7 +13,7 @@
 //! background), and so is each call into a component, though a call that
 //! waits on nothing finishes when first polled ([`now`]); and wcmp has no
 //! time or memory limits (the host limits a plugin's memories in its bytes,
-//! `memory.rs`, and marks its calls, `calls.rs`). Neither engine brings
+//! `memory.rs`, and gives up calls over their time, `calls.rs`). Neither engine brings
 //! WASI: `wasi.rs` links the parts Rust's std imports, on both.
 
 /// What a call between the host and a plugin returns when it can fail, either

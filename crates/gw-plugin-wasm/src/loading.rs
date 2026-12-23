@@ -16,23 +16,19 @@ use wasmtime::{Config, Engine};
 
 #[cfg(not(wcmp))]
 use crate::TICK;
-#[cfg(not(web_threads))]
+#[cfg(not(target_arch = "wasm32"))]
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::jobs;
 use crate::bindings::exports::gausswerk::plugin::{
     about, answering, commands, events, menus, panels, sections, tools,
 };
-#[cfg(wcmp)]
-use crate::calls::CallMarks;
 use crate::calls::Calls;
-#[cfg(wcmp)]
-use crate::calls::Marking;
-#[cfg(web_threads)]
+#[cfg(target_arch = "wasm32")]
 use crate::calls::worker::Seed;
 use crate::engine::{HasSelf, Linker, Store};
 use crate::host::State;
-#[cfg(all(wcmp, not(web_threads)))]
+#[cfg(all(wcmp, not(target_arch = "wasm32")))]
 use crate::instance::new_state;
 use crate::manifest::Manifest;
 use crate::registry::Registered;
@@ -83,7 +79,7 @@ pub struct PluginHost {
     linker: Linker<State>,
     /// Shared with the plugins prepared, which link to it when started:
     /// wcmp has no `InstancePre`.
-    #[cfg(all(wcmp, not(web_threads)))]
+    #[cfg(all(wcmp, not(target_arch = "wasm32")))]
     linker: Rc<Linker<State>>,
     limits: Limits,
     /// Where compiled plugins are kept between runs, if anywhere. Not on
@@ -96,9 +92,6 @@ pub struct PluginHost {
         )
     )]
     cache: Option<PathBuf>,
-    /// Where calls are marked while they run, on wcmp, if anywhere.
-    #[cfg(all(wcmp, not(web_threads)))]
-    marks: Option<Rc<dyn CallMarks>>,
 }
 
 impl PluginHost {
@@ -138,38 +131,18 @@ impl PluginHost {
         })
     }
 
-    /// On wcmp: no clock (calls aren't stopped there yet).
+    /// On wcmp: no clock. On the web a call is stopped with its worker
+    /// (`calls/worker.rs`).
     #[cfg(wcmp)]
     pub fn new(limits: Limits) -> crate::engine::Result<Self> {
         let engine = crate::engine::engine()?;
         Ok(Self {
-            #[cfg(not(web_threads))]
+            #[cfg(not(target_arch = "wasm32"))]
             linker: Rc::new(linker(&engine)?),
             engine,
             limits,
             cache: None,
-            #[cfg(not(web_threads))]
-            marks: None,
         })
-    }
-
-    /// Marks each call into a plugin in `marks` while it runs (and the
-    /// calls that ask a plugin what it adds as it starts): a call that never
-    /// returns can't be stopped on the web, and leaves its mark. In the
-    /// threaded web build none is marked: calls run on workers, where one
-    /// that never returns doesn't hang the page.
-    #[cfg(wcmp)]
-    pub fn with_call_marks(self, marks: Rc<dyn CallMarks>) -> Self {
-        #[cfg(web_threads)]
-        {
-            let _ = marks;
-            self
-        }
-        #[cfg(not(web_threads))]
-        Self {
-            marks: Some(marks),
-            ..self
-        }
     }
 
     /// Keeps compiled plugins in `dir` (made when first needed), so a plugin
@@ -342,32 +315,30 @@ impl PluginHost {
         #[cfg(wcmp)]
         let template = Template {
             name: file_name.into_owned(),
-            #[cfg(not(web_threads))]
+            #[cfg(not(target_arch = "wasm32"))]
             id: manifest.id.clone(),
             limits: self.limits,
             jobs: exports
                 .iter()
                 .any(|name| name.starts_with("gausswerk:plugin/jobs@")),
-            #[cfg(not(web_threads))]
+            #[cfg(not(target_arch = "wasm32"))]
             side: crate::side::Key::new(),
-            #[cfg(web_threads)]
+            #[cfg(target_arch = "wasm32")]
             lane: None,
         };
         Ok(Prepared {
             template,
             #[cfg(wcmp)]
             linked: Linked {
-                #[cfg(not(web_threads))]
+                #[cfg(not(target_arch = "wasm32"))]
                 engine: self.engine.clone(),
-                #[cfg(not(web_threads))]
+                #[cfg(not(target_arch = "wasm32"))]
                 linker: Rc::clone(&self.linker),
-                #[cfg(not(web_threads))]
+                #[cfg(not(target_arch = "wasm32"))]
                 component,
-                #[cfg(not(web_threads))]
-                marks: self.marks.clone(),
-                #[cfg(web_threads)]
+                #[cfg(target_arch = "wasm32")]
                 bytes: Arc::new(self.limited(bytes)?),
-                #[cfg(web_threads)]
+                #[cfg(target_arch = "wasm32")]
                 formats: exports
                     .iter()
                     .any(|name| name.starts_with("gausswerk:plugin/formats@")),
@@ -423,21 +394,19 @@ pub struct Prepared {
     sha256: String,
 }
 
-/// What starting a plugin takes on wcmp, besides its [`Template`]: the
-/// engine, the linker and the compiled component.
-#[cfg(all(wcmp, not(web_threads)))]
+/// What starting a plugin takes on wcmp natively, besides its [`Template`]:
+/// the engine, the linker and the compiled component.
+#[cfg(all(wcmp, not(target_arch = "wasm32")))]
 pub(crate) struct Linked {
     engine: wcmp::Engine,
     linker: Rc<Linker<State>>,
     component: wcmp::Component,
-    /// Where its calls are marked while they run, if anywhere.
-    marks: Option<Rc<dyn CallMarks>>,
 }
 
-/// What starting a plugin takes in the threaded web build, besides its
-/// [`Template`]: its workers compile it themselves, as what the page
+/// What starting a plugin takes on the web, besides its [`Template`]: its
+/// workers compile it themselves, as what the page
 /// compiled stays there.
-#[cfg(web_threads)]
+#[cfg(target_arch = "wasm32")]
 pub(crate) struct Linked {
     /// The component, its memories limited.
     bytes: Arc<Vec<u8>>,
@@ -510,7 +479,7 @@ impl Prepared {
 
     /// [`Self::start`], waiting for the browser to instantiate the plugin.
     /// Its calls (asking what it adds, and all later ones) don't wait.
-    #[cfg(all(wcmp, not(web_threads)))]
+    #[cfg(all(wcmp, not(target_arch = "wasm32")))]
     pub async fn start_async(self) -> crate::engine::Result<WasmPlugin> {
         let mut store = Store::new(&self.linked.engine, self.template.state())?;
         let linked = &self.linked;
@@ -528,7 +497,6 @@ impl Prepared {
                 linker: Rc::clone(&linked.linker),
                 component: linked.component.clone(),
                 state: Box::new(move || new_state(&name, &id, limits, jobs)),
-                marking: Marking::new(self.id(), linked.marks.clone()),
             };
             crate::side::start(&self.template.side, source).await;
         }
@@ -538,7 +506,7 @@ impl Prepared {
     /// Starts the plugin on a worker of its own (`calls/worker.rs`), and
     /// waits for what it adds. Its formats and jobs get another
     /// (`lane.rs`).
-    #[cfg(web_threads)]
+    #[cfg(target_arch = "wasm32")]
     pub async fn start_async(mut self) -> crate::engine::Result<WasmPlugin> {
         let seed = Seed {
             bytes: Arc::clone(&self.linked.bytes),
@@ -556,20 +524,20 @@ impl Prepared {
 
     /// The rest of starting, once instantiated: asks the plugin what it
     /// adds, and hands its store to its thread.
-    #[cfg(not(web_threads))]
+    #[cfg(not(target_arch = "wasm32"))]
     fn started(
         self,
         store: Store<State>,
         instance: crate::engine::ComponentInstance,
     ) -> crate::engine::Result<WasmPlugin> {
         let limits = self.template.limits;
-        #[cfg(not(wcmp))]
-        let (running, began) = begin(store, &instance, limits, &self.template)?;
-        #[cfg(wcmp)]
-        let (running, began) = {
-            let marking = Marking::new(self.id(), self.linked.marks.clone());
-            begin(store, &instance, limits, marking)?
-        };
+        let (running, began) = begin(
+            store,
+            &instance,
+            limits,
+            #[cfg(not(wcmp))]
+            &self.template,
+        )?;
         // From here on, its calls are made on its own thread.
         let calls = Calls::start(running, self.template.name.clone())
             .map_err(|e| crate::engine::format_err!("can't start its thread: {e}"))?;
@@ -654,12 +622,7 @@ pub(crate) fn begin(
     instance: &crate::engine::ComponentInstance,
     limits: Limits,
     #[cfg(not(wcmp))] template: &Template,
-    #[cfg(wcmp)] marking: Marking,
 ) -> crate::engine::Result<(Running, Began)> {
-    // Marked while it's asked what it adds (instantiating may wait for
-    // the browser, so it isn't: another plugin may start meanwhile).
-    #[cfg(wcmp)]
-    let marked = marking.begin();
     // Each export is looked up on its own: a component built for the
     // `plugin` world has only menus. (A macro, since each interface's
     // `Guest` is a different type.)
@@ -699,8 +662,6 @@ pub(crate) fn begin(
     if let Err(why) = registering? {
         crate::engine::bail!("its `register` failed: {why}");
     }
-    #[cfg(wcmp)]
-    drop(marked);
     let running = Running {
         store,
         menus,
@@ -710,8 +671,6 @@ pub(crate) fn begin(
         tools,
         events,
         answering,
-        #[cfg(wcmp)]
-        marking,
     };
     let began = Began {
         registered,

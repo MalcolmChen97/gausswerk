@@ -243,11 +243,11 @@ impl HostProgress for State {
     fn report(&mut self, _: Resource<LentProgress>, fraction: f32) -> engine::Result<()> {
         let progress = self.job.progress.as_ref();
         let progress = progress.ok_or_else(|| format_err!("no job is running"))?;
-        #[cfg(web_threads)]
+        #[cfg(target_arch = "wasm32")]
         crate::calls::worker::wanted()?;
         if fraction.is_finite() {
             // Cancelling is checked by the clock natively (see
-            // `Template::run_job`), and in the threaded web build above.
+            // `Template::run_job`), and on the web above.
             let _ = progress.set(fraction.clamp(0.0, 1.0));
         }
         Ok(())
@@ -336,10 +336,9 @@ pub(crate) fn start(
 }
 
 impl Template {
-    /// Runs a job in the plugin's side instance (`side.rs`), with `doc`
-    /// lent to it, or in the threaded build on the plugin's worker for them
-    /// (`lane.rs`). No time limit, as natively; on the page's thread nothing
-    /// can cancel it while it runs, but one on a worker is given up.
+    /// Runs a job on the plugin's worker for them (`lane.rs`), or natively
+    /// in its side instance (`side.rs`), with `doc` lent to it. No time
+    /// limit, as on wasmtime; one cancelled on a worker is given up.
     #[cfg(wcmp)]
     fn run_job(
         &self,

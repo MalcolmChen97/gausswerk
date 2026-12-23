@@ -432,9 +432,8 @@ fn take_job(actions: &mut Vec<ToolAction>) -> Option<Job> {
 }
 
 /// Runs `job` on a thread of its own, as the app does, cancelling it after
-/// `cancel` if given. On wcmp, on this one, where the plugin started, as
-/// the single-threaded web build does: nothing can cancel it there while it
-/// runs.
+/// `cancel` if given. On wcmp, on this one, where the plugin started
+/// (`side/slots.rs`): nothing can cancel it there while it runs.
 fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
     let progress = job.handle.progress().clone();
     #[cfg(wcmp)]
@@ -458,8 +457,8 @@ fn run_job(job: Job, cancel: Option<Duration>) -> Result<JobOutput, JobError> {
 }
 
 /// `f`'s result, run on a thread of its own as the app's loader does. On
-/// wcmp, on this one, as the single-threaded web build does: the plugin's
-/// formats run where it started there (`side.rs`).
+/// wcmp, on this one: the plugin's formats run where it started there
+/// (`side/slots.rs`).
 #[cfg_attr(
     not(wcmp),
     expect(
