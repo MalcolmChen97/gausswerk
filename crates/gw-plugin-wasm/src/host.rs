@@ -1,16 +1,20 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
+mod meshes;
+
 use gw_plugin_api::glam;
 use gw_plugin_api::gw_core::crop::Crop;
 use gw_plugin_api::gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
+use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
 use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatCloud, SplatState, UpAxis};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
 
+pub(crate) use self::meshes::Part;
 use crate::bindings::gausswerk::plugin::host::{
     Host, HostAppEvent, HostDocument, HostLayer, LayerKind, Measurement as WitMeasurement,
     SettingValue, SplatState as States,
@@ -23,7 +27,10 @@ use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
+#[cfg(wire)]
+use crate::job::Reads;
 use crate::mesh::builder::Room;
+use crate::mesh::scene::Catalog;
 use crate::seen::Seen;
 use crate::settings::layer::LayerSettings;
 use crate::tool::ToolState;
@@ -77,6 +84,10 @@ pub(crate) trait Doc {
     fn plugin_data(&self, layer: Option<usize>) -> Option<&PluginData>;
     fn lighting(&self) -> &LightingSettings;
     fn measurements(&self) -> &[Measurement];
+    /// Layer `layer`'s scene, if it holds meshes.
+    fn mesh_scene(&self, layer: usize) -> Option<MeshScene>;
+    /// The primitives each node of layer `layer` places, if it holds meshes.
+    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>>;
 }
 
 /// What a plugin reads of a layer besides its transform.
@@ -177,6 +188,14 @@ impl Doc for Snapshot {
     fn measurements(&self) -> &[Measurement] {
         Snapshot::measurements(self)
     }
+
+    fn mesh_scene(&self, layer: usize) -> Option<MeshScene> {
+        meshes::scene_of(self, layer).cloned()
+    }
+
+    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>> {
+        meshes::nodes_of(self, layer)
+    }
 }
 
 /// What a job reads of a document, copied to a worker apart in the
@@ -207,6 +226,10 @@ struct Facts {
     plugin_data: PluginData,
     lighting: LightingSettings,
     measurements: Vec<Measurement>,
+    /// Per layer, but empty for a job that doesn't read them.
+    scenes: Vec<Option<MeshScene>>,
+    /// Per layer, as [`Doc::nodes`].
+    nodes: Vec<Option<Vec<Vec<Part>>>>,
 }
 
 #[cfg(wire)]
@@ -214,7 +237,7 @@ crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, crop, set
 #[cfg(wire)]
 crate::wire::wire!(struct Facts {
     layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
-    units_per_meter, up_axis, plugin_data, lighting, measurements,
+    units_per_meter, up_axis, plugin_data, lighting, measurements, scenes, nodes,
 });
 #[cfg(wire)]
 crate::wire::wire!(enum UpAxis { 0 PosY, 1 NegY, 2 PosZ, 3 NegZ });
@@ -226,8 +249,10 @@ const SELECTED: u8 = 2;
 
 #[cfg(wire)]
 impl Facts {
-    /// Works out each splat's flags, on this thread.
-    fn of(doc: &Snapshot) -> Self {
+    /// Works out each splat's flags, on this thread; with `meshes`, the
+    /// layers' scenes too.
+    fn of(doc: &Snapshot, meshes: bool) -> Self {
+        let layers = 0..doc.layers().len();
         let flags: Vec<u8> = (0..doc.states().len())
             .map(|i| match doc.is_selectable(i) {
                 true if doc.states()[i].is_selected() => SELECTABLE | SELECTED,
@@ -252,6 +277,11 @@ impl Facts {
             plugin_data: doc.plugin_data().clone(),
             lighting: doc.lighting().clone(),
             measurements: doc.measurements().to_vec(),
+            scenes: match meshes {
+                true => layers.clone().map(|l| doc.mesh_scene(l)).collect(),
+                false => Vec::new(),
+            },
+            nodes: layers.map(|l| doc.nodes(l)).collect(),
         }
     }
 
@@ -261,7 +291,10 @@ impl Facts {
             return Err("a document whose splats and states don't agree".into());
         }
         let layers = self.layers.len();
-        if layers != self.matrices.len() || self.active_layer >= layers.max(1) {
+        if layers != self.matrices.len()
+            || layers != self.nodes.len()
+            || self.active_layer >= layers.max(1)
+        {
             return Err("a document whose layers don't agree".into());
         }
         let mut ordered = self.layer_order.clone();
@@ -279,11 +312,11 @@ impl Facts {
 #[cfg(wire)]
 impl Copied {
     /// Writes what a [`Copied`] of `doc` holds, without a copy of its
-    /// splats; with `sh_rest`, the higher SH coefficients too (else only
-    /// their count).
-    pub(crate) fn put(out: &mut crate::wire::Out, doc: &Snapshot, sh_rest: bool) {
-        crate::wire::put_cloud(out, doc.splats(), sh_rest);
-        out.put(&Facts::of(doc));
+    /// splats: of the higher SH coefficients only their count, and no meshes,
+    /// unless the job `reads` them.
+    pub(crate) fn put(out: &mut crate::wire::Out, doc: &Snapshot, reads: Reads) {
+        crate::wire::put_cloud(out, doc.splats(), reads.sh_rest);
+        out.put(&Facts::of(doc, reads.meshes));
     }
 
     pub(crate) fn get(input: &mut crate::wire::In<'_>) -> crate::wire::Result<Self> {
@@ -361,6 +394,14 @@ impl Doc for Copied {
 
     fn measurements(&self) -> &[Measurement] {
         &self.facts.measurements
+    }
+
+    fn mesh_scene(&self, layer: usize) -> Option<MeshScene> {
+        self.facts.scenes.get(layer)?.clone()
+    }
+
+    fn nodes(&self, layer: usize) -> Option<Vec<Vec<Part>>> {
+        self.facts.nodes.get(layer)?.clone()
     }
 }
 
@@ -507,6 +548,16 @@ impl HostLayer for State {
         with_layer(&layer, |_, facts, _| {
             crate::settings::layer::get(&facts.settings, facts.meshes, &name)
         })
+    }
+
+    fn meshes(&mut self, layer: Resource<LentLayer>) -> engine::Result<Option<Resource<Catalog>>> {
+        if !self.job.reads().meshes {
+            return Ok(None);
+        }
+        let Some(scene) = with_layer(&layer, |doc, _, i| doc.mesh_scene(i))? else {
+            return Ok(None);
+        };
+        Ok(Some(self.table.push(Catalog::new(&scene))?))
     }
 
     // A layer handle names a layer of the lent document: nothing to free.
@@ -744,8 +795,7 @@ impl HostDocument for State {
         start: u32,
         count: u32,
     ) -> engine::Result<Vec<f32>> {
-        // A job that didn't ask for them reads none (see `job-options`).
-        if !self.job.reads_sh_rest() {
+        if !self.job.reads().sh_rest {
             return Ok(Vec::new());
         }
         with_document(|doc| {

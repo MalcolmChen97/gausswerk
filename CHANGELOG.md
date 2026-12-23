@@ -280,6 +280,8 @@ only.
   `set-layer-crop` make and set them. `names::crop_shape` has their shapes.
 - **Layers of meshes**: `editing.add-mesh-layer` adds one of the meshes a plugin builds in a
   `mesh-builder` of its own.
+- **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with
+  `job.set-meshes`), and `set-layer-node-visible` and `set-layer-node-transform` change its nodes.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).

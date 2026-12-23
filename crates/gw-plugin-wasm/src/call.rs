@@ -21,7 +21,7 @@ use crate::engine::{HostResult, Store};
 #[cfg(wire)]
 use crate::host::Copied;
 use crate::host::State;
-use crate::job::Reporting;
+use crate::job::{Reads, Reporting};
 use crate::seen::Seen;
 use crate::side::Side;
 #[cfg(wire)]
@@ -64,8 +64,7 @@ pub(crate) enum Call {
 
 /// The document a job reads.
 pub(crate) struct JobDoc {
-    /// It reads the higher SH coefficients.
-    pub sh_rest: bool,
+    pub reads: Reads,
     pub splats: JobSplats,
 }
 
@@ -220,16 +219,16 @@ mod encodings {
 
     impl Wire for JobDoc {
         fn put(&self, out: &mut Out) {
-            out.put(&self.sh_rest);
+            out.put(&self.reads);
             match &self.splats {
-                JobSplats::Shared(doc) => Copied::put(out, doc, self.sh_rest),
+                JobSplats::Shared(doc) => Copied::put(out, doc, self.reads),
                 JobSplats::Copied(_) => unreachable!("a document crosses once"),
             }
         }
 
         fn get(input: &mut In<'_>) -> WireResult<Self> {
             Ok(Self {
-                sh_rest: input.get()?,
+                reads: input.get()?,
                 splats: JobSplats::Copied(Box::new(Copied::get(input)?)),
             })
         }

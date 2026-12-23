@@ -1,13 +1,22 @@
 //! Layers of meshes: a pyramid built a piece at a time and added where the
-//! camera looks (Add Pyramid).
+//! camera looks (Add Pyramid), and the active layer's parts measured by
+//! reading its meshes, to hide the small ones (Hide Small Parts) or move all
+//! of them apart, in a job that asks for the meshes (Spread Parts).
 
 use gausswerk_plugin::app_control::focus;
-use gausswerk_plugin::editing::{NewLayer, add_mesh_layer};
-use gausswerk_plugin::glam::{Quat, Vec3};
+use gausswerk_plugin::editing::{
+    NewLayer, add_mesh_layer, open_step, set_layer_node_transform, set_layer_node_visible,
+};
+use gausswerk_plugin::glam::{Mat4, Quat, Vec3};
 use gausswerk_plugin::host::SettingValue;
-use gausswerk_plugin::mesh_io::{MeshBuilder, Vertices};
+use gausswerk_plugin::mesh_io::{MeshBuilder, MeshScene, Node, Vertices};
 use gausswerk_plugin::names::layer_setting;
 use gausswerk_plugin::prelude::*;
+
+use crate::chunks;
+
+/// A part under this much of its layer's size is small.
+const SMALL: f32 = 0.05;
 
 /// Adds a pyramid of a tenth of the view's size at the point the camera
 /// looks at, standing on the scene's up, as a new layer whose faces are
@@ -62,13 +71,154 @@ fn pyramid() -> Result<MeshBuilder, String> {
     Ok(scene)
 }
 
-/// Asks for layers that can't be: their errors are the status.
-pub(crate) fn bad_layers() -> Result<(), String> {
+/// A box around points.
+#[derive(Clone, Copy)]
+struct Bounds {
+    min: Vec3,
+    max: Vec3,
+}
+
+impl Bounds {
+    const EMPTY: Self = Self {
+        min: Vec3::INFINITY,
+        max: Vec3::NEG_INFINITY,
+    };
+
+    fn with(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    fn size(&self) -> f32 {
+        (self.max - self.min).length()
+    }
+
+    fn center(&self) -> Vec3 {
+        self.min.midpoint(self.max)
+    }
+}
+
+/// A node that shows a mesh, and the box around it in the layer's space.
+struct Part {
+    node: usize,
+    bounds: Bounds,
+}
+
+/// The active layer's number and its scene.
+fn active_meshes(doc: &Document) -> Result<(u32, MeshScene), String> {
+    let layer = doc.active_layer();
+    let scene = doc.layer(layer).and_then(|l| l.meshes());
+    Ok((
+        layer,
+        scene.ok_or("the active layer has no meshes to read")?,
+    ))
+}
+
+/// Node `node`'s transform relative to the layer.
+fn placed(world: &[f32], node: usize) -> Mat4 {
+    Mat4::from_cols_slice(&world[node * 16..][..16])
+}
+
+/// The parts of `scene` that are shown.
+fn shown_parts(scene: &MeshScene, nodes: &[Node]) -> Vec<Part> {
+    let world = scene.world_transforms();
+    let meshes = scene.meshes();
+    // A hidden node hides those under it, which come after it.
+    let mut shown = scene.visible();
+    for (i, node) in nodes.iter().enumerate() {
+        shown[i] &= node.parent.is_none_or(|parent| shown[parent as usize]);
+    }
+    let bounds = |node: usize, mesh: u32| {
+        let model = placed(&world, node);
+        let mut bounds = Bounds::EMPTY;
+        for (p, info) in (0..).zip(&meshes[mesh as usize].primitives) {
+            for (start, count) in chunks(info.vertex_count) {
+                let vertices = scene.vertices(mesh, p, start, count);
+                for &corner in vertices.positions.as_chunks::<3>().0 {
+                    let at = model.transform_point3(corner.into());
+                    bounds = bounds.with(Bounds { min: at, max: at });
+                }
+            }
+        }
+        bounds
+    };
+    let parts = nodes.iter().enumerate().filter(|&(i, _)| shown[i]);
+    parts
+        .filter_map(|(node, n)| {
+            let bounds = bounds(node, n.mesh?);
+            Some(Part { node, bounds })
+        })
+        .collect()
+}
+
+/// The box around `parts`.
+fn around(parts: &[Part]) -> Bounds {
+    parts
+        .iter()
+        .fold(Bounds::EMPTY, |all, part| all.with(part.bounds))
+}
+
+/// Hides the parts of the active layer that are small next to all of it, as
+/// one undo step.
+pub(crate) fn hide_small(doc: &Document) -> Result<(), String> {
+    let (layer, scene) = active_meshes(doc)?;
+    let nodes = scene.nodes();
+    let parts = shown_parts(&scene, &nodes);
+    let small = around(&parts).size() * SMALL;
+    // Not one with others under it, which would be hidden with it.
+    let holds_others = |node: usize| nodes.iter().any(|n| n.parent == Some(node as u32));
+    let step = open_step("Hide Small Parts")?;
+    let mut hidden = 0;
+    for part in &parts {
+        if part.bounds.size() < small && !holds_others(part.node) {
+            set_layer_node_visible(layer, part.node as u32, false, "Hide Part")?;
+            hidden += 1;
+        }
+    }
+    drop(step);
+    app_control::status(&format!("{hidden} small parts hidden"))
+}
+
+/// Moves the active layer's parts away from its center, each by half its
+/// distance. Run as a job, which has to ask for the meshes.
+pub(crate) fn spread(doc: &Document) -> Result<(), String> {
+    let (layer, scene) = active_meshes(doc)?;
+    let nodes = scene.nodes();
+    let parts = shown_parts(&scene, &nodes);
+    let center = around(&parts).center();
+    let world = scene.world_transforms();
+    // Those under a part move with it.
+    let mut carried = vec![false; nodes.len()];
+    for (i, node) in nodes.iter().enumerate() {
+        carried[i] = node.parent.is_some_and(|parent| {
+            let parent = parent as usize;
+            carried[parent] || nodes[parent].mesh.is_some()
+        });
+    }
+    let mut moved = 0;
+    for part in parts.iter().filter(|part| !carried[part.node]) {
+        let by = Mat4::from_translation((part.bounds.center() - center) * 0.5);
+        let parent = nodes[part.node]
+            .parent
+            .map_or(Mat4::IDENTITY, |parent| placed(&world, parent as usize));
+        let local = parent.inverse() * by * placed(&world, part.node);
+        let node = part.node as u32;
+        set_layer_node_transform(layer, node, &local.to_cols_array(), "Move Part")?;
+        moved += 1;
+    }
+    app_control::status(&format!("{moved} parts moved"))
+}
+
+/// Asks for layers and nodes that can't be: their errors are the status.
+pub(crate) fn bad_layers(doc: &Document) -> Result<(), String> {
     let layer = NewLayer::new("Bad");
     let mut errors = vec![
         add_mesh_layer(&layer, MeshBuilder::new(), false, "Empty"),
         MeshBuilder::new().leave_out("its textures"),
         layer.set_transform((0.0, 0.0, 0.0), (1.0, 0.0, 0.0, 0.0), (1.0, 0.0, 1.0)),
+        set_layer_node_visible(doc.active_layer(), 99, false, "Hide"),
     ];
     layer.set_setting(
         layer_setting::LIGHTING_CAPTURED_LIGHT,

@@ -259,6 +259,31 @@ impl Host for State {
         Ok(change.and_then(|change| self.edit.push_layer_setting(label, layer, change)))
     }
 
+    fn set_layer_node_visible(
+        &mut self,
+        layer: u32,
+        node: u32,
+        visible: bool,
+        label: String,
+    ) -> HostResult {
+        self.node_edit(layer, node, label, |node| {
+            Ok(LayerChange::NodeVisible { node, visible })
+        })
+    }
+
+    fn set_layer_node_transform(
+        &mut self,
+        layer: u32,
+        node: u32,
+        transform: Vec<f32>,
+        label: String,
+    ) -> HostResult {
+        self.node_edit(layer, node, label, |node| {
+            let local = Mat4::from_cols_array(&floats::<16>("transform", &transform)?);
+            Ok(LayerChange::NodeTransform { node, local })
+        })
+    }
+
     fn make_crop_volume(
         &mut self,
         shape: String,
@@ -478,6 +503,27 @@ impl State {
     /// Keeps the edit that sets a part of layer `layer`, if it's there.
     fn change_layer(&mut self, layer: u32, label: String, change: LayerChange) -> HostResult {
         self.layer_edit(layer, label, |layer| {
+            Ok(Edit::ChangeLayer { layer, change })
+        })
+    }
+
+    /// Keeps the edit that sets a part, which `make` makes, of node `node`
+    /// of layer `layer`, if it's there.
+    fn node_edit(
+        &mut self,
+        layer: u32,
+        node: u32,
+        label: String,
+        make: impl FnOnce(usize) -> Result<LayerChange, String>,
+    ) -> HostResult {
+        let nodes = with_document(|doc| doc.nodes(layer as usize).map(|nodes| nodes.len()))?;
+        self.layer_edit(layer, label, |layer| {
+            let nodes = nodes.ok_or_else(|| format!("layer {layer} holds no meshes"))?;
+            let node = node as usize;
+            if node >= nodes {
+                return Err(format!("layer {layer} has no node {node}"));
+            }
+            let change = make(node)?;
             Ok(Edit::ChangeLayer { layer, change })
         })
     }

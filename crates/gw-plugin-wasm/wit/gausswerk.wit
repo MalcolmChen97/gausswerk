@@ -109,6 +109,7 @@ interface types {
 
 interface host {
     use types.{point, vector, quaternion, object-ref};
+    use mesh-io.{mesh-scene};
 
     // What is true of a splat. A deleted splat stays in the document, so
     // indices hold, until the document is saved without it.
@@ -161,6 +162,11 @@ interface host {
         //   lighting.captured-light              number, above 0, splats: how bright their light was
         //   lighting.light-baked                 flag, splats: the light is in their colors already
         setting: func(name: string) -> option<setting-value>;
+        // The meshes it holds, none for a layer of splats: a copy of its
+        // scene as it is now, whose space is the layer's, with its hidden
+        // nodes (`mesh-scene.visible`) and hidden faces too. None in a job
+        // that didn't ask for them (`job-control.job.set-meshes`).
+        meshes: func() -> option<mesh-scene>;
     }
 
     // A volume of a layer's crop, as the outliner lists them: a copy, which
@@ -1123,7 +1129,7 @@ interface mesh-io {
         mesh: option<u32>,
     }
 
-    // A primitive of the scene being written.
+    // A primitive of the scene read.
     record primitive-info {
         // A material's number (see `mesh-scene.materials`).
         material: u32,
@@ -1175,15 +1181,19 @@ interface mesh-io {
         leave-out: func(what: string) -> result<_, string>;
     }
 
-    // The scene being written: the visible mesh layers, a node at the top
-    // for each (with the layer's transform) and the layer's nodes under
-    // it, colors and hidden faces baked in. Numbered as `mesh-builder`
-    // numbers things; an unknown number reads as nothing.
+    // A scene to read: a layer's (`layer.meshes`), or the one a format
+    // writes: the visible mesh layers, a node at the top for each (with the
+    // layer's transform) and the layer's nodes under it, colors and hidden
+    // faces baked in. Numbered as `mesh-builder` numbers things; an unknown
+    // number reads as nothing.
     resource mesh-scene {
         nodes: func() -> list<node>;
         // Each node's transform relative to the scene, with its parents'
         // applied: 16 values per node, as in `node.transform`.
         world-transforms: func() -> list<f32>;
+        // Whether each node is shown, as its eye in the Layers panel says. A
+        // hidden node hides those under it too.
+        visible: func() -> list<bool>;
         meshes: func() -> list<mesh-info>;
         materials: func() -> list<material>;
         texture-count: func() -> u32;
@@ -1256,6 +1266,9 @@ interface job-control {
         // `document.sh-rest`: up to 180 more bytes per splat, copied when it
         // starts. Off at first.
         set-sh-rest: func(on: bool);
+        // Copies the layers' meshes, with their textures, into the job's
+        // document, for `layer.meshes`. Off at first.
+        set-meshes: func(on: bool);
         // Asks to hear when it ends: `answering.answered` is called with the
         // id returned once it has, after its edit and its GPU work are made,
         // whoever started it (a menu item, a panel or a tool). Fails if the
@@ -1416,6 +1429,14 @@ interface editing {
     // layers they're of. Fails for a name the app or the layer doesn't have,
     // or a value of another kind or out of its range.
     set-layer-setting: func(layer: u32, name: string, value: setting-value, label: string) -> result<_, string>;
+    // Shows or hides node `node` of a layer of meshes (its number in
+    // `layer.meshes`), as its eye in the Layers panel does. Fails for a
+    // node that isn't there.
+    set-layer-node-visible: func(layer: u32, node: u32, visible: bool, label: string) -> result<_, string>;
+    // Sets a node's transform relative to its parent (to the layer, at the
+    // top), as `node.transform` has it. Fails for a node that isn't there,
+    // and for a matrix that isn't 16 finite numbers.
+    set-layer-node-transform: func(layer: u32, node: u32, transform: list<f32>, label: string) -> result<_, string>;
     // A crop's volume of `shape` (see `crop-volume.shape`), placed in a
     // layer's space, that keeps what's inside it and is on. Fails as
     // `crop-volume`'s setters do.

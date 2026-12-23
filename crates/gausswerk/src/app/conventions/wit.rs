@@ -200,7 +200,7 @@ fn kebab(camel: &str) -> String {
 /// fails this until sandboxed plugins can make it too, or it says why not.
 #[test]
 fn every_edit_has_its_wit_function() {
-    const MESHES: &str = "plugins can't read the document's meshes yet";
+    const MESHES: &str = "plugins can't change meshes' faces yet";
     const VIEWS: &str = "plugins can't read the saved views and camera paths yet \
         (`sandboxed-plugin-gaps.md`, output)";
     // Each enum, and what its functions' names have before the kind's.
@@ -232,8 +232,6 @@ fn every_edit_has_its_wit_function() {
         ("Edit::SetFaceStates", MESHES),
         ("Edit::SplitOffFaces", MESHES),
         ("Edit::PaintFaces", MESHES),
-        ("LayerChange::NodeVisible", MESHES),
-        ("LayerChange::NodeTransform", MESHES),
         (
             "Edit::RewriteSplats",
             "set-splats covers the selectable splats; no plugin has asked \

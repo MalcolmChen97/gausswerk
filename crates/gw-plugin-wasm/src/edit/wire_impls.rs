@@ -69,7 +69,9 @@ wire!(enum LayerChange {
     5 ContactShadows(settings),
     6 CapturedLight(light),
     7 LightBaked(baked),
-    8 Crop(crop);
+    8 Crop(crop),
+    9 NodeVisible { node, visible },
+    10 NodeTransform { node, local };
     else "`editing` sets no such part"
 });
 wire!(struct Trs { translation, rotation, scale });

@@ -1,5 +1,5 @@
 //! A scene of meshes a plugin reads (`mesh-scene`), numbered as it would have
-//! built it: the one a mesh format writes.
+//! built it: a layer's, or the one a mesh format writes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -19,6 +19,7 @@ use crate::host::{State, span};
 pub struct Catalog {
     nodes: Vec<wit::Node>,
     world: Vec<f32>,
+    visible: Vec<bool>,
     meshes: Vec<Arc<Mesh>>,
     /// Each mesh's primitives' material numbers.
     materials_of: Vec<Vec<u32>>,
@@ -27,7 +28,7 @@ pub struct Catalog {
 }
 
 impl Catalog {
-    pub(super) fn new(scene: &MeshScene) -> Self {
+    pub(crate) fn new(scene: &MeshScene) -> Self {
         let mut catalog = Self {
             nodes: Vec::with_capacity(scene.nodes.len()),
             world: scene
@@ -35,6 +36,7 @@ impl Catalog {
                 .iter()
                 .flat_map(|r| r.matrix.to_cols_array())
                 .collect(),
+            visible: scene.nodes.iter().map(|n| n.visible).collect(),
             meshes: Vec::new(),
             materials_of: Vec::new(),
             materials: Vec::new(),
@@ -161,6 +163,10 @@ impl HostMeshScene for State {
 
     fn world_transforms(&mut self, scene: Resource<Catalog>) -> engine::Result<Vec<f32>> {
         self.with_scene(&scene, |c| c.world.clone())
+    }
+
+    fn visible(&mut self, scene: Resource<Catalog>) -> engine::Result<Vec<bool>> {
+        self.with_scene(&scene, |c| c.visible.clone())
     }
 
     fn meshes(&mut self, scene: Resource<Catalog>) -> engine::Result<Vec<wit::MeshInfo>> {

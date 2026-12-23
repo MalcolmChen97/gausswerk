@@ -72,14 +72,26 @@ pub(crate) struct JobRequest {
     pub name: String,
     job: String,
     input: Vec<u8>,
-    /// Let it read the higher SH coefficients.
-    sh_rest: bool,
+    reads: Reads,
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
     /// What the app said about the scene in the call that asked for it.
     seen: Seen,
 }
+
+/// What a job reads of the document that it has to ask for, as copying it
+/// may take long.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// The higher SH coefficients.
+    pub sh_rest: bool,
+    /// The layers' meshes.
+    pub meshes: bool,
+}
+
+#[cfg(wire)]
+crate::wire::wire!(struct Reads { sh_rest, meshes });
 
 /// What a job asked for: its actions and edits, and the result it handed
 /// back (empty if none).
@@ -117,8 +129,8 @@ pub(crate) struct JobState {
     request: Option<JobRequest>,
     /// Where the running job's progress goes, in a job's own store.
     pub(crate) progress: Option<Reporting>,
-    /// A job's store: whether it asked for the higher SH coefficients.
-    sh_rest: Option<bool>,
+    /// A job's store: what it asked to read.
+    reads: Option<Reads>,
     /// A job's store: the result it handed back (`hand-back`).
     handed: Vec<u8>,
 }
@@ -130,16 +142,19 @@ impl JobState {
             open: false,
             request: None,
             progress: None,
-            sh_rest: None,
+            reads: None,
             handed: Vec::new(),
         }
     }
 
-    /// Whether `document.sh-rest` reads the coefficients: always but in a
-    /// job that didn't ask for them. (The contract gives such a job a
-    /// document without them; its snapshot has them, so they're hidden.)
-    pub(crate) fn reads_sh_rest(&self) -> bool {
-        self.sh_rest != Some(false)
+    /// What `document.sh-rest` and `layer.meshes` read: everything but in a
+    /// job that didn't ask for it. (The contract gives such a job a document
+    /// without it; its snapshot has it, so it's hidden.)
+    pub(crate) fn reads(&self) -> Reads {
+        self.reads.unwrap_or(Reads {
+            sh_rest: true,
+            meshes: true,
+        })
     }
 }
 
@@ -168,7 +183,7 @@ impl Host for State {
                 name,
                 job,
                 input,
-                sh_rest: false,
+                reads: Reads::default(),
                 ended: None,
                 seen: self.seen,
             });
@@ -222,7 +237,12 @@ impl State {
 
 impl HostJob for State {
     fn set_sh_rest(&mut self, _: Resource<AskedJob>, on: bool) -> engine::Result<()> {
-        self.asked_job()?.sh_rest = on;
+        self.asked_job()?.reads.sh_rest = on;
+        Ok(())
+    }
+
+    fn set_meshes(&mut self, _: Resource<AskedJob>, on: bool) -> engine::Result<()> {
+        self.asked_job()?.reads.meshes = on;
         Ok(())
     }
 
@@ -295,7 +315,7 @@ pub(crate) fn run_on(
         return Ok(Err("the plugin has no jobs".into()));
     };
     store.data_mut().job.progress = reporting;
-    store.data_mut().job.sh_rest = Some(doc.sh_rest);
+    store.data_mut().job.reads = Some(doc.reads);
     store.data_mut().seen = seen;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
     let run = || {
@@ -359,7 +379,7 @@ impl Template {
             name,
             job,
             input,
-            sh_rest,
+            reads,
             ended,
             seen,
         } = request;
@@ -368,7 +388,7 @@ impl Template {
             input,
             seen: Box::new(seen),
             doc: crate::call::JobDoc {
-                sh_rest,
+                reads,
                 // A snapshot of the snapshot, which copies nothing.
                 splats: crate::call::JobSplats::Shared(doc.clone()),
             },
@@ -397,7 +417,7 @@ impl Template {
         let run = || -> HostResult<Asked> {
             let mut store = self.store();
             store.data_mut().job.progress = Some(Reporting::To(progress.clone()));
-            store.data_mut().job.sh_rest = Some(request.sh_rest);
+            store.data_mut().job.reads = Some(request.reads);
             store.data_mut().seen = request.seen;
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs

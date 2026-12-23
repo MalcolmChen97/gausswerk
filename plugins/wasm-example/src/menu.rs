@@ -37,7 +37,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 18] = [
+const ITEMS: [(&str, &str, &str, &str); 20] = [
     (
         "faint",
         "Select Faint Splats",
@@ -111,6 +111,18 @@ const ITEMS: [(&str, &str, &str, &str); 18] = [
         "Adds a layer with a pyramid where the camera looks, its faces selected.",
     ),
     (
+        "hide-small",
+        "Hide Small Parts",
+        names::menu::EDIT,
+        "Hides the active mesh layer's parts under a twentieth of its size.",
+    ),
+    (
+        "spread",
+        "Spread Parts",
+        names::menu::EDIT,
+        "Moves the active mesh layer's parts away from its center.",
+    ),
+    (
         "soften",
         "Soften View-Dependent Color",
         names::menu::EDIT,
@@ -149,7 +161,7 @@ const ITEMS: [(&str, &str, &str, &str); 18] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 21] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 22] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -195,6 +207,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 21] = [
         "Bad Layers",
         names::menu::EDIT,
         "Layers of meshes that can't be added.",
+    ),
+    (
+        "spread-without",
+        "Spread Without Meshes",
+        names::menu::EDIT,
+        "Spread Parts in a job that didn't ask for the meshes.",
     ),
     (
         "merge-two",
@@ -337,7 +355,16 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
         "pyramid" => mesh_layers::add_pyramid(doc),
-        "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(),
+        "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(doc),
+        "hide-small" => mesh_layers::hide_small(doc),
+        "spread" => {
+            start_job("Spread Parts", "spread", &[])?.set_meshes(true);
+            Ok(())
+        }
+        "spread-without" if cfg!(feature = "misbehave") => {
+            start_job("Spread Parts", "spread", &[])?;
+            Ok(())
+        }
         "describe" => scene::describe(doc),
         "golden" => scene::golden_hour(),
         "meters" => scene::scale_to_meters(doc),

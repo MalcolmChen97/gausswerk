@@ -46,15 +46,15 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
-| layers | Drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
+| layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
-| mesh-to-splats | Reading a mesh layer; the bake, then merge and refine | design |
+| mesh-to-splats | The bake, then merge and refine | design |
 | splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
-| outer-shell | Mesh geometry; faces (selection, tint preview); rayon | design, slow |
+| outer-shell | Faces (selection, tint preview); rayon | design, slow |
 | output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
 
@@ -119,10 +119,8 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### General as proposed
 
-1. **Mesh layers:** `document.mesh-scene(layer)`, a node's visibility and transform; then
-   faces, hit by strokes and picks, selected, tinted in a preview (new layers are
-   `editing.add-mesh-layer`'s). Users: layers, outer-shell, mesh-to-splats, and the mesh
-   halves of edit-menu, paint, clipboard and level.
+1. **Faces of meshes:** hit by strokes and picks, selected, tinted in a preview. Users:
+   layers, outer-shell, and the mesh halves of edit-menu, paint, clipboard and level.
 2. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
 3. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
@@ -191,4 +189,4 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-Mesh layers and faces: the most plugins for one seam.
+Faces of meshes: the most plugins for one seam.

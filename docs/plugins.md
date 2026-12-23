@@ -1105,7 +1105,7 @@ ones, or a layer's.
   progress and Cancel, in a fresh instance on a snapshot of the document, and returns a
   `job` handle. What the job selects and edits is done when it finishes, as one undo step
   (Select Brightest 10%, and Soften View-Dependent Color in `edits.rs`, whose job reads
-  the higher SH: `set-sh-rest`). To hear when it ends, call the handle's `ask-ended`: it
+  the higher SH: `set-sh-rest`; its copy has no meshes either without `set-meshes`). To hear when it ends, call the handle's `ask-ended`: it
   returns an id, and once the job has ended (its edit and GPU work made) the plugin's
   `answered` gets it, whoever started the job (a menu item, a panel or a tool), and reads
   how it ended with `requests.job-ended` (done, failed or cancelled). What it left out it
@@ -1142,6 +1142,11 @@ ones, or a layer's.
   settings and its crop if they're set. The meshes are built in a `mesh-builder` of the
   plugin's own, with the functions a mesh format's read builds with: Add Pyramid's stands
   where the camera looks.
+- **A layer's meshes** (`mesh_layers.rs`): `layer.meshes` gives the scene a mesh format's
+  write reads, as it is now, with which nodes are shown (`visible`), and
+  `set-layer-node-visible` and `set-layer-node-transform` change a node by its number in it:
+  Hide Small Parts measures every part. A job has to ask for the meshes
+  (`job.set-meshes`), as Spread Parts' does.
 - **Previews** (Crop to Box in `crop_box.rs`, the Layers panel's Opacity in `layers.rs`):
   edits asked for while a preview is open (`open-preview`, a step's handle) are shown rather
   than made, until the tool or panel opens another or makes an edit: the app keeps showing
