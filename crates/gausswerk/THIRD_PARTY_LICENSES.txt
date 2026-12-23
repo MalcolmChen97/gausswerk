@@ -3,17 +3,18 @@ Third-party licenses
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
 Their source is on crates.io (https://crates.io/crates/<name>).
-  MIT License: 460
-  Apache License 2.0: 38
-  Unicode License v3: 19
-  BSD 3-Clause "New" or "Revised" License: 6
-  BSD 2-Clause "Simplified" License: 5
-  Mozilla Public License 2.0: 5
-  Boost Software License 1.0: 2
-  zlib License: 2
-  ISC License: 1
-  SIL Open Font License 1.1: 1
-  Ubuntu Font Licence v1.0: 1
+
+  MIT License
+  Apache License 2.0
+  Unicode License v3
+  BSD 3-Clause "New" or "Revised" License
+  BSD 2-Clause "Simplified" License
+  Mozilla Public License 2.0
+  Boost Software License 1.0
+  zlib License
+  ISC License
+  SIL Open Font License 1.1
+  Ubuntu Font Licence v1.0
 
 
 ======================================================================
@@ -6038,46 +6039,6 @@ SOFTWARE.
 MIT License
 
 Used by:
-  gausswerk 0.8.0
-  gw-cli 0.8.0
-  gw-core 0.8.0
-  gw-io 0.8.0
-  gw-maths 0.8.0
-  gw-plugin-api 0.8.0
-  gw-plugin-example 0.8.0
-  gw-plugin-kit 0.8.0
-  gw-plugin-wasm 0.8.0
-  gw-render 0.8.0
-  gw-session 0.8.0
-  gw-threads 0.8.0
-  gw-op-collision 0.8.0
-  gw-op-decimate 0.8.0
-  gw-op-meshing 0.8.0
-  gw-plugin-align 0.8.0
-  gw-plugin-attributes 0.8.0
-  gw-plugin-capture 0.8.0
-  gw-plugin-clipboard 0.8.0
-  gw-plugin-crop 0.8.0
-  gw-plugin-decimate 0.8.0
-  gw-plugin-edit-menu 0.8.0
-  gw-plugin-fill 0.8.0
-  gw-plugin-formats 0.8.0
-  gw-plugin-lattice 0.8.0
-  gw-plugin-layers 0.8.0
-  gw-plugin-level 0.8.0
-  gw-plugin-lighting 0.8.0
-  gw-plugin-linked 0.8.0
-  gw-plugin-mesh-to-splats 0.8.0
-  gw-plugin-outer-shell 0.8.0
-  gw-plugin-output 0.8.0
-  gw-plugin-paint 0.8.0
-  gw-plugin-primitives 0.8.0
-  gw-plugin-scene 0.8.0
-  gw-plugin-select 0.8.0
-  gw-plugin-similar 0.8.0
-  gw-plugin-splats-to-mesh 0.8.0
-  gw-plugin-transform 0.8.0
-  gw-plugin-view-menu 0.8.0
   accesskit 0.24.1
   accesskit_atspi_common 0.18.1
   accesskit_consumer 0.35.0

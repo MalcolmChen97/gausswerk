@@ -3,6 +3,10 @@
 # `cargo install --locked cargo-about --features cli`; `scripts/sync.sh` remakes
 # the notices with it, and `scripts/check.sh` and CI fail while they're stale.
 #
+# The template (about.hbs) leaves out the workspace's own crates, the ones without
+# a `source`, so that adding one doesn't make the notices stale: LICENSE, which the
+# window shows first, is theirs. It gives no counts either, which include them.
+#
 # Keep `accepted` in step with `deny.toml`.
 
 accepted = [

@@ -3,8 +3,9 @@ Third-party licenses
 
 Gausswerk uses the following crates, grouped by license. Each license's text follows its list of crates.
 Their source is on crates.io (https://crates.io/crates/<name>).
+
 {{#each overview}}
-  {{{name}}}: {{count}}
+  {{{name}}}
 {{/each}}
 
 {{#each licenses}}
@@ -14,7 +15,9 @@ Their source is on crates.io (https://crates.io/crates/<name>).
 
 Used by:
 {{#each used_by}}
+{{#if crate.source}}
   {{crate.name}} {{crate.version}}
+{{/if}}
 {{/each}}
 
 {{{text}}}
