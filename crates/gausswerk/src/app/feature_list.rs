@@ -1,7 +1,7 @@
 //! `docs/features.md`, the list of features for users, made from what the
 //! built-in plugins say of themselves (each `about()`'s `help`, or its
 //! `description`), so it can't fall behind them. `scripts/sync.sh` writes
-//! it, by the test here that otherwise fails while it's stale. Also the ids
+//! it, and so does the test here that finds it stale. Also the ids
 //! of the built-in tools, panels and menu items, which stay.
 
 use std::collections::BTreeSet;
@@ -237,20 +237,23 @@ or open Help → Controls for every shortcut.
     out
 }
 
-/// Checks that `file` (from the repository's root) holds `made`, or with
-/// `GW_SYNC=1`, as `scripts/sync.sh` runs the tests here, writes it.
+/// Checks that `file` (from the repository's root) holds `made`, line endings
+/// aside, and writes it if not. It fails then, so a stale file doesn't get past
+/// CI, but only once: running the tests again passes. `scripts/sync.sh` runs the
+/// tests here with `GW_SYNC=1`, which writes without failing.
 fn keep(file: &str, made: &str) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
         .join(file);
-    if std::env::var_os("GW_SYNC").is_some() {
-        std::fs::write(&path, made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    if kept.replace('\r', "") == made {
         return;
     }
-    let kept = std::fs::read_to_string(&path).unwrap_or_default();
+    std::fs::write(&path, made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
     assert!(
-        kept.replace('\r', "") == made,
-        "{file} isn't what the plugins say of themselves: run scripts/sync.sh"
+        std::env::var_os("GW_SYNC").is_some(),
+        "{file} was out of date and has been remade: commit it with your change (on CI: run \
+         scripts/sync.sh and commit what it changes)"
     );
 }
 

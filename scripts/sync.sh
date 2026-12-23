@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Remakes what the repo keeps that's made from other files, so nobody keeps it
-# by hand:
+# by hand. The tests that make some of them also do when `cargo test` finds one stale, and
+# fail that once; here (`GW_SYNC=1`) they don't.
 # - Each sandboxed plugin built into the app: a `plugins/<name>` whose
 #   Cargo.toml says `built-in = true` under `[package.metadata.gausswerk]`.
 #   Its component goes to `crates/gausswerk/plugins/<name>.wasm`, and beside
@@ -11,7 +12,7 @@
 #   from one rustc to the next.
 # - `crates/gw-plugin-wasm/wit/names.txt`, the names the sandboxed plugins'
 #   contract takes and gives by strings, made from the host's tables by a test of
-#   gw-plugin-wasm's (`src/names.rs`), which otherwise fails while it's stale.
+#   gw-plugin-wasm's (`src/names.rs`).
 #   Before the built-in plugins, whose sources include it.
 # - `crates/gausswerk/built_in_ids.txt`, the ids of the built-in tools, panels and menu
 #   items, which stay: a test of the app's (`src/app/feature_list.rs`) adds new ones, and
@@ -19,8 +20,7 @@
 #   plugins' SDK makes constants of the tools' ids, but it isn't among a built-in plugin's
 #   sources, as a tool more changes none of their components.
 # - `docs/features.md`, the list of features, made from what the built-in plugins say of
-#   themselves by a test of the app's (`src/app/feature_list.rs`), which otherwise fails
-#   while it's stale. After the built-in sandboxed plugins, as they're in it.
+#   themselves by a test of the app's (`src/app/feature_list.rs`). After the built-in sandboxed plugins, as they're in it.
 # - `crates/gausswerk/THIRD_PARTY_LICENSES.txt`, the dependencies' notices the
 #   app shows (cargo about, configured in `about.toml`), when cargo-about is
 #   installed.

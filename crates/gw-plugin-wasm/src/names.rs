@@ -295,18 +295,20 @@ fn made() -> String {
     text
 }
 
-/// `scripts/sync.sh` runs this with `GW_SYNC=1`, which writes the file.
+/// A stale file is remade, and fails this once, so it doesn't get past CI;
+/// `scripts/sync.sh` runs this with `GW_SYNC=1`, which writes without failing.
 #[test]
 fn names_txt_is_made_from_the_hosts_tables() {
     let made = made();
-    if std::env::var_os("GW_SYNC").is_some() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/names.txt");
-        std::fs::write(&path, &made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
+    if NAMES.replace('\r', "") == made {
         return;
     }
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("wit/names.txt");
+    std::fs::write(&path, &made).unwrap_or_else(|e| panic!("writing {}: {e}", path.display()));
     assert!(
-        NAMES.replace('\r', "") == made,
-        "wit/names.txt isn't what the host's tables make: run scripts/sync.sh"
+        std::env::var_os("GW_SYNC").is_some(),
+        "wit/names.txt was out of date and has been remade: run scripts/sync.sh, which rebuilds \
+         the built-in sandboxed plugins it's a source of, and commit both"
     );
 }
 

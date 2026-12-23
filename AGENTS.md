@@ -84,8 +84,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 - Nothing made from other files is kept by hand. A list the code implies is worked out
   from it (a glob, a build script) rather than written beside it. A file a tool makes and
   the repo keeps (the contract's names, the built-in sandboxed plugins, the list of
-  features, the license notices) is remade by `scripts/sync.sh`, and the check that finds it stale says to run
-  it. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
+  features, the license notices) is remade by `scripts/sync.sh`, and the check that finds it
+  stale remakes it and fails once (`feature_list.rs`'s `keep`), or says to run the script
+  where a test can't. Kept by hand is only what takes judgment: CHANGELOG.md, the WIT snapshot taken at a
   release. A change that would add a step to remember adds it to `sync.sh` or a build
   script instead.
 - Keep `gw-plugin-api` small: it holds only what a plugin can't do without the app (traits,
