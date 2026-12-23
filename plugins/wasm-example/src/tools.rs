@@ -13,8 +13,9 @@
 //! (`set-takes`, answered in `command`): Ctrl+Z takes the last point back,
 //! Escape drops them, and Enter or its Apply button keeps the path in the
 //! scene (`add-measurement`), as does picking another tool
-//! (`deactivate`). Box Select 3D is in `box_select.rs` and Set Floor in
-//! `floor.rs`; their calls are passed on from here.
+//! (`deactivate`). Box Select 3D is in `box_select.rs`, Crop to Box in
+//! `crop_box.rs` and Set Floor in `floor.rs`; their calls are passed on from
+//! here.
 
 use std::sync::Mutex;
 
@@ -26,7 +27,7 @@ use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
     pick_surface, redraw, show_gizmo, stroke,
 };
-use crate::{box_select, floor, thousands};
+use crate::{box_select, crop_box, floor, thousands};
 
 /// The Tape Measure's.
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
@@ -120,6 +121,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     *TAPE_TOOL.lock().unwrap() = Some(tape);
 
     box_select::register(app)?;
+    crop_box::register(app)?;
     floor::register(app)?;
     if cfg!(feature = "misbehave") {
         register_mark_test(app)?;
@@ -133,6 +135,7 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
         "band" => band(input),
         "tape" => tape(input),
         box_select::ID => box_select::input(input, doc),
+        crop_box::ID => crop_box::input(input),
         floor::ID => floor::input(input),
         "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
@@ -161,7 +164,10 @@ pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(
     app_control::status(&format!("{n} splats {done}"))
 }
 
-pub(crate) fn command(tool: String, name: String, _doc: &Document) -> Result<(), String> {
+pub(crate) fn command(tool: String, name: String, doc: &Document) -> Result<(), String> {
+    if tool == crop_box::ID && name == names::command::CANCEL {
+        return crop_box::cancel(doc);
+    }
     if tool == floor::ID && name == names::command::CANCEL {
         floor::cancel();
         return redraw();
@@ -219,6 +225,7 @@ pub(crate) fn deactivate(tool: String, _doc: &Document) -> Result<(), String> {
             takes(&tape)?;
         }
         box_select::ID => box_select::deactivate(),
+        crop_box::ID => crop_box::deactivate(),
         _ => {}
     }
     Ok(())
@@ -227,6 +234,10 @@ pub(crate) fn deactivate(tool: String, _doc: &Document) -> Result<(), String> {
 pub(crate) fn options(tool: String, ui: &Ui) -> Result<(), String> {
     if tool == box_select::ID {
         return box_select::options(ui);
+    }
+    if tool == crop_box::ID {
+        crop_box::options(ui);
+        return Ok(());
     }
     if tool != "erase" {
         return Ok(());
@@ -240,7 +251,10 @@ pub(crate) fn options(tool: String, ui: &Ui) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn set_option(tool: String, event: &Event) -> Result<(), String> {
+pub(crate) fn set_option(tool: String, event: &Event, doc: &Document) -> Result<(), String> {
+    if tool == crop_box::ID {
+        return crop_box::set_option(event, doc);
+    }
     if tool == box_select::ID {
         return box_select::set_option(event);
     }
@@ -291,6 +305,9 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result
     if tool == box_select::ID {
         return box_select::picked(pick);
     }
+    if tool == crop_box::ID {
+        return crop_box::picked(pick, doc);
+    }
     if tool == floor::ID {
         return floor::picked(pick);
     }
@@ -316,9 +333,10 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result
     redraw()
 }
 
-pub(crate) fn gizmo_moved(tool: String, drag: &GizmoDrag, _doc: &Document) -> Result<(), String> {
+pub(crate) fn gizmo_moved(tool: String, drag: &GizmoDrag, doc: &Document) -> Result<(), String> {
     match tool.as_str() {
         box_select::ID => box_select::gizmo_moved(drag),
+        crop_box::ID => crop_box::gizmo_moved(drag, doc),
         "marks" => mark_test_gizmo(drag.done()),
         _ => Err(format!("no gizmo for {tool}")),
     }
@@ -361,6 +379,7 @@ pub(crate) fn marks(tool: String, camera: &Camera, painter: &Painter) -> Result<
         "band" => band_marks(&BAND.lock().unwrap(), painter),
         "tape" => tape_marks(&TAPE.lock().unwrap(), painter),
         box_select::ID => box_select::marks(camera, painter),
+        crop_box::ID => crop_box::marks(painter),
         floor::ID => {
             floor::marks(painter);
             Ok(())

@@ -58,7 +58,8 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "Crop",
-        "volumes whose shape is a name, or a `crop` resource",
+        "`crop-volume`s, a resource whose shape is a name: read, changed and handed \
+         back, one keeps the fields later versions add",
     ),
     (
         "CaptureRef",
@@ -248,11 +249,6 @@ fn every_edit_has_its_wit_function() {
             "Edit::SetEnvironment",
             "plugins can't hand over an environment map's pixels yet \
              (`sandboxed-plugin-gaps.md`, lighting)",
-        ),
-        (
-            "LayerChange::Crop",
-            "volumes whose shape is a name, or a `crop` resource \
-             (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")",
         ),
         (
             "LayerChange::Capture",

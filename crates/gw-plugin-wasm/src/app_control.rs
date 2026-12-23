@@ -157,6 +157,7 @@ pub(crate) fn commit_transform(
     delta: &[f32],
     label: String,
 ) -> Result<(), String> {
+    state.edit.check_made("commit-transform")?;
     let finite = delta.iter().all(|v| v.is_finite());
     if delta.len() != 16 || !finite {
         return Err("a transform that isn't 16 finite numbers".into());

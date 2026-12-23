@@ -1,6 +1,7 @@
 //! A job's edits come back from a worker apart (`lane.rs`) as bytes. Only
 //! the kinds `editing` makes cross.
 
+use gw_plugin_api::gw_core::crop::{Crop, CropShape, CropVolume};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
@@ -67,10 +68,14 @@ wire!(enum LayerChange {
     4 Adjust(adjust),
     5 ContactShadows(settings),
     6 CapturedLight(light),
-    7 LightBaked(baked);
+    7 LightBaked(baked),
+    8 Crop(crop);
     else "`editing` sets no such part"
 });
 wire!(struct Trs { translation, rotation, scale });
+wire!(struct Crop { volumes });
+wire!(struct CropVolume { shape, volume, cut, enabled });
+wire!(enum CropShape { 0 Box, 1 Sphere });
 wire!(struct SceneMove { rotation, scale, translation });
 wire!(struct Paint { recolor, color, mode, strength, flatten, set_opacity, opacity });
 wire!(enum PaintMode { 0 Paint, 1 Tint });

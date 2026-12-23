@@ -39,6 +39,8 @@ use crate::{Action, CallError, Instance, app_control, apply_gpu, edit, job};
 pub(crate) struct Reply {
     pub actions: Vec<Action>,
     pub edits: Vec<edit::Labeled>,
+    /// What the preview it opened shows (see `preview.rs`).
+    pub preview: Option<Vec<gw_plugin_api::gw_core::Edit>>,
     pub job: Option<JobRequest>,
     /// What it asked of the app.
     pub requests: Vec<app_control::Request>,
@@ -55,6 +57,7 @@ impl Reply {
         Self {
             actions: edit::take_actions(store),
             edits: edit::take(store),
+            preview: edit::take_preview(store),
             job: job::take(store),
             requests: app_control::take(store),
             asks: crate::requests::take(store),
@@ -238,6 +241,85 @@ impl<K: PartialEq, T> Asking<K, T> {
     }
 }
 
+impl Instance {
+    /// Does the answers that have come, in the order their calls were made.
+    /// They wait while edits can't be made (they'd be dropped), and after
+    /// one that starts a job, which keeps them from being made until it
+    /// ends.
+    ///
+    /// From the frame hook, or from a tool with a preview: that of a tool
+    /// made a command keeps everyone else's edits from being made, the
+    /// hook's too, so the run that ends it would wait for good.
+    pub(crate) fn do_answers(&self, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
+        // A copy of the reference, so `doc` doesn't borrow `ctx`. The
+        // frame's edits are made after it, one after the other, each against
+        // the document as those before it left it.
+        let doc = ctx.document();
+        while ctx.can_edit()
+            && let Some(answer) = self.answers.next()
+        {
+            if answer.run {
+                let failed = answer.reply.as_ref().err();
+                // As the app words a command's failed job.
+                let failed =
+                    failed.map(|e| format!("{} failed; nothing was changed. {e}", answer.from));
+                if let Some(why) = &failed {
+                    ctx.notify(Notice::Error, why.clone());
+                }
+                self.run_answered(&answer.from, failed);
+            }
+            match answer.reply {
+                Ok(reply) if !reply.is_for(doc) => {
+                    log::info!("{}: dropped an answer for a closed document", answer.from);
+                }
+                Ok(mut reply) if answer.one_step => {
+                    self.previews.hear(&answer.from, &mut reply);
+                    let Reply {
+                        actions,
+                        edits,
+                        requests,
+                        base,
+                        ..
+                    } = reply;
+                    let done = edit::outcome(&answer.from, actions, edits);
+                    if let Some(edit::Labeled { label, edit }) = done.edit {
+                        ctx.edit_named(Named {
+                            name: label,
+                            edit,
+                            base,
+                        });
+                    }
+                    if let Some(status) = done.status {
+                        ctx.say(status);
+                    }
+                    // After the edit, as the GPU work is about the
+                    // document it leaves.
+                    for action in done.gpu {
+                        apply_gpu(action, ctx);
+                    }
+                    for request in requests {
+                        app_control::apply(request, ctx);
+                    }
+                }
+                Ok(mut reply) => {
+                    self.previews.hear(&answer.from, &mut reply);
+                    // Asked for by the frame hook, after the answers.
+                    self.keep_asks(&answer.from, &mut reply);
+                    // Set by the panel, next frame.
+                    if self.keep_panel_colors(&answer.from, &mut reply) {
+                        ui.request_repaint();
+                    }
+                    if self.finish(reply, ctx) {
+                        break;
+                    }
+                }
+                Err(_) if answer.run => {}
+                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
+            }
+        }
+    }
+}
+
 /// A plugin's frame hook: does its answers, keeps its settings up to date,
 /// and asks the app for what the plugin's calls requested (GPU work, a
 /// job's end), whoever made them.
@@ -316,77 +398,12 @@ impl FrameHook for WasmFrameHook {
         instance.seen.set(crate::host::Seen {
             active: ctx.active_object(),
         });
-        // A copy of the reference, so `doc` doesn't borrow `ctx`. The
-        // frame's edits are made after it, one after the other, each against
-        // the document as those before it left it.
-        let doc = ctx.document();
         // A finished job's GPU work, before the answers that came while it
         // ran.
         self.take_ended_jobs(ctx);
         let instance = &self.instance;
-        // Answers wait while edits can't be made (they'd be dropped), and
-        // after one that starts a job, which keeps them from being made
-        // until it ends.
-        while ctx.can_edit()
-            && let Some(answer) = instance.answers.next()
-        {
-            if answer.run {
-                let failed = answer.reply.as_ref().err();
-                // As the app words a command's failed job.
-                let failed =
-                    failed.map(|e| format!("{} failed; nothing was changed. {e}", answer.from));
-                if let Some(why) = &failed {
-                    ctx.notify(Notice::Error, why.clone());
-                }
-                instance.run_answered(&answer.from, failed);
-            }
-            match answer.reply {
-                Ok(reply) if !reply.is_for(doc) => {
-                    log::info!("{}: dropped an answer for a closed document", answer.from);
-                }
-                Ok(reply) if answer.one_step => {
-                    let Reply {
-                        actions,
-                        edits,
-                        requests,
-                        base,
-                        ..
-                    } = reply;
-                    let done = edit::outcome(&answer.from, actions, edits);
-                    if let Some(edit::Labeled { label, edit }) = done.edit {
-                        ctx.edit_named(Named {
-                            name: label,
-                            edit,
-                            base,
-                        });
-                    }
-                    if let Some(status) = done.status {
-                        ctx.say(status);
-                    }
-                    // After the edit, as the GPU work is about the
-                    // document it leaves.
-                    for action in done.gpu {
-                        apply_gpu(action, ctx);
-                    }
-                    for request in requests {
-                        app_control::apply(request, ctx);
-                    }
-                }
-                Ok(mut reply) => {
-                    // Asked for below, after the answers.
-                    instance.keep_asks(&answer.from, &mut reply);
-                    // Set by the panel, next frame.
-                    if instance.keep_panel_colors(&answer.from, &mut reply) {
-                        ui.request_repaint();
-                    }
-                    if instance.finish(reply, ctx) {
-                        break;
-                    }
-                }
-                Err(_) if answer.run => {}
-                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
-            }
-        }
+        instance.do_answers(ui, ctx);
+        instance.previews.show_panels(ctx);
         // After the answers, which may have started a job to hear the end of.
         self.ask(ctx);
     }

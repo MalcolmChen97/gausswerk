@@ -46,6 +46,7 @@ mod loading;
 mod menus;
 mod meshes;
 mod panels;
+mod previews;
 mod tools;
 
 const SPLATS: usize = 150_000;

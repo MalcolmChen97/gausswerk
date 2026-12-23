@@ -140,22 +140,19 @@ fn kebab(camel: &str) -> String {
     out
 }
 
-/// The sets in the file's order, each from the table or function the host
-/// takes or gives its names by (the settings from the WIT file, whose
-/// comments list them with their kinds).
-fn made_sets() -> Vec<Set> {
-    use crate::registry::{APPLIES_TO, Command, SUBMENUS, menus, roles, section_groups};
-    let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
-    let menus = names_of(&menus())
-        .into_iter()
-        .chain(
-            SUBMENUS
-                .iter()
-                .map(|(menu, name, _)| format!("{menu}/{name}")),
-        )
-        .collect();
-    // A key named by a symbol or digit takes egui's name for it.
-    let keys = crate::tool::keys::KEYS
+/// The menus, then their submenus after their menu's name.
+fn menu_names() -> Vec<String> {
+    use crate::registry::{SUBMENUS, menus};
+    let submenus = SUBMENUS
+        .iter()
+        .map(|(menu, name, _)| format!("{menu}/{name}"));
+    names_of(&menus()).into_iter().chain(submenus).collect()
+}
+
+/// The keys; one named by a symbol or digit takes egui's name for it as its
+/// identifier.
+fn key_names() -> Vec<(String, Option<String>)> {
+    crate::tool::keys::KEYS
         .iter()
         .map(|&(name, key)| {
             let alias = identifier(name)
@@ -163,7 +160,15 @@ fn made_sets() -> Vec<Set> {
                 .then(|| kebab(&format!("{key:?}")));
             (name.to_string(), alias)
         })
-        .collect();
+        .collect()
+}
+
+/// The sets in the file's order, each from the table or function the host
+/// takes or gives its names by (the settings from the WIT file, whose
+/// comments list them with their kinds).
+fn made_sets() -> Vec<Set> {
+    use crate::registry::{APPLIES_TO, Command, roles, section_groups};
+    let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
     let settings = |of| {
         let listed = crate::settings::listed(of).into_iter();
         listed.map(|(name, _)| name).collect()
@@ -178,7 +183,7 @@ fn made_sets() -> Vec<Set> {
         (
             "menu",
             "A menu or submenu a menu item goes in: `registrar.add-menu-item`.",
-            plain(menus),
+            plain(menu_names()),
         ),
         (
             "section-group",
@@ -198,7 +203,7 @@ fn made_sets() -> Vec<Set> {
         (
             "key",
             "A key a tool hears: `tool.add-key`, `input-event.key`.",
-            keys,
+            key_names(),
         ),
         (
             "command",
@@ -214,6 +219,11 @@ fn made_sets() -> Vec<Set> {
             "interpolation",
             "How a lattice bends: `editing.deform`.",
             plain(names_of(&crate::edit::interpolations())),
+        ),
+        (
+            "crop-shape",
+            "What a crop's volume is before it's placed: `crop-volume.shape`, `editing.make-crop-volume`.",
+            plain(names_of(&crate::edit::crop::shapes())),
         ),
         (
             "notice",

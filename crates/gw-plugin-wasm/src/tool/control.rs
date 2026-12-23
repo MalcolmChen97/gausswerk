@@ -6,9 +6,10 @@ use gw_plugin_api::glam::{self, Mat4, Vec3};
 use gw_plugin_api::gw_core::paint::{Paint, PaintPreview};
 use gw_plugin_kit::plane::{FitError, fit_surface};
 
+use super::stroke::check_shape;
 use super::{
     HitPreview, LentHits, LentPick, NOT_NOW, PickRequest, StrokeRequest, StrokeStep,
-    SurfaceFitHandle, check_shape,
+    SurfaceFitHandle,
 };
 use crate::bindings::gausswerk::plugin::tool_control::{self, GizmoTransform, ScreenShape};
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;

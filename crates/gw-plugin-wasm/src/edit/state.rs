@@ -4,13 +4,14 @@
 
 use std::mem::discriminant;
 
+use gw_plugin_api::gw_core::crop::CropVolume;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
-use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, SplatCloud, Splats as Which};
+use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Preview, SplatCloud, Splats as Which};
 
 use crate::bindings::gausswerk::plugin::editing::HostStep;
 use crate::engine::{self, HostResult, Resource, Store};
 use crate::format::too_large;
-use crate::host::{State, with_document};
+use crate::host::{DOCUMENT, State, with_document};
 use crate::settings::layer::{LayerSettings, is_setting};
 use crate::{Action, measure};
 
@@ -55,6 +56,10 @@ fn bytes(edit: &Edit) -> usize {
             change: LayerChange::Name(name),
             ..
         } => name.len(),
+        Edit::ChangeLayer {
+            change: LayerChange::Crop(Some(crop)),
+            ..
+        } => crop.volumes.len() * size_of::<CropVolume>(),
         Edit::AddMeasurement { measurement } | Edit::ChangeMeasurement { measurement, .. } => {
             measure::bytes(measurement)
         }
@@ -104,8 +109,16 @@ pub struct Step {
 /// The step open in the call under way: its edits are `edits[start..]`.
 struct OpenStep {
     id: u64,
-    label: String,
     start: usize,
+    kind: StepKind,
+}
+
+/// What becomes of a step's edits when it closes.
+enum StepKind {
+    /// They're one edit, with this label.
+    Made(String),
+    /// They're the preview.
+    Shown,
 }
 
 /// A store's part in edits.
@@ -117,6 +130,11 @@ pub(crate) struct EditState {
     /// are made.
     actions: Vec<Action>,
     step: Option<OpenStep>,
+    /// The call is one of a tool's or panel's that may open a preview; set
+    /// with what it's lent (`crate::instance`'s `lending`).
+    pub(crate) may_preview: bool,
+    /// What the call's last preview shows, if it opened one.
+    pub(super) preview: Option<Vec<Edit>>,
     /// Steps opened so far, which numbers the next.
     steps: u64,
     /// Splats the call's `add-layer`s add: indices up to the lent
@@ -134,6 +152,8 @@ impl EditState {
             edits: Vec::new(),
             actions: Vec::new(),
             step: None,
+            may_preview: false,
+            preview: None,
             steps: 0,
             added: 0,
             held: 0,
@@ -156,6 +176,9 @@ impl EditState {
     pub(super) fn push(&mut self, label: String, edit: Edit) -> Result<(), String> {
         self.check_open()?;
         edit.check().map_err(|e| e.to_string())?;
+        if self.previewing() {
+            check_shown(&edit)?;
+        }
         let edit = Labeled { label, edit };
         self.hold(edit.bytes())?;
         if let Edit::AddLayer {
@@ -202,6 +225,37 @@ impl EditState {
 
     /// Opens a step named `label`: the edits from here on are one.
     pub(super) fn open_step(&mut self, label: String) -> Result<u64, String> {
+        self.open(StepKind::Made(label))
+    }
+
+    /// Opens a preview: the edits from here on are shown, not made.
+    pub(super) fn open_preview(&mut self) -> Result<u64, String> {
+        self.check_open()?;
+        if !self.may_preview {
+            return Err(concat!(
+                "a preview can only be opened during a panel's `update` or `handle-moved`, ",
+                "or a tool's `input`, `picked`, `gizmo-moved`, `command` or `set-option`"
+            )
+            .into());
+        }
+        self.open(StepKind::Shown)
+    }
+
+    /// Whether the open step is a preview.
+    fn previewing(&self) -> bool {
+        matches!(&self.step, Some(step) if matches!(step.kind, StepKind::Shown))
+    }
+
+    /// `Err` while a preview is open, for `what`, which the app does itself
+    /// and so can't show.
+    pub(crate) fn check_made(&self, what: &str) -> Result<(), String> {
+        match self.previewing() {
+            true => Err(format!("`{what}` can't be previewed")),
+            false => Ok(()),
+        }
+    }
+
+    fn open(&mut self, kind: StepKind) -> Result<u64, String> {
         self.check_open()?;
         if self.step.is_some() {
             return Err("a step is open already: steps don't nest".into());
@@ -209,27 +263,32 @@ impl EditState {
         self.steps += 1;
         self.step = Some(OpenStep {
             id: self.steps,
-            label,
             start: self.edits.len(),
+            kind,
         });
         Ok(self.steps)
     }
 
-    /// Makes the open step's edits one, named its label, and closes it.
+    /// Makes the open step's edits one, named its label, or the preview,
+    /// and closes it.
     pub(super) fn close_step(&mut self) {
         let Some(step) = self.step.take() else {
             return;
         };
         let parts: Vec<Edit> = self.edits.drain(step.start..).map(|e| e.edit).collect();
+        let label = match step.kind {
+            StepKind::Made(label) => label,
+            StepKind::Shown => {
+                self.preview = Some(parts);
+                return;
+            }
+        };
         let edit = match <[Edit; 1]>::try_from(parts) {
             Ok([one]) => one,
             Err(parts) if parts.is_empty() => return,
             Err(parts) => Edit::Batch(parts),
         };
-        self.edits.push(Labeled {
-            label: step.label,
-            edit,
-        });
+        self.edits.push(Labeled { label, edit });
     }
 
     /// Takes back step `id`'s edits and closes it, if it's the one open.
@@ -371,6 +430,7 @@ pub(crate) fn allowing<R>(
     state.open = true;
     state.edits.clear();
     state.actions.clear();
+    state.preview = None;
     state.step = None;
     state.held = 0;
     state.added = 0;
@@ -382,6 +442,7 @@ pub(crate) fn allowing<R>(
     if !matches!(result, Ok(Ok(_))) {
         state.edits.clear();
         state.actions.clear();
+        state.preview = None;
     }
     result
 }
@@ -391,12 +452,28 @@ pub(crate) fn take_actions(store: &mut Store<State>) -> Vec<Action> {
     std::mem::take(&mut store.data_mut().edit.actions)
 }
 
+/// What the last call's preview shows: none if it opened none, which
+/// leaves the one before.
+pub(crate) fn take_preview(store: &mut Store<State>) -> Option<Vec<Edit>> {
+    store.data_mut().edit.preview.take()
+}
+
 /// The edits the last call asked for.
 pub(crate) fn take(store: &mut Store<State>) -> Vec<Labeled> {
     let state = &mut store.data_mut().edit;
     state.held = 0;
     state.added = 0;
     std::mem::take(&mut state.edits)
+}
+
+/// `Err` if the lent document can't be shown with `edit` made.
+fn check_shown(edit: &Edit) -> Result<(), String> {
+    if !DOCUMENT.is_set() {
+        return Err("the document is only lent during a call".into());
+    }
+    DOCUMENT
+        .with(|doc| Preview::default().add(doc, edit.clone()))
+        .map_err(|e| e.to_string())
 }
 
 /// `edit` is layers' settings alone, one or several.

@@ -261,11 +261,8 @@ pub fn marks(camera: &Camera, painter: &Painter) -> Result<(), String> {
     let Some(placed) = &tool.placed else {
         return Ok(());
     };
-    let corner = |p| apply(placed, p);
     let color = painter.selection_color();
-    for (a, b) in crate::box_edges([-1.0; 3], [1.0; 3]) {
-        scene_line(painter, corner(a), corner(b), 1.5, color)?;
-    }
+    draw_box(painter, placed, color)?;
     let Some((x, y)) = to_pixel(camera, placed.translation) else {
         return Ok(());
     };
@@ -275,6 +272,15 @@ pub fn marks(camera: &Camera, painter: &Painter) -> Result<(), String> {
     ring.set_fill((r, g, b, 0.3))?;
     if let Some(count) = &tool.count {
         painter.text((x + 8.0, y + 8.0), count).set_color(color);
+    }
+    Ok(())
+}
+
+/// The edges of the cube from -1 to 1 placed by `placed`.
+pub fn draw_box(painter: &Painter, placed: &GizmoTransform, color: Rgba) -> Result<(), String> {
+    let corner = |p| apply(placed, p);
+    for (a, b) in crate::box_edges([-1.0; 3], [1.0; 3]) {
+        scene_line(painter, corner(a), corner(b), 1.5, color)?;
     }
     Ok(())
 }

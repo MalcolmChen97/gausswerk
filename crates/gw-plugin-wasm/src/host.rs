@@ -1,6 +1,7 @@
 //! What a plugin's store holds, and the functions the plugin may call back
 //! into: the `host` interface of `wit/gausswerk.wit`.
 
+use gw_plugin_api::gw_core::crop::Crop;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::Measurement;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
@@ -15,6 +16,7 @@ use crate::bindings::gausswerk::plugin::host::{
 };
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::EditState;
+use crate::edit::crop::CropVolumeCopy;
 use crate::engine;
 use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
@@ -97,8 +99,7 @@ pub(crate) struct LayerFacts {
     pub meshes: bool,
     pub visible: bool,
     pub removed: bool,
-    /// It has a crop that is on.
-    pub cropped: bool,
+    pub crop: Option<Crop>,
     pub settings: LayerSettings,
     pub plugin_data: PluginData,
 }
@@ -112,7 +113,7 @@ fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
             meshes: matches!(l.content, LayerContent::Mesh(_)),
             visible: l.visible,
             removed: l.removed,
-            cropped: l.crop.as_ref().is_some_and(|c| c.is_on()),
+            crop: l.crop.clone(),
             settings: LayerSettings::of(l),
             plugin_data: l.plugin_data.clone(),
         })
@@ -222,7 +223,7 @@ struct Facts {
 }
 
 #[cfg(wire)]
-crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, cropped, settings, plugin_data });
+crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, crop, settings, plugin_data });
 #[cfg(wire)]
 crate::wire::wire!(struct Facts {
     layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
@@ -497,7 +498,18 @@ impl HostLayer for State {
     }
 
     fn cropped(&mut self, layer: Resource<LentLayer>) -> engine::Result<bool> {
-        with_layer(&layer, |_, facts, _| facts.cropped)
+        with_layer(&layer, |_, facts, _| facts.crop.is_some_and(|c| c.is_on()))
+    }
+
+    fn crop(
+        &mut self,
+        layer: Resource<LentLayer>,
+    ) -> engine::Result<Vec<Resource<CropVolumeCopy>>> {
+        let crop = with_layer(&layer, |_, facts, _| facts.crop)?;
+        let volumes = crop.into_iter().flat_map(|c| c.volumes);
+        volumes
+            .map(|v| Ok(self.table.push(CropVolumeCopy(v))?))
+            .collect()
     }
 
     fn setting(

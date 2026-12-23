@@ -126,7 +126,10 @@ impl Instance {
             };
             lending(
                 store,
-                |state| state.view.handle_drag = Some(drag),
+                |state| {
+                    state.view.handle_drag = Some(drag);
+                    state.edit.may_preview = true;
+                },
                 |store| {
                     allowing(store, |store| {
                         let drag = Resource::new_borrow(0);

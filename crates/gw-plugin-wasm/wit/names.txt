@@ -115,6 +115,10 @@ tint
 smooth
 linear
 
+[crop-shape] What a crop's volume is before it's placed: `crop-volume.shape`, `editing.make-crop-volume`.
+box
+sphere
+
 [notice] How a notice looks: `app-control.notify`.
 done
 info

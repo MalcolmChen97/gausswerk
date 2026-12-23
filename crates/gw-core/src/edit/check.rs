@@ -2,6 +2,7 @@
 //! and in range, and its lists as long as they should be.
 
 use super::{Edit, EditError, LayerChange, lists};
+use crate::crop::CropVolume;
 use crate::merge;
 use crate::scene_setup::SceneMove;
 
@@ -95,6 +96,12 @@ impl LayerChange {
                 light.is_finite() && *light > 0.0,
                 "a layer's captured light must be above 0",
             ),
+            Self::Crop(crop) => ensure(
+                crop.iter()
+                    .flat_map(|c| &c.volumes)
+                    .all(CropVolume::is_valid),
+                "a crop volume must be finite, with no scale of zero",
+            ),
             Self::NodeTransform { local, .. } => {
                 ensure(local.is_finite(), "a node's transform must be finite")
             }
@@ -103,7 +110,6 @@ impl LayerChange {
             | Self::ContactShadows(_)
             | Self::Relit(_)
             | Self::LightBaked(_)
-            | Self::Crop(_)
             | Self::Capture(_)
             | Self::LostCapture(_)
             | Self::NodeVisible { .. } => Ok(()),

@@ -114,6 +114,7 @@ mod mesh;
 mod names;
 mod object;
 mod panel;
+mod preview;
 mod registry;
 mod requests;
 mod rights;
@@ -185,6 +186,7 @@ mod bindings {
             "gausswerk:plugin/host.document": crate::host::LentDocument,
             "gausswerk:plugin/host.layer": crate::host::LentLayer,
             "gausswerk:plugin/host.app-event": crate::host::LentAppEvent,
+            "gausswerk:plugin/host.crop-volume": crate::edit::crop::CropVolumeCopy,
             "gausswerk:plugin/registry.registrar": crate::registry::Registrar,
             "gausswerk:plugin/registry.menu-item": crate::registry::MenuItemHandle,
             "gausswerk:plugin/registry.panel": crate::registry::PanelHandle,

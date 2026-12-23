@@ -270,6 +270,11 @@ only.
   part in the lighting (`color.hue`, `lighting.captured-light`, ...; the WIT file lists them),
   and `editing.set-layer-setting` sets one, those with one label in a row one undo step. The
   SDK's `names::layer_setting` has the names, as `names::setting` has the scene's.
+- **Previews**: a tool or a panel shows edits without making them (`editing.open-preview`),
+  such as a move of the selection, a layer's color or a crop while a gizmo or a slider is
+  dragged, until it makes them or shows others.
+- **Layers' crops**: a layer's `crop` reads its volumes, and `editing.make-crop-volume` and
+  `set-layer-crop` make and set them. `names::crop_shape` has their shapes.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).

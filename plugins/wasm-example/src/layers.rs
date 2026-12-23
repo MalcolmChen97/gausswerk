@@ -3,12 +3,26 @@
 //! edits of a whole layer: Up and Down (`move-layer`), Merge Down
 //! (`merge-layer`, into the layer below when both hold splats or both
 //! meshes), Apply Crop (`apply-crop`, shown for a layer whose crop is on,
-//! `layer.cropped`) and Remove (`remove-layer`). Its view is asked for
+//! `layer.cropped`) and Remove (`remove-layer`); and a slider for the active
+//! layer's opacity, previewed while it's dragged (`open-preview`) and set
+//! once it's let go. Its view is asked for
 //! again after every edit, undo included, so it keeps up without hearing
 //! events.
 
-use gausswerk_plugin::editing::{apply_crop, merge_layer, move_layer, remove_layer};
+use std::sync::Mutex;
+
+use gausswerk_plugin::editing::{
+    apply_crop, merge_layer, move_layer, open_preview, open_step, remove_layer, set_layer_setting,
+};
+use gausswerk_plugin::host::SettingValue;
+use gausswerk_plugin::names::layer_setting::COLOR_OPACITY;
 use gausswerk_plugin::prelude::*;
+
+const OPACITY: &str = "opacity";
+
+/// The opacity the slider is dragged to, which the layer hasn't until it's
+/// let go.
+static DRAGGED: Mutex<Option<f64>> = Mutex::new(None);
 
 /// The layers still there, top first: each one's index and what it is.
 fn shown(doc: &Document) -> Vec<(u32, Layer)> {
@@ -51,6 +65,12 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     }
     if shown.is_empty() {
         ui.text("No layers");
+        return Ok(());
+    }
+    let setting = doc.layer(active).and_then(|l| l.setting(COLOR_OPACITY));
+    if let Some(SettingValue::Number(opacity)) = setting {
+        let shown = DRAGGED.lock().unwrap().unwrap_or(opacity.into());
+        ui.slider(OPACITY, "Opacity", shown, 0.01, 1.0);
     }
     Ok(())
 }
@@ -58,6 +78,9 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
 /// Makes the edit a button names (`up:3`: move layer 3 up), worked out
 /// against the order the document has now, which the view showed.
 pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
+    if event.id() == OPACITY {
+        return set_opacity(event, doc.active_layer());
+    }
     if !event.clicked() {
         return Ok(());
     }
@@ -80,5 +103,20 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
         ("remove", ..) => remove_layer(layer, &format!("Remove {name}"))?,
         _ => return Err(format!("can't {what} {name}")),
     }
+    Ok(())
+}
+
+/// Shows `layer` as opaque as the slider says, or makes it so once it's let
+/// go: the same edit, in a preview or in a step.
+fn set_opacity(event: &Event, layer: u32) -> Result<(), String> {
+    let opacity = event.number().ok_or("not a number")?;
+    let done = event.done();
+    let _step = match done {
+        true => open_step("Layer Opacity")?,
+        false => open_preview()?,
+    };
+    let value = SettingValue::Number(opacity as f32);
+    set_layer_setting(layer, COLOR_OPACITY, &value, "Layer Opacity")?;
+    *DRAGGED.lock().unwrap() = (!done).then_some(opacity);
     Ok(())
 }

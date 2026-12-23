@@ -39,6 +39,10 @@ impl Instance {
             let Running { store, tools, .. } = running;
             let tools = tools.as_ref().expect(NO_TOOLS);
             store.data_mut().tool.gizmo_dragged = dragged;
+            let lend = |state: &mut State| {
+                lend(state);
+                state.edit.may_preview = true;
+            };
             let response = lending(store, lend, |store| {
                 allowing_tool(store, |store| call(store, tools, doc))
             })?;
@@ -275,6 +279,7 @@ impl Instance {
             Ok(done.map(|()| Reply {
                 actions: crate::edit::take_actions(store),
                 edits: crate::edit::take(store),
+                preview: None,
                 job: None,
                 requests: crate::app_control::take(store),
                 asks: Vec::new(),

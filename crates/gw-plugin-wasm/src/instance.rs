@@ -297,6 +297,7 @@ pub(crate) struct Instance {
     /// context they're set with. Set by the frame hook, the hook's would
     /// stay.
     pub(crate) panel_colors: RefCell<BTreeMap<String, Option<ShaderColors>>>,
+    pub(crate) previews: crate::preview::Previews,
 }
 
 /// A started component's store and the exports called on it, on its
@@ -540,7 +541,10 @@ impl Instance {
             let panels = panels.as_ref().expect(NO_PANELS);
             lending(
                 store,
-                |state| state.ui.lend(Some(event)),
+                |state| {
+                    state.ui.lend(Some(event));
+                    state.edit.may_preview = true;
+                },
                 |store| {
                     allowing(store, |store| {
                         let event = Resource::new_borrow(0);
@@ -749,17 +753,21 @@ impl Instance {
     }
 
     /// Hands those left answers that have come to the frame hook, for their
-    /// edits: the rest of what they say (marks, a stroke, picks, a gizmo)
-    /// is for a tool no longer active, and dropped.
+    /// edits: the rest of what they say (marks, a stroke, picks, a gizmo, a
+    /// preview) is for a tool no longer active, and dropped.
     pub(crate) fn adopt_left_answers(&self) {
         self.left.borrow_mut().retain(|(name, pending)| {
             let Some(answer) = pending.try_take() else {
                 return true;
             };
             // What it asked the GPU for too: the frame hook asks for it.
+            let reply = answer.map(|r| Reply {
+                preview: None,
+                ..r.reply
+            });
             self.answers.send(Answer {
                 from: name.clone(),
-                reply: answer.map(|r| r.reply).map_err(CallError::Plugin),
+                reply: reply.map_err(CallError::Plugin),
                 one_step: false,
                 run: false,
             });
@@ -859,6 +867,7 @@ fn lending<R>(
     state.tool.drag = None;
     state.view.handle_drag = None;
     state.ui.lend(None);
+    state.edit.may_preview = false;
     state.event = None;
     result
 }
@@ -901,6 +910,7 @@ fn painting(
 /// unmade.
 pub(crate) fn discard(store: &mut Store<State>) {
     crate::edit::take(store);
+    crate::edit::take_preview(store);
     crate::job::take(store);
     crate::tool::take(store);
     crate::app_control::take(store);

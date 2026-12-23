@@ -253,6 +253,7 @@ impl Panel for WasmPanel {
             return;
         }
         self.show_colors(ctx);
+        self.instance.previews.panel_shown(&self.title);
         self.refresh(ui, ctx.document());
         self.refresh_action(ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
@@ -345,6 +346,8 @@ impl Panel for WasmPanel {
             self.dragging = None;
             return false;
         }
+        // Closed too: its handles show then.
+        self.instance.previews.panel_shown(&self.title);
         let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),

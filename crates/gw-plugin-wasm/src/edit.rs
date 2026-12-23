@@ -15,6 +15,7 @@
 //! made, and the app says why.
 
 mod checks;
+pub(crate) mod crop;
 pub(crate) mod paint;
 pub(crate) mod state;
 #[cfg(wire)]
@@ -22,6 +23,7 @@ mod wire_impls;
 
 use gw_plugin_api::Message;
 use gw_plugin_api::glam::Mat4;
+use gw_plugin_api::gw_core::crop::{Crop, CropVolume};
 use gw_plugin_api::gw_core::lattice::{Interpolation, Lattice};
 use gw_plugin_api::gw_core::scene_setup::SceneMove;
 use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Splats as Which, Trs, UpAxis};
@@ -29,9 +31,10 @@ use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, Splats as Which, Trs, 
 use self::checks::{
     check_sh, checked, floats, into_cloud, rotation_from, rows_within, vector, within,
 };
+use self::crop::CropVolumeCopy;
 use self::paint::PaintSettings;
 use self::state::Step;
-pub(crate) use self::state::{EditState, Labeled, allowing, take, take_actions};
+pub(crate) use self::state::{EditState, Labeled, allowing, take, take_actions, take_preview};
 use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
 use crate::bindings::gausswerk::plugin::selecting;
@@ -39,7 +42,7 @@ use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{
     Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
-use crate::engine::{HostResult, Resource};
+use crate::engine::{self, HostResult, Resource};
 use crate::host::{State, with_document};
 use crate::registry::named;
 use crate::{Action, Shader};
@@ -58,6 +61,13 @@ pub(crate) fn interpolations() -> [(&'static str, Interpolation); 2] {
 impl Host for State {
     fn open_step(&mut self, label: String) -> HostResult<Resource<Step>> {
         Ok(match self.edit.open_step(label) {
+            Ok(id) => Ok(self.table.push(Step { id })?),
+            Err(e) => Err(e),
+        })
+    }
+
+    fn open_preview(&mut self) -> HostResult<Resource<Step>> {
+        Ok(match self.edit.open_preview() {
             Ok(id) => Ok(self.table.push(Step { id })?),
             Err(e) => Err(e),
         })
@@ -233,6 +243,42 @@ impl Host for State {
         Ok(change.and_then(|change| self.edit.push_layer_setting(label, layer, change)))
     }
 
+    fn make_crop_volume(
+        &mut self,
+        shape: String,
+        translation: Vector,
+        rotation: Quaternion,
+        scale: Vector,
+    ) -> HostResult<Resource<CropVolumeCopy>> {
+        Ok(match crop::volume(&shape, translation, rotation, scale) {
+            Ok(volume) => Ok(self.table.push(CropVolumeCopy(volume))?),
+            Err(e) => Err(e),
+        })
+    }
+
+    fn set_layer_crop(
+        &mut self,
+        layer: u32,
+        volumes: Vec<Resource<CropVolumeCopy>>,
+        label: String,
+    ) -> HostResult {
+        let volumes: Vec<CropVolume> = volumes
+            .iter()
+            .map(|volume| Ok(self.table.get(volume)?.0))
+            .collect::<engine::Result<_>>()?;
+        if with_document(|doc| {
+            doc.layer_facts()
+                .get(layer as usize)
+                .is_some_and(|l| l.meshes)
+        })? {
+            return Ok(Err(format!(
+                "layer {layer} holds meshes, which have no crop"
+            )));
+        }
+        let crop = (!volumes.is_empty()).then_some(Crop { volumes });
+        self.change_layer(layer, label, LayerChange::Crop(crop))
+    }
+
     fn apply_crop(&mut self, layer: u32, label: String) -> HostResult {
         self.layer_edit(layer, label, |layer| Ok(Edit::ApplyCrop { layer }))
     }
@@ -379,6 +425,9 @@ impl selecting::Host for State {
         mode: WitMode,
         label: String,
     ) -> HostResult {
+        if let Err(why) = self.edit.check_made("select-by-filter") {
+            return Ok(Err(why));
+        }
         let shader = self.table.get(&filter)?.clone();
         let bytes = shader.source.len() + label.len();
         let action = Action::SelectByFilter(shader, mode.into(), label);

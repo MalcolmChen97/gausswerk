@@ -4,7 +4,7 @@ use glam::{Quat, Vec3};
 
 use super::*;
 use crate::capture::{Capture, CaptureRef, LostCapture};
-use crate::crop::{Crop, CropShape};
+use crate::crop::{Crop, CropShape, CropVolume};
 use crate::faces::FaceFlag;
 use crate::lattice::Interpolation;
 use crate::mesh::{Material, Mesh, Primitive};
@@ -842,6 +842,16 @@ fn values_no_document_could_take_are_told_without_one() {
         Edit::ChangeLayer {
             layer: 0,
             change: LayerChange::Name(" ".into()),
+        },
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Crop(Some(Crop::new(CropVolume {
+                volume: Trs {
+                    scale: Vec3::X,
+                    ..Trs::IDENTITY
+                },
+                ..CropVolume::around(CropShape::Box, Vec3::ZERO, Vec3::ONE)
+            }))),
         },
         Edit::MergeSplats {
             splats: vec![3, 1, 3],

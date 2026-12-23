@@ -1114,7 +1114,8 @@ ones, or a layer's.
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name` and `-transform`,
   `set-layer-setting` (its color and lighting by name, read with the layer's `setting`),
-  `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
+  `remove-`, `duplicate-`, `move-` and `merge-layer`, `set-layer-crop` (its volumes, read with
+  the layer's `crop` and made with `make-crop-volume`), `apply-crop`, `reduce-sh`,
   `move-scene`, `set-units`, `set-up-axis`, `set-setting` (the lighting by name, read with the
   document's `setting`; settings with one label in a row are one undo step, a layer's too, as Golden
   Hour's in `scene.rs`, and the SDK's `names::setting` and `names::layer_setting` have the
@@ -1129,6 +1130,15 @@ ones, or a layer's.
   `cancel` takes its edits back. The Layers panel lists the layers as the app's Layers
   panel orders them (the document's `layer-order`, which `move-layer` goes by) and offers
   Apply Crop where a crop is on (the layer's `cropped`).
+- **Previews** (Crop to Box in `crop_box.rs`, the Layers panel's Opacity in `layers.rs`):
+  edits asked for while a preview is open (`open-preview`, a step's handle) are shown rather
+  than made, until the tool or panel opens another or makes an edit: the app keeps showing
+  them, where a compiled-in plugin calls `ctx.preview` each frame. So a drag is one function,
+  asking for its edits in a preview while it lasts and in a step once it's done
+  (`event.done`, `gizmo-drag.done`), and a command's is its preview's too, run by its main
+  action. A preview closed without edits shows nothing, as Crop to Box's Cancel does. It
+  can show what `ctx.preview` can: moves and bends of the selection, layers' settings and
+  crops, the lighting. Any other edit fails while it's open.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `clear-splat-colors`, `set-tool`, `set-active-layer`, `set-active-object`,
   `move-camera`), done once the call returns. `set-tool` takes the id of one of the plugin's own tools, or another plugin's

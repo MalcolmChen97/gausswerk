@@ -108,7 +108,7 @@ interface types {
 }
 
 interface host {
-    use types.{point, object-ref};
+    use types.{point, vector, quaternion, object-ref};
 
     // What is true of a splat. A deleted splat stays in the document, so
     // indices hold, until the document is saved without it.
@@ -142,6 +142,10 @@ interface host {
         transform: func() -> list<f32>;
         // It has a crop that is on: what `editing.apply-crop` would apply.
         cropped: func() -> bool;
+        // The volumes of its crop, none without one. A splat is kept if
+        // it's inside one of the volumes that keep (or there are none) and
+        // outside every one that cuts, counting those that are on.
+        crop: func() -> list<crop-volume>;
         // The layer's setting `name`, none for a name the app doesn't have
         // or one of splat layers on a layer of meshes. Names are checked
         // when called, as `document.setting`'s. Each with its kind and, for
@@ -157,6 +161,31 @@ interface host {
         //   lighting.captured-light              number, above 0, splats: how bright their light was
         //   lighting.light-baked                 flag, splats: the light is in their colors already
         setting: func(name: string) -> option<setting-value>;
+    }
+
+    // A volume of a layer's crop, as the outliner lists them: a copy, which
+    // changes the scene only once it's handed to `editing.set-layer-crop`.
+    // Hand back those `layer.crop` gave, changed, rather than new ones like
+    // them: what a later version adds to a volume stays with it.
+    resource crop-volume {
+        // What it is before it's placed: "box", the cube from -1 to 1, or
+        // "sphere", the ball of radius 1. More may come.
+        shape: func() -> string;
+        // Where it is in the layer's space: scaled (so by half its size),
+        // then turned, then moved.
+        translation: func() -> vector;
+        rotation: func() -> quaternion;
+        scale: func() -> vector;
+        // Cuts away what's inside it instead of keeping it.
+        cut: func() -> bool;
+        // Off, it's kept with the layer but cuts nothing.
+        enabled: func() -> bool;
+        // Fails for a shape the app doesn't have.
+        set-shape: func(shape: string) -> result<_, string>;
+        // Fails for values that aren't finite, or a rotation or scale of zero.
+        set-placement: func(translation: vector, rotation: quaternion, scale: vector) -> result<_, string>;
+        set-cut: func(on: bool);
+        set-enabled: func(on: bool);
     }
 
     // A measurement kept in the scene, as the Measurements section lists
@@ -1252,7 +1281,7 @@ interface jobs {
 interface editing {
     use splat-io.{splats};
     use types.{point, vector, quaternion, rgb, splat-set};
-    use host.{measurement, setting-value};
+    use host.{crop-volume, measurement, setting-value};
 
     enum state-change {
         // Gone from the scene and from saved files; undo brings it back.
@@ -1319,6 +1348,13 @@ interface editing {
     // layers they're of. Fails for a name the app or the layer doesn't have,
     // or a value of another kind or out of its range.
     set-layer-setting: func(layer: u32, name: string, value: setting-value, label: string) -> result<_, string>;
+    // A crop's volume of `shape` (see `crop-volume.shape`), placed in a
+    // layer's space, that keeps what's inside it and is on. Fails as
+    // `crop-volume`'s setters do.
+    make-crop-volume: func(shape: string, translation: vector, rotation: quaternion, scale: vector) -> result<crop-volume, string>;
+    // Sets a splat layer's crop to `volumes` (none: no crop), which hides
+    // what it leaves out everywhere until it's changed or applied.
+    set-layer-crop: func(layer: u32, volumes: list<borrow<crop-volume>>, label: string) -> result<_, string>;
     // Deletes the splats a splat layer's crop leaves out.
     apply-crop: func(layer: u32, label: string) -> result<_, string>;
     // Keeps the first `keep` SH bands (0 to 3) of a splat layer's splats.
@@ -1360,6 +1396,27 @@ interface editing {
     // a handle kept past the call does nothing. Fails while another is open
     // (steps don't nest) or outside the calls that may edit.
     open-step: func(label: string) -> result<step, string>;
+    // Opens a step whose edits are shown in the viewport rather than made:
+    // the preview of the tool or panel called, in place of its last one. The
+    // handle is `open-step`'s, so a drag is one function: the same edits in a
+    // preview while it lasts, and in a step once it's done. Closed without
+    // edits, it shows nothing; cancelled, it leaves the last preview.
+    //
+    // It shows until the tool or panel opens another or makes an edit; a
+    // tool's while it's the active one, a panel's while it's open (a
+    // section's while it applies to the active object). It also goes once
+    // the document changed so that its edits can't be made any more (an undo
+    // took their layer away). While that of a tool made a command shows,
+    // only that tool changes the scene, until it's applied or cancelled.
+    //
+    // It can show moves and bends of the selection (`move-selection`,
+    // `deform`), what's set of a layer (`set-layer-crop`,
+    // `set-layer-transform`, `set-layer-setting`, ...) and the scene's
+    // settings (`set-setting`): any other edit fails while it's open, as do
+    // `commit-transform` and `select-by-filter`. Fails while a step is open,
+    // and outside `panels.update`, `sections.handle-moved` and a tool's
+    // `input`, `picked`, `gizmo-moved`, `command` and `set-option`.
+    open-preview: func() -> result<step, string>;
     // Moves the selected splats (or, with none selected, the active layer)
     // by `delta`, a 4x4 matrix column by column in the scene's space; with
     // `soft`, what's within that distance of the selection too, less the

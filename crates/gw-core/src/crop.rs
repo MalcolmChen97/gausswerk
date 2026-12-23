@@ -62,6 +62,22 @@ impl CropVolume {
         }
     }
 
+    /// Whether an edit can keep it: finite, with a scale it can be divided by.
+    /// That may be under a transform's least
+    /// ([`crate::transform::MIN_SCALE`]): one around a flat layer is as
+    /// thin as that, and half its size is a volume too.
+    pub fn is_valid(&self) -> bool {
+        let Trs {
+            translation,
+            rotation,
+            scale,
+        } = self.volume;
+        translation.is_finite()
+            && rotation.is_finite()
+            && scale.is_finite()
+            && scale.recip().is_finite()
+    }
+
     /// Where the layer-space point `local` is in the unit volume.
     pub fn to_unit(&self, local: Vec3) -> Vec3 {
         let v = &self.volume;
@@ -238,6 +254,17 @@ mod tests {
         let mut off = c;
         off.volumes[0].enabled = false;
         assert!(off.keeps(Vec3::splat(100.0)) && !off.is_on());
+    }
+
+    #[test]
+    fn a_flat_layers_volume_can_be_halved_but_not_flattened() {
+        let mut v = CropVolume::around(CropShape::Box, Vec3::ZERO, Vec3::new(2.0, 2.0, 0.0));
+        v.volume.scale *= 0.5;
+        assert!(v.is_valid());
+        for z in [0.0, f32::NAN] {
+            v.volume.scale.z = z;
+            assert!(!v.is_valid(), "{z}");
+        }
     }
 
     #[test]

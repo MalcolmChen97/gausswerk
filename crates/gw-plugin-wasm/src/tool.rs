@@ -9,14 +9,13 @@
 
 use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::paint::PaintPreview;
-use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
+use gw_plugin_api::gw_core::{Document, Named, SelectionMode, Trs};
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, RequestId, RunState, SelectionSettings, SelectionStep,
-    SharedOptions, StrokeResult, StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, egui,
+    Answer, CommandAction, EditorContext, RequestId, RunState, SelectionSettings, SharedOptions,
+    StrokeResult, Tool, ToolAbout, ToolContext, ToolKey, egui,
 };
 use gw_plugin_kit::plane::SurfaceFit;
 
@@ -28,16 +27,18 @@ use crate::gizmo::{Moved, Request, Shown};
 use crate::host::{self, State};
 use crate::panel::kept_settings;
 use crate::registry::{Command, ToolLook, ToolSpec};
-use crate::viewport::{Camera, InputEvent, MAX_POINTS, Mark, camera_of, draw_marks};
+use crate::viewport::{Camera, InputEvent, Mark, camera_of, draw_marks};
 use crate::widget::{Images, draw};
 use crate::{CallError, Instance, Owner, Widget, engine};
 
 mod command;
 mod control;
 pub(crate) mod keys;
+mod stroke;
 
 use self::command::MainAction;
 use self::keys::Claimed;
+use self::stroke::{indices, step};
 
 /// A surface point a tool asked for (`pick-surface`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -558,6 +559,7 @@ impl WasmTool {
         // Its GPU work is asked for by the frame hook, which hears the
         // answers whether or not the tool is still active.
         (self.instance).keep_asks(&self.spec.name, &mut reply);
+        self.instance.previews.hear(&self.spec.name, &mut reply);
         self.instance.finish(reply, ctx);
         if let Some(mut stroke) = asked.stroke {
             // The step that begins a stroke decides for all of it whether
@@ -768,6 +770,10 @@ impl Tool for WasmTool {
         }
         // Those that came since the last frame, before what's sent now.
         self.do_answers(ctx);
+        if self.instance.previews.has(&self.spec.name) {
+            let ui = ctx.ui().ctx().clone();
+            self.instance.do_answers(&ui, ctx);
+        }
         // Taken by `claim_keys` this frame; dropped while edits can't be
         // made, as the pointer is.
         let claimed = std::mem::take(&mut self.claimed);
@@ -802,6 +808,8 @@ impl Tool for WasmTool {
         self.ask_marks(ctx);
         // After the pointer, so a pick it asked for starts this frame.
         self.poll_picks(ctx);
+        // After the answers above: an edit one asked for ends it.
+        self.instance.previews.show(&self.spec.name, ctx);
         self.draw_marks(ctx);
         if let Some(gizmo) = &mut self.gizmo {
             gizmo.draw(ctx);
@@ -834,6 +842,7 @@ impl Tool for WasmTool {
             self.send_command(Command::Cancel);
         }
         self.do_answers(ctx);
+        self.instance.previews.show(&self.spec.name, ctx);
         self.draw_marks(ctx);
     }
 
@@ -862,6 +871,7 @@ impl Tool for WasmTool {
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
+        self.instance.previews.drop(&self.spec.name);
         // The app drops the answer to a pick still to come, as the tool is
         // no longer active.
         self.pick = None;
@@ -896,104 +906,4 @@ fn camera(ctx: &ToolContext<'_>) -> Camera {
         ctx.ui().ctx().pixels_per_point(),
         ctx.selection_color(),
     )
-}
-
-/// The splats set in `hits` (bit `i % 32` of word `i / 32`), below `n`.
-fn indices(hits: &[u32], n: usize) -> Vec<u32> {
-    let mut indices = Vec::new();
-    for (w, &word) in hits.iter().enumerate() {
-        let mut bits = word;
-        while bits != 0 {
-            let i = w * 32 + bits.trailing_zeros() as usize;
-            if i < n {
-                indices.push(i as u32);
-            }
-            // Clears the lowest bit set.
-            bits &= bits - 1;
-        }
-    }
-    indices
-}
-
-/// The selection step `stroke` asks for, with the shared `settings`'
-/// "whole Gaussian" and depth limit, and its hits shown painted as
-/// `preview` says (a tool's stroke's; the app takes it from the step that
-/// begins one).
-fn step(
-    stroke: StrokeRequest,
-    settings: &SelectionSettings,
-    preview: Option<PaintPreview>,
-) -> SelectionStep {
-    let px = |(x, y): (f32, f32)| [x, y];
-    let shape = match stroke.shape {
-        ScreenShape::Rect((a, b)) => SelectionShape::Rect {
-            min: [a.0.min(b.0), a.1.min(b.1)],
-            max: [a.0.max(b.0), a.1.max(b.1)],
-        },
-        ScreenShape::Lasso(points) => {
-            SelectionShape::Lasso(points.into_iter().map(px).collect::<Arc<[_]>>())
-        }
-        ScreenShape::Capsule((a, b, radius)) => SelectionShape::Capsule {
-            a: px(a),
-            b: px(b),
-            radius,
-        },
-        ScreenShape::Click(at) => SelectionShape::Click {
-            at: px(at),
-            behind: 0,
-        },
-    };
-    let purpose = match stroke.for_tool {
-        false => StrokeUse::Select,
-        true => StrokeUse::Tool {
-            preview,
-            faces: false,
-        },
-    };
-    SelectionStep {
-        mode: stroke.mode,
-        whole_gaussian: settings.whole_gaussian,
-        depth: match purpose {
-            StrokeUse::Select => settings.depth,
-            _ => DepthLimit::Off,
-        },
-        begin: stroke.begin,
-        finish: stroke.finish,
-        purpose,
-        ..SelectionStep::new(shape)
-    }
-}
-
-/// Whether `shape` can be used: its numbers finite, a lasso not too long.
-fn check_shape(shape: &ScreenShape) -> Result<(), String> {
-    let finite = |values: &[f32]| values.iter().all(|v| v.is_finite());
-    let pixel = |(x, y): (f32, f32)| finite(&[x, y]);
-    let ok = match shape {
-        ScreenShape::Rect((a, b)) => pixel(*a) && pixel(*b),
-        ScreenShape::Lasso(points) => {
-            if points.len() > MAX_POINTS {
-                return Err(format!("a lasso of more than {MAX_POINTS} points"));
-            }
-            points.iter().all(|p| pixel(*p))
-        }
-        ScreenShape::Capsule((a, b, r)) => pixel(*a) && pixel(*b) && *r >= 0.0 && r.is_finite(),
-        ScreenShape::Click(at) => pixel(*at),
-    };
-    match ok {
-        true => Ok(()),
-        false => Err("a stroke with a position that isn't a number".into()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hits_become_indices_below_the_end() {
-        // Splats 0, 31, 32 and 70; 70 is past the end of 64 splats.
-        let hits = [1 | 1 << 31, 1, 1 << 6];
-        assert_eq!(indices(&hits, 64), [0, 31, 32]);
-        assert_eq!(indices(&hits, 71), [0, 31, 32, 70]);
-    }
 }

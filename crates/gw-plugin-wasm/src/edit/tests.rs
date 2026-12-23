@@ -444,3 +444,51 @@ fn layer_settings_in_a_row_are_one_step() {
     assert!(refused.is_err());
     assert_eq!(state.edits.len(), 5);
 }
+
+/// A preview's edits aren't made, one that can't be shown is refused when
+/// it's asked for, and cancelling it leaves the call's last.
+#[test]
+fn a_previews_edits_are_kept_apart_from_those_made() {
+    let mut state = EditState::open_with(usize::MAX);
+    assert!(state.open_preview().is_err(), "not in this call");
+    state.may_preview = true;
+    let hide = |layer| Edit::ChangeLayer {
+        layer,
+        change: LayerChange::Visible(false),
+    };
+    let doc = document(2);
+    crate::host::DOCUMENT.set(&doc, || {
+        state.push("Lock".into(), lock(0)).unwrap();
+        state.open_preview().unwrap();
+        assert!(state.open_step("Inside".into()).is_err());
+        state.push("Hide".into(), hide(0)).unwrap();
+        assert!(state.push("Lock".into(), lock(1)).is_err());
+        assert!(state.push("Hide".into(), hide(1)).is_err(), "no such layer");
+        assert!(state.check_made("commit-transform").is_err());
+        state.close_step();
+        assert_eq!(state.check_made("commit-transform"), Ok(()));
+        let cancelled = state.open_preview().unwrap();
+        state.cancel_step(cancelled).unwrap();
+    });
+    assert_eq!(state.edits, [labeled("Lock", lock(0))]);
+    assert_eq!(state.preview, Some(vec![hide(0)]));
+}
+
+fn lock(splat: u32) -> Edit {
+    Edit::SetStates {
+        splats: Which::Indices(vec![splat]),
+        change: Change::Lock,
+    }
+}
+
+#[test]
+fn a_crops_volumes_are_checked() {
+    let (at, still, half) = ((0.0, 1.0, 0.0), (2.0, 0.0, 0.0, 0.0), (1.0, 2.0, 3.0));
+    let volume = crop::volume("box", at, still, half).unwrap();
+    assert_eq!(volume.volume.rotation, Quat::IDENTITY);
+    assert!(volume.enabled && !volume.cut);
+    let refused = |shape, half| crop::volume(shape, at, still, half).unwrap_err();
+    assert_eq!(refused("cone", half), "no crop shape `cone`");
+    assert!(refused("box", (1.0, 0.0, 1.0)).contains("scale of zero"));
+    assert!(refused("box", (f32::NAN, 1.0, 1.0)).contains("finite"));
+}

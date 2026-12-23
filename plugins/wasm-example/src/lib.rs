@@ -12,10 +12,11 @@
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered` |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask |
-//! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops |
+//! | `layers.rs` | the Layers (Example) panel | edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`) |
 //! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
+//! | `crop_box.rs` | Crop to Box | a command's result previewed until it's applied (`open-preview`), a layer's crop read and set |
 //! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
@@ -38,6 +39,7 @@ use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 
 mod box_select;
 mod brightness;
+mod crop_box;
 mod edits;
 mod floor;
 mod isolated;
@@ -168,6 +170,7 @@ impl Plugin for Example {
     fn action(command: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
         match command.as_str() {
             "filter" => opacity_filter::action(action, doc),
+            crop_box::ID => crop_box::action(action),
             floor::ID => floor::action(action, doc),
             _ => {}
         }
@@ -177,6 +180,7 @@ impl Plugin for Example {
     fn run_action(command: String, doc: &Document) -> Result<(), String> {
         match command.as_str() {
             "filter" => opacity_filter::run(doc),
+            crop_box::ID => crop_box::run(doc),
             floor::ID => floor::run(doc),
             _ => Err(format!("command {command} has no action")),
         }
@@ -231,8 +235,8 @@ impl Plugin for Example {
         tools::options(tool, ui)
     }
 
-    fn set_option(tool: String, event: &Event, _doc: &Document) -> Result<(), String> {
-        tools::set_option(tool, event)
+    fn set_option(tool: String, event: &Event, doc: &Document) -> Result<(), String> {
+        tools::set_option(tool, event, doc)
     }
 
     fn save_tool_settings(tool: String) -> Option<String> {

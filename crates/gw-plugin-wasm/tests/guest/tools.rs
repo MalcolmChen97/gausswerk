@@ -7,21 +7,21 @@ use super::*;
 
 /// A plugin's tool, active in a viewport of its own under its options, as
 /// the app would show it: the state of an egui_kittest harness.
-struct ToolApp {
-    registry: Registry,
-    doc: Document,
+pub(super) struct ToolApp {
+    pub(super) registry: Registry,
+    pub(super) doc: Document,
     /// What the tool asked for, every frame's.
-    actions: Vec<ToolAction>,
+    pub(super) actions: Vec<ToolAction>,
     /// What it drew in the scene last frame.
     scene: SceneGeometry,
     tool: &'static str,
     /// How the viewport sees the scene: identity matrices unless a test
     /// says otherwise.
-    view: ViewInfo,
+    pub(super) view: ViewInfo,
     /// What's selected shows in this color.
     selection_color: egui::Color32,
     /// The viewport, in points.
-    viewport: egui::Rect,
+    pub(super) viewport: egui::Rect,
     /// The keys pressed that the tool left for the app, every frame's.
     unclaimed: Vec<egui::Key>,
     /// A text field above the options, to take the keyboard.
@@ -32,7 +32,7 @@ struct ToolApp {
 }
 
 impl ToolApp {
-    fn new(registry: Registry, tool: &'static str) -> Self {
+    pub(super) fn new(registry: Registry, tool: &'static str) -> Self {
         Self {
             registry,
             doc: document(),
@@ -51,7 +51,7 @@ impl ToolApp {
         }
     }
 
-    fn tool(&mut self) -> &mut Box<dyn Tool> {
+    pub(super) fn tool(&mut self) -> &mut Box<dyn Tool> {
         let name = self.tool;
         self.registry
             .tools_mut()
@@ -95,15 +95,27 @@ impl ToolApp {
         let painter = ui.painter_at(rect);
         let scene = ScenePainter::new(1.0);
         let (view, color) = (self.view, self.selection_color);
+        let before = self.actions.len();
         with_context(&self.doc, &mut self.actions, |editor| {
             let mut editor = editor.with_selection_color(color);
             editor.set_asker(Some(Asker::Tool(0)));
             let mut ctx = ToolContext::new(ui, &response, &painter, &scene, view, editor);
             tool.update(&mut ctx);
         });
+        // A command's preview keeps everyone else's edits from being made.
+        let previews = self.actions[before..]
+            .iter()
+            .any(|a| matches!(a, ToolAction::Preview(_)));
+        let command = with_context(&self.doc, &mut self.actions, |ctx| {
+            tool.action(&ctx).is_some()
+        });
+        let busy = Busy {
+            preview: (previews && command).then(|| name.to_owned()),
+            ..Busy::default()
+        };
         // As the app does at the end of the frame.
         let registry = &mut self.registry;
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
+        with_busy_context(&self.doc, busy, &mut self.actions, |mut ctx| {
             frame_hooks(registry, ui.ctx(), &mut ctx)
         });
         self.scene = scene.take();
@@ -162,7 +174,7 @@ impl ToolApp {
 
     /// The surface points asked for since the last call, and their ids,
     /// to answer as the GPU would ([`Self::answer_pick`]).
-    fn picks(&mut self) -> Vec<([f32; 2], RequestId)> {
+    pub(super) fn picks(&mut self) -> Vec<([f32; 2], RequestId)> {
         let mut picks = Vec::new();
         self.actions.retain(|a| match a {
             ToolAction::Ask {
@@ -180,7 +192,7 @@ impl ToolApp {
 
     /// Hands the tool the point the GPU found for its pick `id`, as the
     /// app does.
-    fn answer_pick(&mut self, id: RequestId, point: Option<Vec3>) {
+    pub(super) fn answer_pick(&mut self, id: RequestId, point: Option<Vec3>) {
         // The registry and the document borrowed apart.
         let name = self.tool;
         let mut tools = self.registry.tools_mut().iter_mut();
@@ -242,7 +254,7 @@ impl ToolApp {
     }
 }
 
-fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
+pub(super) fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
     Harness::new_ui_state(|ui, app: &mut ToolApp| app.draw(ui), app)
 }
 
@@ -250,7 +262,7 @@ fn tool_harness(app: ToolApp) -> Harness<'static, ToolApp> {
 /// asked of the plugin (they're there once a frame ends: see
 /// [`ToolApp::draw`]). For tests that step frames one by one, as `run`
 /// never settles while a pick is out.
-fn step_answered<S>(harness: &mut Harness<'_, S>) {
+pub(super) fn step_answered<S>(harness: &mut Harness<'_, S>) {
     harness.step();
     harness.step();
 }
@@ -820,7 +832,7 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
 }
 
 /// The tool `app` shows, and a context for it.
-fn with_tool<R>(
+pub(super) fn with_tool<R>(
     app: &mut ToolApp,
     f: impl FnOnce(&mut dyn Tool, &mut EditorContext<'_>) -> R,
 ) -> R {
@@ -911,7 +923,7 @@ fn a_tool_made_a_command_says_its_action_runs_it_and_is_cancelled() {
 
 /// Where the gizmo was drawn last frame: the bounds of the triangles drawn
 /// over the viewport (marks and widgets are lines, circles and text).
-fn gizmo_bounds<S>(harness: &Harness<'_, S>) -> Option<egui::Rect> {
+pub(super) fn gizmo_bounds<S>(harness: &Harness<'_, S>) -> Option<egui::Rect> {
     let mut bounds: Option<egui::Rect> = None;
     for clipped in &harness.output().shapes {
         if let egui::Shape::Mesh(mesh) = &clipped.shape {
