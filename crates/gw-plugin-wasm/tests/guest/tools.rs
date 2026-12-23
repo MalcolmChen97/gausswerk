@@ -1,7 +1,7 @@
 //! Tools: strokes, boxes, keys, bad answers, picking the surface, gizmos,
 //! nudges and settings.
 
-use gw_plugin_api::{StrokeResult, ToolAbout};
+use gw_plugin_api::{RunState, StrokeResult, ToolAbout};
 
 use super::*;
 
@@ -817,6 +817,96 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     harness.state_mut().tool().deactivate();
     step_answered(&mut harness);
     assert!(harness.state().scene.is_empty());
+}
+
+/// The tool `app` shows, and a context for it.
+fn with_tool<R>(
+    app: &mut ToolApp,
+    f: impl FnOnce(&mut dyn Tool, &mut EditorContext<'_>) -> R,
+) -> R {
+    let name = app.tool;
+    let mut tools = app.registry.tools_mut().iter_mut();
+    let tool = tools.find(|t| t.about().name == name).expect("the tool");
+    with_context(&app.doc, &mut app.actions, |mut ctx| {
+        f(tool.as_mut(), &mut ctx)
+    })
+}
+
+/// A tool made a command (`tool.set-command`): the app shows its action,
+/// runs it, and tells it of Cancel though it doesn't take it. A run that
+/// fails keeps what was placed.
+#[test]
+fn a_tool_made_a_command_says_its_action_runs_it_and_is_cancelled() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Set Floor"));
+    // Before the plugin has said it, there's one already: it's what tells
+    // the app that the tool is a command.
+    let action = |harness: &mut Harness<'_, ToolApp>| {
+        with_tool(harness.state_mut(), |tool, ctx| tool.action(ctx)).expect("an action")
+    };
+    assert!(action(&mut harness).why_not.is_some());
+    harness.run();
+    let empty = action(&mut harness);
+    assert_eq!(empty.label, "Set Floor");
+    assert_eq!(empty.why_not.as_deref(), Some("Click the floor first."));
+
+    let place = |harness: &mut Harness<'_, ToolApp>, point: Vec3| {
+        let at = harness.state().at(100.0, 100.0);
+        harness.drag_at(at);
+        step_answered(harness);
+        harness.drop_at(at);
+        step_answered(harness);
+        let picks = harness.state_mut().picks();
+        let [(_, pick)] = &picks[..] else {
+            panic!("a pick for the press, not {picks:?}");
+        };
+        harness.state_mut().answer_pick(*pick, Some(point));
+        // The answer to the pick, then to the action asked for since.
+        step_answered(harness);
+        step_answered(harness);
+        harness.state_mut().actions.clear();
+    };
+    // Up is -Y until the user says otherwise.
+    place(&mut harness, Vec3::new(1.0, 2.5, 0.0));
+    assert_eq!(harness.state().scene.markers.len(), 1);
+    let placed = action(&mut harness);
+    assert_eq!(
+        (&placed.why_not, placed.outcome.as_str()),
+        (&None, "Moves the scene 2.50 up")
+    );
+
+    // Cancel, as the app calls it: the tool hears it, and drops the point.
+    assert!(harness.state_mut().tool().cancel(), "a command hears it");
+    step_answered(&mut harness);
+    step_answered(&mut harness);
+    assert!(harness.state().scene.markers.is_empty());
+    assert_eq!(action(&mut harness), empty);
+
+    // Run without a point, which the app wouldn't: it fails, saying why.
+    let run = |harness: &mut Harness<'_, ToolApp>| {
+        let app = harness.state_mut();
+        with_tool(app, |tool, ctx| tool.run_action(ctx));
+        assert_eq!(app.tool().run_state(), RunState::Working);
+        step_answered(harness);
+        harness.state_mut().tool().run_state()
+    };
+    let RunState::Failed(why) = run(&mut harness) else {
+        panic!("nothing to run on");
+    };
+    assert!(why.ends_with("Click the floor first."), "{why}");
+
+    place(&mut harness, Vec3::new(1.0, 2.5, 0.0));
+    assert_eq!(run(&mut harness), RunState::Made);
+    let app = harness.state_mut();
+    let moved = the_edit(std::mem::take(&mut app.actions));
+    assert_eq!(moved.name, "Set Floor");
+    make(moved, &mut app.doc);
+    let transform = app.doc.layers()[0].transform;
+    assert_eq!(transform.translation, Vec3::new(0.0, -2.5, 0.0));
 }
 
 /// Where the gizmo was drawn last frame: the bounds of the triangles drawn

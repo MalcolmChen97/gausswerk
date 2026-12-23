@@ -277,7 +277,7 @@ impl CommandAction {
     }
 }
 
-/// Where a command's run is ([`Panel::run_state`]).
+/// Where a command's run is ([`Panel::run_state`], [`crate::Tool::run_state`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum RunState {
     /// What it makes has been asked of the app: an edit, a job, or nothing.

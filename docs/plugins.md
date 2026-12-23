@@ -272,7 +272,10 @@ panel at the viewport's lower left with its name, its `options_ui` (top to botto
 in place of the options bar) and `Cancel  Esc` beside the action's button with `Enter`.
 The button or Enter calls `run_action()`, which makes the edit (and says what it did
 with a `Notice::Done`: the panel closes); Cancel or Escape calls `cancel`. Either way the
-tool used before comes back. Leaving it another way keeps the work (`take_pending`).
+tool used before comes back. Leaving it another way keeps the work (`take_pending`). An
+action that can fail, or that's worked out elsewhere, says so with `run_state()`, as a
+panel's does: the tool stays active while it's `Working`, and once it `Failed` its panel
+shows why.
 `crates/plugins/align`, `crates/plugins/level` and `crates/plugins/lattice` are such tools.
 Its `ToolAbout`'s `shared_options` picks which of the options all tools share apply to it
 (`SharedOptions::SELECTION`, `::TRANSFORM`), and `shows_selection` can turn off the
@@ -1058,6 +1061,12 @@ ones, or a layer's.
   it, as one undo step or a job, and the app shows the result, offers Update once a setting
   changes, and shows in the panel why a run failed. Without a label it's a live command,
   whose result follows its settings. The view draws only the settings.
+- **Tools made commands** (Set Floor, in `floor.rs`): a tool whose work ends in one action
+  (`tool.set-command`) has the command panel while it's active, with its `options`, Cancel
+  and the same `commands` export's action, given the tool's id. Enter runs the action, and
+  Cancel and Escape send the tool "cancel" (`tools.command`), which drops what was placed.
+  Once `run-action` returns, the tool used before comes back; if it fails, the tool stays,
+  its panel saying why.
 - **Sections** (Layer Note, in `notes.rs`): a panel made a section (`panel.set-section`:
   its group and the kinds of objects it applies to) is shown among the active
   object's sections rather than as a page of its own. What its row says while it's closed

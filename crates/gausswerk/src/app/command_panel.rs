@@ -84,6 +84,9 @@ pub(super) struct CommandPanel {
     /// Why the open command's last run failed, shown above its buttons,
     /// whose main one then reads Try again.
     pub(super) failed: Option<Failure>,
+    /// The open command with handles is still working out its action
+    /// ([`RunState::Working`]).
+    pub(super) tool_working: bool,
 }
 
 /// Why a command's run failed.
@@ -98,6 +101,18 @@ impl<M: Into<Message>> From<M> for Failure {
         Self {
             message: super::toasts::headed(message.into()),
             open: false,
+        }
+    }
+}
+
+impl Failure {
+    /// The message, with its details to unfold.
+    pub(super) fn ui(&mut self, ui: &mut egui::Ui) {
+        let Self { message, open } = self;
+        let color = ui.visuals().error_fg_color;
+        ui.add(egui::Label::new(egui::RichText::new(&message.text).color(color)).wrap());
+        if let Some(details) = &message.details {
+            super::toasts::details_fold(ui, "failed details", details, open);
         }
     }
 }
@@ -182,6 +197,7 @@ impl CommandPanel {
     pub(super) fn close_command(&mut self) -> bool {
         self.run = None;
         self.failed = None;
+        self.tool_working = false;
         self.command.take().is_some()
     }
 
@@ -207,6 +223,7 @@ impl CommandPanel {
     pub(super) fn open_tool(&mut self, i: usize) {
         self.run = None;
         self.failed = None;
+        self.tool_working = false;
         self.folded = false;
         self.command = Some(Command::Tool(i));
     }
@@ -687,12 +704,8 @@ impl GausswerkApp {
             None => None,
         };
         ui.separator();
-        if let Some(Failure { message, open }) = &mut self.command_panel.failed {
-            let color = ui.visuals().error_fg_color;
-            ui.add(egui::Label::new(egui::RichText::new(&message.text).color(color)).wrap());
-            if let Some(details) = &message.details {
-                super::toasts::details_fold(ui, "failed details", details, open);
-            }
+        if let Some(failure) = &mut self.command_panel.failed {
+            failure.ui(ui);
         }
         let outcome = match (&action, &self.command_panel.run) {
             (Some(_), Some(run)) if applied => run.asked.as_str(),

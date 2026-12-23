@@ -46,9 +46,9 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | edit-menu | Menu items' shortcuts and selection bar buttons; mesh faces | design |
 | clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
 | paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
-| align | A tool's main action; preview of the fit; hiding layers while isolated | design |
-| level | A tool's main action; the surface fit on meshes | design |
-| lattice | A tool's main action; the preview | design |
+| align | Preview of the fit; hiding layers while isolated | design |
+| level | The surface fit on meshes | design |
+| lattice | The preview | design |
 | layers | Crop on and off, color, contact shadows, captured light and light baked in; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
@@ -218,14 +218,11 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 The release waits for these: afterwards each takes a parallel interface or a 0.4, as an
 exported interface can't gain a function or an argument, nor a function change what it does.
 
-1. **A tool's main action** (`Tool::action`, `run_action`): the command panel with its
-   button, outcome and why it can't run, which `set-takes`' Apply button lacks. The
-   `commands` export has it for panels only.
-2. **Splat formats' neighbouring files:** whether `formats.read` is lent a `resolver`, as
+1. **Splat formats' neighbouring files:** whether `formats.read` is lent a `resolver`, as
    `read-mesh` is.
-3. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
+2. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
    whether `open-step` takes that choice or a function of its own does.
-4. **Layers' settings by name** ("Settle the shape first"), and so whether
+3. **Layers' settings by name** ("Settle the shape first"), and so whether
    `set-layer-relit` stays a function of its own.
 
 ## Where to start

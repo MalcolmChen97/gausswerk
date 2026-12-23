@@ -118,6 +118,9 @@ pub(crate) struct ToolLook {
     pub selects: bool,
     /// The commands it takes, with their labels.
     pub takes: BTreeMap<Command, String>,
+    /// A command with handles (`tool.set-command`): its main action is
+    /// `commands.action`'s.
+    pub command: bool,
 }
 
 /// A file format the plugin added.
@@ -321,7 +324,16 @@ impl Registering {
     }
 }
 
+/// Why a command with handles can't take Enter for itself.
+const ENTER_IS_ITS_ACTIONS: &str =
+    "a tool that's a command has Enter for its main action (`commands.run-action`)";
+
 const ONLY_IN_REGISTER: &str = "only during `register`: the app sets it once, as the plugin loads";
+
+/// Why a second command can't have `id`.
+fn two_commands(id: &str) -> String {
+    format!("two commands named {id}")
+}
 
 /// The host's side of a `registrar` handle: plugins only get the borrowed
 /// one lent to `register`.
@@ -735,6 +747,15 @@ impl HostPanel for State {
         let Some(role) = role_named(&role) else {
             return Ok(Err(format!("no role {role:?}")));
         };
+        let id = match self.registry.panel_spec(&panel)? {
+            Ok(spec) => spec.id.clone(),
+            Err(why) => return Ok(Err(why)),
+        };
+        // `commands` tells a panel from a tool by its id alone.
+        let mut tools = self.registry.registered.tools.iter();
+        if tools.any(|t| t.id == id && t.look.command) {
+            return Ok(Err(two_commands(&id)));
+        }
         let spec = self.registry.panel_spec(&panel)?;
         Ok(spec.map(|spec| spec.kind = PanelKind::Command(role)))
     }
@@ -830,9 +851,13 @@ impl HostTool for State {
         let Some((egui_key, name)) = crate::tool::keys::tool_key(&key) else {
             return Ok(Err(format!("no key {key:?} for tools")));
         };
-        Ok(self.registry.tool_spec(&tool)?.map(|spec| {
+        Ok(self.registry.tool_spec(&tool)?.and_then(|spec| {
+            if spec.look.command && egui_key == egui::Key::Enter {
+                return Err(ENTER_IS_ITS_ACTIONS.into());
+            }
             spec.keys.retain(|(k, ..)| *k != egui_key);
             spec.keys.push((egui_key, name, does));
+            Ok(())
         }))
     }
 
@@ -847,11 +872,34 @@ impl HostTool for State {
         };
         self.registry.tool_look(&tool, |look| {
             match label {
+                Some(_) if look.command && command == Command::Apply => {
+                    return Err(ENTER_IS_ITS_ACTIONS.into());
+                }
                 Some(label) => look.takes.insert(command, label),
                 None => look.takes.remove(&command),
             };
-        })?;
-        Ok(Ok(()))
+            Ok(())
+        })
+    }
+
+    fn set_command(&mut self, tool: Resource<ToolHandle>) -> HostResult {
+        let id = match self.registry.tool_spec(&tool)? {
+            Ok(spec) => spec.id.clone(),
+            Err(why) => return Ok(Err(why)),
+        };
+        // As for a panel's.
+        let mut panels = self.registry.registered.panels.iter();
+        if panels.any(|p| p.id == id && matches!(p.kind, PanelKind::Command(_))) {
+            return Ok(Err(two_commands(&id)));
+        }
+        Ok(self.registry.tool_spec(&tool)?.and_then(|spec| {
+            let enter = spec.keys.iter().any(|(key, ..)| *key == egui::Key::Enter);
+            if enter || spec.look.takes.contains_key(&Command::Apply) {
+                return Err(ENTER_IS_ITS_ACTIONS.into());
+            }
+            spec.look.command = true;
+            Ok(())
+        }))
     }
 
     fn drop(&mut self, _: Resource<ToolHandle>) -> engine::Result<()> {

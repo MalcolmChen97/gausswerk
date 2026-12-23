@@ -16,6 +16,7 @@
 //! | `notes.rs` | the Layer Note section | a section of the active layer (`set-section`), its closed row (`sections.row`) and Reset |
 //! | `tools.rs` | Erase Brush, Band Select, Tape Measure | tools: pointer and keys, strokes, previews of their hits, surface picks, settings, their roles on the rail, a tool's own undo, redo, Escape and Apply (`set-takes`, `command`, `deactivate`), text marks, keeping a measurement (`add-measurement`) |
 //! | `box_select.rs` | Box Select 3D | a gizmo, GPU work asked from a tool, marks redrawn after an answer (`marks`), `move-selection` |
+//! | `floor.rs` | Set Floor | a tool made a command (`tool.set-command`): its main action in the command panel, and Cancel |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, anti-aliasing |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
@@ -38,6 +39,7 @@ use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 mod box_select;
 mod brightness;
 mod edits;
+mod floor;
 mod isolated;
 mod layers;
 mod menu;
@@ -162,17 +164,20 @@ impl Plugin for Example {
         }
     }
 
-    fn action(panel: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
-        if panel == "filter" {
-            opacity_filter::action(action, doc);
+    fn action(command: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
+        match command.as_str() {
+            "filter" => opacity_filter::action(action, doc),
+            floor::ID => floor::action(action, doc),
+            _ => {}
         }
         Ok(())
     }
 
-    fn run_action(panel: String, doc: &Document) -> Result<(), String> {
-        match panel.as_str() {
+    fn run_action(command: String, doc: &Document) -> Result<(), String> {
+        match command.as_str() {
             "filter" => opacity_filter::run(doc),
-            _ => Err(format!("command {panel} has no action")),
+            floor::ID => floor::run(doc),
+            _ => Err(format!("command {command} has no action")),
         }
     }
 

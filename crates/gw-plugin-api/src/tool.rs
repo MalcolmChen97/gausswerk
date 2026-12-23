@@ -5,7 +5,9 @@ use gw_core::faces::FaceHits;
 use gw_core::paint::{BlendCells, StampCells};
 use gw_core::{Document, Named};
 
-use crate::{Answer, CommandAction, EditorContext, OverlayContext, RequestId, ToolContext, icons};
+use crate::{
+    Answer, CommandAction, EditorContext, OverlayContext, RequestId, RunState, ToolContext, icons,
+};
 
 /// An interactive viewport tool, such as box selection or the move gizmo.
 ///
@@ -89,8 +91,18 @@ pub trait Tool {
 
     /// Does the tool's main action ([`Self::action`]): its button was
     /// clicked, or Enter pressed, while it could run. Its edit should be one
-    /// undo step. The tool is left right after.
+    /// undo step. The tool is left once it's made ([`Self::run_state`]):
+    /// right after, for most.
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {}
+
+    /// Where the last [`Self::run_action`] is, for a tool that works it out
+    /// elsewhere (as a sandboxed plugin does), or that can fail. The tool
+    /// stays active, its button disabled, while it's
+    /// [`RunState::Working`], and stays, its panel showing why, once it's
+    /// [`RunState::Failed`].
+    fn run_state(&self) -> RunState {
+        RunState::Made
+    }
 
     /// Settings to keep between sessions, if any, encoded as the plugin
     /// likes (JSON with the re-exported [`serde_json`] is easiest). The app

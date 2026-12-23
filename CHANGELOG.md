@@ -91,6 +91,9 @@ only.
   `Role` does.
 - `Edit::check()` tells whether an edit's values are in range and its lists go together,
   without a document: for a plugin that makes an edit long before it's applied.
+- `Tool::run_state` says where a tool's main action is, as `Panel::run_state` does: a command
+  with handles stays active while its action is worked out elsewhere, and shows why in its
+  panel when it fails.
 - `SplatCloud::gaussian(i)` gives a splat as it's drawn, a `Gaussian` (rotation, scale and
   opacity, with Mip-Splatting's 3D filter applied), and its `axes()` what its covariance is
   made from, so a plugin needn't work them out from the stored values.
@@ -274,6 +277,9 @@ only.
   commands rail: the new `commands` export's `action` says what their button does, why it
   can't now and what it would make, and `run-action` does it. The app shows the result,
   Update and why a run failed, as for the built-in commands.
+- **Tools can be commands too** (`tool.set-command`), for work that ends in one action, such
+  as placing points and then aligning: the command panel shows their options, Cancel and
+  their action, which `commands` says and runs by the tool's id.
 - Panels can be sections of the active object (`panel.set-section`: a group and the
   objects it applies to), whose closed row says what the new `sections` export's
   `row` sets (a summary, the edited dot, Reset) and which `reset` resets.

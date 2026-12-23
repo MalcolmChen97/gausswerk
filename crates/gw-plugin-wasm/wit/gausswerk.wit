@@ -404,7 +404,8 @@ interface registry {
         // (see `tool.set-role`), opens it over the viewport, one command at a
         // time. Its main action is `commands.action`'s; with none it's live,
         // its result following its settings. Fails for a role the app
-        // doesn't have.
+        // doesn't have, or if another of the plugin's commands, a tool's
+        // too, has its id.
         set-command: func(role: string) -> result<_, string>;
     }
 
@@ -475,8 +476,26 @@ interface registry {
         // the tool (calling `tools.deactivate`), and Enter is a key like the
         // others. A tool calls it as its own history fills and empties, so
         // Ctrl+Z with nothing of its own to undo undoes the document. Fails
-        // for a command the app doesn't have.
+        // for a command the app doesn't have, and "apply" for a tool that's
+        // a command (`set-command`).
         set-takes: func(name: string, label: option<string>) -> result<_, string>;
+        // Makes it a command with handles (the app's docs/ux-grammar.md),
+        // for work that ends in one action: place points, then align. While
+        // it's active the command panel over the viewport shows its options,
+        // Cancel, and its main action's button (`commands.action`), and its
+        // own button is on the commands rail, in its role's group.
+        // - Enter runs the action (`commands.run-action`), so the tool can't
+        //   have it: neither key "enter" nor command "apply".
+        // - Cancel and Escape send it "cancel" (`tools.command`), asked for
+        //   with `set-takes` or not: it drops what was placed, or during a
+        //   drag, which doesn't leave the tool, what the drag did.
+        // - Once the action is made, or after Cancel, the tool used before
+        //   comes back, and it hears `tools.deactivate` as when another tool
+        //   is picked: there, it applies what's still placed or keeps it for
+        //   the next time.
+        // Fails after `about.register`, for a tool that has Enter, and if
+        // another of the plugin's commands, a panel's too, has its id.
+        set-command: func() -> result<_, string>;
     }
 
     resource format {
@@ -1771,28 +1790,34 @@ interface sections {
     handle-moved: func(panel: string, drag: borrow<handle-drag>, doc: borrow<document>) -> result<_, string>;
 }
 
-// Panels made commands (`registry.panel.set-command`): the main action at the
-// bottom of their panel. `panels.view` draws the settings above it, without
-// a button of its own for it.
+// Commands, by the id of the panel (`registry.panel.set-command`) or tool
+// (`registry.tool.set-command`) made one: the main action at the bottom of
+// their panel. `panels.view` or `tools.options` draws the settings above it,
+// without a button of its own for it.
 interface commands {
     use host.{document};
     use widgets.{command-action};
 
-    // What command `panel`'s main action is now, set on `action`. Asked while
+    // What command `command`'s main action is now, set on `action`. Asked while
     // it's open, again whenever the document or the plugin changes. It runs
     // while the app draws a frame, as `panels.view` does, with its time
-    // limit.
-    action: func(panel: string, action: borrow<command-action>, doc: borrow<document>) -> result<_, string>;
-    // Does command `panel`'s main action: its button was clicked, or Enter
+    // limit. A tool's always has a label.
+    action: func(command: string, action: borrow<command-action>, doc: borrow<document>) -> result<_, string>;
+    // Does command `command`'s main action: its button was clicked, or Enter
     // pressed, while it could run. May edit (see `editing`), as
     // `panels.update`. Its result should be one undo step, made by this
-    // call (see `editing.open-step`) or by the job it starts: once the
-    // user changes a setting (one `panels.save-settings` keeps, or any
-    // time for a command that keeps none), the app offers Update, which
-    // undoes that step and runs this again: on a document `action` wasn't
-    // asked about, so fail if it can't run there. A failure shows in the
-    // command's panel.
-    run-action: func(panel: string, doc: borrow<document>) -> result<_, string>;
+    // call (see `editing.open-step`) or by the job it starts. A failure
+    // shows in the command's panel.
+    //
+    // A tool is left once this returns, so it drops here what it applied;
+    // if this fails, it stays active with what was placed.
+    //
+    // A panel stays open: once the user changes a setting (one
+    // `panels.save-settings` keeps, or any time for a command that keeps
+    // none), the app offers Update, which undoes that step and runs this
+    // again: on a document `action` wasn't asked about, so fail if it can't
+    // run there.
+    run-action: func(command: string, doc: borrow<document>) -> result<_, string>;
 }
 
 // What happened in the app, told to the plugin whether or not its panels

@@ -3,10 +3,11 @@
 //! panel while it's active, with its settings and the same footer as a
 //! command with a panel: `Cancel  Esc` drops what was placed, the
 //! action's button (`Enter`) applies it, and either way the tool used
-//! before comes back. Leaving it another way (picking a tool, opening
-//! another command) keeps its work, as leaving any tool does.
+//! before comes back, once the action is made: one that fails shows why in
+//! the panel, its tool still active. Leaving it another way (picking a
+//! tool, opening another command) keeps its work, as leaving any tool does.
 
-use gw_plugin_api::CommandAction;
+use gw_plugin_api::{CommandAction, RunState};
 
 use super::command_panel::{self, Main};
 use super::{Asker, GausswerkApp, egui};
@@ -61,6 +62,21 @@ impl GausswerkApp {
         self.command_panel.close_command();
     }
 
+    /// Follows the action of the open command with handles `i` once it ran
+    /// ([`gw_plugin_api::Tool::run_state`]). True when it's made: the tool
+    /// is to be left. One that failed says why, and can be tried again.
+    fn settle_tool_run(&mut self, i: usize) -> bool {
+        if !self.command_panel.tool_working {
+            return false;
+        }
+        let state = self.registry.tools_mut()[i].run_state();
+        self.command_panel.tool_working = state == RunState::Working;
+        if let RunState::Failed(why) = &state {
+            self.command_panel.failed = Some(why.clone().into());
+        }
+        state == RunState::Made
+    }
+
     /// The command panel of the command with handles `i`: its name, its
     /// settings ([`gw_plugin_api::Tool::options_ui`]) and its footer. Returns where it is.
     pub(super) fn tool_command_panel(
@@ -84,7 +100,9 @@ impl GausswerkApp {
             (tool.about().icon.to_owned(), tool.about().name.to_owned())
         };
         let leave = self.command_leave();
-        let (mut cancel, mut run) = (false, false);
+        // Before drawing: an action made since the last frame leaves.
+        let mut made = self.settle_tool_run(i);
+        let mut cancel = false;
         let shown = self.command_area(ctx, rect, |app, ui| {
             cancel = app.command_header(ui, &icon, &name);
             // Folded, its handles still work, and Enter and Escape.
@@ -102,6 +120,9 @@ impl GausswerkApp {
                     .max_height(rect.height() * command_panel::MAX_SHARE)
                     .show(ui, |ui| tool.options_ui(ui, &mut editor));
                 ui.separator();
+                if let Some(failure) = &mut app.command_panel.failed {
+                    failure.ui(ui);
+                }
                 if !action.outcome.is_empty() {
                     // What applying would make.
                     ui.label(&action.outcome);
@@ -111,7 +132,9 @@ impl GausswerkApp {
                 } else {
                     Some("Wait for the running job to finish.")
                 };
-                let label = if action.label.is_empty() {
+                let label = if app.command_panel.failed.is_some() {
+                    "Try again"
+                } else if action.label.is_empty() {
                     "Apply"
                 } else {
                     action.label.as_str()
@@ -119,18 +142,21 @@ impl GausswerkApp {
                 let main = Main {
                     label,
                     hint: &action.hint,
-                    can: why_not.is_none(),
+                    can: why_not.is_none() && !app.command_panel.tool_working,
                     why_not,
                 };
-                let left;
-                (left, run) = command_panel::footer_buttons(ui, leave, Some(&main), enter);
+                let (left, run) =
+                    command_panel::footer_buttons(ui, leave, Some(&main), enter && !made);
                 cancel |= left;
                 if run {
+                    app.command_panel.failed = None;
                     tool.run_action(&mut editor);
+                    app.command_panel.tool_working = true;
+                    made = app.settle_tool_run(i);
                 }
             });
         });
-        if cancel || run {
+        if cancel || made {
             self.leave_tool_command(cancel);
             // What it drew over the viewport goes.
             ctx.request_repaint();

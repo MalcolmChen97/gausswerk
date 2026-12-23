@@ -15,8 +15,8 @@ use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::paint::PaintPreview;
 use gw_plugin_api::gw_core::{DepthLimit, Document, Named, SelectionMode, SelectionShape, Trs};
 use gw_plugin_api::{
-    Answer, EditorContext, RequestId, SelectionSettings, SelectionStep, SharedOptions,
-    StrokeResult, StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, egui,
+    Answer, CommandAction, EditorContext, RequestId, RunState, SelectionSettings, SelectionStep,
+    SharedOptions, StrokeResult, StrokeUse, Tool, ToolAbout, ToolContext, ToolKey, egui,
 };
 use gw_plugin_kit::plane::SurfaceFit;
 
@@ -32,9 +32,11 @@ use crate::viewport::{Camera, InputEvent, MAX_POINTS, Mark, camera_of, draw_mark
 use crate::widget::{Images, draw};
 use crate::{CallError, Instance, Owner, Widget, engine};
 
+mod command;
 mod control;
 pub(crate) mod keys;
 
+use self::command::MainAction;
 use self::keys::Claimed;
 
 /// A surface point a tool asked for (`pick-surface`).
@@ -254,6 +256,8 @@ pub(crate) struct WasmTool {
     /// `options`, asked for again after each of the plugin's
     /// [`Instance::changes`] and each change to the document.
     asking_options: Asking<(u64, u64), Result<Vec<Widget>, CallError>>,
+    /// For a command with handles: its main action.
+    action: MainAction,
     /// The pick the GPU is working on, and what the tool asked.
     pick: Option<(RequestId, PickRequest)>,
     /// What the GPU found for it, for the plugin to hear next frame.
@@ -295,6 +299,7 @@ impl WasmTool {
             answers: VecDeque::new(),
             options: Ok(Vec::new()),
             asking_options: Asking::default(),
+            action: MainAction::default(),
             pick: None,
             picked: None,
             next_pick: None,
@@ -311,6 +316,17 @@ impl WasmTool {
     /// Whether it selects, with the shared selection options.
     fn selects(&self) -> bool {
         self.look(|look| look.selects)
+    }
+
+    /// Whether it's a command with handles (`tool.set-command`).
+    fn is_command(&self) -> bool {
+        self.look(|look| look.command)
+    }
+
+    /// Whether `command` is sent to it now: one it takes, or Cancel to a
+    /// command with handles.
+    fn hears(&self, command: Command) -> bool {
+        self.takes(command).is_some() || (command == Command::Cancel && self.is_command())
     }
 
     /// The label it takes `command` with, if it takes it now.
@@ -636,6 +652,19 @@ impl Tool for WasmTool {
         }
     }
 
+    fn action(&self, _ctx: &EditorContext<'_>) -> Option<CommandAction> {
+        let shown = || self.action.shown(&self.spec.name, &self.instance);
+        self.is_command().then(shown)
+    }
+
+    fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.instance.ask_run(&self.spec.name, &self.spec.id);
+    }
+
+    fn run_state(&self) -> RunState {
+        self.instance.run_state(&self.spec.name)
+    }
+
     fn save_settings(&self) -> Option<String> {
         let saved = self
             .instance
@@ -731,6 +760,11 @@ impl Tool for WasmTool {
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.camera = Some(camera(ctx));
         self.drag_cancelled = false;
+        if self.is_command() {
+            let key = (host::revision(ctx.document()), self.instance.changes.get());
+            let ask = || self.instance.ask_action(&self.spec.id);
+            self.action.refresh(key, ask);
+        }
         // Those that came since the last frame, before what's sent now.
         self.do_answers(ctx);
         // Taken by `claim_keys` this frame; dropped while edits can't be
@@ -782,11 +816,11 @@ impl Tool for WasmTool {
         }
     }
 
-    /// While it takes "cancel": sends it once, for the drag Escape dropped,
+    /// While it hears "cancel": sends it once, for the drag Escape dropped,
     /// and keeps drawing its marks; otherwise deactivates, as the app's
     /// tools do.
     fn cancel_drag(&mut self, ctx: &mut ToolContext<'_>) {
-        if self.takes(Command::Cancel).is_none() {
+        if !self.hears(Command::Cancel) {
             self.deactivate();
             return;
         }
@@ -823,6 +857,7 @@ impl Tool for WasmTool {
         self.drag_cancelled = false;
         self.marks.clear();
         self.marks_asked = None;
+        self.action = MainAction::default();
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
@@ -840,11 +875,11 @@ impl Tool for WasmTool {
 }
 
 impl WasmTool {
-    /// Sends `command` if the tool takes it now, with the document as the
+    /// Sends `command` if the tool hears it now, with the document as the
     /// frame leaves it; says whether it does. Its answer is done in the
     /// tool's next `update`.
     fn queue_command(&mut self, command: Command) -> bool {
-        if self.takes(command).is_none() || self.instance.broken().is_some() {
+        if !self.hears(command) || self.instance.broken().is_some() {
             return false;
         }
         self.send_command(command);

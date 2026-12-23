@@ -493,6 +493,83 @@ fn a_run_worked_out_elsewhere_is_waited_for() {
     harness.get_by_label("Try again Enter");
 }
 
+/// A command with handles that works its action out elsewhere, as a
+/// sandboxed plugin's does: where its run is, set by the test, and how
+/// often it was cancelled.
+struct ToolElsewhere {
+    state: std::rc::Rc<std::cell::RefCell<gw_plugin_api::RunState>>,
+    cancelled: std::rc::Rc<std::cell::Cell<u32>>,
+}
+
+impl gw_plugin_api::Tool for ToolElsewhere {
+    fn about(&self) -> gw_plugin_api::ToolAbout<'_> {
+        gw_plugin_api::ToolAbout::new("tool-elsewhere", "Tool Elsewhere")
+    }
+
+    fn action(
+        &self,
+        _ctx: &gw_plugin_api::EditorContext<'_>,
+    ) -> Option<gw_plugin_api::CommandAction> {
+        Some(gw_plugin_api::CommandAction::new("Place"))
+    }
+
+    fn run_action(&mut self, _ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        *self.state.borrow_mut() = gw_plugin_api::RunState::Working;
+    }
+
+    fn run_state(&self) -> gw_plugin_api::RunState {
+        self.state.borrow().clone()
+    }
+
+    fn cancel(&mut self) -> bool {
+        self.cancelled.set(self.cancelled.get() + 1);
+        true
+    }
+
+    fn update(&mut self, _ctx: &mut gw_plugin_api::ToolContext<'_>) {}
+}
+
+/// A command with handles stays, its button disabled, while its action is
+/// worked out, and stays with why once it failed; made, the tool before
+/// comes back, without it being cancelled.
+#[test]
+fn a_tool_whose_action_is_worked_out_elsewhere_is_left_once_its_made() {
+    use egui_kittest::kittest::NodeT as _;
+    use gw_plugin_api::RunState;
+    let mut harness = or_skip!(harness());
+    let state = std::rc::Rc::new(std::cell::RefCell::new(RunState::Made));
+    let cancelled = std::rc::Rc::new(std::cell::Cell::new(0));
+    let app = harness.state_mut();
+    app.registry.register_tool(ToolElsewhere {
+        state: std::rc::Rc::clone(&state),
+        cancelled: std::rc::Rc::clone(&cancelled),
+    });
+    let tool = app.registry.tools_mut().len() - 1;
+    let before = app.tool.active;
+    app.set_tool(Some(tool));
+    harness.run_steps(3);
+    harness.get_by_label("Place Enter").click();
+    harness.run_steps(6);
+    assert_eq!(harness.state().tool.active, Some(tool));
+    let button = harness.get_by_label("Place Enter");
+    assert!(button.accesskit_node().is_disabled());
+
+    *state.borrow_mut() = RunState::Failed("No room there.".into());
+    harness.run_steps(2);
+    assert_eq!(harness.state().tool.active, Some(tool));
+    harness.get_by_label("No room there.");
+
+    harness.get_by_label("Try again Enter").click();
+    harness.run_steps(2);
+    assert!(harness.query_by_label("No room there.").is_none());
+    *state.borrow_mut() = RunState::Made;
+    harness.run_steps(2);
+    assert!(!harness.state().command_panel.has_command());
+    assert_ne!(harness.state().tool.active, Some(tool));
+    assert!(before.is_none() || harness.state().tool.active == before);
+    assert_eq!(cancelled.get(), 0);
+}
+
 /// A command's failed run says so in a red toast, which stays, and in its
 /// panel, whose button reads Try again, both with its details a click away;
 /// Help → Messages keeps it. Failed

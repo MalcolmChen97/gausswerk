@@ -214,23 +214,25 @@ pub trait Plugin {
         Ok(())
     }
 
-    // `commands`: panels made commands (`Panel::set_command`).
+    // `commands`: panels and tools made commands (`Panel::set_command`,
+    // `Tool::set_command`), by their ids.
 
-    /// Command `panel`'s main action, set on `action`: a label for its
+    /// Command `command`'s main action, set on `action`: a label for its
     /// button, why it can't run now and what running it would make. None by
-    /// default: a live command, whose result follows its settings. Keep it
-    /// quick, as [`Plugin::view`].
-    fn action(panel: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
-        let _ = (panel, action, doc);
+    /// default: a live command, whose result follows its settings (a tool's
+    /// needs one). Keep it quick, as [`Plugin::view`].
+    fn action(command: String, action: &CommandAction, doc: &Document) -> Result<(), String> {
+        let _ = (command, action, doc);
         Ok(())
     }
 
-    /// Does command `panel`'s main action, as one undo step or a job, which
-    /// Update undoes to run it again. Fail if it can't run on `doc`: Update
-    /// hasn't asked [`Plugin::action`] about it.
-    fn run_action(panel: String, doc: &Document) -> Result<(), String> {
+    /// Does command `command`'s main action, as one undo step or a job. A
+    /// panel's, Update undoes to run it again: fail if it can't run on
+    /// `doc`, which Update hasn't asked [`Plugin::action`] about. A tool's:
+    /// drop what it applied, as the tool is left then.
+    fn run_action(command: String, doc: &Document) -> Result<(), String> {
         let _ = doc;
-        Err(format!("command {panel} has no action"))
+        Err(format!("command {command} has no action"))
     }
 
     // `tools`.
@@ -636,14 +638,14 @@ macro_rules! export {
 
             impl e::commands::Guest for Exports {
                 fn action(
-                    panel: String,
+                    command: String,
                     action: &CommandAction,
                     doc: &Document,
                 ) -> Result<(), String> {
-                    <P as Plugin>::action(panel, action, doc)
+                    <P as Plugin>::action(command, action, doc)
                 }
-                fn run_action(panel: String, doc: &Document) -> Result<(), String> {
-                    <P as Plugin>::run_action(panel, doc)
+                fn run_action(command: String, doc: &Document) -> Result<(), String> {
+                    <P as Plugin>::run_action(command, doc)
                 }
             }
 

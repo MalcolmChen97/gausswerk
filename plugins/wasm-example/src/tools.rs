@@ -13,8 +13,8 @@
 //! (`set-takes`, answered in `command`): Ctrl+Z takes the last point back,
 //! Escape drops them, and Enter or its Apply button keeps the path in the
 //! scene (`add-measurement`), as does picking another tool
-//! (`deactivate`). Box Select 3D is in `box_select.rs`; its calls are
-//! passed on from here.
+//! (`deactivate`). Box Select 3D is in `box_select.rs` and Set Floor in
+//! `floor.rs`; their calls are passed on from here.
 
 use std::sync::Mutex;
 
@@ -26,7 +26,7 @@ use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
     pick_surface, redraw, show_gizmo, stroke,
 };
-use crate::{box_select, thousands};
+use crate::{box_select, floor, thousands};
 
 /// The Tape Measure's.
 const YELLOW: Rgba = (1.0, 0.8, 0.1, 1.0);
@@ -119,6 +119,7 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     *TAPE_TOOL.lock().unwrap() = Some(tape);
 
     box_select::register(app)?;
+    floor::register(app)?;
     if cfg!(feature = "misbehave") {
         register_mark_test(app)?;
     }
@@ -131,6 +132,7 @@ pub(crate) fn input(tool: String, input: &InputEvent, doc: &Document) -> Result<
         "band" => band(input),
         "tape" => tape(input),
         box_select::ID => box_select::input(input, doc),
+        floor::ID => floor::input(input),
         "marks" => mark_test(input),
         _ => Err(format!("no tool {tool}")),
     }
@@ -159,6 +161,10 @@ pub(crate) fn hits(tool: String, hits: &StrokeHits, _doc: &Document) -> Result<(
 }
 
 pub(crate) fn command(tool: String, name: String, _doc: &Document) -> Result<(), String> {
+    if tool == floor::ID && name == names::command::CANCEL {
+        floor::cancel();
+        return redraw();
+    }
     if tool != "tape" {
         return Err(format!("{tool} takes no {name}"));
     }
@@ -284,6 +290,9 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result
     if tool == box_select::ID {
         return box_select::picked(pick);
     }
+    if tool == floor::ID {
+        return floor::picked(pick);
+    }
     if tool != "tape" {
         return Err(format!("no picks for {tool}"));
     }
@@ -351,6 +360,10 @@ pub(crate) fn marks(tool: String, camera: &Camera, painter: &Painter) -> Result<
         "band" => band_marks(&BAND.lock().unwrap(), painter),
         "tape" => tape_marks(&TAPE.lock().unwrap(), painter),
         box_select::ID => box_select::marks(camera, painter),
+        floor::ID => {
+            floor::marks(painter);
+            Ok(())
+        }
         "marks" => mark_test_marks(painter),
         _ => Ok(()),
     }
