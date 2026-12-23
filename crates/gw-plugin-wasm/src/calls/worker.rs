@@ -16,6 +16,7 @@
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
+use std::marker::PhantomData;
 use std::rc::Rc;
 use std::sync::atomic::Ordering::SeqCst;
 use std::sync::atomic::{AtomicBool, AtomicU32};
@@ -33,7 +34,7 @@ use crate::engine::{self, Store};
 use crate::guard::{self, Guard, Guarded};
 use crate::loading::Began;
 use crate::side::Source;
-use crate::{Limits, Running};
+use crate::{CallError, Limits, Running};
 
 /// What a worker makes a plugin's instance from.
 #[derive(Clone)]
@@ -129,6 +130,40 @@ pub(crate) async fn breathe() {
 
 type Job = Box<dyn FnOnce(&mut Running, &Shared) + Send>;
 
+/// A call's answer still to be given. Dropped before it is, as when the worker
+/// is ended in the call or in one sent before it, it says that the plugin
+/// stopped, so that whoever waits for the answer hears of it.
+pub(crate) struct Owed<R, D: FnOnce(Result<R, CallError>)> {
+    /// `None` once given.
+    deliver: Option<D>,
+    /// `D` takes an `R`, which the compiler wants named in a field.
+    answer: PhantomData<fn(R)>,
+}
+
+impl<R, D: FnOnce(Result<R, CallError>)> Owed<R, D> {
+    pub(crate) fn new(deliver: D) -> Self {
+        Self {
+            deliver: Some(deliver),
+            answer: PhantomData,
+        }
+    }
+
+    pub(crate) fn give(mut self, answer: Result<R, CallError>) {
+        if let Some(deliver) = self.deliver.take() {
+            deliver(answer);
+        }
+    }
+}
+
+impl<R, D: FnOnce(Result<R, CallError>)> Drop for Owed<R, D> {
+    fn drop(&mut self) {
+        if let Some(deliver) = self.deliver.take() {
+            let why = "a call ran on past its time limit".to_owned();
+            deliver(Err(CallError::Trapped(why)));
+        }
+    }
+}
+
 /// The page's side of a plugin's worker.
 pub(crate) struct Calls {
     jobs: gw_threads::Sender<Job>,
@@ -188,7 +223,7 @@ impl Calls {
                 };
                 gw_threads::on_page(move || settle(key));
                 if let Some(running) = running {
-                    serve(running, &theirs, &received).await;
+                    serve(running, &theirs, received).await;
                 }
             },
             move |ended| {
@@ -315,7 +350,11 @@ async fn begin(seed: &Seed) -> engine::Result<(Running, Began)> {
 
 /// On the worker: runs the jobs as they come, until the page's side has
 /// gone or gave up.
-async fn serve(mut running: Running, shared: &Shared, jobs: &gw_threads::Receiver<Job>) {
+async fn serve(mut running: Running, shared: &Shared, mut jobs: gw_threads::Receiver<Job>) {
+    // With the calls waiting in it, which answer as they're dropped.
+    // SAFETY: it stays here, in the future, which the worker has pinned, and
+    // is `Send`.
+    let _jobs = unsafe { guard::leave(&raw mut jobs) };
     loop {
         breathe().await;
         let Some(job) = jobs.recv() else { return };

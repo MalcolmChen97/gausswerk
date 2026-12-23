@@ -172,20 +172,34 @@ impl Calls {
     /// Makes a call into the plugin (`f`) on its thread, with `doc` lent
     /// to it, if any, stopping it after `ticks`, and hands `deliver` its
     /// answer there. A trap switches the plugin off.
-    pub(crate) fn call<R>(
+    pub(crate) fn call<R: 'static>(
         &self,
         ticks: u64,
         doc: Option<Lent>,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> engine::Result<R> + Send + 'static,
         deliver: impl FnOnce(Result<R, CallError>) + Send + 'static,
     ) {
+        #[cfg(not(target_arch = "wasm32"))]
         self.submit(move |running, shared| {
-            #[cfg(target_arch = "wasm32")]
-            let mut doc = doc;
-            // SAFETY: it stays here until the call is over, and is `Send`.
-            #[cfg(target_arch = "wasm32")]
-            let _doc = unsafe { crate::guard::leave(&raw mut doc) };
             deliver(running.call(shared, ticks, doc.as_ref(), f));
+        });
+        #[cfg(target_arch = "wasm32")]
+        let owed = worker::Owed::new(deliver);
+        #[cfg(target_arch = "wasm32")]
+        self.submit(move |running, shared| {
+            let (mut doc, mut owed) = (doc, owed);
+            let answer = {
+                // SAFETY: both stay here until the call is over, and are
+                // `Send`.
+                let _left = unsafe {
+                    (
+                        crate::guard::leave(&raw mut doc),
+                        crate::guard::leave(&raw mut owed),
+                    )
+                };
+                running.call(shared, ticks, doc.as_ref(), f)
+            };
+            owed.give(answer);
         });
     }
 }

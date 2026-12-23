@@ -94,7 +94,8 @@ impl Guard {
         // SAFETY: the worker runs none of the app's code from now on, so
         // `left` is this thread's.
         let left = std::mem::take(unsafe { &mut *self.left.get() });
-        for Left { at, drop } in left {
+        // The last left first, as locals are.
+        for Left { at, drop } in left.into_iter().rev() {
             // SAFETY: `leave`'s caller vouched for the value while it's
             // left, and the worker never gets to dropping it itself.
             unsafe { drop(at) };
