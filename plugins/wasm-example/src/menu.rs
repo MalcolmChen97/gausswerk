@@ -17,7 +17,8 @@ use gausswerk_plugin::job_control::{Progress, start_job};
 use gausswerk_plugin::prelude::*;
 
 use crate::{
-    BRIGHTER, BY_OPACITY, SH_C0, chunks, edits, faces, looking, mesh_layers, misbehave, scene,
+    BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, faces, looking, mesh_layers, misbehave,
+    scene,
 };
 
 /// Splats fainter than this are "faint".
@@ -39,7 +40,7 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 22] = [
+const ITEMS: [(&str, &str, &str, &str); 25] = [
     (
         "faint",
         "Select Faint Splats",
@@ -87,6 +88,24 @@ const ITEMS: [(&str, &str, &str, &str); 22] = [
         "Describe What's in View",
         names::menu::VIEW,
         "Says what transforms act on, how far the camera is and the splats' average color.",
+    ),
+    (
+        "filter",
+        "Filter by Opacity…",
+        names::menu::EDIT,
+        "Opens the Opacity Filter, which selects splats by how opaque they are.",
+    ),
+    (
+        "copy-points",
+        "Copy as Points",
+        names::menu::EDIT,
+        "Copies the selected splats as text, a line of position and color each.",
+    ),
+    (
+        "paste-points",
+        "Paste Points",
+        names::menu::EDIT,
+        "Adds a layer of the points pasted, a line of position and color each.",
     ),
     (
         "delete-faint",
@@ -326,6 +345,12 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_group("example")?;
             }
             "view-only-edit" => item.set_view_only()?,
+            "filter" => item.set_view_only()?,
+            "copy-points" => {
+                item.set_needs_selection(Some("Select some splats first."));
+                item.set_view_only()?;
+            }
+            "paste-points" => item.set_clipboard(names::clipboard::PASTE)?,
             "grey" => {
                 item.set_needs_selection(Some("Select some splats first."));
                 // After the app's own buttons.
@@ -377,6 +402,9 @@ pub(crate) fn hear(happened: &Happened) {
 pub fn run(id: String, doc: &Document) -> Result<(), String> {
     match id.as_str() {
         "faint" => select_faint(doc),
+        "filter" => app_control::show_panel("filter"),
+        "copy-points" => clipboard::copy(doc),
+        "paste-points" => clipboard::paste(),
         "delete-faint" => edits::delete_faint(doc),
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),

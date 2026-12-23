@@ -20,8 +20,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Right {
     /// Read the open scene, select splats (undoable), color them in the
-    /// view, show notices, pick tools and the active layer and move the
-    /// camera: what `host`, `tool-control`, `app-control`, `requests` and
+    /// view, show notices, pick tools, panels and the active layer, move the
+    /// camera and put text on the clipboard: what `host`, `tool-control`, `app-control`, `requests` and
     /// the actions a call returns allow. Every plugin has it.
     Scene,
     /// Delete, hide, lock, change, paint, bend and add splats, change and
@@ -58,7 +58,8 @@ impl Right {
         match self {
             Right::Scene => {
                 "Read the open scene, select splats (undoable), color them in the view, \
-                 show notices, and pick tools, the active layer and camera views"
+                 show notices, pick tools, panels, the active layer and camera views, and \
+                 put text on the clipboard"
             }
             Right::Edit => {
                 "Change the scene: select, delete, hide, lock, move, paint, bend or recolor \
@@ -87,7 +88,8 @@ impl Right {
             // Reads of the scene (`host`; `tool-control`'s picks of the
             // surface under the pointer, previews and gizmo), and what the
             // user could do as easily and undo or redo (`app-control`'s
-            // notices, tools, active layer and camera), and `requests`' reads
+            // notices, tools, panels, active layer, camera and copies; a text
+            // pasted, which the user hands it), and `requests`' reads
             // of the scene worked out on the GPU, and `selecting`'s
             // selections, undone as one is: every plugin has `Scene`.
             ("host" | "tool-control" | "app-control" | "requests" | "selecting", _) => {

@@ -381,7 +381,7 @@ impl WasmPlugin {
         let (deliver, pending) = answer::pending();
         let mut items = self.registered.menu_items.iter();
         let view_only = items.any(|m| m.id == id && m.view_only);
-        self.instance.run_menu_item(id, view_only, deliver);
+        self.instance.run_menu_item(id, view_only, None, deliver);
         self.instance.send(Some(doc));
         Ok(Ran::from(wait::<answer::Reply>(pending)?))
     }
@@ -562,6 +562,7 @@ impl MenuItem for WasmMenuItem {
             submenu: self.spec.submenu,
             shortcut: self.spec.shortcuts.first().copied(),
             alt_shortcuts: self.spec.shortcuts.get(1..).unwrap_or_default(),
+            clipboard: self.spec.clipboard,
             selection_bar: self.spec.bar.as_ref().map(|(label, order)| BarButton {
                 label,
                 order: *order,
@@ -614,9 +615,10 @@ impl MenuItem for WasmMenuItem {
     }
 
     /// Its edits are made by the plugin's frame hook, later in the frame.
-    fn run(&mut self, _ctx: &mut EditorContext<'_>) {
-        self.instance
-            .ask_menu_item(&self.spec.look.label, &self.spec.id, self.spec.view_only);
+    fn run(&mut self, ctx: &mut EditorContext<'_>) {
+        let (label, id) = (&self.spec.look.label, &self.spec.id);
+        let pasted = ctx.pasted().map(str::to_owned);
+        (self.instance).ask_menu_item(label, id, self.spec.view_only, pasted);
     }
 }
 

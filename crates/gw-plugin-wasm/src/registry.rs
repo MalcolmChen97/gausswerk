@@ -27,9 +27,9 @@ mod menu;
 use self::formats::format_spec;
 pub(crate) use self::keywords::Keywords;
 use self::menu::menu_at;
-pub(crate) use self::menu::{MenuItemSpec, MenuLook};
 #[cfg(test)]
-pub(crate) use self::menu::{SUBMENUS, menus};
+pub(crate) use self::menu::{CLIPBOARD, SUBMENUS, menus};
+pub(crate) use self::menu::{MenuItemSpec, MenuLook};
 
 #[derive(Clone, Debug)]
 pub(crate) struct PanelSpec {

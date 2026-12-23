@@ -306,6 +306,10 @@ only.
   `set-group`, `set-selection-bar`), a check mark that follows a setting of the view
   (`set-checked-by`), and run while a job does if they only change how the scene is shown
   (`set-view-only`).
+- **The clipboard**: a menu item answers the platform's copy, cut or paste
+  (`menu-item.set-clipboard`), reads the text pasted (`app-control.pasted`), and any call puts
+  text on the clipboard (`app-control.copy-text`).
+- `app-control.show-panel` opens a panel, the plugin's own or another's, by id.
 - **The view's settings by name**: `app-control.view-setting` and `set-view-setting` read and
   set the grid, rings, projection, SH degree and the rest of how the viewport shows the scene
   (the SDK's `names::view_setting`).

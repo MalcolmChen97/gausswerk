@@ -1,7 +1,7 @@
 //! The menu items a plugin adds: what's kept of each, and the `menu-item`
 //! handle that sets it up.
 
-use gw_plugin_api::{Menu, Role, egui};
+use gw_plugin_api::{ClipboardCommand, Menu, Role, egui};
 
 use super::{Keywords, MenuItemHandle, named, role_named};
 use crate::bindings::gausswerk::plugin::registry::HostMenuItem;
@@ -31,6 +31,7 @@ pub(crate) struct MenuItemSpec {
     pub group: String,
     /// The keys that run it, the first the one menus show.
     pub shortcuts: Vec<egui::KeyboardShortcut>,
+    pub clipboard: Option<ClipboardCommand>,
     /// The label and order of its button in the selection bar, if it has one.
     pub bar: Option<(String, i32)>,
     /// It only changes how the scene is shown (`menu-item.set-view-only`).
@@ -57,6 +58,7 @@ impl MenuItemSpec {
             keywords: Keywords::default(),
             group: String::new(),
             shortcuts: Vec::new(),
+            clipboard: None,
             bar: None,
             view_only: false,
             checked_by: None,
@@ -100,6 +102,13 @@ pub(crate) fn menus() -> [(&'static str, Menu); 3] {
         (name, menu)
     })
 }
+
+/// The clipboard's commands a menu item can answer, by name.
+pub(crate) const CLIPBOARD: [(&str, ClipboardCommand); 3] = [
+    ("copy", ClipboardCommand::Copy),
+    ("cut", ClipboardCommand::Cut),
+    ("paste", ClipboardCommand::Paste),
+];
 
 /// The menu and submenu `path` names ("view/standard-views").
 pub(super) fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
@@ -212,6 +221,20 @@ impl HostMenuItem for State {
         }
         let spec = self.registry.menu_spec(&item)?;
         Ok(spec.map(|spec| spec.shortcuts.push(shortcut)))
+    }
+
+    fn set_clipboard(&mut self, item: Resource<MenuItemHandle>, command: String) -> HostResult {
+        let Some(answered) = named(&CLIPBOARD, &command) else {
+            return Ok(Err(format!("no clipboard command {command:?}")));
+        };
+        let mut items = self.registry.registered.menu_items.iter();
+        if items.any(|m| m.clipboard == Some(answered)) {
+            return Ok(Err(format!(
+                "one of the plugin's menu items answers {command:?}"
+            )));
+        }
+        let spec = self.registry.menu_spec(&item)?;
+        Ok(spec.map(|spec| spec.clipboard = Some(answered)))
     }
 
     fn set_selection_bar(

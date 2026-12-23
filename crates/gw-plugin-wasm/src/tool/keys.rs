@@ -93,7 +93,7 @@ pub(crate) fn shortcut_named(keys: &str) -> Result<egui::KeyboardShortcut, Strin
     use ClipboardCommand::{Copy, Cut, Paste};
     // The platform sends these as events, never as key presses.
     if [Copy, Cut, Paste].iter().any(|c| c.shortcut() == shortcut) {
-        return Err(format!("{keys} is the clipboard's"));
+        return Err(format!("{keys} is the clipboard's: see `set-clipboard`"));
     }
     Ok(shortcut)
 }
@@ -177,7 +177,7 @@ mod tests {
         }
         assert_eq!(
             shortcut_named("ctrl+v").unwrap_err(),
-            "ctrl+v is the clipboard's"
+            "ctrl+v is the clipboard's: see `set-clipboard`"
         );
         assert!(shortcut_named("ctrl+shift+v").is_ok());
     }

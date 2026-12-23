@@ -85,6 +85,49 @@ fn push(splats: &mut Splats, position: [f32; 3], rgb: [f32; 3]) {
     splats.colors.extend(rgb.map(|c| (c / 255.0 - 0.5) / SH_C0));
 }
 
+/// The position and color (0 to 255) a line of a list gives.
+fn parse_point(line: &str) -> Result<([f32; 3], [f32; 3]), String> {
+    let mut values = [0.0f32; 6];
+    let mut count = 0;
+    let fields = line.split(|c: char| c.is_whitespace() || c == ',');
+    for field in fields.filter(|f| !f.is_empty()) {
+        let value = field
+            .parse()
+            .map_err(|_| format!("{field} isn't a number"))?;
+        if let Some(v) = values.get_mut(count) {
+            *v = value;
+        }
+        count += 1;
+    }
+    let [x, y, z, r, g, b] = values;
+    match count {
+        3 => Ok(([x, y, z], [128.0; 3])),
+        6 => Ok(([x, y, z], [r, g, b])),
+        _ => Err(format!("{count} numbers, not 3 or 6")),
+    }
+}
+
+/// The points `text` lists, as splats; none if it's something else.
+pub(crate) fn from_text(text: &str) -> Option<Splats> {
+    let mut splats = no_splats();
+    let lines = text.lines().map(str::trim);
+    for line in lines.filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (position, rgb) = parse_point(line).ok()?;
+        push(&mut splats, position, rgb);
+    }
+    (!splats.opacities.is_empty()).then_some(splats)
+}
+
+/// Adds the line of a point at `position` to `text`, its color given as the
+/// splat's DC coefficients.
+pub(crate) fn push_line(text: &mut String, position: [f32; 3], dc: [f32; 3]) {
+    let [x, y, z] = position;
+    let [r, g, b] = dc.map(|c| ((0.5 + SH_C0 * c).clamp(0.0, 1.0) * 255.0).round() as u8);
+    // `{}` prints the shortest text that reads back as the same
+    // number, so positions survive the round trip exactly.
+    writeln!(text, "{x} {y} {z} {r} {g} {b}").unwrap();
+}
+
 /// Parses the file a line at a time as it's read, handing the host a chunk
 /// of splats at a time: neither the file nor the cloud is held here. The lists
 /// it includes are fetched from `files`, if there are any to follow.
@@ -112,25 +155,8 @@ fn read_points(
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let mut values = [0.0f32; 6];
-        let mut count = 0;
-        let fields = line.split(|c: char| c.is_whitespace() || c == ',');
-        for field in fields.filter(|f| !f.is_empty()) {
-            let value = field
-                .parse()
-                .map_err(|_| format!("line {}: {field} isn't a number", n + 1))?;
-            if let Some(v) = values.get_mut(count) {
-                *v = value;
-            }
-            count += 1;
-        }
-        let [x, y, z, r, g, b] = values;
-        let rgb = match count {
-            3 => [128.0; 3],
-            6 => [r, g, b],
-            _ => return Err(format!("line {}: {count} numbers, not 3 or 6", n + 1)),
-        };
-        push(&mut splats, [x, y, z], rgb);
+        let (position, rgb) = parse_point(line).map_err(|e| format!("line {}: {e}", n + 1))?;
+        push(&mut splats, position, rgb);
         if splats.opacities.len() == CHUNK as usize {
             out.add(&splats)?;
             splats = no_splats();
@@ -151,11 +177,8 @@ fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
         text.clear();
         let positions = splats.positions.as_chunks::<3>().0;
         let colors = splats.colors.as_chunks::<3>().0;
-        for ([x, y, z], dc) in positions.iter().zip(colors) {
-            let [r, g, b] = dc.map(|c| ((0.5 + SH_C0 * c).clamp(0.0, 1.0) * 255.0).round() as u8);
-            // `{}` prints the shortest text that reads back as the same
-            // number, so positions survive the round trip exactly.
-            writeln!(text, "{x} {y} {z} {r} {g} {b}").unwrap();
+        for (&position, &dc) in positions.iter().zip(colors) {
+            push_line(&mut text, position, dc);
         }
         out.write(text.as_bytes())?;
     }

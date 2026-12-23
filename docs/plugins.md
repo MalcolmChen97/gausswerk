@@ -1043,7 +1043,13 @@ ones, or a layer's.
   of its own in its menu (`set-group`) and a check mark that follows the view's rings, whoever
   turns them on (`set-checked-by`). It only changes how the scene is shown
   (`set-view-only`), as Color by Opacity does, so both run while a job does too, when items
-  that may edit are greyed out.
+  that may edit are greyed out. Filter by Opacity… opens the plugin's own panel
+  (`app-control.show-panel`).
+- **The clipboard** (`clipboard.rs`): `app-control.copy-text` puts text on it, as Copy as
+  Points does the selected splats. An item answers Ctrl+C, X or V with `set-clipboard` (they
+  aren't keys, so `add-shortcut` doesn't take them), and `app-control.pasted` has the text
+  while it runs for a paste. Every item that answers runs, the app's own too: Paste Points
+  leaves a text that isn't points alone.
 - **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
   egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
   `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
@@ -1164,14 +1170,14 @@ ones, or a layer's.
   can show what `ctx.preview` can: moves and bends of the selection, layers' settings and
   crops, the lighting. Any other edit fails while it's open.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
-  `show-splat-colors`, `clear-splat-colors`, `show-face-tint`, `clear-face-tint`, `set-tool`, `set-active-layer`, `set-active-object`,
-  `move-camera`, `set-view-setting`), done once the call returns. The view's settings (the
+  `show-splat-colors`, `clear-splat-colors`, `show-face-tint`, `clear-face-tint`, `set-tool`, `show-panel`, `set-active-layer`, `set-active-object`,
+  `move-camera`, `set-view-setting`, `copy-text`), done once the call returns. The view's settings (the
   grid, the rings, the projection; `names::view_setting`) are read with `view-setting`.
   `focus` is where the camera looks, for placing new things in view, and `target` what
   transforms act on: its middle, its axes as the user picked them, what's selected
   (`looking.rs`). `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
-  ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`). A plugin that exports `events` hears what happens (`on-event`, once for each: a
+  ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`), and `show-panel` a panel's. A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an
   `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
   `AppEvent::happened` saying what it is. It can't ask the app for anything there but
@@ -1311,7 +1317,7 @@ calls:
 
 | Functions imported | Right shown to the user |
 |---|---|
-| any of `host`, `selecting`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, and pick tools, the active layer and camera views (every plugin has this one) |
+| any of `host`, `selecting`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, pick tools, panels, the active layer and camera views, and put text on the clipboard (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
 | `job-control`'s `start-job` (and the `job` it returns) | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |

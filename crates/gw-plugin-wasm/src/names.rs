@@ -171,7 +171,7 @@ fn key_names() -> Vec<(String, Option<String>)> {
     reason = "a table, an entry of a few lines per set"
 )]
 fn made_sets() -> Vec<Set> {
-    use crate::registry::{APPLIES_TO, Command, SHARED_OPTIONS, roles, section_groups};
+    use crate::registry::{APPLIES_TO, CLIPBOARD, Command, SHARED_OPTIONS, roles, section_groups};
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
     let settings = |of| {
         let listed = crate::settings::listed(of).into_iter();
@@ -213,6 +213,11 @@ fn made_sets() -> Vec<Set> {
             "modifier",
             "A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.",
             plain(names_of(&crate::tool::keys::MODIFIERS)),
+        ),
+        (
+            "clipboard",
+            "A command of the platform's clipboard: `menu-item.set-clipboard`.",
+            plain(names_of(&CLIPBOARD)),
         ),
         (
             "command",

@@ -41,7 +41,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Nothing known | |
-| clipboard | The clipboard commands, `copy-text`, pasted text | design |
+| clipboard | Nothing known | |
 | paint | Faces painted with a soft edge (a weight per vertex) | additive |
 | align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
@@ -49,7 +49,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`) | design |
-| attributes | An interactive histogram; amended selections; `show-panel` | design |
+| attributes | An interactive histogram; amended selections | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
@@ -119,16 +119,15 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ### General as proposed
 
-1. **Small requests:** `show-panel`, `copy-text` and the pasted text. Additive.
-2. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
+1. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
    (PLY splats or meshes, SOG's zip). Additive.
-3. **GPU views** of the splats from given cameras, color or depth, as a job
+2. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-4. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+3. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-5. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
+4. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
    snapping, dragged handle and several targets; the shared options set by a plugin, by the
    names `tool.set-shared-options` has; pressure, tilt and scroll on `input-event`. Additive.
 
@@ -137,10 +136,10 @@ done after the call's edits, as a step of its own: how the two go together is op
 1. **Steps made again** (`replace-step`), as above, and a preview opened in `answered`,
    for what a job or the GPU found: what ends it if the panel was closed meanwhile. Users:
    similar, attributes; align.
-2. **Menu items and panels**, as setters on their handles: clipboard commands, a plugin's
+2. **Menu items and panels**, as setters on their handles: a plugin's
    own submenu (`registrar.add-submenu`, whose id then works in menu paths); panels'
    selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users:
-   clipboard, attributes, layers, every dialog.
+   attributes, layers, every dialog.
 3. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
 4. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
@@ -183,5 +182,4 @@ done after the call's edits, as a step of its own: how the two go together is op
 
 ## Where to start
 
-The small requests (`show-panel`, `copy-text`, the pasted text), then steps made again
-(`replace-step`), which Similar and Select by Attributes both wait for.
+Steps made again (`replace-step`), which Similar and Select by Attributes both wait for.

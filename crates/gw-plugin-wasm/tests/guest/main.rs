@@ -37,6 +37,7 @@ use gw_plugin_wasm::{
 };
 
 mod cache;
+mod clipboard;
 mod edits;
 mod face_tint;
 mod formats;

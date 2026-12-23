@@ -1,6 +1,6 @@
 //! What a plugin asks of the app that isn't an edit of the document (the
-//! `app-control` interface: a notice, another tool, the active layer, a
-//! camera move, how the view shows the scene), and `editing`'s
+//! `app-control` interface: a notice, another tool, a panel, the active layer, a
+//! camera move, how the view shows the scene, text for the clipboard), and `editing`'s
 //! `commit-transform`, which the app's editor context makes rather than an
 //! edit of the plugin's. Kept in the store while a call runs, and done once it
 //! returns, after its edits and actions ([`apply`]).
@@ -26,9 +26,11 @@ const MAX_REQUESTS: usize = 64;
 pub(crate) const MAX_NOTICE: usize = 1000;
 /// The longest details of a notice, in characters.
 pub(crate) const MAX_DETAILS: usize = 10_000;
+/// The longest text put on the clipboard, in characters.
+const MAX_COPIED: usize = 10_000_000;
 
 const NOT_NOW: &str = concat!(
-    "notices, tools, layers, camera moves, view settings and transforms can only be asked for during ",
+    "notices, tools, panels, layers, camera moves, view settings, copies and transforms can only be asked for during ",
     crate::asking_calls!(),
     ", ",
     crate::tool_calls!(),
@@ -53,6 +55,8 @@ pub(crate) fn notices() -> [(&'static str, Notice); 4] {
 pub(crate) enum Request {
     Notify(Notice, Message),
     SetTool(Option<String>),
+    ShowPanel(String),
+    CopyText(String),
     SetActiveLayer(usize),
     SetActiveObject(ActiveObject),
     MoveCamera(CameraMove),
@@ -70,6 +74,8 @@ pub(crate) struct AppState {
     /// A call that may ask is running.
     open: bool,
     asked: Vec<Request>,
+    /// The text pasted, while a menu item runs for a paste.
+    pub(crate) pasted: Option<String>,
 }
 
 impl AppState {
@@ -188,9 +194,24 @@ impl Host for State {
     }
 
     fn set_tool(&mut self, id: Option<String>) -> HostResult {
-        // One of its own tools' ids has no slash (`check_item_id`).
-        let id = id.map(|id| if id.contains('/') { id } else { self.own(&id) });
+        let id = id.map(|id| self.full_id(id));
         Ok(self.app.push(Request::SetTool(id)))
+    }
+
+    fn show_panel(&mut self, id: String) -> HostResult {
+        let id = self.full_id(id);
+        Ok(self.app.push(Request::ShowPanel(id)))
+    }
+
+    fn copy_text(&mut self, text: String) -> HostResult {
+        if text.chars().count() > MAX_COPIED {
+            return Ok(Err(format!("a text over {MAX_COPIED} characters to copy")));
+        }
+        Ok(self.app.push(Request::CopyText(text)))
+    }
+
+    fn pasted(&mut self) -> engine::Result<Option<String>> {
+        Ok(self.app.pasted.clone())
     }
 
     fn set_active_layer(&mut self, layer: u32) -> HostResult {
@@ -237,6 +258,14 @@ impl Host for State {
         let mut to = self.app.view(self.seen.view);
         let set = view::set(&mut to, &name, value);
         Ok(set.and_then(|()| self.app.set_view(name, to)))
+    }
+}
+
+impl State {
+    /// `id` as the app knows a tool or panel: the plugin's own by the id it was
+    /// added with, which has no slash (`check_item_id`), or any plugin's, whole.
+    fn full_id(&self, id: String) -> String {
+        if id.contains('/') { id } else { self.own(&id) }
     }
 }
 
@@ -322,6 +351,8 @@ pub(crate) fn apply(request: Request, ctx: &mut EditorContext<'_>) {
     match request {
         Request::Notify(notice, message) => ctx.notify(notice, message),
         Request::SetTool(id) => ctx.set_tool(id.as_deref()),
+        Request::ShowPanel(id) => ctx.show_panel(id),
+        Request::CopyText(text) => ctx.copy_text(text),
         Request::SetActiveLayer(layer) => ctx.set_active_layer(layer),
         Request::SetActiveObject(object) => ctx.set_active_object(object),
         Request::MoveCamera(camera_move) => ctx.move_camera(camera_move),
@@ -336,11 +367,14 @@ mod tests {
     use crate::instance::new_state;
 
     #[test]
-    fn a_tool_is_the_plugins_own_unless_its_id_names_another_plugin() {
+    fn a_tool_or_panel_is_the_plugins_own_unless_its_id_names_another_plugin() {
         let mut state = new_state("trees.wasm", "you.trees", Default::default(), false);
         state.app.open = true;
         for id in [Some("find"), Some("gausswerk.paint/paint"), None] {
             state.set_tool(id.map(str::to_owned)).unwrap().unwrap();
+        }
+        for id in ["filter", "gausswerk.fill/fill"] {
+            state.show_panel(id.into()).unwrap().unwrap();
         }
         let tool = |id: &str| Request::SetTool(Some(id.into()));
         assert_eq!(
@@ -348,7 +382,9 @@ mod tests {
             [
                 tool("you.trees/find"),
                 tool("gausswerk.paint/paint"),
-                Request::SetTool(None)
+                Request::SetTool(None),
+                Request::ShowPanel("you.trees/filter".into()),
+                Request::ShowPanel("gausswerk.fill/fill".into()),
             ]
         );
     }

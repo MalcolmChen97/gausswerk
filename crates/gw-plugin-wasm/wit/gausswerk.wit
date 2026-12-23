@@ -488,6 +488,15 @@ interface registry {
         // keys that don't exist, the clipboard's (Ctrl+C, X and V), and those
         // of another of the plugin's menu items.
         add-shortcut: func(keys: string) -> result<_, string>;
+        // Runs it for the platform's `copy`, `cut` or `paste` command (Ctrl+C,
+        // Ctrl+X, Ctrl+V, or the browser's), from anywhere but a text field; its
+        // menu shows the keys. For a paste, `app-control.pasted` has the text.
+        // Every item that answers the command and isn't greyed out runs, those of
+        // other plugins too (the app's own copies and pastes splats and faces), so
+        // answer `copy` and `cut` only for what the app's leave alone, and check
+        // that a text pasted is the plugin's to paste. More may come: an unknown
+        // one fails, as does one that another of the plugin's menu items answers.
+        set-clipboard: func(command: string) -> result<_, string>;
         // Makes it a button too in the selection bar, which floats at the
         // bottom of the viewport while anything is selected: for what's most
         // often done with a selection next. It has the item's icon, then
@@ -1668,7 +1677,8 @@ interface selecting {
 }
 
 // What a plugin asks of the app that isn't an edit: a notice, another
-// tool, the active layer, a camera move, a setting of the view. Asked for
+// tool, a panel, the active layer, a camera move, a setting of the view,
+// text for the clipboard. Asked for
 // during the calls that may edit (see `editing`) but `run-job`, done once the
 // call returns, after its edits, in the order asked; asked for at any other
 // time, they fail, but for `status`, the splat colors and the face tint, which a job
@@ -1752,6 +1762,21 @@ interface app-control {
     // the app's `built_in_ids.txt` lists the built-in ones). An id no tool has changes
     // nothing and is logged.
     set-tool: func(id: option<string>) -> result<_, string>;
+    // Opens a panel, or brings it to the front, as picking it from its menu or
+    // rail does: a section unfolds, with an object it's for made the active one if
+    // the active one has no such section. `id` is one of the plugin's own
+    // panels', or any plugin's with that plugin's id before it
+    // ("gausswerk.fill/fill"), as `set-tool` takes a tool's. An id no panel has
+    // changes nothing and is logged.
+    show-panel: func(id: string) -> result<_, string>;
+    // Puts `text` on the system's clipboard, in place of what's there: for a
+    // copy the user asked for. The call's last counts. Fails for a text over ten
+    // million characters.
+    copy-text: func(text: string) -> result<_, string>;
+    // The text pasted, in the `menus.run-menu-item` of an item run for a paste
+    // (`menu-item.set-clipboard`); none in any other call, that of the same item
+    // clicked in its menu too. It may come from any program.
+    pasted: func() -> option<string>;
     // Makes layer `layer` the active one (not an edit: it isn't undone).
     // Fails for a layer that isn't there or was removed.
     set-active-layer: func(layer: u32) -> result<_, string>;

@@ -6,7 +6,8 @@
 //!
 //! | Module | What it adds | What it shows |
 //! |---|---|---|
-//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity, Show Splat Reach | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader, the view's settings by name, a key |
+//! | `menu.rs` | Select Faint Splats, Select Brighter than Average, Select Brightest 10%, Color by Opacity, Show Splat Reach, Filter by Opacity… | menu items registered with kept handles (one greyed until it can run, one checked), one on the rail too, selections worked out in the plugin or by a GPU filter, a job whose result is GPU work, colors from a shader, the view's settings by name, a key, opening a panel (`show-panel`) |
+//! | `clipboard.rs` | Copy as Points, Paste Points | text put on the clipboard (`copy-text`), a menu item that answers the platform's paste (`set-clipboard`, `pasted`) |
 //! | `edits.rs` | Delete Faint Splats, Grey Out Selection, Add Axis Splats, Soften View-Dependent Color | `editing`: states, splat data, a new layer, a job that reads the higher SH |
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting` and the SDK's `names`), measurements, edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
@@ -43,6 +44,7 @@ use gausswerk_plugin::tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 
 mod box_select;
 mod brightness;
+mod clipboard;
 mod crop_box;
 mod edits;
 mod face_tool;
