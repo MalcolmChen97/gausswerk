@@ -6,17 +6,28 @@ use gw_plugin_api::ActiveObject;
 
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 
+/// An object of each kind (the app's `conventions/enums.rs` finds one missing).
+#[cfg(test)]
+fn one_of_each() -> [ActiveObject; 7] {
+    [
+        ActiveObject::Scene,
+        ActiveObject::Layer(2),
+        ActiveObject::Node { layer: 1, node: 3 },
+        ActiveObject::CropVolume {
+            layer: 0,
+            volume: 4,
+        },
+        ActiveObject::Measurement(5),
+        ActiveObject::View(6),
+        ActiveObject::Path(7),
+    ]
+}
+
 /// The kinds [`to_wit`] gives, for `wit/names.txt`'s `[object]` set.
 #[cfg(test)]
-pub(crate) const KINDS: [&str; 7] = [
-    "scene",
-    "layer",
-    "mesh-node",
-    "crop-volume",
-    "measurement",
-    "view",
-    "path",
-];
+pub(crate) fn kinds() -> Vec<String> {
+    one_of_each().map(|object| to_wit(object).kind).into()
+}
 
 /// `object` as the WIT has it.
 pub(crate) fn to_wit(object: ActiveObject) -> ObjectRef {
@@ -74,22 +85,8 @@ mod tests {
 
     #[test]
     fn objects_go_there_and_back() {
-        let objects = [
-            ActiveObject::Scene,
-            ActiveObject::Layer(2),
-            ActiveObject::Node { layer: 1, node: 3 },
-            ActiveObject::CropVolume {
-                layer: 0,
-                volume: 4,
-            },
-            ActiveObject::Measurement(5),
-            ActiveObject::View(6),
-            ActiveObject::Path(7),
-        ];
-        for object in objects {
-            let named = to_wit(object);
-            assert!(KINDS.contains(&named.kind.as_str()), "{named:?}");
-            assert_eq!(from_wit(&named), Ok(object));
+        for object in one_of_each() {
+            assert_eq!(from_wit(&to_wit(object)), Ok(object));
         }
         let two = ObjectRef {
             kind: "measurement".into(),

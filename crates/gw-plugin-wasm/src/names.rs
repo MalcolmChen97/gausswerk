@@ -248,7 +248,7 @@ fn made_sets() -> Vec<Set> {
         (
             "object",
             "A kind of object of the scene: `object-ref.kind`.",
-            plain(strs(&crate::object::KINDS)),
+            plain(crate::object::kinds()),
         ),
         (
             "event",

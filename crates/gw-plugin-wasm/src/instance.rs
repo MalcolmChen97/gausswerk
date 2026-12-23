@@ -916,7 +916,8 @@ pub(crate) fn wait<T>(pending: Pending<Result<T, CallError>>) -> Result<T, CallE
 pub(crate) const NO_PANELS: &str = "only panels' plugins have panels";
 pub(crate) const NO_TOOLS: &str = "only tools' plugins have tools";
 
-/// The kinds [`app_event`] gives, for `wit/names.txt`'s `[event]` set.
+/// The kinds [`app_event`] gives, for `wit/names.txt`'s `[event]` set, from
+/// an event of each (the app's `conventions/enums.rs` finds one missing).
 #[cfg(test)]
 pub(crate) fn event_kinds() -> Vec<String> {
     use gw_plugin_api::AppEvent as E;
