@@ -63,7 +63,11 @@ wire!(enum LayerChange {
     0 Visible(visible),
     1 Name(name),
     2 Transform(transform),
-    3 Relit(relit);
+    3 Relit(relit),
+    4 Adjust(adjust),
+    5 ContactShadows(settings),
+    6 CapturedLight(light),
+    7 LightBaked(baked);
     else "`editing` sets no such part"
 });
 wire!(struct Trs { translation, rotation, scale });

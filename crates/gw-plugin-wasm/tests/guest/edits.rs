@@ -197,17 +197,31 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
     registry.register(plugin);
     let mut doc = document();
     let (done, status) = edit_in_app(&mut registry, "Edit Layers", &mut doc);
-    assert_eq!(status.as_deref(), Some("no layer 99"));
+    assert_eq!(
+        status.as_deref(),
+        Some("no layer 99; no setting color.tint")
+    );
     let names: Vec<&str> = doc.layers().iter().map(|l| l.name.as_str()).collect();
     assert_eq!(names, ["Renamed", "Renamed copy"], "copied once renamed");
     for layer in doc.layers() {
         assert_eq!(layer.transform.translation, Vec3::new(2.0, 0.0, 0.0));
         assert_eq!(layer.transform.scale, Vec3::splat(2.0));
-        assert!(layer.relit);
+        assert_eq!(layer.adjust.hue_deg, 30.0);
+        assert!(!layer.contact_shadows.casts && layer.contact_shadows.receives);
     }
     assert_eq!(doc.units_per_meter(), Some(1.0));
     assert_eq!(doc.up_axis(), gw_plugin_api::gw_core::UpAxis::PosZ);
-    assert_eq!(done.done_names().count(), 7, "the SH were none already");
+    let steps = [
+        "Rename Layer",
+        "Move Layer",
+        "Layer Look",
+        "Duplicate Layer",
+        "Reduce SH",
+        "Double the Scene",
+        "Set Units",
+        "Set Up Axis",
+    ];
+    assert_eq!(done.done_names().collect::<Vec<_>>(), steps);
     undo(done, &mut doc);
     let fresh = document();
     assert_eq!(doc.layers(), fresh.layers());

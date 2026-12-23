@@ -21,6 +21,7 @@ use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
 use crate::mesh::MeshState;
+use crate::settings::layer::LayerSettings;
 use crate::tool::ToolState;
 
 // The document lent to the plugin while one of its functions runs.
@@ -98,6 +99,7 @@ pub(crate) struct LayerFacts {
     pub removed: bool,
     /// It has a crop that is on.
     pub cropped: bool,
+    pub settings: LayerSettings,
     pub plugin_data: PluginData,
 }
 
@@ -111,6 +113,7 @@ fn facts_of(doc: &Snapshot) -> Vec<LayerFacts> {
             visible: l.visible,
             removed: l.removed,
             cropped: l.crop.as_ref().is_some_and(|c| c.is_on()),
+            settings: LayerSettings::of(l),
             plugin_data: l.plugin_data.clone(),
         })
         .collect()
@@ -219,7 +222,7 @@ struct Facts {
 }
 
 #[cfg(wire)]
-crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, cropped, plugin_data });
+crate::wire::wire!(struct LayerFacts { name, meshes, visible, removed, cropped, settings, plugin_data });
 #[cfg(wire)]
 crate::wire::wire!(struct Facts {
     layer_of, matrices, flags, selected, tag, states, layers, active_layer, layer_order,
@@ -495,6 +498,16 @@ impl HostLayer for State {
 
     fn cropped(&mut self, layer: Resource<LentLayer>) -> engine::Result<bool> {
         with_layer(&layer, |_, facts, _| facts.cropped)
+    }
+
+    fn setting(
+        &mut self,
+        layer: Resource<LentLayer>,
+        name: String,
+    ) -> engine::Result<Option<SettingValue>> {
+        with_layer(&layer, |_, facts, _| {
+            crate::settings::layer::get(&facts.settings, facts.meshes, &name)
+        })
     }
 
     // A layer handle names a layer of the lent document: nothing to free.

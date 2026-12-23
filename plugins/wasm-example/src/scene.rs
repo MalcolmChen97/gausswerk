@@ -18,7 +18,7 @@ use gausswerk_plugin::editing::{
     remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
 use gausswerk_plugin::host::{Measurement, SettingValue, SplatState};
-use gausswerk_plugin::names::object;
+use gausswerk_plugin::names::{measurement, object, setting};
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::ObjectRef;
 
@@ -35,11 +35,12 @@ static HEARD: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// row are one undo step.
 pub(crate) fn golden_hour() -> Result<(), String> {
     let label = "Golden Hour";
-    set_setting("lighting.sun", &SettingValue::Flag(true), label)?;
-    set_setting("lighting.sun-elevation", &SettingValue::Number(8.0), label)?;
+    set_setting(setting::LIGHTING_SUN, &SettingValue::Flag(true), label)?;
+    let low = SettingValue::Number(8.0);
+    set_setting(setting::LIGHTING_SUN_ELEVATION, &low, label)?;
     let warm = SettingValue::Color((1.0, 0.55, 0.25));
-    set_setting("lighting.sun-color", &warm, label)?;
-    set_setting("lighting.shadows", &SettingValue::Flag(true), label)?;
+    set_setting(setting::LIGHTING_SUN_COLOR, &warm, label)?;
+    set_setting(setting::LIGHTING_SHADOWS, &SettingValue::Flag(true), label)?;
     Ok(())
 }
 
@@ -73,7 +74,7 @@ pub(crate) fn scale_to_meters(doc: &Document) -> Result<(), String> {
 /// Then asks for a setting the app hasn't, which fails: its error is the
 /// status, with what was read.
 pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
-    let Some(SettingValue::Number(exposure)) = doc.setting("lighting.exposure") else {
+    let Some(SettingValue::Number(exposure)) = doc.setting(setting::LIGHTING_EXPOSURE) else {
         return Err("no exposure".into());
     };
     let kept = doc.measurements().len() as u32;
@@ -81,14 +82,14 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
     let line = Measurement {
         name: "Line".into(),
         visible: true,
-        kind: "distance".into(),
+        kind: measurement::DISTANCE.into(),
         points: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
     };
     add_measurement(&line, "Add Line")?;
     let height = Measurement {
         name: "Height".into(),
         visible: false,
-        kind: "from-plane".into(),
+        kind: measurement::FROM_PLANE.into(),
         points: vec![(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 3.0, 0.0)],
     };
     add_measurement(&height, "Add Height")?;
@@ -104,7 +105,7 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
     set_active_object(&line)?;
     remove_measurement(kept + 1, "Remove Height")?;
     set_setting(
-        "lighting.exposure",
+        setting::LIGHTING_EXPOSURE,
         &SettingValue::Number(exposure + 1.0),
         "Brighter",
     )?;

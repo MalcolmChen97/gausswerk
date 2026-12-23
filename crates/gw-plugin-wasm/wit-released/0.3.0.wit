@@ -142,6 +142,21 @@ interface host {
         transform: func() -> list<f32>;
         // It has a crop that is on: what `editing.apply-crop` would apply.
         cropped: func() -> bool;
+        // The layer's setting `name`, none for a name the app doesn't have
+        // or one of splat layers on a layer of meshes. Names are checked
+        // when called, as `document.setting`'s. Each with its kind and, for
+        // a number, its range:
+        //   color.hue                            number, degrees
+        //   color.saturation                     number, 0.01 or more (1: as it is)
+        //   color.brightness                     number, 0.01 or more (1: as it is)
+        //   color.opacity                        number, 0.01 to 1 (1: as it is)
+        //   lighting.relit                       flag: its splats take the scene's light
+        //   lighting.casts-contact-shadows       flag: it blocks the sky for others
+        //   lighting.receives-contact-shadows    flag: it's darker where the sky is blocked
+        //   lighting.captured-together           flag, splats: part of the capture around it
+        //   lighting.captured-light              number, above 0, splats: how bright their light was
+        //   lighting.light-baked                 flag, splats: the light is in their colors already
+        setting: func(name: string) -> option<setting-value>;
     }
 
     // A measurement kept in the scene, as the Measurements section lists
@@ -159,7 +174,7 @@ interface host {
         points: list<tuple<f32, f32, f32>>,
     }
 
-    // A setting's value (see `document.setting`).
+    // A setting's value (see `document.setting` and `layer.setting`).
     variant setting-value {
         flag(bool),
         number(f32),
@@ -1268,8 +1283,11 @@ interface editing {
     // Sets a layer's transform, its local space to the scene's. Fails for
     // values that aren't finite, or a rotation or scale of zero.
     set-layer-transform: func(layer: u32, translation: vector, rotation: quaternion, scale: vector, label: string) -> result<_, string>;
-    // Lights a layer with the scene's lights (its relit look) or not.
-    set-layer-relit: func(layer: u32, relit: bool, label: string) -> result<_, string>;
+    // Sets a layer's setting `name` (see `layer.setting`). The call's
+    // layer settings with one `label` in a row are one undo step, whichever
+    // layers they're of. Fails for a name the app or the layer doesn't have,
+    // or a value of another kind or out of its range.
+    set-layer-setting: func(layer: u32, name: string, value: setting-value, label: string) -> result<_, string>;
     // Deletes the splats a splat layer's crop leaves out.
     apply-crop: func(layer: u32, label: string) -> result<_, string>;
     // Keeps the first `keep` SH bands (0 to 3) of a splat layer's splats.
@@ -1299,16 +1317,17 @@ interface editing {
 
     // A step: the edits asked for while it's open are one undo step named
     // its label (theirs are ignored), as Set length's move and units are.
-    // It closes when its handle is dropped or its call returns, whichever
-    // comes first; a handle kept past its call does nothing.
+    // Dropping its handle closes it.
     resource step {
         // Takes back the edits asked for since the step opened, and closes
         // it. Fails once it's closed.
         cancel: func() -> result<_, string>;
     }
 
-    // Opens a step named `label`. Fails while another is open (steps
-    // don't nest) or outside the calls that may edit.
+    // Opens a step named `label` for the rest of the call: it closes when
+    // its handle is dropped or the call returns, whichever comes first, and
+    // a handle kept past the call does nothing. Fails while another is open
+    // (steps don't nest) or outside the calls that may edit.
     open-step: func(label: string) -> result<step, string>;
     // Moves the selected splats (or, with none selected, the active layer)
     // by `delta`, a 4x4 matrix column by column in the scene's space; with

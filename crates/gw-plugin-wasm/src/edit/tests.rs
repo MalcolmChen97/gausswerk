@@ -4,6 +4,8 @@ use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::paint::Paint;
 #[cfg(wire)]
 use gw_plugin_api::gw_core::paint::PaintMode;
+#[cfg(wire)]
+use gw_plugin_api::gw_core::{ColorAdjust, ContactShadowSettings};
 use gw_plugin_api::gw_core::{
     Document, SelectionMode, SplatCloud, SplatState, SplatValues, StateChange as Change,
     assert_edit_undoes,
@@ -169,15 +171,43 @@ fn a_calls_edits_are_one_step_named_by_its_one_edit_or_the_call() {
 #[test]
 fn edits_cross_as_bytes_whole() {
     use crate::wire::{decode, encode};
-    for edit in every_kind_of_edit() {
+    let layers = every_layer_change().map(|change| Edit::ChangeLayer { layer: 1, change });
+    for edit in every_kind_of_edit().into_iter().chain(layers) {
         let edit = labeled("Label", edit);
         let back: Labeled = decode(&encode(&edit)).unwrap();
         assert_eq!(back, edit);
     }
 }
 
+/// Each change of a layer's part `editing` makes.
+#[cfg(wire)]
+fn every_layer_change() -> [LayerChange; 7] {
+    [
+        LayerChange::Name("n".into()),
+        LayerChange::Transform(Trs {
+            translation: Vec3::new(1.0, 2.0, 3.0),
+            rotation: Quat::from_rotation_y(0.5),
+            scale: Vec3::splat(2.0),
+        }),
+        LayerChange::Relit(true),
+        LayerChange::Adjust(ColorAdjust {
+            hue_deg: 30.0,
+            saturation: 0.5,
+            brightness: 2.0,
+            opacity: 0.25,
+        }),
+        LayerChange::ContactShadows(ContactShadowSettings {
+            casts: false,
+            receives: true,
+            captured: false,
+        }),
+        LayerChange::CapturedLight(2.0),
+        LayerChange::LightBaked(true),
+    ]
+}
+
 /// An edit of each kind `editing` makes, some kinds with more than one
-/// of their variants.
+/// of their variants, but for the rest of [`every_layer_change`].
 #[cfg(wire)]
 fn every_kind_of_edit() -> Vec<Edit> {
     use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
@@ -220,22 +250,6 @@ fn every_kind_of_edit() -> Vec<Edit> {
             above: true,
         },
         Edit::MergeLayer { src: 2, dst: 1 },
-        Edit::ChangeLayer {
-            layer: 1,
-            change: LayerChange::Name("n".into()),
-        },
-        Edit::ChangeLayer {
-            layer: 1,
-            change: LayerChange::Transform(Trs {
-                translation: Vec3::new(1.0, 2.0, 3.0),
-                rotation: Quat::from_rotation_y(0.5),
-                scale: Vec3::splat(2.0),
-            }),
-        },
-        Edit::ChangeLayer {
-            layer: 1,
-            change: LayerChange::Relit(true),
-        },
         Edit::ApplyCrop { layer: 1 },
         Edit::ReduceSh { layer: 1, keep: 2 },
         Edit::MoveScene {
@@ -384,4 +398,49 @@ fn edits_undo_cleanly() {
     for edit in edits {
         assert_eq!(assert_edit_undoes(&mut doc(), edit), Ok(true));
     }
+}
+
+/// A call's layer settings with one label in a row are one undo step, a
+/// change per part and layer; another label, another edit between them and a
+/// step's start begin a new one.
+#[test]
+fn layer_settings_in_a_row_are_one_step() {
+    let relit = |layer, on| Edit::ChangeLayer {
+        layer,
+        change: LayerChange::Relit(on),
+    };
+    let baked = Edit::ChangeLayer {
+        layer: 0,
+        change: LayerChange::LightBaked(true),
+    };
+    let mut state = EditState::open_with(1 << 20);
+    let set = |state: &mut EditState, label: &str, edit: &Edit| {
+        let Edit::ChangeLayer { layer, change } = edit.clone() else {
+            panic!("a layer's setting");
+        };
+        state.push_layer_setting(label.into(), layer, change)
+    };
+    set(&mut state, "Look", &relit(0, false)).unwrap();
+    set(&mut state, "Look", &relit(0, true)).unwrap();
+    assert_eq!(state.edits, [labeled("Look", relit(0, true))]);
+    set(&mut state, "Look", &baked).unwrap();
+    set(&mut state, "Look", &relit(1, true)).unwrap();
+    set(&mut state, "Look", &relit(0, false)).unwrap();
+    let look = Edit::Batch(vec![relit(0, false), baked.clone(), relit(1, true)]);
+    assert_eq!(state.edits, [labeled("Look", look)]);
+
+    set(&mut state, "Other", &baked).unwrap();
+    state
+        .push("Other".into(), Edit::RemoveLayer { layer: 1 })
+        .unwrap();
+    set(&mut state, "Other", &baked).unwrap();
+    assert_eq!(state.edits.len(), 4);
+
+    state.open_step("Step".into()).unwrap();
+    set(&mut state, "Other", &relit(0, true)).unwrap();
+    assert_eq!(state.edits.len(), 5);
+    let too_dark = LayerChange::CapturedLight(0.0);
+    let refused = state.push_layer_setting("Other".into(), 0, too_dark);
+    assert!(refused.is_err());
+    assert_eq!(state.edits.len(), 5);
 }

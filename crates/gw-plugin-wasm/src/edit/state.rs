@@ -2,6 +2,8 @@
 //! while a call that may edit runs, gathered into steps, and no larger
 //! together than the host holds for a plugin.
 
+use std::mem::discriminant;
+
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::{Edit, LayerChange, NewLayer, SplatCloud, Splats as Which};
 
@@ -9,6 +11,7 @@ use crate::bindings::gausswerk::plugin::editing::HostStep;
 use crate::engine::{self, HostResult, Resource, Store};
 use crate::format::too_large;
 use crate::host::{State, with_document};
+use crate::settings::layer::{LayerSettings, is_setting};
 use crate::{Action, measure};
 
 /// An edit a call asked for, with its undo step's name.
@@ -109,7 +112,7 @@ struct OpenStep {
 pub(crate) struct EditState {
     /// A call that may edit is running.
     open: bool,
-    edits: Vec<Labeled>,
+    pub(super) edits: Vec<Labeled>,
     /// The GPU work and status asked for, in order: done once the edits
     /// are made.
     actions: Vec<Action>,
@@ -284,6 +287,47 @@ impl EditState {
         self.push(label, Edit::SetLighting { lighting })
     }
 
+    /// Layer `layer`'s settings as the call's edits leave them, and whether
+    /// it holds meshes. The lent document has the layer.
+    pub(super) fn layer_settings(&self, layer: usize) -> engine::Result<(LayerSettings, bool)> {
+        let facts = with_document(|doc| doc.layer_facts().into_iter().nth(layer))?;
+        let facts = facts.ok_or_else(|| engine::format_err!("no layer {layer}"))?;
+        let mut settings = facts.settings;
+        for edit in flat(&self.edits) {
+            if let Edit::ChangeLayer { layer: of, change } = edit
+                && *of == layer
+            {
+                settings.make(change);
+            }
+        }
+        Ok((settings, facts.meshes))
+    }
+
+    /// Keeps `change`, a setting's, of layer `layer`: with the last edit if
+    /// that's layers' settings with `label` too (and in the open step, if
+    /// one is), so that settings in a row are one undo step.
+    pub(super) fn push_layer_setting(
+        &mut self,
+        label: String,
+        layer: usize,
+        change: LayerChange,
+    ) -> Result<(), String> {
+        let edit = Edit::ChangeLayer { layer, change };
+        let start = self.step.as_ref().map_or(0, |s| s.start);
+        if self.open
+            && self.edits.len() > start
+            && let Some(last) = self.edits.last_mut()
+            && last.label == label
+            && sets_layers(&last.edit)
+        {
+            edit.check().map_err(|e| e.to_string())?;
+            let kept = std::mem::replace(&mut last.edit, Edit::Batch(Vec::new()));
+            last.edit = with_setting(kept, edit);
+            return Ok(());
+        }
+        self.push(label, edit)
+    }
+
     /// Measurement `index`, if the scene has it once the call's edits
     /// before are made.
     pub(super) fn measurement(&self, index: u32) -> HostResult<usize> {
@@ -353,6 +397,41 @@ pub(crate) fn take(store: &mut Store<State>) -> Vec<Labeled> {
     state.held = 0;
     state.added = 0;
     std::mem::take(&mut state.edits)
+}
+
+/// `edit` is layers' settings alone, one or several.
+fn sets_layers(edit: &Edit) -> bool {
+    match edit {
+        Edit::ChangeLayer { change, .. } => is_setting(change),
+        Edit::Batch(parts) => parts.iter().all(sets_layers),
+        _ => false,
+    }
+}
+
+/// `kept`, layers' settings, with `edit` after them, or in place of the
+/// change it has of the same part of the same layer: a change holds its
+/// whole part.
+fn with_setting(kept: Edit, edit: Edit) -> Edit {
+    let mut parts = match kept {
+        Edit::Batch(parts) => parts,
+        one => vec![one],
+    };
+    let same = |a: &Edit, b: &Edit| match (a, b) {
+        (
+            Edit::ChangeLayer { layer, change },
+            Edit::ChangeLayer {
+                layer: of,
+                change: to,
+            },
+        ) => layer == of && discriminant(change) == discriminant(to),
+        _ => false,
+    };
+    match parts.iter().position(|part| same(part, &edit)) {
+        Some(_) if parts.len() == 1 => return edit,
+        Some(i) => parts[i] = edit,
+        None => parts.push(edit),
+    }
+    Edit::Batch(parts)
 }
 
 /// How many splats `edits` add.

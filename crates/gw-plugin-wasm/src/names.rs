@@ -164,10 +164,10 @@ fn made_sets() -> Vec<Set> {
             (name.to_string(), alias)
         })
         .collect();
-    let settings = crate::settings::listed()
-        .into_iter()
-        .map(|(name, _)| name)
-        .collect();
+    let settings = |of| {
+        let listed = crate::settings::listed(of).into_iter();
+        listed.map(|(name, _)| name).collect()
+    };
     let layer_kinds = [false, true].map(crate::host::layer_kind_name);
     let icons = gw_plugin_api::icons::ICONS
         .iter()
@@ -233,7 +233,12 @@ fn made_sets() -> Vec<Set> {
         (
             "setting",
             "A scene setting (each one's kind and range are in the WIT file): `document.setting`, `editing.set-setting`.",
-            plain(settings),
+            plain(settings("document")),
+        ),
+        (
+            "layer-setting",
+            "A layer's setting (each one's kind and range are in the WIT file): `layer.setting`, `editing.set-layer-setting`.",
+            plain(settings("layer")),
         ),
         (
             "tone-mapping",

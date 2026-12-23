@@ -217,8 +217,20 @@ impl Host for State {
         })
     }
 
-    fn set_layer_relit(&mut self, layer: u32, relit: bool, label: String) -> HostResult {
-        self.change_layer(layer, label, LayerChange::Relit(relit))
+    fn set_layer_setting(
+        &mut self,
+        layer: u32,
+        name: String,
+        value: SettingValue,
+        label: String,
+    ) -> HostResult {
+        let layer = match crate::app_control::live_layer(layer)? {
+            Ok(layer) => layer,
+            Err(e) => return Ok(Err(e)),
+        };
+        let (mut settings, meshes) = self.edit.layer_settings(layer)?;
+        let change = crate::settings::layer::set(&mut settings, meshes, &name, value);
+        Ok(change.and_then(|change| self.edit.push_layer_setting(label, layer, change)))
     }
 
     fn apply_crop(&mut self, layer: u32, label: String) -> HostResult {

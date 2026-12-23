@@ -1,39 +1,82 @@
-//! The scene's settings by name (`document.setting`, `editing.set-setting`):
-//! the lighting, read and set a value at a time. A name rather than a
-//! record of fields, because a record can't gain a field within a WIT
-//! version and a name can be added at any time; a name the app doesn't
-//! have reads none.
+//! Settings by name (`document.setting` and `editing.set-setting` for the
+//! scene's, which are the lighting; [`layer`] for a layer's), read and set a
+//! value at a time. A name rather than a record of fields, because a record
+//! can't gain a field within a WIT version and a name can be added at any
+//! time; a name the app doesn't have reads none. The WIT file lists the
+//! names, and the lists become `wit/names.txt`'s sets, and so the SDK's
+//! constants.
 
-use gw_plugin_api::gw_core::environment::ToneMapping;
+pub(crate) mod layer;
+
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 
 use crate::bindings::gausswerk::plugin::host::SettingValue;
 
-/// The tone mappings' names, in [`ToneMapping::ALL`]'s order.
+/// The tone mappings' names, in
+/// [`ToneMapping::ALL`](gw_plugin_api::gw_core::environment::ToneMapping::ALL)'s
+/// order.
 pub(crate) const TONE_MAPPINGS: [&str; 3] = ["pbr-neutral", "aces", "none"];
 
-type Flag = fn(&mut LightingSettings) -> &mut bool;
-type Number = fn(&mut LightingSettings) -> &mut f32;
-type Color = fn(&mut LightingSettings) -> &mut [f32; 3];
-
-/// A setting: where it is in [`LightingSettings`], and what it takes.
-enum Field {
-    Flag(Flag),
+/// A setting of the settings `S`: where it is in them, and what it takes.
+/// Where is a function to a `&mut`, which serves both for reading (from a
+/// copy) and for setting.
+enum Field<S> {
+    Flag(fn(&mut S) -> &mut bool),
     /// Which finite numbers it takes, and how an error says it.
-    Number(Number, fn(f32) -> bool, &'static str),
-    Color(Color),
-    ToneMapping,
+    Number(fn(&mut S) -> &mut f32, fn(f32) -> bool, &'static str),
+    Color(fn(&mut S) -> &mut [f32; 3]),
+    /// An index into the choices' names; one past the end is the first.
+    Choice(fn(&mut S) -> &mut usize, &'static [&'static str]),
 }
 
-impl Field {
+impl<S: Clone> Field<S> {
     /// What it takes, as an error says it.
     fn takes(&self) -> String {
         match self {
             Self::Flag(_) => "a flag".into(),
             Self::Number(_, _, range) => (*range).into(),
             Self::Color(_) => "a color, each of its parts 0 or more".into(),
-            Self::ToneMapping => format!("one of {}", TONE_MAPPINGS.join(", ")),
+            Self::Choice(_, names) => format!("one of {}", names.join(", ")),
         }
+    }
+
+    /// Its value in `settings`.
+    fn read(&self, settings: &S) -> SettingValue {
+        let mut s = settings.clone();
+        match self {
+            Self::Flag(f) => SettingValue::Flag(*f(&mut s)),
+            Self::Number(f, ..) => SettingValue::Number(*f(&mut s)),
+            Self::Color(f) => {
+                let [r, g, b] = *f(&mut s);
+                SettingValue::Color((r, g, b))
+            }
+            Self::Choice(f, names) => {
+                let name = names.get(*f(&mut s)).unwrap_or(&names[0]);
+                SettingValue::Choice((*name).into())
+            }
+        }
+    }
+
+    /// Sets it, named `name`, to `value` in `settings`, or says why it can't.
+    fn write(&self, settings: &mut S, name: &str, value: SettingValue) -> Result<(), String> {
+        let wrong = || format!("{name} takes {}", self.takes());
+        match (self, value) {
+            (Self::Flag(f), SettingValue::Flag(v)) => *f(settings) = v,
+            (Self::Number(f, takes, _), SettingValue::Number(v)) if v.is_finite() && takes(v) => {
+                *f(settings) = v;
+            }
+            (Self::Color(f), SettingValue::Color((r, g, b)))
+                if [r, g, b].iter().all(|c| c.is_finite() && *c >= 0.0) =>
+            {
+                *f(settings) = [r, g, b];
+            }
+            (Self::Choice(f, names), SettingValue::Choice(choice)) => {
+                let i = names.iter().position(|&n| n == choice);
+                *f(settings) = i.ok_or_else(wrong)?;
+            }
+            _ => return Err(wrong()),
+        }
+        Ok(())
     }
 }
 
@@ -43,7 +86,7 @@ const ABOVE_ZERO: &str = "a number above 0";
 const UNIT: &str = "a number from 0 to 1";
 
 /// Setting `name`, if the app has it.
-fn field(name: &str) -> Option<Field> {
+fn field(name: &str) -> Option<Field<LightingSettings>> {
     use Field::{Flag, Number};
     let any = |_| true;
     let not_negative = |v| v >= 0.0;
@@ -67,7 +110,7 @@ fn field(name: &str) -> Option<Field> {
         "sun-color" => Field::Color(|l| &mut l.sun_color),
         "shadows" => Flag(|l| &mut l.shadows),
         "exposure" => Number(|l| &mut l.exposure, any, ANY),
-        "tone-mapping" => Field::ToneMapping,
+        "tone-mapping" => Field::Choice(|l| &mut l.tone_mapping, &TONE_MAPPINGS),
         "exposure-splats" => Flag(|l| &mut l.exposure_splats),
         "contact-shadows" => Flag(|l| &mut l.contact_shadows),
         "contact-strength" => Number(|l| &mut l.contact_strength, unit, UNIT),
@@ -80,24 +123,7 @@ fn field(name: &str) -> Option<Field> {
 
 /// Setting `name` of `lighting`, if the app has it.
 pub(crate) fn get(lighting: &LightingSettings, name: &str) -> Option<SettingValue> {
-    // The fields are reached through `&mut`, so that one table serves both
-    // ways: a copy is cheap.
-    let mut l = lighting.clone();
-    Some(match field(name)? {
-        Field::Flag(f) => SettingValue::Flag(*f(&mut l)),
-        Field::Number(f, ..) => SettingValue::Number(*f(&mut l)),
-        Field::Color(f) => {
-            let [r, g, b] = *f(&mut l);
-            SettingValue::Color((r, g, b))
-        }
-        Field::ToneMapping => {
-            let i = ToneMapping::ALL
-                .iter()
-                .position(|&t| t == l.tone_mapping())
-                .unwrap_or_default();
-            SettingValue::Choice(TONE_MAPPINGS[i].into())
-        }
-    })
+    Some(field(name)?.read(lighting))
 }
 
 /// Sets setting `name` of `lighting` to `value`, or says why it can't.
@@ -106,73 +132,69 @@ pub(crate) fn set(
     name: &str,
     value: SettingValue,
 ) -> Result<(), String> {
-    let field = field(name).ok_or_else(|| format!("no setting {name}"))?;
-    let wrong = || format!("{name} takes {}", field.takes());
-    match (&field, value) {
-        (Field::Flag(f), SettingValue::Flag(v)) => *f(lighting) = v,
-        (Field::Number(f, takes, _), SettingValue::Number(v)) if v.is_finite() && takes(v) => {
-            *f(lighting) = v;
-        }
-        (Field::Color(f), SettingValue::Color((r, g, b)))
-            if [r, g, b].iter().all(|c| c.is_finite() && *c >= 0.0) =>
-        {
-            *f(lighting) = [r, g, b];
-        }
-        (Field::ToneMapping, SettingValue::Choice(choice)) => {
-            let i = TONE_MAPPINGS
-                .iter()
-                .position(|&t| t == choice)
-                .ok_or_else(wrong)?;
-            lighting.tone_mapping = i;
-        }
-        _ => return Err(wrong()),
-    }
-    Ok(())
+    let field = field(name).ok_or_else(|| no_setting(name))?;
+    field.write(lighting, name, value)
 }
 
-/// The names the WIT file lists under `document.setting`, with the
-/// kind each says it is.
+fn no_setting(name: &str) -> String {
+    format!("no setting {name}")
+}
+
+/// The names the WIT file lists above `resource`'s `setting` (`document`
+/// or `layer`), with the kind each says it is.
 #[cfg(test)]
-pub(crate) fn listed() -> Vec<(String, String)> {
+pub(crate) fn listed(resource: &str) -> Vec<(String, String)> {
     let wit = include_str!("../wit/gausswerk.wit");
-    wit.lines()
-        .filter_map(|line| line.trim().strip_prefix("//"))
+    let (_, body) = wit
+        .split_once(&format!("resource {resource} {{"))
+        .expect("the resource");
+    let (above, _) = body.split_once("setting: func(").expect("its `setting`");
+    above
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("//   "))
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let name = words.next()?.strip_prefix("lighting.")?;
-            Some((
-                format!("lighting.{name}"),
-                words.next()?.trim_end_matches([',', ':']).into(),
-            ))
+            let name = words.next().filter(|name| name.contains('.'))?;
+            let kind = words.next()?.trim_end_matches([',', ':']);
+            Some((name.into(), kind.into()))
         })
         .collect()
 }
 
+/// The kind of `value`, as the WIT file's lists say it.
+#[cfg(test)]
+fn kind(value: &SettingValue) -> &'static str {
+    match value {
+        SettingValue::Flag(_) => "flag",
+        SettingValue::Number(_) => "number",
+        SettingValue::Color(_) => "color",
+        SettingValue::Choice(_) => "choice",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use gw_plugin_api::gw_core::environment::ToneMapping;
+
     use super::*;
 
     #[test]
     fn the_wit_file_lists_each_setting_with_its_kind() {
-        let listed = listed();
+        let listed = listed("document");
         // As many as `LightingSettings` has fields.
         assert_eq!(listed.len(), 18);
         let lighting = LightingSettings::default();
-        for (name, kind) in &listed {
+        for (name, listed) in &listed {
             let value = get(&lighting, name).unwrap_or_else(|| panic!("no {name}"));
-            let is = match value {
-                SettingValue::Flag(_) => "flag",
-                SettingValue::Number(_) => "number",
-                SettingValue::Color(_) => "color",
-                SettingValue::Choice(_) => "choice",
-            };
-            assert_eq!(is, kind, "{name}");
+            assert_eq!(kind(&value), listed, "{name}");
         }
     }
 
     #[test]
     fn each_setting_is_set_to_what_it_reads() {
         assert_eq!(TONE_MAPPINGS.len(), ToneMapping::ALL.len());
+        // What an index past the end reads as, here and in the app.
+        assert_eq!(ToneMapping::ALL[0], ToneMapping::default());
         let mut lighting = LightingSettings::default();
         let set_to = |name: &str| match get(&LightingSettings::default(), name).unwrap() {
             SettingValue::Flag(v) => SettingValue::Flag(!v),
@@ -180,7 +202,7 @@ mod tests {
             SettingValue::Color((r, g, b)) => SettingValue::Color((b, g, r)),
             SettingValue::Choice(_) => SettingValue::Choice("aces".into()),
         };
-        for (name, _) in listed() {
+        for (name, _) in listed("document") {
             let value = set_to(&name);
             set(&mut lighting, &name, value.clone()).unwrap();
             // The WIT's types have no `PartialEq`.

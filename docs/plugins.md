@@ -1107,11 +1107,13 @@ ones, or a layer's.
   mask.
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer`, `set-plugin-data` (read back with the document's
-  `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name`, `-transform` and `-relit`,
+  `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name` and `-transform`,
+  `set-layer-setting` (its color and lighting by name, read with the layer's `setting`),
   `remove-`, `duplicate-`, `move-` and `merge-layer`, `apply-crop`, `reduce-sh`,
   `move-scene`, `set-units`, `set-up-axis`, `set-setting` (the lighting by name, read with the
-  document's `setting`; settings with one label in a row are one undo step, as Golden
-  Hour's in `scene.rs`), `add-`, `change-` and `remove-measurement` (read with
+  document's `setting`; settings with one label in a row are one undo step, a layer's too, as Golden
+  Hour's in `scene.rs`, and the SDK's `names::setting` and `names::layer_setting` have the
+  names, so a misspelt one doesn't build), `add-`, `change-` and `remove-measurement` (read with
   `measurements`), `move-selection` and `commit-transform` (with the
   user's soft selection), `paint-splats`
   (with a `paint` made and set up by the plugin) and `deform` (by a lattice), called while a

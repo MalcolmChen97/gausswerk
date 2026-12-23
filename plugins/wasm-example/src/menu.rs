@@ -309,7 +309,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         }
         "bad-edit" if cfg!(feature = "misbehave") => edits::bad_edit(),
         "delete-select" if cfg!(feature = "misbehave") => edits::delete_then_select(),
-        "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(),
+        "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(doc),
         "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
         "light-measure" if cfg!(feature = "misbehave") => scene::light_and_measure(doc),
         "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),

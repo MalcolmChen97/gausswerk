@@ -40,16 +40,16 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | view-menu | View settings (Mip filter, rings); menu items' shortcuts | additive |
 | crop | Reading and setting a layer's crop, previewed while dragged | additive |
 | transform | Live preview; the transform target (pivot, axes, selected faces); soft selection and the shared orientation | additive |
-| fill | Layers' color adjustment; the transform target's axes; `add-layer` with a layer transform | additive |
+| fill | The transform target's axes; `add-layer` with a layer transform | additive |
 | primitives | As fill; making a mesh layer | additive |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
 | edit-menu | Menu items' shortcuts and selection bar buttons; mesh faces | design |
-| clipboard | The clipboard commands, `copy-text`, pasted text; color adjustment; mesh faces | design |
-| paint | The depth limit on strokes; color adjustment; painting mesh faces | design |
+| clipboard | The clipboard commands, `copy-text`, pasted text; mesh faces | design |
+| paint | The depth limit on strokes; painting mesh faces | design |
 | align | Preview of the fit; hiding layers while isolated | design |
 | level | The surface fit on meshes | design |
 | lattice | The preview | design |
-| layers | Crop on and off, color, contact shadows, captured light and light baked in; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
+| layers | Crop on and off; previewing a color while dragged; drag and drop, context menus; a mesh layer's nodes (read, edited, picked, previewed while moved) | design |
 | linked | Shortcuts for Grow and Shrink Selection; the neighbour graph without threads (see "Heavy CPU work") | additive, slow |
 | similar | Selections previewed and amended (`SelectionStep::amend`); `set-option` that answers; the depth limit; the camera | design |
 | attributes | An interactive histogram; amended selections; `show-panel` | design |
@@ -156,21 +156,18 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 1. **View settings** by name, as the lighting's are (`document.setting`,
    `editing.set-setting`): the view's are the app's, not the document's, so not an edit.
    Users: view-menu, similar.
-2. **Layers' settings** (color adjustment, contact shadows, captured light, light baked in)
-   by name, as the lighting's are, with the color adjustment read as its effect too.
-   Users: paint, similar, attributes, clipboard, fill, layers.
-3. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
-4. **Previews and amended selections** through a step kept open, not a `preview-*`
+2. **Crops** as volumes whose shape is a name, or a `crop` resource. Users: crop, layers.
+3. **Previews and amended selections** through a step kept open, not a `preview-*`
    function or flag each. Users: transform, align, crop, layers, similar, attributes,
    lighting.
-5. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
+4. **Menu items and panels**, as setters on their handles: shortcuts as names, groups,
    selection bar buttons, clipboard commands, a plugin's own submenu
    (`registrar.add-submenu`, whose id then works in menu paths); panels'
    selection bar buttons (`Panel::selection_bar`), keywords, and modifier keys in events. Users: edit-menu, view-menu, clipboard,
    attributes, layers, every dialog.
-6. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
+5. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-7. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
+6. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
    menus, images that hear clicks, slider formatters.
 
 ### Wait for a second user
@@ -198,7 +195,7 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
    their file a piece at a time); none fixes it.
 2. **GPU-sized work** (the bake, training): host services, never guest code.
 3. **Every edit kind needs a host wrapper.** `set-splats` is the escape for splat data
-   and `set-setting` for the lighting; nothing like them exists for layers or meshes.
+   and settings by name for the lighting and layers; nothing like them exists for meshes.
 4. **Writing into folders** (Export Aligned's hard links): a host call that copies files
    into a folder would cover most of it.
 
@@ -214,17 +211,14 @@ means, and a preview left open when its tool is left (`tools.deactivate` can clo
 
 ## Before 0.3.0 is released
 
-The release waits for these: afterwards each takes a parallel interface or a 0.4, as an
-exported interface can't gain a function or an argument, nor a function change what it does.
-
-1. **A step's end:** whether a step can outlive its call ("A step that stays open"), and so
-   whether `open-step` takes that choice or a function of its own does.
-2. **Layers' settings by name** ("Settle the shape first"), and so whether
-   `set-layer-relit` stays a function of its own.
+The release waits for Scene, ported to a sandboxed plugin (`plugins/scene`): the port may find
+something an exported interface lacks, and those can't gain a function or an argument
+afterwards, nor a function change what it does. What the port finds missing elsewhere is
+additive.
 
 ## Where to start
 
-After those, and Scene ported:
+After Scene is ported:
 
 1. The step kept open, with crops by shape name: crop, transform, the lattice's apply on
    leaving, most of layers.

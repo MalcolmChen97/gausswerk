@@ -6,9 +6,10 @@ use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{
     Paint, StateChange, add_layer, change_states, deform, duplicate_layer, merge_splats,
-    move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_relit,
+    move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_setting,
     set_layer_transform, set_splats, set_units, set_up_axis,
 };
+use crate::gausswerk::plugin::host::SettingValue;
 use crate::gausswerk::plugin::splat_io::Splats;
 use crate::menu::faint;
 use crate::thousands;
@@ -134,11 +135,15 @@ pub fn delete_then_select() -> Result<(), String> {
     )
 }
 
-/// Renames layer 0, moves it, relights it and copies it, keeps none of
-/// its higher SH, doubles the scene and says it's in meters: edits of
-/// whole layers and of the scene, each its own undo step. Then asks to
-/// rename a layer that isn't there, which fails: its error is the status.
-pub fn layer_edits() -> Result<(), String> {
+/// Renames layer 0, moves it, turns its hue, keeps it from casting contact
+/// shadows (settings with one label, so one undo step) and copies it, keeps
+/// none of its higher SH, doubles the scene and says it's in meters: edits
+/// of whole layers and of the scene, each its own undo step otherwise. Then
+/// asks to rename a layer that isn't there and for a setting layers don't
+/// have, which fail: their errors are the status.
+pub fn layer_edits(doc: &Document) -> Result<(), String> {
+    use names::layer_setting::{COLOR_HUE, LIGHTING_CASTS_CONTACT_SHADOWS};
+
     set_layer_name(0, "Renamed", "Rename Layer")?;
     set_layer_transform(
         0,
@@ -147,7 +152,13 @@ pub fn layer_edits() -> Result<(), String> {
         (1.0, 1.0, 1.0),
         "Move Layer",
     )?;
-    set_layer_relit(0, true, "Relight Layer")?;
+    let layer = doc.layer(0).ok_or("no layers")?;
+    let Some(SettingValue::Number(hue)) = layer.setting(COLOR_HUE) else {
+        return Err("no hue".into());
+    };
+    let (turned, off) = (SettingValue::Number(hue + 30.0), SettingValue::Flag(false));
+    set_layer_setting(0, COLOR_HUE, &turned, "Layer Look")?;
+    set_layer_setting(0, LIGHTING_CASTS_CONTACT_SHADOWS, &off, "Layer Look")?;
     duplicate_layer(0, "Duplicate Layer")?;
     reduce_sh(0, 0, "Reduce SH")?;
     move_scene(
@@ -158,8 +169,9 @@ pub fn layer_edits() -> Result<(), String> {
     )?;
     set_units(Some(1.0), "Set Units")?;
     set_up_axis((0.0, 0.0, 1.0), "Set Up Axis")?;
-    let failed = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
-    app_control::status(&failed)
+    let nowhere = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
+    let unknown = set_layer_setting(0, "color.tint", &off, "Tint").unwrap_err();
+    app_control::status(&format!("{nowhere}; {unknown}"))
 }
 
 /// Hides splat 1 and locks splat 2 in a step, which makes them one undo

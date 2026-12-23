@@ -246,10 +246,15 @@ only.
   - A mesh format says what it left out of a file with `mesh-builder.leave-out`.
   - `formats.read` is lent a `resolver`, as `read-mesh` is: a splat format fetches the files
     beside its own (`files.resolve(path)`), and `source.name` is its file's name.
+  - `set-layer-relit` is gone: use `set-layer-setting(layer, "lighting.relit", flag(..), label)`.
   - A job says what it left out with `job-control.warn`, and the lines of its error after the
     first show under Details.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
     from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
+- **Layers' settings by name**: a layer's `setting` reads its color adjustment and how it takes
+  part in the lighting (`color.hue`, `lighting.captured-light`, ...; the WIT file lists them),
+  and `editing.set-layer-setting` sets one, those with one label in a row one undo step. The
+  SDK's `names::layer_setting` has the names, as `names::setting` has the scene's.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
   (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).

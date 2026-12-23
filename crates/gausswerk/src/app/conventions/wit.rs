@@ -42,14 +42,20 @@ const CARRIED: &[(&str, &str)] = &[
         "the `splats` record `set-splats` takes, an empty list for what's kept",
     ),
     ("MeshScene", "the `mesh-builder` mesh formats build with"),
-    ("LayerChange", "a function per part, as `set-layer-visible`"),
+    (
+        "LayerChange",
+        "a function per part, as `set-layer-visible`, or settings by name",
+    ),
     ("Trs", "translation, rotation and scale as tuples of `f32`"),
     ("Mat4", "`list<f32>` of 16, as `commit-transform`'s delta"),
     (
         "ColorAdjust",
-        "set by name, a part at a time (`sandboxed-plugin-gaps.md`)",
+        "set by name, a value at a time (`set-layer-setting`)",
     ),
-    ("ContactShadowSettings", "set by name, a part at a time"),
+    (
+        "ContactShadowSettings",
+        "set by name, a value at a time (`set-layer-setting`)",
+    ),
     (
         "Crop",
         "volumes whose shape is a name, or a `crop` resource",
@@ -196,8 +202,6 @@ fn every_edit_has_its_wit_function() {
     const MESHES: &str = "plugins can't read the document's meshes yet";
     const VIEWS: &str = "plugins can't read the saved views and camera paths yet \
         (`sandboxed-plugin-gaps.md`, output)";
-    const BY_NAME: &str = "settings set by name, a part at a time \
-        (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")";
     // Each enum, and what its functions' names have before the kind's.
     let enums = [
         ("Edit", ""),
@@ -213,6 +217,12 @@ fn every_edit_has_its_wit_function() {
         ("Edit::Paint", "paint-splats"),
         ("Edit::Batch", "open-step"),
         ("NewLayer::Splats", "add-layer"),
+        // Settings by name.
+        ("LayerChange::Adjust", "set-layer-setting"),
+        ("LayerChange::ContactShadows", "set-layer-setting"),
+        ("LayerChange::Relit", "set-layer-setting"),
+        ("LayerChange::CapturedLight", "set-layer-setting"),
+        ("LayerChange::LightBaked", "set-layer-setting"),
     ];
     // Kinds without a function, and what they wait for.
     let waiting = [
@@ -239,11 +249,11 @@ fn every_edit_has_its_wit_function() {
             "plugins can't hand over an environment map's pixels yet \
              (`sandboxed-plugin-gaps.md`, lighting)",
         ),
-        ("LayerChange::Adjust", BY_NAME),
-        ("LayerChange::ContactShadows", BY_NAME),
-        ("LayerChange::CapturedLight", BY_NAME),
-        ("LayerChange::LightBaked", BY_NAME),
-        ("LayerChange::Crop", BY_NAME),
+        (
+            "LayerChange::Crop",
+            "volumes whose shape is a name, or a `crop` resource \
+             (`sandboxed-plugin-gaps.md`, \"Settle the shape first\")",
+        ),
         (
             "LayerChange::Capture",
             "plugins can't read a dataset folder yet \

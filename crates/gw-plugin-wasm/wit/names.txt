@@ -157,6 +157,18 @@ lighting.contact-reach
 lighting.relight
 lighting.sky-occlusion
 
+[layer-setting] A layer's setting (each one's kind and range are in the WIT file): `layer.setting`, `editing.set-layer-setting`.
+color.hue
+color.saturation
+color.brightness
+color.opacity
+lighting.relit
+lighting.casts-contact-shadows
+lighting.receives-contact-shadows
+lighting.captured-together
+lighting.captured-light
+lighting.light-baked
+
 [tone-mapping] A choice of setting lighting.tone-mapping: `setting-value.choice`.
 pbr-neutral
 aces
