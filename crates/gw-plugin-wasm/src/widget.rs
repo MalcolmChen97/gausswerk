@@ -4,8 +4,10 @@
 
 use std::sync::Arc;
 
-use gw_plugin_api::CommandAction;
+use gw_plugin_api::gw_core::SelectionMode;
+use gw_plugin_api::{CommandAction, egui, modifier_mode};
 
+use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::bindings::gausswerk::plugin::widgets::{
     Host, HostCommandAction, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
 };
@@ -149,6 +151,8 @@ pub struct Event {
     pub value: Value,
     /// The user let go or left the field.
     pub done: bool,
+    /// The keys held meanwhile.
+    pub held: egui::Modifiers,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -844,6 +848,27 @@ impl HostEvent for State {
             Value::Color(c) => Some(c),
             _ => None,
         })
+    }
+
+    fn shift(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.held.shift)
+    }
+
+    fn alt(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.held.alt)
+    }
+
+    fn ctrl(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.held.ctrl)
+    }
+
+    fn command(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(self.ui.lent_event()?.held.command)
+    }
+
+    fn mode(&mut self, _: Resource<LentEvent>) -> engine::Result<WitMode> {
+        let held = self.ui.lent_event()?.held;
+        Ok(modifier_mode(held).unwrap_or(SelectionMode::Set).into())
     }
 
     fn drop(&mut self, _: Resource<LentEvent>) -> engine::Result<()> {

@@ -408,11 +408,21 @@ interface host {
 interface registry {
     resource registrar {
         // A menu item, named `label`, in `menu`: "file", "edit" or "view", or
-        // a submenu the app has in one, as a path of names in lower case
-        // with dashes for spaces ("view/standard-views"). `id` is passed
-        // back to `menus.run-menu-item`. Fails for an id another of the
-        // plugin's menu items has, or a menu the app doesn't have.
+        // a submenu in one, as a path: the app's, by its name in lower case
+        // with dashes for spaces ("view/standard-views"), or the plugin's own,
+        // by its id (`add-submenu`). `id` is passed back to
+        // `menus.run-menu-item`. Fails for an id another of the plugin's menu
+        // items has, or a menu that's neither the app's nor the plugin's.
         add-menu-item: func(id: string, label: string, menu: string) -> result<menu-item, string>;
+        // A submenu named `label` in `menu` ("file", "edit" or "view"), for
+        // several items that go together: they're added to it after this, with
+        // `menu`, a slash and `id` as theirs ("edit/thin-out"). It's listed
+        // where the first of them would be, once it has one, and submenus of
+        // one name in one menu are one, another plugin's too. An `id` the app
+        // has a submenu by names the plugin's. Fails for an id another of the
+        // plugin's submenus of `menu` has, a label that's empty or over 100
+        // characters, or a menu the app doesn't have.
+        add-submenu: func(id: string, label: string, menu: string) -> result<_, string>;
         // A panel titled `title`; `id` is passed back to its calls. Fails for
         // an id another of the plugin's panels has.
         add-panel: func(id: string, title: string) -> result<panel, string>;
@@ -533,8 +543,8 @@ interface registry {
         // "trim" for a crop; its name and description are always searched. At
         // most 50, of up to 100 characters. Fails after `about.register`.
         set-keywords: func(keywords: list<string>) -> result<_, string>;
-        // Its icon in the View menu, the command palette and on the commands
-        // rail, as `tool.set-icon`.
+        // Its icon in the View menu, the command palette, on the commands rail
+        // and in the selection bar, as `tool.set-icon`.
         set-icon: func(icon: string) -> result<_, string>;
         // Its place among the panels it's shown with (the pages, its group of
         // sections, its role's commands), lower first. Panels that set none
@@ -558,6 +568,13 @@ interface registry {
         // doesn't have, or if another of the plugin's commands, a tool's
         // too, has its id.
         set-command: func(role: string) -> result<_, string>;
+        // For a command that works on the selected splats: a button too in the
+        // selection bar, after the menu items', while splats it could work on
+        // are selected. It opens the command, as its button on the rail does,
+        // and has its icon, then `label` (empty: the icon alone); `order`
+        // places it among the commands there, lower first. Fails for a panel
+        // that isn't a command yet (`set-command`).
+        set-selection-bar: func(label: string, order: s32) -> result<_, string>;
     }
 
     // While a tool is active it has the left mouse button in the viewport
@@ -715,7 +732,7 @@ interface about {
 // label in a column the lines share, then the value, as wide as the rest. In a
 // row (`ui.begin-row`) and in a tool's options bar its label follows it.
 interface widgets {
-    use types.{rgb};
+    use types.{rgb, selection-mode};
 
     resource ui {
         // `text` in large type.
@@ -839,6 +856,16 @@ interface widgets {
         picked: func() -> option<u32>;
         // A color's value now.
         color: func() -> option<rgb>;
+        // The keys held as the user did it, as `input-event`'s: Shift.
+        shift: func() -> bool;
+        alt: func() -> bool;
+        // The Ctrl key.
+        ctrl: func() -> bool;
+        // Ctrl, or Cmd on macOS: the key shortcuts use.
+        command: func() -> bool;
+        // The mode those keys pick for what selects at a click: Shift adds,
+        // Ctrl subtracts, both intersect, and neither is `set`.
+        mode: func() -> selection-mode;
     }
 
     // What a section's row says while it's closed, lent to `sections.row`;

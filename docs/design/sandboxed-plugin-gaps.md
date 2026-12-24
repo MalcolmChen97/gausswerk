@@ -124,13 +124,9 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### Settle the shape first
 
-1. **Menu items and panels**, as setters on their handles: a plugin's
-   own submenu (`registrar.add-submenu`, whose id then works in menu paths); panels'
-   selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users:
-   attributes, layers, every dialog.
-2. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
+1. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-3. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
+2. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
    menus, images that hear clicks, slider formatters.
 
 ### Wait for a second user
@@ -170,6 +166,7 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ## Where to start
 
-Menu items and panels (under "Settle the shape first"): a plugin's own submenu, panels'
-selection bar buttons and modifier keys in events, which Attributes, Layers and every dialog
-want.
+More from tools (under "General as proposed"): additive, and all that keeps Transform from
+being written against the contract is in it. Then formats found by content, the same for
+Formats but for projects. After those, richer UI, whose shape is to settle: images that hear
+clicks first, which Attributes' histogram can be made of.

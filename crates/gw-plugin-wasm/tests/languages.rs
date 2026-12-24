@@ -9,6 +9,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+use gw_plugin_api::egui::Modifiers;
 use gw_plugin_api::gw_core::{Document, Edit, SelectionMode, SplatCloud, SplatState, Splats};
 use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Right, Value, WasmPlugin, WidgetKind,
@@ -146,6 +147,7 @@ fn their_panels_count_and_grey_the_count_out_after_an_edit() {
             id: id.into(),
             value: Value::Clicked,
             done: true,
+            held: Modifiers::NONE,
         };
         plugin.update("faint", &click("recount"), &doc).unwrap();
         let counted = format!("{} splats", faint().len());
@@ -158,6 +160,7 @@ fn their_panels_count_and_grey_the_count_out_after_an_edit() {
             id: "threshold".into(),
             value: Value::Number(0.99),
             done,
+            held: Modifiers::NONE,
         };
         plugin.update("faint", &slide(false), &doc).unwrap();
         assert!(!count(&doc).1);

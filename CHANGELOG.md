@@ -310,7 +310,8 @@ only.
   (`surface-pick.face`) find them, and `app-control.show-face-tint` marks them in a color.
 - **Menu items change after they're registered**, through their kept handles: their name,
   description, a check mark, greyed with why, or greyed until something is selected
-  (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`).
+  (`set-needs-selection`). They can go in a submenu the app has (`"view/standard-views"`) or
+  one of the plugin's own (`registrar.add-submenu`).
 - **Menu items have keys, groups and selection bar buttons** (`add-shortcut("shift+f")`,
   `set-group`, `set-selection-bar`), a check mark that follows a setting of the view
   (`set-checked-by`), and run while a job does if they only change how the scene is shown
@@ -318,6 +319,10 @@ only.
 - **The clipboard**: a menu item answers the platform's copy, cut or paste
   (`menu-item.set-clipboard`), reads the text pasted (`app-control.pasted`), and any call puts
   text on the clipboard (`app-control.copy-text`).
+- **Commands in the selection bar**: `panel.set-selection-bar` has the bar suggest a plugin's
+  command while splats are selected, as it does Decimate.
+- **The keys held with a panel's event** (`event.shift`, `alt`, `ctrl`, `command`), and the
+  selection mode they pick (`event.mode`), for buttons that add to the selection with Shift.
 - `app-control.show-panel` opens a panel, the plugin's own or another's, by id.
 - **A result made again stays one undo step**: `editing.replace-step` opens a step that takes
   the place of the last one opened with the same key, if nothing has changed the document

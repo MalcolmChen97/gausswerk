@@ -1018,7 +1018,8 @@ settings are saved by it and the plugin's id, so keep it when the item's name ch
 item as registered; one kept (in a static) changes it in the plugin's later calls, as
 `set-enabled`, `set-checked` or a tool's `set-takes` do. An error from `register` refuses
 the plugin, with the error in the log. A menu item names its menu (`"file"`, `"edit"`,
-`"view"`), and a submenu the app has in one after it, as a path (`"view/standard-views"`); `set-needs-selection` greys it
+`"view"`), and a submenu in one after it, as a path: the app's (`"view/standard-views"`) or
+one of the plugin's own, added first (`add-submenu`), by its id; `set-needs-selection` greys it
 while nothing is selected, saying why. Mark one that only changes how the scene is shown
 (the camera, the view's settings, splat colors) with `set-view-only`: it can then be run
 while a job runs or the scene is saved, but can't edit.
@@ -1055,7 +1056,8 @@ ones, or a layer's.
   turns them on (`set-checked-by`). It only changes how the scene is shown
   (`set-view-only`), as Color by Opacity does, so both run while a job does too, when items
   that may edit are greyed out. Filter by Opacity… opens the plugin's own panel
-  (`app-control.show-panel`).
+  (`app-control.show-panel`). The three selections by how splats look are in a submenu of
+  the plugin's own, Edit → Select by Look (`registrar.add-submenu`).
 - **The clipboard** (`clipboard.rs`): `app-control.copy-text` puts text on it, as Copy as
   Points does the selected splats. An item answers Ctrl+C, X or V with `set-clipboard` (they
   aren't keys, so `add-shortcut` doesn't take them), and `app-control.pasted` has the text
@@ -1069,7 +1071,8 @@ ones, or a layer's.
   column, a choice's options side by side where they fit, and at the line's end, for a value
   the plugin says isn't at its default (`set-reset`), a ↺, whose click is an event of its own
   (`event.reset`). While edits can't be made it greys them out, saying why. And `update` hears
-  the user's `event`s (the Elm architecture). The plugin owns every value; an event's
+  the user's `event`s (the Elm architecture), with the keys held (`event.shift`, ...) and the
+  selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). The plugin owns every value; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
   make one undoable edit at the end. `view` runs while a frame is drawn and has a short
   time limit, so do slow work in `update`: a picture (`make-picture`) is made once and
@@ -1089,7 +1092,9 @@ ones, or a layer's.
   would make, asked again whenever the document or the plugin changes. `run-action` does
   it, as one undo step or a job, and the app shows the result, offers Update once a setting
   changes, and shows in the panel why a run failed. Without a label it's a live command,
-  whose result follows its settings. The view draws only the settings.
+  whose result follows its settings. The view draws only the settings. One that works on
+  the selected splats has a button in the selection bar while there are some
+  (`panel.set-selection-bar`).
 - **Tools made commands** (Set Floor, in `floor.rs`): a tool whose work ends in one action
   (`tool.set-command`) has the command panel while it's active, with its `options`, Cancel
   and the same `commands` export's action, given the tool's id. Enter runs the action, and

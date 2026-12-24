@@ -7,10 +7,11 @@ use super::{Keywords, MenuItemHandle, named, role_named};
 use crate::bindings::gausswerk::plugin::registry::HostMenuItem;
 use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
+use crate::manifest::check_item_id;
 use crate::settings::view;
 use crate::tool::keys::shortcut_named;
 
-/// The longest name of a group, in characters.
+/// The longest name of a group or a submenu, in characters.
 const MAX_GROUP: usize = 100;
 
 /// A menu item the plugin added.
@@ -18,8 +19,8 @@ const MAX_GROUP: usize = 100;
 pub(crate) struct MenuItemSpec {
     pub id: String,
     pub menu: Menu,
-    /// The app's submenu of `menu` it's in, by the name the app shows.
-    pub submenu: Option<&'static str>,
+    /// The submenu of `menu` it's in, by the name the app shows.
+    pub submenu: Option<String>,
     /// Its role and icon on the tools rail, if it's there too.
     pub rail: Option<Role>,
     pub icon: &'static str,
@@ -42,11 +43,7 @@ pub(crate) struct MenuItemSpec {
 }
 
 impl MenuItemSpec {
-    pub(super) fn new(
-        id: String,
-        label: String,
-        (menu, submenu): (Menu, Option<&'static str>),
-    ) -> Self {
+    pub(super) fn new(id: String, label: String, (menu, submenu): (Menu, Option<String>)) -> Self {
         Self {
             id,
             menu,
@@ -71,6 +68,40 @@ impl MenuItemSpec {
                 checked: None,
             },
         }
+    }
+}
+
+/// A submenu the plugin added (`registrar.add-submenu`).
+#[derive(Clone, Debug)]
+pub(crate) struct SubmenuSpec {
+    /// The menu it's in, by its name in a path.
+    pub menu: String,
+    pub id: String,
+    pub label: String,
+}
+
+impl SubmenuSpec {
+    /// Submenu `id` of `menu`, or why there can't be one beside `others`.
+    pub(super) fn new(
+        id: String,
+        label: String,
+        menu: String,
+        others: &[Self],
+    ) -> Result<Self, String> {
+        check_item_id(&id)?;
+        if named(&menus(), &menu).is_none() {
+            return Err(format!("no menu {menu:?}"));
+        }
+        if others.iter().any(|s| s.menu == menu && s.id == id) {
+            return Err(format!("two submenus named {menu}/{id}"));
+        }
+        if label.trim().is_empty() {
+            return Err(format!("submenu {id} without a label"));
+        }
+        if label.chars().count() > MAX_GROUP {
+            return Err(format!("a submenu's label over {MAX_GROUP} characters"));
+        }
+        Ok(Self { menu, id, label })
     }
 }
 
@@ -110,8 +141,10 @@ pub(crate) const CLIPBOARD: [(&str, ClipboardCommand); 3] = [
     ("paste", ClipboardCommand::Paste),
 ];
 
-/// The menu and submenu `path` names ("view/standard-views").
-pub(super) fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
+/// The menu and submenu `path` names ("view/standard-views"): one of the
+/// plugin's `own` submenus before the app's, so that a name the app gains
+/// doesn't take a plugin's items.
+pub(super) fn menu_at(path: &str, own: &[SubmenuSpec]) -> Option<(Menu, Option<String>)> {
     let (menu_name, rest) = path
         .split_once('/')
         .map_or((path, None), |(m, r)| (m, Some(r)));
@@ -119,10 +152,17 @@ pub(super) fn menu_at(path: &str) -> Option<(Menu, Option<&'static str>)> {
     let Some(rest) = rest else {
         return Some((menu, None));
     };
-    SUBMENUS
-        .iter()
-        .find(|(m, name, _)| *m == menu_name && *name == rest)
-        .map(|(_, _, shown)| (menu, Some(*shown)))
+    let own = own.iter().find(|s| s.menu == menu_name && s.id == rest);
+    let apps = || {
+        SUBMENUS
+            .iter()
+            .find(|(m, name, _)| *m == menu_name && *name == rest)
+    };
+    let shown = match own {
+        Some(submenu) => submenu.label.clone(),
+        None => apps()?.2.to_owned(),
+    };
+    Some((menu, Some(shown)))
 }
 
 impl HostMenuItem for State {
@@ -271,13 +311,42 @@ mod tests {
 
     #[test]
     fn menus_are_found_by_path() {
-        assert_eq!(menu_at("file"), Some((Menu::File, None)));
+        let apps = |path| menu_at(path, &[]);
+        assert_eq!(apps("file"), Some((Menu::File, None)));
         assert_eq!(
-            menu_at("view/standard-views"),
-            Some((Menu::View, Some("Standard Views")))
+            apps("view/standard-views"),
+            Some((Menu::View, Some("Standard Views".into())))
         );
-        assert_eq!(menu_at("splats"), None);
-        assert_eq!(menu_at("edit/standard-views"), None);
-        assert_eq!(menu_at("view/"), None);
+        assert_eq!(apps("splats"), None);
+        assert_eq!(apps("edit/standard-views"), None);
+        assert_eq!(apps("view/"), None);
+    }
+
+    #[test]
+    fn a_plugins_submenus_go_before_the_apps() {
+        let mut own = Vec::new();
+        let mut add = |id: &str, label: &str, menu: &str| {
+            let submenu = SubmenuSpec::new(id.into(), label.into(), menu.into(), &own)?;
+            own.push(submenu);
+            Ok::<_, String>(())
+        };
+        add("thin-out", "Thin Out", "edit").unwrap();
+        add("thin-out", "Thin", "view").unwrap();
+        add("standard-views", "My Views", "view").unwrap();
+        for (id, label, menu, why) in [
+            ("thin-out", "Again", "edit", "two submenus"),
+            ("Thin Out", "Thin Out", "edit", ""),
+            ("nameless", " ", "edit", "without a label"),
+            ("long", &"x".repeat(MAX_GROUP + 1), "edit", "over"),
+            ("deeper", "Deeper", "edit/thin-out", "no menu"),
+        ] {
+            let failed = add(id, label, menu).unwrap_err();
+            assert!(failed.contains(why), "{failed}");
+        }
+        let at = |path| menu_at(path, &own).and_then(|(_, submenu)| submenu);
+        assert_eq!(at("edit/thin-out").as_deref(), Some("Thin Out"));
+        assert_eq!(at("view/thin-out").as_deref(), Some("Thin"));
+        assert_eq!(at("view/standard-views").as_deref(), Some("My Views"));
+        assert_eq!(at("file/thin-out"), None);
     }
 }

@@ -90,7 +90,10 @@ pub fn view(ui: &Ui) -> Result<(), String> {
     }
     if state.finding.is_none() && !state.found.is_empty() {
         ui.begin_row();
-        ui.button("select-found", "Select Them");
+        ui.button("select-found", "Select Them").set_hint(
+            "Selects them alone. Shift adds them to the selection, Ctrl takes them out, both keep \
+             those already selected.",
+        );
         ui.button("delete-found", "Delete Them");
         ui.end();
     }
@@ -176,11 +179,7 @@ pub fn update(event: &Event) -> Result<(), String> {
             };
         }
         "select-found" => {
-            selecting::select(
-                &mask(&state.found),
-                SelectionMode::Set,
-                "Select Isolated Splats",
-            )?;
+            selecting::select(&mask(&state.found), event.mode(), "Select Isolated Splats")?;
         }
         "delete-found" => {
             let found = mask(&state.found);

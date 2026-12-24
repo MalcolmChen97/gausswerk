@@ -29,7 +29,7 @@ pub(crate) use self::keywords::Keywords;
 use self::menu::menu_at;
 #[cfg(test)]
 pub(crate) use self::menu::{CLIPBOARD, SUBMENUS, menus};
-pub(crate) use self::menu::{MenuItemSpec, MenuLook};
+pub(crate) use self::menu::{MenuItemSpec, MenuLook, SubmenuSpec};
 
 #[derive(Clone, Debug)]
 pub(crate) struct PanelSpec {
@@ -44,6 +44,9 @@ pub(crate) struct PanelSpec {
     pub kind: PanelKind,
     /// Its place among the panels of its kind ([`gw_plugin_api::PanelAbout::order`]).
     pub order: i32,
+    /// The label and order of a command's button in the selection bar, if it
+    /// has one.
+    pub bar: Option<(String, i32)>,
 }
 
 /// A command a tool can take in place of the app (`tool.set-takes`).
@@ -121,6 +124,7 @@ pub(crate) struct FormatSpec {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Registered {
     pub menu_items: Vec<MenuItemSpec>,
+    pub submenus: Vec<SubmenuSpec>,
     pub panels: Vec<PanelSpec>,
     pub tools: Vec<ToolSpec>,
     pub formats: Vec<FormatSpec>,
@@ -458,15 +462,28 @@ impl HostRegistrar for State {
         if let Err(why) = check_item_id(&id) {
             return Ok(Err(why));
         }
-        let items = &mut self.registry.registered.menu_items;
+        let registered = &mut self.registry.registered;
+        let items = &mut registered.menu_items;
         if items.iter().any(|m| m.id == id) {
             return Ok(Err(format!("two menu items named {id}")));
         }
-        let Some(place) = menu_at(&menu) else {
+        let Some(place) = menu_at(&menu, &registered.submenus) else {
             return Ok(Err(format!("no menu {menu:?}")));
         };
         items.push(MenuItemSpec::new(id, label, place));
         Ok(Ok(Resource::new_own(items.len() as u32 - 1)))
+    }
+
+    fn add_submenu(
+        &mut self,
+        _: Resource<Registrar>,
+        id: String,
+        label: String,
+        menu: String,
+    ) -> HostResult {
+        self.registry.check_open()?;
+        let submenus = &mut self.registry.registered.submenus;
+        Ok(SubmenuSpec::new(id, label, menu, submenus).map(|submenu| submenus.push(submenu)))
     }
 
     fn add_panel(
@@ -492,6 +509,7 @@ impl HostRegistrar for State {
             icon: gw_plugin_api::icons::PUZZLE_PIECE,
             kind: PanelKind::Page,
             order: i32::MAX,
+            bar: None,
         });
         Ok(Ok(Resource::new_own(panels.len() as u32 - 1)))
     }
@@ -625,6 +643,22 @@ impl HostPanel for State {
         }
         let spec = self.registry.panel_spec(&panel)?;
         Ok(spec.map(|spec| spec.kind = PanelKind::Command(role)))
+    }
+
+    fn set_selection_bar(
+        &mut self,
+        panel: Resource<PanelHandle>,
+        label: String,
+        order: i32,
+    ) -> HostResult {
+        let spec = self.registry.panel_spec(&panel)?;
+        Ok(spec.and_then(|spec| match spec.kind {
+            PanelKind::Command(_) => {
+                spec.bar = Some((label, order));
+                Ok(())
+            }
+            _ => Err(format!("panel {} isn't a command", spec.id)),
+        }))
     }
 
     fn set_section(

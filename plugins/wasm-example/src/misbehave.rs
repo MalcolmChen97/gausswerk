@@ -33,7 +33,11 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         "Unclosed Row",
         "Tint Test",
     ]) {
-        app.add_panel(id, title)?;
+        let panel = app.add_panel(id, title)?;
+        // The selection bar has commands, and this is a page.
+        if panel.set_selection_bar("", 0).is_ok() {
+            return Err(format!("{title} has a button in the selection bar"));
+        }
     }
     Ok(())
 }
@@ -210,6 +214,23 @@ pub fn update_tint(event: &Event) -> Result<(), String> {
     app_control::status(&refused.join("; "))
 }
 
+/// The keys held for `event` and the mode they pick, or nothing for none.
+fn held(event: &Event) -> String {
+    let keys = [
+        ("shift", event.shift()),
+        ("alt", event.alt()),
+        ("ctrl", event.ctrl()),
+        ("command", event.command()),
+    ];
+    let held: Vec<&str> = (keys.iter().filter(|(_, on)| *on))
+        .map(|(key, _)| *key)
+        .collect();
+    match &held[..] {
+        [] => String::new(),
+        held => format!(" with {}: {:?}", held.join(" "), event.mode()),
+    }
+}
+
 pub fn update(event: &Event) -> Result<(), String> {
     let mut w = WIDGETS.lock().unwrap();
     let done = if event.done() { "done" } else { "not done" };
@@ -228,7 +249,7 @@ pub fn update(event: &Event) -> Result<(), String> {
             w.notes = text;
             last
         }
-        ("again", ..) => "again".into(),
+        ("again", ..) => format!("again{}", held(event)),
         ("flip", ..) => {
             w.flipped = !w.flipped;
             "flipped".into()

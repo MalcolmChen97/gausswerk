@@ -329,3 +329,20 @@ fn a_menu_item_has_its_keys_group_and_selection_bar_button() {
         .collect();
     assert_eq!(keys, [true, false]);
 }
+
+#[test]
+fn a_plugins_items_go_in_a_submenu_of_its_own() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut place = |label: &str| {
+        let about = menu_item(&mut registry, label).about();
+        (about.menu, about.submenu.map(str::to_owned))
+    };
+    let by_look = (Menu::Edit, Some("Select by Look".to_owned()));
+    assert_eq!(place("Select Faint Splats"), by_look);
+    assert_eq!(place("Select Brightest 10%"), by_look);
+    assert_eq!(place("Delete Faint Splats"), (Menu::Edit, None));
+}

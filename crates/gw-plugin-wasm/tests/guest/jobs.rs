@@ -13,6 +13,7 @@ fn a_panels_job_hands_back_what_it_found_for_the_gpu_to_measure() {
         id: "distance".into(),
         value: Value::Number(1.5),
         done: true,
+        held: egui::Modifiers::NONE,
     };
     plugin
         .update("isolated", &distance, &document())

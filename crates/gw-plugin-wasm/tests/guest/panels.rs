@@ -182,6 +182,7 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
         id: "threshold".into(),
         value: Value::Number(value),
         done,
+        held: egui::Modifiers::NONE,
     };
     let count = |plugin: &WasmPlugin| {
         let widgets = plugin.view("filter", &doc).unwrap();
@@ -195,6 +196,7 @@ fn a_slider_previews_while_dragged_and_counts_when_let_go() {
         id: "preview".into(),
         value: Value::Toggled(true),
         done: true,
+        held: egui::Modifiers::NONE,
     };
     plugin.update("filter", &show, &doc).unwrap();
     // Recolored as the slider moves; the count waits (greyed out).
@@ -231,6 +233,7 @@ fn the_histogram_stays_greyed_out_while_its_count_is_out_of_date() {
         id: "threshold".into(),
         value: Value::Number(0.05),
         done,
+        held: egui::Modifiers::NONE,
     };
     plugin.update("filter", &drag(false), &doc).unwrap();
     doc.set_flags(&[1], SplatState::SELECTED, true);
@@ -357,6 +360,7 @@ fn a_panel_leaves_slow_work_for_update() {
         id: "recount".into(),
         value: Value::Clicked,
         done: true,
+        held: egui::Modifiers::NONE,
     };
     plugin.update("filter", &click, &doc).unwrap();
     let after = ids(&plugin);
@@ -450,6 +454,7 @@ fn a_panels_view_and_events_go_by_its_id() {
         id: "again".into(),
         value: Value::Clicked,
         done: true,
+        held: egui::Modifiers::NONE,
     };
     assert!(
         plugin
@@ -832,4 +837,62 @@ fn a_sections_handle_is_dragged_and_the_plugin_hears_where_to() {
         (xyz[0] - x).abs() < 1e-3 && xyz[1].abs() < 1e-3,
         "pinned at {pinned}"
     );
+}
+
+#[test]
+fn an_event_has_the_keys_held_with_it() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    let shift = egui::Modifiers::SHIFT;
+    let ctrl = egui::Modifiers {
+        ctrl: true,
+        command: true,
+        ..egui::Modifiers::NONE
+    };
+    for (keys, heard) in [
+        (egui::Modifiers::NONE, "again"),
+        (shift, "again with shift: SelectionMode::Add"),
+        (ctrl, "again with ctrl command: SelectionMode::Subtract"),
+        (
+            ctrl | shift,
+            "again with shift ctrl command: SelectionMode::Intersect",
+        ),
+        (egui::Modifiers::ALT, "again with alt: SelectionMode::Set"),
+    ] {
+        harness.get_by_label("Again").click_modifiers(keys);
+        harness.run();
+        harness.get_by_label(heard);
+    }
+}
+
+#[test]
+fn a_command_is_suggested_while_splats_are_selected() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let mut bar = |title: &str, selected: usize| {
+        let mut looking = Looking::default();
+        looking.target.selected = selected;
+        let panels = registry.panels_mut();
+        let panel = panels.iter().find(|p| p.about().name == title).unwrap();
+        let (mut view, mut actions) = (ViewSettings::default(), Vec::new());
+        with_view_context(&doc, looking, &mut view, &mut actions, |ctx| {
+            let button = panel.selection_bar(&ctx)?;
+            Some((
+                button.icon.to_owned(),
+                button.label.to_owned(),
+                button.order,
+            ))
+        })
+    };
+    let button = (icons::FUNNEL.to_owned(), "Opacity".to_owned(), 1000);
+    assert_eq!(bar("Opacity Filter", 1), Some(button));
+    assert_eq!(bar("Opacity Filter", 0), None);
+    assert_eq!(bar("Brightness", 1), None);
 }

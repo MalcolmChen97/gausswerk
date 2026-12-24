@@ -13,8 +13,8 @@ use gw_plugin_api::egui::{Pos2, Rect};
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Document, ShaderColors};
 use gw_plugin_api::{
-    Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, RequestId,
-    RunState, SectionRow, ToolContext, ViewInfo, egui,
+    Answer, BarButton, CommandAction, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind,
+    RequestId, RunState, SectionRow, ToolContext, ViewInfo, egui,
 };
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
@@ -57,6 +57,8 @@ pub(crate) struct WasmPanel {
     /// A page, a section or a command.
     kind: PanelKind,
     order: i32,
+    /// The label and order of its button in the selection bar, if it has one.
+    bar: Option<(String, i32)>,
     instance: Rc<Instance>,
     /// What the last `view` gave, checked: the widgets, or why they can't
     /// be shown.
@@ -106,6 +108,7 @@ impl WasmPanel {
             icon: info.icon,
             kind: info.kind,
             order: info.order,
+            bar: info.bar.clone(),
             instance,
             view: Ok(Vec::new()),
             asking_view: Asking::default(),
@@ -288,6 +291,16 @@ impl Panel for WasmPanel {
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
         self.refresh_action(ctx.document());
+    }
+
+    fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<BarButton<'_>> {
+        let (label, order) = self.bar.as_ref()?;
+        let fits = ctx.target().selected > 0 && self.instance.broken().is_none();
+        fits.then(|| BarButton {
+            label,
+            order: *order,
+            ..BarButton::new(self.icon)
+        })
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

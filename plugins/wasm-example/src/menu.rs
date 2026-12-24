@@ -8,7 +8,8 @@
 //! them later: Color by Opacity's check, and Show Hidden Layers, greyed out
 //! while there's nothing for it to show. Grey Out Selection is greyed out
 //! while nothing is selected, which the app checks without asking, and has a
-//! button in the selection bar.
+//! button in the selection bar. The three selections are in a submenu of the
+//! plugin's own (Edit → Select by Look).
 
 use std::sync::Mutex;
 
@@ -39,24 +40,29 @@ static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 /// Why Show Hidden Layers is greyed out.
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
+/// The plugin's own submenu of Edit, for the selections by how splats look: its
+/// id, and the path that names it as an item's menu.
+const BY_LOOK: &str = "by-look";
+const EDIT_BY_LOOK: &str = "edit/by-look";
+
 /// Every menu item: id, label, menu and tooltip.
 const ITEMS: [(&str, &str, &str, &str); 25] = [
     (
         "faint",
         "Select Faint Splats",
-        names::menu::EDIT,
+        EDIT_BY_LOOK,
         "Selects splats less than 10% opaque (worked out in the plugin).",
     ),
     (
         "brighter",
         "Select Brighter than Average",
-        names::menu::EDIT,
+        EDIT_BY_LOOK,
         "Selects splats brighter than the average (on the GPU).",
     ),
     (
         "brightest",
         "Select Brightest 10%",
-        names::menu::EDIT,
+        EDIT_BY_LOOK,
         "Selects the brightest tenth of the splats (in the background, then on the GPU).",
     ),
     (
@@ -329,6 +335,8 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     } else {
         &[]
     };
+    // Before the items that go in it.
+    app.add_submenu(BY_LOOK, "Select by Look", names::menu::EDIT)?;
     for &(id, label, menu, description) in ITEMS.iter().chain(misbehaving) {
         let item = app.add_menu_item(id, label, menu)?;
         item.set_description(description);

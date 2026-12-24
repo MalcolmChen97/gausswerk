@@ -25,7 +25,7 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
-    JobOutput, MeshFormat, Notice, Orientation, OverlayContext, PanelKind, Registry, Request,
+    JobOutput, Menu, MeshFormat, Notice, Orientation, OverlayContext, PanelKind, Registry, Request,
     RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
     StepKey, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget,
     ViewInfo, ViewSettings, egui, icons,

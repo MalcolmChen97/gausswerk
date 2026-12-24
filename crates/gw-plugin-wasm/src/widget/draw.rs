@@ -139,6 +139,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
     let to = reset.as_deref().filter(|_| *enabled);
     let name = format!("Reset {label}");
     let in_row = ui.layout().is_horizontal();
+    let held = ui.input(|i| i.modifiers);
     // The lines share `ui`, by whose id their columns line up: only the value is in a
     // scope of its own.
     let scope = scope_of(ui.id(), id, *enabled);
@@ -148,6 +149,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
                 id: id.clone(),
                 value,
                 done,
+                held,
             });
         };
         ui.scope_builder(scope, |ui| draw_value(ui, label, kind, in_row, &mut send))
@@ -178,6 +180,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
             id: id.clone(),
             value: Value::Reset,
             done: true,
+            held,
         });
     }
     response
@@ -246,11 +249,13 @@ fn draw_other(
     images: &Images,
     events: &mut Vec<Event>,
 ) -> Option<egui::Response> {
+    let held = ui.input(|i| i.modifiers);
     let mut send = |value, done| {
         events.push(Event {
             id: widget.id.clone(),
             value,
             done,
+            held,
         });
     };
     let label = widget.label.as_str();

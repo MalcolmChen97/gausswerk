@@ -565,7 +565,7 @@ impl MenuItem for WasmMenuItem {
     fn about(&self) -> MenuAbout<'_> {
         MenuAbout {
             group: &self.spec.group,
-            submenu: self.spec.submenu,
+            submenu: self.spec.submenu.as_deref(),
             shortcut: self.spec.shortcuts.first().copied(),
             alt_shortcuts: self.spec.shortcuts.get(1..).unwrap_or_default(),
             clipboard: self.spec.clipboard,
