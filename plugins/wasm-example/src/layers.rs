@@ -7,22 +7,25 @@
 //! Apply Crop (`apply-crop`, for a layer whose crop is on, `layer.cropped`)
 //! and Remove (`remove-layer`). Dragged (`set-drag`), a layer moves beside
 //! another of its kind, or merges into it (`event.dropped`). A layer's crop
-//! volumes are under it. Below the tree, a slider for the active layer's
+//! volumes are under it, each with an eye that turns it on and off
+//! (`set-layer-crop`), and a click makes one the active object
+//! (`set-active-object`), as in the app's own panel. Below the tree, a slider for the active layer's
 //! opacity is previewed while it's dragged (`open-preview`) and set once
 //! it's let go. The view is asked for again after every edit, undo included,
 //! so it keeps up without hearing events.
 
 use std::sync::Mutex;
 
-use gausswerk_plugin::app_control::set_active_layer;
+use gausswerk_plugin::app_control::{set_active_layer, set_active_object};
 use gausswerk_plugin::editing::{
-    apply_crop, merge_layer, move_layer, open_preview, open_step, remove_layer, set_layer_name,
-    set_layer_setting, set_layer_visible,
+    apply_crop, merge_layer, move_layer, open_preview, open_step, remove_layer, set_layer_crop,
+    set_layer_name, set_layer_setting, set_layer_visible,
 };
 use gausswerk_plugin::host::SettingValue;
-use gausswerk_plugin::names::icon;
 use gausswerk_plugin::names::layer_setting::COLOR_OPACITY;
+use gausswerk_plugin::names::{icon, object};
 use gausswerk_plugin::prelude::*;
+use gausswerk_plugin::types::ObjectRef;
 
 const OPACITY: &str = "opacity";
 
@@ -45,7 +48,7 @@ fn shown(doc: &Document, kind: LayerKind) -> Vec<(u32, Layer)> {
 }
 
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
-    let active = doc.active_layer();
+    let picked = doc.active_object();
     for (kind, title) in [(LayerKind::Splats, "Splats"), (LayerKind::Meshes, "Meshes")] {
         let layers = shown(doc, kind);
         if layers.is_empty() {
@@ -54,11 +57,13 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         ui.begin_branch(title, true);
         ui.text(title);
         for k in 0..layers.len() {
-            branch(ui, &layers, k, active)?;
+            branch(ui, &layers, k, &picked)?;
         }
         ui.end();
     }
-    let setting = doc.layer(active).and_then(|l| l.setting(COLOR_OPACITY));
+    let setting = doc
+        .layer(doc.active_layer())
+        .and_then(|l| l.setting(COLOR_OPACITY));
     if let Some(SettingValue::Number(opacity)) = setting {
         let shown = DRAGGED.lock().unwrap().unwrap_or(opacity.into());
         ui.slider(OPACITY, "Opacity", shown, 0.01, 1.0);
@@ -66,10 +71,16 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `picked` is the object of `kind` that `at` finds.
+fn is(picked: &ObjectRef, kind: &str, at: &[u32]) -> bool {
+    picked.kind == kind && picked.at == at
+}
+
 /// Layer `k` of `layers`: its line, and its crop volumes under it.
-fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, active: u32) -> Result<(), String> {
+fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Result<(), String> {
     let (i, layer) = &layers[k];
-    ui.begin_branch(&format!("branch:{i}"), false);
+    // Unfolded at first, so its volumes are seen to be there.
+    ui.begin_branch(&format!("branch:{i}"), true);
     ui.begin_row();
     let visible = layer.visible();
     let eye = ui.checkbox(&format!("eye:{i}"), "Visible", visible);
@@ -81,17 +92,27 @@ fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, active: u32) -> Result<(),
             name.set_full_width()?;
             name.set_focused()?;
         }
-        _ => line(ui, layers, k, active)?,
+        _ => line(ui, layers, k, picked)?,
     }
     ui.end();
     for (n, volume) in layer.crop().iter().enumerate() {
-        let what = if volume.cut() { "Cut" } else { "Keep" };
+        let n = n as u32;
+        ui.begin_row();
+        let on = ui.checkbox(&format!("on:{i}:{n}"), "On", volume.enabled());
+        on.set_icons(icon::EYE, icon::EYE_SLASH)?;
+        on.set_hint("Turns the volume on or off: off, it cuts nothing but stays.");
+        let (what, glyph) = match volume.cut() {
+            true => ("Cut", icon::SCISSORS),
+            false => ("Crop", icon::CROP),
+        };
         let item = ui.item(
             &format!("volume:{i}:{n}"),
-            &format!("{what} {}", n + 1),
-            false,
+            &format!("{what} {} {}", volume.shape(), n + 1),
+            is(picked, object::CROP_VOLUME, &[*i, n]),
         );
+        item.set_icon(glyph)?;
         item.set_dim(!volume.enabled())?;
+        ui.end();
     }
     ui.end();
     Ok(())
@@ -99,10 +120,14 @@ fn branch(ui: &Ui, layers: &[(u32, Layer)], k: usize, active: u32) -> Result<(),
 
 /// The item of layer `k` of `layers`, with its menu, whose buttons that can't
 /// be used are greyed out (Up on the top layer, say).
-fn line(ui: &Ui, layers: &[(u32, Layer)], k: usize, active: u32) -> Result<(), String> {
+fn line(ui: &Ui, layers: &[(u32, Layer)], k: usize, picked: &ObjectRef) -> Result<(), String> {
     let (i, layer) = &layers[k];
     let name = layer.name();
-    let item = ui.item(&format!("layer:{i}"), &name, *i == active);
+    let item = ui.item(
+        &format!("layer:{i}"),
+        &name,
+        is(picked, object::LAYER, &[*i]),
+    );
     item.set_dim(!layer.visible())?;
     if layer.cropped() {
         item.set_detail("cropped")?;
@@ -151,8 +176,9 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     if id == OPACITY {
         return set_opacity(event, doc.active_layer());
     }
-    if id.starts_with("volume:") {
-        return Ok(());
+    if let [what, i, n] = id.split(':').collect::<Vec<_>>()[..] {
+        let index = |of: &str| of.parse().map_err(|_| format!("no crop volume {id}"));
+        return update_volume(event, doc, what, (index(i)?, index(n)?));
     }
     let (what, i) = named(&id)?;
     let layer = doc.layer(i).ok_or_else(|| format!("no layer {i}"))?;
@@ -190,6 +216,33 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
         _ => return Err(format!("can't {what} {name}")),
     }
     Ok(())
+}
+
+/// Does what volume `n` of layer `i`'s crop, or its eye, was clicked for.
+fn update_volume(
+    event: &Event,
+    doc: &Document,
+    what: &str,
+    (i, n): (u32, u32),
+) -> Result<(), String> {
+    if what == "volume" {
+        // Its layer becomes the active one with it.
+        return set_active_object(&ObjectRef {
+            kind: object::CROP_VOLUME.into(),
+            at: vec![i, n],
+        });
+    }
+    let on = event.on().ok_or("not a checkbox")?;
+    let layer = doc.layer(i).ok_or_else(|| format!("no layer {i}"))?;
+    let volumes = layer.crop();
+    let volume = (volumes.get(n as usize)).ok_or_else(|| format!("no crop volume {n}"))?;
+    volume.set_enabled(on);
+    let label = if on {
+        "Crop Volume On"
+    } else {
+        "Crop Volume Off"
+    };
+    set_layer_crop(i, &volumes.iter().collect::<Vec<_>>(), label)
 }
 
 /// Names layer `i`, now `name`, what was typed, once the field is left, unless

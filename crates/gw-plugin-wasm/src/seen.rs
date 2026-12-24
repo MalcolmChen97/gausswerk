@@ -52,9 +52,8 @@ impl Seen {
     /// changed one has it asked again already. The camera doesn't count, or
     /// panels would be asked every frame it moves.
     pub(crate) fn shows_anew(&self, before: &Self, same_document: bool) -> bool {
-        self.view != before.view
-            || self.shared != before.shared
-            || (same_document && self.target != before.target)
+        let picked = self.active != before.active || self.target != before.target;
+        self.view != before.view || self.shared != before.shared || (same_document && picked)
     }
 }
 

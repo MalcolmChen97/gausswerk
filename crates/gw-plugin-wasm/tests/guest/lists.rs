@@ -146,23 +146,40 @@ fn a_line_has_an_eye_and_a_branch_folds() {
     assert_eq!(made(&mut harness), ["Hide c"]);
     assert!(!harness.state().doc.layers()[2].visible);
 
-    // b's crop volume is under it, folded at first; c has nothing under it,
-    // so no arrow, and its line starts where b's does.
-    assert!(harness.query_by_label("Keep 1").is_none());
+    // b's crop volume is under it; c has nothing under it, so no arrow, and
+    // its line starts where b's does.
     let (b, c) = (
         harness.get_by_label("b cropped").rect(),
         harness.get_by_label("c").rect(),
     );
     assert!((b.left() - c.left()).abs() < 0.5, "{b} {c}");
     assert!((b.right() - c.right()).abs() < 0.5, "{b} {c}");
+    let volume = harness.get_by_label("Crop box 1").rect();
+    assert!(volume.top() >= b.bottom() - 0.5, "{volume} {b}");
+    assert!(volume.bottom() <= c.top() + 0.5, "{volume} {c}");
     let eye = harness.get_all_by_label("Visible").next().unwrap().rect();
     let arrow = egui::pos2(eye.left() - 9.0, eye.center().y);
     harness.drag_at(arrow);
     harness.drop_at(arrow);
     harness.run();
-    let volume = harness.get_by_label("Keep 1").rect();
-    assert!(volume.top() >= b.bottom() - 0.5, "{volume} {b}");
-    assert!(volume.bottom() <= harness.get_by_label("c").rect().top() + 0.5);
+    assert!(harness.query_by_label("Crop box 1").is_none(), "folded");
+}
+
+#[test]
+fn a_crop_volume_is_turned_off_and_on() {
+    let Some(mut harness) = layers() else {
+        return;
+    };
+    let enabled = |harness: &Harness<'_, App>| {
+        let crop = harness.state().doc.layers()[1].crop.clone();
+        crop.expect("still there").volumes[0].enabled
+    };
+    for (on, name) in [(false, "Crop Volume Off"), (true, "Crop Volume On")] {
+        harness.get_by_label("On").click();
+        harness.run();
+        assert_eq!(made(&mut harness), [name]);
+        assert_eq!(enabled(&harness), on);
+    }
 }
 
 /// Menus and branches a view can't have.

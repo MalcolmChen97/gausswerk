@@ -381,6 +381,8 @@ only.
   one, such as an eye (`set-icons`), and a text input can have the keyboard as it appears
   (`set-focused`), for a name edited in its place; `event.cancelled` says it was left with
   Escape. A view can have 5000 widgets, up from 1000.
+- Panels' views are asked for again when the active object changes, so a list shows the one
+  picked elsewhere.
 - **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
   whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
   settle it.

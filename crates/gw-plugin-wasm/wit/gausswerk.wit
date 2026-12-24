@@ -1112,8 +1112,8 @@ interface panels {
     use viewport.{camera, painter};
 
     // The panel's widgets now, drawn on `ui`. Asked when the panel is
-    // shown, after each event and whenever the document changes; kept
-    // otherwise. It runs while the app draws a frame, so it should be
+    // shown, after each event and whenever the document or the active object
+    // changes; kept otherwise. It runs while the app draws a frame, so it should be
     // quick: its time limit is much shorter than other calls'. An error is
     // shown in place of the widgets.
     view: func(panel: string, ui: borrow<ui>, doc: borrow<document>) -> result<_, string>;
@@ -1935,11 +1935,12 @@ interface app-control {
     // Makes layer `layer` the active one (not an edit: it isn't undone).
     // Fails for a layer that isn't there or was removed.
     set-active-layer: func(layer: u32) -> result<_, string>;
-    // Makes `object` the active one (see `document.active-object`), as
-    // picking it in the outliner does (not an edit: it isn't undone). One
-    // that isn't there (a layer, node or crop volume not of the active
-    // layer, a measurement, view or path past the last) leaves the active
-    // layer the active object. Fails for a kind the app doesn't have, or
+    // Makes `object` the active one (see `document.active-object`), and the
+    // layer it's of the active layer, as picking it in the outliner does (not
+    // an edit: it isn't undone; but a selection is cleared, as one, for
+    // anything but the active layer). One that isn't there (a node or crop
+    // volume its layer doesn't have, a measurement, view or path past the
+    // last) leaves the active layer the active object. Fails for a kind the app doesn't have, or
     // another number of indices than the kind takes.
     set-active-object: func(object: object-ref) -> result<_, string>;
     // Moves the camera: `frame-scene`, `frame-selection` (the scene with

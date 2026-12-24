@@ -795,6 +795,60 @@ fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
     app.loader = crate::loader::Loader::new(crate::loader::Formats::of(&app.registry));
 }
 
+/// The example's Layers panel makes a crop volume the active object, with its
+/// layer, and follows one made active elsewhere. The two volumes are in the same
+/// place, so what transforms act on doesn't tell them apart.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_panel_picks_a_crop_volume_and_follows_the_active_object() {
+    use egui_kittest::kittest::NodeT as _;
+    use gw_core::crop::{Crop, CropShape};
+    use gw_plugin_api::ActiveObject;
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(harness());
+    let app = harness.state_mut();
+    register_wasm_example(app, component);
+    let mut crop = Crop::around(CropShape::Box, Vec3::splat(-1.0), Vec3::splat(1.0));
+    crop.volumes.push(crop.volumes[0]);
+    let crop = Edit::ChangeLayer {
+        layer: 0,
+        change: LayerChange::Crop(Some(crop)),
+    };
+    assert!(app.edit("Crop", crop));
+    assert!(app.edit("Duplicate Layer", Edit::DuplicateLayer { layer: 0 }));
+    app.set_active_layer(1);
+    app.show_panel("gausswerk.example/layers");
+    step_answered(&mut harness, 4);
+
+    let volume = |volume| ActiveObject::CropVolume { layer: 0, volume };
+    // Layer 0's: under layer 1, which is on top.
+    let picked = |harness: &Harness<'_, GausswerkApp>| {
+        ["Crop box 1", "Crop box 2"].map(|label| {
+            let lines = harness.get_all_by_label(label);
+            let line = lines.max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+            let line = line.expect("layer 0's volume");
+            line.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
+        })
+    };
+    assert_eq!(picked(&harness), [false, false]);
+    let first = harness
+        .get_all_by_label("Crop box 1")
+        .max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()))
+        .expect("layer 0's volume");
+    first.click();
+    step_answered(&mut harness, 4);
+    let session = &harness.state().session;
+    assert_eq!(session.active_object(), Some(volume(0)));
+    assert_eq!(doc(&harness).active_layer(), 0);
+    assert_eq!(picked(&harness), [true, false]);
+
+    harness.state_mut().set_active_object(volume(1));
+    step_answered(&mut harness, 4);
+    assert_eq!(picked(&harness), [false, true]);
+}
+
 /// A sandboxed plugin's file format opens a file in the real app: read on
 /// the loader's worker thread, in an instance of its own.
 #[cfg(feature = "wasm-plugins")]
