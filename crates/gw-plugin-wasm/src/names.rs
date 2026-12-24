@@ -173,8 +173,8 @@ fn key_names() -> Vec<(String, Option<String>)> {
 fn made_sets() -> Vec<Set> {
     use crate::registry::{APPLIES_TO, CLIPBOARD, Command, SHARED_OPTIONS, roles, section_groups};
     let plain = |names: Vec<String>| names.into_iter().map(|name| (name, None)).collect();
-    let settings = |of| {
-        let listed = crate::settings::listed(of).into_iter();
+    let settings = |block, function| {
+        let listed = crate::settings::listed((block, function)).into_iter();
         listed.map(|(name, _)| name).collect()
     };
     let layer_kinds = [false, true].map(crate::host::layer_kind_name);
@@ -230,6 +230,26 @@ fn made_sets() -> Vec<Set> {
             plain(names_of(&SHARED_OPTIONS)),
         ),
         (
+            "shared-setting",
+            "An option the app's tools share, to read and set (each one's kind is in the WIT file): `app-control.shared-setting`, `app-control.set-shared-setting`.",
+            plain(settings("interface app-control", "shared-setting")),
+        ),
+        (
+            "selection-mode",
+            "A choice of shared setting selection-mode: `setting-value.choice`.",
+            plain(strs(&crate::settings::shared::SELECTION_MODES)),
+        ),
+        (
+            "depth-limit",
+            "A choice of shared setting depth-limit: `setting-value.choice`.",
+            plain(strs(&crate::settings::shared::DEPTH_LIMITS)),
+        ),
+        (
+            "orientation",
+            "A choice of shared setting orientation: `setting-value.choice`.",
+            plain(strs(&crate::settings::shared::ORIENTATIONS)),
+        ),
+        (
             "paint-mode",
             "How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.",
             plain(names_of(&crate::edit::paint::paint_modes())),
@@ -262,17 +282,17 @@ fn made_sets() -> Vec<Set> {
         (
             "setting",
             "A scene setting (each one's kind and range are in the WIT file): `document.setting`, `editing.set-setting`.",
-            plain(settings("resource document")),
+            plain(settings("resource document", "setting")),
         ),
         (
             "view-setting",
             "A setting of how the viewport shows the scene (each one's kind is in the WIT file): `app-control.view-setting`, `app-control.set-view-setting`, `menu-item.set-checked-by`.",
-            plain(settings("interface app-control")),
+            plain(settings("interface app-control", "view-setting")),
         ),
         (
             "layer-setting",
             "A layer's setting (each one's kind and range are in the WIT file): `layer.setting`, `editing.set-layer-setting`.",
-            plain(settings("resource layer")),
+            plain(settings("resource layer", "setting")),
         ),
         (
             "tone-mapping",

@@ -46,7 +46,7 @@ const BY_LOOK: &str = "by-look";
 const EDIT_BY_LOOK: &str = "edit/by-look";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 25] = [
+const ITEMS: [(&str, &str, &str, &str); 26] = [
     (
         "faint",
         "Select Faint Splats",
@@ -82,6 +82,12 @@ const ITEMS: [(&str, &str, &str, &str); 25] = [
         "Turn a Quarter",
         names::menu::EDIT,
         "Turns the selection, or the active layer, 90° around the scene's up.",
+    ),
+    (
+        "level-axes",
+        "Level the Axes",
+        names::menu::EDIT,
+        "Stands the selection's local axes upright, or goes back to its own.",
     ),
     (
         "measure-camera",
@@ -359,6 +365,10 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_view_only()?;
             }
             "paste-points" => item.set_clipboard(names::clipboard::PASTE)?,
+            "level-axes" => {
+                item.set_needs_selection(Some("Select some splats first."));
+                item.set_view_only()?;
+            }
             "grey" => {
                 item.set_needs_selection(Some("Select some splats first."));
                 // After the app's own buttons.
@@ -487,6 +497,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "by-opacity" => toggle_colors(),
         "reach" => toggle_reach(),
         "turn" => looking::turn_a_quarter(doc),
+        "level-axes" => looking::level_axes(doc),
         "measure-camera" => looking::measure_from_camera(),
         "describe-view" => looking::describe(doc),
         "view-only-edit" if cfg!(feature = "misbehave") => {

@@ -1,12 +1,13 @@
 //! Settings by name (`document.setting` and `editing.set-setting` for the
 //! scene's, which are the lighting; [`layer`] for a layer's, [`view`] for the
-//! viewport's), read and set a value at a time. A name rather than a record of fields, because a record
+//! viewport's, [`shared`] for the options tools share), read and set a value at a time. A name rather than a record of fields, because a record
 //! can't gain a field within a WIT version and a name can be added at any
 //! time; a name the app doesn't have reads none. The WIT file lists the
 //! names, and the lists become `wit/names.txt`'s sets, and so the SDK's
 //! constants.
 
 pub(crate) mod layer;
+pub(crate) mod shared;
 pub(crate) mod view;
 
 use gw_plugin_api::gw_core::lighting::LightingSettings;
@@ -81,6 +82,50 @@ impl<S: Clone> Field<S> {
     }
 }
 
+/// Settings a call set by name: those `names` names, as `to` has them.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Changed<S> {
+    names: Vec<String>,
+    to: S,
+}
+
+impl<S: Copy> Changed<S> {
+    pub(crate) fn new(name: String, to: S) -> Self {
+        Self {
+            names: vec![name],
+            to,
+        }
+    }
+
+    /// The settings as the call left them.
+    pub(crate) fn to(&self) -> S {
+        self.to
+    }
+
+    /// Setting `name` was set too, which made them `to`.
+    pub(crate) fn add(&mut self, name: String, to: S) {
+        self.to = to;
+        if !self.names.contains(&name) {
+            self.names.push(name);
+        }
+    }
+
+    /// Sets those named in `settings`, leaving the others.
+    fn onto(
+        &self,
+        settings: &mut S,
+        get: fn(&S, &str) -> Option<SettingValue>,
+        set: fn(&mut S, &str, SettingValue) -> Result<(), String>,
+    ) {
+        for name in &self.names {
+            if let Some(value) = get(&self.to, name) {
+                // Checked when the plugin set it.
+                let _ = set(settings, name, value);
+            }
+        }
+    }
+}
+
 const ANY: &str = "a number";
 const NOT_NEGATIVE: &str = "a number, 0 or more";
 const ABOVE_ZERO: &str = "a number above 0";
@@ -141,24 +186,33 @@ fn no_setting(name: &str) -> String {
     format!("no setting {name}")
 }
 
-/// The names the WIT file lists above the function `block` reads a setting
-/// with (`resource document`, `resource layer` or `interface app-control`),
-/// with the kind each says it is.
+/// The names the WIT file lists in the comment above `function` of `block`,
+/// which reads a setting (`setting` of `resource document`,
+/// `view-setting` of `interface app-control`), with the kind each says it
+/// is.
 #[cfg(test)]
-pub(crate) fn listed(block: &str) -> Vec<(String, String)> {
+pub(crate) fn listed((block, function): (&str, &str)) -> Vec<(String, String)> {
     let wit = include_str!("../wit/gausswerk.wit");
     let (_, body) = wit.split_once(&format!("{block} {{")).expect("the block");
-    let (above, _) = body.split_once("setting: func(").expect("its `setting`");
-    above
+    let (above, _) = body
+        .split_once(&format!(" {function}: func("))
+        .expect("the function");
+    let mut names: Vec<_> = above
+        .trim_end()
         .lines()
-        .filter_map(|line| line.trim().strip_prefix("//   "))
+        .rev()
+        .map_while(|line| line.trim().strip_prefix("//"))
+        // A name's line; one going on with what the last says is further in.
+        .filter_map(|line| line.strip_prefix("   ").filter(|l| !l.starts_with(' ')))
         .filter_map(|line| {
             let mut words = line.split_whitespace();
-            let name = words.next().filter(|name| name.contains('.'))?;
+            let name = words.next()?;
             let kind = words.next()?.trim_end_matches([',', ':']);
             Some((name.into(), kind.into()))
         })
-        .collect()
+        .collect();
+    names.reverse();
+    names
 }
 
 /// The kind of `value`, as the WIT file's lists say it.
@@ -180,7 +234,7 @@ mod tests {
 
     #[test]
     fn the_wit_file_lists_each_setting_with_its_kind() {
-        let listed = listed("resource document");
+        let listed = listed(("resource document", "setting"));
         // As many as `LightingSettings` has fields.
         assert_eq!(listed.len(), 18);
         let lighting = LightingSettings::default();
@@ -202,7 +256,7 @@ mod tests {
             SettingValue::Color((r, g, b)) => SettingValue::Color((b, g, r)),
             SettingValue::Choice(_) => SettingValue::Choice("aces".into()),
         };
-        for (name, _) in listed("resource document") {
+        for (name, _) in listed(("resource document", "setting")) {
             let value = set_to(&name);
             set(&mut lighting, &name, value.clone()).unwrap();
             // The WIT's types have no `PartialEq`.

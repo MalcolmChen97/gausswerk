@@ -1202,8 +1202,9 @@ ones, or a layer's.
   dragged and make it, or show nothing, once that's let go.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `clear-splat-colors`, `show-face-tint`, `clear-face-tint`, `set-tool`, `show-panel`, `set-active-layer`, `set-active-object`,
-  `move-camera`, `set-view-setting`, `copy-text`), done once the call returns. The view's settings (the
-  grid, the rings, the projection; `names::view_setting`) are read with `view-setting`.
+  `move-camera`, `set-view-setting`, `set-shared-setting`, `set-local-axes`, `copy-text`), done once the call returns. The view's settings (the
+  grid, the rings, the projection; `names::view_setting`) are read with `view-setting`, and the options tools share
+  (Global / Local, soft selection and its radius; `names::shared_setting`) with `shared-setting`.
   `focus` is where the camera looks, for placing new things in view, and `target` what
   transforms act on: its middle, its axes as the user picked them, what's selected
   (`looking.rs`). `set-tool` takes the id of one of the plugin's own tools, or another plugin's

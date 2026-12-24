@@ -124,6 +124,31 @@ depth-limit
 orientation
 soft-selection
 
+[shared-setting] An option the app's tools share, to read and set (each one's kind is in the WIT file): `app-control.shared-setting`, `app-control.set-shared-setting`.
+selection-mode
+whole-gaussian
+depth-limit
+orientation
+soft-selection
+soft-radius
+uniform-scale
+edit-axes
+
+[selection-mode] A choice of shared setting selection-mode: `setting-value.choice`.
+set
+add
+subtract
+intersect
+
+[depth-limit] A choice of shared setting depth-limit: `setting-value.choice`.
+off
+surface
+range
+
+[orientation] A choice of shared setting orientation: `setting-value.choice`.
+global
+local
+
 [paint-mode] How painted colors move: `editing.paint.set-mode`, `tool-control.hit-preview.set-mode`.
 paint
 tint

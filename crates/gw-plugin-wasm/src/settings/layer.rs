@@ -153,7 +153,7 @@ mod tests {
 
     #[test]
     fn the_wit_file_lists_each_layer_setting_with_its_kind() {
-        let listed = listed("resource layer");
+        let listed = listed(("resource layer", "setting"));
         // As many as the parts with settings have fields.
         assert_eq!(listed.len(), 10);
         for (name, listed) in &listed {
@@ -165,7 +165,7 @@ mod tests {
     #[test]
     fn each_layer_setting_is_set_to_what_it_reads_by_its_change_alone() {
         let mut changed = new();
-        for (name, _) in listed("resource layer") {
+        for (name, _) in listed(("resource layer", "setting")) {
             let value = match get(&new(), false, &name).unwrap() {
                 SettingValue::Flag(v) => SettingValue::Flag(!v),
                 SettingValue::Number(v) => SettingValue::Number(v * 0.5 + 0.25),

@@ -331,6 +331,11 @@ only.
 - **The view's settings by name**: `app-control.view-setting` and `set-view-setting` read and
   set the grid, rings, projection, SH degree and the rest of how the viewport shows the scene
   (the SDK's `names::view_setting`).
+- **The options tools share, read and set by name**: `app-control.shared-setting` and
+  `set-shared-setting` (the selection mode, whole Gaussian, the depth limit, Global / Local,
+  soft selection and its radius, uniform scale, editing the axes; the SDK's
+  `names::shared_setting`), and `set-local-axes` turns the selection's local axes, or goes
+  back to those of its shape.
 - **Where the camera looks and what transforms act on**: `app-control.focus` (the eye, the
   point it orbits, how much it sees) and `target` (its middle and axes, what's selected, soft
   selection's reach). `document.shown-colors` and `shown-opacities` read the splats' colors

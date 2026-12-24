@@ -1,14 +1,18 @@
 //! Menu items that go by what the app says of the scene besides the
 //! document: a turn around what transforms act on (Turn a Quarter), a
-//! measurement to what the camera looks at (Measure from the Camera), and
-//! both told in the status line, with the colors shown (Describe What's in
-//! View).
+//! measurement to what the camera looks at (Measure from the Camera), the
+//! selection's own axes stood upright (Level the Axes), and what transforms
+//! act on and the camera told in the status line, with the colors shown
+//! (Describe What's in View).
 
-use gausswerk_plugin::app_control::{self, focus, target};
+use gausswerk_plugin::app_control::{
+    self, focus, set_local_axes, set_shared_setting, shared_setting, target,
+};
 use gausswerk_plugin::editing::{add_measurement, commit_transform};
-use gausswerk_plugin::glam::{Mat4, Quat, Vec3};
-use gausswerk_plugin::host::Measurement;
-use gausswerk_plugin::names::measurement;
+use gausswerk_plugin::glam::{Mat3, Mat4, Quat, Vec3};
+use gausswerk_plugin::host::{Measurement, SettingValue};
+use gausswerk_plugin::names::shared_setting::ORIENTATION;
+use gausswerk_plugin::names::{measurement, orientation};
 use gausswerk_plugin::prelude::*;
 
 use crate::chunks;
@@ -21,6 +25,29 @@ pub(crate) fn turn_a_quarter(doc: &Document) -> Result<(), String> {
     let delta =
         Mat4::from_translation(pivot) * Mat4::from_quat(turn) * Mat4::from_translation(-pivot);
     commit_transform(&delta.to_cols_array(), "Turn a Quarter")
+}
+
+/// Stands the selection's own axes upright, keeping their heading, and has the
+/// transform tools go by them; done already, goes back to those worked out
+/// from its shape.
+pub(crate) fn level_axes(doc: &Document) -> Result<(), String> {
+    let (w, x, y, z) = target().ok_or("nothing to turn")?.local_axes();
+    let (axes, up) = (Quat::from_xyzw(x, y, z, w), Vec3::from(doc.up()));
+    let is_local = matches!(
+        shared_setting(ORIENTATION),
+        Some(SettingValue::Choice(axes)) if axes == orientation::LOCAL
+    );
+    if is_local && (axes * Vec3::Y).abs_diff_eq(up, 1e-4) {
+        return set_local_axes(None);
+    }
+    let x = (axes * Vec3::X).reject_from_normalized(up);
+    let x = x.try_normalize().unwrap_or(up.any_orthonormal_vector());
+    let level = Quat::from_mat3(&Mat3::from_cols(x, up, x.cross(up)));
+    set_local_axes(Some((level.w, level.x, level.y, level.z)))?;
+    set_shared_setting(
+        ORIENTATION,
+        &SettingValue::Choice(orientation::LOCAL.into()),
+    )
 }
 
 /// Keeps a measurement from the camera to what it looks at.

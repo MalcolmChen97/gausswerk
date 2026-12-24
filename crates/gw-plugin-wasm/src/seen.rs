@@ -10,6 +10,7 @@ use crate::bindings::gausswerk::plugin::app_control::{HostCameraFocus, HostTrans
 use crate::bindings::gausswerk::plugin::types::Quaternion;
 use crate::engine::{self, Resource};
 use crate::host::State;
+use crate::settings::shared::Shared;
 use crate::settings::view::View;
 
 /// What the app says about the scene, as a call or job is lent it.
@@ -17,6 +18,7 @@ use crate::settings::view::View;
 pub(crate) struct Seen {
     pub active: ActiveObject,
     pub view: View,
+    pub shared: Shared,
     /// `None` before a scene is open.
     pub focus: Option<Focus>,
     pub target: Option<Target>,
@@ -27,6 +29,7 @@ impl Default for Seen {
         Self {
             active: ActiveObject::Scene,
             view: View::default(),
+            shared: Shared::default(),
             focus: None,
             target: None,
         }
@@ -38,6 +41,7 @@ impl Seen {
         Self {
             active: ctx.active_object(),
             view: View::of(ctx),
+            shared: Shared::of(ctx),
             focus: Some(Focus::of(ctx)),
             target: Target::of(ctx),
         }
@@ -48,7 +52,9 @@ impl Seen {
     /// changed one has it asked again already. The camera doesn't count, or
     /// panels would be asked every frame it moves.
     pub(crate) fn shows_anew(&self, before: &Self, same_document: bool) -> bool {
-        self.view != before.view || (same_document && self.target != before.target)
+        self.view != before.view
+            || self.shared != before.shared
+            || (same_document && self.target != before.target)
     }
 }
 

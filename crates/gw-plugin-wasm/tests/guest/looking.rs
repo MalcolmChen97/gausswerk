@@ -31,6 +31,50 @@ fn a_plugin_turns_what_transforms_act_on_about_its_middle() {
     assert!(delta.transform_vector3(aside).dot(aside).abs() < 1e-5);
 }
 
+/// Run on tilted axes it stands them up and picks Local, and run again, on
+/// upright ones with Local picked, goes back to those of the selection's shape.
+#[test]
+fn a_plugin_turns_the_local_axes_and_picks_them() {
+    let Some(plugin) = load(limits()) else { return };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let doc = document();
+    let up = doc.up_axis().direction();
+    let mut looking = Looking {
+        target: TransformTarget {
+            orientation: Quat::from_rotation_z(0.3) * Quat::from_rotation_arc(Vec3::Y, up),
+            selected: 3,
+            ..Looking::default().target
+        },
+        ..Looking::default()
+    };
+    let mut run = |looking: &Looking| {
+        let (mut actions, mut view) = (Vec::new(), ViewSettings::default());
+        let mut picked = Vec::new();
+        for run in [false, true, false] {
+            with_view_context(&doc, looking.clone(), &mut view, &mut actions, |mut ctx| {
+                if run {
+                    menus::menu_item(&mut registry, "Level the Axes").run(&mut ctx);
+                }
+                frame_hooks_alone(&mut registry, &mut ctx);
+                picked.push(ctx.transform().orientation);
+            });
+        }
+        let [ToolAction::SetLocalAxes(axes)] = actions[..] else {
+            panic!("{} actions", actions.len());
+        };
+        (axes, picked.contains(&Orientation::Local))
+    };
+    let (axes, picked) = run(&looking);
+    let axes = axes.expect("axes of its own");
+    assert!((axes * Vec3::Y).abs_diff_eq(up, 1e-5), "{axes}");
+    assert!(picked);
+
+    looking.orientation = Orientation::Local;
+    looking.target.orientation = axes;
+    assert_eq!(run(&looking).0, None);
+}
+
 #[test]
 fn a_plugin_measures_from_the_camera_to_what_it_looks_at() {
     let camera = CameraFocus {

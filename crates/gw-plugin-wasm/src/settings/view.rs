@@ -5,7 +5,7 @@
 
 use gw_plugin_api::{CameraMove, EditorContext, ViewSettings};
 
-use super::{Field, no_setting};
+use super::{Changed, Field, no_setting};
 use crate::bindings::gausswerk::plugin::host::SettingValue;
 
 /// The view's settings, as plugins read them.
@@ -96,17 +96,12 @@ pub(crate) fn set(view: &mut View, name: &str, value: SettingValue) -> Result<()
     field.write(view, name, value)
 }
 
-/// Shows the scene with the settings `names` as `to` has them, and the others
-/// as they are: the user may have changed those since the call was made.
-pub(crate) fn show(ctx: &mut EditorContext<'_>, names: &[String], to: &View) {
+/// Shows the scene with the settings `changed` names as it has them, and the
+/// others as they are: the user may have changed those since the call was made.
+pub(crate) fn show(ctx: &mut EditorContext<'_>, changed: &Changed<View>) {
     let before = View::of(ctx);
     let mut view = before;
-    for name in names {
-        if let Some(value) = get(to, name) {
-            // Checked when the plugin set it.
-            let _ = set(&mut view, name, value);
-        }
-    }
+    changed.onto(&mut view, get, set);
     if view.orthographic != before.orthographic {
         ctx.move_camera(CameraMove::ToggleProjection);
     }
@@ -128,7 +123,7 @@ mod tests {
 
     #[test]
     fn the_wit_file_lists_each_view_setting_with_its_kind() {
-        let listed = listed("interface app-control");
+        let listed = listed(("interface app-control", "view-setting"));
         // As many as `View` has fields.
         assert_eq!(listed.len(), 8);
         for (name, listed) in &listed {
@@ -140,7 +135,7 @@ mod tests {
     #[test]
     fn each_view_setting_is_set_to_what_it_reads() {
         let mut view = View::default();
-        for (name, _) in listed("interface app-control") {
+        for (name, _) in listed(("interface app-control", "view-setting")) {
             let value = match get(&View::default(), &name).unwrap() {
                 SettingValue::Flag(v) => SettingValue::Flag(!v),
                 _ => SettingValue::Number(1.0),

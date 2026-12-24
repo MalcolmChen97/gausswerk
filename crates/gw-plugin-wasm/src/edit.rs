@@ -14,7 +14,7 @@
 //! says; an edit of a layer removed since it was asked for fails when it's
 //! made, and the app says why.
 
-mod checks;
+pub(crate) mod checks;
 pub(crate) mod crop;
 pub(crate) mod faces;
 pub(crate) mod new_layer;

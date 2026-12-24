@@ -29,7 +29,7 @@ pub(super) fn vector(name: &str, v: Vector) -> Result<Vec3, String> {
 }
 
 /// The rotation a quaternion w, x, y, z is, normalized.
-pub(super) fn rotation_from((w, x, y, z): Quaternion) -> Result<Quat, String> {
+pub(crate) fn rotation_from((w, x, y, z): Quaternion) -> Result<Quat, String> {
     let q = Quat::from_xyzw(x, y, z, w);
     let length = q.length();
     if !(length > 1e-12 && length.is_finite()) {

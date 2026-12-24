@@ -636,7 +636,8 @@ interface registry {
         //                    goes by the user's choice, shown or not
         //   soft-selection   whether `commit-transform` moves what's near the
         //                    selection too, and how far off (off by default)
-        // Fails for a name the app doesn't have, keeping those shown.
+        // Fails for a name the app doesn't have, keeping those shown. A
+        // plugin reads and sets them with `app-control.shared-setting`.
         set-shared-options: func(names: list<string>) -> result<_, string>;
         // A key of its own it hears while it's active (`tools.input`), by
         // name, with what it does shown in its instructions ("Enter:
@@ -1780,7 +1781,7 @@ interface app-control {
         axes: func() -> quaternion;
         // Its own axes: a layer's, or a selection's, worked out from its
         // shape (X along its longest side and Y up, or across a flat patch)
-        // unless the user turned them.
+        // unless the user, or `set-local-axes`, turned them.
         local-axes: func() -> quaternion;
         // How many splats and how many mesh faces are selected.
         splats: func() -> u32;
@@ -1879,6 +1880,39 @@ interface app-control {
     // isn't undone. Fails for a name the app doesn't have and a value the
     // setting can't have.
     set-view-setting: func(name: string, value: setting-value) -> result<_, string>;
+    // An option the app's tools share, the user's choice whether or not the
+    // active tool shows it (`tool.set-shared-options`), as
+    // `set-shared-setting` left it earlier in the call. None for a name the
+    // app doesn't have, and outside the calls lent the document. In a job, as
+    // it was when the job was asked for. What a panel shows is asked for
+    // again when one changes. Names are checked when called, as
+    // `document.setting`'s. Each with its kind:
+    //   selection-mode   choice: set, add, subtract, intersect
+    //   whole-gaussian   flag: strokes find every splat they touch, not only
+    //                    those whose center they hold
+    //   depth-limit      choice: off, surface, range. How far behind the
+    //                    surface and which range is the user's to say; one
+    //                    just picked starts as in the options bar
+    //   orientation      choice: global, local; see `transform-target.axes`
+    //   soft-selection   flag: transforms move what's near the selection too,
+    //                    with a tool that shows the option
+    //   soft-radius      number, above 0: how far off, in the scene's units
+    //   uniform-scale    flag: a scale typed for one axis is all three's
+    //   edit-axes        flag: the app's gizmo turns the selection's local
+    //                    axes, in place of the active tool, as while D is
+    //                    held; that makes the orientation local, and it's off
+    //                    again once nothing is selected
+    shared-setting: func(name: string) -> option<setting-value>;
+    // Sets shared option `name` (see `shared-setting`) for every tool, as the
+    // user would. Not an edit: it isn't undone. Fails for a name the app
+    // doesn't have and a value the option can't have.
+    set-shared-setting: func(name: string, value: setting-value) -> result<_, string>;
+    // Turns the selection's local axes (`transform-target.local-axes`), without
+    // moving it, or with none goes back to those worked out from its shape.
+    // The app remembers them for that selection. Nothing without one: a
+    // layer's axes are its rotation. Not an edit: it isn't undone. Fails for a
+    // zero rotation.
+    set-local-axes: func(axes: option<quaternion>) -> result<_, string>;
     // Where the camera looks; none outside the calls lent the document. A
     // panel isn't asked again when the camera moves, so use it when the user
     // does something rather than show it. In a job, as it was when the job was

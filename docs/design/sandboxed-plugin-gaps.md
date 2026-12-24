@@ -36,7 +36,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | Plugin | What stops it | Rating |
 |---|---|---|
 | select | Nothing known | |
-| transform | Setting the shared options from its panel and keys (orientation, soft selection's reach, uniform scale), turning the local axes | additive |
+| transform | Nothing known | |
 | fill | Nothing known | |
 | primitives | Nothing known | |
 | formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
@@ -119,8 +119,8 @@ the plugin calling in rather than returning records), before adding a seam:
 3. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
 4. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
-   snapping, dragged handle and several targets; the shared options set by a plugin, by the
-   names `tool.set-shared-options` has; pressure, tilt and scroll on `input-event`. Additive.
+   snapping, dragged handle and several targets; pressure, tilt and scroll on `input-event`.
+   Additive.
 
 ### Settle the shape first
 
@@ -166,7 +166,6 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ## Where to start
 
-More from tools (under "General as proposed"): additive, and all that keeps Transform from
-being written against the contract is in it. Then formats found by content, the same for
+More from tools (under "General as proposed"): additive. Then formats found by content, the same for
 Formats but for projects. After those, richer UI, whose shape is to settle: images that hear
 clicks first, which Attributes' histogram can be made of.
