@@ -10,7 +10,7 @@ use crate::encoding::{SH_C0, logit, sigmoid};
 use crate::mesh::{FlatMesh, MeshNode, MeshScene, PlacedSplats};
 use crate::plugin_data::PluginData;
 use crate::transform::transform_splats;
-use crate::{AddedLayer, Command, Document, SplatCloud, SplatState, SplatsMut, Trs};
+use crate::{AddedLayer, Command, Document, Snapshot, SplatCloud, SplatState, SplatsMut, Trs};
 
 /// A per-layer color adjustment. Hue, saturation and brightness are all
 /// linear in RGB, so the whole adjustment is a 3×3 matrix ([`ColorAdjust::matrix`])
@@ -225,7 +225,7 @@ pub(crate) fn bake_color(cloud: &mut SplatsMut<'_>, indices: &[u32], color: Mat3
 
 /// Copies the splats at `indices` with their layers' transforms and color
 /// adjustments baked in, so they look the same without any layer.
-pub fn extract_world(doc: &Document, indices: &[u32]) -> SplatCloud {
+pub fn extract_world(doc: &Snapshot, indices: &[u32]) -> SplatCloud {
     let mut out = doc.splats().subset(indices);
     for (layer_index, layer) in doc.layers().iter().enumerate() {
         let members: Vec<u32> = indices

@@ -168,6 +168,37 @@ fn a_plugin_deletes_recolors_and_adds_splats_with_undo() {
     assert_eq!(doc.splats().len(), SPLATS);
 }
 
+/// `document.sample-selection`: what it says of the splats selected is what
+/// the new layer is made of.
+#[test]
+fn a_plugin_makes_a_layer_from_a_sample_of_the_selection() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let (_, status) = edit_in_app(&mut registry, "Add Beads", &mut doc);
+    assert_eq!(status.as_deref(), Some("Add Beads: nothing selected"));
+
+    doc.set_flags(&[1, 2], SplatState::SELECTED, true);
+    let sample = SelectionSample::new(&doc, 200, 1).expect("two are selected");
+    let (_, status) = edit_in_app(&mut registry, "Add Beads", &mut doc);
+    let n = sample.positions.len();
+    let size = 2.0 * sample.median_size;
+    let c = sample.mean_color;
+    let said = format!(
+        "{n} beads {size:.3} wide, {:.2} {:.2} {:.2} on average",
+        c.x, c.y, c.z
+    );
+    assert_eq!(status, Some(said));
+    assert_eq!(doc.layers()[1].name, "Beads");
+    let beads = &doc.splats().positions[SPLATS..];
+    assert_eq!(beads.len(), n);
+    let selected = |p: &[f32; 3]| [1, 2].iter().any(|&i| doc.splats().positions[i] == *p);
+    assert!(beads.iter().all(selected));
+}
+
 #[test]
 fn edits_are_made_in_order_and_checked_first() {
     let Some(plugin) = load(limits()) else {

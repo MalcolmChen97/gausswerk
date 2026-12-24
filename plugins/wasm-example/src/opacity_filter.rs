@@ -140,7 +140,11 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     ui.begin_collapsing("preview-group", "Preview", true);
     let show = ui.checkbox("preview", "Show", filter.preview);
     show.set_hint("Draws the splats below in the color, while the slider moves.");
-    ui.color("color", "Color", filter.color);
+    let color = ui.color("color", "Color", filter.color);
+    color.set_enabled(filter.preview);
+    if !filter.preview {
+        color.set_hint("What Show draws them in: turn it on first.");
+    }
     ui.end();
     // From the last count, kept until the next one: greyed out while it's
     // out of date rather than dropped, so they don't come and go as the

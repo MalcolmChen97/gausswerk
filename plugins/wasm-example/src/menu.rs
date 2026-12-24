@@ -49,7 +49,7 @@ const BY_LOOK: &str = "by-look";
 const EDIT_BY_LOOK: &str = "edit/by-look";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 26] = [
+const ITEMS: [(&str, &str, &str, &str); 27] = [
     (
         "faint",
         "Select Faint Splats",
@@ -139,6 +139,12 @@ const ITEMS: [(&str, &str, &str, &str); 26] = [
         "Add Axis Splats",
         names::menu::EDIT,
         "Adds a layer of red, green and blue splats along the axes.",
+    ),
+    (
+        "beads",
+        "Add Beads",
+        names::menu::EDIT,
+        "Adds a layer of balls over the selection, in its colors.",
     ),
     (
         "pyramid",
@@ -445,6 +451,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "delete-faint" => edits::delete_faint(doc),
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
+        "beads" => edits::add_beads(doc),
         "pyramid" => mesh_layers::add_pyramid(doc),
         "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(doc),
         "hide-small" => mesh_layers::hide_small(doc),

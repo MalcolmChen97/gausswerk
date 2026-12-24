@@ -111,7 +111,13 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
             let is_button = matches!(widget.kind, WidgetKind::Button(_));
             menu::show(&response, &mut widget.menu, is_button, events);
             if let Some(hint) = &widget.hint {
-                response.on_hover_text(hint);
+                // A greyed-out one says why with it. One the whole panel is
+                // greyed out around leaves that to the panel.
+                if widget.enabled {
+                    response.on_hover_text(hint);
+                } else {
+                    response.on_disabled_hover_text(hint);
+                }
             }
         }
         i = end;
@@ -439,7 +445,8 @@ fn focus_as_it_appears(response: &egui::Response) {
 }
 
 /// A choice's options: side by side on one track, as the built-in ones are, where
-/// there's a line to fill and they fit in it, else a list that opens.
+/// there's a line to fill and they fit in it, else a list that opens. As icons,
+/// they're narrow enough for a row too.
 fn draw_choice(
     ui: &mut egui::Ui,
     choice: &mut Choice,
@@ -450,21 +457,28 @@ fn draw_choice(
         options,
         selected,
         hints,
+        icons,
     } = choice;
     let was = *selected;
     let shown = options[was as usize].as_str();
+    let hint = |k: u32| hints.get(k as usize).map_or("", String::as_str);
     let fit = !in_row && side_by_side(ui, options) <= ui.available_width();
     let mut add = |ui: &mut egui::Ui| {
-        for (k, option) in options.iter().enumerate() {
-            let k = k as u32;
-            let mut response = ui.selectable_value(selected, k, option);
-            if let Some(hint) = hints.get(k as usize).filter(|hint| !hint.is_empty()) {
-                response = response.on_hover_text(hint);
+        for (k, option) in (0..).zip(options.iter()) {
+            let response = ui.selectable_value(selected, k, option);
+            if !hint(k).is_empty() {
+                response.on_hover_text(hint(k));
             }
-            drop(response);
         }
     };
-    let response = if fit {
+    let response = if !icons.is_empty() {
+        let add = |ui: &mut egui::Ui| {
+            for ((k, option), icon) in (0..).zip(options.iter()).zip(icons.iter()) {
+                widgets::icon_value_help(ui, selected, k, icon, option, hint(k));
+            }
+        };
+        ui.scope(|ui| widgets::choice(ui, add)).response
+    } else if fit {
         ui.scope(|ui| widgets::choice(ui, add)).response
     } else {
         egui::ComboBox::from_id_salt("choice")

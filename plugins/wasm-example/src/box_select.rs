@@ -25,12 +25,16 @@ pub const ID: &str = "box";
 /// The pick tag of a click.
 const PLACE: u32 = 0;
 
-/// The gizmo's handles the options offer: what they're shown as, and
-/// their names in `gizmo.set-handles`.
-const MODES: [(&str, &str); 3] = [
-    ("Move", names::gizmo_handle::TRANSLATE),
-    ("Rotate", names::gizmo_handle::ROTATE),
-    ("Scale", names::gizmo_handle::SCALE),
+/// The gizmo's handles the options offer: what they're called, their icons,
+/// and their names in `gizmo.set-handles`.
+const MODES: [(&str, &str, &str); 3] = [
+    (
+        "Move",
+        "arrows-out-cardinal",
+        names::gizmo_handle::TRANSLATE,
+    ),
+    ("Rotate", "arrows-clockwise", names::gizmo_handle::ROTATE),
+    ("Scale", "resize", names::gizmo_handle::SCALE),
 ];
 
 /// Keeps the splats whose centers are inside the box: `param(0..3)` are
@@ -181,9 +185,13 @@ pub fn deactivate() {
 
 pub fn options(ui: &Ui) -> Result<(), String> {
     let tool = BOX.lock().unwrap();
-    let modes: Vec<String> = MODES.iter().map(|(name, _)| name.to_string()).collect();
-    ui.choice("mode", "Gizmo", &modes, tool.mode);
-    Ok(())
+    let mode = ui.choice(
+        "mode",
+        "Gizmo",
+        &MODES.map(|(name, ..)| name.to_owned()),
+        tool.mode,
+    );
+    mode.set_option_icons(&MODES.map(|(_, icon, _)| icon.to_owned()))
 }
 
 /// Another mode shows the gizmo again, with its handles.
@@ -267,7 +275,7 @@ impl BoxTool {
             return Ok(());
         };
         let gizmo = show_gizmo(transform)?;
-        gizmo.set_handles(&[MODES[self.mode as usize].1.to_string()])?;
+        gizmo.set_handles(&[MODES[self.mode as usize].2.to_string()])?;
         // With Ctrl held: as far as an arrow key nudges it, 15° and a tenth.
         let nudge = transform.scale.0.abs() * 0.2;
         gizmo.set_snap(names::gizmo_handle::TRANSLATE, nudge, false)?;

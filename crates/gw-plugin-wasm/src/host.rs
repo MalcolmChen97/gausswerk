@@ -9,6 +9,7 @@ use gw_plugin_api::gw_core::encoding::{sh_dc_to_rgb, sigmoid};
 use gw_plugin_api::gw_core::faces::PlacedPrimitive;
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::gw_core::plugin_data::PluginData;
+use gw_plugin_api::gw_core::primitive::SelectionSample;
 use gw_plugin_api::gw_core::{Base, LayerContent, Snapshot, SplatState};
 #[cfg(not(wcmp))]
 use wasmtime::StoreLimits;
@@ -26,8 +27,8 @@ use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
-use crate::mesh::builder::Room;
 use crate::mesh::scene::Catalog;
+use crate::room::Room;
 use crate::seen::Seen;
 use crate::settings::layer::LayerSettings;
 use crate::tool::ToolState;
@@ -145,7 +146,7 @@ pub(crate) struct State {
     pub limits: StoreLimits,
     /// What a format's call reads into or writes (see `format.rs`).
     pub file: FileState,
-    /// The room for the scenes of meshes it builds (see `mesh/builder.rs`).
+    /// The room for the splats and the scenes of meshes it builds.
     pub builders: Room,
     /// The files a mesh format's read may fetch (see `files.rs`).
     pub files: Files,
@@ -364,6 +365,17 @@ impl HostDocument for State {
                 .as_flattened()
                 .to_vec()
         })
+    }
+
+    fn sample_selection(
+        &mut self,
+        _: Resource<LentDocument>,
+        count: u32,
+        seed: u64,
+    ) -> engine::Result<Option<Resource<SelectionSample>>> {
+        let count = count.min(crate::sample::MAX_POINTS) as usize;
+        let sample = with_document(|doc| SelectionSample::new(doc, count, seed))?;
+        Ok(sample.map(|sample| self.table.push(sample)).transpose()?)
     }
 
     fn world_positions(

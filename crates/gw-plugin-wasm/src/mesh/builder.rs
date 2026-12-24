@@ -3,7 +3,6 @@
 //! time, then made into the app's [`MeshScene`].
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::{
@@ -14,8 +13,8 @@ use gw_plugin_api::gw_core::mesh::{
 use crate::app_control::MAX_NOTICE;
 use crate::bindings::gausswerk::plugin::mesh_io::{self as wit, HostMeshBuilder};
 use crate::engine::{self, HostResult, Resource};
-use crate::format::too_large;
 use crate::host::State;
+use crate::room::{Room, Share};
 
 /// The largest texture side taken: what the app keeps of its own files'
 /// textures (WebGPU guarantees 8192).
@@ -61,50 +60,6 @@ pub struct Builder {
     held: Share,
 }
 
-/// The bytes the host holds in all of a plugin's builders together, up to a
-/// limit.
-pub(crate) struct Room {
-    /// Shared with the builders, each of which gives its bytes back when it's
-    /// dropped, wherever that is.
-    used: Arc<AtomicUsize>,
-    limit: usize,
-}
-
-impl Room {
-    pub(crate) fn new(limit: usize) -> Self {
-        Self {
-            used: Arc::default(),
-            limit,
-        }
-    }
-}
-
-/// A builder's bytes of its plugin's [`Room`].
-struct Share {
-    mine: usize,
-    used: Arc<AtomicUsize>,
-    limit: usize,
-}
-
-impl Share {
-    /// Counts `bytes` more, or says they'd be too many.
-    fn take(&mut self, bytes: usize) -> Result<(), String> {
-        let used = self.used.load(Ordering::Relaxed).saturating_add(bytes);
-        if used > self.limit {
-            return Err(too_large(self.limit));
-        }
-        self.used.store(used, Ordering::Relaxed);
-        self.mine += bytes;
-        Ok(())
-    }
-}
-
-impl Drop for Share {
-    fn drop(&mut self) {
-        self.used.fetch_sub(self.mine, Ordering::Relaxed);
-    }
-}
-
 /// Primitive `part` of mesh `mesh`. A function of the meshes rather than a
 /// method of the state, so the state's other fields (its budget) can be
 /// changed while the primitive is borrowed.
@@ -134,11 +89,7 @@ impl Builder {
             nodes: Vec::new(),
             node_meshes: Vec::new(),
             left_out: None,
-            held: Share {
-                mine: 0,
-                used: Arc::clone(&room.used),
-                limit: room.limit,
-            },
+            held: room.share(),
         }
     }
 
@@ -542,6 +493,6 @@ mod tests {
         drop(two);
         assert_eq!(one.add_mesh(String::new()), Ok(1));
         one.finish();
-        assert_eq!(room.used.load(Ordering::Relaxed), 0);
+        assert_eq!(room.used(), 0);
     }
 }

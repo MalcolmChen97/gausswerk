@@ -89,6 +89,26 @@ impl HostWidget for State {
         Ok(Ok(()))
     }
 
+    fn set_option_icons(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        icons: Vec<String>,
+    ) -> HostResult {
+        setting(self, &widget, "set-option-icons", |kind| match kind {
+            WidgetKind::Choice(c) if c.options.len() == icons.len() => {
+                // Collecting `Result`s into a `Result` of a list stops at
+                // the first that fails.
+                let glyphs: Result<Vec<_>, String> = icons.iter().map(|icon| glyph(icon)).collect();
+                Some(glyphs.map(|glyphs| c.icons = glyphs))
+            }
+            WidgetKind::Choice(c) => {
+                let (n, options) = (icons.len(), c.options.len());
+                Some(Err(format!("{n} icons for {options} options")))
+            }
+            _ => None,
+        })
+    }
+
     fn set_option_hints(
         &mut self,
         widget: Resource<WidgetHandle>,

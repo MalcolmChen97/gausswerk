@@ -104,7 +104,7 @@ pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> Sta
         #[cfg(not(wcmp))]
         limits: StoreLimitsBuilder::new().memory_size(limits.memory).build(),
         file: Default::default(),
-        builders: crate::mesh::builder::Room::new(limits.host_memory),
+        builders: crate::room::Room::new(limits.host_memory),
         files: Default::default(),
         job: crate::job::JobState::new(jobs),
         edit: crate::edit::EditState::new(limits.host_memory),
@@ -162,23 +162,6 @@ impl Template {
                 call.run(side, room, progress)
             })
         }
-    }
-
-    /// Calls `f` with a fresh instance's `formats` exports, with `file` in
-    /// its store and the time limit for files, and returns what `file`
-    /// holds then. A trap ends only this instance: the plugin's others
-    /// carry on.
-    #[cfg(not(wcmp))]
-    pub(crate) fn file_call(
-        &self,
-        file: crate::format::FileState,
-        f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult,
-    ) -> Result<crate::format::FileState, String> {
-        self.formats_call(self.limits.file_time, |guest, store| {
-            store.data_mut().file = file;
-            let result = f(guest, store)?;
-            Ok(result.map(|()| std::mem::take(&mut store.data_mut().file)))
-        })
     }
 
     /// Calls `f` with a fresh instance's `formats` exports, for up to

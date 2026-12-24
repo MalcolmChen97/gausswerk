@@ -1037,7 +1037,8 @@ send names newer than the plugin (an event or input kind), so a `match` on them 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
 `opacities`, `colors`, or both as shown (`shown-opacities`, `shown-colors`), `selected`, `states`, `layer-of`, ...), with its `layer`s, the
 `active-layer`, `units-per-meter`, the scene's `up` direction and the `active-object`
-whole. While a call runs, the plugin selects
+whole. For something made to fit the selection, `sample-selection` gives some of its points
+with their colors and the splats' size (Add Beads in `edits.rs`), without reading it all. While a call runs, the plugin selects
 (`selecting`: `select`, `select-by-filter` with a WGSL rule as in [Running a
 rule on the GPU](#running-a-rule-on-the-gpu)), edits (`editing`), and asks for what isn't
 an edit (`app-control`: `status`, `show-splat-colors`, ...); the app does it all once the
@@ -1068,11 +1069,12 @@ ones, or a layer's.
 - **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
   egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
   `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
-  it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, `set-option-hints` for a
-  choice's options, ...). The app lays them out as the built-in panels': a value's label in a
+  it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, `set-option-hints` and
+  `set-option-icons` for a choice's options, ...). The app lays them out as the built-in panels': a value's label in a
   column, a choice's options side by side where they fit, and at the line's end, for a value
   the plugin says isn't at its default (`set-reset`), a ↺, whose click is an event of its own
-  (`event.reset`). While edits can't be made it greys them out, saying why. And `update` hears
+  (`event.reset`). A widget the plugin greys out itself (`set-enabled`) still shows its hint, which can say
+  why. While edits can't be made the app greys them all out, saying why. And `update` hears
   the user's `event`s (the Elm architecture), with the keys held (`event.shift`, ...) and the
   selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). An image or a plot can hear the
   pointer (`set-hears-pointer`), whose events say where it is and was pressed (`event.at`,
@@ -1184,7 +1186,8 @@ ones, or a layer's.
   while its slider is dragged.
 - **New layers** (`mesh_layers.rs`, and Add Axis Splats in `edits.rs`): `add-layer` adds splats
   and `add-mesh-layer` meshes, each as a `new-layer` says: a name, and where it is, its
-  settings and its crop if they're set. The meshes are built in a `mesh-builder` of the
+  settings and its crop if they're set. The splats are added to a `cloud-builder` of the
+  plugin's own, in chunks if there are many, so it needn't hold them all. The meshes are built in a `mesh-builder` of the
   plugin's own, with the functions a mesh format's read builds with: Add Pyramid's stands
   where the camera looks.
 - **A layer's meshes** (`mesh_layers.rs`): `layer.meshes` gives the scene a mesh format's

@@ -6,7 +6,7 @@ e4c223cc7d7c744c1c435b236f55ddbe2b99adc6 crates/gw-maths/src/lib.rs
 5c4806dd153650e342c7782a684598879ac502a1 crates/gw-maths/src/rotation.rs
 c785ebfe976d3c299249a8470fc2489ec297d156 crates/gw-maths/src/segment.rs
 806a1fc226fcbd98a4b0564c6f03ba1370d39005 crates/gw-maths/src/text.rs
-17e4c14c7ff423198237f9424385d6a1ba7445d0 crates/gw-plugin-wasm/wit/gausswerk.wit
+f8133784e161fd2e3a49669ff9beee9c6b5e8296 crates/gw-plugin-wasm/wit/gausswerk.wit
 0cc2de8487ed24b6cb2aaf4d8f0e090785bb4c04 crates/gw-plugin-wasm/wit/names.txt
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
 424aca0b5e762a20a7a81493cf7080f26d9824d4 plugins/sdk/Cargo.lock

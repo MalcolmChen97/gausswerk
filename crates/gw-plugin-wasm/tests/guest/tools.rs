@@ -1198,6 +1198,32 @@ fn a_tool_hears_how_hard_a_pen_presses() {
     assert_eq!(radius(&mut harness), 20.0, "a mouse's");
 }
 
+/// A choice shown as icons fits in the options bar, each named by its option.
+#[test]
+fn a_choice_shows_its_options_as_icons() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Box Select 3D"));
+    harness.run();
+    let options = ["Move", "Rotate", "Scale"].map(|o| harness.get_by_label(o).rect());
+    for (left, right) in [(0, 1), (1, 2)] {
+        assert!(options[left].right() <= options[right].left() + 0.5);
+        assert_eq!(options[left].width(), options[right].width());
+    }
+    let picked = |harness: &Harness<'_, ToolApp>, option| {
+        harness.get_by_label(option).accesskit_node().toggled()
+            == Some(egui::accesskit::Toggled::True)
+    };
+    assert!(picked(&harness, "Move") && !picked(&harness, "Rotate"));
+    harness.get_by_label("Rotate").click();
+    harness.run();
+    step_answered(&mut harness);
+    assert!(picked(&harness, "Rotate") && !picked(&harness, "Move"));
+}
+
 #[test]
 fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let Some(plugin) = load(limits()) else {

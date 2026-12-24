@@ -286,7 +286,9 @@ only.
   - `formats.read` is lent a `resolver`, as `read-mesh` is: a splat format fetches the files
     beside its own (`files.resolve(path)`), and `source.name` is its file's name.
   - `add-layer` takes a `new-layer` in place of a name, which can say where the layer is, its
-    settings and its crop too: `add_layer(&NewLayer::new("Axes"), &splats, false, "Add Axes")`.
+    settings and its crop too, and a `cloud-builder` in place of the splats, to which they're
+    added in chunks: `let cloud = CloudBuilder::new(); cloud.add(&splats)?;`, then
+    `add_layer(&NewLayer::new("Axes"), cloud, false, "Add Axes")`.
   - `set-layer-relit` is gone: use `set-layer-setting(layer, "lighting.relit", flag(..), label)`.
   - A job says what it left out with `job-control.warn`, and the lines of its error after the
     first show under Details.
@@ -303,6 +305,11 @@ only.
   would select too, and with `editing.replace-preview` what a `replace-step` would.
 - **Layers' crops**: a layer's `crop` reads its volumes, and `editing.make-crop-volume` and
   `set-layer-crop` make and set them. `names::crop_shape` has their shapes.
+- **A sample of the selection**: `document.sample-selection` gives points of the selected
+  splats and faces, their colors as shown and the splats' size, for something made to fit
+  them, without reading the whole scene.
+- A panel's choice can show its options as icons (`widget.set-option-icons`), and a widget the
+  plugin greys out still shows its tooltip, which can say why.
 - **Layers of meshes**: `editing.add-mesh-layer` adds one of the meshes a plugin builds in a
   `mesh-builder` of its own.
 - **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with

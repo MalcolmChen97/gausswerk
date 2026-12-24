@@ -19,6 +19,7 @@ use gw_plugin_api::gw_core::faces::FaceHits;
 use gw_plugin_api::gw_core::lighting::LightingSettings;
 use gw_plugin_api::gw_core::measure::MeasureKind;
 use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitive};
+use gw_plugin_api::gw_core::primitive::SelectionSample;
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{
     Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,

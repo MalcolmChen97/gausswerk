@@ -1,4 +1,5 @@
 use super::*;
+use crate::Document;
 
 pub(super) const SHAPES: [Shape; 5] = [
     Shape::Plane {

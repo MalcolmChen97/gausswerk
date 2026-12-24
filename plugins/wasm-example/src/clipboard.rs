@@ -6,6 +6,7 @@
 use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{NewLayer, add_layer};
+use crate::gausswerk::plugin::splat_io::CloudBuilder;
 use crate::{chunks, points, thousands};
 
 /// Copies the selected splats, a line each.
@@ -39,5 +40,7 @@ pub(crate) fn paste() -> Result<(), String> {
     let Some(splats) = points::from_text(&text) else {
         return Ok(());
     };
-    add_layer(&NewLayer::new("Points"), &splats, true, "Paste Points")
+    let cloud = CloudBuilder::new();
+    cloud.add(&splats)?;
+    add_layer(&NewLayer::new("Points"), cloud, true, "Paste Points")
 }

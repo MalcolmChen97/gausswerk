@@ -154,6 +154,8 @@ pub struct Choice {
     pub selected: u32,
     /// The options' tooltips, one each (empty for none), or none at all.
     pub hints: Vec<String>,
+    /// What the options are drawn as, one each, or none at all for their texts.
+    pub icons: Vec<&'static str>,
 }
 
 /// A picture the plugin made (`make-picture`), shown at `size` points.
@@ -540,6 +542,7 @@ impl HostUi for State {
             options,
             selected: picked,
             hints: Vec::new(),
+            icons: Vec::new(),
         };
         self.ui.add(id, label, WidgetKind::Choice(choice))
     }

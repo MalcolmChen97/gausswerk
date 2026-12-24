@@ -15,7 +15,7 @@ use crate::bounds::even_range;
 use crate::encoding::{logit, rgb_to_sh_dc, sh_dc_to_rgb, sigmoid};
 use crate::layer::extract_world;
 use crate::sampling::{GOLDEN_ANGLE, Rng};
-use crate::{Document, SplatCloud};
+use crate::{Snapshot, SplatCloud};
 
 mod mesh;
 
@@ -339,7 +339,7 @@ impl SelectionSample {
     /// Samples up to `max` points of the selection: selected splats, and
     /// points spread evenly over the selected mesh faces (half each when
     /// both are selected); `None` if nothing is selected.
-    pub fn new(doc: &Document, max: usize, seed: u64) -> Option<Self> {
+    pub fn new(doc: &Snapshot, max: usize, seed: u64) -> Option<Self> {
         let selected = doc.selected_indices();
         let faces = crate::paint::selected_face_surface(doc);
         let face_max = match (selected.is_empty(), faces.is_empty()) {

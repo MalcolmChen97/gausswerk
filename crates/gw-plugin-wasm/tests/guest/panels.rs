@@ -136,6 +136,22 @@ fn values_are_lines_with_a_reset() {
     harness.get_by_label("Takes them out of the selection.");
 }
 
+/// A greyed-out widget shows its tooltip, which may say why it is.
+#[test]
+fn a_greyed_out_widget_says_why() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Opacity Filter"));
+    harness.run();
+    // Its value, which starts where the other lines' do.
+    let x = harness.get_by_label("Set").rect().left() + 5.0;
+    let y = harness.get_by_label("Color").rect().center().y;
+    harness.hover_at(egui::pos2(x, y));
+    harness.run_steps(30);
+    harness.get_by_label("What Show draws them in: turn it on first.");
+}
+
 /// While edits can't be made its widgets are greyed out, saying why.
 #[test]
 fn a_panel_says_why_edits_wait() {

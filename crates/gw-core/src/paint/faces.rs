@@ -18,7 +18,7 @@ use crate::faces::{
     FaceFlag, FaceHits, PlacedPrimitive, PreviewParts, Replaced, carry_flags, triangles_where,
 };
 use crate::mesh::{Id, Material, Mesh, Primitive};
-use crate::{Batch, Command, Document, LayerContent, SetLayer, color};
+use crate::{Batch, Command, Document, LayerContent, SetLayer, Snapshot, color};
 
 /// Paint for one placed primitive.
 #[derive(Clone, Debug, PartialEq)]
@@ -36,7 +36,7 @@ pub struct FacePaint {
 /// The color matrix (linear RGB, stored → shown) of where `key` is placed:
 /// its layer's adjustment and its node's tint; `None` if no shown layer
 /// places it.
-fn shown_color(doc: &Document, key: &PlacedPrimitive) -> Option<Mat3> {
+fn shown_color(doc: &Snapshot, key: &PlacedPrimitive) -> Option<Mat3> {
     let layer = doc.layers().get(key.layer).filter(|l| l.is_shown())?;
     let node = layer.mesh_scene()?.resolve().get(key.node)?.tint;
     Some(layer.adjust.matrix() * node)
@@ -334,7 +334,7 @@ impl SurfaceTriangle {
 }
 
 /// The selected faces of shown mesh layers, in world space.
-pub(crate) fn selected_face_surface(doc: &Document) -> Vec<SurfaceTriangle> {
+pub(crate) fn selected_face_surface(doc: &Snapshot) -> Vec<SurfaceTriangle> {
     let mut out = Vec::new();
     for (placed, bits) in doc.selected_faces() {
         let Some(color) = shown_color(doc, &placed.key) else {

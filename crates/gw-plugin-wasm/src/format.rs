@@ -12,8 +12,9 @@ use gw_plugin_api::gw_core::SplatCloud;
 use gw_plugin_api::{Resolver, SplatFile, SplatFormat};
 
 use crate::bindings::gausswerk::plugin::splat_io::{
-    Host, HostCloud, HostCloudBuilder, HostOutput, HostSource, Splats,
+    Host, HostCloud, HostOutput, HostSource, Splats,
 };
+use crate::cloud_builder::CloudBuilder;
 use crate::engine::{HostResult, Resource, format_err};
 use crate::files::{Files, file_name};
 use crate::host::{State, span};
@@ -26,8 +27,6 @@ scoped_tls::scoped_thread_local!(static CLOUD: SplatCloud);
 
 /// The host's side of the `splat-io` handles. Plugins only get borrowed
 /// ones, which name whatever the call is reading into or writing.
-#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
-pub struct Building;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Writing;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
@@ -81,15 +80,10 @@ fn lent_source(state: &State) -> engine::Result<&Source> {
         .ok_or_else(|| format_err!("a `source` is only lent during a format's read"))
 }
 
-/// Values per splat besides the higher SH coefficients: position, scale,
-/// rotation, opacity and DC color.
-const BASE_VALUES: usize = 3 + 3 + 4 + 1 + 3;
-
-/// What a format call reads into or writes to, in its store.
+/// What a format call writes to, in its store.
 #[derive(Default)]
 pub(crate) struct FileState {
-    /// The cloud being read, once the plugin has added splats.
-    cloud: Option<SplatCloud>,
+    /// Whether the cloud being written was trained with anti-aliasing.
     antialiased: bool,
     /// The file being written.
     pub(crate) output: Vec<u8>,
@@ -104,53 +98,6 @@ impl FileState {
             room,
             ..Self::default()
         }
-    }
-
-    fn add(&mut self, splats: Splats) -> Result<(), String> {
-        let n = splats.opacities.len();
-        if n == 0 {
-            return Ok(());
-        }
-        let sh = splats.sh_rest.len() / n;
-        let agree = splats.positions.len() == 3 * n
-            && splats.scales.len() == 3 * n
-            && splats.rotations.len() == 4 * n
-            && splats.colors.len() == 3 * n
-            && splats.sh_rest.len() == sh * n;
-        if !agree {
-            return Err("the splats' lists don't agree on how many there are".into());
-        }
-        if ![0, 9, 24, 45].contains(&sh) {
-            return Err(format!(
-                "{sh} higher SH coefficients per splat (0, 9, 24 or 45 expected)"
-            ));
-        }
-        let cloud = self
-            .cloud
-            .get_or_insert_with(|| SplatCloud::with_capacity(0, sh));
-        if cloud.sh_rest_count != sh {
-            return Err(format!(
-                "{sh} higher SH coefficients per splat, after {}",
-                cloud.sh_rest_count
-            ));
-        }
-        let bytes = (cloud.len() + n) * (BASE_VALUES + sh) * size_of::<f32>();
-        if bytes > self.room {
-            return Err(too_large(self.room));
-        }
-        // `as_chunks` views a flat list as `[f32; N]` items (the rest, here
-        // empty, is returned too), which is how `SplatCloud` stores them.
-        cloud
-            .positions
-            .extend_from_slice(splats.positions.as_chunks().0);
-        cloud.scales.extend_from_slice(splats.scales.as_chunks().0);
-        cloud
-            .rotations
-            .extend_from_slice(splats.rotations.as_chunks().0);
-        cloud.opacities.extend_from_slice(&splats.opacities);
-        cloud.sh_dc.extend_from_slice(splats.colors.as_chunks().0);
-        cloud.sh_rest.extend_from_slice(&splats.sh_rest);
-        Ok(())
     }
 
     fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
@@ -181,22 +128,6 @@ fn with_cloud<R>(f: impl FnOnce(&SplatCloud) -> R) -> engine::Result<R> {
 }
 
 impl Host for State {}
-
-impl HostCloudBuilder for State {
-    fn add(&mut self, _: Resource<Building>, splats: Splats) -> HostResult {
-        Ok(self.file.add(splats))
-    }
-
-    fn set_antialiased(&mut self, _: Resource<Building>, on: bool) -> engine::Result<()> {
-        self.file.antialiased = on;
-        Ok(())
-    }
-
-    // Only called for owned handles, which plugins never get.
-    fn drop(&mut self, _: Resource<Building>) -> engine::Result<()> {
-        Ok(())
-    }
-}
 
 impl HostCloud for State {
     fn splat_count(&mut self, _: Resource<Writing>) -> engine::Result<u32> {
@@ -344,24 +275,9 @@ impl SplatFormat for WasmFormat {
         data: Arc<Vec<u8>>,
         _resolve: Resolver<'_>,
     ) -> Result<SplatFile, String> {
-        let room = self.template.limits.host_memory;
-        let (files, name) = (Files::new(path, room), file_name(path));
-        let id = self.info.id.clone();
-        let file = self
-            .template
-            .file_call(FileState::new(room), move |guest, store| {
-                let state = store.data_mut();
-                state.files = files;
-                state.source = Some(Source { name, data });
-                let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                let files = Resource::new_borrow(0);
-                engine::now(guest.call_read(store, &id, source, out, files))
-            })?;
-        Ok(SplatFile {
-            cloud: file
-                .cloud
-                .unwrap_or_else(|| SplatCloud::with_capacity(0, 0)),
-            antialiased: file.antialiased,
+        let limits = &self.template.limits;
+        (self.template).formats_call(limits.file_time, |guest, store| {
+            read_with(guest, store, &self.info.id, path, &data, limits.host_memory)
         })
     }
 
@@ -399,18 +315,12 @@ impl SplatFormat for WasmFormat {
         antialiased: bool,
         out: &mut dyn std::io::Write,
     ) -> Result<(), String> {
-        let file = FileState {
-            antialiased,
-            ..FileState::new(self.template.limits.host_memory)
-        };
-        let id = self.info.id.clone();
-        let file = self.template.file_call(file, move |guest, store| {
-            CLOUD.set(&cloud, || {
-                let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-                engine::now(guest.call_write(store, &id, cloud, output))
-            })
+        let limits = &self.template.limits;
+        let bytes = (self.template).formats_call(limits.file_time, |guest, store| {
+            let id = &self.info.id;
+            write_with(guest, store, id, &cloud, antialiased, limits.host_memory)
         })?;
-        out.write_all(&file.output).map_err(|e| e.to_string())
+        out.write_all(&bytes).map_err(|e| e.to_string())
     }
 }
 
@@ -463,7 +373,6 @@ pub(crate) fn sniff_with(
 /// Reads the file `data` (at `path`, if known: the files it refers to are
 /// fetched from its folder) with format `id` of `guest`, holding up to `room`
 /// bytes of it in the host.
-#[cfg(wcmp)]
 pub(crate) fn read_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
@@ -473,29 +382,24 @@ pub(crate) fn read_with(
     room: usize,
 ) -> HostResult<SplatFile> {
     let state = store.data_mut();
-    state.file = FileState::new(room);
     state.files = Files::new(path, room);
     state.source = Some(Source {
         name: file_name(path),
         data: Arc::clone(data),
     });
-    let (source, out) = (Resource::new_borrow(0), Resource::new_borrow(0));
-    let files = Resource::new_borrow(0);
-    let result = engine::now(guest.call_read(store, id, source, out, files));
-    store.data_mut().source = None;
-    let result = result?;
-    let file = std::mem::take(&mut store.data_mut().file);
-    Ok(result.map(|()| SplatFile {
-        cloud: file
-            .cloud
-            .unwrap_or_else(|| SplatCloud::with_capacity(0, 0)),
-        antialiased: file.antialiased,
-    }))
+    let builder = CloudBuilder::reading(&state.builders);
+    let builder = state.table.push(builder)?;
+    let (source, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let out = Resource::new_borrow(builder.rep());
+    let result = engine::now(guest.call_read(&mut *store, id, source, out, files));
+    let state = store.data_mut();
+    state.source = None;
+    let builder = state.table.delete(builder)?;
+    Ok(result?.map(|()| builder.finish()))
 }
 
 /// Writes `cloud` with format `id` of `guest`, lending it to the plugin:
 /// the file's bytes.
-#[cfg(wcmp)]
 pub(crate) fn write_with(
     guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
     store: &mut engine::Store<State>,
@@ -510,7 +414,7 @@ pub(crate) fn write_with(
     };
     let result = CLOUD.set(cloud, || {
         let (cloud, output) = (Resource::new_borrow(0), Resource::new_borrow(0));
-        engine::now(guest.call_write(store, id, cloud, output))
+        engine::now(guest.call_write(&mut *store, id, cloud, output))
     })?;
     let file = std::mem::take(&mut store.data_mut().file);
     Ok(result.map(|()| file.output))

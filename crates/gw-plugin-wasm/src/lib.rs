@@ -88,6 +88,7 @@ mod cache;
 #[cfg(wcmp)]
 mod call;
 mod calls;
+mod cloud_builder;
 mod edit;
 mod engine;
 mod files;
@@ -117,6 +118,8 @@ mod preview;
 mod registry;
 mod requests;
 mod rights;
+mod room;
+mod sample;
 mod seen;
 mod settings;
 #[cfg(wcmp)]
@@ -213,7 +216,8 @@ mod bindings {
             "gausswerk:plugin/tool-control.stroke-hits": crate::tool::LentHits,
             "gausswerk:plugin/tool-control.gizmo": crate::gizmo::GizmoHandle,
             "gausswerk:plugin/tool-control.gizmo-drag": crate::gizmo::LentDrag,
-            "gausswerk:plugin/splat-io.cloud-builder": crate::format::Building,
+            "gausswerk:plugin/host.selection-sample": gw_plugin_api::gw_core::primitive::SelectionSample,
+            "gausswerk:plugin/splat-io.cloud-builder": crate::cloud_builder::CloudBuilder,
             "gausswerk:plugin/splat-io.cloud": crate::format::Writing,
             "gausswerk:plugin/splat-io.output": crate::format::Output,
             "gausswerk:plugin/job-control.progress": crate::job::LentProgress,

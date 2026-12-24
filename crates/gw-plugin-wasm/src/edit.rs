@@ -46,6 +46,7 @@ use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{
     FaceBits, FaceSet, Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
+use crate::cloud_builder::CloudBuilder;
 use crate::engine::{HostResult, Resource};
 use crate::host::{Doc as _, State, with_document};
 use crate::mesh::builder::Builder;
@@ -179,21 +180,16 @@ impl Host for State {
     fn add_layer(
         &mut self,
         layer: Resource<LayerDraft>,
-        splats: Splats,
+        splats: Resource<CloudBuilder>,
         select: bool,
         label: String,
     ) -> HostResult {
-        let n = splats.opacities.len();
-        if n == 0 {
+        let cloud = self.table.delete(splats)?.finish().cloud;
+        if cloud.is_empty() {
             return Ok(Err("no splats to add".into()));
         }
-        let sh = splats.sh_rest.len() / n;
-        let values = check_sh(sh).and_then(|()| checked(splats, n, sh, true));
         let layer = self.layer_draft(&layer)?;
-        let edit = values.and_then(|values| {
-            let content = NewLayer::Splats(into_cloud(values, n));
-            layer.holding(content, select)
-        });
+        let edit = layer.holding(NewLayer::Splats(cloud), select);
         self.keep(label, edit)
     }
 

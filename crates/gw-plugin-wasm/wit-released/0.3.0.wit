@@ -141,7 +141,7 @@ interface types {
 }
 
 interface host {
-    use types.{point, vector, quaternion, object-ref};
+    use types.{point, vector, quaternion, object-ref, rgb};
     use mesh-io.{mesh-scene};
 
     // What is true of a splat. A deleted splat stays in the document, so
@@ -259,6 +259,24 @@ interface host {
         choice(string),
     }
 
+    // Points of what's selected, picked at random: where it is and what it looks
+    // like, for something made to fit it (`document.sample-selection`). In a
+    // selection of splats, the centers of some, the more opaque likelier; of
+    // meshes' faces, points spread evenly over them; of both, half of each.
+    resource selection-sample {
+        // In the scene (world space), x, y, z per point.
+        positions: func() -> list<f32>;
+        // The colors shown there, sRGB-encoded r, g, b per point, 0 to 1, as
+        // `document.shown-colors`; a face's without its textures.
+        colors: func() -> list<f32>;
+        // Their average, a splat's weighted by its opacity.
+        mean-color: func() -> rgb;
+        // How large the selected splats are in the scene: the median of their
+        // standard deviations along the surface. With only faces selected, that
+        // of about 20 000 splats covering them.
+        splat-size: func() -> f32;
+    }
+
     // The open document, lent to the plugin for one call (`borrow<document>`
     // in an export's arguments): its handle is only valid until the call
     // returns. Reads are by range so large clouds needn't be copied at once.
@@ -289,6 +307,11 @@ interface host {
         revision: func() -> u64;
         // Whether each splat is selected (and can be).
         selected: func(start: u32, count: u32) -> list<bool>;
+        // Up to `count` points of what's selected (at most 65536), without
+        // reading the whole cloud for them; the same ones for the same `seed`.
+        // None with nothing selected. A job that didn't ask for the meshes
+        // (`job-control.job.set-meshes`) has none on their faces.
+        sample-selection: func(count: u32, seed: u64) -> option<selection-sample>;
         // Log scales as stored, x, y, z per splat.
         scales: func(start: u32, count: u32) -> list<f32>;
         // Unit quaternions in their layer's space, w, x, y, z per splat.
@@ -801,7 +824,8 @@ interface widgets {
 
     // One widget, until the call that made it returns.
     resource widget {
-        // Its tooltip: a sentence, with its full stop.
+        // Its tooltip: a sentence, with its full stop. Shown while it's greyed
+        // out too: say why it is then.
         set-hint: func(hint: string);
         // Greys it out while off (it's on at first).
         set-enabled: func(on: bool);
@@ -813,6 +837,9 @@ interface widgets {
         // The tooltips of a choice's options, one for each in their order; empty
         // for none.
         set-option-hints: func(hints: list<string>) -> result<_, string>;
+        // Shows a choice's options as icons, one for each in their order, as
+        // `tool.set-icon`; their texts head their tooltips.
+        set-option-icons: func(icons: list<string>) -> result<_, string>;
         // A number's limits, which dragging and typing stop at; none (as at
         // first) for no limit.
         set-range: func(min: option<f64>, max: option<f64>) -> result<_, string>;
@@ -1171,15 +1198,19 @@ interface splat-io {
         read: func(offset: u64, length: u32) -> result<list<u8>, string>;
     }
 
-    // The cloud a format reads a file into, a chunk at a time, so it needn't
-    // hold the whole cloud itself.
+    // Splats handed over a chunk at a time, so the plugin needn't hold them all
+    // itself: the cloud a format reads a file into, or one the plugin makes for a
+    // new layer.
     resource cloud-builder {
+        // No splats yet, for `editing.add-layer`.
+        constructor();
         // Adds splats. Every chunk has the same number of SH coefficients
         // per splat. Fails if the lists disagree, or past the host's limit
         // on how much it holds for the plugin.
         add: func(splats: splats) -> result<_, string>;
         // The file says the scene was trained with anti-aliasing
-        // (Mip-Splatting), so the viewport turns its filter on.
+        // (Mip-Splatting), so the viewport turns its filter on. Nothing for a
+        // new layer.
         set-antialiased: func(on: bool);
     }
 
@@ -1527,7 +1558,7 @@ interface jobs {
 // ones; indices past the end are ignored. An edit that can't be made fails
 // at once, with an error saying why, and the call can carry on.
 interface editing {
-    use splat-io.{splats};
+    use splat-io.{splats, cloud-builder};
     use mesh-io.{mesh-builder};
     use types.{point, vector, quaternion, rgb, splat-set, face-set, face-bits};
     use host.{crop-volume, measurement, setting-value};
@@ -1577,11 +1608,10 @@ interface editing {
         set-crop: func(volumes: list<borrow<crop-volume>>);
     }
 
-    // Adds a layer of `splats` (every list full but `sh-rest`, which may be
-    // empty; positions and rotations in the layer's space), shown above the
-    // active layer, which it becomes; with `select`, they come in selected.
-    // Same checks as `set-splats`.
-    add-layer: func(layer: borrow<new-layer>, splats: splats, select: bool, label: string) -> result<_, string>;
+    // Adds a layer of the splats added to `splats` (positions and rotations in
+    // the layer's space), shown above the active layer, which it becomes; with
+    // `select`, they come in selected. Fails for none.
+    add-layer: func(layer: borrow<new-layer>, splats: cloud-builder, select: bool, label: string) -> result<_, string>;
     // Adds a layer of the meshes built in `mesh`, as `add-layer`; with
     // `select`, their faces come in selected. Fails for a scene without
     // triangles, and for a layer with a crop or a setting only splat layers

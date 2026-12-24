@@ -110,7 +110,7 @@ pub(super) fn rows_within(
     (within(indices, len), values)
 }
 
-pub(super) fn check_sh(sh: usize) -> Result<(), String> {
+pub(crate) fn check_sh(sh: usize) -> Result<(), String> {
     match [0, 9, 24, 45].contains(&sh) {
         true => Ok(()),
         false => Err(format!(
@@ -161,13 +161,7 @@ pub(super) fn checked(
         Ok(Some(list))
     }
     let mut rotations = items::<4>("rotations", splats.rotations, n, full)?;
-    for q in rotations.iter_mut().flatten() {
-        let length = q.iter().map(|c| c * c).sum::<f32>().sqrt();
-        if !(length > 1e-12 && length.is_finite()) {
-            return Err("a rotation of zero length".into());
-        }
-        *q = q.map(|c| c / length);
-    }
+    rotations.iter_mut().flatten().try_for_each(normalize)?;
     Ok(SplatValues {
         positions: items("positions", splats.positions, n, full)?,
         scales: items("scales", splats.scales, n, full)?,
@@ -177,6 +171,16 @@ pub(super) fn checked(
         sh_rest: flat("sh-rest", splats.sh_rest, n, sh, full)?,
         sh_rest_count: sh,
     })
+}
+
+/// Makes a splat's rotation one of length 1.
+pub(crate) fn normalize(q: &mut [f32; 4]) -> Result<(), String> {
+    let length = q.iter().map(|c| c * c).sum::<f32>().sqrt();
+    if !(length > 1e-12 && length.is_finite()) {
+        return Err("a rotation of zero length".into());
+    }
+    *q = q.map(|c| c / length);
+    Ok(())
 }
 
 /// The `n` splats of `values`, every value there.

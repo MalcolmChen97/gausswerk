@@ -10,7 +10,7 @@ use crate::gausswerk::plugin::editing::{
     set_layer_setting, set_layer_transform, set_splats, set_units, set_up_axis,
 };
 use crate::gausswerk::plugin::host::SettingValue;
-use crate::gausswerk::plugin::splat_io::Splats;
+use crate::gausswerk::plugin::splat_io::{CloudBuilder, Splats};
 use crate::menu::faint;
 use crate::thousands;
 
@@ -84,12 +84,37 @@ fn selected(doc: &Document) -> Result<Vec<u32>, String> {
     Ok(selected)
 }
 
+/// A round splat over each of a few points of the selection, twice the size of
+/// its splats and in the color there, as a new layer.
+pub fn add_beads(doc: &Document) -> Result<(), String> {
+    let sample = doc.sample_selection(200, 1).ok_or("nothing selected")?;
+    let (positions, colors) = (sample.positions(), sample.colors());
+    let n = positions.len() / 3;
+    let size = 2.0 * sample.splat_size();
+    let cloud = CloudBuilder::new();
+    cloud.add(&Splats {
+        positions,
+        scales: vec![size.ln(); 3 * n],
+        rotations: [1.0, 0.0, 0.0, 0.0].repeat(n),
+        opacities: vec![4.0; n],
+        // DC coefficients from colors, 0 to 1.
+        colors: colors.iter().map(|c| (c - 0.5) / 0.282_095).collect(),
+        sh_rest: Vec::new(),
+    })?;
+    add_layer(&NewLayer::new("Beads"), cloud, false, "Add Beads")?;
+    let (r, g, b) = sample.mean_color();
+    app_control::status(&format!(
+        "{n} beads {size:.3} wide, {r:.2} {g:.2} {b:.2} on average"
+    ))
+}
+
 /// Three rows of splats from the origin along x, y and z, in red, green
 /// and blue, as a new layer.
 pub fn add_axes() -> Result<(), String> {
     const PER_AXIS: usize = 20;
-    let mut splats = nothing();
+    let cloud = CloudBuilder::new();
     for axis in 0..3 {
+        let mut splats = nothing();
         for k in 0..PER_AXIS {
             let mut p = [0.0; 3];
             p[axis] = (k + 1) as f32 * 0.05;
@@ -104,8 +129,9 @@ pub fn add_axes() -> Result<(), String> {
             c[axis] = 1.77;
             splats.colors.extend(c);
         }
+        cloud.add(&splats)?;
     }
-    add_layer(&NewLayer::new("Axes"), &splats, false, "Add Axis Splats")?;
+    add_layer(&NewLayer::new("Axes"), cloud, false, "Add Axis Splats")?;
     app_control::status(&format!("{} splats added", 3 * PER_AXIS))
 }
 
@@ -199,7 +225,9 @@ pub fn add_cropped(doc: &Document) -> Result<(), String> {
         colors: doc.colors(1, 1),
         sh_rest: Vec::new(),
     };
-    add_layer(&layer, &splat, false, "Add Cropped Layer")?;
+    let cloud = CloudBuilder::new();
+    cloud.add(&splat)?;
+    add_layer(&layer, cloud, false, "Add Cropped Layer")?;
     app_control::status(&format!(
         "{} {:?} {:?} {:?}; {shape}; {flat}",
         volume.shape(),
