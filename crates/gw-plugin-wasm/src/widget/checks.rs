@@ -2,11 +2,81 @@
 
 use std::collections::HashSet;
 
-use super::{MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Widget, WidgetKind};
+use super::{
+    Image, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Widget, WidgetKind,
+};
+
+/// The menus of a view, as its widgets are gone through.
+#[derive(Default)]
+struct Menus {
+    /// The widgets that have one, by index.
+    of: HashSet<usize>,
+    /// How many groups are open in the one being read, itself included; 0
+    /// outside any.
+    depth: isize,
+}
+
+impl Menus {
+    /// Takes in `widgets[i]`: whether a menu can start there, or it can be in
+    /// the menu being read.
+    fn read(&mut self, widgets: &[Widget], i: usize) -> Result<(), String> {
+        let kind = &widgets[i].kind;
+        if self.depth > 0 {
+            self.depth += kind.opens();
+            return match kind {
+                WidgetKind::Button(_)
+                | WidgetKind::Checkbox(_)
+                | WidgetKind::Heading
+                | WidgetKind::Text
+                | WidgetKind::Note
+                | WidgetKind::Separator
+                | WidgetKind::Collapsing(_)
+                | WidgetKind::End => Ok(()),
+                _ => Err(format!(
+                    "widget {:?} can't be in a menu: buttons, checkboxes, texts, separators and \
+                     collapsing groups can",
+                    widgets[i].id
+                )),
+            };
+        }
+        let WidgetKind::Menu(of) = *kind else {
+            return Ok(());
+        };
+        self.depth = 1;
+        let owner = widgets[..i].get(of).map(|w| &w.kind);
+        if !matches!(owner, Some(WidgetKind::Item(_) | WidgetKind::Button(_))) {
+            return Err("a menu of something else than an item or a button".into());
+        }
+        match self.of.insert(of) {
+            true => Ok(()),
+            false => Err(format!("two menus of widget {:?}", widgets[of].id)),
+        }
+    }
+}
+
+/// Whether `image`, of the widget `id`, has the pixels it says, and a size it can
+/// be shown at.
+fn check_image(id: &str, image: &Image) -> Result<(), String> {
+    let (w, h) = (image.width, image.height);
+    let sides = 1..=MAX_IMAGE_SIDE;
+    if !sides.contains(&w) || !sides.contains(&h) {
+        return Err(format!(
+            "image {id}: {w}×{h} pixels (1 to {MAX_IMAGE_SIDE} a side)"
+        ));
+    }
+    if image.pixels.len() != w as usize * h as usize * 4 {
+        return Err(format!("image {id}: not as many pixels as it says"));
+    }
+    let side = |s: f32| s > 0.0 && s <= 2048.0;
+    if !(side(image.size.0) && side(image.size.1)) {
+        return Err(format!("image {id}: shown at a bad size"));
+    }
+    Ok(())
+}
 
 /// Whether `widgets` can be drawn: groups closed, not too many, numbers
 /// finite and in range, ids of widgets with state unique, images not too
-/// large in all, plots not too long.
+/// large in all, plots not too long, menus of what can have one.
 pub fn check(widgets: &[Widget]) -> Result<(), String> {
     if widgets.len() > MAX_WIDGETS {
         return Err(format!("more than {MAX_WIDGETS} widgets"));
@@ -16,6 +86,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     let mut ids = HashSet::new();
     let (mut image_bytes, mut points) = (0usize, 0usize);
     let mut pictures = HashSet::new();
+    let mut menus = Menus::default();
     let steps = |id: &str, step: Option<f64>, decimals: Option<u32>| {
         if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
             return Err(format!("{id}: step not above 0"));
@@ -25,13 +96,14 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
         }
         Ok(())
     };
-    for widget in widgets {
+    for (i, widget) in widgets.iter().enumerate() {
+        menus.read(widgets, i)?;
         let id = &widget.id;
         let keeps_state = match &widget.kind {
             WidgetKind::Heading | WidgetKind::Text | WidgetKind::Note | WidgetKind::Separator => {
                 false
             }
-            WidgetKind::Row => {
+            WidgetKind::Row | WidgetKind::Menu(_) => {
                 depth += 1;
                 false
             }
@@ -39,10 +111,17 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 depth += 1;
                 true
             }
+            WidgetKind::Branch(_) => {
+                depth += 1;
+                if matches!(widgets.get(i + 1).map(|w| &w.kind), Some(WidgetKind::End)) {
+                    return Err(format!("branch {id} without a line"));
+                }
+                true
+            }
             WidgetKind::End => {
                 depth = depth
                     .checked_sub(1)
-                    .ok_or("an `end` without a `row` or `collapsing`")?;
+                    .ok_or("an `end` without a `begin-` before it")?;
                 false
             }
             WidgetKind::Slider(s) => {
@@ -85,21 +164,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 true
             }
             WidgetKind::Image(image) => {
-                let (w, h) = (image.width, image.height);
-                let sides = 1..=MAX_IMAGE_SIDE;
-                if !sides.contains(&w) || !sides.contains(&h) {
-                    return Err(format!(
-                        "image {id}: {w}×{h} pixels (1 to {MAX_IMAGE_SIDE} a side)"
-                    ));
-                }
-                if image.pixels.len() != w as usize * h as usize * 4 {
-                    return Err(format!("image {id}: not as many pixels as it says"));
-                }
-                let (sw, sh) = image.size;
-                let side = |s: f32| s > 0.0 && s <= 2048.0;
-                if !(side(sw) && side(sh)) {
-                    return Err(format!("image {id}: shown at a bad size"));
-                }
+                check_image(id, image)?;
                 // A picture shown twice is uploaded once.
                 if pictures.insert(image.picture) {
                     image_bytes += image.pixels.len();
@@ -136,14 +201,17 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 }
                 false
             }
-            WidgetKind::Button | WidgetKind::Checkbox(_) | WidgetKind::TextInput(_) => true,
+            WidgetKind::Button(_)
+            | WidgetKind::Item(_)
+            | WidgetKind::Checkbox(_)
+            | WidgetKind::TextInput(_) => true,
         };
         if keeps_state && !ids.insert(id.as_str()) {
             return Err(format!("two widgets named {id}"));
         }
     }
     if depth > 0 {
-        return Err("a `row` or `collapsing` without an `end`".into());
+        return Err("a row, collapsing group, branch or menu without an `end`".into());
     }
     Ok(())
 }

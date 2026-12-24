@@ -333,7 +333,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "icon",
-            "A Phosphor icon (phosphoricons.com): `tool.set-icon`, `panel.set-icon`, `menu-item.set-icon`.",
+            "A Phosphor icon (phosphoricons.com): `tool.set-icon`, `panel.set-icon`, `menu-item.set-icon`, `widget.set-icon`, `widget.set-icons`.",
             plain(icons),
         ),
     ]

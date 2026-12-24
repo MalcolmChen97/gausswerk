@@ -3,9 +3,9 @@
 use gw_plugin_api::gw_core::SelectionMode;
 use gw_plugin_api::modifier_mode;
 
-use super::{LentEvent, Rgb, Value};
+use super::{LentEvent, Place, Rgb, Value};
 use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
-use crate::bindings::gausswerk::plugin::widgets::HostEvent;
+use crate::bindings::gausswerk::plugin::widgets::{DropPlace, HostEvent};
 use crate::engine::{self, Resource};
 use crate::host::State;
 
@@ -20,7 +20,7 @@ impl HostEvent for State {
 
     fn clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
         Ok(match self.ui.lent_event()?.value {
-            Value::Clicked => true,
+            Value::Clicked | Value::DoubleClicked => true,
             Value::Pointed(pointed) => pointed.clicks > 0,
             _ => false,
         })
@@ -28,9 +28,22 @@ impl HostEvent for State {
 
     fn double_clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
         Ok(match self.ui.lent_event()?.value {
+            Value::DoubleClicked => true,
             Value::Pointed(pointed) => pointed.clicks == 2,
             _ => false,
         })
+    }
+
+    fn dropped(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(String, DropPlace)>> {
+        let Value::Dropped(dropped) = &self.ui.lent_event()?.value else {
+            return Ok(None);
+        };
+        let place = match dropped.place {
+            Place::Above => DropPlace::Above,
+            Place::Onto => DropPlace::Onto,
+            Place::Below => DropPlace::Below,
+        };
+        Ok(Some((dropped.target.clone(), place)))
     }
 
     fn at(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f64, f64)>> {
@@ -67,9 +80,13 @@ impl HostEvent for State {
 
     fn text(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<String>> {
         Ok(match &self.ui.lent_event()?.value {
-            Value::Text(text) => Some(text.clone()),
+            Value::Text(text) | Value::Cancelled(text) => Some(text.clone()),
             _ => None,
         })
+    }
+
+    fn cancelled(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(matches!(self.ui.lent_event()?.value, Value::Cancelled(_)))
     }
 
     fn picked(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<u32>> {

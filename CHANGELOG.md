@@ -374,6 +374,13 @@ only.
   `event.pressed-at` say where it is and was pressed, and `event.clicked` and
   `event.double-clicked` whether it clicked. An image can fill the panel's width
   (`widget.set-full-width`).
+- **Lists and trees**: `ui.item` is a line that can be picked, double-clicked and dragged onto
+  others (`widget.set-drag`, `take-beside`, `take-onto`, heard with `event.dropped`), and
+  `ui.begin-branch` folds lines under another. `ui.begin-menu` gives an item or a button a
+  menu, with submenus. Items and buttons have icons (`set-icon`), a checkbox can be shown as
+  one, such as an eye (`set-icons`), and a text input can have the keyboard as it appears
+  (`set-focused`), for a name edited in its place; `event.cancelled` says it was left with
+  Escape. A view can have 5000 widgets, up from 1000.
 - **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
   whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
   settle it.

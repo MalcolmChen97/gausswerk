@@ -111,7 +111,9 @@ pub mod prelude {
     pub use crate::registry::{Format, MenuItem, Panel, Registrar, Tool};
     pub use crate::types::{Pixel, Point, Rgb, Rgba, SelectionMode, Shader, SplatSet};
     pub use crate::viewport::{Camera, HandleDrag, InputEvent, InputKind, Mark, Painter};
-    pub use crate::widgets::{CommandAction, Event, Picture, SectionRow, Ui, Widget, make_picture};
+    pub use crate::widgets::{
+        CommandAction, DropPlace, Event, Picture, SectionRow, Ui, Widget, make_picture,
+    };
     pub use crate::{
         CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
         read_job_result, read_values, selecting, to_pixel,

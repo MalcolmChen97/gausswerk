@@ -1,10 +1,11 @@
 //! The setters of a `widget` handle: what a view sets a widget up with
 //! after adding it.
 
-use super::{Rgb, Series, TextArea, WidgetHandle, WidgetKind};
+use super::{Item, Rgb, Series, TextArea, TextInput, WidgetHandle, WidgetKind};
 use crate::bindings::gausswerk::plugin::widgets::HostWidget;
 use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
+use crate::tool::keys::icon_named;
 
 /// The colors a plot's series take when the plugin names none, in turn.
 const SERIES_COLORS: [Rgb; 6] = [
@@ -36,6 +37,27 @@ fn positive(what: &str, value: f64) -> Result<f64, String> {
         true => Ok(value),
         false => Err(format!("a {what} of {value} (above 0 expected)")),
     }
+}
+
+/// `set` on the item `handle` names, or why it isn't one.
+fn setting_item(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    set: impl FnOnce(&mut Item),
+) -> HostResult {
+    setting(state, handle, setter, |kind| match kind {
+        WidgetKind::Item(item) => {
+            set(item);
+            Some(Ok(()))
+        }
+        _ => None,
+    })
+}
+
+/// The glyph of the icon `name`, or why there's none.
+fn glyph(name: &str) -> Result<&'static str, String> {
+    icon_named(name).ok_or_else(|| format!("no icon {name:?}"))
 }
 
 impl HostWidget for State {
@@ -163,13 +185,15 @@ impl HostWidget for State {
                     .then(|| Err(format!("{rows} rows (1 to 100 expected)")));
             }
             let text = match kind {
-                WidgetKind::TextInput(text) | WidgetKind::TextArea(TextArea { text, .. }) => {
-                    std::mem::take(text)
-                }
+                WidgetKind::TextInput(TextInput { text, .. })
+                | WidgetKind::TextArea(TextArea { text, .. }) => std::mem::take(text),
                 _ => return None,
             };
             *kind = match rows {
-                1 => WidgetKind::TextInput(text),
+                1 => WidgetKind::TextInput(TextInput {
+                    text,
+                    ..TextInput::default()
+                }),
                 rows => WidgetKind::TextArea(TextArea { text, rows }),
             };
             Some(Ok(()))
@@ -213,12 +237,13 @@ impl HostWidget for State {
     }
 
     fn set_full_width(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
-        setting(self, &widget, "set-full-width", |kind| match kind {
-            WidgetKind::Image(image) => {
-                image.full_width = true;
-                Some(Ok(()))
+        setting(self, &widget, "set-full-width", |kind| {
+            match kind {
+                WidgetKind::Image(image) => image.full_width = true,
+                WidgetKind::TextInput(input) => input.full_width = true,
+                _ => return None,
             }
-            _ => None,
+            Some(Ok(()))
         })
     }
 
@@ -244,6 +269,64 @@ impl HostWidget for State {
                 )),
             }),
             _ => None,
+        })
+    }
+
+    fn set_icon(&mut self, widget: Resource<WidgetHandle>, icon: String) -> HostResult {
+        setting(self, &widget, "set-icon", |kind| {
+            let field = match kind {
+                WidgetKind::Item(item) => &mut item.icon,
+                WidgetKind::Button(icon) => icon,
+                _ => return None,
+            };
+            Some(glyph(&icon).map(|glyph| *field = Some(glyph)))
+        })
+    }
+
+    fn set_icons(&mut self, widget: Resource<WidgetHandle>, on: String, off: String) -> HostResult {
+        setting(self, &widget, "set-icons", |kind| match kind {
+            WidgetKind::Checkbox(checkbox) => Some(glyph(&on).and_then(|on| {
+                checkbox.icons = Some((on, glyph(&off)?));
+                Ok(())
+            })),
+            _ => None,
+        })
+    }
+
+    fn set_detail(&mut self, widget: Resource<WidgetHandle>, detail: String) -> HostResult {
+        setting_item(self, &widget, "set-detail", |item| item.detail = detail)
+    }
+
+    fn set_dim(&mut self, widget: Resource<WidgetHandle>, on: bool) -> HostResult {
+        setting_item(self, &widget, "set-dim", |item| item.dim = on)
+    }
+
+    fn set_focused(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting(self, &widget, "set-focused", |kind| match kind {
+            WidgetKind::TextInput(input) => {
+                input.focused = true;
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+    }
+
+    fn set_drag(&mut self, widget: Resource<WidgetHandle>, kind: String) -> HostResult {
+        setting_item(self, &widget, "set-drag", |item| item.drag = Some(kind))
+    }
+
+    fn take_beside(&mut self, widget: Resource<WidgetHandle>, kind: String) -> HostResult {
+        setting_item(self, &widget, "take-beside", |item| item.beside.push(kind))
+    }
+
+    fn take_onto(
+        &mut self,
+        widget: Resource<WidgetHandle>,
+        kind: String,
+        hint: String,
+    ) -> HostResult {
+        setting_item(self, &widget, "take-onto", |item| {
+            item.onto.push((kind, hint));
         })
     }
 

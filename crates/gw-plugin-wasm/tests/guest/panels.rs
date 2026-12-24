@@ -269,13 +269,14 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
         hint: None,
         enabled: true,
         reset: None,
+        menu: Vec::new(),
         kind,
     };
     let (row, end) = (
         || widget("", WidgetKind::Row),
         || widget("", WidgetKind::End),
     );
-    let button = |id| widget(id, WidgetKind::Button);
+    let button = |id| widget(id, WidgetKind::Button(None));
     assert!(check(&[row(), button("a"), end()]).is_ok());
     assert!(check(&[row(), button("a")]).is_err(), "not closed");
     assert!(check(&[button("a"), end()]).is_err(), "nothing to close");
@@ -311,7 +312,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
     };
     let mut harness = harness(App::new(plugin, "Unclosed Row"));
     harness.run();
-    harness.get_by_label("a `row` or `collapsing` without an `end`");
+    harness.get_by_label("a row, collapsing group, branch or menu without an `end`");
 }
 
 #[test]
@@ -449,7 +450,7 @@ fn a_panels_view_and_events_go_by_its_id() {
     let doc = document();
     let widgets = plugin.view("views", &doc).unwrap();
     check(&widgets).unwrap();
-    assert!(matches!(widgets[1].kind, WidgetKind::Button));
+    assert!(matches!(widgets[1].kind, WidgetKind::Button(_)));
     let again = Event {
         id: "again".into(),
         value: Value::Clicked,
@@ -641,6 +642,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
         hint: None,
         enabled: true,
         reset: None,
+        menu: Vec::new(),
         kind,
     };
     let image = |side: u32, bytes: usize| {

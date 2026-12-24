@@ -7,7 +7,7 @@ use super::*;
 /// "b" (splats `SPLATS` and `SPLATS + 1`) with a crop that keeps the
 /// first, and "c". Each goes right above the active layer, the first, so
 /// b is on top.
-fn three_layers() -> Document {
+pub(crate) fn three_layers() -> Document {
     let mut doc = document();
     for (name, crop) in [("b", true), ("c", false)] {
         let mut cloud = SplatCloud::with_capacity(2, 0);
@@ -28,6 +28,12 @@ fn three_layers() -> Document {
     doc
 }
 
+/// Opens the menu of the item `label` with a right click.
+pub(crate) fn open_menu(harness: &mut Harness<'_, App>, label: &str) {
+    harness.get_by_label(label).click_secondary();
+    harness.run();
+}
+
 #[test]
 fn a_panel_moves_merges_crops_and_removes_layers() {
     let Some(plugin) = load(limits()) else {
@@ -40,37 +46,37 @@ fn a_panel_moves_merges_crops_and_removes_layers() {
     assert_eq!(harness.state().doc.layer_order(), [0, 2, 1]);
     // Top first: b, c, then the first layer. Each click's edit is made,
     // and the view, asked for again after it, shows the new order.
-    let click = |harness: &mut Harness<'_, App>, label: &str| {
-        harness
-            .get_all_by_label(label)
-            .next()
-            .expect("a button")
-            .click();
+    let click = |harness: &mut Harness<'_, App>, layer: &str, label: &str| {
+        open_menu(harness, layer);
+        harness.get_by_label(label).click();
         harness.run();
         harness.state_mut().apply_edits();
         harness.run();
     };
-    click(&mut harness, "Down");
+    click(&mut harness, "b cropped", "Down");
     assert_eq!(harness.state().doc.layer_order(), [0, 1, 2]);
     // Only b's crop is on: its splat outside it is deleted.
-    let crops: Vec<_> = harness.get_all_by_label("Apply Crop").collect();
-    assert_eq!(crops.len(), 1);
-    click(&mut harness, "Apply Crop");
+    open_menu(&mut harness, "c");
+    assert!(harness.query_by_label("Apply Crop").is_none());
+    harness.key_press(egui::Key::Escape);
+    harness.run();
+    click(&mut harness, "b cropped", "Apply Crop");
     let states = harness.state().doc.states();
     assert!(states[SPLATS + 1].is_deleted());
     assert!(!states[SPLATS].is_deleted());
     // c, now on top, goes into b below it.
-    click(&mut harness, "Merge Down");
+    click(&mut harness, "c", "Merge Down");
     let doc = &harness.state().doc;
     assert!(doc.layers()[2].removed);
     assert_eq!(doc.layer_of()[SPLATS + 2], 1);
-    click(&mut harness, "Remove");
+    click(&mut harness, "b", "Remove");
     assert!(harness.state().doc.layers()[1].removed);
     // One layer left, which can't go up, down or into another.
+    let left = harness.state().doc.layers()[0].name.clone();
+    open_menu(&mut harness, &left);
     for label in ["Up", "Down", "Merge Down"] {
-        let buttons: Vec<_> = harness.get_all_by_label(label).collect();
-        assert_eq!(buttons.len(), 1, "{label}");
-        assert!(buttons[0].accesskit_node().is_disabled(), "{label}");
+        let button = harness.get_by_label(label);
+        assert!(button.accesskit_node().is_disabled(), "{label}");
     }
 }
 

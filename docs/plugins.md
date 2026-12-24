@@ -1075,7 +1075,15 @@ ones, or a layer's.
   selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). An image or a plot can hear the
   pointer (`set-hears-pointer`), whose events say where it is and was pressed (`event.at`,
   `event.pressed-at`): the filter's threshold is dragged on its histogram, and an image
-  `set-full-width` makes as wide as the panel can be a widget of the plugin's own. The plugin owns every value; an event's
+  `set-full-width` makes as wide as the panel can be a widget of the plugin's own.
+  Lists and trees are made of lines that can be picked (`ui.item`), under branches that fold
+  (`begin-branch`), as in the example's Layers panel (`layers.rs`): an item is clicked and
+  double-clicked, dragged onto those that take its kind (`set-drag`, `take-beside`, `take-onto`,
+  heard with `event.dropped`), and has a menu at a right click (`begin-menu`, whose buttons and
+  checkboxes send events as any do). An eye before it is a checkbox with `set-icons`, and a
+  name is edited in its place with a text input that has the keyboard as it appears
+  (`set-focused`), left as it was if `event.cancelled`. The plugin owns every value, the text
+  being typed too; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
   make one undoable edit at the end. `view` runs while a frame is drawn and has a short
   time limit, so do slow work in `update`: a picture (`make-picture`) is made once and

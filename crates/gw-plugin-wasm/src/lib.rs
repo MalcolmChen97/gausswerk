@@ -155,8 +155,9 @@ pub use self::viewport::{
     Camera, Circle, InputEvent, Line, Mark, Marker, Path as PathMark, Pixel, Point, Rgba, SceneText,
 };
 pub use self::widget::{
-    Choice, Event, Image, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Number, Plot, Pointed, Rgb,
-    Series, Slider, TextArea, Value, Widget, WidgetKind, check,
+    Checkbox, Choice, Dropped, Event, Image, Item, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS,
+    Number, Place, Plot, Pointed, Rgb, Series, Slider, TextArea, TextInput, Value, Widget,
+    WidgetKind, check,
 };
 
 /// The version of `wit/gausswerk.wit` this host implements. Guests built

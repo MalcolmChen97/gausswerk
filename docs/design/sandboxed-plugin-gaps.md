@@ -46,7 +46,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | align | Nothing known | |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
-| layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
+| layers | Picking a mesh layer's nodes; unfolding a tree to an item picked elsewhere, and scrolling to it | additive |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Nothing known | |
 | attributes | Nothing known | |
@@ -121,8 +121,7 @@ the plugin calling in rather than returning records), before adding a seam:
 
 1. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-2. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
-   menus, slider formatters.
+2. **Richer UI**, as `ui` methods: grids, slider formatters.
 
 ### Wait for a second user
 
@@ -173,5 +172,6 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-Richer UI (under "Settle the shape first"): lists and trees with drag and drop and context
-menus, which Layers needs and any plugin with a list of its own would use.
+Files (under "General as proposed"): an open dialog, and a folder the user picks, read through
+a `resolver` in a job. Lighting's maps, Capture and Splats to Mesh need them, and a save dialog
+that writes what a job made would be the same seam the other way, for Output.

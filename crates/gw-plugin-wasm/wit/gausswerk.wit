@@ -777,7 +777,25 @@ interface widgets {
         // The widgets up to the matching `end` under a header that opens and
         // closes; open at first if `open`.
         begin-collapsing: func(id: string, label: string, open: bool);
-        // Closes the last `begin-row` or `begin-collapsing`.
+        // A line of a list or a tree that can be picked: `label` at its left,
+        // highlighted while `picked`. As wide as the panel; in a row, as
+        // what's left of it, so what's beside it (an eye) goes before it.
+        // It's clicked, double-clicked and dragged (`widget.set-drag`).
+        item: func(id: string, label: string, picked: bool) -> widget;
+        // A branch of a tree, up to the matching `end`: the first widget (or
+        // row) is its line, and the others are under it, indented, folded
+        // and unfolded by an arrow before the line; unfolded at first if
+        // `open`. With nothing under it, it has no arrow, and its line starts
+        // where those with one do.
+        begin-branch: func(id: string, open: bool);
+        // The widgets up to the matching `end` are the menu a right click on
+        // `of` opens, an item or a button of this view; a button's opens at a
+        // click too, which then sends no event. It holds buttons, checkboxes,
+        // texts and separators, and a `begin-collapsing` in it is a
+        // submenu. A click in it closes it.
+        begin-menu: func(of: borrow<widget>);
+        // Closes the last `begin-row`, `begin-collapsing`, `begin-branch` or
+        // `begin-menu`.
         end: func();
     }
 
@@ -823,14 +841,42 @@ interface widgets {
         // (`event.at`). For what's drawn as a picture and dragged on: a
         // histogram's range, a curve, a color wheel.
         set-hears-pointer: func() -> result<_, string>;
-        // An image as wide as the panel (in a row, as what's left of it),
-        // stretched, rather than the width it was given.
+        // An image (stretched) or a text input as wide as the panel, or in a row,
+        // as what's left of it, rather than the width it was given or has.
         set-full-width: func() -> result<_, string>;
         // A plot's axes' labels.
         set-axes: func(x: string, y: string) -> result<_, string>;
         // A plot's height in points, up to 1000.
         set-height: func(height: f32) -> result<_, string>;
+        // An item's or a button's icon, before its label, as `tool.set-icon`.
+        // A button with an empty label is the icon alone, named by its
+        // tooltip.
+        set-icon: func(icon: string) -> result<_, string>;
+        // A checkbox shown as an icon, `on` while it's on and `off` while it
+        // isn't, such as the eye of a list's line ("eye", "eye-slash"). Its
+        // label isn't shown, but names it for screen readers.
+        set-icons: func(on: string, off: string) -> result<_, string>;
+        // An item's text at its right end, such as a count.
+        set-detail: func(detail: string) -> result<_, string>;
+        // An item whose text is dim, for what's hidden or turned off.
+        set-dim: func(on: bool) -> result<_, string>;
+        // A text input on one line that has the keyboard as it appears: a name
+        // edited in its item's place.
+        set-focused: func() -> result<_, string>;
+        // Has an item be dragged, onto the items of the same view that take
+        // `kind`, a name of the plugin's own; the others dim meanwhile. The
+        // drop is an event of the dragged item's (`event.dropped`).
+        set-drag: func(kind: string) -> result<_, string>;
+        // Items dragged as `kind` can be dropped above and below this one.
+        take-beside: func(kind: string) -> result<_, string>;
+        // Items dragged as `kind` can be dropped on this one (its middle half,
+        // if beside it too), and `hint`, shown by the pointer, says what
+        // that does: "Merge into Garden".
+        take-onto: func(kind: string, hint: string) -> result<_, string>;
     }
+
+    // Where an item was dropped on another.
+    enum drop-place { above, onto, below }
 
     // Pixels kept in the host, made once and shown in any number of views,
     // until the handle is dropped.
@@ -846,8 +892,7 @@ interface widgets {
     make-picture: func(width: u32, height: u32, rgba: list<u8>) -> result<picture, string>;
 
     // What the user did to a widget, lent to `panels.update` and
-    // `tools.set-option`. A new widget's answer (a row dropped, a context
-    // menu's item) is a new method.
+    // `tools.set-option`. A new widget's answer is a new method.
     resource event {
         // The widget's id.
         id: func() -> string;
@@ -855,11 +900,14 @@ interface widgets {
         // they let go or leave the field: preview on every event, make an
         // undoable edit when done.
         done: func() -> bool;
-        // A button was clicked; or an image or a plot that hears the pointer,
-        // pressed and let go without a drag (then with `done`).
+        // A button or an item was clicked; or an image or a plot that hears the
+        // pointer, pressed and let go without a drag (then with `done`).
         clicked: func() -> bool;
-        // That click was the second of a double click.
+        // That click was the second of a double click, on an item, an image or
+        // a plot.
         double-clicked: func() -> bool;
+        // The item was dragged onto another: that one's id, and where on it.
+        dropped: func() -> option<tuple<string, drop-place>>;
         // Where the pointer is on an image or a plot (`widget.set-hears-pointer`):
         // on an image, from 0, 0 at its top left to 1, 1 at its bottom right;
         // on a plot, x and y as its axes have them. Beyond its edges as a drag
@@ -877,6 +925,9 @@ interface widgets {
         number: func() -> option<f64>;
         // A text input's text now.
         text: func() -> option<string>;
+        // A text input was left with Escape: `text` isn't what the user wants,
+        // but what it was before.
+        cancelled: func() -> bool;
         // The option a choice has now, by index.
         picked: func() -> option<u32>;
         // A color's value now.

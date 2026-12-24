@@ -15,11 +15,14 @@ use crate::host::State;
 mod checks;
 mod draw;
 mod event;
+mod item;
+mod menu;
 mod plot;
 mod setters;
 
 pub use self::checks::check;
 pub(crate) use self::draw::{Images, draw};
+pub use self::item::{Dropped, Item, Place};
 
 /// sRGB-encoded red, green and blue, 0 to 1.
 pub type Rgb = (f32, f32, f32);
@@ -34,6 +37,8 @@ pub struct Widget {
     pub enabled: bool,
     /// Its default as text, while it isn't at it: offers to reset it.
     pub reset: Option<String>,
+    /// What a right click on it opens: empty for most.
+    pub menu: Vec<Widget>,
     pub kind: WidgetKind,
 }
 
@@ -44,11 +49,13 @@ pub enum WidgetKind {
     Text,
     Note,
     Separator,
-    Button,
-    Checkbox(bool),
+    /// With its icon's glyph, if it has one.
+    Button(Option<&'static str>),
+    Item(Item),
+    Checkbox(Checkbox),
     Slider(Slider),
     Number(Number),
-    TextInput(String),
+    TextInput(TextInput),
     TextArea(TextArea),
     Choice(Choice),
     Color(Rgb),
@@ -58,10 +65,24 @@ pub enum WidgetKind {
     Row,
     /// Open at first.
     Collapsing(bool),
+    /// Open at first.
+    Branch(bool),
+    /// The menu of the widget at this index of the view. Only while the view
+    /// is built: it becomes that widget's [`Widget::menu`].
+    Menu(usize),
     End,
 }
 
 impl WidgetKind {
+    /// How many groups more are open after it: one closed for an `End`.
+    fn opens(&self) -> isize {
+        match self {
+            Self::Row | Self::Collapsing(_) | Self::Branch(_) | Self::Menu(_) => 1,
+            Self::End => -1,
+            _ => 0,
+        }
+    }
+
     /// Whether it takes a line in a panel: its label, then a value the user
     /// changes.
     pub(crate) fn has_line(&self) -> bool {
@@ -80,6 +101,23 @@ impl WidgetKind {
     pub(crate) fn has_value(&self) -> bool {
         self.has_line() || matches!(self, Self::TextArea(_))
     }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Checkbox {
+    pub on: bool,
+    /// Shown as one of these glyphs instead: while it's on, and off.
+    pub icons: Option<(&'static str, &'static str)>,
+}
+
+/// Text typed in, on one line.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TextInput {
+    pub text: String,
+    /// Has the keyboard as it appears.
+    pub focused: bool,
+    /// As wide as what's left of its row.
+    pub full_width: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -170,9 +208,15 @@ pub enum Value {
     Toggled(bool),
     Number(f64),
     Text(String),
+    /// The field was left with Escape, with this in it.
+    Cancelled(String),
     Picked(u32),
     Color(Rgb),
     Pointed(Pointed),
+    /// An item was clicked for the second time of a double click.
+    DoubleClicked,
+    /// An item was dragged onto another.
+    Dropped(Dropped),
 }
 
 /// What the pointer did on an image or a plot that hears it. Places are
@@ -187,8 +231,9 @@ pub struct Pointed {
 }
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
-/// down): the panel shows an error instead.
-pub const MAX_WIDGETS: usize = 1000;
+/// down): the panel shows an error instead. A line of a tree with a menu
+/// takes a dozen.
+pub const MAX_WIDGETS: usize = 5000;
 
 /// The most pixels a picture may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 1024;
@@ -327,7 +372,7 @@ impl Building {
             return Err(format!("more than {MAX_WIDGETS} widgets"));
         }
         check(&widgets)?;
-        Ok(widgets)
+        Ok(menu::attach(widgets))
     }
 
     /// Lends `event` to the call about to run (none: takes it back).
@@ -353,6 +398,7 @@ impl Building {
                 hint: None,
                 enabled: true,
                 reset: None,
+                menu: Vec::new(),
                 kind,
             });
         }
@@ -414,7 +460,7 @@ impl HostUi for State {
         id: String,
         label: String,
     ) -> engine::Result<Resource<WidgetHandle>> {
-        self.ui.add(id, label, WidgetKind::Button)
+        self.ui.add(id, label, WidgetKind::Button(None))
     }
 
     fn checkbox(
@@ -424,7 +470,8 @@ impl HostUi for State {
         label: String,
         on: bool,
     ) -> engine::Result<Resource<WidgetHandle>> {
-        self.ui.add(id, label, WidgetKind::Checkbox(on))
+        let checkbox = Checkbox { on, icons: None };
+        self.ui.add(id, label, WidgetKind::Checkbox(checkbox))
     }
 
     fn slider(
@@ -474,7 +521,11 @@ impl HostUi for State {
         label: String,
         value: String,
     ) -> engine::Result<Resource<WidgetHandle>> {
-        self.ui.add(id, label, WidgetKind::TextInput(value))
+        let input = TextInput {
+            text: value,
+            ..TextInput::default()
+        };
+        self.ui.add(id, label, WidgetKind::TextInput(input))
     }
 
     fn choice(
@@ -564,6 +615,36 @@ impl HostUi for State {
         open: bool,
     ) -> engine::Result<()> {
         self.ui.add(id, label, WidgetKind::Collapsing(open))?;
+        Ok(())
+    }
+
+    fn item(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        picked: bool,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let item = Item {
+            picked,
+            ..Item::default()
+        };
+        self.ui.add(id, label, WidgetKind::Item(item))
+    }
+
+    fn begin_branch(&mut self, _: Resource<LentUi>, id: String, open: bool) -> engine::Result<()> {
+        self.ui.add(id, String::new(), WidgetKind::Branch(open))?;
+        Ok(())
+    }
+
+    fn begin_menu(
+        &mut self,
+        _: Resource<LentUi>,
+        of: Resource<WidgetHandle>,
+    ) -> engine::Result<()> {
+        let of = of.rep() as usize;
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::Menu(of))?;
         Ok(())
     }
 

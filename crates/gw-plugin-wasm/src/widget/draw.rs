@@ -8,8 +8,9 @@ use gw_plugin_kit::widgets::{self, line_with_reset, reset_button};
 
 #[cfg(doc)]
 use super::check;
+use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
-use super::{Choice, Event, Number, Pointed, Value, Widget, WidgetKind};
+use super::{Checkbox, Choice, Event, Number, Pointed, Value, Widget, WidgetKind, menu};
 
 /// The textures of a view's images, by picture, kept while they're shown:
 /// a plugin draws its view again after every event (while a slider is
@@ -49,25 +50,26 @@ impl Images {
     }
 }
 
-/// The index of the `end` closing the group `widgets[0]` opens, or 0 if it
-/// opens none. `widgets` has been [`check`]ed.
-fn group_end(widgets: &[Widget]) -> usize {
+/// How many widgets the first of `widgets` is with the group it opens, its
+/// `end` included: 1 if it opens none. `widgets` has been [`check`]ed.
+pub(super) fn group_len(widgets: &[Widget]) -> usize {
     let mut depth = 0;
-    for (i, widget) in widgets.iter().enumerate() {
-        match widget.kind {
-            WidgetKind::Row | WidgetKind::Collapsing(_) => depth += 1,
-            WidgetKind::End => depth -= 1,
-            _ => {}
-        }
-        if depth == 0 {
-            return i;
-        }
-    }
-    0
+    let closing = widgets.iter().position(|widget| {
+        depth += widget.kind.opens();
+        depth == 0
+    });
+    closing.map_or(widgets.len(), |end| end + 1)
 }
 
-/// Draws `widgets` (a [`check`]ed list, or a group's contents), with the
-/// images' textures from `images`, and adds what the user did to `events`.
+/// What the widgets of a view share as they're drawn.
+struct View<'a> {
+    images: &'a Images,
+    /// Names the view: an item is dragged within it.
+    id: egui::Id,
+}
+
+/// Draws `widgets` (a [`check`]ed view), with the images' textures from
+/// `images`, and adds what the user did to `events`.
 /// Values are changed in place as the user edits them, so a slider follows
 /// the mouse before the plugin answers.
 pub(crate) fn draw(
@@ -76,12 +78,18 @@ pub(crate) fn draw(
     images: &Images,
     events: &mut Vec<Event>,
 ) {
+    let id = ui.id();
+    draw_part(ui, widgets, &View { images, id }, events);
+}
+
+/// Draws a part of a view: all of it, or a group's contents.
+fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events: &mut Vec<Event>) {
     let mut i = 0;
     while i < widgets.len() {
-        let end = i + group_end(&widgets[i..]);
+        let end = i + group_len(&widgets[i..]);
         // Two borrows of one slice that can't overlap: the widget, and its
         // group's contents (without the closing `end`).
-        let (widget, body) = widgets[i..=end].split_first_mut().expect("not empty");
+        let (widget, body) = widgets[i..end].split_first_mut().expect("not empty");
         let body = match body {
             [contents @ .., _end] => contents,
             [] => body,
@@ -96,13 +104,17 @@ pub(crate) fn draw(
                 _ => widget.id.as_str(),
             };
             let scope = scope_of(ui.id(), id, widget.enabled);
-            ui.scope_builder(scope, |ui| draw_other(ui, widget, body, images, events))
+            ui.scope_builder(scope, |ui| draw_other(ui, widget, body, view, events))
                 .inner
         };
-        if let (Some(response), Some(hint)) = (response, &widget.hint) {
-            response.on_hover_text(hint);
+        if let Some(response) = response {
+            let is_button = matches!(widget.kind, WidgetKind::Button(_));
+            menu::show(&response, &mut widget.menu, is_button, events);
+            if let Some(hint) = &widget.hint {
+                response.on_hover_text(hint);
+            }
         }
-        i = end + 1;
+        i = end;
     }
 }
 
@@ -197,10 +209,10 @@ fn draw_value(
     send: &mut impl FnMut(Value, bool),
 ) -> egui::Response {
     match kind {
-        WidgetKind::Checkbox(on) => {
-            let response = ui.checkbox(on, label);
-            if response.changed() {
-                send(Value::Toggled(*on), true);
+        WidgetKind::Checkbox(checkbox) => {
+            let (response, toggled) = draw_checkbox(ui, checkbox, label);
+            if toggled {
+                send(Value::Toggled(checkbox.on), true);
             }
             response
         }
@@ -228,13 +240,16 @@ fn draw_value(
             response
         }
         WidgetKind::Number(number) => draw_number(ui, number, send),
-        WidgetKind::TextInput(text) => {
-            let mut field = egui::TextEdit::singleline(text);
-            if !in_row {
+        WidgetKind::TextInput(input) => {
+            let mut field = egui::TextEdit::singleline(&mut input.text);
+            if !in_row || input.full_width {
                 field = field.desired_width(f32::INFINITY);
             }
             let response = ui.add(field);
-            send_text(response, text, send)
+            if input.focused {
+                focus_as_it_appears(&response);
+            }
+            send_text(response, &input.text, send)
         }
         WidgetKind::Choice(choice) => draw_choice(ui, choice, in_row, send),
         WidgetKind::Color(color) => draw_color(ui, color, send),
@@ -248,7 +263,7 @@ fn draw_other(
     ui: &mut egui::Ui,
     widget: &mut Widget,
     body: &mut [Widget],
-    images: &Images,
+    view: &View<'_>,
     events: &mut Vec<Event>,
 ) -> Option<egui::Response> {
     let held = ui.input(|i| i.modifiers);
@@ -266,10 +281,30 @@ fn draw_other(
         WidgetKind::Text => ui.label(label),
         WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
         WidgetKind::Separator => ui.separator(),
-        WidgetKind::Button => {
-            let response = ui.button(label);
-            if response.clicked() {
+        WidgetKind::Button(icon) => {
+            let response = draw_button(ui, label, *icon, widget.hint.as_deref());
+            // A click opens its menu instead.
+            if response.clicked() && widget.menu.is_empty() {
                 send(Value::Clicked, true);
+            }
+            response
+        }
+        WidgetKind::Item(item) => {
+            let (response, did) = draw_item(ui, (view.id, &widget.id), label, item);
+            match did {
+                Some(Did::Clicked { twice: false }) => send(Value::Clicked, true),
+                Some(Did::Clicked { twice: true }) => send(Value::DoubleClicked, true),
+                // The event is of the item dragged here, not of this one.
+                Some(Did::Took { id, place }) => {
+                    let target = widget.id.clone();
+                    events.push(Event {
+                        id,
+                        value: Value::Dropped(Dropped { target, place }),
+                        done: true,
+                        held,
+                    });
+                }
+                None => {}
             }
             response
         }
@@ -293,7 +328,7 @@ fn draw_other(
         }
         WidgetKind::Image(image) => {
             // `Images::update` made it when the view came in.
-            let texture = images.texture(image.picture)?;
+            let texture = view.images.texture(image.picture)?;
             let width = match image.full_width {
                 true => ui.available_width(),
                 false => image.size.0,
@@ -321,15 +356,22 @@ fn draw_other(
                 text => bar.text(text),
             })
         }
-        WidgetKind::Row => ui.horizontal(|ui| draw(ui, body, images, events)).response,
+        WidgetKind::Row => {
+            ui.horizontal(|ui| draw_part(ui, body, view, events))
+                .response
+        }
         WidgetKind::Collapsing(open) => {
             egui::CollapsingHeader::new(label)
                 .default_open(*open)
-                .show(ui, |ui| draw(ui, body, images, events))
+                .show(ui, |ui| draw_part(ui, body, view, events))
                 .header_response
         }
-        // Consumed by the group it closes; `check` turned away stray ones.
-        WidgetKind::End => return None,
+        WidgetKind::Branch(open) => draw_branch(ui, *open, body, |ui, part| {
+            draw_part(ui, part, view, events);
+        }),
+        // Consumed by the group it closes (`check` turned away stray ones), and
+        // by the widget it's of.
+        WidgetKind::End | WidgetKind::Menu(_) => return None,
         // On a line of its own ([`draw_line`]).
         WidgetKind::Checkbox(_)
         | WidgetKind::Slider(_)
@@ -338,6 +380,62 @@ fn draw_other(
         | WidgetKind::Choice(_)
         | WidgetKind::Color(_) => return None,
     })
+}
+
+/// A checkbox, or the icon it's shown as, and whether it was clicked.
+fn draw_checkbox(
+    ui: &mut egui::Ui,
+    checkbox: &mut Checkbox,
+    label: &str,
+) -> (egui::Response, bool) {
+    let Some((on, off)) = checkbox.icons else {
+        let response = ui.checkbox(&mut checkbox.on, label);
+        let changed = response.changed();
+        return (response, changed);
+    };
+    let glyph = egui::RichText::new(if checkbox.on { on } else { off });
+    let glyph = if checkbox.on { glyph } else { glyph.weak() };
+    let response = ui.add(egui::Button::new(glyph).frame(false));
+    let clicked = response.clicked();
+    checkbox.on ^= clicked;
+    let (enabled, on) = (ui.is_enabled(), checkbox.on);
+    response
+        .widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, enabled, on, label));
+    (response, clicked)
+}
+
+/// A button, or its icon alone if it has no label, named `hint` then.
+fn draw_button(
+    ui: &mut egui::Ui,
+    label: &str,
+    icon: Option<&str>,
+    hint: Option<&str>,
+) -> egui::Response {
+    let Some(icon) = icon else {
+        return ui.button(label);
+    };
+    if !label.is_empty() {
+        return ui.button(format!("{icon}  {label}"));
+    }
+    let response = ui.add(egui::Button::new(icon).frame(false));
+    let enabled = ui.is_enabled();
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, hint.unwrap_or_default())
+    });
+    response
+}
+
+/// Gives the text field of `response` the keyboard if it wasn't there in the
+/// last pass. Not whenever it has lost it: it's still drawn after the user
+/// leaves it, until the plugin answers without it.
+fn focus_as_it_appears(response: &egui::Response) {
+    let key = response.id.with("last drawn");
+    let now = response.ctx.cumulative_pass_nr();
+    let last: Option<u64> = response.ctx.data(|d| d.get_temp(key));
+    response.ctx.data_mut(|d| d.insert_temp(key, now));
+    if last.is_none_or(|last| last + 1 < now) {
+        response.request_focus();
+    }
 }
 
 /// A choice's options: side by side on one track, as the built-in ones are, where
@@ -471,7 +569,12 @@ fn send_text(
         send(Value::Text(text.to_owned()), false);
     }
     if response.lost_focus() {
-        send(Value::Text(text.to_owned()), true);
+        let cancelled = response.ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let left = match cancelled {
+            true => Value::Cancelled,
+            false => Value::Text,
+        };
+        send(left(text.to_owned()), true);
     }
     response
 }
