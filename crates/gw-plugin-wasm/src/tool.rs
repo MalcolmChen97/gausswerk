@@ -19,7 +19,7 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::plane::SurfaceFit;
 
-use crate::answer::{Asking, Pending, Reply};
+use crate::answer::{Asking, Caller, Pending, Reply};
 use crate::bindings::gausswerk::plugin::tool_control::ScreenShape;
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::engine::{HostResult, Resource, Store, format_err};
@@ -230,6 +230,8 @@ pub(crate) fn take(store: &mut Store<State>) -> Asked {
 /// One of a component's tools.
 pub(crate) struct WasmTool {
     spec: ToolSpec,
+    /// Its id, as what the instance keeps for it goes by.
+    owner: Owner,
     /// Its number among the plugin's tools, which finds its look
     /// ([`Instance::with_tool_look`]).
     index: usize,
@@ -295,8 +297,8 @@ impl WasmTool {
         shortcut: Option<egui::Key>,
         instance: Rc<Instance>,
     ) -> Self {
-        instance.previews.add_tool(&spec.name);
         Self {
+            owner: Owner::Tool(spec.id.clone()),
             spec,
             index,
             shortcut,
@@ -322,6 +324,11 @@ impl WasmTool {
             gizmo: None,
             images: Images::default(),
         }
+    }
+
+    /// It, as the calls it makes name it.
+    fn caller(&self) -> Caller {
+        Caller::of(&self.owner, &self.spec.name)
     }
 
     /// `f` of what the plugin's calls have set of it so far.
@@ -441,7 +448,7 @@ impl WasmTool {
 
     /// Whether presses, moves and keys reach it.
     fn hears_pointer(&self, ctx: &ToolContext<'_>) -> bool {
-        self.instance.previews.hears(&self.spec.name, ctx)
+        self.instance.previews.hears(&self.owner, ctx)
     }
 
     /// The input event `kind` at `position` with `modifiers` held.
@@ -542,10 +549,10 @@ impl WasmTool {
         while let Some(answer) = self.answers.front().and_then(Pending::try_take) {
             self.answers.pop_front();
             let previews = &self.instance.previews;
-            let held = !ctx.can_edit() && previews.hears(&self.spec.name, ctx);
+            let held = !ctx.can_edit() && previews.hears(&self.owner, ctx);
             let needs_edits = |a: &ToolReply| a.asked.stroke.is_some() || a.reply.needs_edits();
             if held && answer.as_ref().is_ok_and(needs_edits) {
-                previews.end(&self.spec.name);
+                previews.end(&self.owner);
                 self.answers.push_front(Pending::ready(answer));
                 ctx.ui().ctx().request_repaint();
                 return;
@@ -633,10 +640,11 @@ impl WasmTool {
         }
         // Its GPU work is asked for by the frame hook, which hears the
         // answers whether or not the tool is still active.
-        (self.instance).keep_asks(&self.spec.name, &mut reply);
-        self.instance.hear_preview(&self.spec.name, &mut reply);
-        (self.instance).keep_tint(&self.spec.name, ctx.document(), &mut reply.actions);
-        self.instance.finish(&self.spec.name, reply, ctx);
+        let from = self.caller();
+        self.instance.keep_asks(&from, &mut reply);
+        self.instance.hear_preview(&from, &mut reply);
+        (self.instance).keep_tint(Some(&from), ctx.document(), &mut reply.actions);
+        self.instance.finish(&from, reply, ctx);
         if let Some(mut stroke) = asked.stroke {
             match stroke.begin {
                 true => self.stroke_rules = stroke.rules,
@@ -685,8 +693,7 @@ impl Tool for WasmTool {
             faces: crate::host::numbered(doc, faces),
         };
         // Its edit is made by the plugin's frame hook, later in the frame.
-        let (name, id) = (&self.spec.name, &self.spec.id);
-        self.instance.ask_hits(name, id, hits);
+        self.instance.ask_hits(&self.caller(), &self.spec.id, hits);
         None
     }
 
@@ -730,17 +737,15 @@ impl Tool for WasmTool {
     }
 
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
-        self.instance.ask_run(&self.spec.name, &self.spec.id);
+        self.instance.ask_run(&self.caller(), &self.spec.id);
     }
 
     fn run_state(&self) -> RunState {
-        self.instance.run_state(&self.spec.name)
+        self.instance.run_state(&self.owner)
     }
 
     fn save_settings(&self) -> Option<String> {
-        let saved = self
-            .instance
-            .saved_settings(&Owner::Tool(self.spec.id.clone()))?;
+        let saved = self.instance.saved_settings(&self.owner)?;
         kept_settings(saved, &self.spec.name)
     }
 
@@ -832,7 +837,7 @@ impl Tool for WasmTool {
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.camera = Some(camera(ctx));
         self.drag_cancelled = false;
-        self.instance.previews.tool_active(&self.spec.name);
+        self.instance.previews.tool_active(&self.owner);
         if self.is_command() {
             let key = (host::revision(ctx.document()), self.instance.changes.get());
             let ask = || self.instance.ask_action(&self.spec.id);
@@ -840,7 +845,7 @@ impl Tool for WasmTool {
         }
         // Those that came since the last frame, before what's sent now.
         self.do_answers(ctx);
-        if self.instance.previews.has(&self.spec.name) {
+        if self.instance.previews.has(&self.owner) {
             let ui = ctx.ui().ctx().clone();
             self.instance.do_answers(&ui, ctx);
         }
@@ -880,7 +885,7 @@ impl Tool for WasmTool {
         // After the pointer, so a pick it asked for starts this frame.
         self.poll_picks(ctx);
         // After the answers above: an edit one asked for ends it.
-        self.instance.previews.show(&self.spec.name, ctx);
+        self.instance.previews.show(&self.owner, ctx);
         self.draw_marks(ctx);
         let shared = self.shared_orientation(ctx);
         if let Some(gizmo) = &mut self.gizmo {
@@ -914,7 +919,7 @@ impl Tool for WasmTool {
             self.send_command(Command::Cancel);
         }
         self.do_answers(ctx);
-        self.instance.previews.show(&self.spec.name, ctx);
+        self.instance.previews.show(&self.owner, ctx);
         self.draw_marks(ctx);
     }
 
@@ -943,7 +948,7 @@ impl Tool for WasmTool {
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
-        self.instance.previews.tool_left(&self.spec.name);
+        self.instance.previews.tool_left(&self.owner);
         // The app drops the answer to a pick still to come, as the tool is
         // no longer active.
         self.pick = None;
@@ -951,9 +956,10 @@ impl Tool for WasmTool {
         self.next_pick = None;
         // The plugin's answers still to come are made by its frame hook:
         // their edits only, as the rest is the active tool's.
+        let from = self.caller();
         let answers = self.answers.drain(..);
-        self.instance.leave_answers(&self.spec.name, answers);
-        self.instance.deactivate(&self.spec);
+        self.instance.leave_answers(&from, answers);
+        self.instance.deactivate(&from, &self.spec.id);
     }
 }
 

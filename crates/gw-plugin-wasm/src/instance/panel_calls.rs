@@ -5,9 +5,9 @@
 
 use gw_plugin_api::{CommandAction, RunState};
 
-use super::{CallError, Instance, NO_PANELS, Running, lending, painting};
+use super::{CallError, Instance, NO_PANELS, Owner, Running, lending, painting};
 use crate::allowing;
-use crate::answer::Pending;
+use crate::answer::{Caller, Pending};
 use crate::engine::Resource;
 use crate::viewport::{Camera, HandleDrag, Mark};
 use crate::widget::{Event, Row, Widget};
@@ -36,9 +36,9 @@ impl Instance {
         })
     }
 
-    /// Resets section `panel`, and sends what it asks for to the frame
-    /// hook; `title` tags a failure.
-    pub(crate) fn ask_reset(&self, title: &str, panel: &str) {
+    /// Resets section `panel`, `from`, and sends what it asks for to the
+    /// frame hook.
+    pub(crate) fn ask_reset(&self, from: &Caller, panel: &str) {
         let panel = panel.to_owned();
         let call = move |Running {
                              store, sections, ..
@@ -51,7 +51,7 @@ impl Instance {
                 crate::engine::now(sections.call_reset(store, &panel, doc))
             })
         };
-        self.call_editing(call, self.answers.deliver(title, false));
+        self.call_editing(call, self.answers.deliver(from, false));
     }
 
     /// What command `panel`'s main action is, whose answer is to come: none
@@ -80,11 +80,10 @@ impl Instance {
         })
     }
 
-    /// Runs command `panel`'s main action, and sends what it asks for to
-    /// the frame hook; `title` tags a failure, and finds its
-    /// [`Self::run_state`].
-    pub(crate) fn ask_run(&self, title: &str, panel: &str) {
-        let panel = panel.to_owned();
+    /// Runs the main action of the command `id`, the panel or tool `from`,
+    /// and sends what it asks for to the frame hook.
+    pub(crate) fn ask_run(&self, from: &Caller, id: &str) {
+        let id = id.to_owned();
         let call = move |Running {
                              store, commands, ..
                          }: &mut Running,
@@ -93,29 +92,33 @@ impl Instance {
                 return Ok(Err("the plugin doesn't export `commands`".into()));
             };
             allowing(store, |store| {
-                crate::engine::now(commands.call_run_action(store, &panel, doc))
+                crate::engine::now(commands.call_run_action(store, &id, doc))
             })
         };
-        (self.runs.borrow_mut()).insert(title.to_owned(), RunState::Working);
-        self.call_editing(call, self.answers.deliver_run(title));
+        self.set_run(from, RunState::Working);
+        self.call_editing(call, self.answers.deliver_run(from));
     }
 
-    /// Where command `title`'s last run is.
-    pub(crate) fn run_state(&self, title: &str) -> RunState {
-        self.runs.borrow().get(title).cloned().unwrap_or_default()
+    /// Where the last run of `command`, a panel or a tool, is.
+    pub(crate) fn run_state(&self, command: &Owner) -> RunState {
+        self.runs.borrow().get(command).cloned().unwrap_or_default()
     }
 
-    /// Notes that the frame hook has done the answer of `title`'s run, or
+    /// Notes that the frame hook has done the answer of `from`'s run, or
     /// why it failed.
-    pub(crate) fn run_answered(&self, title: &str, failed: Option<String>) {
-        let state = failed.map_or(RunState::Made, RunState::Failed);
-        self.runs.borrow_mut().insert(title.to_owned(), state);
+    pub(crate) fn run_answered(&self, from: &Caller, failed: Option<String>) {
+        self.set_run(from, failed.map_or(RunState::Made, RunState::Failed));
     }
 
-    /// Tells section `panel` where the drag of one of its handles took it,
-    /// and sends what it asks for to the frame hook; `title` tags a
-    /// failure.
-    pub(crate) fn ask_handle_moved(&self, title: &str, panel: &str, drag: HandleDrag) {
+    fn set_run(&self, from: &Caller, state: RunState) {
+        if let Some(command) = &from.owner {
+            self.runs.borrow_mut().insert(command.clone(), state);
+        }
+    }
+
+    /// Tells section `panel`, `from`, where the drag of one of its handles
+    /// took it, and sends what it asks for to the frame hook.
+    pub(crate) fn ask_handle_moved(&self, from: &Caller, panel: &str, drag: HandleDrag) {
         let panel = panel.to_owned();
         let call = move |Running {
                              store, sections, ..
@@ -138,13 +141,13 @@ impl Instance {
                 },
             )
         };
-        self.call_editing(call, self.answers.deliver(title, false));
+        self.call_editing(call, self.answers.deliver(from, false));
     }
 
-    /// Tells panel `panel` what the user did, and sends the answer to the
-    /// frame hook; `title` tags a failure.
-    pub(crate) fn ask_update(&self, title: &str, panel: &str, event: &Event) {
-        self.update(panel, event, self.answers.deliver(title, false));
+    /// Tells panel `panel`, `from`, what the user did, and sends the answer
+    /// to the frame hook.
+    pub(crate) fn ask_update(&self, from: &Caller, panel: &str, event: &Event) {
+        self.update(panel, event, self.answers.deliver(from, false));
     }
 
     /// Asks for panel `panel`'s widgets, or why they can't be shown.

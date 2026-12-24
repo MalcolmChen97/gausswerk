@@ -34,7 +34,7 @@ use crate::host::State;
 use crate::job::JobRequest;
 use crate::requests::Answered;
 use crate::seen::Seen;
-use crate::{Action, CallError, Instance, app_control, edit, job};
+use crate::{Action, CallError, Instance, Owner, app_control, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
 /// the host while it ran.
@@ -93,12 +93,46 @@ impl Reply {
     }
 }
 
+/// Whose call it was.
+#[derive(Clone, Debug)]
+pub(crate) struct Caller {
+    /// The panel or tool, which what's kept for it (a preview, a run) goes
+    /// by: a tool, a panel and a menu item may share a name. `None` for a
+    /// menu item, for which nothing is kept.
+    pub owner: Option<Owner>,
+    /// A menu item's label, a panel's title or a tool's name: it tags a
+    /// failure, and names the undo step of a `one_step` answer.
+    pub name: String,
+}
+
+impl Caller {
+    pub(crate) fn menu_item(label: &str) -> Self {
+        Self {
+            owner: None,
+            name: label.to_owned(),
+        }
+    }
+
+    /// The panel or tool `owner`, called `name`.
+    pub(crate) fn of(owner: &Owner, name: &str) -> Self {
+        Self {
+            owner: Some(owner.clone()),
+            name: name.to_owned(),
+        }
+    }
+
+    /// The panel's id, if it's one.
+    pub(crate) fn panel_id(&self) -> Option<&str> {
+        match &self.owner {
+            Some(Owner::Panel(id)) => Some(id),
+            _ => None,
+        }
+    }
+}
+
 /// An answer for the frame hook to do.
 pub(crate) struct Answer {
-    /// Whose call it was (a menu item's label, a panel's title, a tool's
-    /// name), to tag a failure it reports, and to name the undo
-    /// step of a `one_step` answer.
-    pub from: String,
+    pub from: Caller,
     pub reply: Result<Reply, CallError>,
     /// Its edits and selections are made as one undo step, as a tool's
     /// hits are.
@@ -135,27 +169,27 @@ impl Answers {
     /// plugin's thread.
     pub(crate) fn deliver(
         &self,
-        from: &str,
+        from: &Caller,
         one_step: bool,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
         self.deliver_as(from, one_step, false)
     }
 
-    /// As [`Self::deliver`], for command `title`'s run.
+    /// As [`Self::deliver`], for the run of the command `from`.
     pub(crate) fn deliver_run(
         &self,
-        title: &str,
+        from: &Caller,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
-        self.deliver_as(title, false, true)
+        self.deliver_as(from, false, true)
     }
 
     fn deliver_as(
         &self,
-        from: &str,
+        from: &Caller,
         one_step: bool,
         run: bool,
     ) -> impl FnOnce(Result<Reply, CallError>) + Send + 'static {
-        let (send, from) = (self.send.clone(), from.to_owned());
+        let (send, from) = (self.send.clone(), from.clone());
         move |reply| {
             // Dropped if the instance has gone meanwhile.
             let _ = send.send(Answer {
@@ -274,23 +308,24 @@ impl Instance {
         // the document as those before it left it.
         let doc = ctx.document();
         while let Some(answer) = self.next_answer(ui, ctx) {
+            let from = &answer.from;
             if answer.run {
                 let failed = answer.reply.as_ref().err();
                 // As the app words a command's failed job.
                 let failed =
-                    failed.map(|e| format!("{} failed; nothing was changed. {e}", answer.from));
+                    failed.map(|e| format!("{} failed; nothing was changed. {e}", from.name));
                 if let Some(why) = &failed {
                     ctx.notify(Notice::Error, why.clone());
                 }
-                self.run_answered(&answer.from, failed);
+                self.run_answered(from, failed);
             }
             match answer.reply {
                 Ok(reply) if !reply.is_for(doc) => {
-                    log::info!("{}: dropped an answer for a closed document", answer.from);
+                    log::info!("{}: dropped an answer for a closed document", from.name);
                 }
                 Ok(mut reply) if answer.one_step => {
-                    self.hear_preview(&answer.from, &mut reply);
-                    self.keep_tint(&answer.from, doc, &mut reply.actions);
+                    self.hear_preview(from, &mut reply);
+                    self.keep_tint(Some(from), doc, &mut reply.actions);
                     let Reply {
                         actions,
                         edits,
@@ -298,7 +333,7 @@ impl Instance {
                         base,
                         ..
                     } = reply;
-                    let done = edit::outcome(&answer.from, actions, edits);
+                    let done = edit::outcome(&from.name, actions, edits);
                     if let Some(edit) = done.edit {
                         self.make(edit, base, ctx);
                     }
@@ -315,32 +350,32 @@ impl Instance {
                     }
                 }
                 Ok(mut reply) => {
-                    self.hear_preview(&answer.from, &mut reply);
-                    self.keep_tint(&answer.from, doc, &mut reply.actions);
+                    self.hear_preview(from, &mut reply);
+                    self.keep_tint(Some(from), doc, &mut reply.actions);
                     // Asked for by the frame hook, after the answers.
-                    self.keep_asks(&answer.from, &mut reply);
+                    self.keep_asks(from, &mut reply);
                     // Set by the panel, next frame.
-                    if self.keep_panel_colors(&answer.from, &mut reply) {
+                    if self.keep_panel_colors(from, &mut reply) {
                         ui.request_repaint();
                     }
-                    if self.finish(&answer.from, reply, ctx) {
+                    if self.finish(from, reply, ctx) {
                         break;
                     }
                 }
                 Err(_) if answer.run => {}
-                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
+                Err(e) => ctx.say(format!("{}: {e}", from.name)),
             }
         }
         // After the edits, so that framing the selection frames what a call
         // before it selected.
-        while let Some(answer) = self.shows.next() {
-            match answer.reply {
+        while let Some(Answer { from, reply, .. }) = self.shows.next() {
+            match reply {
                 Ok(mut reply) if reply.is_for(doc) => {
-                    self.keep_tint(&answer.from, doc, &mut reply.actions);
-                    self.finish(&answer.from, reply, ctx);
+                    self.keep_tint(Some(&from), doc, &mut reply.actions);
+                    self.finish(&from, reply, ctx);
                 }
-                Ok(_) => log::info!("{}: dropped an answer for a closed document", answer.from),
-                Err(e) => ctx.say(format!("{}: {e}", answer.from)),
+                Ok(_) => log::info!("{}: dropped an answer for a closed document", from.name),
+                Err(e) => ctx.say(format!("{}: {e}", from.name)),
             }
         }
     }
@@ -371,8 +406,8 @@ impl Instance {
 pub(crate) struct WasmFrameHook {
     instance: Rc<Instance>,
     /// What it asked the app for and waits for: the id the app knows, the
-    /// one the plugin knows, and the caller's name.
-    asked: Vec<(RequestId, u64, String)>,
+    /// one the plugin knows, and the caller.
+    asked: Vec<(RequestId, u64, Caller)>,
     /// The GPU work finished jobs handed back, to do once edits can be
     /// made.
     gpu: Vec<Action>,
@@ -405,7 +440,7 @@ impl WasmFrameHook {
         }
         if ctx.can_edit() {
             // A job's are nobody's in particular: its tint stays.
-            (self.instance).keep_tint("", ctx.document(), &mut self.gpu);
+            (self.instance).keep_tint(None, ctx.document(), &mut self.gpu);
             for action in self.gpu.drain(..) {
                 self.instance.apply_gpu(action, ctx);
             }
@@ -445,7 +480,7 @@ impl FrameHook for WasmFrameHook {
         let instance = &self.instance;
         instance.do_answers(ui, ctx);
         let previews = &instance.previews;
-        instance.tint.show(ctx, |title| previews.is_shown(title));
+        instance.tint.show(ctx, |panel| previews.is_shown(panel));
         previews.show_panels(ctx);
         // After the answers, which may have set the view: this frame's calls
         // are sent with it.

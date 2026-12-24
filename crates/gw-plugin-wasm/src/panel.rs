@@ -19,7 +19,7 @@ use gw_plugin_api::{
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
-use crate::answer::Asking;
+use crate::answer::{Asking, Caller};
 use crate::registry::{Keywords, PanelSpec};
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
 use crate::widget::{Images, Row, Widget, draw};
@@ -49,6 +49,8 @@ type OverlayKey = (Key, egui::Color32);
 /// One of a component's panels.
 pub(crate) struct WasmPanel {
     id: String,
+    /// `id`, as what the instance keeps for it goes by.
+    owner: Owner,
     title: String,
     description: String,
     help: String,
@@ -98,9 +100,9 @@ impl WasmPanel {
     /// `title` is the panel's (made unique by the caller), not necessarily
     /// the plugin's.
     pub(crate) fn new(info: &PanelSpec, title: String, instance: Rc<Instance>) -> Self {
-        instance.panel_titles.borrow_mut().insert(title.clone());
         Self {
             id: info.id.clone(),
+            owner: Owner::Panel(info.id.clone()),
             title,
             description: info.description.clone(),
             help: info.help.clone(),
@@ -126,12 +128,17 @@ impl WasmPanel {
         }
     }
 
+    /// It, as the calls it makes name it.
+    fn caller(&self) -> Caller {
+        Caller::of(&self.owner, &self.title)
+    }
+
     /// Sets the colors the plugin's calls for the panel set
     /// ([`Instance::keep_panel_colors`]) with the panel's context, so the
     /// app keeps them while it's open, and sets them again when it opens
     /// after the app dropped them. Another's colors replace them for good.
     fn show_colors(&mut self, ctx: &mut EditorContext<'_>) {
-        if let Some(colors) = self.instance.panel_colors.borrow_mut().remove(&self.title) {
+        if let Some(colors) = self.instance.panel_colors.borrow_mut().remove(&self.id) {
             ctx.set_splat_colors(colors.clone());
             self.colors = colors;
             return;
@@ -247,7 +254,7 @@ impl Panel for WasmPanel {
     }
 
     fn reset(&mut self, _ctx: &mut EditorContext<'_>) {
-        self.instance.ask_reset(&self.title, &self.id);
+        self.instance.ask_reset(&self.caller(), &self.id);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -256,7 +263,7 @@ impl Panel for WasmPanel {
             return;
         }
         self.show_colors(ctx);
-        self.instance.previews.panel_shown(&self.title);
+        self.instance.previews.panel_shown(&self.id);
         self.refresh(ui, ctx.document());
         self.refresh_action(ctx.document());
         // Collected while drawing and sent afterwards: drawing borrows the
@@ -267,7 +274,7 @@ impl Panel for WasmPanel {
                 // Events may ask for edits, which can't be made while one is
                 // under way.
                 let images = &self.images;
-                let hears = self.instance.previews.hears(&self.title, ctx);
+                let hears = self.instance.previews.hears(&self.owner, ctx);
                 let why_not = ctx.why_no_edit().filter(|_| !hears);
                 let shown = ui.add_enabled_ui(why_not.is_none(), |ui| {
                     draw(ui, widgets, images, &mut events);
@@ -286,7 +293,7 @@ impl Panel for WasmPanel {
         // Their edits are made by the plugin's frame hook, later in the
         // frame.
         for event in &events {
-            self.instance.ask_update(&self.title, &self.id, event);
+            self.instance.ask_update(&self.caller(), &self.id, event);
         }
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
@@ -318,11 +325,11 @@ impl Panel for WasmPanel {
     }
 
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
-        self.instance.ask_run(&self.title, &self.id);
+        self.instance.ask_run(&self.caller(), &self.id);
     }
 
     fn run_state(&self) -> RunState {
-        self.instance.run_state(&self.title)
+        self.instance.run_state(&self.owner)
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {
@@ -361,7 +368,7 @@ impl Panel for WasmPanel {
             return false;
         }
         // Closed too: its handles show then.
-        self.instance.previews.panel_shown(&self.title);
+        self.instance.previews.panel_shown(&self.id);
         let (pointer, pressed, down) = ctx.ui().input(|i| {
             (
                 i.pointer.latest_pos(),
@@ -373,7 +380,7 @@ impl Panel for WasmPanel {
         let (view, rect) = (ctx.view(), ctx.response().rect);
         let Some((id, from)) = self.dragging else {
             // Edits held back (a job runs): the handles show, but don't move.
-            let hears = self.instance.previews.hears(&self.title, ctx);
+            let hears = self.instance.previews.hears(&self.owner, ctx);
             if !hears || !ctx.response().hovered() {
                 return false;
             }
@@ -391,7 +398,8 @@ impl Panel for WasmPanel {
                     started: true,
                     done: false,
                 };
-                self.instance.ask_handle_moved(&self.title, &self.id, drag);
+                self.instance
+                    .ask_handle_moved(&self.caller(), &self.id, drag);
             }
             return true;
         };
@@ -407,7 +415,8 @@ impl Panel for WasmPanel {
                 started: false,
                 done,
             };
-            self.instance.ask_handle_moved(&self.title, &self.id, drag);
+            self.instance
+                .ask_handle_moved(&self.caller(), &self.id, drag);
         }
         if done {
             self.dragging = None;
@@ -421,9 +430,7 @@ impl Panel for WasmPanel {
     }
 
     fn save_settings(&self) -> Option<String> {
-        let saved = self
-            .instance
-            .saved_settings(&Owner::Panel(self.id.clone()))?;
+        let saved = self.instance.saved_settings(&self.owner)?;
         kept_settings(saved, &self.title)
     }
 

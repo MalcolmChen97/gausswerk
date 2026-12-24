@@ -7,7 +7,7 @@ use gw_plugin_api::gw_core::{Base, Document};
 
 use super::{CallError, Instance, NO_TOOLS, Running, ToolCall, discard, lending, marks_of};
 use crate::allowing_tool;
-use crate::answer::{Pending, Reply};
+use crate::answer::{Caller, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::tools;
 use crate::bindings::gausswerk::plugin::viewport::InputKind;
 use crate::engine::{Resource, Store};
@@ -254,9 +254,9 @@ impl Instance {
         )
     }
 
-    /// Hands tool `tool` (named `name`) a stroke's hits; the frame hook
-    /// makes what it asks for, as one undo step.
-    pub(crate) fn ask_hits(&self, name: &str, tool: &str, hits: crate::tool::Hits) {
+    /// Hands tool `tool`, `from`, a stroke's hits; the frame hook makes what
+    /// it asks for, as one undo step.
+    pub(crate) fn ask_hits(&self, from: &Caller, tool: &str, hits: crate::tool::Hits) {
         self.changed();
         let tool = tool.to_owned();
         let call = move |running: &mut Running, doc| {
@@ -285,7 +285,7 @@ impl Instance {
                 base,
             }))
         };
-        let deliver = self.answers.deliver(name, true);
+        let deliver = self.answers.deliver(from, true);
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };

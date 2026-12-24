@@ -595,7 +595,6 @@ impl Prepared {
                 hook_asks: RefCell::default(),
                 watching: RefCell::default(),
                 after_jobs: crate::job::AfterJobs::new(),
-                panel_titles: RefCell::default(),
                 runs: RefCell::default(),
                 panel_colors: RefCell::default(),
                 step_key: Cell::default(),

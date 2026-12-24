@@ -9,6 +9,7 @@ use std::sync::Arc;
 use gw_plugin_api::gw_core::Document;
 use gw_plugin_api::{EditorContext, FaceTint};
 
+use crate::answer::Caller;
 use crate::{Action, Instance};
 
 /// A plugin's tint: its last, whichever call asked for it.
@@ -19,7 +20,7 @@ pub(crate) struct Tint {
 
 struct Kept {
     tint: Arc<FaceTint>,
-    /// The title of the panel whose call asked for it, which it's shown
+    /// The id of the panel whose call asked for it, which it's shown
     /// with; none shows it until it's set again.
     panel: Option<String>,
     /// The document (its id) it's of.
@@ -27,17 +28,21 @@ struct Kept {
 }
 
 impl Instance {
-    /// Takes the tints out of `actions`, asked for by a call of `from`'s: the
-    /// last counts.
-    pub(crate) fn keep_tint(&self, from: &str, doc: &Document, actions: &mut Vec<Action>) {
+    /// Takes the tints out of `actions`, asked for by a call of `from`'s, or
+    /// by a job: the last counts.
+    pub(crate) fn keep_tint(
+        &self,
+        from: Option<&Caller>,
+        doc: &Document,
+        actions: &mut Vec<Action>,
+    ) {
         actions.retain_mut(|action| {
             let Action::SetFaceTint(asked) = action else {
                 return true;
             };
-            let panels = self.panel_titles.borrow();
             *self.tint.kept.borrow_mut() = asked.take().map(|tint| Kept {
                 tint: Arc::new(tint),
-                panel: panels.contains(from).then(|| from.to_owned()),
+                panel: from.and_then(Caller::panel_id).map(str::to_owned),
                 document: doc.id().0,
             });
             false

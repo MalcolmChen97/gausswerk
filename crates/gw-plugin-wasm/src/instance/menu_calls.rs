@@ -1,6 +1,7 @@
 //! The calls menu items make.
 
 use super::{Instance, Reply, Running};
+use crate::answer::Caller;
 use crate::{CallError, allowing, allowing_shows};
 
 impl Instance {
@@ -43,6 +44,11 @@ impl Instance {
             true => &self.shows,
             false => &self.answers,
         };
-        self.run_menu_item(id, view_only, pasted, answers.deliver(label, false));
+        self.run_menu_item(
+            id,
+            view_only,
+            pasted,
+            answers.deliver(&Caller::menu_item(label), false),
+        );
     }
 }

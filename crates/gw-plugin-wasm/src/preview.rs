@@ -24,25 +24,23 @@ use std::sync::Arc;
 use gw_plugin_api::gw_core::{Base, Document, Edit, Preview, SelectionShape, ShaderFilter};
 use gw_plugin_api::{EditorContext, SelectionStep, StepKey};
 
-use crate::answer::Reply;
+use crate::answer::{Caller, Reply};
 use crate::app_control::Request;
 use crate::edit::{Labeled, Shown, ShownFilter, What};
-use crate::{Action, shader_parts};
+use crate::{Action, Owner, shader_parts};
 
-/// A plugin's previews, by whose they are: a tool's name or a panel's title,
-/// as its answers have it (`Answer::from`).
+/// A plugin's previews, by whose they are.
 #[derive(Default)]
 pub(crate) struct Previews {
-    kept: RefCell<BTreeMap<String, Kept>>,
-    /// The panels shown this frame.
+    kept: RefCell<BTreeMap<Owner, Kept>>,
+    /// The panels shown this frame, by their ids.
     panels: RefCell<BTreeSet<String>>,
-    /// The plugin's tools, and the one of them that's active.
-    tools: RefCell<BTreeSet<String>>,
-    tool: RefCell<Option<String>>,
+    /// The plugin's tool that's active, if one is.
+    tool: RefCell<Option<Owner>>,
     /// Whose filter's preview was asked for last frame, so its stroke is
     /// under way, and whose this frame.
-    selecting: RefCell<Option<String>>,
-    asked: RefCell<Option<String>>,
+    selecting: RefCell<Option<Owner>>,
+    asked: RefCell<Option<Owner>>,
     /// A selection by a filter was asked for this frame: the app takes one
     /// step a frame, so a preview would replace it.
     selected: Cell<bool>,
@@ -87,7 +85,11 @@ impl Previews {
     ///
     /// One opened for a tool that was left since (in `answered`, whenever the
     /// answer came) isn't kept: the tool would show it when it's picked again.
-    pub(crate) fn hear(&self, from: &str, reply: &mut Reply, key: impl Fn(u64) -> StepKey) {
+    pub(crate) fn hear(&self, from: &Caller, reply: &mut Reply, key: impl Fn(u64) -> StepKey) {
+        // A menu item's call opens none.
+        let Some(from) = &from.owner else {
+            return;
+        };
         let moves = |r: &Request| matches!(r, Request::CommitTransform(..));
         let selects = |a: &Action| matches!(a, Action::SelectByFilter { .. });
         let changes = !reply.edits.is_empty()
@@ -118,51 +120,40 @@ impl Previews {
             base: reply.base,
             fits: None,
         };
-        self.kept.borrow_mut().insert(from.to_owned(), preview);
+        self.kept.borrow_mut().insert(from.clone(), preview);
     }
 
-    /// Whether `from` is the active tool or, as only those of tools and
-    /// panels open previews, a panel.
-    fn can_show(&self, from: &str) -> bool {
-        self.tool.borrow().as_deref() == Some(from) || !self.tools.borrow().contains(from)
+    /// Whether `from` is the active tool or a panel.
+    fn can_show(&self, from: &Owner) -> bool {
+        matches!(from, Owner::Panel(_)) || self.tool.borrow().as_ref() == Some(from)
     }
 
     /// Whether `from` has a preview.
-    pub(crate) fn has(&self, from: &str) -> bool {
+    pub(crate) fn has(&self, from: &Owner) -> bool {
         self.kept.borrow().contains_key(from)
     }
 
     /// Ends `from`'s preview, if it has one.
-    pub(crate) fn end(&self, from: &str) {
+    pub(crate) fn end(&self, from: &Owner) {
         self.kept.borrow_mut().remove(from);
     }
 
-    /// Notes that the plugin has a tool `name`.
-    pub(crate) fn add_tool(&self, name: &str) {
-        self.tools.borrow_mut().insert(name.to_owned());
-    }
-
-    /// Whether `from` is one of the plugin's tools.
-    pub(crate) fn is_tool(&self, from: &str) -> bool {
-        self.tools.borrow().contains(from)
-    }
-
-    /// Notes that tool `name` is the active one.
-    pub(crate) fn tool_active(&self, name: &str) {
-        let mut tool = self.tool.borrow_mut();
-        if tool.as_deref() != Some(name) {
-            *tool = Some(name.to_owned());
+    /// Notes that `tool` is the active one.
+    pub(crate) fn tool_active(&self, tool: &Owner) {
+        let mut active = self.tool.borrow_mut();
+        if active.as_ref() != Some(tool) {
+            *active = Some(tool.clone());
         }
     }
 
-    /// Notes that tool `name` was left, which ends its preview.
-    pub(crate) fn tool_left(&self, name: &str) {
-        self.tool.borrow_mut().take_if(|tool| tool == name);
-        self.end(name);
+    /// Notes that `tool` was left, which ends its preview.
+    pub(crate) fn tool_left(&self, tool: &Owner) {
+        self.tool.borrow_mut().take_if(|active| active == tool);
+        self.end(tool);
     }
 
     /// Whose filter's preview keeps edits from being made now, if one does.
-    pub(crate) fn selecting(&self) -> Option<String> {
+    pub(crate) fn selecting(&self) -> Option<Owner> {
         // Finished this frame, it's the app's to read back.
         let under_way = !self.selected.get();
         self.selecting.borrow().clone().filter(|_| under_way)
@@ -170,8 +161,8 @@ impl Previews {
 
     /// Whether `from` can be told what the user does: edits can be made, or
     /// what keeps them from it is the filter it previews.
-    pub(crate) fn hears(&self, from: &str, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() || self.selecting().is_some_and(|by| by == from)
+    pub(crate) fn hears(&self, from: &Owner, ctx: &EditorContext<'_>) -> bool {
+        ctx.can_edit() || self.selecting().is_some_and(|by| by == *from)
     }
 
     /// Notes that a selection by a filter was asked for.
@@ -187,7 +178,7 @@ impl Previews {
 
     /// Asks for `from`'s preview this frame, if it has one that still fits
     /// the document; one that doesn't is dropped.
-    pub(crate) fn show(&self, from: &str, ctx: &mut EditorContext<'_>) {
+    pub(crate) fn show(&self, from: &Owner, ctx: &mut EditorContext<'_>) {
         let mut all = self.kept.borrow_mut();
         let Some(kept) = all.get_mut(from) else {
             return;
@@ -207,20 +198,20 @@ impl Previews {
             What::Filter(_) if self.selected.get() || !self.hears(from, ctx) => {}
             What::Filter(filter) => {
                 ctx.select(preview_step(filter, kept.replaces));
-                *self.asked.borrow_mut() = Some(from.to_owned());
+                *self.asked.borrow_mut() = Some(from.clone());
             }
         }
     }
 
-    /// Notes that panel `title` is shown this frame, for
+    /// Notes that panel `id` is shown this frame, for
     /// [`Self::show_panels`].
-    pub(crate) fn panel_shown(&self, title: &str) {
-        self.panels.borrow_mut().insert(title.to_owned());
+    pub(crate) fn panel_shown(&self, id: &str) {
+        self.panels.borrow_mut().insert(id.to_owned());
     }
 
-    /// Whether panel `title` is shown this frame, until [`Self::show_panels`].
-    pub(crate) fn is_shown(&self, title: &str) -> bool {
-        self.panels.borrow().contains(title)
+    /// Whether panel `id` is shown this frame, until [`Self::show_panels`].
+    pub(crate) fn is_shown(&self, id: &str) -> bool {
+        self.panels.borrow().contains(id)
     }
 
     /// Asks for the previews of the panels shown this frame. From the frame
@@ -232,11 +223,12 @@ impl Previews {
     /// would keep the scene from being edited as soon as the panel opened.
     pub(crate) fn show_panels(&self, ctx: &mut EditorContext<'_>) {
         let shown = std::mem::take(&mut *self.panels.borrow_mut());
-        self.kept.borrow_mut().retain(|from, kept| {
-            matches!(kept.what, What::Edits(_)) || self.is_tool(from) || shown.contains(from)
+        self.kept.borrow_mut().retain(|from, kept| match from {
+            Owner::Panel(id) => matches!(kept.what, What::Edits(_)) || shown.contains(id),
+            Owner::Tool(_) => true,
         });
-        for title in shown {
-            self.show(&title, ctx);
+        for id in shown {
+            self.show(&Owner::Panel(id), ctx);
         }
     }
 }
@@ -289,18 +281,42 @@ mod tests {
     fn a_preview_for_a_tool_left_since_isnt_kept() {
         let doc = Document::new(SplatCloud::with_capacity(0, 0), "test");
         let previews = Previews::default();
-        previews.add_tool("Fit");
-        let hear = |from| previews.hear(from, &mut hiding(&doc, None), |_| StepKey::new());
-        previews.tool_active("Fit");
-        hear("Fit");
-        assert!(previews.has("Fit"));
-        previews.tool_left("Fit");
-        assert!(!previews.has("Fit"));
-        hear("Fit");
-        assert!(!previews.has("Fit"));
+        let hear = |from: &Owner| {
+            let from = Caller::of(from, "Fit");
+            previews.hear(&from, &mut hiding(&doc, None), |_| StepKey::new());
+        };
+        let tool = Owner::Tool("fit".into());
+        previews.tool_active(&tool);
+        hear(&tool);
+        assert!(previews.has(&tool));
+        previews.tool_left(&tool);
+        assert!(!previews.has(&tool));
+        hear(&tool);
+        assert!(!previews.has(&tool));
         // A panel's waits for it to open.
-        hear("Panel");
-        assert!(previews.has("Panel"));
+        let panel = Owner::Panel("panel".into());
+        hear(&panel);
+        assert!(previews.has(&panel));
+    }
+
+    /// A panel and a tool may have one id and one name: each has a preview of
+    /// its own, which the other's calls and leaving the tool don't end.
+    #[test]
+    fn a_tool_and_a_panel_of_one_name_have_a_preview_each() {
+        let doc = Document::new(SplatCloud::with_capacity(0, 0), "test");
+        let previews = Previews::default();
+        let hear = |from: &Owner| {
+            let from = Caller::of(from, "Fit");
+            previews.hear(&from, &mut hiding(&doc, None), |_| StepKey::new());
+        };
+        let (tool, panel) = (Owner::Tool("fit".into()), Owner::Panel("fit".into()));
+        // The tool isn't active, which is nothing to the panel.
+        hear(&panel);
+        assert!(previews.has(&panel) && !previews.has(&tool));
+        previews.tool_active(&tool);
+        hear(&tool);
+        previews.tool_left(&tool);
+        assert!(previews.has(&panel) && !previews.has(&tool));
     }
 
     /// Edits shown in place of a step take it back, with an edit of their own
@@ -311,8 +327,9 @@ mod tests {
         let previews = Previews::default();
         let mut reply = hiding(&doc, Some(7));
         assert!(reply.needs_edits());
-        previews.hear("Panel", &mut reply, |_| StepKey::new());
-        assert!(previews.has("Panel"));
+        let panel = Owner::Panel("panel".into());
+        previews.hear(&Caller::of(&panel, "Panel"), &mut reply, |_| StepKey::new());
+        assert!(previews.has(&panel));
         let [back] = &reply.edits[..] else {
             panic!("one edit, not {:?}", reply.edits);
         };

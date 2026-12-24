@@ -3,7 +3,7 @@
 //! template a fresh instance is started from for formats and jobs.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 #[cfg(not(wcmp))]
 use std::time::Duration;
@@ -17,7 +17,7 @@ use wasmtime::StoreLimitsBuilder;
 #[cfg(not(wcmp))]
 use wasmtime::component::InstancePre;
 
-use crate::answer::{Answer, Asking, Pending, Reply};
+use crate::answer::{Answer, Asking, Caller, Pending, Reply};
 #[cfg(not(wcmp))]
 use crate::bindings::exports::gausswerk::plugin::formats;
 #[cfg(not(wcmp))]
@@ -31,7 +31,7 @@ use crate::deadline;
 use crate::edit::Labeled;
 use crate::engine::{HostResult, Resource, ResourceTable, Store};
 use crate::host::{Lent, LentDocument, State};
-use crate::registry::{Change, Looks, MenuLook, ToolLook, ToolSpec};
+use crate::registry::{Change, Looks, MenuLook, ToolLook};
 use crate::seen::Seen;
 #[cfg(not(wcmp))]
 use crate::ticks;
@@ -238,8 +238,8 @@ pub(crate) struct Instance {
     /// Its view-only menu items' answers, done also while edits can't be made.
     pub(crate) shows: crate::answer::Answers,
     /// The answers still to come to a tool's calls when it was
-    /// deactivated, and its name: the frame hook makes their edits.
-    pub(crate) left: RefCell<Vec<(String, Pending<crate::tool::ToolAnswer>)>>,
+    /// deactivated, and which: the frame hook makes their edits.
+    pub(crate) left: RefCell<Vec<(Caller, Pending<crate::tool::ToolAnswer>)>>,
     /// Its panels and tools, whose settings are kept.
     pub(crate) owners: Vec<Owner>,
     /// Their settings, asked for again after each change.
@@ -265,22 +265,19 @@ pub(crate) struct Instance {
     /// are (to tag a failure) and the ids the plugin was given. Through the
     /// hook, whose frame comes whether or not a panel is shown or a tool
     /// active (see `requests.rs`).
-    pub(crate) hook_asks: RefCell<Vec<(String, u64, gw_plugin_api::Request)>>,
+    pub(crate) hook_asks: RefCell<Vec<(Caller, u64, gw_plugin_api::Request)>>,
     /// The jobs whose ends the plugin asked to hear, for the frame hook to
-    /// ask the app for: the id the plugin was given, the job's name and
-    /// its handle.
-    pub(crate) watching: RefCell<Vec<(u64, String, JobHandle)>>,
+    /// ask the app for: the id the plugin was given, whose call started it
+    /// and its handle.
+    pub(crate) watching: RefCell<Vec<(u64, Caller, JobHandle)>>,
     /// Their settings as last answered, for the app to save.
     pub(crate) saved: RefCell<BTreeMap<Owner, String>>,
-    /// Its panels' titles ([`crate::panel::WasmPanel`]): the colors a call made
-    /// for one sets (an event's, an answer's to what it asked) are the
-    /// panel's (`panel_colors`).
-    pub(crate) panel_titles: RefCell<BTreeSet<String>>,
-    /// Where the last run of each command panel is, by its title: none
+    /// Where the last run of each command, a panel or a tool, is: none
     /// before its first.
-    pub(crate) runs: RefCell<BTreeMap<String, RunState>>,
-    /// The colors (`set-splat-colors`) its panels' calls set, by the
-    /// panel's title, for the panel to set with its own context: the app
+    pub(crate) runs: RefCell<BTreeMap<Owner, RunState>>,
+    /// The colors (`set-splat-colors`) its panels' calls set (an event's,
+    /// an answer's to what one asked), by the
+    /// panel's id, for the panel to set with its own context: the app
     /// keeps a panel's colors only while it's open, and tells them by the
     /// context they're set with. Set by the frame hook, the hook's would
     /// stay.
@@ -524,8 +521,8 @@ impl Instance {
     /// Tells the plugin the answer to its request `id`, which `from`'s
     /// call made, and sends what it asks for to the frame hook. It may open a
     /// preview if `from` is a tool or a panel, whose it is then.
-    pub(crate) fn ask_answered(&self, from: &str, id: u64, answer: crate::requests::Answered) {
-        let may_preview = self.previews.is_tool(from) || self.panel_titles.borrow().contains(from);
+    pub(crate) fn ask_answered(&self, from: &Caller, id: u64, answer: crate::requests::Answered) {
+        let may_preview = from.owner.is_some();
         let call = move |running: &mut Running, doc| {
             let Running {
                 store, answering, ..
@@ -548,10 +545,10 @@ impl Instance {
     /// Takes the colors `reply` sets out of it if `from` is one of the
     /// plugin's panels, for that panel to set (`panel_colors`); says
     /// whether it took any.
-    pub(crate) fn keep_panel_colors(&self, from: &str, reply: &mut Reply) -> bool {
-        if !self.panel_titles.borrow().contains(from) {
+    pub(crate) fn keep_panel_colors(&self, from: &Caller, reply: &mut Reply) -> bool {
+        let Some(panel) = from.panel_id() else {
             return false;
-        }
+        };
         let (colors, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut reply.actions)
             .into_iter()
             .partition(|action| matches!(action, Action::SetSplatColors(_)));
@@ -560,7 +557,7 @@ impl Instance {
         let took = !colors.is_empty();
         for action in colors {
             if let Action::SetSplatColors(shader) = action {
-                kept.insert(from.to_owned(), shader.map(shader_colors));
+                kept.insert(panel.to_owned(), shader.map(shader_colors));
             }
         }
         took
@@ -568,17 +565,17 @@ impl Instance {
 
     /// Keeps the requests `reply` made, for the frame hook to ask for,
     /// `from`'s; dropped if the plugin doesn't take answers.
-    pub(crate) fn keep_asks(&self, from: &str, reply: &mut Reply) {
+    pub(crate) fn keep_asks(&self, from: &Caller, reply: &mut Reply) {
         let asks = std::mem::take(&mut reply.asks);
         if self.takes_answers {
-            let asks = asks.into_iter().map(|(id, r)| (from.to_owned(), id, r));
+            let asks = asks.into_iter().map(|(id, r)| (from.clone(), id, r));
             self.hook_asks.borrow_mut().extend(asks);
         }
     }
 
     /// Takes what `reply`, to a call of `from`'s, says of its preview
     /// ([`crate::preview::Previews::hear`]).
-    pub(crate) fn hear_preview(&self, from: &str, reply: &mut Reply) {
+    pub(crate) fn hear_preview(&self, from: &Caller, reply: &mut Reply) {
         self.previews.hear(from, reply, |key| self.step_key(key));
     }
 
@@ -635,7 +632,7 @@ impl Instance {
     /// then its GPU work and status, then what it asked of the app, then
     /// the job it started, if any; and says whether it started one. Its
     /// edits are made after those asked for earlier in the frame.
-    pub(crate) fn finish(&self, from: &str, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
+    pub(crate) fn finish(&self, from: &Caller, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
         let Reply {
             actions,
             edits,
@@ -663,9 +660,7 @@ impl Instance {
             // Asked for by the frame hook, which hears it whoever started
             // the job.
             if let Some(id) = ended {
-                self.watching
-                    .borrow_mut()
-                    .push((id, from.to_owned(), handle));
+                self.watching.borrow_mut().push((id, from.clone(), handle));
             }
         }
         started
@@ -710,17 +705,17 @@ impl Instance {
         );
     }
 
-    /// Tells tool `spec` it was deactivated: what it holds lands then, as
-    /// one undo step named after it, made by the frame hook.
-    pub(crate) fn deactivate(&self, spec: &ToolSpec) {
-        let tool = spec.id.clone();
+    /// Tells tool `tool`, `from`, it was deactivated: what it holds lands
+    /// then, as one undo step named after it, made by the frame hook.
+    pub(crate) fn deactivate(&self, from: &Caller, tool: &str) {
+        let tool = tool.to_owned();
         let call = move |Running { store, tools, .. }: &mut Running, doc| {
             let tools = tools.as_ref().expect(NO_TOOLS);
             allowing(store, |store| {
                 crate::engine::now(tools.call_deactivate(store, &tool, doc))
             })
         };
-        self.call_editing(call, self.answers.deliver(&spec.name, true));
+        self.call_editing(call, self.answers.deliver(from, true));
     }
 
     /// Asks for tool `tool`'s options, or why they can't be shown.
@@ -764,14 +759,14 @@ impl Instance {
         });
     }
 
-    /// Leaves the answers still to come of tool `name`, deactivated, to
+    /// Leaves the answers still to come of the tool `from`, deactivated, to
     /// the frame hook.
     pub(crate) fn leave_answers(
         &self,
-        name: &str,
+        from: &Caller,
         answers: impl IntoIterator<Item = Pending<crate::tool::ToolAnswer>>,
     ) {
-        let left = answers.into_iter().map(|a| (name.to_owned(), a));
+        let left = answers.into_iter().map(|a| (from.clone(), a));
         self.left.borrow_mut().extend(left);
     }
 
@@ -779,7 +774,7 @@ impl Instance {
     /// edits: the rest of what they say (marks, a stroke, picks, a gizmo, a
     /// preview) is for a tool no longer active, and dropped.
     pub(crate) fn adopt_left_answers(&self) {
-        self.left.borrow_mut().retain(|(name, pending)| {
+        self.left.borrow_mut().retain(|(from, pending)| {
             let Some(answer) = pending.try_take() else {
                 return true;
             };
@@ -789,7 +784,7 @@ impl Instance {
                 ..r.reply
             });
             self.answers.send(Answer {
-                from: name.clone(),
+                from: from.clone(),
                 reply: reply.map_err(CallError::Plugin),
                 one_step: false,
                 run: false,
