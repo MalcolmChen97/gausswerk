@@ -20,7 +20,8 @@ fn a_plugins_format_writes_and_reads_files_on_another_thread() {
         let mut data = Vec::new();
         // With the viewport's anti-aliasing filter on, which it says.
         xyz.unwrap().write(document().splats(), true, &mut data)?;
-        let format = format_for(&formats, "points.xyz", &data).expect("found by extension");
+        let data = Arc::new(data);
+        let format = format_for(&formats, "points.xyz", &data).expect("found");
         format.read(&data, &|_| None).map(|read| (data, read))
     })
     .expect("written and read");
@@ -54,7 +55,7 @@ fn a_splat_format_fetches_files_from_its_folder() {
     std::fs::write(dir.join("broken.xyz"), "4 5\n").unwrap();
     let path = dir.join("points.xyz");
     let formats = registry.formats().to_vec();
-    let format = format_for(&formats, "points.xyz", b"").expect("found by extension");
+    let format = format_for(&formats, "points.xyz", &Arc::default()).expect("found by extension");
     let read = |path: Option<&Path>, list: &str| {
         format.read_from(path, Arc::new(list.as_bytes().to_vec()), &|_| None)
     };
@@ -79,6 +80,45 @@ fn a_splat_format_fetches_files_from_its_folder() {
     assert!(nowhere.contains("isn't in a folder"), "{nowhere}");
 }
 
+/// Which of the plugin's formats reads a file, as the app finds it.
+#[test]
+fn a_plugins_formats_say_which_files_are_theirs_by_content() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let formats = FileFormats::of(&registry);
+    let reader = |name: &str, data: &[u8]| {
+        let found = formats.reader_for(name, &Arc::new(data.to_vec()));
+        found.map(|reader| match reader {
+            Reader::Splats(format) => format.name().to_owned(),
+            Reader::Mesh(format) => format.name().to_owned(),
+            Reader::Project(format) => format.name().to_owned(),
+        })
+    };
+    let (points, stl) = (Some("Point list (.xyz)"), Some("STL (ASCII)"));
+    let check = |name: &str, data: &[u8], format: Option<&str>| {
+        assert_eq!(reader(name, data).as_deref(), format, "{name}: {data:?}");
+    };
+    check("a.txt", b"# scanned\n\n1 2 3\n", points);
+    check("a.txt", b"some words\n", None);
+    check("a.txt", b"", None);
+    check("a.txt", b"solid part\n facet normal 0 0 1\n", stl);
+    // A binary STL may start as an ASCII one does: only its name says STL.
+    let binary = [b"solid".as_slice(), &[0; 80]].concat();
+    check("a.txt", &binary, None);
+    check("a.stl", &binary, stl);
+    // Stopped while asked: it doesn't recognize the file, and the others are
+    // asked still.
+    check("a.txt", b"misbehave:sniff", None);
+    check("a.xyz", b"misbehave:sniff", points);
+    check("a.txt", b"misbehave:lists", Some("Misbehaving"));
+    // Asked without the app's sharing the file, too.
+    let xyz = &registry.formats()[0];
+    assert!(xyz.sniff(b"1 2 3\n") && !xyz.sniff(b"solid"));
+}
+
 #[test]
 fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     let limits = Limits {
@@ -101,6 +141,7 @@ fn a_format_that_fails_or_misbehaves_stops_only_that_file() {
     registry.register(plugin);
     let formats = registry.formats().to_vec();
     let read = |name: &str, data: &[u8]| {
+        let data = &Arc::new(data.to_vec());
         let format = format_for(&formats, name, data).expect("a format");
         format.read(data, &|_| None).err().expect("an error")
     };
@@ -144,11 +185,8 @@ fn a_format_over_its_time_limit_fails_once_it_returns_on_wcmp() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let formats = registry.formats().to_vec();
-    let xyz = format_for(
-        &formats, "a.xyz", b"1 2 3
-",
-    )
-    .expect("a format");
+    let points = Arc::new(b"1 2 3\n".to_vec());
+    let xyz = format_for(&formats, "a.xyz", &points).expect("a format");
     for _ in 0..2 {
         let why = xyz
             .read(

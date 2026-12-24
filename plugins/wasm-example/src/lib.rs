@@ -262,6 +262,14 @@ impl Plugin for Example {
         tools::load_tool_settings(tool, saved)
     }
 
+    fn sniff(format: String, file: &Source) -> bool {
+        points::sniff(&format, file)
+    }
+
+    fn sniff_mesh(format: String, file: &Source) -> bool {
+        meshes::sniff_mesh(&format, file)
+    }
+
     fn read(
         format: String,
         file: &Source,

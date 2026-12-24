@@ -33,6 +33,7 @@ pub(super) fn format_spec(
         name,
         extensions,
         magic: Vec::new(),
+        sniffed: false,
         reads,
         writes,
         y_up: true,
@@ -45,6 +46,18 @@ impl HostFormat for State {
             return Ok(Err(ONLY_IN_REGISTER.into()));
         }
         format_of(&mut self.registry.registered, &format)?.magic = bytes;
+        Ok(Ok(()))
+    }
+
+    fn set_sniffed(&mut self, format: Resource<FormatHandle>) -> HostResult {
+        if !self.registry.open {
+            return Ok(Err(ONLY_IN_REGISTER.into()));
+        }
+        let format = format_of(&mut self.registry.registered, &format)?;
+        if !format.reads {
+            return Ok(Err(format!("format {}: doesn't read files", format.id)));
+        }
+        format.sniffed = true;
         Ok(Ok(()))
     }
 

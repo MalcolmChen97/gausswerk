@@ -494,8 +494,8 @@ asks for the same, off by default (glTF splats turn it on). A `ProjectFormat` re
 whole scenes; one that writes is listed under File → Export scene as. Formats run on
 worker threads, so they must be `Send + Sync` (a plain struct is).
 
-The app calls `read_from`, with the file's path, and `write_shared`, whose defaults
-call `read` and `write`: keep them, unless the format reads on a thread that may go on
+The app calls `sniff_shared`, `read_from`, with the file's path, and `write_shared`, whose
+defaults call `sniff`, `read` and `write`: keep them, unless the format reads on a thread that may go on
 after its caller stops waiting, as sandboxed plugins' formats do.
 
 A file is read by a project, mesh or splat format that recognizes its content, in that
@@ -1116,7 +1116,10 @@ ones, or a layer's.
   formats build a scene piece by piece, and both may fetch the files next to the one being
   read (`files.resolve`). Each call runs in a fresh instance of the plugin, which sees nothing kept from
   other calls. A format registered with `set-magic` is picked by its file's first bytes
-  (STL's `solid`), and a mesh format with `set-y-up(false)` writes the scene in its own axes rather than turned to +Y up.
+  (`gwlist`). Where those don't settle it, `set-sniffed` has the plugin's `formats.sniff`
+  or `sniff-mesh` look into the file: a binary STL may start with `solid` as an ASCII one
+  does. With `set-magic` too, it's only asked of the files that start so, which spares
+  starting the plugin for every other file. And a mesh format with `set-y-up(false)` writes the scene in its own axes rather than turned to +Y up.
   What a mesh file has that its scene goes without (a texture not found) it says with
   `mesh-builder.leave-out`, which the app warns with.
   Point lists keep whether the scene was trained with anti-aliasing (`set-antialiased`

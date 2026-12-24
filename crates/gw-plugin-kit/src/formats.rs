@@ -11,12 +11,12 @@ use gw_plugin_api::{MeshFormat, ProjectFormat, Registry, SplatFormat};
 pub fn format_for<'a>(
     formats: &'a [Arc<dyn SplatFormat>],
     name: &str,
-    data: &[u8],
+    data: &Arc<Vec<u8>>,
 ) -> Option<&'a Arc<dyn SplatFormat>> {
     let readable = || formats.iter().filter(|f| f.can_read());
     let ext = extension(name);
     readable()
-        .find(|f| f.sniff(data))
+        .find(|f| f.sniff_shared(data))
         .or_else(|| readable().find(|f| f.extensions().contains(&ext.as_str())))
 }
 
@@ -48,26 +48,28 @@ impl FileFormats {
     /// The format to read the file `name` with: one that recognizes its
     /// content (project formats first, then mesh, then splat formats), else
     /// one whose extension it has (project, then splat, then mesh formats,
-    /// so a `.ply` that nothing recognizes is read as splats).
-    pub fn reader_for(&self, name: &str, data: &[u8]) -> Option<Reader<'_>> {
+    /// so a `.ply` that nothing recognizes is read as splats). Each format
+    /// is asked about the content once: a sandboxed plugin's starts the
+    /// plugin to answer.
+    pub fn reader_for(&self, name: &str, data: &Arc<Vec<u8>>) -> Option<Reader<'_>> {
         let projects = || self.projects.iter().filter(|f| f.can_read());
         let meshes = || self.meshes.iter().filter(|f| f.can_read());
+        let splats = || self.splats.iter().filter(|f| f.can_read());
         let ext = extension(name);
         let has_ext = |exts: &[&str]| exts.contains(&ext.as_str());
         if let Some(project) = projects().find(|f| f.sniff(data)) {
             return Some(Reader::Project(project));
         }
-        if let Some(mesh) = meshes().find(|f| f.sniff(data)) {
+        if let Some(mesh) = meshes().find(|f| f.sniff_shared(data)) {
             return Some(Reader::Mesh(mesh));
         }
-        let readable_splats = || self.splats.iter().filter(|f| f.can_read());
-        if let Some(format) = readable_splats().find(|f| f.sniff(data)) {
+        if let Some(format) = splats().find(|f| f.sniff_shared(data)) {
             return Some(Reader::Splats(format));
         }
         if let Some(project) = projects().find(|f| has_ext(f.extensions())) {
             return Some(Reader::Project(project));
         }
-        if let Some(format) = format_for(&self.splats, name, data) {
+        if let Some(format) = splats().find(|f| has_ext(f.extensions())) {
             return Some(Reader::Splats(format));
         }
         meshes().find(|f| has_ext(f.extensions())).map(Reader::Mesh)
@@ -163,7 +165,7 @@ mod tests {
             projects: [Arc::new(Ext(&["proj"], Some(b"PK project"))) as Arc<dyn ProjectFormat>]
                 .into(),
         };
-        let kind = |name, data: &[u8]| match formats.reader_for(name, data) {
+        let kind = |name, data: &[u8]| match formats.reader_for(name, &Arc::new(data.to_vec())) {
             Some(Reader::Project(_)) => Some("project"),
             Some(Reader::Mesh(_)) => Some("mesh"),
             Some(Reader::Splats(_)) => Some("splats"),

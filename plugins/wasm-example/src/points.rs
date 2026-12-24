@@ -34,14 +34,41 @@ const INCLUDE: &str = "# include ";
 const OPAQUE: f32 = 3.0;
 
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
-    // Text: no first bytes to recognize it by, so it goes by extension.
-    app.add_format("xyz", "Point list (.xyz)", &["xyz".into()], true, true)?;
+    let xyz = app.add_format("xyz", "Point list (.xyz)", &["xyz".into()], true, true)?;
+    // Text, with no first bytes of its own: `sniff` looks for a point.
+    xyz.set_sniffed()?;
     if cfg!(feature = "misbehave") {
         let extensions = ["misbehave".into()];
         let misbehaving = app.add_format("misbehave", "Misbehaving", &extensions, true, false)?;
         misbehaving.set_magic(b"misbehave:")?;
+        misbehaving.set_sniffed()?;
     }
     Ok(())
+}
+
+/// How much of a file is read to tell its format.
+const HEAD: u32 = 4096;
+
+pub(crate) fn sniff(format: &str, file: &Source) -> bool {
+    let Ok(head) = file.read(0, HEAD) else {
+        return false;
+    };
+    match format {
+        "xyz" => starts_with_point(&head),
+        "misbehave" if cfg!(feature = "misbehave") => {
+            assert!(!head.ends_with(b"sniff"), "misbehaving");
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Whether the first line of `head` that isn't blank or a comment is a point.
+fn starts_with_point(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.lines().map(str::trim);
+    let first = lines.find(|line| !line.is_empty() && !line.starts_with('#'));
+    first.is_some_and(|line| parse_point(line).is_ok())
 }
 
 pub(crate) fn read(

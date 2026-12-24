@@ -114,10 +114,23 @@ pub(crate) struct FormatSpec {
     pub name: String,
     pub extensions: Vec<String>,
     pub magic: Vec<u8>,
+    /// The plugin is asked about files that start with `magic`.
+    pub sniffed: bool,
     pub reads: bool,
     pub writes: bool,
     /// For a mesh format: written Y up.
     pub y_up: bool,
+}
+
+impl FormatSpec {
+    /// Whether `data` is in this format, as far as its first bytes say;
+    /// `None` if that's the plugin's to say.
+    pub(crate) fn by_magic(&self, data: &[u8]) -> Option<bool> {
+        if !data.starts_with(&self.magic) {
+            return Some(false);
+        }
+        (!self.sniffed).then_some(!self.magic.is_empty())
+    }
 }
 
 /// What a plugin registered.

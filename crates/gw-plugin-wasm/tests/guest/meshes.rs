@@ -113,7 +113,9 @@ stl ./parts/tri.stl 0 0 3
     std::fs::write(&path, list).unwrap();
     // Found by its first bytes, whatever its name.
     let formats = FileFormats::of(&registry);
-    let Some(Reader::Mesh(format)) = formats.reader_for("scene.txt", list.as_bytes()) else {
+    let Some(Reader::Mesh(format)) =
+        formats.reader_for("scene.txt", &Arc::new(list.as_bytes().to_vec()))
+    else {
         panic!("not read as a mesh");
     };
     let scene = format

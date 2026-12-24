@@ -15,6 +15,7 @@ use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 use crate::bindings::exports::gausswerk::plugin::formats;
 use crate::edit::Labeled;
 use crate::engine::{HostResult, Store};
+use crate::format::Kind;
 use crate::host::State;
 use crate::job::Reads;
 use crate::seen::Seen;
@@ -23,6 +24,12 @@ use crate::{Action, Limits};
 
 /// A call to a plugin's formats or jobs, with what it reads.
 pub(crate) enum Call {
+    /// Asks whether the file `data` is in `format`.
+    Sniff {
+        kind: Kind,
+        format: String,
+        data: Arc<Vec<u8>>,
+    },
     /// Reads the splat file `data` with `format`.
     Read {
         format: String,
@@ -63,6 +70,8 @@ pub(crate) struct JobDoc {
 
 /// What a [`Call`] came to.
 pub(crate) enum Return {
+    /// Whether the file is in the format.
+    Sniffed(bool),
     Splats(SplatFile),
     /// A file written.
     Bytes(Vec<u8>),
@@ -77,6 +86,7 @@ impl Call {
     pub(crate) fn limit(&self, limits: &Limits) -> Option<Duration> {
         match self {
             Self::Job { .. } => None,
+            Self::Sniff { .. } => Some(limits.time),
             _ => Some(limits.file_time),
         }
     }
@@ -90,6 +100,10 @@ impl Call {
         progress: Option<Progress>,
     ) -> HostResult<Return> {
         Ok(match self {
+            Self::Sniff { kind, format, data } => with_formats(side, |guest, store| {
+                crate::format::sniff_with(guest, store, *kind, format, Arc::clone(data))
+            })?
+            .map(Return::Sniffed),
             Self::Read { format, path, data } => with_formats(side, |guest, store| {
                 crate::format::read_with(guest, store, format, path.as_deref(), data, room)
             })?
@@ -141,6 +155,13 @@ fn unexpected() -> String {
 }
 
 impl Return {
+    pub(crate) fn into_sniffed(self) -> Result<bool, String> {
+        match self {
+            Self::Sniffed(found) => Ok(found),
+            _ => Err(unexpected()),
+        }
+    }
+
     pub(crate) fn into_splats(self) -> Result<SplatFile, String> {
         match self {
             Self::Splats(file) => Ok(file),

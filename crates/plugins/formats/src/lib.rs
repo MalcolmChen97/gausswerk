@@ -395,7 +395,7 @@ mod tests {
     /// What `registry`'s formats read `data` (named `name`) as: a mesh's
     /// triangle count, or `None` for splats.
     fn read(registry: &Registry, name: &str, data: &[u8]) -> Option<usize> {
-        match FileFormats::of(registry).reader_for(name, data) {
+        match FileFormats::of(registry).reader_for(name, &Arc::new(data.to_vec())) {
             Some(Reader::Mesh(format)) => {
                 let file = format.read(data, &gw_io::mesh::no_files).unwrap();
                 Some(file.scene.stats().triangles)
@@ -473,7 +473,7 @@ mod tests {
         };
         let mut bytes = std::io::Cursor::new(Vec::new());
         GwProject.write(&scene, &mut bytes).unwrap();
-        let bytes = bytes.into_inner();
+        let bytes = Arc::new(bytes.into_inner());
         // By content, whatever the name.
         let formats = FileFormats::of(&registry());
         let Some(Reader::Project(format)) = formats.reader_for("scene.zip", &bytes) else {
@@ -533,6 +533,7 @@ mod tests {
         cloud.sh_dc.push([0.0; 3]);
         let mut bytes = Vec::new();
         splats.write(&cloud, false, &mut bytes).unwrap();
+        let bytes = Arc::new(bytes);
         let Some(Reader::Mesh(format)) = formats.reader_for("s.glb", &bytes) else {
             panic!("not read as a glTF");
         };

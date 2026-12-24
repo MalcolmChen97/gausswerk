@@ -696,6 +696,12 @@ interface registry {
         // for a file whose extension doesn't say; none at first, going by
         // extension alone.
         set-magic: func(bytes: list<u8>) -> result<_, string>;
+        // Has `formats.sniff` (`sniff-mesh` for a mesh format) say whether a
+        // file is in this format, where its first bytes don't settle it (a
+        // PLY of splats or of a mesh): asked of each file opened that starts
+        // with `set-magic`'s bytes, or of every one without any. Fails for a
+        // format that only writes.
+        set-sniffed: func() -> result<_, string>;
         // For a mesh format: its files are Y up, as most formats' are, so
         // the app turns the scene to +Y up before writing (true at first);
         // false keeps the scene's own axes. Fails for a splat format.
@@ -1345,6 +1351,16 @@ interface formats {
     use mesh-io.{mesh-builder, mesh-scene};
     use files.{resolver};
 
+    // Whether `file` is in splat format `format` by its content, for one
+    // with `set-sniffed`: called before a file is read, whatever its name
+    // (`source.name` is empty), so read only the part that tells, and say yes
+    // only if sure. Its time limit is a menu item's; a call that fails says
+    // no. Of the formats that recognize a file, mesh formats come before splat
+    // formats and the app's own before plugins'; a file none recognizes goes
+    // by its extension.
+    sniff: func(format: string, file: borrow<source>) -> bool;
+    // Whether `file` is in mesh format `format`, as `sniff`.
+    sniff-mesh: func(format: string, file: borrow<source>) -> bool;
     // Reads splat format `format`'s `file` into `out`, fetching the files it
     // refers to from `files`.
     read: func(format: string, file: borrow<source>, out: borrow<cloud-builder>, files: borrow<resolver>) -> result<_, string>;

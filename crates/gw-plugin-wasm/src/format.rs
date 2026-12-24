@@ -293,8 +293,15 @@ impl SplatFormat for WasmFormat {
         &self.extensions
     }
 
+    /// Copies `data` if the plugin is asked: the app calls
+    /// [`Self::sniff_shared`].
     fn sniff(&self, data: &[u8]) -> bool {
-        !self.info.magic.is_empty() && data.starts_with(&self.info.magic)
+        (self.info.by_magic(data)).unwrap_or_else(|| self.sniff_shared(&Arc::new(data.to_vec())))
+    }
+
+    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
+        (self.info.by_magic(data))
+            .unwrap_or_else(|| sniff(&self.template, Kind::Splats, &self.info.id, data))
     }
 
     fn can_read(&self) -> bool {
@@ -405,6 +412,52 @@ impl SplatFormat for WasmFormat {
         })?;
         out.write_all(&file.output).map_err(|e| e.to_string())
     }
+}
+
+/// Which of a plugin's formats an id names: its splat and its mesh formats
+/// have ids of their own.
+#[derive(Clone, Copy)]
+pub(crate) enum Kind {
+    Splats,
+    Meshes,
+}
+
+/// Whether the file `data` is in format `id` by its content, as the plugin
+/// says. One that fails to say, or takes longer than a menu item may,
+/// doesn't recognize it (the log says why).
+pub(crate) fn sniff(template: &Template, kind: Kind, id: &str, data: &Arc<Vec<u8>>) -> bool {
+    let data = Arc::clone(data);
+    #[cfg(wcmp)]
+    let answer = {
+        let format = id.to_owned();
+        let call = crate::call::Call::Sniff { kind, format, data };
+        (template.call(call, None)).and_then(crate::call::Return::into_sniffed)
+    };
+    #[cfg(not(wcmp))]
+    let answer = template.formats_call(template.limits.time, |guest, store| {
+        sniff_with(guest, store, kind, id, data)
+    });
+    answer.unwrap_or(false)
+}
+
+/// Asks `guest` whether the file `data` is in its format `id`.
+pub(crate) fn sniff_with(
+    guest: &crate::bindings::exports::gausswerk::plugin::formats::Guest,
+    store: &mut engine::Store<State>,
+    kind: Kind,
+    id: &str,
+    data: Arc<Vec<u8>>,
+) -> HostResult<bool> {
+    // By content alone: the file's name isn't given.
+    let name = String::new();
+    store.data_mut().source = Some(Source { name, data });
+    let source = Resource::new_borrow(0);
+    let found = match kind {
+        Kind::Splats => engine::now(guest.call_sniff(&mut *store, id, source)),
+        Kind::Meshes => engine::now(guest.call_sniff_mesh(&mut *store, id, source)),
+    };
+    store.data_mut().source = None;
+    Ok(Ok(found?))
 }
 
 /// Reads the file `data` (at `path`, if known: the files it refers to are

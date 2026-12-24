@@ -39,7 +39,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | transform | Nothing known | |
 | fill | Nothing known | |
 | primitives | Nothing known | |
-| formats | Telling PLY splats from PLY meshes by content; project formats | additive (project: design) |
+| formats | Project formats | design |
 | edit-menu | Nothing known | |
 | clipboard | Nothing known | |
 | paint | Faces painted with a soft edge (a weight per vertex) | additive |
@@ -110,13 +110,11 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### General as proposed
 
-1. **Formats found by content** beyond their first bytes (`set-magic`): a `sniff` export
-   (PLY splats or meshes, SOG's zip). Additive.
-2. **GPU views** of the splats from given cameras, color or depth, as a job
+1. **GPU views** of the splats from given cameras, color or depth, as a job
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-3. **Files:** a folder the user picks, read through a `resolver` in a job; an open
+2. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
 
 ### Settle the shape first
@@ -173,6 +171,5 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-Formats found by content (under "General as proposed"): additive, and all that keeps Formats
-from being written against the contract but for projects. After that, richer UI, whose shape is
-to settle: images that hear clicks first, which Attributes' histogram can be made of.
+Richer UI (under "Settle the shape first"): images that hear clicks first, which Attributes'
+histogram can be made of.

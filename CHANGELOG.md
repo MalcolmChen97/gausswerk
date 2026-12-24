@@ -241,6 +241,9 @@ only.
   isn't finished shows while it's asked for at each frame, and goes once a frame doesn't, rather
   than keeping the scene from being edited.
 - `gw_core::Preview`: what an edit would change in how the scene is drawn.
+- **Breaking: the kit's `format_for` and `FileFormats::reader_for` take the file as an
+  `&Arc<Vec<u8>>`**: pass `&Arc::new(bytes)`. They ask formats with `sniff_shared`, whose
+  default calls `sniff`.
 - **Faces marked in a color**: `ctx.tint_faces(tint)` covers a `FaceTint`'s faces in its color for
   a frame, beside the highlight of the selected ones.
 
@@ -367,6 +370,9 @@ only.
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its
   own axes (`set-y-up(false)`).
+- **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
+  whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
+  settle it.
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
   roles, icons, keys, commands, kinds of notice, paint modes, camera moves, gizmo handles,
   settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3

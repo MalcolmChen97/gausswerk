@@ -19,7 +19,7 @@ use crate::bindings::exports::gausswerk::plugin::formats::Guest;
 use crate::bindings::gausswerk::plugin::mesh_io::Host;
 use crate::engine::{HostResult, Resource};
 use crate::files::{Files, file_name};
-use crate::format::{FileState, too_large};
+use crate::format::{FileState, Kind, sniff, too_large};
 use crate::host::State;
 use crate::{Template, engine};
 
@@ -87,8 +87,15 @@ impl MeshFormat for WasmMeshFormat {
         &self.extensions
     }
 
+    /// Copies `data` if the plugin is asked: the app calls
+    /// [`Self::sniff_shared`].
     fn sniff(&self, data: &[u8]) -> bool {
-        !self.info.magic.is_empty() && data.starts_with(&self.info.magic)
+        (self.info.by_magic(data)).unwrap_or_else(|| self.sniff_shared(&Arc::new(data.to_vec())))
+    }
+
+    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
+        (self.info.by_magic(data))
+            .unwrap_or_else(|| sniff(&self.template, Kind::Meshes, &self.info.id, data))
     }
 
     fn can_read(&self) -> bool {
@@ -134,9 +141,10 @@ impl MeshFormat for WasmMeshFormat {
         data: Arc<Vec<u8>>,
         _resolve: Resolver<'_>,
     ) -> Result<MeshFile, String> {
-        let room = self.template.limits.host_memory;
-        self.template
-            .mesh_call(|guest, store| read_mesh_with(guest, store, &self.info.id, path, data, room))
+        let limits = &self.template.limits;
+        (self.template).formats_call(limits.file_time, |guest, store| {
+            read_mesh_with(guest, store, &self.info.id, path, data, limits.host_memory)
+        })
     }
 
     /// The call owns the scene (`Arc`s of its meshes, copying nothing).
@@ -152,10 +160,10 @@ impl MeshFormat for WasmMeshFormat {
 
     #[cfg(not(wcmp))]
     fn write(&self, scene: &MeshScene, out: &mut dyn std::io::Write) -> Result<(), String> {
-        let room = self.template.limits.host_memory;
-        let bytes = self
-            .template
-            .mesh_call(|guest, store| write_mesh_with(guest, store, &self.info.id, scene, room))?;
+        let limits = &self.template.limits;
+        let bytes = (self.template).formats_call(limits.file_time, |guest, store| {
+            write_mesh_with(guest, store, &self.info.id, scene, limits.host_memory)
+        })?;
         out.write_all(&bytes).map_err(|e| e.to_string())
     }
 }

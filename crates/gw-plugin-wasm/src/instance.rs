@@ -5,6 +5,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, mpsc};
+#[cfg(not(wcmp))]
+use std::time::Duration;
 
 #[cfg(wcmp)]
 use gw_plugin_api::gw_core::progress::Progress;
@@ -172,44 +174,31 @@ impl Template {
         file: crate::format::FileState,
         f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult,
     ) -> Result<crate::format::FileState, String> {
-        let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
-        self.fresh_call(|store, instance| {
+        self.formats_call(self.limits.file_time, |guest, store| {
             store.data_mut().file = file;
-            let guest = indices.load(&mut *store, instance)?;
-            let result = f(&guest, store)?;
+            let result = f(guest, store)?;
             Ok(result.map(|()| std::mem::take(&mut store.data_mut().file)))
         })
     }
 
-    /// Calls `f` with a fresh instance's `formats` exports, as
-    /// [`Self::file_call`], for what `f` returns.
+    /// Calls `f` with a fresh instance's `formats` exports, for up to
+    /// `limit`, and returns what it does. A trap ends only this instance:
+    /// the plugin's others carry on.
     #[cfg(not(wcmp))]
-    pub(crate) fn mesh_call<R>(
+    pub(crate) fn formats_call<R>(
         &self,
+        limit: Duration,
         f: impl FnOnce(&formats::Guest, &mut Store<State>) -> HostResult<R>,
     ) -> Result<R, String> {
         let indices = self.formats.as_ref().ok_or("the plugin has no formats")?;
-        self.fresh_call(|store, instance| {
-            let guest = indices.load(&mut *store, instance)?;
-            f(&guest, store)
-        })
-    }
-
-    /// Calls `f` with a fresh instance and its store, with the time limit
-    /// for files. A trap ends only this instance: the plugin's others carry
-    /// on.
-    #[cfg(not(wcmp))]
-    fn fresh_call<R>(
-        &self,
-        f: impl FnOnce(&mut Store<State>, &wasmtime::component::Instance) -> HostResult<R>,
-    ) -> Result<R, String> {
         // A closure, so `?` can be used on wasmtime's errors inside it, and
         // they be turned into messages in one place below.
         let run = || -> HostResult<R> {
             let mut store = self.store();
-            deadline(&mut store, ticks(self.limits.file_time));
+            deadline(&mut store, ticks(limit));
             let instance = self.pre.instantiate(&mut store)?;
-            f(&mut store, &instance)
+            let guest = indices.load(&mut store, &instance)?;
+            f(&guest, &mut store)
         };
         run().unwrap_or_else(|trap| {
             let why = format!("{trap:#}");

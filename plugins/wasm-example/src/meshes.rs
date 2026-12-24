@@ -30,9 +30,9 @@ const TRIANGLES: u32 = 1 << 15;
 
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let stl = app.add_mesh_format("stl", "STL (ASCII)", &["stl".into()], true, true)?;
-    // Binary STL files may start with "solid" too: read as text, they fail
-    // with a message saying binary STL isn't read.
+    // Binary STL files may start with "solid" too: `sniff_mesh` tells.
     stl.set_magic(b"solid")?;
+    stl.set_sniffed()?;
     // STL says nothing of which way is up (printers' files are Z up): the
     // scene is written with its own axes.
     stl.set_y_up(false)?;
@@ -51,6 +51,26 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
         misbehaving.set_magic(b"misbehave-mesh:")?;
     }
     Ok(())
+}
+
+/// How much of a file is read to tell its format.
+const HEAD: u32 = 1024;
+
+pub(crate) fn sniff_mesh(format: &str, file: &Source) -> bool {
+    match format {
+        "stl" => file.read(0, HEAD).is_ok_and(|head| is_ascii_stl(&head)),
+        _ => false,
+    }
+}
+
+/// Whether `head`, the start of a file that begins with `solid`, is an ASCII
+/// STL's: a facet, or the end of a solid without any, is on the next line. A
+/// binary one has 80 bytes of anything, then numbers.
+fn is_ascii_stl(head: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(head);
+    let mut lines = text.lines().skip(1).map(str::trim_start);
+    let next = lines.find(|line| !line.is_empty());
+    next.is_some_and(|line| line.starts_with("facet") || line.starts_with("endsolid"))
 }
 
 pub(crate) fn read_mesh(

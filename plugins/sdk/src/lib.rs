@@ -317,6 +317,19 @@ pub trait Plugin {
     // `formats`. Called in a fresh instance on a worker thread: statics
     // set elsewhere aren't seen.
 
+    /// Whether `file` is in splat format `format` by its content, for one
+    /// with `set_sniffed`.
+    fn sniff(format: String, file: &Source) -> bool {
+        let _ = (format, file);
+        false
+    }
+
+    /// Whether `file` is in mesh format `format`, as [`Plugin::sniff`].
+    fn sniff_mesh(format: String, file: &Source) -> bool {
+        let _ = (format, file);
+        false
+    }
+
     /// Reads `file` (a [`Reader`] reads it as a stream) of splat format
     /// `format` into `out`, fetching the files it refers to from `files`.
     fn read(
@@ -700,6 +713,12 @@ macro_rules! export {
             }
 
             impl e::formats::Guest for Exports {
+                fn sniff(format: String, file: &Source) -> bool {
+                    <P as Plugin>::sniff(format, file)
+                }
+                fn sniff_mesh(format: String, file: &Source) -> bool {
+                    <P as Plugin>::sniff_mesh(format, file)
+                }
                 fn read(
                     format: String,
                     file: &Source,

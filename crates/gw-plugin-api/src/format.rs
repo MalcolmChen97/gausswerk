@@ -54,6 +54,12 @@ pub trait SplatFormat: Send + Sync {
         false
     }
 
+    /// [`Self::sniff`] with `data` shared rather than lent, which is what
+    /// the app calls; see [`Self::read_from`].
+    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
+        self.sniff(data)
+    }
+
     fn can_read(&self) -> bool {
         false
     }
@@ -141,6 +147,12 @@ pub trait MeshFormat: Send + Sync {
     /// chosen by content.
     fn sniff(&self, _data: &[u8]) -> bool {
         false
+    }
+
+    /// [`Self::sniff`] with `data` shared rather than lent, which is what
+    /// the app calls; see [`SplatFormat::read_from`].
+    fn sniff_shared(&self, data: &Arc<Vec<u8>>) -> bool {
+        self.sniff(data)
     }
 
     fn can_read(&self) -> bool {
