@@ -35,7 +35,7 @@ pub struct SelectionStep {
     /// Lets a selection made again with other settings replace its earlier
     /// result rather than pile up in the undo history ("adjust last
     /// operation"): when a stroke with a key begins and the last edit is the
-    /// one made with that key (nothing changed since), that edit is
+    /// one made with that key (undone and redone or not), that edit is
     /// undone first, so the new one starts from the selection it started from.
     pub amend: Option<StepKey>,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few

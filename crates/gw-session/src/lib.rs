@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use gw_core::faces::FaceCounts;
-use gw_core::{Base, Dirty, Document, Edit, EditError, History, Named, StateCounts};
+use gw_core::{Base, Dirty, Document, Edit, EditError, History, Named, StateCounts, StepId};
 use gw_plugin_api::{AppEvent, Busy, CameraFocus, EditorContext, StepKey, ToolAction};
 
 pub use self::active::Refused;
@@ -32,8 +32,10 @@ pub struct Session {
     history: History,
     /// The document as it was opened, or last saved as a project.
     saved: Option<Base>,
-    /// The last step made with a key, and the document as it left it.
-    replaceable: Option<(StepKey, Base)>,
+    /// The steps made with a key, oldest first. By step rather than by the
+    /// document's revision, which undo and redo move on: a step redone, or
+    /// the last again since a later one was undone, is still its key's.
+    keyed: Vec<(StepId, StepKey)>,
     /// What happened since the plugins were last told, oldest first. The
     /// session adds what happens to the document; who holds it adds the
     /// rest (another tool picked), and takes them.
@@ -132,6 +134,7 @@ impl Session {
     /// its place.
     fn forget_document(&mut self) {
         self.history.clear();
+        self.keyed.clear();
         self.target = target::Target::default();
         self.shared.histograms = None;
         self.shared.counts = StateCounts::default();
@@ -175,7 +178,7 @@ impl Session {
     }
 
     /// Makes an edit as [`Self::apply`], in place of the last step made with
-    /// `key` if nothing changed since ([`EditorContext::replace_edit`]).
+    /// `key` if that's the last one made ([`EditorContext::replace_edit`]).
     /// Whether the document changed.
     ///
     /// # Errors
@@ -191,25 +194,30 @@ impl Session {
                 Ok(made || taken_back)
             }
             Err(e) => {
-                if taken_back && self.redo() {
-                    self.mark_replaceable(key);
+                if taken_back {
+                    self.redo();
                 }
                 Err(e)
             }
         }
     }
 
-    /// Undoes the last step if it was made with `key` and nothing changed
-    /// the document since. Whether it did.
+    /// Undoes the last step if it was made with `key`. Whether it did.
     pub fn take_back(&mut self, key: StepKey) -> bool {
-        let made = self.document().map(|doc| (key, Base::of(doc)));
-        made.is_some() && made == self.replaceable && self.undo()
+        let last = self.history.last_step();
+        last.is_some_and(|step| self.keyed.contains(&(step, key))) && self.undo()
     }
 
     /// Notes that the last step was made with `key`, for the next one with it
     /// to replace.
     pub fn mark_replaceable(&mut self, key: StepKey) {
-        self.replaceable = self.document().map(|doc| (key, Base::of(doc)));
+        let Some(last) = self.history.last_step() else {
+            return;
+        };
+        // A new step drops the undone ones, whose keys go with them.
+        self.keyed
+            .retain(|(step, _)| *step != last && self.history.is_done(*step));
+        self.keyed.push((last, key));
     }
 
     /// Undoes the last edit. A selection it brings back has its layer active

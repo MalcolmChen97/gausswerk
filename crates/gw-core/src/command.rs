@@ -137,6 +137,13 @@ impl History {
         self.done.last().map(|s| s.id)
     }
 
+    /// Whether `step` is made and not undone.
+    pub fn is_done(&self, step: StepId) -> bool {
+        // Sorted: a new step gets a higher id than those it goes on top of,
+        // and undo and redo keep the order.
+        self.done.binary_search_by_key(&step, |s| s.id).is_ok()
+    }
+
     /// The id the next new step will get: a step made from now on has it or
     /// a later one.
     pub fn next_step(&self) -> StepId {
@@ -246,8 +253,10 @@ mod tests {
 
         history.undo(&mut doc);
         assert_eq!(history.last_step(), Some(first));
+        assert!(history.is_done(first) && !history.is_done(second));
         history.redo(&mut doc);
         assert_eq!(history.last_step(), Some(second));
+        assert!(history.is_done(first) && history.is_done(second));
 
         // A step made after an undo is new, though it takes the undone one's
         // place.

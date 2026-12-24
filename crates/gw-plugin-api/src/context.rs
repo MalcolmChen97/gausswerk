@@ -597,12 +597,12 @@ impl<'a> EditorContext<'a> {
     }
 
     /// Asks for an edit, as [`Self::edit_named`], in place of the last one made
-    /// with `key`: if nothing has changed the document since, that one is
-    /// undone first, so an edit made again with other settings stays one undo
-    /// step. It's made on the document without the last one, so what it names
-    /// has to be there without it. If it can't be made, the last one stays. A
-    /// selection made on the GPU does the same with [`SelectionStep::amend`],
-    /// and the two can share a key.
+    /// with `key`: if that's the last step made (one undone since doesn't
+    /// count, and one redone does), it's undone first, so an edit made again
+    /// with other settings stays one undo step. It's made on the document
+    /// without the last one, so what it names has to be there without it. If
+    /// it can't be made, the last one stays. A selection made on the GPU does
+    /// the same with [`SelectionStep::amend`], and the two can share a key.
     pub fn replace_edit(&mut self, key: StepKey, named: Named) {
         if self.busy.preview.is_none() {
             self.actions.push(ToolAction::ReplaceEdit { key, named });

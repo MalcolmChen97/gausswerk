@@ -250,6 +250,33 @@ fn an_edit_replaces_the_last_with_its_key_unless_something_changed() {
 }
 
 #[test]
+fn a_step_is_still_its_keys_after_undo_and_redo() {
+    let mut session = session(4);
+    let selected = |session: &Session| session.document().unwrap().selected_indices();
+    let steps = |session: &Session| session.history().done_names().count();
+    let key = StepKey::new();
+    add_splat(&mut session, key, 0);
+    assert!(session.undo() && session.redo());
+    add_splat(&mut session, key, 1);
+    assert_eq!((selected(&session), steps(&session)), (vec![1], 1));
+
+    // A later step undone leaves it the last again, whoever made that.
+    session.edit("Select All", select_all_edit()).unwrap();
+    assert!(session.undo());
+    add_splat(&mut session, key, 2);
+    assert_eq!((selected(&session), steps(&session)), (vec![2], 1));
+    add_splat(&mut session, StepKey::new(), 0);
+    assert!(session.undo());
+    add_splat(&mut session, key, 3);
+    assert_eq!((selected(&session), steps(&session)), (vec![3], 1));
+
+    // One that isn't undone stays, and so does the step under it.
+    session.edit("Select All", select_all_edit()).unwrap();
+    add_splat(&mut session, key, 0);
+    assert_eq!((selected(&session).len(), steps(&session)), (4, 2));
+}
+
+#[test]
 fn a_step_stays_when_what_would_replace_it_doesnt_fit() {
     let mut session = session(4);
     let key = StepKey::new();

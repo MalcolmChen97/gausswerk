@@ -562,11 +562,21 @@ fn a_sandboxed_panels_filter_is_previewed_while_its_slider_is_dragged() {
     let fewer = slide(&mut harness, 0.7, 0.75);
     assert!((1..few).contains(&fewer), "{fewer} after {few}");
     assert_eq!(steps(&harness), 1);
+    // As it is once undone and redone.
+    harness.state_mut().undo();
+    step_answered(&mut harness, 2);
+    assert_eq!(doc(&harness).selected_count(), 0);
+    harness.state_mut().redo();
+    step_answered(&mut harness, 2);
+    assert_eq!(doc(&harness).selected_count(), fewer);
+    let fewest = slide(&mut harness, 0.75, 0.8);
+    assert!((1..fewer).contains(&fewest), "{fewest} after {fewer}");
+    assert_eq!(steps(&harness), 1);
 
     // Closed while it's dragged, it lets go of the scene.
-    harness.event(Event::PointerMoved(at(0.75)));
+    harness.event(Event::PointerMoved(at(0.8)));
     harness.step();
-    press(&mut harness, at(0.75), true);
+    press(&mut harness, at(0.8), true);
     harness.event(Event::PointerMoved(at(0.6)));
     step_answered(&mut harness, 3);
     assert!(!harness.state().can_edit());

@@ -565,9 +565,10 @@ frame's document (an answer that took a while) goes with that document's revisio
 
 An edit made again with other settings, as a slider moves, stays one undo step with
 `ctx.replace_edit(key, named)`: the last one made with that `StepKey` is undone first, if
-nothing has changed the document since. Keep a key per operation and take a new one
-(`StepKey::new()`) for the next. The document you read has the last one in it, but the edit
-is made without it: name only what was there before it.
+it's the last step there is: undone and redone, or with later steps undone, it still is.
+Keep a key per operation and take a new one (`StepKey::new()`) for the next. The document
+you read has the last one in it, but the edit is made without it: name only what was there
+before it.
 
 Deleting only sets a flag; deleted splats are dropped when the file is saved, which
 keeps undo cheap.

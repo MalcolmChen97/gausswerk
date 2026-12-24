@@ -419,6 +419,9 @@ only.
 - A sandboxed plugin's panel no longer opens by itself when the plugin is installed or
   allowed, nor, on the web, each time the page loads, taking the welcome screen's room.
   Reloading or updating a plugin keeps its panel open if it was.
+- Changing the settings of Select by Attributes or Select Similar after an undo and a redo
+  replaces their selection, as it does before, rather than selecting on top of it. So it
+  does once a later edit is undone, and for sandboxed plugins' sliders.
 
 ## 0.8.0
 
