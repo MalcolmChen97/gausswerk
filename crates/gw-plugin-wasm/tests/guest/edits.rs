@@ -235,6 +235,40 @@ fn a_plugin_edits_layers_and_the_scene_with_undo() {
     assert_eq!(doc.up_axis(), fresh.up_axis());
 }
 
+/// A layer added hidden and cropped comes in so. A crop volume says what
+/// it's set to, and what the app doesn't have leaves it as it was.
+#[test]
+fn a_plugin_adds_a_hidden_layer_with_a_crop() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    let (done, status) = edit_in_app(&mut registry, "Add Cropped Layer", &mut doc);
+    let status = status.unwrap();
+    let (volume, refused) = status.split_once("; ").unwrap();
+    assert_eq!(
+        volume,
+        "sphere (1.0, 2.0, 3.0) (0.0, 1.0, 0.0, 0.0) (4.0, 5.0, 6.0)"
+    );
+    assert!(
+        refused.contains("cone") && refused.contains("zero"),
+        "{refused}"
+    );
+    let layer = doc.layers().iter().find(|l| l.name == "Cropped").unwrap();
+    assert!(!layer.visible);
+    let [volume] = &layer.crop.as_ref().unwrap().volumes[..] else {
+        panic!("a volume, not {:?}", layer.crop);
+    };
+    assert_eq!(volume.shape, CropShape::Sphere);
+    assert_eq!(volume.volume.translation, Vec3::new(1.0, 2.0, 3.0));
+    assert_eq!(volume.volume.rotation, Quat::from_xyzw(1.0, 0.0, 0.0, 0.0));
+    assert_eq!(volume.volume.scale, Vec3::new(4.0, 5.0, 6.0));
+    undo(done, &mut doc);
+    assert_eq!(doc.layers(), document().layers());
+}
+
 /// Edits asked for in a step are one undo step; a cancelled step's are
 /// gone. Steps don't nest, and a closed one can't be cancelled.
 #[test]

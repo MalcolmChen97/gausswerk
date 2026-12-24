@@ -297,6 +297,20 @@ fn a_view_only_item_runs_while_edits_wait() {
 }
 
 #[test]
+fn a_menu_item_can_be_given_another_name() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let help = "For the host's tests: run it to see its name change.";
+    assert_eq!(menu_item(&mut registry, "Name Me").about().help, help);
+    run_in_app(&mut registry, "Name Me", &document()).expect("it runs");
+    menu_item(&mut registry, "Name Me").refresh();
+    assert_eq!(menu_item(&mut registry, "Named").about().help, help);
+}
+
+#[test]
 fn a_menu_item_has_its_keys_group_and_selection_bar_button() {
     use egui::{Key, KeyboardShortcut, Modifiers};
     let Some(plugin) = load(limits()) else {

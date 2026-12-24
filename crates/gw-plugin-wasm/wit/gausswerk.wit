@@ -1025,6 +1025,7 @@ interface viewport {
         // A `key-down` the keyboard repeats while the key is held.
         repeat: func() -> bool;
         shift: func() -> bool;
+        // Never at a press: with Alt held, the mouse buttons move the camera.
         alt: func() -> bool;
         // The Ctrl key; never with a key (see `tool.add-key`).
         ctrl: func() -> bool;

@@ -490,6 +490,7 @@ fn new_widgets_are_drawn_and_send_events() {
     };
     let mut harness = harness(App::new(plugin, "New Widgets"));
     harness.run();
+    harness.get_by_label("4 by 4 pixels");
     harness.get_by_label("Checkerboard");
     harness.get_by_label("Curve");
     assert_eq!(textures(&harness, "New Widgets").len(), 1);

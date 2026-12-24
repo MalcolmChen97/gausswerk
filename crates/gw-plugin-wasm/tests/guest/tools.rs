@@ -2,6 +2,7 @@
 //! nudges and settings.
 
 use gw_plugin_api::gw_core::DepthLimit;
+use gw_plugin_api::gw_core::paint::{Paint, PaintMode};
 use gw_plugin_api::{RunState, StrokeResult, ToolAbout};
 
 use super::*;
@@ -653,7 +654,22 @@ fn a_tool_takes_the_apps_keys_it_asks_for_and_edits_with_them() {
     // Its letter, with Alt (Alt+H unhides in the app) as without.
     press_key(&mut harness, egui::Modifiers::ALT, egui::Key::H);
     assert!(harness.state().unclaimed.is_empty());
-    assert_eq!(harness.state_mut().status().as_deref(), Some("h up"));
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("h up with alt"));
+
+    // Held, the keyboard repeats it.
+    for repeat in [false, true] {
+        harness.event(egui::Event::Key {
+            key: egui::Key::H,
+            physical_key: None,
+            pressed: true,
+            repeat,
+            modifiers: egui::Modifiers::NONE,
+        });
+    }
+    harness.run();
+    let status = harness.state_mut().status();
+    assert_eq!(status.as_deref(), Some("h down again"));
 
     // Escape (the app's, to leave the tool) and D (the app's, held) can't
     // be asked for, nor the F keys.
@@ -704,8 +720,27 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     );
     harness.hover_at(a);
     harness.run();
+    // The one preview it set right, as it set it.
+    let mut previews = harness.state().actions.iter().filter_map(|a| match a {
+        ToolAction::Select(step) => match &step.purpose {
+            StrokeUse::Tool { preview, .. } => preview.as_ref(),
+            StrokeUse::Select => None,
+        },
+        _ => None,
+    });
+    let preview = previews.next().expect("a preview");
+    let paint = Paint {
+        recolor: true,
+        color: Vec3::Z,
+        mode: PaintMode::Tint,
+        strength: 0.5,
+        flatten: 0.25,
+        set_opacity: true,
+        opacity: 0.75,
+    };
+    assert_eq!((preview.paint, preview.only_selected), (paint, true));
     let status = harness.state_mut().status().unwrap();
-    assert!(status.contains("Hover"), "{status}");
+    assert!(status.starts_with("hover; "), "{status}");
     // It asked for a box behind another, a preview outside a stroke's first
     // step, and a paint that isn't a number, which were refused.
     for why in [
@@ -724,10 +759,26 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
         assert!(status.contains(why), "{why} in {status}");
     }
     assert_eq!(gizmo_bounds(&harness), None);
+    // The keys held come with it, all but on a press with Alt, which the
+    // viewport's navigation has.
+    let keys = egui::Modifiers {
+        alt: true,
+        ctrl: true,
+        command: true,
+        ..egui::Modifiers::NONE
+    };
+    harness.event(egui::Event::ModifiersChanged(keys));
+    harness.run();
+    let status = harness.state_mut().status().unwrap();
+    assert!(
+        status.starts_with("hover with alt ctrl command; "),
+        "{status}"
+    );
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
     harness.drag_at(a);
     harness.run();
     let status = harness.state_mut().status().unwrap();
-    assert!(status.contains("Press"), "{status}");
+    assert!(status.starts_with("press; "), "{status}");
     // Handles the gizmo can't have, refused with why.
     for why in ["a gizmo with no handles", "no gizmo handles \"spin\""] {
         assert!(status.contains(why), "{why} in {status}");
@@ -862,7 +913,8 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
     registry.register(plugin);
     let mut harness = tool_harness(ToolApp::new(registry, "Tape Measure"));
     harness.run();
-    assert_eq!(harness.state_mut().tool().about().icon, icons::RULER);
+    let about = harness.state_mut().tool().about();
+    assert_eq!((about.icon, about.order), (icons::RULER, 1000));
     let (a, b) = (
         harness.state().at(100.0, 100.0),
         harness.state().at(150.0, 120.0),
@@ -911,7 +963,7 @@ fn a_tool_picks_the_surface_under_the_pointer_and_measures_between_clicks() {
         harness.state_mut().status()
     };
     let status = click(&mut harness, a, None);
-    assert_eq!(status.as_deref(), Some("Nothing solid there"));
+    assert_eq!(status.as_deref(), Some("Nothing solid at 100, 100"));
     assert_eq!(click(&mut harness, a, Some(Vec3::X)), None);
     assert_eq!(harness.state().scene.markers.len(), 1);
     let status = click(&mut harness, b, Some(Vec3::new(4.0, 0.0, 0.0)));
@@ -1470,7 +1522,7 @@ fn a_gizmo_cant_be_shown_again_or_hidden_while_its_dragged() {
     // Let go, it hides it, and the tool hears the pointer again.
     let statuses = release(&mut harness, grab + egui::vec2(30.0, 0.0));
     assert_eq!(statuses[0], "let go");
-    assert!(statuses[1].starts_with("InputKind::Hover"), "{statuses:?}");
+    assert!(statuses[1].starts_with("hover; "), "{statuses:?}");
     assert_eq!(gizmo_bounds(&harness), None);
 }
 

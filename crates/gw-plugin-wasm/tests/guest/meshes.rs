@@ -1,6 +1,8 @@
 //! Mesh formats: writing and reading on another thread, a mesh list's files
 //! fetched from its folder, and meshes turned away.
 
+use gw_plugin_api::gw_core::mesh::{Texture, TextureRef};
+
 use super::*;
 
 /// The plugin's mesh format named `name`.
@@ -29,6 +31,37 @@ endfacet
 endsolid tri
 ";
 
+/// A mesh of one triangle.
+fn triangle_of(material: Material) -> Arc<Mesh> {
+    let corners = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let triangle = Primitive::new(corners, None, vec![0, 1, 2], Arc::new(material));
+    Arc::new(Mesh::new("tri", vec![triangle]))
+}
+
+/// The textures of a scene being written are there to read: the plugin's
+/// STL names a part whose material has no name after its texture.
+#[test]
+fn a_mesh_format_reads_the_textures_of_what_it_writes() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let bricks = Texture::new("old bricks", 1, 1, vec![255; 4]);
+    let material = Material {
+        base_color_texture: Some(TextureRef::new(Arc::new(bricks))),
+        ..Material::default()
+    };
+    let mut scene = MeshScene::default();
+    let mut node = MeshNode::new("n", None, Mat4::IDENTITY);
+    node.mesh = Some(triangle_of(material));
+    scene.nodes.push(node);
+    let mut data = Vec::new();
+    let stl = mesh_format(&registry, "STL (ASCII)");
+    stl.write(&scene, &mut data).unwrap();
+    assert!(data.starts_with(b"solid old_bricks\n"));
+}
+
 #[test]
 fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
     let Some(plugin) = load(limits()) else {
@@ -47,15 +80,7 @@ fn a_plugins_mesh_format_writes_and_reads_files_on_another_thread() {
         name: "red part".into(),
         ..Material::default()
     };
-    let triangle = Arc::new(Mesh::new(
-        "tri",
-        vec![Primitive::new(
-            vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
-            None,
-            vec![0, 1, 2],
-            Arc::new(material),
-        )],
-    ));
+    let triangle = triangle_of(material);
     let mut scene = MeshScene::default();
     for (parent, x) in [(None, 0.0), (Some(0), 5.0)] {
         let mut node = MeshNode::new("n", parent, Mat4::from_translation(Vec3::X * x));

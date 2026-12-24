@@ -5,9 +5,9 @@
 use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::editing::{
-    NewLayer, Paint, StateChange, add_layer, change_states, deform, duplicate_layer, merge_splats,
-    move_scene, open_step, paint_splats, reduce_sh, set_layer_name, set_layer_setting,
-    set_layer_transform, set_splats, set_units, set_up_axis,
+    NewLayer, Paint, StateChange, add_layer, change_states, deform, duplicate_layer,
+    make_crop_volume, merge_splats, move_scene, open_step, paint_splats, reduce_sh, set_layer_name,
+    set_layer_setting, set_layer_transform, set_splats, set_units, set_up_axis,
 };
 use crate::gausswerk::plugin::host::SettingValue;
 use crate::gausswerk::plugin::splat_io::Splats;
@@ -172,6 +172,41 @@ pub fn layer_edits(doc: &Document) -> Result<(), String> {
     let nowhere = set_layer_name(99, "Nowhere", "Rename Layer").unwrap_err();
     let unknown = set_layer_setting(0, "color.tint", &off, "Tint").unwrap_err();
     app_control::status(&format!("{nowhere}; {unknown}"))
+}
+
+/// Adds a hidden layer of splat 1 with a crop, whose volume is given its
+/// shape and place once it's made. A shape the app doesn't have and a flat
+/// volume are refused and change nothing: what the volume says of itself
+/// then, and why they were, are the status.
+pub fn add_cropped(doc: &Document) -> Result<(), String> {
+    let unturned = (1.0, 0.0, 0.0, 0.0);
+    let volume = make_crop_volume("box", (0.0, 0.0, 0.0), unturned, (1.0, 1.0, 1.0))?;
+    volume.set_shape("sphere")?;
+    // Half a turn about x.
+    volume.set_placement((1.0, 2.0, 3.0), (0.0, 1.0, 0.0, 0.0), (4.0, 5.0, 6.0))?;
+    let shape = volume.set_shape("cone").unwrap_err();
+    let flat = volume.set_placement((0.0, 0.0, 0.0), unturned, (0.0, 1.0, 1.0));
+    let flat = flat.unwrap_err();
+
+    let layer = NewLayer::new("Cropped");
+    layer.set_visible(false);
+    layer.set_crop(&[&volume]);
+    let splat = Splats {
+        positions: doc.positions(1, 1),
+        scales: doc.scales(1, 1),
+        rotations: doc.rotations(1, 1),
+        opacities: doc.opacities(1, 1),
+        colors: doc.colors(1, 1),
+        sh_rest: Vec::new(),
+    };
+    add_layer(&layer, &splat, false, "Add Cropped Layer")?;
+    app_control::status(&format!(
+        "{} {:?} {:?} {:?}; {shape}; {flat}",
+        volume.shape(),
+        volume.translation(),
+        volume.rotation(),
+        volume.scale()
+    ))
 }
 
 /// Hides splat 1 and locks splat 2 in a step, which makes them one undo

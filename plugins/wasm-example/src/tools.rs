@@ -173,6 +173,8 @@ pub(crate) fn register(app: &Registrar) -> Result<(), String> {
     let tape = app.add_tool("tape", "Tape Measure")?;
     tape.set_role(names::role::MEASURE)?;
     tape.set_icon(names::icon::RULER)?;
+    // After the app's own ways to measure.
+    tape.set_order(1000)?;
     tape.set_instructions("Click: add a point to the path");
     *TAPE_TOOL.lock().unwrap() = Some(tape);
 
@@ -397,7 +399,10 @@ pub(crate) fn picked(tool: String, pick: &SurfacePick, doc: &Document) -> Result
                 app_control::status(&surface(&fit, pick.eye(), doc.up()))?;
             }
         }
-        (CLICK, None) => app_control::status("Nothing solid there")?,
+        (CLICK, None) => {
+            let (x, y) = pick.at();
+            app_control::status(&format!("Nothing solid at {x:.0}, {y:.0}"))?;
+        }
         (tag, _) => return Err(format!("no pick tagged {tag}")),
     }
     redraw()
@@ -781,7 +786,8 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
         } else {
             "up"
         };
-        return app_control::status(&format!("{key} {way}"));
+        let again = if input.repeat() { " again" } else { "" };
+        return app_control::status(&format!("{key} {way}{again}{}", held(input)));
     }
     let mut refused = Vec::new();
     match kind {
@@ -817,6 +823,12 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
             step.for_tool();
             let preview = step.preview()?;
             refused.push(preview.set_strength(f32::NAN).err().unwrap_or_default());
+            preview.set_color(Some((0.0, 0.0, 1.0)))?;
+            preview.set_mode(names::paint_mode::TINT)?;
+            preview.set_strength(0.5)?;
+            preview.set_flatten(0.25)?;
+            preview.set_opacity(Some(0.75))?;
+            preview.set_only_selected(true);
             // So are gizmos that can't be shown, each with its reason.
             let bad = [
                 GizmoTransform {
@@ -839,7 +851,28 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
         _ => {}
     }
     redraw()?;
-    app_control::status(&format!("{kind:?}; {}", refused.join("; ")))
+    app_control::status(&format!(
+        "{}{}; {}",
+        input.kind_name(),
+        held(input),
+        refused.join("; ")
+    ))
+}
+
+/// The keys held for `input` besides Shift, or nothing for none.
+fn held(input: &InputEvent) -> String {
+    let keys = [
+        ("alt", input.alt()),
+        ("ctrl", input.ctrl()),
+        ("command", input.command()),
+    ];
+    let held: Vec<&str> = (keys.iter().filter(|(_, on)| *on))
+        .map(|(key, _)| *key)
+        .collect();
+    match &held[..] {
+        [] => String::new(),
+        held => format!(" with {}", held.join(" ")),
+    }
 }
 
 /// The Mark Test's marks, as its last pointer event left them.

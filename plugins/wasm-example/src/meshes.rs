@@ -200,9 +200,15 @@ fn from_above(positions: &[f32]) -> Vec<f32> {
         .collect()
 }
 
+/// `name` as an STL has names, a word; none for one that's blank.
+fn one_word(name: &str) -> Option<String> {
+    let words: Vec<_> = name.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join("_"))
+}
+
 /// Writes every node's mesh, in the scene's space, one facet per triangle:
-/// each primitive a `solid` named after its material, as tools that keep
-/// an STL's parts apart read it. An STL holds no colors or images: the
+/// each primitive a `solid` named after its material, or the material's
+/// texture, as tools that keep an STL's parts apart read it. An STL holds no colors or images: the
 /// textures left out are logged.
 fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
     let world = scene.world_transforms();
@@ -220,13 +226,12 @@ fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
             continue;
         };
         for (p, info) in meshes[mesh as usize].primitives.iter().enumerate() {
-            // A name is one word in an STL.
-            let name = match materials.get(info.material as usize) {
-                Some(m) if !m.name.trim().is_empty() => {
-                    m.name.split_whitespace().collect::<Vec<_>>().join("_")
-                }
-                _ => "gausswerk".into(),
-            };
+            let material = materials.get(info.material as usize);
+            let name = material.and_then(|m| {
+                let texture = || scene.texture(m.base_color_texture.as_ref()?.texture);
+                one_word(&m.name).or_else(|| one_word(&texture()?.name))
+            });
+            let name = name.unwrap_or_else(|| "gausswerk".into());
             out.write(format!("solid {name}\n").as_bytes())?;
             let positions = scene
                 .vertices(mesh, p as u32, 0, info.vertex_count)

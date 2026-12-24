@@ -173,6 +173,8 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
                 w.checkers[flipped] = Some(make_picture(4, 4, &checkerboard(w.flipped))?);
             }
             if let Some(checker) = &w.checkers[flipped] {
+                let (width, height) = (checker.width(), checker.height());
+                ui.heading(&format!("{width} by {height} pixels"));
                 let image = ui.image("checker", "Checkerboard", checker, 32.0, 32.0);
                 image.set_full_width()?;
                 image.set_hears_pointer()?;

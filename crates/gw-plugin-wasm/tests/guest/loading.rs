@@ -103,6 +103,9 @@ fn a_panel_says_what_it_is_and_where_it_goes() {
     let (kind, order, _) = about("note");
     assert!(matches!(kind, PanelKind::Section(_)), "{kind:?}");
     assert_eq!(order, 50);
+    let mut panels = registry.panels_mut().iter();
+    let layers = panels.find(|p| p.about().id == "layers").unwrap();
+    assert!(layers.about().help.starts_with("Rename, reorder"));
 }
 
 #[test]

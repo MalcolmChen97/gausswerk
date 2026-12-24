@@ -117,7 +117,9 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
   interface guests use: wasmtime matches them exactly; the header of the WIT file says
   what is additive), and bump its patch version (`package` line and `WIT_VERSION`) with
   the change: `tests/compat.rs` checks it against `wit-released/`; its
-  module doc has the steps at a release. The names the sets named by strings take
+  module doc has the steps at a release. Have `plugins/wasm-example` call what you add, with
+  a test of what the host makes of it: `tests/guest/contract.rs` fails for a function no
+  tested plugin calls. The names the sets named by strings take
   (menus, roles, icons, keys, ...) are listed in `wit/names.txt`, which `scripts/sync.sh`
   makes from the host's tables (`src/names.rs`), and which only grows within the minor
   version and bumps the patch version as the WIT file does.

@@ -79,7 +79,7 @@ pub(crate) fn read(
 ) -> Result<(), String> {
     match format.as_str() {
         "xyz" => read_points(BufReader::new(Reader::new(file)), out, Some(files)),
-        "misbehave" if cfg!(feature = "misbehave") => misbehave(&Reader::read_all(file)?, out),
+        "misbehave" if cfg!(feature = "misbehave") => misbehave(file, out),
         _ => Err(format!("no format {format}")),
     }
 }
@@ -192,11 +192,16 @@ fn read_points(
     out.add(&splats)
 }
 
-/// Writes the splats' centers and base colors, a chunk at a time.
+/// Writes the splats' centers and base colors, a chunk at a time, with a
+/// comment that says what's left out.
 fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
     out.write(b"# x y z r g b\n")?;
     if cloud.antialiased() {
         out.write(format!("{ANTIALIASED}\n").as_bytes())?;
+    }
+    let rest = cloud.sh_rest_count();
+    if rest > 0 {
+        out.write(format!("# {rest} view-dependent coefficients a splat left out\n").as_bytes())?;
     }
     let mut text = String::new();
     for (start, count) in gausswerk_plugin::chunks(cloud.splat_count()) {
@@ -213,8 +218,9 @@ fn write_points(cloud: &Cloud, out: &Output) -> Result<(), String> {
 }
 
 /// For the host's tests: a file that says how to misbehave.
-fn misbehave(data: &[u8], out: &CloudBuilder) -> Result<(), String> {
-    match data.strip_prefix(b"misbehave:") {
+fn misbehave(file: &Source, out: &CloudBuilder) -> Result<(), String> {
+    match Reader::read_all(file)?.strip_prefix(b"misbehave:") {
+        Some(b"name") => Err(format!("I'm {:?}", file.name())),
         Some(b"loop") => loop {
             std::hint::black_box(());
         },
@@ -234,6 +240,6 @@ fn misbehave(data: &[u8], out: &CloudBuilder) -> Result<(), String> {
                 out.add(&splats)?;
             }
         }
-        _ => Err("misbehave: loop, lists or grow".into()),
+        _ => Err("misbehave: name, loop, lists or grow".into()),
     }
 }

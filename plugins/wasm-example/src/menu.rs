@@ -37,6 +37,9 @@ static BY_OPACITY_ON: Mutex<bool> = Mutex::new(false);
 /// hidden something (`can_show_hidden`).
 static SHOW_HIDDEN_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
 
+/// The item that's given another name once it's run, for the host's tests.
+static RELABEL_ITEM: Mutex<Option<MenuItem>> = Mutex::new(None);
+
 /// Why Show Hidden Layers is greyed out.
 const NOTHING_HIDDEN: &str = "Hide other layers first.";
 
@@ -206,7 +209,7 @@ const ITEMS: [(&str, &str, &str, &str); 26] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 24] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 26] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -234,6 +237,18 @@ const MISBEHAVING: [(&str, &str, &str, &str); 24] = [
         "Edit Layers",
         names::menu::EDIT,
         "Renames, moves, relights, copies and reduces layer 0, and doubles the scene.",
+    ),
+    (
+        "add-cropped",
+        "Add Cropped Layer",
+        names::menu::EDIT,
+        "Adds a hidden layer with a crop.",
+    ),
+    (
+        "relabel",
+        "Name Me",
+        names::menu::EDIT,
+        "Gets another name once it's run.",
     ),
     (
         "step-edits",
@@ -359,6 +374,10 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_group("example")?;
             }
             "view-only-edit" => item.set_view_only()?,
+            "relabel" => {
+                item.set_help("For the host's tests: run it to see its name change.")?;
+                *RELABEL_ITEM.lock().unwrap() = Some(item);
+            }
             "filter" => item.set_view_only()?,
             "copy-points" => {
                 item.set_needs_selection(Some("Select some splats first."));
@@ -485,6 +504,13 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "layer-edits" if cfg!(feature = "misbehave") => edits::layer_edits(doc),
         "merge-two" if cfg!(feature = "misbehave") => edits::merge_two(doc),
         "light-measure" if cfg!(feature = "misbehave") => scene::light_and_measure(doc),
+        "add-cropped" if cfg!(feature = "misbehave") => edits::add_cropped(doc),
+        "relabel" if cfg!(feature = "misbehave") => {
+            if let Some(item) = &*RELABEL_ITEM.lock().unwrap() {
+                item.set_label("Named");
+            }
+            Ok(())
+        }
         "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),

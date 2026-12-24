@@ -105,8 +105,12 @@ impl Plugin for Example {
         filter.set_keywords(&["transparent".into(), "faint".into()])?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
-        app.add_panel("layers", "Layers (Example)")?
-            .set_icon(names::icon::STACK)?;
+        let layers = app.add_panel("layers", "Layers (Example)")?;
+        layers.set_icon(names::icon::STACK)?;
+        layers.set_help(
+            "Rename, reorder, hide, crop and merge the layers of the scene, as the app's own \
+             Layers panel does.",
+        )?;
         notes::register(app)?;
         if cfg!(feature = "misbehave") {
             misbehave::register(app)?;

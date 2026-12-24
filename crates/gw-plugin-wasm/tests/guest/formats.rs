@@ -78,6 +78,32 @@ fn a_splat_format_fetches_files_from_its_folder() {
     );
     let nowhere = error(None, "# include more.xyz\n");
     assert!(nowhere.contains("isn't in a folder"), "{nowhere}");
+
+    // It's told the file's name without its folder, if it has one.
+    let asks = Arc::new(b"misbehave:name".to_vec());
+    let format = format_for(&formats, "a.misbehave", &asks).expect("a format");
+    for (path, said) in [(Some(&path), "I'm \"points.xyz\""), (None, "I'm \"\"")] {
+        let read = format.read_from(path.map(|p| &**p), Arc::clone(&asks), &|_| None);
+        assert_eq!(read.err().as_deref(), Some(said));
+    }
+}
+
+/// What a file can't hold, it says: the coefficients of the cloud written.
+#[test]
+fn a_splat_format_knows_the_view_dependent_color_it_leaves_out() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut doc = document();
+    doc.set_sh_rest_count(9);
+    let mut formats = registry.formats().iter();
+    let xyz = formats.find(|f| f.name() == "Point list (.xyz)").unwrap();
+    let mut data = Vec::new();
+    xyz.write(doc.splats(), false, &mut data).unwrap();
+    let head = b"# x y z r g b\n# 9 view-dependent coefficients a splat left out\n0 0 0 ";
+    assert!(data.starts_with(head));
 }
 
 /// Which of the plugin's formats reads a file, as the app finds it.
