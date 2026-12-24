@@ -173,7 +173,9 @@ pub fn view(panel: &str, ui: &Ui) -> Result<(), String> {
                 w.checkers[flipped] = Some(make_picture(4, 4, &checkerboard(w.flipped))?);
             }
             if let Some(checker) = &w.checkers[flipped] {
-                ui.image("checker", "Checkerboard", checker, 32.0, 32.0);
+                let image = ui.image("checker", "Checkerboard", checker, 32.0, 32.0);
+                image.set_full_width()?;
+                image.set_hears_pointer()?;
             }
             ui.button("again", "Again");
             ui.button("flip", "Flip");
@@ -248,6 +250,12 @@ pub fn update(event: &Event) -> Result<(), String> {
             let last = format!("notes {text:?}, {done}");
             w.notes = text;
             last
+        }
+        ("checker", ..) => {
+            let (x, y) = event.at().ok_or("nowhere")?;
+            let (from_x, from_y) = event.pressed_at().ok_or("not pressed")?;
+            let clicks = u32::from(event.clicked()) + u32::from(event.double_clicked());
+            format!("checker {x:.2} {y:.2} from {from_x:.2} {from_y:.2}, {clicks} clicks, {done}")
         }
         ("again", ..) => format!("again{}", held(event)),
         ("flip", ..) => {

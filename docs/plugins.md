@@ -1072,7 +1072,10 @@ ones, or a layer's.
   the plugin says isn't at its default (`set-reset`), a ↺, whose click is an event of its own
   (`event.reset`). While edits can't be made it greys them out, saying why. And `update` hears
   the user's `event`s (the Elm architecture), with the keys held (`event.shift`, ...) and the
-  selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). The plugin owns every value; an event's
+  selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). An image or a plot can hear the
+  pointer (`set-hears-pointer`), whose events say where it is and was pressed (`event.at`,
+  `event.pressed-at`): the filter's threshold is dragged on its histogram, and an image
+  `set-full-width` makes as wide as the panel can be a widget of the plugin's own. The plugin owns every value; an event's
   `done` is false while the user is still dragging, so a plugin can preview on each and
   make one undoable edit at the end. `view` runs while a frame is drawn and has a short
   time limit, so do slow work in `update`: a picture (`make-picture`) is made once and

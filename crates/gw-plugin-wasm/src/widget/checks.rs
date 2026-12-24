@@ -127,7 +127,8 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 if points > MAX_PLOT_POINTS {
                     return Err(format!("more than {MAX_PLOT_POINTS} points in plots"));
                 }
-                false
+                // Its events go by its id, and a drag on it.
+                plot.hears_pointer
             }
             WidgetKind::Progress(p) => {
                 if !p.is_finite() {

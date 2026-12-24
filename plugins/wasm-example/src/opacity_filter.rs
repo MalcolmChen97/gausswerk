@@ -1,9 +1,10 @@
 //! The Opacity Filter, a command: a panel whose main action (`action`,
 //! `run`) the app draws at its bottom, under the widgets its view draws
-//! with the `ui` it's lent. A slider (whose events say when it's let go, so the count
-//! waits for that), a choice, a checkbox and a color, a histogram (`plot`)
-//! and a map seen from above (a `picture`, made once per count and kept)
-//! that the panel works out from the document, a box drawn in the scene
+//! with the `ui` it's lent. A slider (whose events say when it's let go, so
+//! the count waits for that), a choice, a checkbox and a color, a histogram
+//! (`plot`), on which the threshold is dragged too (`set-hears-pointer`), and
+//! a map seen from above (a `picture`, made once per count and kept), both
+//! worked out from the document, a box drawn in the scene
 //! around what it finds with its count beside it on the screen
 //! (`overlay`), a preview drawn on the GPU (`show-splat-colors`) and
 //! settings the app keeps between sessions.
@@ -149,7 +150,7 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     if let Some(c) = &filter.count {
         let plot = histogram(ui, &c.histogram, filter.threshold)?;
         plot.set_enabled(c.revision == revision);
-        plot.set_hint("How many splats are how opaque, and the threshold.");
+        plot.set_hint("How many splats are how opaque. Drag to set the threshold.");
         if let Some(picture) = &c.map {
             let map = ui.image("map", "Where the splats below are", picture, 96.0, 96.0);
             map.set_enabled(fresh);
@@ -198,6 +199,7 @@ fn histogram(ui: &Ui, bars: &[u32; BARS], threshold: f64) -> Result<Widget, Stri
     plot.add_series("Threshold", &line, Some((1.0, 0.6, 0.2)))?;
     plot.set_axes("log10 opacity", "splats")?;
     plot.set_height(100.0)?;
+    plot.set_hears_pointer()?;
     Ok(plot)
 }
 
@@ -205,10 +207,14 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let mut filter = FILTER.lock().unwrap();
     let id = event.id();
     let preview_changed = match id.as_str() {
-        "threshold" => {
+        "threshold" | "histogram" => {
+            // The histogram's x is log10 opacity.
+            let dragged = event.at().map(|(x, _)| 10f64.powf(x));
             filter.threshold = match event.reset() {
                 true => THRESHOLD,
-                false => event.number().ok_or("not a number")?.clamp(0.001, 1.0),
+                false => (event.number().or(dragged))
+                    .ok_or("not a number")?
+                    .clamp(0.001, 1.0),
             };
             filter.dragging = !event.done();
             if event.done() {

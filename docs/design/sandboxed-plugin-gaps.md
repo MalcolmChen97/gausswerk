@@ -49,7 +49,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
 | similar | Nothing known | |
-| attributes | An interactive histogram | design |
+| attributes | Nothing known | |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
@@ -122,7 +122,7 @@ the plugin calling in rather than returning records), before adding a seam:
 1. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
 2. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
-   menus, images that hear clicks, slider formatters.
+   menus, slider formatters.
 
 ### Wait for a second user
 
@@ -164,6 +164,8 @@ What a tool might miss, and what does it instead:
 
 ## Smaller losses
 
+- An image doesn't hear a hover, so it can't say what's under the pointer (a plot does, by
+  itself).
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
 - A job's progress and cancel show in its panel only when a command's `run-action` started it;
@@ -171,5 +173,5 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-Richer UI (under "Settle the shape first"): images that hear clicks first, which Attributes'
-histogram can be made of.
+Richer UI (under "Settle the shape first"): lists and trees with drag and drop and context
+menus, which Layers needs and any plugin with a list of its own would use.

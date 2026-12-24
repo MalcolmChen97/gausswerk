@@ -538,6 +538,80 @@ fn new_widgets_are_drawn_and_send_events() {
 }
 
 #[test]
+fn an_image_hears_the_pointer_and_fills_the_panel() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "New Widgets"));
+    harness.run();
+    let image = harness.get_by_label("Checkerboard").rect();
+    let line = harness.get_by_label("Curve").rect();
+    assert!((image.width() - line.width()).abs() < 0.5, "{image} {line}");
+    assert!((image.height() - 32.0).abs() < 0.5, "{image}");
+
+    // Pressed, dragged past its right edge and let go.
+    let at = |x: f32, y: f32| image.min + egui::vec2(x, y) * image.size();
+    harness.drag_at(at(0.25, 0.5));
+    harness.run();
+    harness.get_by_label("checker 0.25 0.50 from 0.25 0.50, 0 clicks, not done");
+    harness.hover_at(at(1.5, 0.5));
+    harness.run();
+    harness.get_by_label("checker 1.50 0.50 from 0.25 0.50, 0 clicks, not done");
+    harness.drop_at(at(1.5, 0.5));
+    harness.run();
+    harness.get_by_label("checker 1.50 0.50 from 0.25 0.50, 0 clicks, done");
+
+    // Clicked, twice: the second makes a double click, however long the
+    // harness's frames take.
+    (harness.ctx).options_mut(|o| o.input_options.max_double_click_delay = 60.0);
+    for clicks in 1..=2 {
+        harness.drag_at(at(0.5, 0.25));
+        harness.drop_at(at(0.5, 0.25));
+        harness.run();
+        harness.get_by_label(&format!(
+            "checker 0.50 0.25 from 0.50 0.25, {clicks} clicks, done"
+        ));
+    }
+}
+
+/// The filter's threshold dragged on its histogram, a plot, in the plot's own
+/// values.
+#[test]
+fn a_plot_hears_the_pointer_in_its_axes_values() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let doc = document();
+    let drag = |x: f64, done: bool| Event {
+        id: "histogram".into(),
+        value: Value::Pointed(Pointed {
+            at: (x, 0.0),
+            pressed_at: (-1.0, 0.0),
+            clicks: 0,
+        }),
+        done,
+        held: egui::Modifiers::NONE,
+    };
+    plugin.update("filter", &drag(-2.0, false), &doc).unwrap();
+    let widgets = plugin.view("filter", &doc).unwrap();
+    check(&widgets).unwrap();
+    let threshold = widgets.iter().find_map(|w| match &w.kind {
+        WidgetKind::Slider(slider) => Some(slider.value),
+        _ => None,
+    });
+    assert!((threshold.unwrap() - 0.01).abs() < 1e-9, "{threshold:?}");
+    let count = |plugin: &WasmPlugin| {
+        let widgets = plugin.view("filter", &doc).unwrap();
+        let count = widgets.into_iter().find(is_count).unwrap();
+        (count.label, count.enabled)
+    };
+    // It counts once let go, as the slider does; past the end, at the end.
+    assert!(!count(&plugin).1);
+    plugin.update("filter", &drag(-9.0, true), &doc).unwrap();
+    assert_eq!(count(&plugin), ("0 of 149,999 splats below".into(), true));
+}
+
+#[test]
 fn an_image_is_uploaded_again_only_when_it_changes() {
     let Some(plugin) = load(limits()) else {
         return;
@@ -576,6 +650,8 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
             pixels: vec![0; bytes].into(),
             picture: 0,
             size: (10.0, 10.0),
+            full_width: false,
+            hears_pointer: false,
         }))
     };
     assert!(check(&[image(2, 16)]).is_ok());
@@ -610,6 +686,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
             x_label: String::new(),
             y_label: String::new(),
             height: 50.0,
+            hears_pointer: false,
         }))
     };
     assert!(check(&[plot(vec![(0.0, 1.0)])]).is_ok());

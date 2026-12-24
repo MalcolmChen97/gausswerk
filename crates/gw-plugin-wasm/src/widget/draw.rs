@@ -3,12 +3,13 @@
 
 use std::collections::{HashMap, HashSet};
 
-use gw_plugin_api::egui::{self, Pos2, Rect, Vec2};
+use gw_plugin_api::egui::{self, Pos2, Vec2};
 use gw_plugin_kit::widgets::{self, line_with_reset, reset_button};
 
 #[cfg(doc)]
 use super::check;
-use super::{Choice, Event, Number, Plot, Value, Widget, WidgetKind};
+use super::plot::draw_plot;
+use super::{Choice, Event, Number, Pointed, Value, Widget, WidgetKind};
 
 /// The textures of a view's images, by picture, kept while they're shown:
 /// a plugin draws its view again after every event (while a slider is
@@ -88,9 +89,10 @@ pub(crate) fn draw(
         let response = if widget.kind.has_line() {
             Some(draw_line(ui, widget, events))
         } else {
-            // Plots keep no state, and needn't have ids of their own.
-            let id = match widget.kind {
-                WidgetKind::Plot(_) => "",
+            // Plots that hear nothing keep no state, and needn't have ids of
+            // their own.
+            let id = match &widget.kind {
+                WidgetKind::Plot(plot) if !plot.hears_pointer => "",
                 _ => widget.id.as_str(),
             };
             let scope = scope_of(ui.id(), id, widget.enabled);
@@ -292,11 +294,26 @@ fn draw_other(
         WidgetKind::Image(image) => {
             // `Images::update` made it when the view came in.
             let texture = images.texture(image.picture)?;
-            let size = Vec2::new(image.size.0, image.size.1);
+            let width = match image.full_width {
+                true => ui.available_width(),
+                false => image.size.0,
+            };
+            let size = Vec2::new(width, image.size.1);
             let sized = egui::load::SizedTexture::new(texture.id(), size);
-            ui.add(egui::Image::new(sized).alt_text(label))
+            let picture = egui::Image::new(sized).alt_text(label);
+            if !image.hears_pointer {
+                return Some(ui.add(picture));
+            }
+            let response = ui.add(picture.sense(egui::Sense::click_and_drag()));
+            let rect = response.rect;
+            let at = |pos: Pos2| {
+                let part = (pos - rect.min) / rect.size();
+                (part.x.into(), part.y.into())
+            };
+            send_pointer(ui, &response, at, &mut send);
+            response
         }
-        WidgetKind::Plot(plot) => draw_plot(ui, label, plot),
+        WidgetKind::Plot(plot) => draw_plot(ui, label, plot, &mut send),
         WidgetKind::Progress(fraction) => {
             let bar = egui::ProgressBar::new(fraction.clamp(0.0, 1.0));
             ui.add(match label {
@@ -459,165 +476,61 @@ fn send_text(
     response
 }
 
-/// Draws a plot with egui's painter: a frame around axes that fit the
-/// points, the lowest and highest value on each axis, the series as lines
-/// with a legend, and, under the pointer, each series' point nearest to it
-/// along x. (A plotting crate, `egui_plot`, would add zooming and ticks,
-/// but also a dependency to keep in step with egui, for what a plugin's
-/// panel needs: a curve to look at.)
-fn draw_plot(ui: &mut egui::Ui, title: &str, plot: &Plot) -> egui::Response {
-    let size = Vec2::new(ui.available_width(), plot.height);
-    let (response, painter) = ui.allocate_painter(size, egui::Sense::hover());
-    // Found by its title, as other widgets by their label (for screen
-    // readers and tests).
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Other, true, title));
-    let visuals = ui.visuals();
-    let font = egui::TextStyle::Small.resolve(ui.style());
-    let text_color = visuals.weak_text_color();
-    let text = |pos, align, text: &str| {
-        painter.text(pos, align, text, font.clone(), text_color);
-    };
-
-    // The data's range on each axis, a little larger so lines at the edges
-    // show; a flat one gets some height.
-    let all = plot.series.iter().flat_map(|s| &s.points);
-    let (mut lo, mut hi) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    for &(x, y) in all {
-        lo = (lo.0.min(x), lo.1.min(y));
-        hi = (hi.0.max(x), hi.1.max(y));
-    }
-    if lo.0 > hi.0 {
-        (lo, hi) = ((0.0, 0.0), (1.0, 1.0));
-    }
-    let widen = |lo: f64, hi: f64| {
-        let pad = if hi > lo { (hi - lo) * 0.05 } else { 0.5 };
-        (lo - pad, hi + pad)
-    };
-    let ((x0, x1), (y0, y1)) = (widen(lo.0, hi.0), widen(lo.1, hi.1));
-    // Points far apart enough (near ±1e308) make a span that isn't a
-    // number, and positions that aren't either.
-    if !(x1 - x0).is_finite() || !(y1 - y0).is_finite() {
-        let message = "the plot's values are too far apart to draw";
-        let center = response.rect.center();
-        painter.text(
-            center,
-            egui::Align2::CENTER_CENTER,
-            message,
-            font,
-            text_color,
-        );
-        return response;
-    }
-
-    // Room on the left for the y values, and below for the x values.
-    let (y_hi, y_lo) = (number(hi.1), number(lo.1));
-    let width = |s: &str| {
-        let galley = painter.layout_no_wrap(s.to_owned(), font.clone(), text_color);
-        galley.size().x
-    };
-    let left = width(&y_hi).max(width(&y_lo)) + 4.0;
-    let below = ui.fonts_mut(|f| f.row_height(&font)) + 2.0;
-    let rect = response.rect;
-    let area = Rect::from_min_max(
-        rect.min + Vec2::new(left, 0.0),
-        rect.max - Vec2::new(0.0, below),
-    );
-    painter.rect_stroke(
-        area,
-        0.0,
-        visuals.widgets.noninteractive.bg_stroke,
-        egui::StrokeKind::Inside,
-    );
-    let to_screen = |(x, y): (f64, f64)| {
-        let fx = ((x - x0) / (x1 - x0)) as f32;
-        let fy = ((y - y0) / (y1 - y0)) as f32;
-        Pos2::new(
-            area.left() + fx * area.width(),
-            area.bottom() - fy * area.height(),
+/// Sends what the pointer does on an image or a plot that hears it: an event
+/// as it's pressed, one per move, and a last, done, as it's let go. `at` is
+/// what a place on the screen is on the widget.
+pub(super) fn send_pointer(
+    ui: &egui::Ui,
+    response: &egui::Response,
+    at: impl Fn(Pos2) -> (f64, f64),
+    send: &mut impl FnMut(Value, bool),
+) {
+    // Where it was pressed is kept here: egui has forgotten by the frame it's
+    // let go in.
+    let key = response.id.with("pressed at");
+    let began: Option<(f64, f64)> = ui.data(|d| d.get_temp(key));
+    let (pos, origin, moved, down, released) = ui.input(|i| {
+        let p = &i.pointer;
+        (
+            p.latest_pos(),
+            p.press_origin(),
+            p.delta() != Vec2::ZERO,
+            p.primary_down(),
+            p.primary_released(),
         )
+    });
+    let down = down && response.is_pointer_button_down_on();
+    let pressed_at = began.or_else(|| {
+        let pos = origin.or(pos)?;
+        (down || response.clicked()).then(|| at(pos))
+    });
+    let (Some(pressed_at), Some(pos)) = (pressed_at, pos) else {
+        return;
     };
-    use egui::Align2;
-    let (top_y, bottom_y) = (to_screen((x0, hi.1)).y, to_screen((x0, lo.1)).y);
-    text(
-        Pos2::new(area.left() - 2.0, top_y),
-        Align2::RIGHT_CENTER,
-        &y_hi,
-    );
-    text(
-        Pos2::new(area.left() - 2.0, bottom_y),
-        Align2::RIGHT_CENTER,
-        &y_lo,
-    );
-    let under = area.bottom() + 1.0;
-    let (left_x, right_x) = (to_screen((lo.0, y0)).x, to_screen((hi.0, y0)).x);
-    text(Pos2::new(left_x, under), Align2::CENTER_TOP, &number(lo.0));
-    text(Pos2::new(right_x, under), Align2::CENTER_TOP, &number(hi.0));
-    text(
-        Pos2::new(area.center().x, under),
-        Align2::CENTER_TOP,
-        &plot.x_label,
-    );
-    let inside = area.shrink(4.0);
-    text(inside.left_top(), Align2::LEFT_TOP, &plot.y_label);
-    if !title.is_empty() {
-        let color = visuals.text_color();
-        painter.text(
-            inside.center_top(),
-            Align2::CENTER_TOP,
-            title,
-            font.clone(),
-            color,
-        );
-    }
-
-    let clipped = painter.with_clip_rect(area);
-    let rgb = |(r, g, b): (f32, f32, f32)| crate::viewport::color32((r, g, b, 1.0));
-    let mut legend = inside.right_top();
-    for series in &plot.series {
-        let color = rgb(series.color);
-        let points = series.points.iter().map(|&p| to_screen(p)).collect();
-        clipped.line(points, egui::Stroke::new(1.5, color));
-        if !series.name.is_empty() {
-            let shown = painter.text(legend, Align2::RIGHT_TOP, &series.name, font.clone(), color);
-            legend.y = shown.bottom();
+    let mut point = |clicks, done| {
+        let at = at(pos);
+        let pointed = Pointed {
+            at,
+            pressed_at,
+            clicks,
+        };
+        send(Value::Pointed(pointed), done);
+    };
+    if down {
+        ui.data_mut(|d| d.insert_temp(key, pressed_at));
+        if began.is_none() || moved {
+            point(0, false);
         }
+        return;
     }
-
-    // Under the pointer: the nearest point (along x) of each series.
-    if let Some(pointer) = response.hover_pos().filter(|p| area.contains(*p)) {
-        let x = x0 + f64::from((pointer.x - area.left()) / area.width()) * (x1 - x0);
-        clipped.vline(
-            pointer.x,
-            area.y_range(),
-            visuals.widgets.noninteractive.bg_stroke,
-        );
-        let mut line = inside.left_bottom();
-        for series in plot.series.iter().rev() {
-            let nearest = series
-                .points
-                .iter()
-                .min_by(|a, b| (a.0 - x).abs().total_cmp(&(b.0 - x).abs()));
-            let Some(&point) = nearest else {
-                continue;
-            };
-            let color = rgb(series.color);
-            clipped.circle_filled(to_screen(point), 3.0, color);
-            let (px, py) = point;
-            let label = format!("{}: {}, {}", series.name, number(px), number(py));
-            let shown = painter.text(line, Align2::LEFT_BOTTOM, label, font.clone(), color);
-            line.y = shown.top();
-        }
+    ui.data_mut(|d| d.remove_temp::<(f64, f64)>(key));
+    // Not let go here: the widget was gone when it was, and the drag with it.
+    if released {
+        let clicks = if response.double_clicked() {
+            2
+        } else {
+            u32::from(response.clicked())
+        };
+        point(clicks, true);
     }
-    response
-}
-
-/// A number short enough for a plot's axis: three decimals at most, and
-/// powers of ten for very large or small ones.
-fn number(v: f64) -> String {
-    let a = v.abs();
-    if a != 0.0 && !(1e-3..1e6).contains(&a) {
-        return format!("{v:.2e}");
-    }
-    let s = format!("{v:.3}");
-    s.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

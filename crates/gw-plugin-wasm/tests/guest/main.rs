@@ -32,8 +32,8 @@ use gw_plugin_api::{
 };
 use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{
-    Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Right, Series,
-    TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,
+    Action, CallError, Event, Image, Limits, MAX_FILES, Number, Plot, PluginHost, Pointed, Right,
+    Series, TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,
 };
 
 mod cache;

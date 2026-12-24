@@ -818,6 +818,14 @@ interface widgets {
         // named `name` in its legend and tooltip, in `color` or, with none,
         // one the host picks. At most 100000 points in a view.
         add-series: func(name: string, points: list<tuple<f64, f64>>, color: option<rgb>) -> result<_, string>;
+        // Has an image or a plot hear the pointer: pressed on it, each move
+        // while it's held, and the let-go, as events that say where
+        // (`event.at`). For what's drawn as a picture and dragged on: a
+        // histogram's range, a curve, a color wheel.
+        set-hears-pointer: func() -> result<_, string>;
+        // An image as wide as the panel (in a row, as what's left of it),
+        // stretched, rather than the width it was given.
+        set-full-width: func() -> result<_, string>;
         // A plot's axes' labels.
         set-axes: func(x: string, y: string) -> result<_, string>;
         // A plot's height in points, up to 1000.
@@ -847,8 +855,18 @@ interface widgets {
         // they let go or leave the field: preview on every event, make an
         // undoable edit when done.
         done: func() -> bool;
-        // A button was clicked.
+        // A button was clicked; or an image or a plot that hears the pointer,
+        // pressed and let go without a drag (then with `done`).
         clicked: func() -> bool;
+        // That click was the second of a double click.
+        double-clicked: func() -> bool;
+        // Where the pointer is on an image or a plot (`widget.set-hears-pointer`):
+        // on an image, from 0, 0 at its top left to 1, 1 at its bottom right;
+        // on a plot, x and y as its axes have them. Beyond its edges as a drag
+        // leaves it.
+        at: func() -> option<tuple<f64, f64>>;
+        // Where it was pressed, as `at`: the same until it moves.
+        pressed-at: func() -> option<tuple<f64, f64>>;
         // Its ↺ was clicked (`widget.set-reset`): put the default back, as one
         // undoable edit if it's the document's. The methods below give none.
         reset: func() -> bool;

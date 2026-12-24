@@ -370,6 +370,10 @@ only.
   and text over the viewport, as tools' marks do.
 - Mesh formats can be found by their first bytes (`set-magic`) and write the scene in its
   own axes (`set-y-up(false)`).
+- **Images and plots hear the pointer** (`widget.set-hears-pointer`): `event.at` and
+  `event.pressed-at` say where it is and was pressed, and `event.clicked` and
+  `event.double-clicked` whether it clicked. An image can fill the panel's width
+  (`widget.set-full-width`).
 - **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
   whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
   settle it.

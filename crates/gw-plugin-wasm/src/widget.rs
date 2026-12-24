@@ -16,6 +16,7 @@ use crate::host::State;
 
 mod checks;
 mod draw;
+mod plot;
 
 pub use self::checks::check;
 pub(crate) use self::draw::{Images, draw};
@@ -127,6 +128,10 @@ pub struct Image {
     /// pixels, so its texture is kept.
     pub picture: u64,
     pub size: (f32, f32),
+    /// As wide as the panel, whatever `size` says.
+    pub full_width: bool,
+    /// Sends what the pointer does on it ([`Value::Pointed`]).
+    pub hears_pointer: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,6 +147,8 @@ pub struct Plot {
     pub x_label: String,
     pub y_label: String,
     pub height: f32,
+    /// As an [`Image`]'s.
+    pub hears_pointer: bool,
 }
 
 /// What the user did to a widget, sent to the plugin as an `event`.
@@ -165,6 +172,18 @@ pub enum Value {
     Text(String),
     Picked(u32),
     Color(Rgb),
+    Pointed(Pointed),
+}
+
+/// What the pointer did on an image or a plot that hears it. Places are
+/// fractions of an image's size from its top left, or values on a plot's axes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pointed {
+    pub at: (f64, f64),
+    pub pressed_at: (f64, f64),
+    /// How many clicks its let-go made: 0 for a drag, or while it's held, 2
+    /// for a double click.
+    pub clicks: u32,
 }
 
 /// More widgets than this is a mistake (or a plugin trying to slow the app
@@ -532,6 +551,8 @@ impl HostUi for State {
             pixels: Arc::clone(&picture.pixels),
             picture: picture.id,
             size: (width, height),
+            full_width: false,
+            hears_pointer: false,
         };
         self.ui.add(id, label, WidgetKind::Image(image))
     }
@@ -547,6 +568,7 @@ impl HostUi for State {
             x_label: String::new(),
             y_label: String::new(),
             height: PLOT_HEIGHT,
+            hears_pointer: false,
         };
         self.ui.add(id, label, WidgetKind::Plot(plot))
     }
@@ -751,6 +773,27 @@ impl HostWidget for State {
         Ok(result)
     }
 
+    fn set_hears_pointer(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting(self, &widget, "set-hears-pointer", |kind| {
+            match kind {
+                WidgetKind::Image(image) => image.hears_pointer = true,
+                WidgetKind::Plot(plot) => plot.hears_pointer = true,
+                _ => return None,
+            }
+            Some(Ok(()))
+        })
+    }
+
+    fn set_full_width(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting(self, &widget, "set-full-width", |kind| match kind {
+            WidgetKind::Image(image) => {
+                image.full_width = true;
+                Some(Ok(()))
+            }
+            _ => None,
+        })
+    }
+
     fn set_axes(&mut self, widget: Resource<WidgetHandle>, x: String, y: String) -> HostResult {
         setting(self, &widget, "set-axes", |kind| match kind {
             WidgetKind::Plot(plot) => {
@@ -808,7 +851,32 @@ impl HostEvent for State {
     }
 
     fn clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.value == Value::Clicked)
+        Ok(match self.ui.lent_event()?.value {
+            Value::Clicked => true,
+            Value::Pointed(pointed) => pointed.clicks > 0,
+            _ => false,
+        })
+    }
+
+    fn double_clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Pointed(pointed) => pointed.clicks == 2,
+            _ => false,
+        })
+    }
+
+    fn at(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f64, f64)>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Pointed(pointed) => Some(pointed.at),
+            _ => None,
+        })
+    }
+
+    fn pressed_at(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f64, f64)>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Pointed(pointed) => Some(pointed.pressed_at),
+            _ => None,
+        })
     }
 
     fn reset(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
