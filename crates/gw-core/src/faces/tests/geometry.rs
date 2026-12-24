@@ -84,10 +84,10 @@ fn copied_faces_paste_as_a_selected_layer() {
 
 #[test]
 fn moving_faces_stretches_their_neighbours_and_keeps_the_selection() {
-    use crate::primitive::{MeshDetail, Shape};
+    use crate::primitive::{MeshDetail, Shape, to_mesh};
     use crate::transform::Trs;
-    let cube = Shape::Box { size: Vec3::ONE }
-        .triangles(MeshDetail::default(), Arc::new(Material::default()));
+    let cube = Shape::Box { size: Vec3::ONE }.triangles(MeshDetail::default());
+    let cube = to_mesh(cube, Arc::new(Material::default()));
     let mut doc = doc(vec![cube]);
     // The layer is turned so its +Y (the box's top) points along world +Z.
     doc.layer_mut(0).transform = Trs {

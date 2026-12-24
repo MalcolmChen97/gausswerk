@@ -3,12 +3,10 @@
 //! than splats.
 
 use std::f32::consts::TAU;
-use std::sync::Arc;
 
 use glam::{Vec2, Vec3};
 
 use super::Shape;
-use crate::mesh::{Material, Primitive};
 
 /// How finely [`Shape::triangles`] divides a shape.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,16 +26,17 @@ impl Default for MeshDetail {
     }
 }
 
-/// Vertices and triangles being built.
-#[derive(Default)]
-struct Builder {
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+/// A shape's surface: vertices, each with its normal and texture
+/// coordinates, and three `indices` into them per triangle.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Triangles {
+    pub positions: Vec<[f32; 3]>,
+    pub normals: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
+    pub indices: Vec<u32>,
 }
 
-impl Builder {
+impl Triangles {
     fn vertex(&mut self, position: Vec3, normal: Vec3, uv: Vec2) -> u32 {
         self.positions.push(position.into());
         self.normals.push(normal.into());
@@ -114,11 +113,11 @@ impl Builder {
 impl Shape {
     /// The shape's surface as triangles facing outwards (planes and discs:
     /// up, +Y), with smooth normals on curved parts and sharp edges between
-    /// flat ones, and texture coordinates in set 0.
-    pub fn triangles(&self, detail: MeshDetail, material: Arc<Material>) -> Primitive {
+    /// flat ones, and texture coordinates.
+    pub fn triangles(&self, detail: MeshDetail) -> Triangles {
         let n = detail.subdivisions.max(1);
         let segments = detail.segments.max(3);
-        let mut b = Builder::default();
+        let mut b = Triangles::default();
         match *self {
             Self::Plane { width, depth } => {
                 let origin = Vec3::new(-width, 0.0, -depth) * 0.5;
@@ -194,9 +193,7 @@ impl Shape {
                 b.disc(-top, Vec3::NEG_Y, radius, segments);
             }
         }
-        let mut primitive = Primitive::new(b.positions, Some(b.normals), b.indices, material);
-        primitive.uvs[0] = Some(b.uvs);
-        primitive
+        b
     }
 
     /// Roughly how many triangles [`Shape::triangles`] makes.
@@ -233,9 +230,9 @@ mod tests {
             },
         ] {
             for shape in SHAPES {
-                let p = shape.triangles(detail, Arc::new(Material::default()));
+                let p = shape.triangles(detail);
                 assert_eq!(
-                    p.triangle_count(),
+                    p.indices.len() / 3,
                     shape.triangle_count(detail),
                     "{shape:?}"
                 );
@@ -254,11 +251,7 @@ mod tests {
                     };
                     assert!(normal.dot(outward) > 0.0, "{shape:?} {t:?}");
                 }
-                assert!(
-                    p.uvs[0]
-                        .as_ref()
-                        .is_some_and(|uv| uv.len() == p.positions.len())
-                );
+                assert_eq!(p.uvs.len(), p.positions.len());
             }
         }
     }
@@ -266,7 +259,7 @@ mod tests {
     #[test]
     fn a_box_has_sharp_edges() {
         let shape = Shape::Box { size: Vec3::ONE };
-        let p = shape.triangles(MeshDetail::default(), Arc::new(Material::default()));
+        let p = shape.triangles(MeshDetail::default());
         // 4 vertices per face, each with the face's normal.
         assert_eq!(p.positions.len(), 24);
         assert!(
@@ -274,7 +267,6 @@ mod tests {
                 .iter()
                 .all(|n| Vec3::from(*n).abs().max_element() == 1.0)
         );
-        assert_eq!(p.min, Vec3::splat(-0.5));
-        assert_eq!(p.max, Vec3::splat(0.5));
+        assert!((p.positions.iter()).all(|&v| Vec3::from(v).abs() == Vec3::splat(0.5)));
     }
 }

@@ -649,7 +649,8 @@ fn add_shape(
     detail: gw_core::primitive::MeshDetail,
 ) {
     use gw_core::mesh::{Material, Mesh, MeshScene};
-    let p = shape.triangles(detail, std::sync::Arc::new(Material::default()));
+    let material = std::sync::Arc::new(Material::default());
+    let p = gw_core::primitive::to_mesh(shape.triangles(detail), material);
     let scene = MeshScene::single(Mesh::new("shape", vec![p]));
     let mut layer = harness.state().mesh_layer("shape.glb", scene);
     layer.transform = gw_core::Trs::IDENTITY;

@@ -1,4 +1,4 @@
-//! How a [`SplatCloud`](crate::SplatCloud) stores values, as 3DGS PLY files
+//! How splats' values are stored (gw-core's `SplatCloud`), as 3DGS PLY files
 //! do: opacity before a sigmoid, and the view-independent color as the
 //! zeroth spherical-harmonic band (scales are natural logs).
 

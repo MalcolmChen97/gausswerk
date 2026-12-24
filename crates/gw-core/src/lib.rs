@@ -51,17 +51,16 @@ pub mod align;
 pub mod bounds;
 pub mod cells;
 pub mod color;
-pub mod encoding;
 pub mod kdtree;
 mod morton;
 pub mod parallel;
 pub mod progress;
-pub mod sampling;
 mod sh;
 
 /// The maths this crate shares with sandboxed plugins (medians, planes,
 /// covariances, ...).
 pub use gw_maths as maths;
+pub use gw_maths::{encoding, sampling};
 
 pub use self::cloud::{Gaussian, SplatCloud, SplatsMut, apply_filter_3d, convert_sh_rest};
 pub(crate) use self::command::Command;

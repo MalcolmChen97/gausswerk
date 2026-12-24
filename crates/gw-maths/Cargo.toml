@@ -1,6 +1,6 @@
 [package]
 name = "gw-maths"
-description = "Gausswerk's shared maths: planes, covariances, rotations, and lengths and counts as text"
+description = "Gausswerk's shared maths: planes, covariances, rotations, shapes covered with splats, and lengths and counts as text"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

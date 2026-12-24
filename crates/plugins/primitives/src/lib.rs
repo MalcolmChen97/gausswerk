@@ -401,7 +401,8 @@ impl PrimitivesPanel {
                     (ColorMode::Solid, _) | (_, None) => solid,
                     (_, Some(s)) => s.mean_color,
                 };
-                let primitive = shape.triangles(self.detail, Arc::new(self.material(color)));
+                let material = Arc::new(self.material(color));
+                let primitive = primitive::to_mesh(shape.triangles(self.detail), material);
                 made = format!(
                     "{}: {} triangles",
                     self.kind.label(),

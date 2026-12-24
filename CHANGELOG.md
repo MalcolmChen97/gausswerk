@@ -154,6 +154,10 @@ only.
   `Faces::Unselected`, are the active layer's in every edit**, not only in `Select`: a
   `SetStates` or `SetFaceStates` with them changes the active layer alone. Name a layer
   (`Splats::Layer`, `Faces::Layer`) to change another one's.
+- **Breaking: `Shape::triangles` takes no material**, returning the `Triangles` of the shape:
+  `primitive::to_mesh(shape.triangles(detail), material)` makes a mesh's primitive of them.
+  The shapes, with `sampling` and `encoding`, are `gw-maths`'s now, which `gw_core`
+  re-exports where they were, so sandboxed plugins have them too (`gausswerk_plugin::maths`).
 - **Breaking: `gw_core` has fewer public items**: those only it used are private
   (`attributes::{Evaluator, format_significant, hsv, top_eigenvalues}`, `color::linear_to_srgb`,
   `layer::bake_color`, `mesh::smooth_normals`, `paint::layer_looks`, `sh_bands::highest_band`,

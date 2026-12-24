@@ -1,14 +1,7 @@
 //! The sRGB transfer function, between display-encoded color (as images
 //! and color pickers hold it) and linear light (what lighting adds up).
 
-/// An sRGB-encoded channel (0..1) in linear light.
-pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
+pub use gw_maths::srgb_to_linear;
 
 /// A linear channel sRGB-encoded, clamped to 0..1 first.
 pub(crate) fn linear_to_srgb(c: f32) -> f32 {
