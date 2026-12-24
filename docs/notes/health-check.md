@@ -43,6 +43,10 @@ rules; these are the ways they slip:
   one user goes back to it.
 - Big files and structs: a file whose parts stand alone is split; a struct's new fields go
   into a group with what they belong to (roadmap, "Code health").
+- `gw-plugin-wasm` stays thin: it turns the contract's calls into the native API's and
+  back. What it draws or decides that the app or a plugin does too goes into `gw-plugin-kit`,
+  and what it keeps for a plugin's tools, panels and menu items goes by their ids,
+  not the names they show.
 - Dead code: public items nothing uses, tests of what no longer exists.
 - One thing, one name: in the UI, the code and the docs.
 
