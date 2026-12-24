@@ -276,7 +276,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "gizmo-handle",
-            "A gizmo's handles: `tool-control.gizmo.set-handles`.",
+            "A gizmo's handles: `tool-control.gizmo.set-handles`, `tool-control.gizmo.set-snap`, `tool-control.gizmo-drag.handles`.",
             plain(names_of(&crate::gizmo::HANDLES)),
         ),
         (

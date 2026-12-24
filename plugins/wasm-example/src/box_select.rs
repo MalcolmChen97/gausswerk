@@ -70,7 +70,9 @@ pub fn register(app: &Registrar) -> Result<(), String> {
     let tool = app.add_tool(ID, "Box Select 3D")?;
     tool.set_role(names::role::SELECT)?;
     tool.set_icon(names::icon::CUBE)?;
-    tool.set_instructions("Click the surface: place a box · Drag the gizmo: move, turn or size it");
+    tool.set_instructions(
+        "Click the surface: place a box · Drag the gizmo: move, turn or size it · Ctrl: in steps",
+    );
     // What's in the box goes by neither the view nor the splats' sizes, so
     // the other selection options stay out.
     tool.set_shared_options(&[
@@ -196,8 +198,8 @@ pub fn set_option(event: &Event) -> Result<(), String> {
     }
 }
 
-/// The box follows the gizmo; once let go, a passing message says where
-/// it is. (Nothing to undo: the box is the tool's, not the document's.)
+/// The box follows the gizmo; once let go, a passing message says what the
+/// drag did and where the box is. (Nothing to undo: the box is the tool's, not the document's.)
 pub fn gizmo_moved(drag: &GizmoDrag) -> Result<(), String> {
     let mut tool = BOX.lock().unwrap();
     let transform = drag.transform();
@@ -207,8 +209,17 @@ pub fn gizmo_moved(drag: &GizmoDrag) -> Result<(), String> {
         let (x, y, z) = transform.translation;
         let (sx, sy, sz) = transform.scale;
         let size = (2.0 * sx.abs(), 2.0 * sy.abs(), 2.0 * sz.abs());
+        let did = match drag.handles().as_deref() {
+            Some(names::gizmo_handle::ROTATE) => "turned".into(),
+            Some(names::gizmo_handle::SCALE) => "sized".into(),
+            _ => {
+                let (from_x, from_y, from_z) = drag.start().translation;
+                let far = (x - from_x).hypot(y - from_y).hypot(z - from_z);
+                format!("moved {far:.2}")
+            }
+        };
         app_control::status(&format!(
-            "Box at ({x:.2}, {y:.2}, {z:.2}), {:.2} × {:.2} × {:.2}",
+            "Box {did}: at ({x:.2}, {y:.2}, {z:.2}), {:.2} × {:.2} × {:.2}",
             size.0, size.1, size.2
         ))?;
     }
@@ -257,7 +268,11 @@ impl BoxTool {
         };
         let gizmo = show_gizmo(transform)?;
         gizmo.set_handles(&[MODES[self.mode as usize].1.to_string()])?;
-        Ok(())
+        // With Ctrl held: as far as an arrow key nudges it, 15° and a tenth.
+        let nudge = transform.scale.0.abs() * 0.2;
+        gizmo.set_snap(names::gizmo_handle::TRANSLATE, nudge, false)?;
+        gizmo.set_snap(names::gizmo_handle::ROTATE, 15f32.to_radians(), false)?;
+        gizmo.set_snap(names::gizmo_handle::SCALE, 0.1, false)
     }
 }
 

@@ -9,7 +9,8 @@ use gw_plugin_api::gw_core::Trs;
 use gw_plugin_api::transform_gizmo_egui::config::GizmoModeKind;
 use gw_plugin_api::transform_gizmo_egui::math::Transform;
 use gw_plugin_api::transform_gizmo_egui::{
-    EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoVisuals, mint,
+    EnumSet, Gizmo, GizmoConfig, GizmoInteraction, GizmoMode, GizmoOrientation, GizmoResult,
+    GizmoVisuals, mint,
 };
 use gw_plugin_api::{Orientation, ToolContext};
 use gw_plugin_kit::gizmo::{self, row_matrix};
@@ -40,7 +41,21 @@ pub(crate) struct Spec {
     pub transform: Trs,
     pub modes: EnumSet<GizmoMode>,
     pub orientation: GizmoOrientation,
+    /// How each of [`HANDLES`] snaps, if it does.
+    pub snaps: [Option<Snap>; HANDLES.len()],
 }
+
+/// The steps a kind of handle moves in (`gizmo.set-snap`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Snap {
+    step: f32,
+    /// Not only while Ctrl (Cmd) is held.
+    always: bool,
+}
+
+/// The smallest step of a turn, in radians: a tick is drawn around the ring for
+/// each while it turns.
+const MIN_TURN: f32 = 1e-3;
 
 /// What a tool asked for about its gizmo during one call.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,6 +93,7 @@ pub(crate) fn check(transform: &GizmoTransform) -> Result<Spec, String> {
         },
         modes: GizmoMode::all_from_kind(GizmoModeKind::Translate),
         orientation: GizmoOrientation::Global,
+        snaps: [None; HANDLES.len()],
     })
 }
 
@@ -99,6 +115,29 @@ fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
     match modes.is_empty() {
         true => Err("a gizmo with no handles".into()),
         false => Ok(modes),
+    }
+}
+
+/// Which of [`HANDLES`] a drag that did `result` is of.
+fn dragged_kind(result: &GizmoResult) -> usize {
+    match result {
+        GizmoResult::Translation { .. } => 0,
+        GizmoResult::Rotation { .. } | GizmoResult::Arcball { .. } => 1,
+        GizmoResult::Scale { .. } => 2,
+    }
+}
+
+/// The handles `name` in steps of `step`: which of [`HANDLES`], and how they
+/// snap.
+fn snap_named(name: &str, step: f32, always: bool) -> Result<(usize, Snap), String> {
+    let kind = (HANDLES.iter().position(|(n, _)| *n == name))
+        .ok_or_else(|| format!("no gizmo handles {name:?}"))?;
+    let turns = HANDLES[kind].1 == GizmoModeKind::Rotate;
+    let least = if turns { MIN_TURN } else { f32::MIN_POSITIVE };
+    match step.is_finite() && step >= least {
+        true => Ok((kind, Snap { step, always })),
+        false if turns => Err(format!("a step of {step} radians ({MIN_TURN} or more)")),
+        false => Err(format!("a step of {step} (above 0 expected)")),
     }
 }
 
@@ -131,6 +170,17 @@ impl HostGizmo for State {
         Ok(())
     }
 
+    fn set_snap(
+        &mut self,
+        _: Resource<GizmoHandle>,
+        handles: String,
+        step: f32,
+        always: bool,
+    ) -> HostResult {
+        let snap = snap_named(&handles, step, always);
+        Ok(asked(self)?.and_then(|spec| snap.map(|(kind, snap)| spec.snaps[kind] = Some(snap))))
+    }
+
     fn drop(&mut self, _: Resource<GizmoHandle>) -> engine::Result<()> {
         Ok(())
     }
@@ -138,11 +188,20 @@ impl HostGizmo for State {
 
 impl HostGizmoDrag for State {
     fn transform(&mut self, _: Resource<LentDrag>) -> engine::Result<GizmoTransform> {
-        Ok(plugin_transform(&lent_drag(self)?.0))
+        Ok(plugin_transform(&lent_drag(self)?.transform))
+    }
+
+    fn start(&mut self, _: Resource<LentDrag>) -> engine::Result<GizmoTransform> {
+        Ok(plugin_transform(&lent_drag(self)?.start))
+    }
+
+    fn handles(&mut self, _: Resource<LentDrag>) -> engine::Result<Option<String>> {
+        let kind = lent_drag(self)?.kind;
+        Ok(kind.map(|kind| HANDLES[kind].0.to_owned()))
     }
 
     fn done(&mut self, _: Resource<LentDrag>) -> engine::Result<bool> {
-        Ok(lent_drag(self)?.1)
+        Ok(lent_drag(self)?.done)
     }
 
     fn drop(&mut self, _: Resource<LentDrag>) -> engine::Result<()> {
@@ -150,7 +209,7 @@ impl HostGizmoDrag for State {
     }
 }
 
-fn lent_drag(state: &State) -> engine::Result<&(Trs, bool)> {
+fn lent_drag(state: &State) -> engine::Result<&Moved> {
     state
         .tool
         .drag
@@ -237,14 +296,23 @@ pub(crate) struct Shown {
     /// Where the drag under way has taken it, as last told to the plugin;
     /// `None` while it isn't dragged.
     drag: Option<Trs>,
+    /// Which of [`HANDLES`] the drag under way is of, once it has done
+    /// something.
+    kind: Option<usize>,
     /// It was updated with the pointer this frame, so it can be drawn as
     /// it is; a gizmo shown since is updated without the pointer first.
     updated: bool,
 }
 
 /// What a frame's pointer did to a gizmo, for the plugin to hear.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct Moved {
     pub transform: Trs,
+    /// Where it was when the drag began.
+    start: Trs,
+    /// Which of [`HANDLES`] is dragged; `None` if it was let go before it
+    /// did anything.
+    kind: Option<usize>,
     /// The drag is over.
     pub done: bool,
 }
@@ -255,6 +323,7 @@ impl Shown {
             spec,
             gizmo: Gizmo::default(),
             drag: None,
+            kind: None,
             updated: false,
         }
     }
@@ -278,7 +347,17 @@ impl Shown {
     /// Sets it up for this frame's view, along the axes `shared` says (the
     /// shared orientation, if the tool shows it), else those asked for.
     fn configure(&mut self, ctx: &ToolContext<'_>, shared: Option<Orientation>) {
+        let held = ctx.ui().input(|i| i.modifiers.command);
+        // Known from the drag's first frame on, in which it doesn't move yet.
+        let snap =
+            (self.kind.and_then(|kind| self.spec.snaps[kind])).filter(|snap| snap.always || held);
+        // One step for all three: only the one of the kind dragged is read.
+        let step = snap.map_or(1.0, |snap| snap.step);
         self.gizmo.update_config(GizmoConfig {
+            snapping: snap.is_some(),
+            snap_angle: step,
+            snap_distance: step,
+            snap_scale: step,
             view_matrix: row_matrix(ctx.view().view),
             projection_matrix: row_matrix(ctx.view().proj),
             viewport: ctx.response().rect,
@@ -325,13 +404,20 @@ impl Shown {
         // over one) starts a drag: the same test the gizmo makes.
         if pressed && self.gizmo.is_focused() && self.drag.is_none() {
             self.drag = Some(self.spec.transform);
+            self.kind = None;
         }
         let from = self.drag?;
+        if let Some((result, _)) = &result {
+            self.kind = Some(dragged_kind(result));
+        }
+        let (start, kind) = (self.spec.transform, self.kind);
         match result.as_ref().and_then(|(_, new)| from_target(&new[0])) {
             Some(now) if now != from => {
                 self.drag = Some(now);
                 Some(Moved {
                     transform: now,
+                    start,
+                    kind,
                     done: false,
                 })
             }
@@ -339,9 +425,12 @@ impl Shown {
             _ if down => None,
             _ => {
                 self.drag = None;
+                self.kind = None;
                 self.spec.transform = from;
                 Some(Moved {
                     transform: from,
+                    start,
+                    kind,
                     done: true,
                 })
             }
@@ -428,6 +517,21 @@ mod tests {
         assert!(!modes.contains(GizmoMode::RotateX));
         assert!(modes_named(&[]).unwrap_err().contains("no handles"));
         assert!(modes_named(&names(&["spin"])).is_err());
+    }
+
+    #[test]
+    fn a_snap_is_checked() {
+        let (kind, snap) = snap_named("rotate", 0.25, true).unwrap();
+        assert_eq!(HANDLES[kind].0, "rotate");
+        assert_eq!((snap.step, snap.always), (0.25, true));
+        for (name, step, why) in [
+            ("spin", 1.0, "no gizmo handles \"spin\""),
+            ("translate", 0.0, "a step of 0 (above 0 expected)"),
+            ("scale", f32::NAN, "a step of NaN (above 0 expected)"),
+            ("rotate", 1e-6, "a step of 0.000001 radians (0.001 or more)"),
+        ] {
+            assert_eq!(snap_named(name, step, false).unwrap_err(), why);
+        }
     }
 
     #[test]

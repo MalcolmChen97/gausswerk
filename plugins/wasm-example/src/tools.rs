@@ -53,6 +53,8 @@ struct Brush {
     last: Option<Pixel>,
     /// The viewport's pixels per point, which size the circle in pixels.
     pixels_per_point: f32,
+    /// How hard a pen presses; 1 for a mouse.
+    pressure: f32,
 }
 
 static BRUSH: Mutex<Brush> = Mutex::new(Brush {
@@ -61,6 +63,7 @@ static BRUSH: Mutex<Brush> = Mutex::new(Brush {
     at: None,
     last: None,
     pixels_per_point: 1.0,
+    pressure: 1.0,
 });
 
 /// Band Select: where its drag started with the mode it started with,
@@ -478,9 +481,9 @@ fn circle(painter: &Painter, center: Pixel, radius: f32) -> Result<(), String> {
 }
 
 impl Brush {
-    /// The radius in pixels.
+    /// The radius in pixels: down to half of it as a pen presses lightly.
     fn radius(&self) -> f32 {
-        self.size as f32 * self.pixels_per_point
+        self.size as f32 * self.pixels_per_point * (0.5 + 0.5 * self.pressure)
     }
 }
 
@@ -490,6 +493,7 @@ impl Brush {
 fn erase(input: &InputEvent) -> Result<(), String> {
     let mut brush = BRUSH.lock().unwrap();
     brush.pixels_per_point = input.camera().pixels_per_point();
+    brush.pressure = input.pressure().unwrap_or(1.0);
     let kind = input.kind();
     if kind == InputKind::KeyDown {
         match input.key().as_deref() {

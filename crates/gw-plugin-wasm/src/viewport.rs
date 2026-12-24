@@ -56,6 +56,8 @@ pub struct InputEvent {
     pub ctrl: bool,
     pub command: bool,
     pub mode: SelectionMode,
+    /// How hard a pen or finger presses, 0 to 1.
+    pub pressure: Option<f32>,
     pub camera: Camera,
 }
 
@@ -474,6 +476,10 @@ impl HostInputEvent for State {
 
     fn mode(&mut self, _: Resource<LentInput>) -> engine::Result<WitMode> {
         Ok(self.view.input()?.mode.into())
+    }
+
+    fn pressure(&mut self, _: Resource<LentInput>) -> engine::Result<Option<f32>> {
+        Ok(self.view.input()?.pressure)
     }
 
     fn camera(&mut self, _: Resource<LentInput>) -> engine::Result<Resource<LentCamera>> {

@@ -178,7 +178,7 @@ look-left
 look-top
 look-bottom
 
-[gizmo-handle] A gizmo's handles: `tool-control.gizmo.set-handles`.
+[gizmo-handle] A gizmo's handles: `tool-control.gizmo.set-handles`, `tool-control.gizmo.set-snap`, `tool-control.gizmo-drag.handles`.
 translate
 rotate
 scale

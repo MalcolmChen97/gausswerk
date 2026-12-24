@@ -353,6 +353,10 @@ only.
 - **Strokes reach the surface alone, or the splat behind**: `stroke-step.on-surface` keeps one
   from reaching through everything, and `stroke-step.set-behind` has a click take a splat
   further back, as clicking again with the app's selection tools does.
+- **Gizmos snap, and say what a drag did**: `gizmo.set-snap` has its handles move, turn or
+  scale in steps, while Ctrl is held or always; `gizmo-drag.start` is where the drag began, and
+  `gizmo-drag.handles` which handles are dragged.
+- `input-event.pressure`: how hard a pen or finger presses.
 - A plugin's tools can share a letter, which goes from one to the next as Q does.
 - **Panels look like the built-in ones**: a value's label is in a column before it, a choice's
   options are side by side where they fit, each with a tooltip of its own if the plugin gives

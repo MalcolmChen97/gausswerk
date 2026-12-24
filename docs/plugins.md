@@ -1217,7 +1217,9 @@ ones, or a layer's.
 - **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events (`input`)
   rather than frames, and answers by calling the app: a selection stroke (`stroke`, whose
   `stroke-step` can instead hand its hits to the tool, or preview them, as the Erase Brush
-  does), edits, surface picks and a transform gizmo (`tool-control`). It draws its marks
+  does), edits, surface picks and a transform gizmo (`tool-control`), which can snap (`gizmo.set-snap`:
+  Box Select 3D's, with Ctrl). A pen's `pressure` comes with the pointer: the Erase Brush narrows
+  by it. It draws its marks
   when asked (`marks`, with the `camera` and a `painter`, as panels' overlays do): when
   it's picked, after a call of its own that asks (`redraw`), and after each change to the
   document or the plugin, as Box Select 3D shows its count by the box; `painter.keep()`

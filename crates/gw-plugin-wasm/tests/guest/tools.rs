@@ -1085,6 +1085,67 @@ fn lines_center(app: &ToolApp) -> Vec3 {
     sum / (2 * lines.len()) as f32
 }
 
+/// A pen's pressure, which egui has as a touch's beside the pointer, narrows
+/// the Erase Brush; a mouse has none.
+#[test]
+fn a_tool_hears_how_hard_a_pen_presses() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut registry = Registry::default();
+    registry.register(plugin);
+    let mut harness = tool_harness(ToolApp::new(registry, "Erase Brush"));
+    harness.run();
+    let radius = |harness: &mut Harness<'_, ToolApp>| {
+        let step = harness.state_mut().step().expect("a step");
+        let SelectionShape::Capsule { radius, .. } = step.shape else {
+            panic!("not a capsule");
+        };
+        radius
+    };
+    let at = harness.state().at(100.0, 100.0);
+    let on = at + egui::vec2(10.0, 0.0);
+    // The touch and the pointer's event it makes come in one frame, as
+    // egui-winit and the web's eframe send them.
+    let pen = |harness: &mut Harness<'_, ToolApp>, phase, force, pos| {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let pointer = match phase {
+            egui::TouchPhase::Start => button(true),
+            egui::TouchPhase::Move => egui::Event::PointerMoved(pos),
+            _ => button(false),
+        };
+        let touch = egui::Event::Touch {
+            device_id: egui::TouchDeviceId(0),
+            id: egui::TouchId(0),
+            phase,
+            pos,
+            force: Some(force),
+        };
+        harness.input_mut().events.extend([touch, pointer]);
+        harness.run();
+        radius(harness)
+    };
+    harness.hover_at(at);
+    harness.run();
+    use egui::TouchPhase::{End, Move, Start};
+    assert_eq!(pen(&mut harness, Start, 0.5, at), 15.0);
+    assert_eq!(pen(&mut harness, Move, 1.0, on), 20.0);
+    assert_eq!(pen(&mut harness, Move, 0.2, at), 12.0);
+    // The release has the last of the press.
+    assert_eq!(pen(&mut harness, End, 0.0, at), 12.0);
+
+    harness.hover_at(on);
+    harness.run();
+    harness.drag_at(on);
+    harness.run();
+    assert_eq!(radius(&mut harness), 20.0, "a mouse's");
+}
+
 #[test]
 fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let Some(plugin) = load(limits()) else {
@@ -1151,10 +1212,29 @@ fn a_tool_shows_a_gizmo_and_hears_where_its_drags_take_it() {
     let x = moved.x;
     assert_eq!(
         status,
-        format!("Box at ({x:.2}, 0.00, 0.00), 0.50 × 0.50 × 0.50")
+        format!("Box moved {x:.2}: at ({x:.2}, 0.00, 0.00), 0.50 × 0.50 × 0.50")
     );
     let bounds = gizmo_bounds(&harness).unwrap();
     assert!(!bounds.contains(center), "the gizmo moved with it");
+    // Dragged back with Ctrl held, it goes in steps of a fifth of its half
+    // size (`gizmo.set-snap`) from where it was.
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::COMMAND));
+    let grab = grab + egui::vec2(40.0, 0.0);
+    harness.hover_at(grab);
+    step_answered(&mut harness);
+    harness.drag_at(grab);
+    step_answered(&mut harness);
+    harness.hover_at(grab - egui::vec2(33.0, 0.0));
+    step_answered(&mut harness);
+    let steps = (moved.x - lines_center(harness.state()).x) / 0.05;
+    assert!(
+        steps > 0.9 && (steps - steps.round()).abs() < 1e-3,
+        "{steps}"
+    );
+    harness.drop_at(grab - egui::vec2(33.0, 0.0));
+    harness.event(egui::Event::ModifiersChanged(egui::Modifiers::NONE));
+    step_answered(&mut harness);
+    harness.state_mut().actions.clear();
     // The next press, off the gizmo, is the tool's again.
     let picks = click(&mut harness, center + egui::vec2(-150.0, 0.0));
     let [(_, place)] = &picks[..] else {

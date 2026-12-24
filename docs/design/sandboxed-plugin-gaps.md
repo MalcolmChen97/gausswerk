@@ -118,9 +118,6 @@ the plugin calling in rather than returning records), before adding a seam:
    splats-to-mesh.
 3. **Files:** a folder the user picks, read through a `resolver` in a job; an open
    dialog. Design. Users: capture, lighting, splats-to-mesh.
-4. **More from tools:** a pick's normal and the splat it hit (on `surface-pick`); the gizmo's
-   snapping, dragged handle and several targets; pressure, tilt and scroll on `input-event`.
-   Additive.
 
 ### Settle the shape first
 
@@ -157,6 +154,16 @@ the plugin calling in rather than returning records), before adding a seam:
 4. **Writing into folders** (Export Aligned's hard links): a host call that copies files
    into a folder would cover most of it.
 
+## Not needed
+
+What a tool might miss, and what does it instead:
+
+- A pick's normal: `surface-pick.fit`'s, as one splat's own is noise.
+- The splat a pick hit: a `click` stroke handed to the tool (`stroke-step.for-tool`).
+- A gizmo with several targets: `gizmo-drag.start` and `transform` give the move, to make of
+  each.
+- The wheel: it zooms whatever the tool, compiled in or not. A pen's tilt: egui has none.
+
 ## Smaller losses
 
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
@@ -166,6 +173,6 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ## Where to start
 
-More from tools (under "General as proposed"): additive. Then formats found by content, the same for
-Formats but for projects. After those, richer UI, whose shape is to settle: images that hear
-clicks first, which Attributes' histogram can be made of.
+Formats found by content (under "General as proposed"): additive, and all that keeps Formats
+from being written against the contract but for projects. After that, richer UI, whose shape is
+to settle: images that hear clicks first, which Attributes' histogram can be made of.

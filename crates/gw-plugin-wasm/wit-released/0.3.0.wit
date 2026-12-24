@@ -960,6 +960,9 @@ interface viewport {
         // shows it (`tool.set-shared-options`), else `set`: as the app's
         // selection tools have it.
         mode: func() -> selection-mode;
+        // How hard a pen or a finger presses, above 0 up to 1, during a press;
+        // none for a mouse, and where the device or system doesn't say.
+        pressure: func() -> option<f32>;
         camera: func() -> camera;
     }
 
@@ -2121,6 +2124,13 @@ interface tool-control {
         // shows the shared orientation (`tool.set-shared-options`), they
         // follow that instead.
         set-orientation: func(orientation: gizmo-orientation);
+        // Has the handles `handles` ("translate", "rotate" or "scale", as
+        // `set-handles`) move in steps of `step` from where the drag began:
+        // of a length in the scene, of an angle in radians (0.001 or more), or
+        // of a scale (0.1: a tenth of its size). While Ctrl (Cmd on macOS) is
+        // held, or with `always` in every drag. None snap at first. Fails for
+        // a name the app doesn't have, and a step that isn't above 0.
+        set-snap: func(handles: string, step: f32, always: bool) -> result<_, string>;
     }
 
     // A drag of the tool's gizmo, lent to `tools.gizmo-moved`.
@@ -2128,6 +2138,12 @@ interface tool-control {
         // Where the gizmo is now: the one shown, moved, turned or scaled by
         // the drag.
         transform: func() -> gizmo-transform;
+        // Where it was when the drag began: what the drag did is `transform`
+        // after the inverse of this, to do to anything else that goes with it.
+        start: func() -> gizmo-transform;
+        // Which handles are dragged, "translate", "rotate" or "scale"; none
+        // if it was let go before it did anything.
+        handles: func() -> option<string>;
         // It was let go: the last move of the drag.
         done: func() -> bool;
     }

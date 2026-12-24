@@ -3,7 +3,7 @@
 //! answered a frame or more later.
 
 use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::gw_core::{Base, Document, Trs};
+use gw_plugin_api::gw_core::{Base, Document};
 
 use super::{CallError, Instance, NO_TOOLS, Running, ToolCall, discard, lending, marks_of};
 use crate::allowing_tool;
@@ -183,17 +183,16 @@ impl Instance {
         )
     }
 
-    /// What tool `tool` does about a drag of its gizmo, which has taken it
-    /// where `drag` says. The end of one counts as a change, as a release
+    /// What tool `tool` does about `drag`, a drag of its gizmo. The end of one counts as a change, as a release
     /// does.
     pub(crate) fn ask_gizmo_moved(
         &self,
         tool: &str,
-        drag: (Trs, bool),
+        drag: crate::gizmo::Moved,
         camera: Option<Camera>,
         dragged: bool,
     ) -> Pending<crate::tool::ToolAnswer> {
-        if drag.1 {
+        if drag.done {
             self.changed();
         }
         let tool = tool.to_owned();

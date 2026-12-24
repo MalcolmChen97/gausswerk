@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::paint::PaintPreview;
-use gw_plugin_api::gw_core::{Document, Named, SelectionMode, Trs};
+use gw_plugin_api::gw_core::{Document, Named, SelectionMode};
 use gw_plugin_api::{
     Answer, CommandAction, EditorContext, Orientation, RequestId, RunState, SelectionSettings,
     StrokeResult, Tool, ToolAbout, ToolContext, ToolKey, egui,
@@ -120,9 +120,8 @@ pub(crate) struct ToolState {
     pub pick_camera: Option<Camera>,
     /// The hits lent to `hits`.
     pub hits: Option<Hits>,
-    /// The drag lent to `gizmo-moved`: where it took the gizmo, and
-    /// whether it's over.
-    pub drag: Option<(Trs, bool)>,
+    /// The drag lent to `gizmo-moved`.
+    pub drag: Option<Moved>,
 }
 
 impl ToolState {
@@ -246,6 +245,8 @@ pub(crate) struct WasmTool {
     last: Option<([f32; 2], egui::Modifiers)>,
     /// A press was sent, and its release not yet.
     pressed: bool,
+    /// How hard a pen or finger presses, 0 to 1, if one does and it says.
+    pressure: Option<f32>,
     /// A move (hover or drag) held back while an answer is to come, the
     /// latest one: moves don't queue up behind a busy plugin.
     held: Option<(InputKind, [f32; 2])>,
@@ -304,6 +305,7 @@ impl WasmTool {
             instance,
             last: None,
             pressed: false,
+            pressure: None,
             held: None,
             drag_cancelled: false,
             marks: Vec::new(),
@@ -416,6 +418,27 @@ impl WasmTool {
         Some((kind, at))
     }
 
+    /// Reads how hard the pointer presses from this frame's touches, which a
+    /// pen's strokes are too: a mouse has none.
+    fn read_pressure(&mut self, ctx: &ToolContext<'_>) {
+        ctx.ui().input(|i| {
+            let p = &i.pointer;
+            // Another press may be a mouse's; the release still has the
+            // last of its own.
+            if p.primary_pressed() || !(p.primary_down() || p.primary_released()) {
+                self.pressure = None;
+            }
+            for event in &i.events {
+                if let egui::Event::Touch { phase, force, .. } = event
+                    && matches!(phase, egui::TouchPhase::Start | egui::TouchPhase::Move)
+                {
+                    // Browsers say 0 for a screen that can't tell.
+                    self.pressure = force.filter(|f| *f > 0.0).map(|f| f.min(1.0));
+                }
+            }
+        });
+    }
+
     /// Whether presses, moves and keys reach it.
     fn hears_pointer(&self, ctx: &ToolContext<'_>) -> bool {
         self.instance.previews.hears(&self.spec.name, ctx)
@@ -439,6 +462,7 @@ impl WasmTool {
             ctrl: modifiers.ctrl,
             command: modifiers.command,
             mode: self.selection(ctx).mode_with(modifiers),
+            pressure: self.pressure,
             camera: camera(ctx),
         }
     }
@@ -494,16 +518,12 @@ impl WasmTool {
         // Shown>`) rather than moving it out.
         let hears = self.hears_pointer(ctx);
         let moved = (self.gizmo.as_mut()).and_then(|g| g.update(ctx, shared, hears));
-        let Some(Moved { transform, done }) = moved else {
+        let Some(moved) = moved else {
             return;
         };
         let dragged = self.gizmo_dragged();
-        let answer = (self.instance).ask_gizmo_moved(
-            &self.spec.id,
-            (transform, done),
-            Some(camera(ctx)),
-            dragged,
-        );
+        let answer =
+            (self.instance).ask_gizmo_moved(&self.spec.id, moved, Some(camera(ctx)), dragged);
         self.take_answers(ctx, answer);
     }
 
@@ -835,6 +855,7 @@ impl Tool for WasmTool {
                 self.send_key(ctx, key);
             }
         }
+        self.read_pressure(ctx);
         // Before the pointer: a press on one of its handles is the
         // gizmo's, and the tool hears nothing of it until it's let go, as
         // the app's gizmo tools pick nothing then.
