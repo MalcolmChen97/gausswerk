@@ -661,7 +661,7 @@ impl SplatRenderer {
                         layers: &splats.layers,
                         output: &splats.selection.hits,
                     };
-                    let filter = (&**filter, request.layer);
+                    let filter = (&**filter, request.layer, request.finish);
                     self.filters
                         .encode(device, queue, encoder, filter, inputs, layout);
                     splats.selection.end(encoder, request);

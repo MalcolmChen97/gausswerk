@@ -168,8 +168,32 @@ struct OpenStep {
     kind: StepKind,
 }
 
-/// Why a `replace-step` refuses more.
-pub(crate) const EDITS_OR_FILTER: &str = "a `replace-step` holds edits or one `select-by-filter`";
+/// Why a `replace-step` or a preview refuses more.
+pub(crate) const EDITS_OR_FILTER: &str =
+    "a `replace-step` or a preview holds edits or one `select-by-filter`";
+
+/// What a preview shows: that of a tool's or panel's last call that opened one.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Shown {
+    pub what: What,
+    /// The key of the `replace-preview` it is: the last step made with it is
+    /// taken back.
+    pub replaces: Option<u64>,
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum What {
+    Edits(Vec<Edit>),
+    Filter(ShownFilter),
+}
+
+/// A `select-by-filter` previewed.
+#[derive(Debug, PartialEq)]
+pub(crate) struct ShownFilter {
+    pub shader: Shader,
+    pub mode: SelectionMode,
+    pub label: String,
+}
 
 /// What becomes of a step's edits when it closes.
 enum StepKind {
@@ -184,7 +208,13 @@ enum StepKind {
         filter: Option<(usize, usize)>,
     },
     /// They're the preview.
-    Shown,
+    Shown {
+        /// The key of the step it's shown in place of.
+        replaces: Option<u64>,
+        /// The `select-by-filter` that is the preview instead, and the bytes
+        /// it holds.
+        filter: Option<(ShownFilter, usize)>,
+    },
 }
 
 /// A store's part in edits.
@@ -203,7 +233,7 @@ pub(crate) struct EditState {
     /// with what it's lent (`crate::instance`'s `lending`).
     pub(crate) may_preview: bool,
     /// What the call's last preview shows, if it opened one.
-    pub(super) preview: Option<Vec<Edit>>,
+    pub(super) preview: Option<Shown>,
     /// Steps opened so far, which numbers the next.
     steps: u64,
     /// Splats the call's `add-layer`s add: indices up to the lent
@@ -250,9 +280,13 @@ impl EditState {
             check_shown(&edit)?;
         }
         if let Some(OpenStep {
-            kind: StepKind::Replacing {
-                filter: Some(_), ..
-            },
+            kind:
+                StepKind::Replacing {
+                    filter: Some(_), ..
+                }
+                | StepKind::Shown {
+                    filter: Some(_), ..
+                },
             ..
         }) = &self.step
         {
@@ -286,7 +320,7 @@ impl EditState {
     }
 
     /// Keeps a `select-by-filter`, which is the open step if that's a
-    /// `replace-step`, with its label.
+    /// `replace-step`, with its label, or a preview.
     pub(super) fn push_filter(
         &mut self,
         shader: Shader,
@@ -294,7 +328,11 @@ impl EditState {
         mut label: String,
     ) -> Result<(), String> {
         if self.previewing() {
-            return Err("`select-by-filter` can't be previewed".into());
+            return self.show_filter(ShownFilter {
+                shader,
+                mode,
+                label,
+            });
         }
         let mut replaces = None;
         if let Some(step) = &self.step
@@ -326,6 +364,30 @@ impl EditState {
         {
             *filter = Some((at, bytes));
         }
+        Ok(())
+    }
+
+    /// Makes `filter` the open preview.
+    fn show_filter(&mut self, shown: ShownFilter) -> Result<(), String> {
+        let bytes = shown.shader.source.len() + shown.label.len();
+        let edits = self.edits.len();
+        let Some(OpenStep {
+            start,
+            kind: StepKind::Shown { filter, .. },
+            ..
+        }) = &mut self.step
+        else {
+            return Ok(());
+        };
+        if filter.is_some() || edits > *start {
+            return Err(EDITS_OR_FILTER.into());
+        }
+        // Not `hold`, which would borrow all of `self` while `filter` is.
+        if self.held + bytes > self.room {
+            return Err(too_large(self.room));
+        }
+        self.held += bytes;
+        *filter = Some((shown, bytes));
         Ok(())
     }
 
@@ -375,29 +437,34 @@ impl EditState {
         })
     }
 
-    /// Opens a preview: the edits from here on are shown, not made.
-    pub(super) fn open_preview(&mut self) -> Result<u64, String> {
+    /// Opens a preview: the edits from here on are shown, not made; with
+    /// `replaces`, in place of the last step with that key.
+    pub(super) fn open_preview(&mut self, replaces: Option<u64>) -> Result<u64, String> {
         self.check_open()?;
         if !self.may_preview {
             return Err(concat!(
                 "a preview can only be opened during a panel's `update` or `handle-moved`, ",
-                "or a tool's `input`, `picked`, `gizmo-moved`, `command` or `set-option`"
+                "a tool's `input`, `picked`, `gizmo-moved`, `command` or `set-option`, ",
+                "or `answered` for what one of these asked"
             )
             .into());
         }
-        self.open(StepKind::Shown)
+        self.open(StepKind::Shown {
+            replaces,
+            filter: None,
+        })
     }
 
     /// Whether the open step is a preview.
     fn previewing(&self) -> bool {
-        matches!(&self.step, Some(step) if matches!(step.kind, StepKind::Shown))
+        matches!(&self.step, Some(step) if matches!(step.kind, StepKind::Shown { .. }))
     }
 
     /// `Err` while a preview or a `replace-step` is open, for `what`, which the
     /// app does itself and so can't show or replace a step with.
     pub(crate) fn check_made(&self, what: &str) -> Result<(), String> {
         match self.step.as_ref().map(|step| &step.kind) {
-            Some(StepKind::Shown) => Err(format!("`{what}` can't be previewed")),
+            Some(StepKind::Shown { .. }) => Err(format!("`{what}` can't be previewed")),
             Some(StepKind::Replacing { .. }) => {
                 Err(format!("`{what}` can't be in a `replace-step`"))
             }
@@ -433,8 +500,12 @@ impl EditState {
                 filter: Some(_), ..
             } => return,
             StepKind::Replacing { key, label, .. } => (label, Some(key)),
-            StepKind::Shown => {
-                self.preview = Some(parts);
+            StepKind::Shown { replaces, filter } => {
+                let what = match filter {
+                    Some((filter, _)) => What::Filter(filter),
+                    None => What::Edits(parts),
+                };
+                self.preview = Some(Shown { what, replaces });
                 return;
             }
         };
@@ -455,13 +526,19 @@ impl EditState {
     pub(super) fn cancel_step(&mut self, id: u64) -> Result<(), String> {
         match &self.step {
             Some(step) if step.id == id => {
-                if let StepKind::Replacing {
-                    filter: Some((at, bytes)),
-                    ..
-                } = step.kind
-                {
-                    self.actions.remove(at);
-                    self.held -= bytes;
+                match step.kind {
+                    StepKind::Replacing {
+                        filter: Some((at, bytes)),
+                        ..
+                    } => {
+                        self.actions.remove(at);
+                        self.held -= bytes;
+                    }
+                    StepKind::Shown {
+                        filter: Some((_, bytes)),
+                        ..
+                    } => self.held -= bytes,
+                    _ => {}
                 }
                 let taken_back = self.edits.drain(step.start..);
                 self.held -= taken_back.map(|e| e.bytes()).sum::<usize>();
@@ -642,7 +719,7 @@ pub(crate) fn take_actions(store: &mut Store<State>) -> Vec<Action> {
 
 /// What the last call's preview shows: none if it opened none, which
 /// leaves the one before.
-pub(crate) fn take_preview(store: &mut Store<State>) -> Option<Vec<Edit>> {
+pub(crate) fn take_preview(store: &mut Store<State>) -> Option<Shown> {
     store.data_mut().edit.preview.take()
 }
 

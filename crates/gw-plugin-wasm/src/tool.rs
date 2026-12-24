@@ -294,6 +294,7 @@ impl WasmTool {
         shortcut: Option<egui::Key>,
         instance: Rc<Instance>,
     ) -> Self {
+        instance.previews.add_tool(&spec.name);
         Self {
             spec,
             index,
@@ -399,7 +400,7 @@ impl WasmTool {
                 (true, true) => (InputKind::Drag, at),
                 (true, false) => return None,
             }
-        } else if let (true, Some(pos)) = (ctx.can_edit(), hover) {
+        } else if let (true, Some(pos)) = (self.hears_pointer(ctx), hover) {
             let at = ctx.to_viewport_px(pos);
             match (pressed && !modifiers.alt, moved(at)) {
                 (true, _) => (InputKind::Press, at),
@@ -413,6 +414,11 @@ impl WasmTool {
         self.last = Some((at, modifiers));
         self.pressed = matches!(kind, InputKind::Press | InputKind::Drag);
         Some((kind, at))
+    }
+
+    /// Whether presses, moves and keys reach it.
+    fn hears_pointer(&self, ctx: &ToolContext<'_>) -> bool {
+        self.instance.previews.hears(&self.spec.name, ctx)
     }
 
     /// The input event `kind` at `position` with `modifiers` held.
@@ -486,7 +492,8 @@ impl WasmTool {
         let shared = self.shared_orientation(ctx);
         // `as_mut` lends the gizmo in the `Option` (an `Option<&mut
         // Shown>`) rather than moving it out.
-        let moved = self.gizmo.as_mut().and_then(|g| g.update(ctx, shared));
+        let hears = self.hears_pointer(ctx);
+        let moved = (self.gizmo.as_mut()).and_then(|g| g.update(ctx, shared, hears));
         let Some(Moved { transform, done }) = moved else {
             return;
         };
@@ -508,10 +515,21 @@ impl WasmTool {
     }
 
     /// Does the answers that have come, oldest first, up to the first
-    /// still to come.
+    /// still to come, or one that needs edits while the tool previews a
+    /// filter: that ends the preview, and waits until the app has let go of
+    /// the selection.
     fn do_answers(&mut self, ctx: &mut ToolContext<'_>) {
         while let Some(answer) = self.answers.front().and_then(Pending::try_take) {
             self.answers.pop_front();
+            let previews = &self.instance.previews;
+            let held = !ctx.can_edit() && previews.hears(&self.spec.name, ctx);
+            let needs_edits = |a: &ToolReply| a.asked.stroke.is_some() || a.reply.needs_edits();
+            if held && answer.as_ref().is_ok_and(needs_edits) {
+                previews.end(&self.spec.name);
+                self.answers.push_front(Pending::ready(answer));
+                ctx.ui().ctx().request_repaint();
+                return;
+            }
             self.respond(ctx, answer);
         }
     }
@@ -596,9 +614,9 @@ impl WasmTool {
         // Its GPU work is asked for by the frame hook, which hears the
         // answers whether or not the tool is still active.
         (self.instance).keep_asks(&self.spec.name, &mut reply);
-        self.instance.previews.hear(&self.spec.name, &mut reply);
+        self.instance.hear_preview(&self.spec.name, &mut reply);
         (self.instance).keep_tint(&self.spec.name, ctx.document(), &mut reply.actions);
-        self.instance.finish(reply, ctx);
+        self.instance.finish(&self.spec.name, reply, ctx);
         if let Some(mut stroke) = asked.stroke {
             match stroke.begin {
                 true => self.stroke_rules = stroke.rules,
@@ -794,6 +812,7 @@ impl Tool for WasmTool {
     fn update(&mut self, ctx: &mut ToolContext<'_>) {
         self.camera = Some(camera(ctx));
         self.drag_cancelled = false;
+        self.instance.previews.tool_active(&self.spec.name);
         if self.is_command() {
             let key = (host::revision(ctx.document()), self.instance.changes.get());
             let ask = || self.instance.ask_action(&self.spec.id);
@@ -811,7 +830,7 @@ impl Tool for WasmTool {
         if self.instance.broken().is_some() {
             return;
         }
-        if ctx.can_edit() {
+        if self.hears_pointer(ctx) {
             for key in claimed {
                 self.send_key(ctx, key);
             }
@@ -903,7 +922,7 @@ impl Tool for WasmTool {
         // A drag under way ends without `done`: the tool drops what's half
         // done when deactivated.
         self.gizmo = None;
-        self.instance.previews.drop(&self.spec.name);
+        self.instance.previews.tool_left(&self.spec.name);
         // The app drops the answer to a pick still to come, as the tool is
         // no longer active.
         self.pick = None;

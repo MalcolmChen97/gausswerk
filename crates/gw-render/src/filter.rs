@@ -222,7 +222,7 @@ impl FilterPipelines {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        (filter, layer): (&ShaderFilter, Option<u16>),
+        (filter, layer, finish): (&ShaderFilter, Option<u16>, bool),
         inputs: FilterInputs<'_>,
         splats: SplatLayout,
     ) {
@@ -233,7 +233,13 @@ impl FilterPipelines {
             draw: [0; 4],
             layer,
         };
-        if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats) {
+        // A preview runs it every frame: a broken one is reported once, and
+        // again when its stroke finishes.
+        let key = (Kind::Keep, Arc::clone(&filter.source));
+        let known = lock(&self.compiled).contains_key(&key);
+        if let Err(e) = self.run(device, queue, encoder, shader, inputs, splats)
+            && (finish || !known)
+        {
             *lock(&self.error) = Some(e);
         }
     }

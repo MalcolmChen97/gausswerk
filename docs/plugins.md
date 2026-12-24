@@ -328,6 +328,9 @@ Read these for more:
   it's of the stroke's layer. `StrokeResult::StampCells` hands those over (whose
   `source_at` gives a splat's source), unless the renderer had no room for a cell per
   pixel.
+- **Previewing a selection by a filter**: ask for an attribute or shader filter's step with
+  `finish: false` at each frame, then with `finish: true`. It goes once a frame doesn't ask
+  for it.
 - **Re-running a selection with other settings**: `SelectionStep::amend` with a
   `StepKey` replaces the last selection instead of adding an undo step (the
   attribute panel, Select Similar), and `ctx.replace_edit(key, named)` does it for any
@@ -1155,7 +1158,8 @@ ones, or a layer's.
   move leaves one undo step, and Delete or any other command acts on what's selected
   meanwhile. Another number starts the next. The edits are made on the document as it was
   before the last step, while the call reads it with that step in it. A `select-by-filter`
-  asked for in one, alone, is replaced the same way.
+  asked for in one, alone, is replaced the same way, and previewed with `replace-preview`
+  while its slider is dragged.
 - **New layers** (`mesh_layers.rs`, and Add Axis Splats in `edits.rs`): `add-layer` adds splats
   and `add-mesh-layer` meshes, each as a `new-layer` says: a name, and where it is, its
   settings and its crop if they're set. The meshes are built in a `mesh-builder` of the
@@ -1182,7 +1186,14 @@ ones, or a layer's.
   (`event.done`, `gizmo-drag.done`), and a command's is its preview's too, run by its main
   action. A preview closed without edits shows nothing, as Crop to Box's Cancel does. It
   can show what `ctx.preview` can: moves and bends of the selection, layers' settings and
-  crops, the lighting. Any other edit fails while it's open.
+  crops, the lighting. Any other edit fails while it's open. In `answered` it's the preview
+  of the tool or panel that asked, for what the GPU or a job found: the Brightness panel's
+  Auto Level, in `brightness.rs`, with its Apply and Cancel.
+- **A filter's preview** (the Brightness panel's "Brighter than"): a `select-by-filter` asked
+  for in a preview, alone, draws the splats as it would select them. With `replace-preview`
+  and a `replace-step`'s number, it's on the document without the last result, which it takes
+  back. Nothing else can change the scene while it shows, so show it while a value is
+  dragged and make it, or show nothing, once that's let go.
 - **The app** (`scene.rs`): `app-control` asks for what isn't an edit (`notify`, `notify-with-details`, `status`,
   `show-splat-colors`, `clear-splat-colors`, `show-face-tint`, `clear-face-tint`, `set-tool`, `show-panel`, `set-active-layer`, `set-active-object`,
   `move-camera`, `set-view-setting`, `copy-text`), done once the call returns. The view's settings (the

@@ -533,8 +533,10 @@ impl Instance {
     }
 
     /// Tells the plugin the answer to its request `id`, which `from`'s
-    /// call made, and sends what it asks for to the frame hook.
+    /// call made, and sends what it asks for to the frame hook. It may open a
+    /// preview if `from` is a tool or a panel, whose it is then.
     pub(crate) fn ask_answered(&self, from: &str, id: u64, answer: crate::requests::Answered) {
+        let may_preview = self.previews.is_tool(from) || self.panel_titles.borrow().contains(from);
         let call = move |running: &mut Running, doc| {
             let Running {
                 store, answering, ..
@@ -542,9 +544,12 @@ impl Instance {
             let answering = answering
                 .as_ref()
                 .expect("only plugins that take answers ask");
-            crate::requests::answering(store, id, answer, |store| {
-                allowing(store, |store| {
-                    crate::engine::now(answering.call_answered(store, id, doc))
+            let lend = |state: &mut State| state.edit.may_preview = may_preview;
+            lending(store, lend, |store| {
+                crate::requests::answering(store, id, answer, |store| {
+                    allowing(store, |store| {
+                        crate::engine::now(answering.call_answered(store, id, doc))
+                    })
                 })
             })
         };
@@ -580,6 +585,12 @@ impl Instance {
             let asks = asks.into_iter().map(|(id, r)| (from.to_owned(), id, r));
             self.hook_asks.borrow_mut().extend(asks);
         }
+    }
+
+    /// Takes what `reply`, to a call of `from`'s, says of its preview
+    /// ([`crate::preview::Previews::hear`]).
+    pub(crate) fn hear_preview(&self, from: &str, reply: &mut Reply) {
+        self.previews.hear(from, reply, |key| self.step_key(key));
     }
 
     /// Asks for `edit`, made on `base`, as its step says.
@@ -618,6 +629,7 @@ impl Instance {
             } => {
                 let (source, params) = shader_parts(shader);
                 let filter = ShaderFilter { source, params };
+                self.previews.note_selection();
                 ctx.select(SelectionStep {
                     mode,
                     label: Some(label),
@@ -630,11 +642,11 @@ impl Instance {
         }
     }
 
-    /// Does what a call asked for: its edits, each an undo step of its own,
+    /// Does what a call of `from`'s asked for: its edits, each an undo step of its own,
     /// then its GPU work and status, then what it asked of the app, then
     /// the job it started, if any; and says whether it started one. Its
     /// edits are made after those asked for earlier in the frame.
-    pub(crate) fn finish(&self, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
+    pub(crate) fn finish(&self, from: &str, reply: Reply, ctx: &mut EditorContext<'_>) -> bool {
         let Reply {
             actions,
             edits,
@@ -657,12 +669,14 @@ impl Instance {
         }
         let started = job.is_some();
         if let Some(request) = job {
-            let (ended, name) = (request.ended, request.name.clone());
+            let ended = request.ended;
             let handle = crate::job::start(ctx, &self.template, request, &self.after_jobs);
             // Asked for by the frame hook, which hears it whoever started
             // the job.
             if let Some(id) = ended {
-                self.watching.borrow_mut().push((id, name, handle));
+                self.watching
+                    .borrow_mut()
+                    .push((id, from.to_owned(), handle));
             }
         }
         started

@@ -300,18 +300,19 @@ impl Shown {
     }
 
     /// Feeds it the pointer, as the app's gizmo tools do. A drag can only
-    /// begin while edits can be made (`can_edit`); one under way goes on,
+    /// begin while its tool `hears` the pointer; one under way goes on,
     /// as a tool's own drag does. Returns where a drag took it, if it
     /// moved, or that it ended (then it stays there).
     pub(crate) fn update(
         &mut self,
         ctx: &ToolContext<'_>,
         shared: Option<Orientation>,
+        hears: bool,
     ) -> Option<Moved> {
         self.configure(ctx, shared);
         self.updated = true;
         let targets = [self.current()];
-        if !(ctx.can_edit() || self.dragged()) {
+        if !(hears || self.dragged()) {
             self.gizmo.update(GizmoInteraction::default(), &targets);
             return None;
         }

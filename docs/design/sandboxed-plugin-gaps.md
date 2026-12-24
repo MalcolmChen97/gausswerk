@@ -43,13 +43,13 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | edit-menu | Nothing known | |
 | clipboard | Nothing known | |
 | paint | Faces painted with a soft edge (a weight per vertex) | additive |
-| align | Previewing a fit once its job ends (`open-preview` in `answered`); hiding layers while isolated | design |
+| align | Nothing known | |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
 | layers | Drag and drop, context menus; picking a mesh layer's nodes | design |
 | linked | The neighbour graph without threads (see "Heavy CPU work") | slow |
-| similar | A selection by a filter previewed while a value is dragged (`StrokeUse::Preview`) | additive |
-| attributes | An interactive histogram; a selection by a filter previewed | design |
+| similar | Nothing known | |
+| attributes | An interactive histogram | design |
 | decimate | The GPU refine and the capture's cameras | design |
 | lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
 | mesh-to-splats | The bake, then merge and refine | design |
@@ -124,17 +124,13 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### Settle the shape first
 
-1. **More previews**: one opened in `answered`, for what a job or the GPU found (what ends
-   it if the panel was closed meanwhile?), and a `select-by-filter` in one, for a value
-   that's dragged: `replace-step` makes the selection for good, and by a filter each takes
-   the GPU a moment in which nothing can be edited. Users: align; similar, attributes.
-2. **Menu items and panels**, as setters on their handles: a plugin's
+1. **Menu items and panels**, as setters on their handles: a plugin's
    own submenu (`registrar.add-submenu`, whose id then works in menu paths); panels'
    selection bar buttons (`Panel::selection_bar`), and modifier keys in events. Users:
    attributes, layers, every dialog.
-3. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
+2. **Marks:** lines over the cloud, as a `painter` method (text anchored in the scene is
    `scene-text`).
-4. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
+3. **Richer UI**, as `ui` methods: grids, lists and trees with drag and drop, context
    menus, images that hear clicks, slider formatters.
 
 ### Wait for a second user
@@ -174,5 +170,6 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ## Where to start
 
-More previews (under "Settle the shape first"), which Align, Similar and Select by Attributes
-wait for.
+Menu items and panels (under "Settle the shape first"): a plugin's own submenu, panels'
+selection bar buttons and modifier keys in events, which Attributes, Layers and every dialog
+want.

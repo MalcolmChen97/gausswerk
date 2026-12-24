@@ -21,6 +21,7 @@
 //! refused (`History::apply`). One made on another document (a file opened
 //! since) is dropped.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -41,7 +42,7 @@ pub(crate) struct Reply {
     pub actions: Vec<Action>,
     pub edits: Vec<edit::Labeled>,
     /// What the preview it opened shows (see `preview.rs`).
-    pub preview: Option<Vec<gw_plugin_api::gw_core::Edit>>,
+    pub preview: Option<edit::Shown>,
     pub job: Option<JobRequest>,
     /// What it asked of the app.
     pub requests: Vec<app_control::Request>,
@@ -73,6 +74,18 @@ impl Reply {
         self.edits.extend(edit::together(name, edits));
     }
 
+    /// Whether some of what it asks for is turned away while edits can't be
+    /// made. A selection by a filter goes on with the one previewed.
+    pub(crate) fn needs_edits(&self) -> bool {
+        let replaces = |shown: &edit::Shown| {
+            shown.replaces.is_some() && matches!(shown.what, edit::What::Edits(_))
+        };
+        !self.edits.is_empty()
+            || self.job.is_some()
+            || self.preview.as_ref().is_some_and(replaces)
+            || self.requests.iter().any(app_control::Request::needs_edits)
+    }
+
     /// Whether it's for `doc`: not made on a document since closed. Its
     /// edits would be worked out on another scene.
     pub(crate) fn is_for(&self, doc: &Document) -> bool {
@@ -99,12 +112,18 @@ pub(crate) struct Answer {
 pub(crate) struct Answers {
     send: mpsc::Sender<Answer>,
     receive: mpsc::Receiver<Answer>,
+    /// The oldest, put back until edits can be made.
+    waiting: RefCell<Option<Answer>>,
 }
 
 impl Answers {
     pub(crate) fn new() -> Self {
         let (send, receive) = mpsc::channel();
-        Self { send, receive }
+        Self {
+            send,
+            receive,
+            waiting: RefCell::default(),
+        }
     }
 
     pub(crate) fn send(&self, answer: Answer) {
@@ -150,7 +169,12 @@ impl Answers {
 
     /// The oldest answer not done yet, if one has come. Never waits.
     fn next(&self) -> Option<Answer> {
-        self.receive.try_recv().ok()
+        (self.waiting.take()).or_else(|| self.receive.try_recv().ok())
+    }
+
+    /// Puts back `answer`, the last [`Self::next`] gave.
+    fn put_back(&self, answer: Answer) {
+        self.waiting.replace(Some(answer));
     }
 }
 
@@ -172,10 +196,9 @@ pub(crate) fn pending<T: Send + 'static>() -> (impl FnOnce(T) + Send + 'static, 
 
 impl<T> Pending<T> {
     /// An answer that's there at once.
-    #[cfg(test)]
-    pub(crate) fn now(call: impl FnOnce() -> T) -> Self {
+    pub(crate) fn ready(answer: T) -> Self {
         let (send, receive) = mpsc::channel();
-        let _ = send.send(call());
+        let _ = send.send(answer);
         Self(receive)
     }
 
@@ -239,7 +262,8 @@ impl Instance {
     /// Does the answers that have come, in the order their calls were made.
     /// They wait while edits can't be made (they'd be dropped), and after
     /// one that starts a job, which keeps them from being made until it
-    /// ends. View-only menu items' don't wait.
+    /// ends. View-only menu items' don't wait, nor what goes on with a
+    /// filter's preview ([`Self::next_answer`]).
     ///
     /// From the frame hook, or from a tool with a preview: that of a tool
     /// made a command keeps everyone else's edits from being made, the
@@ -249,9 +273,7 @@ impl Instance {
         // frame's edits are made after it, one after the other, each against
         // the document as those before it left it.
         let doc = ctx.document();
-        while ctx.can_edit()
-            && let Some(answer) = self.answers.next()
-        {
+        while let Some(answer) = self.next_answer(ui, ctx) {
             if answer.run {
                 let failed = answer.reply.as_ref().err();
                 // As the app words a command's failed job.
@@ -267,7 +289,7 @@ impl Instance {
                     log::info!("{}: dropped an answer for a closed document", answer.from);
                 }
                 Ok(mut reply) if answer.one_step => {
-                    self.previews.hear(&answer.from, &mut reply);
+                    self.hear_preview(&answer.from, &mut reply);
                     self.keep_tint(&answer.from, doc, &mut reply.actions);
                     let Reply {
                         actions,
@@ -293,7 +315,7 @@ impl Instance {
                     }
                 }
                 Ok(mut reply) => {
-                    self.previews.hear(&answer.from, &mut reply);
+                    self.hear_preview(&answer.from, &mut reply);
                     self.keep_tint(&answer.from, doc, &mut reply.actions);
                     // Asked for by the frame hook, after the answers.
                     self.keep_asks(&answer.from, &mut reply);
@@ -301,7 +323,7 @@ impl Instance {
                     if self.keep_panel_colors(&answer.from, &mut reply) {
                         ui.request_repaint();
                     }
-                    if self.finish(reply, ctx) {
+                    if self.finish(&answer.from, reply, ctx) {
                         break;
                     }
                 }
@@ -315,12 +337,31 @@ impl Instance {
             match answer.reply {
                 Ok(mut reply) if reply.is_for(doc) => {
                     self.keep_tint(&answer.from, doc, &mut reply.actions);
-                    self.finish(reply, ctx);
+                    self.finish(&answer.from, reply, ctx);
                 }
                 Ok(_) => log::info!("{}: dropped an answer for a closed document", answer.from),
                 Err(e) => ctx.say(format!("{}: {e}", answer.from)),
             }
         }
+    }
+
+    /// The next answer to do now: none while edits can't be made, unless
+    /// what keeps them from it is a filter the plugin previews. Then one that
+    /// needs them ends the preview, and waits for the frame after the app
+    /// has let go of the selection.
+    fn next_answer(&self, ui: &egui::Context, ctx: &EditorContext<'_>) -> Option<Answer> {
+        if ctx.can_edit() {
+            return self.answers.next();
+        }
+        let by = self.previews.selecting()?;
+        let answer = self.answers.next()?;
+        if !answer.reply.as_ref().is_ok_and(Reply::needs_edits) {
+            return Some(answer);
+        }
+        self.previews.end(&by);
+        self.answers.put_back(answer);
+        ui.request_repaint();
+        None
     }
 }
 
@@ -330,7 +371,7 @@ impl Instance {
 pub(crate) struct WasmFrameHook {
     instance: Rc<Instance>,
     /// What it asked the app for and waits for: the id the app knows, the
-    /// one the plugin knows, and whose it is (a job's name, or the caller's).
+    /// one the plugin knows, and the caller's name.
     asked: Vec<(RequestId, u64, String)>,
     /// The GPU work finished jobs handed back, to do once edits can be
     /// made.
@@ -376,10 +417,10 @@ impl WasmFrameHook {
     /// selection's would be turned away).
     fn ask(&mut self, ctx: &mut EditorContext<'_>) {
         let watching = std::mem::take(&mut *self.instance.watching.borrow_mut());
-        for (asked, name, handle) in watching {
+        for (asked, from, handle) in watching {
             let id = RequestId::new();
             ctx.ask(id, Request::JobEnded(handle));
-            self.asked.push((id, asked, name));
+            self.asked.push((id, asked, from));
         }
         if ctx.can_edit() {
             let asks = std::mem::take(&mut *self.instance.hook_asks.borrow_mut());
@@ -449,6 +490,7 @@ impl FrameHook for WasmFrameHook {
     /// Sends the calls the plugin's menu items, panels, tools and frame
     /// hook asked for this frame, with the document as its edits left it.
     fn after_frame(&mut self, ui: &egui::Context, doc: Option<&Document>) {
+        self.instance.previews.end_frame();
         self.instance.send(doc);
         self.instance.calls.watch(ui);
     }
@@ -476,7 +518,7 @@ mod tests {
         let mut asked = 0;
         asking.ask_for(1, || {
             asked += 1;
-            Pending::now(|| "one")
+            Pending::ready("one")
         });
         asking.ask_for(1, || unreachable!("asked for 1 already"));
         assert_eq!(asking.answer(), Some("one"));
@@ -489,14 +531,14 @@ mod tests {
         assert_eq!(asking.answer(), None);
         send.send("two").unwrap();
         assert_eq!(asking.answer(), Some("two"));
-        asking.ask_for(3, || Pending::now(|| "three"));
+        asking.ask_for(3, || Pending::ready("three"));
         assert_eq!(asking.answer(), Some("three"));
 
         // `again` asks for the same key once more, dropping what's to come.
         let (_send, pending) = later();
         asking.ask_for(4, || pending);
         asking.again();
-        asking.ask_for(4, || Pending::now(|| "four"));
+        asking.ask_for(4, || Pending::ready("four"));
         assert_eq!(asking.answer(), Some("four"));
         assert_eq!(asked, 1);
     }

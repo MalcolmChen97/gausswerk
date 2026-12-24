@@ -68,6 +68,21 @@ pub(crate) enum Request {
     CommitTransform(Mat4, String),
 }
 
+impl Request {
+    /// Whether the app turns it away while edits can't be made.
+    pub(crate) fn needs_edits(&self) -> bool {
+        match self {
+            Self::SetActiveLayer(_) | Self::SetActiveObject(_) | Self::CommitTransform(..) => true,
+            Self::Notify(..)
+            | Self::SetTool(_)
+            | Self::ShowPanel(_)
+            | Self::CopyText(_)
+            | Self::MoveCamera(_)
+            | Self::SetView { .. } => false,
+        }
+    }
+}
+
 /// A store's part in requests.
 #[derive(Default)]
 pub(crate) struct AppState {

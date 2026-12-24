@@ -201,20 +201,21 @@ fn a_panels_sliders_replace_their_last_selection() {
     let last = SPLATS - 1;
     assert!(doc.is_selected(last) && !doc.is_selected(1));
 
-    // The filter, once it's let go: the same operation.
-    let filters = |actions: Vec<ToolAction>| -> Vec<Option<StepKey>> {
-        let amends = |a: &ToolAction| match a {
-            ToolAction::Select(step) => Some(step.amend),
+    // The filter, once it's let go: the same operation. (A step replaces the
+    // one before in what the app is asked, so the drag's last is left.)
+    let filters = |actions: Vec<ToolAction>| -> Vec<(bool, Option<StepKey>)> {
+        let steps = actions.iter().filter_map(|a| match a {
+            ToolAction::Select(step) => Some((step.finish, step.amend)),
             _ => None,
-        };
-        actions.iter().filter_map(amends).collect()
+        });
+        steps.collect()
     };
-    assert_eq!(filters(drag(&mut harness, 0)), [Some(key)]);
+    assert_eq!(filters(drag(&mut harness, 0)), [(true, Some(key))]);
 
     harness.get_by_label("Keep").click();
     harness.run();
     let next = filters(drag(&mut harness, 0));
-    assert!(matches!(next[..], [Some(k)] if k != key));
+    assert!(matches!(next[..], [(true, Some(k))] if k != key));
 }
 
 /// Runs what a finished job hands back, as the app does once its edit is

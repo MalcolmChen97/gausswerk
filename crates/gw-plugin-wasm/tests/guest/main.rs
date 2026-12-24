@@ -372,7 +372,8 @@ impl App {
         // has its answer, and its wake-up, before the harness decides
         // whether to step another frame.
         let registry = &mut self.registry;
-        with_context(&self.doc, &mut self.actions, |mut ctx| {
+        let busy = self.busy.clone();
+        with_busy_context(&self.doc, busy, &mut self.actions, |mut ctx| {
             frame_hooks(registry, ui.ctx(), &mut ctx)
         });
     }

@@ -36,7 +36,8 @@ use self::new_layer::LayerDraft;
 use self::paint::PaintSettings;
 use self::state::Step;
 pub(crate) use self::state::{
-    EditState, Labeled, allowing, allowing_shows, take, take_actions, take_preview,
+    EditState, Labeled, Shown, ShownFilter, What, allowing, allowing_shows, take, take_actions,
+    take_preview,
 };
 use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
 use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
@@ -81,7 +82,14 @@ impl Host for State {
     }
 
     fn open_preview(&mut self) -> HostResult<Resource<Step>> {
-        Ok(match self.edit.open_preview() {
+        Ok(match self.edit.open_preview(None) {
+            Ok(id) => Ok(self.table.push(Step { id })?),
+            Err(e) => Err(e),
+        })
+    }
+
+    fn replace_preview(&mut self, key: u64) -> HostResult<Resource<Step>> {
+        Ok(match self.edit.open_preview(Some(key)) {
             Ok(id) => Ok(self.table.push(Step { id })?),
             Err(e) => Err(e),
         })

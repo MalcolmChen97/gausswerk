@@ -50,6 +50,19 @@ impl Selecting {
         *self = Self::default();
     }
 
+    /// Drops the preview of a filter ([`PendingSelection::filter`]) that no
+    /// one asked for this frame: the panel that did closed, or shows
+    /// something else now. Left, it would keep the selection busy for good.
+    pub(super) fn drop_left_preview(&mut self) {
+        let Some(pending) = &mut self.pending else {
+            return;
+        };
+        let asked = std::mem::take(&mut pending.asked);
+        if pending.filter && !asked {
+            self.drop_unfinished();
+        }
+    }
+
     /// Drops a stroke that won't be finished (its tool went, or Escape
     /// cancelled it), which would keep the selection busy for good. A
     /// finished one is still read back and applied.
@@ -99,6 +112,12 @@ pub(super) struct PendingSelection {
     pub(super) amend: Option<StepKey>,
     /// Its last step was sent: the hits are being read back.
     pub(super) finished: bool,
+    /// It selects by a filter, of attributes or a shader's, rather than by
+    /// what's drawn over the viewport. Until its last step it's a preview,
+    /// asked for again at each frame.
+    pub(super) filter: bool,
+    /// A step of it was asked for this frame.
+    pub(super) asked: bool,
     /// The mesh faces it hits, for a selection (not a tool).
     pub(super) faces: Option<FaceStroke>,
     /// The face selection it would make so far.
@@ -160,6 +179,18 @@ impl GausswerkApp {
         tool_name: &Option<String>,
         answer_to: Option<(Asker, RequestId)>,
     ) -> Option<SelectionRequest> {
+        // Attribute and shader filters select splats only, and leave the
+        // faces' selection as it is.
+        let filter = matches!(
+            step.shape,
+            SelectionShape::Attributes(_) | SelectionShape::Shader(_)
+        );
+        // Each step of a filter's preview is the whole of it, so the mode,
+        // the label and the step it replaces are the last one's.
+        let previewed = |p: &PendingSelection| p.filter && !p.finished;
+        if step.begin && filter && self.selecting.pending.as_ref().is_some_and(previewed) {
+            self.selecting.pending = None;
+        }
         if step.begin && self.selecting.pending.is_none() {
             let (tool, paint) = match &step.purpose {
                 StrokeUse::Select => (None, None),
@@ -171,21 +202,13 @@ impl GausswerkApp {
             {
                 self.session.take_back(key);
             }
-            // Attribute and shader filters select splats only,
-            // and leave the faces' selection as it is.
-            let by_attributes = matches!(
-                step.shape,
-                SelectionShape::Attributes(_) | SelectionShape::Shader(_)
-            );
             // Tools that take faces get every face touched.
             let whole = match &step.purpose {
                 StrokeUse::Select => Some(step.whole_gaussian),
                 StrokeUse::Tool { faces, .. } => faces.then_some(true),
             };
             let faces = match (self.session.document(), whole) {
-                (Some(doc), Some(whole))
-                    if !by_attributes && !doc.placed_primitives().is_empty() =>
-                {
+                (Some(doc), Some(whole)) if !filter && !doc.placed_primitives().is_empty() => {
                     let rect = self.viewport.rect;
                     let size = rect.size() * ctx.pixels_per_point();
                     let aspect = rect.width() / rect.height().max(1.0);
@@ -229,6 +252,8 @@ impl GausswerkApp {
                 live: false,
                 amend: step.amend,
                 finished: false,
+                filter,
+                asked: false,
                 faces,
                 face_preview: None,
                 painted_faces: None,
@@ -240,6 +265,7 @@ impl GausswerkApp {
         }
         if let Some(pending) = &mut self.selecting.pending {
             pending.finished |= step.finish;
+            pending.asked = true;
             pending.live = step.live && pending.tool.is_some();
             // A tool's later steps may change how its stroke is previewed
             // (a blend's radius comes once its first hits are read back).

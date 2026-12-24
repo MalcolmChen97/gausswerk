@@ -255,6 +255,50 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
     );
 }
 
+/// A filter's preview, asked for at each frame, changes nothing until it's
+/// finished, as its last step says; one no longer asked for goes, and
+/// lets go of the scene.
+#[test]
+fn a_filters_preview_goes_unless_its_asked_for_or_finished() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    let step = |mode, finish, label: &str| {
+        let filter = gw_core::ShaderFilter {
+            source: "fn keep(i: u32) -> bool { return i < 100u; }".into(),
+            params: Vec::new(),
+        };
+        let shape = SelectionShape::Shader(Arc::new(filter));
+        ToolAction::Select(gw_plugin_api::SelectionStep {
+            mode,
+            finish,
+            label: Some(label.into()),
+            ..gw_plugin_api::SelectionStep::new(shape)
+        })
+    };
+    let ask = |harness: &mut Harness<'_, GausswerkApp>, action| {
+        harness.state_mut().frame_actions.push(action);
+        harness.step();
+    };
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    for _ in 0..3 {
+        ask(&mut harness, step(SelectionMode::Set, false, "Shown"));
+        assert!(harness.state().selecting.pending.is_some());
+        assert_eq!(selected(&harness), 10_000);
+    }
+    harness.step();
+    assert!(harness.state().selecting.pending.is_none());
+    assert!(harness.state().can_edit());
+
+    ask(&mut harness, step(SelectionMode::Set, false, "Shown"));
+    ask(
+        &mut harness,
+        step(SelectionMode::Subtract, true, "Taken Out"),
+    );
+    settle(&mut harness);
+    assert_eq!(selected(&harness), 9_900);
+    let history = harness.state().session.history();
+    assert_eq!(history.undo_name(), Some("Taken Out"));
+}
+
 /// The selection bar suggests the commands that fit the selection (those
 /// working on selected splats), after the Edit menu's: a click opens one's
 /// panel.

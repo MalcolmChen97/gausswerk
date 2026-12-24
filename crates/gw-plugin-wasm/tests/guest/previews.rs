@@ -179,6 +179,132 @@ fn a_tools_preview_goes_when_cancelled_or_left_or_when_it_no_longer_fits() {
     gone(&mut harness);
 }
 
+/// What a plugin finds out later is shown for the panel that asked, while
+/// it's open, until it's applied or cancelled.
+#[test]
+fn a_panel_previews_what_the_gpu_answered() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Brightness"));
+    harness.run();
+    let panel_frame =
+        |harness: &mut Harness<'_, App>| frame(harness, |app: &mut App| &mut app.actions);
+    let brightness = |edit: &Edit| match edit {
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Adjust(adjust),
+        } => adjust.brightness,
+        other => panic!("an edit of layer 0's color, not {other:?}"),
+    };
+    let ask = |harness: &mut Harness<'_, App>| {
+        harness.get_by_label("Auto Level").click();
+        harness.run();
+        let asked = harness.state_mut().hook_asked();
+        let answer = Answer::Values(Ok(vec![0.25; SPLATS]));
+        harness.state_mut().answer_hook(asked[0].0, answer);
+    };
+    ask(&mut harness);
+    harness.run();
+    for _ in 0..2 {
+        let (shown, made) = panel_frame(&mut harness);
+        assert_eq!(shown.iter().map(brightness).collect::<Vec<_>>(), [2.0]);
+        assert_eq!(made, []);
+    }
+    harness.get_by_label("Cancel").click();
+    harness.run();
+    assert_eq!(panel_frame(&mut harness), (vec![], vec![]));
+
+    // Closed before the answer: shown once it's open again.
+    ask(&mut harness);
+    harness.state_mut().panel = "Layers (Example)";
+    step_answered(&mut harness);
+    step_answered(&mut harness);
+    assert_eq!(panel_frame(&mut harness), (vec![], vec![]));
+    harness.state_mut().panel = "Brightness";
+    step_answered(&mut harness);
+    step_answered(&mut harness);
+    assert_eq!(panel_frame(&mut harness).0.len(), 1);
+    harness.get_by_label("Apply").click();
+    let made = until_made(|| panel_frame(&mut harness).1);
+    assert_eq!(made[0].name, "Auto Level");
+    assert_eq!(brightness(&made[0].edit), 2.0);
+    assert_eq!(panel_frame(&mut harness), (vec![], vec![]));
+}
+
+/// The step of a selection the last frame asked for.
+fn selection(harness: &mut Harness<'_, App>) -> Option<SelectionStep> {
+    harness.state_mut().actions.clear();
+    harness.step();
+    let actions = harness.state_mut().actions.drain(..);
+    actions.into_iter().find_map(|a| match a {
+        ToolAction::Select(step) => Some(step),
+        _ => None,
+    })
+}
+
+/// A filter's preview is a selection asked for at each frame, during which the
+/// app makes no edits: its panel goes on being dragged and heard, an
+/// edit it asks for waits until the preview has ended, and another's
+/// selection keeps it from beginning.
+#[test]
+fn a_panel_previews_a_filter_and_ends_it_for_an_edit() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Brightness"));
+    harness.run();
+    let selecting = Busy {
+        selection: true,
+        ..Busy::default()
+    };
+    let slider = harness.get_by_role(gw_plugin_api::egui::accesskit::Role::Slider);
+    let rect = slider.rect();
+    harness.drag_at(rect.right_center() - egui::vec2(8.0, 0.0));
+    step_answered(&mut harness);
+    step_answered(&mut harness);
+    let shown = selection(&mut harness).expect("shown");
+    assert!(shown.begin && !shown.finish && shown.amend.is_some());
+    let kept = |step: &SelectionStep| match &step.shape {
+        SelectionShape::Shader(filter) => filter.params[0][0],
+        other => panic!("a filter, not {other:?}"),
+    };
+    // As the app has it while the stroke is under way.
+    harness.state_mut().busy = selecting.clone();
+    harness.hover_at(rect.center());
+    step_answered(&mut harness);
+    step_answered(&mut harness);
+    let moved = selection(&mut harness).expect("still shown");
+    assert!(!moved.finish && kept(&moved) < kept(&shown), "{moved:?}");
+
+    harness.drop_at(rect.center());
+    let made = (0..10).find_map(|_| selection(&mut harness).filter(|s| s.finish));
+    assert_eq!(made.expect("made").amend, shown.amend);
+    // Read back by the app, then done.
+    assert!(selection(&mut harness).is_none());
+    harness.state_mut().busy = Busy::default();
+    assert!(selection(&mut harness).is_none());
+
+    // Not its own stroke: it waits.
+    harness.drag_at(rect.center());
+    step_answered(&mut harness);
+    harness.hover_at(rect.center() + egui::vec2(20.0, 0.0));
+    harness.step();
+    harness.state_mut().busy = selecting.clone();
+    for _ in 0..3 {
+        assert!(selection(&mut harness).is_none());
+    }
+    harness.state_mut().busy = Busy::default();
+    let shown = (0..3).find_map(|_| selection(&mut harness));
+    assert!(!shown.expect("shown now").finish);
+
+    // Closed, it ends, and doesn't come back.
+    harness.state_mut().panel = "Layers (Example)";
+    harness.step();
+    harness.state_mut().panel = "Brightness";
+    assert!(selection(&mut harness).is_none());
+}
+
 /// The opacity slider of the example's Layers panel.
 #[test]
 fn a_panel_previews_a_slider_while_its_dragged_and_open() {

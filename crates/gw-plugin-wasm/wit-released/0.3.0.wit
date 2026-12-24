@@ -1591,6 +1591,11 @@ interface editing {
     // preview while it lasts, and in a step once it's done. Closed without
     // edits, it shows nothing; cancelled, it leaves the last preview.
     //
+    // In `answering.answered` it's the preview of the tool or panel whose call
+    // asked (or started the job that ended), for showing what a job or the
+    // GPU found. A tool left meanwhile shows nothing, and a panel closed
+    // meanwhile shows it when it opens again, as it does its others.
+    //
     // It shows until the tool or panel opens another or makes an edit; a
     // tool's while it's the active one, a panel's while it's open (a
     // section's while it applies to the active object). It also goes once
@@ -1601,11 +1606,25 @@ interface editing {
     // It can show moves and bends of the selection (`move-selection`,
     // `deform`), what's set of a layer (`set-layer-crop`,
     // `set-layer-transform`, `set-layer-setting`, ...) and the scene's
-    // settings (`set-setting`): any other edit fails while it's open, as do
-    // `commit-transform` and `select-by-filter`. Fails while a step is open,
-    // and outside `panels.update`, `sections.handle-moved` and a tool's
-    // `input`, `picked`, `gizmo-moved`, `command` and `set-option`.
+    // settings (`set-setting`): any other edit fails while it's open, as does
+    // `commit-transform`. Fails while a step is open, in `answered` for what
+    // a menu item asked, and outside `answered`, `panels.update`,
+    // `sections.handle-moved` and a tool's `input`, `picked`, `gizmo-moved`,
+    // `command` and `set-option`.
+    //
+    // In place of edits it can hold one `selecting.select-by-filter`, whose
+    // splats are then drawn as they would be selected. While that shows, nothing
+    // but the tool or panel that shows it can change the scene, so show it
+    // while a value is dragged, and make the selection (or show nothing) once
+    // it's let go. A closed panel's isn't shown again.
     open-preview: func() -> result<step, string>;
+    // Opens a preview as `open-preview` does, of what a `replace-step` with
+    // `key` would make: the last step made with `key` is taken back first, if
+    // nothing has changed the document since, so what's shown is on the
+    // document without it. A value dragged is this with the filter or edits
+    // on every event, and `replace-step` with them on the last. The step stays
+    // taken back if none is made after it.
+    replace-preview: func(key: u64) -> result<step, string>;
     // Moves the selected splats (or, with none selected, the active layer)
     // by `delta`, a 4x4 matrix column by column in the scene's space; with
     // `soft`, what's within that distance of the selection too, less the
@@ -1691,7 +1710,8 @@ interface selecting {
     select-faces: func(faces: face-set, mode: selection-mode, label: string) -> result<_, string>;
     // Combines the splats `filter` keeps (`fn keep(i: u32) -> bool`) with
     // the selection: GPU work, done after the call's edits, as an undo step
-    // of its own, or as the `editing.replace-step` it's asked for in. A filter that doesn't compile keeps none.
+    // of its own, as the `editing.replace-step` it's asked for in, or shown
+    // rather than made in an `editing.open-preview` or `replace-preview`. A filter that doesn't compile keeps none.
     select-by-filter: func(filter: borrow<shader>, mode: selection-mode, label: string) -> result<_, string>;
 }
 

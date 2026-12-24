@@ -23,6 +23,10 @@ pub struct SelectionStep {
     pub depth: DepthLimit,
     /// Discard earlier hits of this stroke first.
     pub begin: bool,
+    /// The stroke's last step. One with an attribute or shader filter that
+    /// begins and doesn't finish previews what it would select: ask for it
+    /// at each frame, as it goes once a frame doesn't, then for one that
+    /// finishes.
     pub finish: bool,
     /// What the hits are for.
     pub purpose: StrokeUse,

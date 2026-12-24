@@ -316,6 +316,7 @@ impl GausswerkApp {
                 ToolAction::RunViewJob(job) => self.run_view_job(job),
             }
         }
+        self.selecting.drop_left_preview();
         // Shown while a section asks for it each frame.
         self.session.shared.lighting_preview = previews.shown.lighting.take();
         self.drop_closed_panels_colors();

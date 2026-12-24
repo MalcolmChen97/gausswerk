@@ -503,6 +503,78 @@ fn a_sandboxed_panels_sliders_replace_their_selection_in_the_app() {
     assert_eq!(names(&harness).len(), 5);
 }
 
+/// A sandboxed panel's filter previewed while its slider is dragged
+/// (`editing.replace-preview`): shown on the selection without the last
+/// result, which it replaces once the slider is let go.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_panels_filter_is_previewed_while_its_slider_is_dragged() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Brighter from the first splat to the last.
+    let mut cloud = grid_cloud();
+    let total = cloud.len();
+    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = [(i as f32 / total as f32 - 0.5) * 3.0; 3];
+    }
+    let mut harness = or_skip!(harness_with(cloud));
+    register_wasm_example(harness.state_mut(), component);
+    harness
+        .state_mut()
+        .show_panel("gausswerk.example/brightness");
+    step_answered(&mut harness, 2);
+    let slider = harness.get_by_role(egui::accesskit::Role::Slider).rect();
+    let at = |t: f32| pos2(slider.left() + t * slider.width(), slider.center().y);
+    let press = |harness: &mut Harness<'_, GausswerkApp>, pos, pressed| {
+        harness.event(Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        step_answered(harness, 3);
+    };
+    let slide = |harness: &mut Harness<'_, GausswerkApp>, from: f32, to: f32| {
+        harness.event(Event::PointerMoved(at(from)));
+        harness.step();
+        press(harness, at(from), true);
+        for t in [(from + to) / 2.0, to] {
+            harness.event(Event::PointerMoved(at(t)));
+            step_answered(harness, 3);
+            // Shown, still dragged, and nothing selected yet.
+            let app = harness.state();
+            let pending = app.selecting.pending.as_ref().expect("a preview");
+            assert!(!pending.finished);
+            assert_eq!(pending.mode, SelectionMode::Add);
+            assert_eq!(doc(harness).selected_count(), 0);
+        }
+        press(harness, at(to), false);
+        settle(harness);
+        step_answered(harness, 2);
+        doc(harness).selected_count()
+    };
+    let few = slide(&mut harness, 0.5, 0.7);
+    assert!((1..total).contains(&few), "{few}");
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
+    assert_eq!(steps(&harness), 1);
+    // The last result is taken back while it's dragged again.
+    let fewer = slide(&mut harness, 0.7, 0.75);
+    assert!((1..few).contains(&fewer), "{fewer} after {few}");
+    assert_eq!(steps(&harness), 1);
+
+    // Closed while it's dragged, it lets go of the scene.
+    harness.event(Event::PointerMoved(at(0.75)));
+    harness.step();
+    press(&mut harness, at(0.75), true);
+    harness.event(Event::PointerMoved(at(0.6)));
+    step_answered(&mut harness, 3);
+    assert!(!harness.state().can_edit());
+    harness.state_mut().command_panel.close_page();
+    step_answered(&mut harness, 3);
+    assert!(harness.state().can_edit());
+}
+
 /// A plugin dropped on the window is installed: copied into the plugins
 /// folder and asked about, and once allowed, registered at once.
 #[cfg(feature = "wasm-plugins")]

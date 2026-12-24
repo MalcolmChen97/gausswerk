@@ -237,6 +237,9 @@ only.
   with `key` first, if nothing has changed the document since, as `SelectionStep::amend`
   does for a selection.
 - **Breaking: `SelectionKey` is `StepKey`**, as edits have one too: rename it.
+- **A filter's preview ends by itself**: an attribute or shader filter's `SelectionStep` that
+  isn't finished shows while it's asked for at each frame, and goes once a frame doesn't, rather
+  than keeping the scene from being edited.
 - `gw_core::Preview`: what an edit would change in how the scene is drawn.
 - **Faces marked in a color**: `ctx.tint_faces(tint)` covers a `FaceTint`'s faces in its color for
   a frame, beside the highlight of the selected ones.
@@ -292,7 +295,9 @@ only.
   SDK's `names::layer_setting` has the names, as `names::setting` has the scene's.
 - **Previews**: a tool or a panel shows edits without making them (`editing.open-preview`),
   such as a move of the selection, a layer's color or a crop while a gizmo or a slider is
-  dragged, until it makes them or shows others.
+  dragged, until it makes them or shows others. One opened in `answered` shows what the GPU
+  or a job found, for the tool or panel that asked. It can show what a `select-by-filter`
+  would select too, and with `editing.replace-preview` what a `replace-step` would.
 - **Layers' crops**: a layer's `crop` reads its volumes, and `editing.make-crop-volume` and
   `set-layer-crop` make and set them. `names::crop_shape` has their shapes.
 - **Layers of meshes**: `editing.add-mesh-layer` adds one of the meshes a plugin builds in a

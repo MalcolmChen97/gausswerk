@@ -280,7 +280,7 @@ fn layer_settings_in_a_row_are_one_step() {
 #[test]
 fn a_previews_edits_are_kept_apart_from_those_made() {
     let mut state = EditState::open_with(usize::MAX);
-    assert!(state.open_preview().is_err(), "not in this call");
+    assert!(state.open_preview(None).is_err(), "not in this call");
     state.may_preview = true;
     let hide = |layer| Edit::ChangeLayer {
         layer,
@@ -289,7 +289,7 @@ fn a_previews_edits_are_kept_apart_from_those_made() {
     let doc = document(2);
     crate::host::DOCUMENT.set(&doc, || {
         state.push("Lock".into(), lock(0)).unwrap();
-        state.open_preview().unwrap();
+        state.open_preview(None).unwrap();
         assert!(state.open_step("Inside".into()).is_err());
         state.push("Hide".into(), hide(0)).unwrap();
         assert!(state.push("Lock".into(), lock(1)).is_err());
@@ -297,11 +297,62 @@ fn a_previews_edits_are_kept_apart_from_those_made() {
         assert!(state.check_made("commit-transform").is_err());
         state.close_step();
         assert_eq!(state.check_made("commit-transform"), Ok(()));
-        let cancelled = state.open_preview().unwrap();
+        let cancelled = state.open_preview(None).unwrap();
         state.cancel_step(cancelled).unwrap();
     });
     assert_eq!(state.edits, [labeled("Lock", lock(0))]);
-    assert_eq!(state.preview, Some(vec![hide(0)]));
+    let shown = Shown {
+        what: What::Edits(vec![hide(0)]),
+        replaces: None,
+    };
+    assert_eq!(state.preview, Some(shown));
+}
+
+/// A `select-by-filter` asked for in a preview is that preview, which then
+/// takes no edits, and isn't made.
+#[test]
+fn a_filter_in_a_preview_is_the_preview() {
+    let filter = |state: &mut EditState| {
+        let shader = Shader {
+            source: "s".repeat(20),
+            params: Vec::new(),
+        };
+        state.push_filter(shader, SelectionMode::Add, "Filter".into())
+    };
+    let doc = document(2);
+    let hide = Edit::ChangeLayer {
+        layer: 0,
+        change: LayerChange::Visible(false),
+    };
+    crate::host::DOCUMENT.set(&doc, || {
+        // Room for one filter and its label.
+        let mut state = EditState::open_with(30);
+        state.may_preview = true;
+        let cancelled = state.open_preview(None).unwrap();
+        filter(&mut state).unwrap();
+        state.cancel_step(cancelled).unwrap();
+        assert_eq!(state.preview, None);
+
+        state.open_preview(Some(7)).unwrap();
+        filter(&mut state).unwrap();
+        let refused = Err(EDITS_OR_FILTER.to_owned());
+        assert_eq!(filter(&mut state), refused);
+        assert_eq!(state.push("Hide".into(), hide.clone()), refused);
+        state.close_step();
+        assert!(state.edits.is_empty() && state.actions().is_empty());
+        let shown = state.preview.take().expect("a preview");
+        assert_eq!(shown.replaces, Some(7));
+        let What::Filter(shown) = shown.what else {
+            panic!("a filter, not {shown:?}");
+        };
+        assert_eq!((shown.mode, &*shown.label), (SelectionMode::Add, "Filter"));
+
+        let mut state = EditState::open_with(usize::MAX);
+        state.may_preview = true;
+        state.open_preview(None).unwrap();
+        state.push("Hide".into(), hide.clone()).unwrap();
+        assert_eq!(filter(&mut state), refused);
+    });
 }
 
 /// A `replace-step` keeps its key, also when it has no edits (it takes back

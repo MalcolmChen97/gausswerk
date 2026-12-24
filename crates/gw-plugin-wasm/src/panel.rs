@@ -264,7 +264,8 @@ impl Panel for WasmPanel {
                 // Events may ask for edits, which can't be made while one is
                 // under way.
                 let images = &self.images;
-                let why_not = ctx.why_no_edit();
+                let hears = self.instance.previews.hears(&self.title, ctx);
+                let why_not = ctx.why_no_edit().filter(|_| !hears);
                 let shown = ui.add_enabled_ui(why_not.is_none(), |ui| {
                     draw(ui, widgets, images, &mut events);
                 });
@@ -359,7 +360,8 @@ impl Panel for WasmPanel {
         let (view, rect) = (ctx.view(), ctx.response().rect);
         let Some((id, from)) = self.dragging else {
             // Edits held back (a job runs): the handles show, but don't move.
-            if !ctx.can_edit() || !ctx.response().hovered() {
+            let hears = self.instance.previews.hears(&self.title, ctx);
+            if !hears || !ctx.response().hovered() {
                 return false;
             }
             let Some((id, at)) =
