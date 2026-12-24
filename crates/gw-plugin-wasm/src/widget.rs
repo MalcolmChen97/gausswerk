@@ -4,19 +4,19 @@
 
 use std::sync::Arc;
 
-use gw_plugin_api::gw_core::SelectionMode;
-use gw_plugin_api::{CommandAction, egui, modifier_mode};
+use gw_plugin_api::{CommandAction, egui};
 
-use crate::bindings::gausswerk::plugin::types::SelectionMode as WitMode;
 use crate::bindings::gausswerk::plugin::widgets::{
-    Host, HostCommandAction, HostEvent, HostPicture, HostSectionRow, HostUi, HostWidget,
+    Host, HostCommandAction, HostPicture, HostSectionRow, HostUi,
 };
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
 mod checks;
 mod draw;
+mod event;
 mod plot;
+mod setters;
 
 pub use self::checks::check;
 pub(crate) use self::draw::{Images, draw};
@@ -207,16 +207,6 @@ pub const MAX_PLOT_POINTS: usize = 100_000;
 /// A plot's height until set, in points.
 const PLOT_HEIGHT: f32 = 160.0;
 
-/// The colors a plot's series take when the plugin names none, in turn.
-const SERIES_COLORS: [Rgb; 6] = [
-    (0.35, 0.65, 1.0),
-    (1.0, 0.6, 0.2),
-    (0.45, 0.85, 0.45),
-    (0.95, 0.4, 0.45),
-    (0.75, 0.55, 1.0),
-    (0.9, 0.85, 0.35),
-];
-
 /// The host's side of a `ui` handle: plugins only get borrowed ones, lent
 /// to `view` and `options`, which name the widgets being built
 /// ([`Building`]).
@@ -390,28 +380,6 @@ impl Building {
         self.event
             .as_ref()
             .ok_or_else(|| format_err!("an `event` is only lent during its call"))
-    }
-}
-
-/// `set` on the widget `handle` names, or why it doesn't fit its kind.
-fn setting(
-    state: &mut State,
-    handle: &Resource<WidgetHandle>,
-    setter: &str,
-    set: impl FnOnce(&mut WidgetKind) -> Option<Result<(), String>>,
-) -> HostResult {
-    let Some(widget) = state.ui.widget(handle)? else {
-        return Ok(Ok(()));
-    };
-    Ok(set(&mut widget.kind)
-        .unwrap_or_else(|| Err(format!("`{setter}` doesn't fit widget {:?}", widget.id))))
-}
-
-/// `value` if it's finite and above 0, named `what` in why not.
-fn positive(what: &str, value: f64) -> Result<f64, String> {
-    match value.is_finite() && value > 0.0 {
-        true => Ok(value),
-        false => Err(format!("a {what} of {value} (above 0 expected)")),
     }
 }
 
@@ -610,221 +578,6 @@ impl HostUi for State {
     }
 }
 
-impl HostWidget for State {
-    fn set_hint(&mut self, widget: Resource<WidgetHandle>, hint: String) -> engine::Result<()> {
-        if let Some(widget) = self.ui.widget(&widget)? {
-            widget.hint = Some(hint);
-        }
-        Ok(())
-    }
-
-    fn set_enabled(&mut self, widget: Resource<WidgetHandle>, on: bool) -> engine::Result<()> {
-        if let Some(widget) = self.ui.widget(&widget)? {
-            widget.enabled = on;
-        }
-        Ok(())
-    }
-
-    fn set_reset(&mut self, widget: Resource<WidgetHandle>, to: String) -> HostResult {
-        let Some(widget) = self.ui.widget(&widget)? else {
-            return Ok(Ok(()));
-        };
-        if !widget.kind.has_value() {
-            return Ok(Err(format!(
-                "`set-reset` doesn't fit widget {:?}",
-                widget.id
-            )));
-        }
-        widget.reset = Some(to);
-        Ok(Ok(()))
-    }
-
-    fn set_option_hints(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        hints: Vec<String>,
-    ) -> HostResult {
-        setting(self, &widget, "set-option-hints", |kind| match kind {
-            WidgetKind::Choice(c) if c.options.len() == hints.len() => {
-                c.hints = hints;
-                Some(Ok(()))
-            }
-            WidgetKind::Choice(c) => {
-                let (n, options) = (hints.len(), c.options.len());
-                Some(Err(format!("{n} hints for {options} options")))
-            }
-            _ => None,
-        })
-    }
-
-    fn set_range(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        min: Option<f64>,
-        max: Option<f64>,
-    ) -> HostResult {
-        setting(self, &widget, "set-range", |kind| match kind {
-            WidgetKind::Number(n) => {
-                (n.min, n.max) = (min, max);
-                Some(Ok(()))
-            }
-            _ => None,
-        })
-    }
-
-    fn set_speed(&mut self, widget: Resource<WidgetHandle>, speed: f64) -> HostResult {
-        setting(self, &widget, "set-speed", |kind| match kind {
-            WidgetKind::Number(n) => Some(positive("speed", speed).map(|s| n.speed = s)),
-            _ => None,
-        })
-    }
-
-    fn set_step(&mut self, widget: Resource<WidgetHandle>, step: f64) -> HostResult {
-        setting(self, &widget, "set-step", |kind| {
-            let field = match kind {
-                WidgetKind::Number(n) => &mut n.step,
-                WidgetKind::Slider(s) => &mut s.step,
-                _ => return None,
-            };
-            Some(positive("step", step).map(|s| *field = Some(s)))
-        })
-    }
-
-    fn set_decimals(&mut self, widget: Resource<WidgetHandle>, decimals: u32) -> HostResult {
-        setting(self, &widget, "set-decimals", |kind| {
-            let field = match kind {
-                WidgetKind::Number(n) => &mut n.decimals,
-                WidgetKind::Slider(s) => &mut s.decimals,
-                _ => return None,
-            };
-            Some(match decimals <= 15 {
-                true => {
-                    *field = Some(decimals);
-                    Ok(())
-                }
-                false => Err(format!("{decimals} decimals (at most 15)")),
-            })
-        })
-    }
-
-    fn set_suffix(&mut self, widget: Resource<WidgetHandle>, suffix: String) -> HostResult {
-        setting(self, &widget, "set-suffix", |kind| {
-            match kind {
-                WidgetKind::Number(n) => n.suffix = suffix,
-                WidgetKind::Slider(s) => s.suffix = suffix,
-                _ => return None,
-            }
-            Some(Ok(()))
-        })
-    }
-
-    fn set_logarithmic(&mut self, widget: Resource<WidgetHandle>, on: bool) -> HostResult {
-        setting(self, &widget, "set-logarithmic", |kind| match kind {
-            WidgetKind::Slider(s) => {
-                s.logarithmic = on;
-                Some(Ok(()))
-            }
-            _ => None,
-        })
-    }
-
-    fn set_rows(&mut self, widget: Resource<WidgetHandle>, rows: u32) -> HostResult {
-        setting(self, &widget, "set-rows", |kind| {
-            if !(1..=100).contains(&rows) {
-                return matches!(kind, WidgetKind::TextInput(_) | WidgetKind::TextArea(_))
-                    .then(|| Err(format!("{rows} rows (1 to 100 expected)")));
-            }
-            let text = match kind {
-                WidgetKind::TextInput(text) | WidgetKind::TextArea(TextArea { text, .. }) => {
-                    std::mem::take(text)
-                }
-                _ => return None,
-            };
-            *kind = match rows {
-                1 => WidgetKind::TextInput(text),
-                rows => WidgetKind::TextArea(TextArea { text, rows }),
-            };
-            Some(Ok(()))
-        })
-    }
-
-    fn add_series(
-        &mut self,
-        widget: Resource<WidgetHandle>,
-        name: String,
-        points: Vec<(f64, f64)>,
-        color: Option<Rgb>,
-    ) -> HostResult {
-        let picked = SERIES_COLORS[self.ui.series % SERIES_COLORS.len()];
-        let result = setting(self, &widget, "add-series", |kind| match kind {
-            WidgetKind::Plot(plot) => {
-                plot.series.push(Series {
-                    name,
-                    color: color.unwrap_or(picked),
-                    points,
-                });
-                Some(Ok(()))
-            }
-            _ => None,
-        })?;
-        if result.is_ok() && color.is_none() {
-            self.ui.series += 1;
-        }
-        Ok(result)
-    }
-
-    fn set_hears_pointer(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
-        setting(self, &widget, "set-hears-pointer", |kind| {
-            match kind {
-                WidgetKind::Image(image) => image.hears_pointer = true,
-                WidgetKind::Plot(plot) => plot.hears_pointer = true,
-                _ => return None,
-            }
-            Some(Ok(()))
-        })
-    }
-
-    fn set_full_width(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
-        setting(self, &widget, "set-full-width", |kind| match kind {
-            WidgetKind::Image(image) => {
-                image.full_width = true;
-                Some(Ok(()))
-            }
-            _ => None,
-        })
-    }
-
-    fn set_axes(&mut self, widget: Resource<WidgetHandle>, x: String, y: String) -> HostResult {
-        setting(self, &widget, "set-axes", |kind| match kind {
-            WidgetKind::Plot(plot) => {
-                (plot.x_label, plot.y_label) = (x, y);
-                Some(Ok(()))
-            }
-            _ => None,
-        })
-    }
-
-    fn set_height(&mut self, widget: Resource<WidgetHandle>, height: f32) -> HostResult {
-        setting(self, &widget, "set-height", |kind| match kind {
-            WidgetKind::Plot(plot) => Some(match height > 0.0 && height <= 1000.0 {
-                true => {
-                    plot.height = height;
-                    Ok(())
-                }
-                false => Err(format!(
-                    "a height of {height} (above 0, up to 1000 expected)"
-                )),
-            }),
-            _ => None,
-        })
-    }
-
-    // Widget handles name a place in the view being built: nothing to free.
-    fn drop(&mut self, _: Resource<WidgetHandle>) -> engine::Result<()> {
-        Ok(())
-    }
-}
-
 impl HostPicture for State {
     fn width(&mut self, picture: Resource<Picture>) -> engine::Result<u32> {
         Ok(self.table.get(&picture)?.width)
@@ -837,109 +590,6 @@ impl HostPicture for State {
     fn drop(&mut self, picture: Resource<Picture>) -> engine::Result<()> {
         let picture = self.table.delete(picture)?;
         self.ui.picture_bytes -= picture.pixels.len();
-        Ok(())
-    }
-}
-
-impl HostEvent for State {
-    fn id(&mut self, _: Resource<LentEvent>) -> engine::Result<String> {
-        Ok(self.ui.lent_event()?.id.clone())
-    }
-
-    fn done(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.done)
-    }
-
-    fn clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Clicked => true,
-            Value::Pointed(pointed) => pointed.clicks > 0,
-            _ => false,
-        })
-    }
-
-    fn double_clicked(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Pointed(pointed) => pointed.clicks == 2,
-            _ => false,
-        })
-    }
-
-    fn at(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f64, f64)>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Pointed(pointed) => Some(pointed.at),
-            _ => None,
-        })
-    }
-
-    fn pressed_at(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f64, f64)>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Pointed(pointed) => Some(pointed.pressed_at),
-            _ => None,
-        })
-    }
-
-    fn reset(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.value == Value::Reset)
-    }
-
-    fn on(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<bool>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Toggled(on) => Some(on),
-            _ => None,
-        })
-    }
-
-    fn number(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<f64>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Number(v) => Some(v),
-            _ => None,
-        })
-    }
-
-    fn text(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<String>> {
-        Ok(match &self.ui.lent_event()?.value {
-            Value::Text(text) => Some(text.clone()),
-            _ => None,
-        })
-    }
-
-    fn picked(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<u32>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Picked(i) => Some(i),
-            _ => None,
-        })
-    }
-
-    fn color(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<Rgb>> {
-        Ok(match self.ui.lent_event()?.value {
-            Value::Color(c) => Some(c),
-            _ => None,
-        })
-    }
-
-    fn shift(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.held.shift)
-    }
-
-    fn alt(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.held.alt)
-    }
-
-    fn ctrl(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.held.ctrl)
-    }
-
-    fn command(&mut self, _: Resource<LentEvent>) -> engine::Result<bool> {
-        Ok(self.ui.lent_event()?.held.command)
-    }
-
-    fn mode(&mut self, _: Resource<LentEvent>) -> engine::Result<WitMode> {
-        let held = self.ui.lent_event()?.held;
-        Ok(modifier_mode(held).unwrap_or(SelectionMode::Set).into())
-    }
-
-    fn drop(&mut self, _: Resource<LentEvent>) -> engine::Result<()> {
         Ok(())
     }
 }
