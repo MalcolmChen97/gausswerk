@@ -285,7 +285,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
     assert!(harness.query_by_label("Update Enter").is_none());
     shot(&mut harness, "command_panel_set_up");
     harness.get_by_label("Create Plane Enter").click();
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     assert_eq!(doc(&harness).layers().len(), 2);
 
     // Folded to its header, which says what it made; no toast does. It
@@ -311,11 +311,11 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
         egui::pos2(close.left() - 6.0, header.center().y),
         Modifiers::NONE,
     );
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     let header = harness.get_by_label(&applied).rect();
     assert!(harness.get_by_label("Close Esc").rect().top() > header.bottom());
     harness.get_by_label("Update Enter").click();
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     assert_eq!(doc(&harness).layers().len(), 2);
     assert_eq!(steps(&harness), before.0);
     assert_ne!(harness.state().session.history().last_step(), before.1);
@@ -323,7 +323,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
 
     // Undone, its result is gone: it's set up again, its settings showing.
     key(&mut harness, Key::Z, Modifiers::COMMAND);
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     assert!(
         harness
             .state()
@@ -336,7 +336,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
 
     // Close closes it: nothing had happened. Folded, its header's does.
     harness.get_by_label_contains(" Primitives").click();
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     assert!(harness.query_by_label("Create Plane Enter").is_none());
     harness.get_by_label("Close Esc").click();
     harness.run_steps(2);
@@ -389,7 +389,7 @@ fn the_command_panel_shows_the_result_and_update_replaces_it() {
         ]
     );
     key(&mut harness, Key::K, Modifiers::COMMAND);
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     harness.get_by_label("Repeat Decimate");
     harness.get_by_label("Recent");
     shot(&mut harness, "palette_repeat_recent");
@@ -671,10 +671,10 @@ fn a_mesh_primitive_color_is_at_its_default() {
     let mut harness = or_skip!(harness());
     open_panel(&mut harness, "Primitives");
     harness.get_by_label("Mesh").click();
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     assert!(harness.query_by_label("Reset Color").is_none());
     harness.get_by_label("Reset Make").click();
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     assert!(harness.query_by_label("Reset Make").is_none());
     assert!(harness.query_by_label("Reset Color").is_none());
 }

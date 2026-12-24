@@ -33,7 +33,7 @@ pub fn grey_out(doc: &Document) -> Result<(), String> {
     let values = Splats {
         colors: vec![0.0; 3 * n],
         sh_rest: vec![0.0; doc.sh_rest_count() as usize * n],
-        ..nothing()
+        ..Splats::default()
     };
     set_splats(&selected, &values, "Grey Out Selection")?;
     Ok(())
@@ -62,7 +62,7 @@ pub fn soften(doc: &Document) -> Result<(), String> {
     }
     let values = Splats {
         sh_rest: rest,
-        ..nothing()
+        ..Splats::default()
     };
     set_splats(&selected, &values, "Soften View-Dependent Color")?;
     app_control::status(&format!(
@@ -114,7 +114,7 @@ pub fn add_axes() -> Result<(), String> {
     const PER_AXIS: usize = 20;
     let cloud = CloudBuilder::new();
     for axis in 0..3 {
-        let mut splats = nothing();
+        let mut splats = Splats::default();
         for k in 0..PER_AXIS {
             let mut p = [0.0; 3];
             p[axis] = (k + 1) as f32 * 0.05;
@@ -140,7 +140,7 @@ pub fn add_axes() -> Result<(), String> {
 pub fn bad_edit() -> Result<(), String> {
     let values = Splats {
         opacities: vec![0.0; 2],
-        ..nothing()
+        ..Splats::default()
     };
     set_splats(&[1, 2, 3], &values, "Bad Edit")?;
     Ok(())
@@ -322,16 +322,4 @@ pub fn paint_and_bend(doc: &Document) -> Result<(), String> {
     )?;
     change_states(&SplatSet::Unselected, StateChange::Lock, "Lock the Rest")?;
     app_control::status(&failed)
-}
-
-/// No splats: every list empty, so `set-splats` keeps every value.
-fn nothing() -> Splats {
-    Splats {
-        positions: Vec::new(),
-        scales: Vec::new(),
-        rotations: Vec::new(),
-        opacities: Vec::new(),
-        colors: Vec::new(),
-        sh_rest: Vec::new(),
-    }
 }

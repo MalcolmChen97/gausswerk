@@ -1,0 +1,7 @@
+{
+  "id": "gausswerk.primitives",
+  "version": "0.1.0",
+  "name": "Primitives",
+  "description": "Adds planes, discs, boxes, spheres and cylinders, of splats or triangles.",
+  "homepage": "https://github.com/Mistale/gausswerk"
+}

@@ -42,10 +42,10 @@ only.
   for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
   commands do; Unhide All and Unlock All are greyed out when it has nothing hidden or locked.
-- **Measure, Scene and the View menu run sandboxed**: the Measure tool and the Measurement
-  section, the Scene's Units and Up Axis sections, and the View menu's camera moves and
-  toggles with their keys, are WebAssembly plugins built into the app (`plugins/measure`,
-  `plugins/scene`, `plugins/view-menu`), written against the plugin contract as anyone's would
+- **Measure, Primitives, Scene and the View menu run sandboxed**: the Measure tool and the
+  Measurement section, the Primitives command, the Scene's Units and Up Axis sections, and
+  the View menu's camera moves and toggles with their keys, are WebAssembly plugins built into the app (`plugins/measure`,
+  `plugins/primitives`, `plugins/scene`, `plugins/view-menu`), written against the plugin contract as anyone's would
   be, so the default build includes the sandbox. Measure's labels follow
   the camera as before; Fit area, Axis legs and Units only sit in the options bar rather than
   under More.
@@ -312,8 +312,11 @@ only.
 - **A sample of the selection**: `document.sample-selection` gives points of the selected
   splats and faces, their colors as shown and the splats' size, for something made to fit
   them, without reading the whole scene.
-- A panel's choice can show its options as icons (`widget.set-option-icons`), and a widget the
-  plugin greys out still shows its tooltip, which can say why.
+- A panel's choice can show its options as icons (`widget.set-option-icons`), options that
+  belong to a line go indented under it (`ui.begin-indented`), and a widget the plugin greys
+  out still shows its tooltip, which can say why.
+- The Rust SDK's `Splats`, `Vertices` and `Material` have a `Default`, to name only the
+  fields a plugin sets.
 - **Layers of meshes**: `editing.add-mesh-layer` adds one of the meshes a plugin builds in a
   `mesh-builder` of its own.
 - **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with

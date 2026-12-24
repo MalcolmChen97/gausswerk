@@ -1988,7 +1988,6 @@ dependencies = [
  "gw-plugin-outer-shell",
  "gw-plugin-output",
  "gw-plugin-paint",
- "gw-plugin-primitives",
  "gw-plugin-select",
  "gw-plugin-similar",
  "gw-plugin-splats-to-mesh",
@@ -2560,14 +2559,6 @@ dependencies = [
  "gw-plugin-api",
  "gw-plugin-kit",
  "rayon",
-]
-
-[[package]]
-name = "gw-plugin-primitives"
-version = "0.8.0"
-dependencies = [
- "gw-plugin-api",
- "gw-plugin-kit",
 ]
 
 [[package]]

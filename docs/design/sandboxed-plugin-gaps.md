@@ -10,8 +10,8 @@ one to close, or to give the sandbox as the reason for. "Where to start" has the
 
 ## The finding
 
-Measure, Scene and the View menu are written against it: `plugins/measure`, `plugins/scene`
-and `plugins/view-menu`, sandboxed plugins built into the app (what they needed is below). Of the plugins in
+Measure, Primitives, Scene and the View menu are written against it: `plugins/measure`,
+`plugins/primitives`, `plugins/scene` and `plugins/view-menu`, sandboxed plugins built into the app (what they needed is below). Of the plugins in
 `crates/plugins/`, Crop and those with nothing known to stop them below could be, with the same
 behaviour and UX. Their algorithms port (`gw-core`, `gw-io` and `ops/*` compile into
 a guest); what's missing is the seam around them: reads, edits, previews, UI and the GPU.
@@ -19,12 +19,12 @@ a guest); what's missing is the seam around them: reads, edits, previews, UI and
 `app/conventions/wit.rs` lists with what they wait for.
 
 The table below measures the contract; it isn't a plan to port them all. Small built-ins are
-ported to prove a seam (Measure, Scene and the View menu); the others stay compiled in,
+ported to prove a seam (Measure, Primitives, Scene and the View menu); the others stay compiled in,
 on every core and the document itself.
 
 One more holds for every plugin: `gw-plugin-kit` is on egui, so a guest can't use it.
 What it shares that isn't UI is in `gw-maths`, which the SDK re-exports as `maths` (planes,
-lengths as text); `fit_surface` is the host's, through `surface-pick.fit`. What 0.3 hands
+lengths as text, shapes covered with splats); `fit_surface` is the host's, through `surface-pick.fit`. What 0.3 hands
 over and takes back is resources with methods and names checked when called (the WIT
 file's header has the rules), so most of what follows can come within 0.3.
 
@@ -38,7 +38,6 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | select | Nothing known | |
 | transform | Nothing known | |
 | fill | Nothing known | |
-| primitives | Nothing known | |
 | formats | Project formats | design |
 | edit-menu | Nothing known | |
 | clipboard | Nothing known | |
@@ -86,6 +85,18 @@ The view's settings by name (`app-control.view-setting`, `set-view-setting`), an
 menu items keys, groups, a selection bar button, a check mark that follows a setting
 (`set-checked-by`) and running while edits can't be made (`set-view-only`). A key's effect
 comes a frame or two after it's pressed, once the plugin's thread has answered.
+
+## What Primitives' port needed
+
+The first to add layers of splats and of meshes: splats added in chunks to a `cloud-builder`
+of the plugin's own, where a million of them had to be one record; a few points of the
+selection (`document.sample-selection`), where fitting to it took a flag per splat of the
+scene and a copy of its meshes; and of a panel's, a choice as icons
+(`widget.set-option-icons`), indented options (`ui.begin-indented`) and greyed-out lines that
+say why. The shapes are `gw-maths`'s, for the app and the plugin.
+
+It makes splats at about half the speed of the same code compiled in, on the plugin's thread, so
+the app draws meanwhile; the edit is then made as any plugin's.
 
 ## Keeping seams general
 

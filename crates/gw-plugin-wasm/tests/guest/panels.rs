@@ -144,8 +144,11 @@ fn a_greyed_out_widget_says_why() {
     };
     let mut harness = harness(App::new(plugin, "Opacity Filter"));
     harness.run();
-    // Its value, which starts where the other lines' do.
-    let x = harness.get_by_label("Set").rect().left() + 5.0;
+    // Its line is indented under Show's, whose option it is; its value is
+    // where the other lines' are.
+    let left = |label| harness.get_by_label(label).rect().left();
+    assert!(left("Color") > left("Show") + 5.0);
+    let x = left("Set") + 25.0;
     let y = harness.get_by_label("Color").rect().center().y;
     harness.hover_at(egui::pos2(x, y));
     harness.run_steps(30);

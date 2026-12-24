@@ -120,6 +120,8 @@ pub mod prelude {
     };
 }
 
+mod defaults;
+
 use files::Resolver;
 use host::{AppEvent, Document};
 use job_control::Progress;

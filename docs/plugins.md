@@ -1068,7 +1068,7 @@ ones, or a layer's.
   leaves a text that isn't points alone.
 - **Panels** (Opacity Filter's settings, in `opacity_filter.rs`): a plugin can't draw with
   egui, so `view` builds the panel's widgets with the `ui` it's lent (`slider`, `checkbox`, `plot`,
-  `image`, rows and collapsing sections, ...), each call returning a `widget` handle to set
+  `image`, rows, indented options and collapsing sections, ...), each call returning a `widget` handle to set
   it up with (`set-step`, `set-decimals`, `set-suffix`, `set-hint`, `set-option-hints` and
   `set-option-icons` for a choice's options, ...). The app lays them out as the built-in panels': a value's label in a
   column, a choice's options side by side where they fit, and at the line's end, for a value
@@ -1269,8 +1269,8 @@ file's `plugin` world), as a component in another language with WIT tools would 
 is the app's own Measure tool and its Measurement section, built into the app:
 a whole tool on the SDK, with surface picks and fits, sections with handles and labels in
 the scene. `plugins/scene` is the Scene's Units and Up Axis sections, built in the same way
-and short enough to read first, and `plugins/view-menu` the View menu's camera moves and
-toggles. None is part of the workspace. Build and run the example:
+and short enough to read first, `plugins/view-menu` the View menu's camera moves and
+toggles, and `plugins/primitives` a command whose panel sets up a layer of splats or meshes. None is part of the workspace. Build and run the example:
 
 ```sh
 rustup target add wasm32-wasip2

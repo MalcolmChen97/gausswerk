@@ -800,6 +800,9 @@ interface widgets {
         // The widgets up to the matching `end` under a header that opens and
         // closes; open at first if `open`.
         begin-collapsing: func(id: string, label: string, open: bool);
+        // The widgets up to the matching `end` indented, for the options of what's
+        // on the line before them, such as a checkbox that they depend on.
+        begin-indented: func();
         // A line of a list or a tree that can be picked: `label` at its left,
         // highlighted while `picked`. As wide as the panel; in a row, as
         // what's left of it, so what's beside it (an eye) goes before it.
@@ -817,8 +820,8 @@ interface widgets {
         // texts and separators, and a `begin-collapsing` in it is a
         // submenu. A click in it closes it.
         begin-menu: func(of: borrow<widget>);
-        // Closes the last `begin-row`, `begin-collapsing`, `begin-branch` or
-        // `begin-menu`.
+        // Closes the last `begin-row`, `begin-collapsing`, `begin-indented`,
+        // `begin-branch` or `begin-menu`.
         end: func();
     }
 

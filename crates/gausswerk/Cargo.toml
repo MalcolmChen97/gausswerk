@@ -49,6 +49,7 @@ builtin-plugins = [
 # workspace's root, built by scripts/sync.sh into `plugins/measure.wasm`
 # here), named as plugin crates would be, and on with the sandbox they run in.
 gw-plugin-measure = ["wasm-plugins"]
+gw-plugin-primitives = ["wasm-plugins"]
 gw-plugin-scene = ["wasm-plugins"]
 gw-plugin-view-menu = ["wasm-plugins"]
 # Loads sandboxed plugins (WebAssembly components) at start-up: from a folder
@@ -95,7 +96,6 @@ gw-plugin-mesh-to-splats = { path = "../plugins/mesh-to-splats", optional = true
 gw-plugin-outer-shell = { path = "../plugins/outer-shell", optional = true }
 gw-plugin-output = { path = "../plugins/output", optional = true }
 gw-plugin-paint = { path = "../plugins/paint", optional = true }
-gw-plugin-primitives = { path = "../plugins/primitives", optional = true }
 gw-plugin-select = { path = "../plugins/select", optional = true }
 gw-plugin-similar = { path = "../plugins/similar", optional = true }
 gw-plugin-splats-to-mesh = { path = "../plugins/splats-to-mesh", optional = true }

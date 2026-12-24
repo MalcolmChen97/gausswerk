@@ -103,7 +103,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             WidgetKind::Heading | WidgetKind::Text | WidgetKind::Note | WidgetKind::Separator => {
                 false
             }
-            WidgetKind::Row | WidgetKind::Menu(_) => {
+            WidgetKind::Row | WidgetKind::Indented | WidgetKind::Menu(_) => {
                 depth += 1;
                 false
             }

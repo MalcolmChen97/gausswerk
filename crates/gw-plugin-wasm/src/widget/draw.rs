@@ -366,6 +366,10 @@ fn draw_other(
             ui.horizontal(|ui| draw_part(ui, body, view, events))
                 .response
         }
+        WidgetKind::Indented => {
+            ui.indent("indented", |ui| draw_part(ui, body, view, events))
+                .response
+        }
         WidgetKind::Collapsing(open) => {
             egui::CollapsingHeader::new(label)
                 .default_open(*open)

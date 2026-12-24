@@ -810,7 +810,7 @@ fn open_panel(harness: &mut Harness<'_, GausswerkApp>, title: &str) {
     let panels = panel_infos(&mut app.registry);
     let panel = panels.iter().find(|p| p.title == title);
     app.show_panel(&panel.unwrap_or_else(|| panic!("no panel {title}")).id);
-    harness.run_steps(2);
+    settle_plugins(harness);
 }
 
 /// Opens the active layer's ⋯ menu under the layer list (a menu's first

@@ -721,6 +721,38 @@ fn face_image_timing() {
     }
 }
 
+/// What the Primitives panel is set to is what it makes: another shape, its
+/// own color, and as fine as asked.
+#[test]
+fn a_mesh_primitive_is_made_as_its_panel_says() {
+    let mut harness = or_skip!(harness());
+    open_panel(&mut harness, "Primitives");
+    for label in ["Mesh", "Sphere", "Solid"] {
+        harness.get_by_label(label).click();
+        settle_plugins(&mut harness);
+    }
+    harness.get_by_label("Diameter");
+    harness.get_by_label("Segments");
+    harness.get_by_label("Solid color");
+    harness.get_by_label("Reset Color");
+    let shape = gw_core::primitive::Shape::Sphere { radius: 1.0 };
+    let count = shape.triangle_count(gw_core::primitive::MeshDetail::default());
+    harness.get_by_label(&format!("{count} triangles"));
+
+    harness.get_by_label("Create Sphere Enter").click();
+    settle_plugins(&mut harness);
+    let d = doc(&harness);
+    assert_eq!(d.layers()[1].name, "Sphere");
+    let scene = d.layers()[1].mesh_scene().expect("a mesh layer");
+    assert_eq!(scene.stats().triangles, count);
+    let mesh = scene.nodes[0].mesh.as_ref().expect("the sphere");
+    let material = &mesh.primitives[0].material;
+    let grey = gw_core::color::srgb_to_linear(128.0 / 255.0);
+    let expected = glam::Vec4::new(grey, grey, grey, 1.0);
+    assert!(glam::Vec4::from(material.base_color).abs_diff_eq(expected, 1e-5));
+    assert!(!material.double_sided, "it has an inside");
+}
+
 #[test]
 fn primitives_fit_selected_faces() {
     let mut harness = or_skip!(harness());
@@ -740,12 +772,11 @@ fn primitives_fit_selected_faces() {
     // The panel is anchored at the viewport's bottom, so its buttons move
     // as its options change: let it settle before the next click.
     harness.get_by_label("Mesh").click();
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     harness.get_by_label("Plane").click();
-    harness.step();
+    settle_plugins(&mut harness);
     harness.get_by_label("Create Plane Enter").click();
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);
     // Lying in the quad, covering it, and the faces deselected.

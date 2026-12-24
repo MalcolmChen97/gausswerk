@@ -63,6 +63,8 @@ pub enum WidgetKind {
     Plot(Plot),
     Progress(f32),
     Row,
+    /// Under the line before it, whose options it holds.
+    Indented,
     /// Open at first.
     Collapsing(bool),
     /// Open at first.
@@ -77,7 +79,7 @@ impl WidgetKind {
     /// How many groups more are open after it: one closed for an `End`.
     fn opens(&self) -> isize {
         match self {
-            Self::Row | Self::Collapsing(_) | Self::Branch(_) | Self::Menu(_) => 1,
+            Self::Row | Self::Indented | Self::Collapsing(_) | Self::Branch(_) | Self::Menu(_) => 1,
             Self::End => -1,
             _ => 0,
         }
@@ -618,6 +620,12 @@ impl HostUi for State {
         open: bool,
     ) -> engine::Result<()> {
         self.ui.add(id, label, WidgetKind::Collapsing(open))?;
+        Ok(())
+    }
+
+    fn begin_indented(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
+        self.ui
+            .add(String::new(), String::new(), WidgetKind::Indented)?;
         Ok(())
     }
 

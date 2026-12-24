@@ -22,8 +22,7 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
 
     open_panel(&mut harness, "Primitives");
     harness.get_by_label("Create Plane Enter").click();
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);
     assert_eq!(d.layers()[1].name, "Plane");
@@ -64,12 +63,11 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     harness
         .state_mut()
         .show_panel("gausswerk.primitives/primitives");
-    harness.run_steps(2);
+    settle_plugins(&mut harness);
     harness.get_by_label("Box").click();
-    harness.step();
+    settle_plugins(&mut harness);
     harness.get_by_label("Create Box Enter").click();
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 3);
     let target = harness.state().camera.target;
@@ -93,12 +91,11 @@ fn primitives_are_fitted_to_the_selection_or_placed_in_view() {
     // A mesh plane: a mesh layer of triangles, fitted to the selection too.
     // (The panel's buttons move as its options change: let it settle.)
     harness.get_by_label("Mesh").click();
-    harness.run_steps(3);
+    settle_plugins(&mut harness);
     harness.get_by_label("Plane").click();
-    harness.step();
+    settle_plugins(&mut harness);
     harness.get_by_label("Create Plane Enter").click();
-    harness.step();
-    harness.step();
+    settle_plugins(&mut harness);
     let d = doc(&harness);
     assert_eq!(d.layers().len(), 2);
     let scene = d.layers()[1].mesh_scene().expect("a mesh layer");
