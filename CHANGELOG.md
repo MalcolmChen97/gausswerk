@@ -70,7 +70,6 @@ only.
 - Help → Plugins has two tabs, Installed (where it opens) and Built-in, a search field, and a
   card per plugin: an On switch allowing a sandboxed plugin or taking it back, Reload and
   Remove…, and under Details its rights and what it adds.
-
 - **Captured light is each layer's**, in its Light section, rather than the Scene's, so scans
   taken in different light can be relit side by side. A project saved with the Scene's opens
   with it on its layers.
@@ -188,6 +187,8 @@ only.
   `symmetric_eigenvalues` and `segment_distance`. `gw_core::bounds::points_box` is the box
   around points, `gw_core::sampling::GOLDEN_ANGLE` the angle that spreads directions evenly,
   and the kit's `widgets::to_color32` turns a color of 0..1 into egui's.
+- The kit's `dropping::DropPlace` says where on a list's line a dragged one would land, and
+  shows it, as the Layers panel does.
 - The kit's `overlay::segment_to_screen` gives a line's ends on screen, cut at the near plane, and
   `gw_core::bounds::bulk_box` the box around points without their far-off floaters.
 - `CameraFocus` has a `Default`, to build one from in tests.
@@ -201,7 +202,6 @@ only.
   also fits the document a sandboxed plugin's call is lent. `plane::face_at` is the face of a
   mesh a picked point is on, and `Faces::words(doc, placed)` the faces a set names of a
   primitive.
-
 - **Breaking: `Plane::moved(scene_move)` is `scene_move.plane(plane)`** (`SceneMove::plane`):
   `gw_plugin_kit::plane::Plane` is now `gw-maths`'s, shared with sandboxed plugins, which
   knows nothing of a scene's moves.

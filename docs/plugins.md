@@ -909,6 +909,8 @@ In `gw-plugin-kit`:
   should always say what it waits for), `advanced` (a closed section for the settings
   most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
   `mesh_layer` (a mesh layer's scene, or a hint to make one active).
+- `dropping::DropPlace`: where on a list's line a dragged one would land (above, onto or
+  below it), and the mark that shows it.
 - `active_splat_layer`, `active_mesh_layer`: the layer a command works on when nothing is
   selected, the active object's (`None` with the Scene, a measurement, view or path active: say to
   pick one, rather than working on every layer).

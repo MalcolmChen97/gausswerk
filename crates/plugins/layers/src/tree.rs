@@ -12,10 +12,11 @@ use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::mesh::MeshScene;
 use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
+use gw_plugin_kit::dropping::{DropPlace, UNDROPPABLE_OPACITY};
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;
-use crate::{Action, DraggedLayer, Drop, LayersPanel, MAX_REVEAL_FRAMES};
+use crate::{Action, DraggedLayer, LayersPanel, MAX_REVEAL_FRAMES};
 
 /// What every row of a frame's tree reads.
 struct Shown {
@@ -310,81 +311,37 @@ impl LayersPanel {
         }) else {
             return;
         };
-        let t = (pointer.y - rect.top()) / rect.height().max(1.0);
-        let drop = if target != dragged && (0.25..=0.75).contains(&t) {
-            Drop::Into(target)
-        } else {
-            Drop::Beside {
-                target,
-                above: t < 0.5,
-            }
-        };
-        if drop
-            == (Drop::Beside {
-                target: dragged,
-                above: t < 0.5,
-            })
-        {
+        if target == dragged {
             return;
         }
-
+        let Some(place) = DropPlace::at(rect, pointer.y, true, true) else {
+            return;
+        };
         let rect = egui::Rect::from_x_y_ranges(width, rect.y_range());
-        let painter = ui.ctx().layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("layer drop"),
-        ));
-        let stroke = ui.visuals().selection.stroke;
-        let hint = match drop {
-            Drop::Into(target) => {
-                painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside);
-                format!("Merge into {}", doc.layers()[target].name)
-            }
-            Drop::Beside { above, .. } => {
-                let y = if above { rect.top() } else { rect.bottom() };
-                painter.hline(width, y, egui::Stroke::new(2.0, stroke.color));
-                "Move here".to_owned()
-            }
-        };
-        // Beside the pointer, on the side with more room (panels are often
-        // at the window's right edge).
-        let (offset, align) = if pointer.x > ui.ctx().content_rect().center().x {
-            (-14.0, egui::Align2::RIGHT_CENTER)
-        } else {
-            (14.0, egui::Align2::LEFT_CENTER)
-        };
-        let visuals = ui.visuals();
-        let color = visuals.strong_text_color();
-        let galley = painter.layout_no_wrap(hint, egui::FontId::proportional(12.0), color);
-        let margin = egui::vec2(5.0, 3.0);
-        let rect = align.anchor_size(
-            pointer + egui::vec2(offset, 0.0),
-            galley.size() + 2.0 * margin,
-        );
-        painter.rect(
-            rect,
-            3.0,
-            visuals.window_fill,
-            visuals.window_stroke,
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(rect.min + margin, galley, color);
-
-        if ui.input(|i| i.pointer.any_released()) {
-            egui::DragAndDrop::clear_payload(ui.ctx());
-            actions.push(match drop {
-                Drop::Into(dst) => Action::MergeInto { src: dragged, dst },
-                Drop::Beside { target, above } => Action::Move {
+        let (hint, action) = match place {
+            DropPlace::Onto => (
+                format!("Merge into {}", doc.layers()[target].name),
+                Action::MergeInto {
+                    src: dragged,
+                    dst: target,
+                },
+            ),
+            DropPlace::Above | DropPlace::Below => (
+                "Move here".to_owned(),
+                Action::Move {
                     layer: dragged,
                     target,
-                    above,
+                    above: place == DropPlace::Above,
                 },
-            });
+            ),
+        };
+        place.show(ui, rect, &hint);
+        if ui.input(|i| i.pointer.any_released()) {
+            egui::DragAndDrop::clear_payload(ui.ctx());
+            actions.push(action);
         }
     }
 }
-
-/// How opaque the rows a dragged layer can't be dropped on are drawn.
-const UNDROPPABLE_OPACITY: f32 = 0.35;
 
 /// What `add` draws in `ui`, dimmed if `dim`: the rows a dragged layer
 /// can't be dropped on, so the ones it can stand out. The opacity is set and

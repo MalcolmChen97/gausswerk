@@ -144,15 +144,6 @@ enum Action {
     },
 }
 
-/// Where a dragged layer would go.
-#[derive(Clone, Copy, PartialEq)]
-enum Drop {
-    /// Next to `target`, above or below it.
-    Beside { target: usize, above: bool },
-    /// Merged into `target`.
-    Into(usize),
-}
-
 impl LayersPanel {
     fn counts(&mut self, ctx: &EditorContext<'_>) -> Vec<usize> {
         let doc = ctx.document();

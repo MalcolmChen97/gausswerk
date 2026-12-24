@@ -14,6 +14,7 @@
 //! Plugins use it as they please; nothing in the API depends on it.
 
 mod active_layer;
+pub mod dropping;
 pub mod files;
 pub mod formats;
 pub mod gizmo;

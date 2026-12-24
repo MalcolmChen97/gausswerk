@@ -3,6 +3,8 @@
 
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::egui::{self, Vec2};
+pub use gw_plugin_kit::dropping::DropPlace as Place;
+use gw_plugin_kit::dropping::UNDROPPABLE_OPACITY;
 
 use super::Widget;
 
@@ -30,13 +32,6 @@ pub struct Dropped {
     pub place: Place,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Place {
-    Above,
-    Onto,
-    Below,
-}
-
 /// What's carried while an item is dragged.
 struct Dragged {
     /// The view it's of: ids and kinds mean nothing in another.
@@ -44,9 +39,6 @@ struct Dragged {
     id: String,
     kind: String,
 }
-
-/// How opaque the items a dragged one can't be dropped on are drawn.
-const UNDROPPABLE_OPACITY: f32 = 0.35;
 
 /// What the user did to an item.
 pub(super) enum Did {
@@ -143,51 +135,9 @@ fn drop_target(ui: &egui::Ui, rect: egui::Rect, beside: bool, onto: Option<&str>
     if !rect.intersect(ui.clip_rect()).contains(pointer) {
         return None;
     }
-    let t = (pointer.y - rect.top()) / rect.height().max(1.0);
-    let middle = !beside || (0.25..=0.75).contains(&t);
-    let (place, hint) = match onto {
-        Some(hint) if middle => (Place::Onto, hint),
-        _ if !beside => return None,
-        _ if t < 0.5 => (Place::Above, "Move here"),
-        _ => (Place::Below, "Move here"),
-    };
-    let painter = ui.ctx().layer_painter(egui::LayerId::new(
-        egui::Order::Foreground,
-        egui::Id::new("sandboxed item drop"),
-    ));
-    let visuals = ui.visuals();
-    let stroke = visuals.selection.stroke;
-    let line = |y| painter.hline(rect.x_range(), y, egui::Stroke::new(2.0, stroke.color));
-    match place {
-        Place::Onto => painter.rect_stroke(rect, 3.0, stroke, egui::StrokeKind::Inside),
-        Place::Above => line(rect.top()),
-        Place::Below => line(rect.bottom()),
-    };
-    if hint.is_empty() {
-        return Some(place);
-    }
-    // Beside the pointer, on the side with more room (panels are often at
-    // the window's right edge).
-    let (offset, align) = if pointer.x > ui.ctx().content_rect().center().x {
-        (-14.0, egui::Align2::RIGHT_CENTER)
-    } else {
-        (14.0, egui::Align2::LEFT_CENTER)
-    };
-    let color = visuals.strong_text_color();
-    let galley = painter.layout_no_wrap(hint.to_owned(), egui::FontId::proportional(12.0), color);
-    let margin = Vec2::new(5.0, 3.0);
-    let label = align.anchor_size(
-        pointer + Vec2::new(offset, 0.0),
-        galley.size() + 2.0 * margin,
-    );
-    painter.rect(
-        label,
-        3.0,
-        visuals.window_fill,
-        visuals.window_stroke,
-        egui::StrokeKind::Inside,
-    );
-    painter.galley(label.min + margin, galley, color);
+    let place = Place::at(rect, pointer.y, beside, onto.is_some())?;
+    let hint = onto.filter(|_| place == Place::Onto);
+    place.show(ui, rect, hint.unwrap_or("Move here"));
     Some(place)
 }
 
