@@ -127,20 +127,35 @@ wit_version() {
   sed -n 's/^package gausswerk:plugin@\(.*\);.*/\1/p' | tr -d '\r'
 }
 
-# Build the examples in other languages, or fail, saying why, without their tools.
+# Build the examples in other languages, each with the tool `builder` names.
+builder() {
+  case "$1" in
+    go) echo componentize-go ;;
+    js) echo npm ;;
+  esac
+}
 build_go() {
-  if ! command -v componentize-go >/dev/null; then
-    echo "sync: componentize-go not installed" >&2
-    return 1
-  fi
   plugins/wasm-go/build.sh >/dev/null
 }
 build_js() {
-  if ! command -v npm >/dev/null; then
-    echo "sync: npm not installed" >&2
-    return 1
-  fi
-  (cd plugins/wasm-js && npm ci --silent && npm run --silent build >/dev/null)
+  # Only when the lock file isn't the one installed: `npm ci` deletes the packages first, and
+  # Windows doesn't let it while an editor runs the TypeScript among them as its language
+  # server, which leaves half of them. So the copy that says they're whole is made last.
+  local installed=node_modules/.installed-lock.json
+  (
+    cd plugins/wasm-js || return
+    if ! cmp -s package-lock.json "$installed"; then
+      rm -f "$installed"
+      if ! npm ci --loglevel error >/dev/null; then
+        echo "sync: npm ci failed in plugins/wasm-js: if a file is in use (EPERM), close the" \
+          "editor whose language server runs from its node_modules, and try again" >&2
+        return 1
+      fi
+      cp package-lock.json "$installed" || return
+    fi
+    # The compiler prints its errors to stdout.
+    npm run --silent build >&2
+  )
 }
 
 # Whether files of `$2`... changed since the kept build of the Go or TypeScript guest (`$1`,
@@ -206,11 +221,14 @@ contract() {
     [ -e "$fixture" ] || continue
     if ! $fit || changed_since "$fixture" "plugins/wasm-$guest" \
       || stale_at_release "$guest" "$fixture" "$tag"; then
-      if "build_$guest"; then
+      if ! command -v "$(builder "$guest")" >/dev/null; then
+        echo "sync: $(builder "$guest") not installed, so $guest-$version.wasm isn't remade" >&2
+      elif "build_$guest"; then
         cp "plugins/wasm-$guest/gw_wasm_$guest.wasm" "$fixture"
         echo "sync: remade $guest-$version.wasm"
       else
-        echo "sync: $guest-$version.wasm isn't remade" >&2
+        echo "sync: plugins/wasm-$guest doesn't build, so $guest-$version.wasm isn't remade" >&2
+        return 1
       fi
     fi
   done
