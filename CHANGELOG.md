@@ -295,6 +295,13 @@ only.
     `stroke-step`, draw with a lent `painter` in `marks` (panels' overlays too), and hear their
     hits from a `stroke-hits` handle; `key` is gone.
   - A mesh format says what it left out of a file with `mesh-builder.leave-out`.
+  - A mesh's `material` and its `texture-ref`s are resources, set up a value at a time:
+    `let m = Material::new("Oak"); m.set_roughness(0.8)?; m.set_texture("base-color", &used)?;`.
+    One read from a scene and handed back keeps what a plugin doesn't know of.
+  - So is a `measurement`, made with `editing.make-measurement(name, kind, points)` and lent to
+    `add-measurement` and `change-measurement`.
+  - `document.selectable` and `selected` give a mask, bit `i % 32` of word `i / 32`, in place of a
+    list of `bool`: `bits(&doc.selectable(start, count))` goes through it in the SDK.
   - `formats.read` is lent a `resolver`, as `read-mesh` is: a splat format fetches the files
     beside its own (`files.resolve(path)`), and `source.name` is its file's name.
   - `add-layer` takes a `new-layer` in place of a name, which can say where the layer is, its
@@ -323,10 +330,12 @@ only.
 - A panel's choice can show its options as icons (`widget.set-option-icons`), options that
   belong to a line go indented under it (`ui.begin-indented`), and a widget the plugin greys
   out still shows its tooltip, which can say why.
-- The Rust SDK's `Splats`, `Vertices` and `Material` have a `Default`, to name only the
-  fields a plugin sets.
+- The Rust SDK's `Splats` and `Vertices` have a `Default`, to name only the fields a plugin
+  sets.
 - **Layers of meshes**: `editing.add-mesh-layer` adds one of the meshes a plugin builds in a
   `mesh-builder` of its own.
+- **Textures' offset, scale and turn** (glTF's `KHR_texture_transform`) reach plugins that read
+  or write meshes, as `texture-ref.transform`: they were left out, so textures sat wrong.
 - **Layers' meshes read**: `layer.meshes` gives a layer's scene (in a job, if it asked with
   `job.set-meshes`), and `set-layer-node-visible` and `set-layer-node-transform` change its nodes.
 - **Meshes' faces**: `document.face-states` reads which are selected, hidden and locked, and

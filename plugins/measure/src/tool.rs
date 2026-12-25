@@ -313,7 +313,7 @@ impl MeasureTool {
         // undo step (deselecting nothing changes nothing).
         let label = "Keep Measurement";
         let step = open_step(label)?;
-        add_measurement(&measurement.to_wit(), label)?;
+        add_measurement(&measurement.to_wit()?, label)?;
         selecting::select(&SplatSet::Indices(vec![]), SelectionMode::Set, label)?;
         drop(step);
         let object = ObjectRef {

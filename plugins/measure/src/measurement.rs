@@ -1,9 +1,11 @@
 //! A kept measurement, as `document.measurements` lists them, in the
 //! scene's space: a chain of points, or points' distances from a plane.
 
+use gausswerk_plugin::editing::{change_measurement, make_measurement};
 use gausswerk_plugin::glam::Vec3;
 use gausswerk_plugin::host::Measurement;
 use gausswerk_plugin::names;
+use gausswerk_plugin::prelude::{Document, Point};
 
 use crate::geometry::{point, vec3};
 
@@ -31,8 +33,8 @@ impl Kept {
     /// `m` as the app keeps it; `None` for a kind this plugin doesn't
     /// know, or too few points for its kind.
     pub fn from_wit(m: &Measurement) -> Option<Self> {
-        let points: Vec<Vec3> = m.points.iter().copied().map(vec3).collect();
-        let kind = match (m.kind.as_str(), &points[..]) {
+        let points: Vec<Vec3> = m.points().into_iter().map(vec3).collect();
+        let kind = match (m.kind().as_str(), &points[..]) {
             (names::measurement::DISTANCE, _) => Kind::Distance(points),
             (names::measurement::FROM_PLANE, [point, normal, targets @ ..]) => Kind::FromPlane {
                 point: *point,
@@ -42,13 +44,14 @@ impl Kept {
             _ => return None,
         };
         Some(Self {
-            name: m.name.clone(),
-            visible: m.visible,
+            name: m.name(),
+            visible: m.visible(),
             kind,
         })
     }
 
-    pub fn to_wit(&self) -> Measurement {
+    /// The name of its kind, and its points as the app has them.
+    fn parts(&self) -> (&'static str, Vec<Point>) {
         let (kind, points) = match &self.kind {
             Kind::Distance(points) => (names::measurement::DISTANCE, points.clone()),
             Kind::FromPlane {
@@ -61,12 +64,27 @@ impl Kept {
                 (names::measurement::FROM_PLANE, points)
             }
         };
-        Measurement {
-            name: self.name.clone(),
-            visible: self.visible,
-            kind: kind.into(),
-            points: points.into_iter().map(point).collect(),
+        (kind, points.into_iter().map(point).collect())
+    }
+
+    /// One like it for the app to keep.
+    pub fn to_wit(&self) -> Result<Measurement, String> {
+        let (kind, points) = self.parts();
+        let made = make_measurement(&self.name, kind, &points)?;
+        made.set_visible(self.visible);
+        Ok(made)
+    }
+
+    /// Moves kept measurement `k`'s points to this one's, one undoable edit.
+    pub fn move_kept(&self, k: usize, doc: &Document, label: &str) -> Result<(), String> {
+        let (kind, points) = self.parts();
+        let mut all = doc.measurements();
+        if k >= all.len() {
+            return Err("the measurement isn't there".into());
         }
+        let kept = all.swap_remove(k);
+        kept.set_points(kind, &points)?;
+        change_measurement(k as u32, &kept, label)
     }
 
     /// Whether the app keeps it as it is: enough points, all finite, a

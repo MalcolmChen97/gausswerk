@@ -17,7 +17,9 @@ export function faintSplats(doc: Document, threshold: number): number[] {
     const opacities = doc.opacities(start, CHUNK);
     const selectable = doc.selectable(start, CHUNK);
     for (let k = 0; k < opacities.length; k++) {
-      if (selectable[k] && opacities[k]! < limit) found.push(start + k);
+      // A mask: bit `k % 32` of word `k / 32`.
+      const can = (selectable[k >> 5]! >>> (k & 31)) & 1;
+      if (can && opacities[k]! < limit) found.push(start + k);
     }
   }
   return found;

@@ -31,13 +31,16 @@ pub(crate) fn selected_lines(
     let mut text = String::new();
     for (start, count) in chunks(doc.splat_count()) {
         let selected = doc.selected(start, count);
-        if !selected.contains(&true) {
+        if selected.iter().all(|word| *word == 0) {
             continue;
         }
         let (positions, colors) = (doc.positions(start, count), doc.colors(start, count));
         let positions = positions.as_chunks::<3>().0;
         let splats = positions.iter().zip(colors.as_chunks::<3>().0);
-        for ((&position, &dc), _) in splats.zip(selected).filter(|(_, selected)| *selected) {
+        for ((&position, &dc), _) in splats
+            .zip(bits(&selected))
+            .filter(|(_, selected)| *selected)
+        {
             points::push_line(&mut text, position, dc);
         }
         out(&text)?;

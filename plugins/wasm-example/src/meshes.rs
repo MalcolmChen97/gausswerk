@@ -21,7 +21,7 @@ use gausswerk_plugin::prelude::*;
 
 use crate::gausswerk::plugin::files::Resolver;
 use crate::gausswerk::plugin::mesh_io::{
-    AlphaMode, Material, MeshBuilder, MeshScene, Node, Texture, TextureRef, Vertices, Wrap,
+    Material, MeshBuilder, MeshScene, Node, Texture, TextureRef, Vertices, Wrap,
 };
 use crate::gausswerk::plugin::splat_io::{Output, Source};
 
@@ -228,8 +228,9 @@ fn write_stl(scene: &MeshScene, out: &Output) -> Result<(), String> {
         for (p, info) in meshes[mesh as usize].primitives.iter().enumerate() {
             let material = materials.get(info.material as usize);
             let name = material.and_then(|m| {
-                let texture = || scene.texture(m.base_color_texture.as_ref()?.texture);
-                one_word(&m.name).or_else(|| one_word(&texture()?.name))
+                let used = || m.texture(names::material_texture::BASE_COLOR);
+                let texture = || scene.texture(used()?.texture());
+                one_word(&m.name()).or_else(|| one_word(&texture()?.name))
             });
             let name = name.unwrap_or_else(|| "gausswerk".into());
             out.write(format!("solid {name}\n").as_bytes())?;
@@ -388,9 +389,13 @@ fn srgb_to_linear(c: f32) -> f32 {
 
 /// The material `look` asks for; none for plain meshes.
 fn add_material(look: &Look, out: &MeshBuilder, files: &Resolver) -> Result<Option<u32>, String> {
-    let (name, color, texture) = match look {
+    let material = match look {
         Look::Plain => return Ok(None),
-        Look::Color([r, g, b]) => ("color".to_string(), (*r, *g, *b, 1.0), None),
+        Look::Color([r, g, b]) => {
+            let material = Material::new("color");
+            material.set_base_color((*r, *g, *b, 1.0))?;
+            material
+        }
         Look::Texture(path) => {
             // The meshes can go without: the app warns that they do.
             let Ok(data) = files.resolve(path) else {
@@ -398,35 +403,15 @@ fn add_material(look: &Look, out: &MeshBuilder, files: &Resolver) -> Result<Opti
                 return Ok(None);
             };
             let texture = read_ppm(path, &data).map_err(|e| format!("{path}: {e}"))?;
-            let texture = out.add_texture(&texture)?;
-            let used = TextureRef {
-                texture,
-                uv_set: 0,
-                wrap_u: Wrap::ClampToEdge,
-                wrap_v: Wrap::ClampToEdge,
-                nearest: false,
-            };
-            (path.clone(), (1.0, 1.0, 1.0, 1.0), Some(used))
+            let used = TextureRef::new(out.add_texture(&texture)?);
+            used.set_wrap(Wrap::ClampToEdge, Wrap::ClampToEdge);
+            let material = Material::new(path);
+            material.set_texture(names::material_texture::BASE_COLOR, &used)?;
+            material
         }
     };
-    out.add_material(&Material {
-        name,
-        base_color: color,
-        base_color_texture: texture,
-        metallic: 0.0,
-        roughness: 0.8,
-        metallic_roughness_texture: None,
-        normal_texture: None,
-        normal_scale: 1.0,
-        occlusion_texture: None,
-        occlusion_strength: 1.0,
-        emissive: (0.0, 0.0, 0.0),
-        emissive_texture: None,
-        alpha_mode: AlphaMode::Opaque,
-        double_sided: false,
-        unlit: false,
-    })
-    .map(Some)
+    material.set_roughness(0.8)?;
+    out.add_material(&material).map(Some)
 }
 
 /// A PPM image (`P3` as text, or `P6` as bytes), decoded here: the host

@@ -1,7 +1,9 @@
 //! Layers of meshes, through `editing` with undo.
 
 use gw_plugin_api::glam::Mat4;
-use gw_plugin_api::gw_core::mesh::{Mesh, MeshScene, Primitive};
+use gw_plugin_api::gw_core::mesh::{
+    AlphaMode, Filter, Mesh, MeshScene, Primitive, Texture, TextureRef, Wrap,
+};
 use gw_plugin_api::gw_core::{Edit, NewLayer};
 
 use super::*;
@@ -102,6 +104,82 @@ fn with_parts() -> Document {
 /// The nodes of [`with_parts`]' layer.
 fn nodes(doc: &Document) -> Vec<gw_plugin_api::gw_core::mesh::MeshNode> {
     doc.layers()[1].mesh_scene().expect("meshes").nodes.clone()
+}
+
+/// A material read and handed back is the one it was, what the contract has
+/// no method for (the filter between a texture's sizes) included, and all it
+/// has methods for can be changed.
+#[test]
+fn a_plugin_copies_and_changes_materials() {
+    let mut used = TextureRef::new(Arc::new(Texture::new("wood", 1, 1, vec![9; 4])));
+    used.sampler.wrap_u = Wrap::ClampToEdge;
+    used.sampler.mip = Filter::Nearest;
+    used.transform = [[2.0, 0.0], [0.0, 3.0], [0.25, 0.5]];
+    let material = Material {
+        name: "oak".into(),
+        base_color: [1.0, 0.5, 0.25, 1.0],
+        base_color_texture: Some(used.clone()),
+        metallic: 0.25,
+        roughness: 0.75,
+        ..Material::default()
+    };
+    let corners = vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    let primitive = Primitive::new(corners, None, vec![0, 1, 2], Arc::new(material));
+    let mut doc = document();
+    let edit = Edit::AddLayer {
+        name: "Oak".into(),
+        content: NewLayer::Mesh(MeshScene::single(Mesh::new("Plank", vec![primitive]))),
+        settings: Vec::new(),
+        select: true,
+    };
+    let named = Named::new("Add", edit, &doc);
+    make(named, &mut doc);
+    let Some(actions) = run_looking("Copy Materials", &doc, &Looking::default()) else {
+        return;
+    };
+    make(the_edit(actions), &mut doc);
+    let scene = doc.layers()[2].mesh_scene().expect("meshes");
+    let mesh = scene.nodes[0].mesh.as_ref().expect("a mesh");
+    let [same, changed] = &mesh.primitives[..] else {
+        panic!("{} parts", mesh.primitives.len());
+    };
+
+    let same = &same.material;
+    assert_eq!(
+        (same.name.as_str(), same.base_color),
+        ("oak", [1.0, 0.5, 0.25, 1.0])
+    );
+    assert_eq!((same.metallic, same.roughness), (0.25, 0.75));
+    let kept = same.base_color_texture.as_ref().expect("its texture");
+    assert_eq!(kept.texture.name, "wood");
+    assert_eq!(
+        (kept.sampler, kept.transform),
+        (used.sampler, used.transform)
+    );
+
+    let changed = &changed.material;
+    assert_eq!(changed.name, "oak changed");
+    assert_eq!(changed.base_color, [0.25, 0.5, 1.0, 0.5]);
+    assert_eq!((changed.metallic, changed.roughness), (0.75, 0.25));
+    assert_eq!(
+        (changed.normal_scale, changed.occlusion_strength),
+        (2.0, 0.5)
+    );
+    assert_eq!(changed.emissive, [1.0, 2.0, 3.0]);
+    assert_eq!(changed.alpha_mode, AlphaMode::Mask(0.25));
+    assert!(changed.double_sided && changed.unlit);
+    assert!(changed.base_color_texture.is_none());
+    let glow = changed
+        .emissive_texture
+        .as_ref()
+        .expect("the texture moved");
+    assert_eq!((glow.texture.name.as_str(), glow.uv_set), ("wood", 1));
+    assert_eq!(
+        (glow.sampler.wrap_u, glow.sampler.wrap_v),
+        (Wrap::Repeat, Wrap::ClampToEdge)
+    );
+    assert_eq!(glow.sampler.mag, Filter::Nearest);
+    assert_eq!(glow.transform, [[4.0, 0.0], [0.0, 6.0], [0.5, 1.0]]);
 }
 
 #[test]

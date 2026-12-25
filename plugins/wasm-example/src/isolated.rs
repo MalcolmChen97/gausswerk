@@ -223,7 +223,7 @@ fn isolated(distance: f32, doc: &Document, progress: &Progress) -> Vec<u32> {
     let mut selectable = Vec::with_capacity(n as usize);
     for (start, count) in chunks(n) {
         points.extend_from_slice(doc.world_positions(start, count).as_chunks().0);
-        selectable.extend(doc.selectable(start, count));
+        selectable.extend(bits(&doc.selectable(start, count)).take(count as usize));
         // Reading is about a third of the work.
         progress.report(0.3 * (start + count) as f32 / n as f32);
     }

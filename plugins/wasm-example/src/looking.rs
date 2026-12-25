@@ -8,9 +8,9 @@
 use gausswerk_plugin::app_control::{
     self, focus, set_local_axes, set_shared_setting, shared_setting, target,
 };
-use gausswerk_plugin::editing::{add_measurement, commit_transform};
+use gausswerk_plugin::editing::{add_measurement, commit_transform, make_measurement};
 use gausswerk_plugin::glam::{Mat3, Mat4, Quat, Vec3};
-use gausswerk_plugin::host::{Measurement, SettingValue};
+use gausswerk_plugin::host::SettingValue;
 use gausswerk_plugin::names::shared_setting::ORIENTATION;
 use gausswerk_plugin::names::{measurement, orientation};
 use gausswerk_plugin::prelude::*;
@@ -53,12 +53,8 @@ pub(crate) fn level_axes(doc: &Document) -> Result<(), String> {
 /// Keeps a measurement from the camera to what it looks at.
 pub(crate) fn measure_from_camera() -> Result<(), String> {
     let focus = focus().ok_or("no camera")?;
-    let line = Measurement {
-        name: "From the Camera".into(),
-        visible: true,
-        kind: measurement::DISTANCE.into(),
-        points: vec![focus.eye(), focus.target()],
-    };
+    let ends = [focus.eye(), focus.target()];
+    let line = make_measurement("From the Camera", measurement::DISTANCE, &ends)?;
     add_measurement(&line, "Measure from the Camera")
 }
 

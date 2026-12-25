@@ -44,9 +44,11 @@ impl menus::Guest for Minimal {
             let count = CHUNK.min(n - start);
             let opacities = doc.opacities(start, count);
             let selectable = doc.selectable(start, count);
-            for (k, (&o, &s)) in opacities.iter().zip(&selectable).enumerate() {
+            for (k, &o) in opacities.iter().enumerate() {
+                // A mask: bit `k % 32` of word `k / 32`.
+                let selectable = selectable[k / 32] >> (k % 32) & 1 != 0;
                 // Stored before the sigmoid: below 10% is below ln(1/9).
-                if s && o < (1.0f32 / 9.0).ln() {
+                if selectable && o < (1.0f32 / 9.0).ln() {
                     faint.push(start + k as u32);
                 }
             }

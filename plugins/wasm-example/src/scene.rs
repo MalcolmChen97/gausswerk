@@ -14,10 +14,10 @@ use gausswerk_plugin::app_control::{
     move_camera, notify, notify_with_details, set_active_layer, set_active_object, set_tool,
 };
 use gausswerk_plugin::editing::{
-    add_measurement, change_measurement, commit_transform, move_scene, open_step,
+    add_measurement, change_measurement, commit_transform, make_measurement, move_scene, open_step,
     remove_measurement, set_layer_visible, set_plugin_data, set_setting, set_units,
 };
-use gausswerk_plugin::host::{Measurement, SettingValue, SplatState};
+use gausswerk_plugin::host::{SettingValue, SplatState};
 use gausswerk_plugin::names::{measurement, object, setting};
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::ObjectRef;
@@ -79,25 +79,16 @@ pub(crate) fn light_and_measure(doc: &Document) -> Result<(), String> {
     };
     let kept = doc.measurements().len() as u32;
     let active = doc.active_object().kind;
-    let line = Measurement {
-        name: "Line".into(),
-        visible: true,
-        kind: measurement::DISTANCE.into(),
-        points: vec![(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)],
-    };
+    let ends = [(0.0, 0.0, 0.0), (1.0, 0.0, 0.0)];
+    let line = make_measurement("Line", measurement::DISTANCE, &ends)?;
     add_measurement(&line, "Add Line")?;
-    let height = Measurement {
-        name: "Height".into(),
-        visible: false,
-        kind: measurement::FROM_PLANE.into(),
-        points: vec![(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 3.0, 0.0)],
-    };
+    let height = make_measurement("Height", measurement::DISTANCE, &ends)?;
+    let plane = [(0.0, 0.0, 0.0), (0.0, 2.0, 0.0), (1.0, 3.0, 0.0)];
+    height.set_points(measurement::FROM_PLANE, &plane)?;
+    height.set_visible(false);
     add_measurement(&height, "Add Height")?;
-    let renamed = Measurement {
-        name: "Renamed".into(),
-        ..line
-    };
-    change_measurement(kept, &renamed, "Rename Line")?;
+    line.set_name("Renamed");
+    change_measurement(kept, &line, "Rename Line")?;
     let line = ObjectRef {
         kind: object::MEASUREMENT.into(),
         at: vec![kept],

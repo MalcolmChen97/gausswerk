@@ -239,7 +239,7 @@ const ITEMS: [(&str, &str, &str, &str); 31] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 28] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 29] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -291,6 +291,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 28] = [
         "Light and Measure",
         names::menu::EDIT,
         "Keeps two measurements, changes and removes them, and brightens by a stop.",
+    ),
+    (
+        "copy-materials",
+        "Copy Materials",
+        names::menu::EDIT,
+        "Adds a triangle for each of the layer's materials, as it is and changed.",
     ),
     (
         "bad-layers",
@@ -495,6 +501,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "beads" => edits::add_beads(doc),
         "pyramid" => mesh_layers::add_pyramid(doc),
         "bad-layers" if cfg!(feature = "misbehave") => mesh_layers::bad_layers(doc),
+        "copy-materials" if cfg!(feature = "misbehave") => mesh_layers::copy_materials(doc),
         "hide-small" => mesh_layers::hide_small(doc),
         "upward" => {
             start_job("Select Upward Faces", "upward", &[])?.set_meshes(true);
@@ -601,7 +608,7 @@ pub(crate) fn faint(doc: &Document) -> Vec<u32> {
     for (start, count) in chunks(doc.splat_count()) {
         let opacities = doc.opacities(start, count);
         let selectable = doc.selectable(start, count);
-        for (k, (&o, &s)) in opacities.iter().zip(&selectable).enumerate() {
+        for (k, (&o, s)) in opacities.iter().zip(bits(&selectable)).enumerate() {
             // Stored before the sigmoid.
             if s && 1.0 / (1.0 + (-o).exp()) < FAINT {
                 faint.push(start + k as u32);
@@ -644,9 +651,9 @@ fn select_brighter(doc: &Document) -> Result<(), String> {
 fn brightness(doc: &Document, start: u32, count: u32) -> Vec<f32> {
     let colors = doc.colors(start, count);
     let selectable = doc.selectable(start, count);
-    let colors = colors.as_chunks::<3>().0.iter().zip(&selectable);
+    let colors = colors.as_chunks::<3>().0.iter().zip(bits(&selectable));
     colors
-        .filter(|(_, s)| **s)
+        .filter(|(_, s)| *s)
         .map(|(dc, _)| {
             let rgb = dc.iter().map(|&c| (0.5 + SH_C0 * c).clamp(0.0, 1.0));
             rgb.zip([0.2126, 0.7152, 0.0722]).map(|(c, w)| c * w).sum()

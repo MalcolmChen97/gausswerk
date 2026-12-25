@@ -78,7 +78,7 @@ fn select_faint(doc: &Document) -> Result<(), String> {
     for (start, count) in chunks(doc.splat_count()) {
         let opacities = doc.opacities(start, count);
         let selectable = doc.selectable(start, count);
-        for (k, (&o, &s)) in opacities.iter().zip(&selectable).enumerate() {
+        for (k, (&o, s)) in opacities.iter().zip(bits(&selectable)).enumerate() {
             if s && is_faint(o, below) {
                 faint.push(start + k as u32);
             }

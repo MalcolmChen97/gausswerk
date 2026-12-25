@@ -16,8 +16,8 @@ use wasmtime::StoreLimits;
 
 pub(crate) use self::meshes::{Flags, number_of, numbered, placed, primitive_of};
 use crate::bindings::gausswerk::plugin::host::{
-    FaceState, Host, HostAppEvent, HostDocument, HostLayer, LayerKind,
-    Measurement as WitMeasurement, SettingValue, SplatState as States,
+    FaceState, Host, HostAppEvent, HostDocument, HostLayer, LayerKind, SettingValue,
+    SplatState as States,
 };
 use crate::bindings::gausswerk::plugin::types::ObjectRef;
 use crate::edit::EditState;
@@ -27,6 +27,7 @@ use crate::engine::{Resource, ResourceTable, format_err};
 use crate::files::Files;
 use crate::format::FileState;
 use crate::job::JobState;
+use crate::measure::MeasurementCopy;
 use crate::mesh::scene::Catalog;
 use crate::room::Room;
 use crate::seen::Seen;
@@ -341,6 +342,15 @@ pub(crate) fn span(start: u32, count: u32, len: usize) -> std::ops::Range<usize>
     start..start.saturating_add(count as usize).min(len)
 }
 
+/// Which of `span` are `on`: bit `k % 32` of word `k / 32` for its `k`th.
+fn mask(span: std::ops::Range<usize>, on: impl Fn(usize) -> bool) -> Vec<u32> {
+    let mut words = vec![0; span.len().div_ceil(32)];
+    for (k, i) in span.enumerate() {
+        words[k / 32] |= u32::from(on(i)) << (k % 32);
+    }
+    words
+}
+
 impl Host for State {
     fn log(&mut self, message: String) -> engine::Result<()> {
         log::info!("[{}] {message}", self.name);
@@ -467,11 +477,10 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> engine::Result<Vec<bool>> {
+    ) -> engine::Result<Vec<u32>> {
         with_document(|doc| {
-            span(start, count, doc.splats().len())
-                .map(|i| doc.is_selectable(i))
-                .collect()
+            let span = span(start, count, doc.splats().len());
+            mask(span, |i| doc.is_selectable(i))
         })
     }
 
@@ -488,11 +497,10 @@ impl HostDocument for State {
         _: Resource<LentDocument>,
         start: u32,
         count: u32,
-    ) -> engine::Result<Vec<bool>> {
+    ) -> engine::Result<Vec<u32>> {
         with_document(|doc| {
-            span(start, count, doc.splats().len())
-                .map(|i| doc.is_selected(i))
-                .collect()
+            let span = span(start, count, doc.splats().len());
+            mask(span, |i| doc.is_selected(i))
         })
     }
 
@@ -646,13 +654,14 @@ impl HostDocument for State {
         })
     }
 
-    fn measurements(&mut self, _: Resource<LentDocument>) -> engine::Result<Vec<WitMeasurement>> {
-        with_document(|doc| {
-            doc.measurements()
-                .iter()
-                .map(crate::measure::to_wit)
-                .collect()
-        })
+    fn measurements(
+        &mut self,
+        _: Resource<LentDocument>,
+    ) -> engine::Result<Vec<Resource<MeasurementCopy>>> {
+        let kept = with_document(|doc| doc.measurements().to_vec())?;
+        kept.into_iter()
+            .map(|m| Ok(self.table.push(MeasurementCopy(m))?))
+            .collect()
     }
 
     fn setting(
@@ -700,5 +709,20 @@ pub(crate) fn layer_kind_name(meshes: bool) -> &'static str {
     match meshes {
         true => "meshes",
         false => "splats",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mask_counts_from_the_span_s_start() {
+        // Each multiple of 5 from 5 to 39: every fifth from the first.
+        let words = mask(5..40, |i| i % 5 == 0);
+        let on = |k: usize| words[k / 32] >> (k % 32) & 1 != 0;
+        assert_eq!(words.len(), 2);
+        assert!((0..64).all(|k| on(k) == (k < 35 && k % 5 == 0)));
+        assert!(mask(7..7, |_| true).is_empty());
     }
 }

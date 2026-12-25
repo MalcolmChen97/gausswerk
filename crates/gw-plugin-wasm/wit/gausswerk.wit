@@ -235,18 +235,27 @@ interface host {
     }
 
     // A measurement kept in the scene, as the Measurements section lists
-    // it.
-    record measurement {
-        name: string,
+    // it: a copy, which changes the scene only once it's handed to
+    // `editing.change-measurement`. Hand back the one `document.measurements`
+    // gave, changed, rather than a new one like it: what a later version adds
+    // to a measurement stays with it.
+    resource measurement {
+        name: func() -> string;
         // Drawn in the viewport.
-        visible: bool,
+        visible: func() -> bool;
         // What it measures, by name, in the scene's space: "distance", the
         // lengths along `points` (two or more); "from-plane", how far each
         // point after the first two (one or more) is from the plane through
         // the first, square to the second (a direction), as a height above a
-        // floor is.
-        kind: string,
-        points: list<tuple<f32, f32, f32>>,
+        // floor is. More may come.
+        kind: func() -> string;
+        points: func() -> list<point>;
+        set-name: func(name: string);
+        set-visible: func(visible: bool);
+        // Measures `points` as `kind` says. A direction is made unit length.
+        // Fails, changing nothing, for a kind the app doesn't have, fewer
+        // points than it needs, and values that aren't finite.
+        set-points: func(kind: string, points: list<point>) -> result<_, string>;
     }
 
     // A setting's value (see `document.setting` and `layer.setting`).
@@ -298,15 +307,17 @@ interface host {
         // layer's color adjustment (`layer.setting`), before the scene's
         // lighting. Those outside 0 to 1 are drawn clamped to it.
         shown-colors: func(start: u32, count: u32) -> list<f32>;
-        // Whether each splat can be selected now (not hidden, locked or
-        // deleted, and in a shown layer).
-        selectable: func(start: u32, count: u32) -> list<bool>;
+        // Which splats can be selected now (not hidden, locked or deleted,
+        // and in a shown layer), as a mask: bit `i % 32` of word `i / 32` for
+        // splat `start + i`. Bits past the last splat asked for are 0.
+        selectable: func(start: u32, count: u32) -> list<u32>;
         selected-count: func() -> u32;
         // Changes whenever the document does (an edit, an undo, another
         // file), so a plugin can keep what it worked out until then.
         revision: func() -> u64;
-        // Whether each splat is selected (and can be).
-        selected: func(start: u32, count: u32) -> list<bool>;
+        // Which splats are selected (and can be), as a mask like
+        // `selectable`'s.
+        selected: func(start: u32, count: u32) -> list<u32>;
         // Up to `count` points of what's selected (at most 65536), without
         // reading the whole cloud for them; the same ones for the same `seed`.
         // None with nothing selected. A job that didn't ask for the meshes
@@ -1287,16 +1298,34 @@ interface mesh-io {
         clamp-to-edge,
     }
 
-    // A material's use of a texture.
-    record texture-ref {
-        // A texture's number.
-        texture: u32,
+    // A texture as a material uses it: a copy, which changes nothing until
+    // it's handed to `material.set-texture`.
+    resource texture-ref {
+        // Texture number `texture`, read at the first texture coordinates as
+        // they are, repeating past its edges and smoothed up close.
+        constructor(texture: u32);
+        // The texture's number: of the scene the material was read from, or
+        // the one it's to be added to (`mesh-builder.add-material`).
+        texture: func() -> u32;
         // Which texture coordinates: 0 (`vertices.uvs`) or 1 (`uvs2`).
-        uv-set: u32,
-        wrap-u: wrap,
-        wrap-v: wrap,
+        uv-set: func() -> u32;
+        // What it does past its edges, across and down.
+        wrap-u: func() -> wrap;
+        wrap-v: func() -> wrap;
         // Sharp pixels up close (pixel art) rather than smoothed.
-        nearest: bool,
+        nearest: func() -> bool;
+        // What the texture coordinates go through before the texture is read
+        // there (glTF's KHR_texture_transform): a 2x3 matrix column by column,
+        // 6 values, which reads the texture at m0 u + m2 v + m4,
+        // m1 u + m3 v + m5.
+        transform: func() -> list<f32>;
+        set-texture: func(texture: u32);
+        // Fails for a set other than 0 and 1.
+        set-uv-set: func(uv-set: u32) -> result<_, string>;
+        set-wrap: func(u: wrap, v: wrap);
+        set-nearest: func(on: bool);
+        // Fails for other than 6 finite values.
+        set-transform: func(transform: list<f32>) -> result<_, string>;
     }
 
     variant alpha-mode {
@@ -1307,31 +1336,54 @@ interface mesh-io {
         blend,
     }
 
-    // Colors are linear. A number that isn't one fails `add-material`; the
-    // others are clamped to 0 to 1 (but `normal-scale`, and `emissive`,
-    // which may be brighter).
-    record material {
-        name: string,
+    // A material: a copy, which changes nothing until it's handed to
+    // `mesh-builder.add-material`. To copy one `mesh-scene.materials` gave,
+    // hand it back, changed, rather than a new one like it: what a later
+    // version adds to a material stays with it. Colors are linear. Setting a
+    // number that isn't one fails; the others are clamped to 0 to 1 (but
+    // `normal-scale`, and `emissive`, which may be brighter).
+    resource material {
+        // Plain white, not metallic, half rough, without textures. The name
+        // needn't be unique, and may be empty.
+        constructor(name: string);
+        name: func() -> string;
         // Linear RGBA.
-        base-color: tuple<f32, f32, f32, f32>,
-        base-color-texture: option<texture-ref>,
-        metallic: f32,
-        roughness: f32,
-        // Roughness in green, metalness in blue (as glTF has them).
-        metallic-roughness-texture: option<texture-ref>,
-        // Tangent-space normals.
-        normal-texture: option<texture-ref>,
-        normal-scale: f32,
-        // Ambient occlusion in red.
-        occlusion-texture: option<texture-ref>,
-        occlusion-strength: f32,
+        base-color: func() -> tuple<f32, f32, f32, f32>;
+        metallic: func() -> f32;
+        roughness: func() -> f32;
+        // How strong the normal texture is.
+        normal-scale: func() -> f32;
+        // How strong the occlusion texture is.
+        occlusion-strength: func() -> f32;
         // Linear RGB, any strength multiplied in (0 or more).
-        emissive: tuple<f32, f32, f32>,
-        emissive-texture: option<texture-ref>,
-        alpha-mode: alpha-mode,
-        double-sided: bool,
+        emissive: func() -> tuple<f32, f32, f32>;
+        alpha-mode: func() -> alpha-mode;
+        double-sided: func() -> bool;
         // Shown in its base color alone, without lighting.
-        unlit: bool,
+        unlit: func() -> bool;
+        // The texture it uses for `what`, none without one or for a name the
+        // app doesn't have. The values above scale what it holds:
+        //   base-color           color, and alpha
+        //   metallic-roughness   roughness in green, metalness in blue (as glTF has them)
+        //   normal               tangent-space normals
+        //   occlusion            ambient occlusion in red
+        //   emissive             color
+        texture: func(what: string) -> option<texture-ref>;
+        set-name: func(name: string);
+        set-base-color: func(color: tuple<f32, f32, f32, f32>) -> result<_, string>;
+        set-metallic: func(metallic: f32) -> result<_, string>;
+        set-roughness: func(roughness: f32) -> result<_, string>;
+        set-normal-scale: func(scale: f32) -> result<_, string>;
+        set-occlusion-strength: func(strength: f32) -> result<_, string>;
+        set-emissive: func(color: tuple<f32, f32, f32>) -> result<_, string>;
+        set-alpha-mode: func(mode: alpha-mode) -> result<_, string>;
+        set-double-sided: func(on: bool);
+        set-unlit: func(on: bool);
+        // Uses a copy of `texture` for `what` (see `texture`). Fails for a
+        // name the app doesn't have.
+        set-texture: func(what: string, texture: borrow<texture-ref>) -> result<_, string>;
+        // Uses none for `what`. Fails as `set-texture` does.
+        clear-texture: func(what: string) -> result<_, string>;
     }
 
     record node {
@@ -1374,8 +1426,9 @@ interface mesh-io {
         constructor();
         // Returns the texture's number.
         add-texture: func(texture: texture) -> result<u32, string>;
-        // Returns the material's number.
-        add-material: func(material: material) -> result<u32, string>;
+        // Adds a copy of `material` and returns its number. Its textures are
+        // this scene's, by their numbers: fails for one not added before.
+        add-material: func(material: borrow<material>) -> result<u32, string>;
         // Returns the mesh's number.
         add-mesh: func(name: string) -> result<u32, string>;
         // Adds a primitive to mesh `mesh`, drawn with material `material`
@@ -1412,6 +1465,8 @@ interface mesh-io {
         // hidden node hides those under it too.
         visible: func() -> list<bool>;
         meshes: func() -> list<mesh-info>;
+        // Its materials, in the order of their numbers. Their textures' numbers
+        // are `texture`'s.
         materials: func() -> list<material>;
         texture-count: func() -> u32;
         texture: func(index: u32) -> option<texture>;
@@ -1831,10 +1886,14 @@ interface editing {
     // for a name the app doesn't have, or a value of another kind or out of
     // its range.
     set-setting: func(name: string, value: setting-value, label: string) -> result<_, string>;
-    // Keeps `measurement` in the scene, after the others.
-    add-measurement: func(measurement: measurement, label: string) -> result<_, string>;
-    // Replaces measurement `index` (in `document.measurements`).
-    change-measurement: func(index: u32, measurement: measurement, label: string) -> result<_, string>;
+    // A measurement of `points` as `kind` says, shown, for
+    // `add-measurement`. Fails as `measurement.set-points` does.
+    make-measurement: func(name: string, kind: string, points: list<point>) -> result<measurement, string>;
+    // Keeps a copy of `measurement` in the scene, after the others.
+    add-measurement: func(measurement: borrow<measurement>, label: string) -> result<_, string>;
+    // Puts a copy of `measurement` in place of measurement `index` (in
+    // `document.measurements`).
+    change-measurement: func(index: u32, measurement: borrow<measurement>, label: string) -> result<_, string>;
     // Removes measurement `index`; those after it move down one.
     remove-measurement: func(index: u32, label: string) -> result<_, string>;
 

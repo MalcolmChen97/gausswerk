@@ -4,10 +4,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use gw_plugin_api::gw_core::mesh::{
-    AlphaMode, Filter, Id, Material, Mesh, MeshScene, Primitive, Texture, TextureRef, Wrap,
-};
+use gw_plugin_api::gw_core::mesh::{Id, Material, Mesh, MeshScene, Primitive, Texture};
 
+use super::material::MaterialCopy;
 use crate::bindings::gausswerk::plugin::mesh_io::{self as wit, HostMeshScene};
 use crate::engine::{self, Resource};
 use crate::host::{State, span};
@@ -23,7 +22,7 @@ pub struct Catalog {
     meshes: Vec<Arc<Mesh>>,
     /// Each mesh's primitives' material numbers.
     materials_of: Vec<Vec<u32>>,
-    materials: Vec<wit::Material>,
+    materials: Vec<MaterialCopy>,
     textures: Vec<Arc<Texture>>,
 }
 
@@ -55,8 +54,8 @@ impl Catalog {
                         .map(|p| {
                             let m = &p.material;
                             *material_numbers.entry(m.id).or_insert_with(|| {
-                                let wit = catalog.material(m, &mut texture_numbers);
-                                catalog.materials.push(wit);
+                                let copy = catalog.material(m, &mut texture_numbers);
+                                catalog.materials.push(copy);
                                 catalog.materials.len() as u32 - 1
                             })
                         })
@@ -77,44 +76,13 @@ impl Catalog {
     }
 
     /// `m` as a plugin reads it, its textures numbered.
-    fn material(&mut self, m: &Material, numbers: &mut HashMap<Id, u32>) -> wit::Material {
-        let mut texture = |used: &Option<TextureRef>| {
-            let used = used.as_ref()?;
-            let texture = *numbers.entry(used.texture.id).or_insert_with(|| {
-                self.textures.push(Arc::clone(&used.texture));
+    fn material(&mut self, m: &Material, numbers: &mut HashMap<Id, u32>) -> MaterialCopy {
+        MaterialCopy::read(m, |texture| {
+            *numbers.entry(texture.id).or_insert_with(|| {
+                self.textures.push(Arc::clone(texture));
                 self.textures.len() as u32 - 1
-            });
-            Some(wit::TextureRef {
-                texture,
-                uv_set: used.uv_set,
-                wrap_u: used.sampler.wrap_u.into(),
-                wrap_v: used.sampler.wrap_v.into(),
-                nearest: used.sampler.mag == Filter::Nearest,
             })
-        };
-        let [r, g, b, a] = m.base_color;
-        let [er, eg, eb] = m.emissive;
-        wit::Material {
-            name: m.name.clone(),
-            base_color: (r, g, b, a),
-            base_color_texture: texture(&m.base_color_texture),
-            metallic: m.metallic,
-            roughness: m.roughness,
-            metallic_roughness_texture: texture(&m.metallic_roughness_texture),
-            normal_texture: texture(&m.normal_texture),
-            normal_scale: m.normal_scale,
-            occlusion_texture: texture(&m.occlusion_texture),
-            occlusion_strength: m.occlusion_strength,
-            emissive: (er, eg, eb),
-            emissive_texture: texture(&m.emissive_texture),
-            alpha_mode: match m.alpha_mode {
-                AlphaMode::Opaque => wit::AlphaMode::Opaque,
-                AlphaMode::Mask(cutoff) => wit::AlphaMode::Mask(cutoff),
-                AlphaMode::Blend => wit::AlphaMode::Blend,
-            },
-            double_sided: m.double_sided,
-            unlit: m.unlit,
-        }
+        })
     }
 
     fn primitive(&self, mesh: u32, primitive: u32) -> Option<&Primitive> {
@@ -122,16 +90,6 @@ impl Catalog {
             .get(mesh as usize)?
             .primitives
             .get(primitive as usize)
-    }
-}
-
-impl From<Wrap> for wit::Wrap {
-    fn from(wrap: Wrap) -> Self {
-        match wrap {
-            Wrap::Repeat => Self::Repeat,
-            Wrap::MirroredRepeat => Self::MirroredRepeat,
-            Wrap::ClampToEdge => Self::ClampToEdge,
-        }
     }
 }
 
@@ -191,8 +149,13 @@ impl HostMeshScene for State {
         })
     }
 
-    fn materials(&mut self, scene: Resource<Catalog>) -> engine::Result<Vec<wit::Material>> {
-        self.with_scene(&scene, |c| c.materials.clone())
+    fn materials(
+        &mut self,
+        scene: Resource<Catalog>,
+    ) -> engine::Result<Vec<Resource<MaterialCopy>>> {
+        let materials = self.with_scene(&scene, |c| c.materials.clone())?;
+        let handles = materials.into_iter().map(|m| Ok(self.table.push(m)?));
+        handles.collect()
     }
 
     fn texture_count(&mut self, scene: Resource<Catalog>) -> engine::Result<u32> {

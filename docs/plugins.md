@@ -1047,7 +1047,9 @@ send names newer than the plugin (an event or input kind), so a `match` on them 
 `_` arm.
 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
-`opacities`, `colors`, or both as shown (`shown-opacities`, `shown-colors`), `selected`, `states`, `layer-of`, ...), with its `layer`s, the
+`opacities`, `colors`, or both as shown (`shown-opacities`, `shown-colors`), `selectable`, `selected`, `states`,
+`layer-of`, ...; `selectable` and `selected` as a mask, bit `i % 32` of word `i / 32` for the chunk's `i`th
+splat, which the SDK's `bits` goes through), with its `layer`s, the
 `active-layer`, `units-per-meter`, the scene's `up` direction and the `active-object`
 whole. For something made to fit the selection, `sample-selection` gives some of its points
 with their colors and the splats' size (Add Beads in `edits.rs`), without reading it all. While a call runs, the plugin selects
@@ -1151,7 +1153,10 @@ ones, or a layer's.
   `mesh-builder.leave-out`, which the app warns with.
   Point lists keep whether the scene was trained with anti-aliasing (`set-antialiased`
   reading, `antialiased` writing); the STL writer names each part after its material
-  (`materials`) and logs the textures an STL can't hold (`texture-count`).
+  (`materials`) and logs the textures an STL can't hold (`texture-count`). A `material` read
+  is a copy: change it and hand it to a builder's `add-material`, rather than make one like it,
+  and it keeps what the plugin doesn't know of. Its textures are numbers, so add the scene's
+  textures to the builder first, in their order.
 - **Jobs**: during a call, `start-job` asks for `run-job` to run on a worker thread with
   progress and Cancel, in a fresh instance on a snapshot of the document, and returns a
   `job` handle. What the job selects and edits is done when it finishes, as one undo step
@@ -1202,7 +1207,7 @@ ones, or a layer's.
   document's `setting`; settings with one label in a row are one undo step, a layer's too, as Golden
   Hour's in `scene.rs`, and the SDK's `names::setting` and `names::layer_setting` have the
   names, so a misspelt one doesn't build), `add-`, `change-` and `remove-measurement` (read with
-  `measurements`), `move-selection` and `commit-transform` (with the
+  `measurements` and made with `make-measurement`), `move-selection` and `commit-transform` (with the
   user's soft selection), `paint-splats`
   (with a `paint` made and set up by the plugin) and `deform` (by a lattice), called while a
   call runs, each made an undoable edit once it returns: the same

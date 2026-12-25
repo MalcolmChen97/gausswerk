@@ -75,8 +75,9 @@ pub fn soften(doc: &Document) -> Result<(), String> {
 fn selected(doc: &Document) -> Result<Vec<u32>, String> {
     let mut selected = Vec::new();
     for (start, count) in chunks(doc.splat_count()) {
-        let flags = doc.selected(start, count);
-        selected.extend((0..count).filter(|&k| flags[k as usize]).map(|k| start + k));
+        let mask = doc.selected(start, count);
+        let chunk = (start..).zip(bits(&mask));
+        selected.extend(chunk.filter(|(_, on)| *on).map(|(i, _)| i));
     }
     if selected.is_empty() {
         return Err("nothing selected".into());

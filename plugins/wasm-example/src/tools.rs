@@ -26,9 +26,8 @@ use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::FaceSet;
 
 use crate::gausswerk::plugin::editing::{
-    StateChange, add_measurement, change_face_states, change_states,
+    StateChange, add_measurement, change_face_states, change_states, make_measurement,
 };
-use crate::gausswerk::plugin::host::Measurement;
 use crate::gausswerk::plugin::tool_control::{
     GizmoDrag, GizmoTransform, ScreenShape, StrokeHits, SurfaceFit, SurfacePick, hide_gizmo,
     pick_surface, redraw, show_gizmo, stroke,
@@ -667,12 +666,8 @@ fn keep(points: &[Point]) -> Result<(), String> {
     if points.len() < 2 {
         return Err("click two points to measure first".into());
     }
-    let path = Measurement {
-        name: format!("Tape {:.3}", length(points)),
-        visible: true,
-        kind: "distance".into(),
-        points: points.to_vec(),
-    };
+    let name = format!("Tape {:.3}", length(points));
+    let path = make_measurement(&name, names::measurement::DISTANCE, points)?;
     add_measurement(&path, "Keep Measurement")?;
     app_control::status("Kept under Measurements")
 }

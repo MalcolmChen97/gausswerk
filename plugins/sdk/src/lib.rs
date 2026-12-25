@@ -116,7 +116,7 @@ pub mod prelude {
         CommandAction, DropPlace, Event, Picture, SectionRow, Ui, Widget, make_picture,
     };
     pub use crate::{
-        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, every_file, names,
+        CHUNK, Happened, Plugin, Reader, app_control, bits, chunks, editing, every_file, names,
         read_hits, read_job_result, read_values, selecting, to_pixel,
     };
 }
@@ -461,6 +461,15 @@ pub fn read_stroke_hits(hits: &StrokeHits) -> Vec<u32> {
         all.extend(hits.indices(start, count));
     }
     all
+}
+
+/// Each bit of `mask`, the lowest of its first word first: whether each splat
+/// of a chunk is one [`Document::selectable`] or [`Document::selected`] found,
+/// to `zip` with what else was read of the chunk. There are 32 a word, those
+/// past the chunk's last splat off.
+pub fn bits(mask: &[u32]) -> impl Iterator<Item = bool> {
+    mask.iter()
+        .flat_map(|word| (0..32).map(move |bit| word >> bit & 1 != 0))
 }
 
 /// Every chunk `read` gives from 0 on, until one comes short.

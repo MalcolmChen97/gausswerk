@@ -78,17 +78,19 @@ const CARRIED: &[(&str, &str)] = &[
     ("Paint", "a `paint` resource with a setter per field"),
     (
         "Measurement",
-        "the `measurement` record (its kind by name), with `add-measurement` and its kin",
+        "a `measurement`, a resource whose kind is a name: read, changed and handed back, \
+         one keeps the fields later versions add",
     ),
     (
         "CameraPath",
-        "none yet: a record of its name, visibility and keys, with `add-path` and \
-         its kin (`sandboxed-plugin-gaps.md`, output)",
+        "none yet: a resource with its name, visibility and keys, as `measurement` is, with \
+         `add-path` and its kin (`sandboxed-plugin-gaps.md`, output)",
     ),
     (
         "SavedView",
-        "none yet: a record of its name, visibility, eye, target, field of view \
-         and projection, with `add-view` and its kin (`sandboxed-plugin-gaps.md`, output)",
+        "none yet: a resource with its name, visibility, eye, target, field of view \
+         and projection, as `measurement` is, with `add-view` and its kin \
+         (`sandboxed-plugin-gaps.md`, output)",
     ),
     (
         "LightingSettings",

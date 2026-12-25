@@ -87,8 +87,6 @@ Docs: `docs/plugins.md`.
     an engine component and one of a few kB per script. Each plugin needs an instance of
     its own (scripts in one share their globals), and rights of its own to declare and the
     host to enforce, as the engine imports the whole contract.
-  - `document.selectable` gives a `list<bool>`, slow to read in JavaScript: a bit mask, as
-    `splat-set` takes, would be faster there.
 - Events don't say what an edit changed (splats, states, layers, meshes): the app takes
   the document's dirty marks for the GPU, so it would keep a copy for plugins.
 - Edits merged into one undo step and one apply: a brush stroke's dabs, a row of changes

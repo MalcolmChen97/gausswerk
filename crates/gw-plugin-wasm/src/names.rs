@@ -270,6 +270,11 @@ fn made_sets() -> Vec<Set> {
             plain(names_of(&crate::edit::crop::shapes())),
         ),
         (
+            "material-texture",
+            "What a material uses a texture for: `material.texture`, `material.set-texture`, `material.clear-texture`.",
+            plain(names_of(&crate::mesh::material::SLOTS)),
+        ),
+        (
             "notice",
             "How a notice looks: `app-control.notify`.",
             plain(names_of(&crate::app_control::notices())),
@@ -306,7 +311,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "measurement",
-            "What a measurement measures: `measurement.kind`.",
+            "What a measurement measures: `measurement.kind`, `measurement.set-points`, `editing.make-measurement`.",
             plain(crate::measure::kind_names()),
         ),
         (

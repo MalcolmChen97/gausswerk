@@ -356,7 +356,7 @@ fn for_each_selectable(doc: &Document, threshold: f64, mut f: impl FnMut(u32, f3
     for (start, count) in chunks(doc.splat_count()) {
         let opacities = doc.opacities(start, count);
         let can = doc.selectable(start, count);
-        for (k, (&o, &s)) in opacities.iter().zip(&can).enumerate() {
+        for (k, (&o, s)) in opacities.iter().zip(bits(&can)).enumerate() {
             if s {
                 f(start + k as u32, o, o < logit);
             }

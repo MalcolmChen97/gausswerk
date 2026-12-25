@@ -165,6 +165,13 @@ linear
 box
 sphere
 
+[material-texture] What a material uses a texture for: `material.texture`, `material.set-texture`, `material.clear-texture`.
+base-color
+metallic-roughness
+normal
+occlusion
+emissive
+
 [notice] How a notice looks: `app-control.notify`.
 done
 info
@@ -234,7 +241,7 @@ pbr-neutral
 aces
 none
 
-[measurement] What a measurement measures: `measurement.kind`.
+[measurement] What a measurement measures: `measurement.kind`, `measurement.set-points`, `editing.make-measurement`.
 distance
 from-plane
 

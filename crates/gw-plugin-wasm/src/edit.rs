@@ -40,15 +40,16 @@ pub(crate) use self::state::{
     take_preview,
 };
 use crate::bindings::gausswerk::plugin::editing::{Host, StateChange};
-use crate::bindings::gausswerk::plugin::host::{Measurement as WitMeasurement, SettingValue};
+use crate::bindings::gausswerk::plugin::host::SettingValue;
 use crate::bindings::gausswerk::plugin::selecting;
 use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{
-    FaceBits, FaceSet, Quaternion, SelectionMode as WitMode, SplatSet, Vector,
+    FaceBits, FaceSet, Point, Quaternion, SelectionMode as WitMode, SplatSet, Vector,
 };
 use crate::cloud_builder::CloudBuilder;
 use crate::engine::{HostResult, Resource};
 use crate::host::{Doc as _, State, with_document};
+use crate::measure::MeasurementCopy;
 use crate::mesh::builder::Builder;
 use crate::registry::named;
 use crate::{Action, Shader};
@@ -102,25 +103,36 @@ impl Host for State {
             .and_then(|()| self.edit.push_lighting(label, lighting)))
     }
 
-    fn add_measurement(&mut self, measurement: WitMeasurement, label: String) -> HostResult {
-        let measurement = crate::measure::from_wit(measurement);
-        self.keep(
-            label,
-            measurement.map(|measurement| Edit::AddMeasurement { measurement }),
-        )
+    fn make_measurement(
+        &mut self,
+        name: String,
+        kind: String,
+        points: Vec<Point>,
+    ) -> HostResult<Resource<MeasurementCopy>> {
+        Ok(match crate::measure::make(name, &kind, points) {
+            Ok(measurement) => Ok(self.table.push(MeasurementCopy(measurement))?),
+            Err(e) => Err(e),
+        })
+    }
+
+    fn add_measurement(
+        &mut self,
+        measurement: Resource<MeasurementCopy>,
+        label: String,
+    ) -> HostResult {
+        let measurement = self.table.get(&measurement)?.0.clone();
+        self.keep(label, Ok(Edit::AddMeasurement { measurement }))
     }
 
     fn change_measurement(
         &mut self,
         index: u32,
-        measurement: WitMeasurement,
+        measurement: Resource<MeasurementCopy>,
         label: String,
     ) -> HostResult {
+        let measurement = self.table.get(&measurement)?.0.clone();
         let index = self.edit.measurement(index)?;
-        let edit = index.and_then(|index| {
-            let measurement = crate::measure::from_wit(measurement)?;
-            Ok(Edit::ChangeMeasurement { index, measurement })
-        });
+        let edit = index.map(|index| Edit::ChangeMeasurement { index, measurement });
         self.keep(label, edit)
     }
 

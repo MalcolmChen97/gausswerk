@@ -2,9 +2,11 @@
 //! [`WasmMeshFormat`] reads and writes files on whichever thread asks, each
 //! time in a fresh instance of its plugin (on the web, in its side
 //! instance). The `mesh-io` interface is what those calls are lent: the scene
-//! being built ([`builder`]), or the one being written ([`scene`]).
+//! being built ([`builder`]), or the one being written ([`scene`]), with their
+//! materials ([`material`]).
 
 pub(crate) mod builder;
+pub(crate) mod material;
 pub(crate) mod scene;
 
 use std::path::Path;

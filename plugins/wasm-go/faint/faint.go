@@ -29,7 +29,9 @@ func Splats(doc *host.Document, threshold float64) []uint32 {
 		opacities := doc.Opacities(start, count)
 		selectable := doc.Selectable(start, count)
 		for k, opacity := range opacities {
-			if selectable[k] && opacity < limit {
+			// A mask: bit k % 32 of word k / 32.
+			can := selectable[k/32]>>(k%32)&1 != 0
+			if can && opacity < limit {
 				found = append(found, start+uint32(k))
 			}
 		}

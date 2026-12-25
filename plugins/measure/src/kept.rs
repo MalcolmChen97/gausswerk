@@ -8,7 +8,6 @@
 
 use std::cell::RefCell;
 
-use gausswerk_plugin::editing::change_measurement;
 use gausswerk_plugin::glam::Vec3;
 use gausswerk_plugin::maths::format_length;
 use gausswerk_plugin::prelude::*;
@@ -141,8 +140,7 @@ pub fn handle_moved(drag: &HandleDrag, doc: &Document) -> Result<(), String> {
         if moved == dragged.start || !moved.is_valid() {
             return Ok(());
         }
-        let index = dragged.measurement as u32;
-        change_measurement(index, &moved.to_wit(), "Move Measurement Point")
+        moved.move_kept(dragged.measurement, doc, "Move Measurement Point")
     })
 }
 
@@ -258,6 +256,6 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
         if edited == kept || !edited.is_valid() {
             return Ok(());
         }
-        change_measurement(k as u32, &edited.to_wit(), "Edit Measurement")
+        edited.move_kept(k, doc, "Edit Measurement")
     })
 }

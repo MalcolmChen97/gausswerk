@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use gw_plugin_api::glam::{Mat4, Vec3};
 use gw_plugin_api::gw_core::mesh::{
-    AlphaMode, Filter, Id, Material, Mesh, MeshFile, MeshNode, MeshScene, Primitive, Sampler,
-    Texture, TextureRef, Wrap,
+    Material, Mesh, MeshFile, MeshNode, MeshScene, Primitive, Texture,
 };
 
+use super::material::MaterialCopy;
 use crate::app_control::MAX_NOTICE;
 use crate::bindings::gausswerk::plugin::mesh_io::{self as wit, HostMeshBuilder};
 use crate::engine::{self, HostResult, Resource};
@@ -126,92 +126,8 @@ impl Builder {
         Ok(self.textures.len() as u32 - 1)
     }
 
-    /// The texture a material uses, checked.
-    fn texture_ref(&self, used: Option<wit::TextureRef>) -> Result<Option<TextureRef>, String> {
-        let Some(used) = used else {
-            return Ok(None);
-        };
-        let texture = self
-            .textures
-            .get(used.texture as usize)
-            .ok_or_else(|| format!("no texture {}", used.texture))?;
-        if used.uv_set > 1 {
-            return Err(format!(
-                "texture coordinates {} (0 or 1 expected)",
-                used.uv_set
-            ));
-        }
-        let filter = if used.nearest {
-            Filter::Nearest
-        } else {
-            Filter::Linear
-        };
-        Ok(Some(TextureRef {
-            sampler: Sampler {
-                wrap_u: used.wrap_u.into(),
-                wrap_v: used.wrap_v.into(),
-                mag: filter,
-                min: filter,
-                mip: Filter::Linear,
-            },
-            uv_set: used.uv_set,
-            ..TextureRef::new(Arc::clone(texture))
-        }))
-    }
-
-    fn add_material(&mut self, m: wit::Material) -> Result<u32, String> {
-        let (r, g, b, a) = m.base_color;
-        let (er, eg, eb) = m.emissive;
-        let cutoff = match m.alpha_mode {
-            wit::AlphaMode::Mask(cutoff) => cutoff,
-            _ => 0.0,
-        };
-        let numbers = [
-            r,
-            g,
-            b,
-            a,
-            m.metallic,
-            m.roughness,
-            m.normal_scale,
-            m.occlusion_strength,
-            er,
-            eg,
-            eb,
-            cutoff,
-        ];
-        if !finite(&numbers) {
-            return Err(format!("material {}: a number that isn't one", m.name));
-        }
-        let unit = |v: f32| v.clamp(0.0, 1.0);
-        // A closure can't use `?` for the function around it, so each
-        // texture is checked here, its error naming the material.
-        let texture = |used| {
-            self.texture_ref(used)
-                .map_err(|e| format!("material {}: {e}", m.name))
-        };
-        let material = Material {
-            id: Id::new(),
-            name: m.name.clone(),
-            base_color: [r, g, b, a].map(unit),
-            base_color_texture: texture(m.base_color_texture)?,
-            metallic: unit(m.metallic),
-            roughness: unit(m.roughness),
-            metallic_roughness_texture: texture(m.metallic_roughness_texture)?,
-            normal_texture: texture(m.normal_texture)?,
-            normal_scale: m.normal_scale,
-            occlusion_texture: texture(m.occlusion_texture)?,
-            occlusion_strength: unit(m.occlusion_strength),
-            emissive: [er, eg, eb].map(|v| v.max(0.0)),
-            emissive_texture: texture(m.emissive_texture)?,
-            alpha_mode: match m.alpha_mode {
-                wit::AlphaMode::Opaque => AlphaMode::Opaque,
-                wit::AlphaMode::Mask(cutoff) => AlphaMode::Mask(unit(cutoff)),
-                wit::AlphaMode::Blend => AlphaMode::Blend,
-            },
-            double_sided: m.double_sided,
-            unlit: m.unlit,
-        };
+    fn add_material(&mut self, material: &MaterialCopy) -> Result<u32, String> {
+        let material = material.build(&self.textures)?;
         self.held.take(ITEM + material.name.len())?;
         self.materials.push(Arc::new(material));
         Ok(self.materials.len() as u32 - 1)
@@ -389,16 +305,6 @@ impl Builder {
     }
 }
 
-impl From<wit::Wrap> for Wrap {
-    fn from(wrap: wit::Wrap) -> Self {
-        match wrap {
-            wit::Wrap::Repeat => Self::Repeat,
-            wit::Wrap::MirroredRepeat => Self::MirroredRepeat,
-            wit::Wrap::ClampToEdge => Self::ClampToEdge,
-        }
-    }
-}
-
 impl State {
     fn builder(&mut self, builder: &Resource<Builder>) -> engine::Result<&mut Builder> {
         Ok(self.table.get_mut(builder)?)
@@ -422,9 +328,11 @@ impl HostMeshBuilder for State {
     fn add_material(
         &mut self,
         builder: Resource<Builder>,
-        material: wit::Material,
+        material: Resource<MaterialCopy>,
     ) -> HostResult<u32> {
-        Ok(self.builder(&builder)?.add_material(material))
+        // A handle to the shared copy: the builder is borrowed from the same table.
+        let material = self.table.get(&material)?.clone();
+        Ok(self.builder(&builder)?.add_material(&material))
     }
 
     fn add_mesh(&mut self, builder: Resource<Builder>, name: String) -> HostResult<u32> {

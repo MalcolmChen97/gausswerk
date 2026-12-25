@@ -148,13 +148,11 @@ fn mesh(p: &Settings, sample: Option<&SelectionSample>) -> Result<(MeshBuilder, 
     };
     let [r, g, b] = color.to_array().map(srgb_to_linear);
     let scene = MeshBuilder::new();
-    let material = scene.add_material(&Material {
-        name: name.into(),
-        base_color: (r, g, b, 1.0),
-        roughness: 0.8,
-        double_sided: p.kind.is_flat(),
-        ..Material::default()
-    })?;
+    let material = Material::new(name);
+    material.set_base_color((r, g, b, 1.0))?;
+    material.set_roughness(0.8)?;
+    material.set_double_sided(p.kind.is_flat());
+    let material = scene.add_material(&material)?;
     let mesh = scene.add_mesh(name)?;
     let part = scene.add_primitive(mesh, Some(material))?;
     let triangles = shape.triangles(p.detail);
