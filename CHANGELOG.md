@@ -312,6 +312,11 @@ only.
   - `set-layer-relit` is gone: use `set-layer-setting(layer, "lighting.relit", flag(..), label)`.
   - A job says what it left out with `job-control.warn`, and the lines of its error after the
     first show under Details.
+  - `requests.job-ended` returns a `job-end` resource, which has a failed job's details too: match
+    `end.kind().as_str()` with `names::job_end::DONE`, `FAILED` and `CANCELLED`, and read
+    `end.message()` and `end.details()`.
+  - `gizmo.set-orientation` takes its axes by name:
+    `gizmo.set_orientation(names::orientation::LOCAL)?`.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
     from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
 - **Layers' settings by name**: a layer's `setting` reads its color adjustment and how it takes
@@ -430,7 +435,7 @@ only.
   settle it.
 - **`wit/names.txt` lists the names** each set named by a string takes or gives: menus,
   roles, icons, keys, commands, kinds of notice, paint modes, camera moves, gizmo handles,
-  settings, measurement kinds, app events, input kinds, layer kinds and rights. Within 0.3
+  settings, measurement kinds, app events, how jobs end, input kinds, layer kinds and rights. Within 0.3
   a set only grows: a name a plugin uses stays. The Rust SDK makes a constant of each, and of
   the built-in tools' ids, in its `names` module (`names::role::CLEAN_UP`): a misspelled one
   doesn't compile.

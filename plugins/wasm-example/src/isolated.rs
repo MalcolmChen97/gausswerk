@@ -26,7 +26,7 @@ use gausswerk_plugin::prelude::*;
 use crate::brightness::LUMINANCE;
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
 use crate::gausswerk::plugin::job_control::{Progress, hand_back, start_job};
-use crate::gausswerk::plugin::requests::{JobEnd, ask_values, job_ended};
+use crate::gausswerk::plugin::requests::{ask_values, job_ended};
 use crate::thousands;
 
 /// The bars of the brightness plot, over 0 to 1.
@@ -129,8 +129,9 @@ pub fn answered(id: u64) -> Option<Result<(), String>> {
 
 /// Reads what the job found, and asks the GPU how bright it is.
 fn job_done(state: &mut Isolated, id: u64) -> Result<(), String> {
-    match job_ended(id)? {
-        JobEnd::Done(_) => {
+    let end = job_ended(id)?;
+    match end.kind().as_str() {
+        names::job_end::DONE => {
             let bytes = read_job_result(id)?;
             let (indices, _) = bytes.as_chunks::<4>();
             state.found = indices.iter().map(|&b| u32::from_le_bytes(b)).collect();
@@ -138,8 +139,12 @@ fn job_done(state: &mut Isolated, id: u64) -> Result<(), String> {
                 state.measuring = Some(ask_values(&Shader::new(LUMINANCE))?);
             }
         }
-        JobEnd::Failed(why) => state.note = format!("Failed: {why}"),
-        JobEnd::Cancelled => state.note = "Cancelled.".into(),
+        names::job_end::FAILED => {
+            let details = end.details().map(|d| format!("\n{d}"));
+            state.note = format!("Failed: {}{}", end.message(), details.unwrap_or_default());
+        }
+        // Cancelled, or an end that came with a later app.
+        _ => state.note = end.message(),
     }
     Ok(())
 }

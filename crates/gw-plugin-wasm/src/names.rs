@@ -246,7 +246,7 @@ fn made_sets() -> Vec<Set> {
         ),
         (
             "orientation",
-            "A choice of shared setting orientation: `setting-value.choice`.",
+            "A choice of shared setting orientation, and the axes a gizmo follows: `setting-value.choice`, `tool-control.gizmo.set-orientation`.",
             plain(strs(&crate::settings::shared::ORIENTATIONS)),
         ),
         (
@@ -323,6 +323,11 @@ fn made_sets() -> Vec<Set> {
             "event",
             "What happened in the app: `app-event.kind`.",
             plain(crate::instance::event_kinds()),
+        ),
+        (
+            "job-end",
+            "How a job ended: `requests.job-end.kind`.",
+            plain(crate::requests::job_end_kinds()),
         ),
         (
             "input",

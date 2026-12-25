@@ -25,7 +25,7 @@ use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{FileTarget, JobOutcome, PickedFiles, Request, Values};
 
 use crate::app_control::live_layer;
-use crate::bindings::gausswerk::plugin::requests::{Host, JobEnd};
+use crate::bindings::gausswerk::plugin::requests::{Host, HostJobEnd};
 use crate::engine::{HostResult, Resource, Store};
 use crate::files::Saving;
 use crate::host::{State, span};
@@ -56,6 +56,33 @@ const MAX_EXTENSIONS: usize = 64;
 pub(crate) enum Ask {
     App(Request),
     Views(ViewAsk),
+}
+
+/// The host's side of a `job-end` handle.
+#[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
+pub struct EndedJob(JobOutcome);
+
+/// `outcome`'s name (see `job-end.kind` in the WIT file).
+fn job_end_kind(outcome: &JobOutcome) -> &'static str {
+    match outcome {
+        JobOutcome::Done(_) => "done",
+        JobOutcome::Failed(_) => "failed",
+        JobOutcome::Cancelled => "cancelled",
+        // `JobOutcome` is `#[non_exhaustive]`: the app's
+        // `conventions/enums.rs` finds a kind missing here.
+        _ => "failed",
+    }
+}
+
+/// The names [`job_end_kind`] gives, for `wit/names.txt`'s `[job-end]` set.
+#[cfg(test)]
+pub(crate) fn job_end_kinds() -> Vec<String> {
+    let ends = [
+        JobOutcome::Done(String::new()),
+        JobOutcome::Failed(gw_plugin_api::Message::default()),
+        JobOutcome::Cancelled,
+    ];
+    ends.iter().map(|e| job_end_kind(e).to_owned()).collect()
 }
 
 /// An answer, as the plugin reads it.
@@ -197,18 +224,13 @@ impl Host for State {
         })
     }
 
-    fn job_ended(&mut self, id: u64) -> HostResult<JobEnd> {
-        Ok(match self.requests.answer(id) {
-            Ok(Answered::Job(outcome, _)) => Ok(match outcome {
-                JobOutcome::Done(message) => JobEnd::Done(message.clone()),
-                JobOutcome::Cancelled => JobEnd::Cancelled,
-                // The app may come to end jobs in other ways: a failure,
-                // with what it says.
-                other => JobEnd::Failed(other.message().to_owned()),
-            }),
-            Ok(other) => Err(other.not_for(id, "a job's end")),
-            Err(e) => Err(e),
-        })
+    fn job_ended(&mut self, id: u64) -> HostResult<Resource<EndedJob>> {
+        let ended = match self.requests.answer(id) {
+            Ok(Answered::Job(outcome, _)) => EndedJob(outcome.clone()),
+            Ok(other) => return Ok(Err(other.not_for(id, "a job's end"))),
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(Ok(self.table.push(ended)?))
     }
 
     fn job_result(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<u8>> {
@@ -293,6 +315,28 @@ impl Host for State {
         let saving = target.map(|target| Saving::new(target, &self.builders));
         let handle = saving.map(|saving| self.table.push(saving)).transpose()?;
         Ok(Ok(handle))
+    }
+}
+
+impl HostJobEnd for State {
+    fn kind(&mut self, end: Resource<EndedJob>) -> engine::Result<String> {
+        Ok(job_end_kind(&self.table.get(&end)?.0).to_owned())
+    }
+
+    fn message(&mut self, end: Resource<EndedJob>) -> engine::Result<String> {
+        Ok(self.table.get(&end)?.0.message().to_owned())
+    }
+
+    fn details(&mut self, end: Resource<EndedJob>) -> engine::Result<Option<String>> {
+        Ok(match &self.table.get(&end)?.0 {
+            JobOutcome::Failed(message) => message.details.clone(),
+            _ => None,
+        })
+    }
+
+    fn drop(&mut self, end: Resource<EndedJob>) -> engine::Result<()> {
+        self.table.delete(end)?;
+        Ok(())
     }
 }
 

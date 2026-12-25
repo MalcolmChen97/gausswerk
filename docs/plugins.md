@@ -1164,7 +1164,8 @@ ones, or a layer's.
   the higher SH: `set-sh-rest`; its copy has no meshes either without `set-meshes`). To hear when it ends, call the handle's `ask-ended`: it
   returns an id, and once the job has ended (its edit and GPU work made) the plugin's
   `answered` gets it, whoever started the job (a menu item, a panel or a tool), and reads
-  how it ended with `requests.job-ended` (done, failed or cancelled). What it left out it
+  how it ended with `requests.job-ended` (its `kind`, done, failed or cancelled, its `message` and
+  its `details`). What it left out it
   says with `job-control.warn`, and an error's lines after the first show under Details. The job's own
   instance is gone by then, so it hands its result back with `job-control.hand-back(bytes)`,
   read in `answered` with `requests.job-result` (in the SDK, `read_job_result`). A job can't

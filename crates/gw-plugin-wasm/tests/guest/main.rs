@@ -26,10 +26,10 @@ use gw_plugin_api::gw_core::{
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
-    JobOutput, Menu, MeshFormat, Notice, Orientation, OverlayContext, PanelKind, Registry, Request,
-    RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions, SplatFormat,
-    StepKey, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings, TransformTarget,
-    ViewInfo, ViewSettings, egui, icons,
+    JobOutput, Menu, MeshFormat, Message, Notice, Orientation, OverlayContext, PanelKind, Registry,
+    Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions,
+    SplatFormat, StepKey, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings,
+    TransformTarget, ViewInfo, ViewSettings, egui, icons,
 };
 use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{

@@ -15,11 +15,10 @@ use gw_plugin_api::transform_gizmo_egui::{
 use gw_plugin_api::{Orientation, ToolContext};
 use gw_plugin_kit::gizmo::{self, row_matrix};
 
-use crate::bindings::gausswerk::plugin::tool_control::{
-    GizmoOrientation as WitOrientation, GizmoTransform, HostGizmo, HostGizmoDrag,
-};
+use crate::bindings::gausswerk::plugin::tool_control::{GizmoTransform, HostGizmo, HostGizmoDrag};
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
+use crate::settings::shared::ORIENTATIONS;
 
 /// The host's side of a `gizmo` handle: the gizmo the running call asked
 /// to show.
@@ -40,7 +39,7 @@ pub(crate) struct Spec {
     /// Its rotation normalized.
     pub transform: Trs,
     pub modes: EnumSet<GizmoMode>,
-    pub orientation: GizmoOrientation,
+    pub orientation: Orientation,
     /// How each of [`HANDLES`] snaps, if it does.
     pub snaps: [Option<Snap>; HANDLES.len()],
 }
@@ -92,7 +91,7 @@ pub(crate) fn check(transform: &GizmoTransform) -> Result<Spec, String> {
             scale,
         },
         modes: GizmoMode::all_from_kind(GizmoModeKind::Translate),
-        orientation: GizmoOrientation::Global,
+        orientation: Orientation::Global,
         snaps: [None; HANDLES.len()],
     })
 }
@@ -116,6 +115,14 @@ fn modes_named(names: &[String]) -> Result<EnumSet<GizmoMode>, String> {
         true => Err("a gizmo with no handles".into()),
         false => Ok(modes),
     }
+}
+
+/// The orientation named `name`, as the shared setting's are.
+fn orientation_named(name: &str) -> Result<Orientation, String> {
+    let named = ORIENTATIONS.iter().position(|n| *n == name);
+    named
+        .map(|i| Orientation::ALL[i])
+        .ok_or_else(|| format!("no orientation {name:?}"))
 }
 
 /// Which of [`HANDLES`] a drag that did `result` is of.
@@ -156,18 +163,9 @@ impl HostGizmo for State {
         Ok(asked(self)?.and_then(|spec| modes.map(|modes| spec.modes = modes)))
     }
 
-    fn set_orientation(
-        &mut self,
-        _: Resource<GizmoHandle>,
-        orientation: WitOrientation,
-    ) -> engine::Result<()> {
-        if let Ok(spec) = asked(self)? {
-            spec.orientation = match orientation {
-                WitOrientation::Local => GizmoOrientation::Local,
-                WitOrientation::Global => GizmoOrientation::Global,
-            };
-        }
-        Ok(())
+    fn set_orientation(&mut self, _: Resource<GizmoHandle>, orientation: String) -> HostResult {
+        let named = orientation_named(&orientation);
+        Ok(asked(self)?.and_then(|spec| named.map(|named| spec.orientation = named)))
     }
 
     fn set_snap(
@@ -281,11 +279,13 @@ fn from_target(t: &Transform) -> Option<Trs> {
 
 /// The axes a gizmo's handles follow: the `shared` orientation's, if the
 /// tool shows that option, else those it `asked` for.
-fn axes(shared: Option<Orientation>, asked: GizmoOrientation) -> GizmoOrientation {
-    match shared {
-        Some(Orientation::Local) => GizmoOrientation::Local,
-        Some(_) => GizmoOrientation::Global,
-        None => asked,
+fn axes(shared: Option<Orientation>, asked: Orientation) -> GizmoOrientation {
+    match shared.unwrap_or(asked) {
+        Orientation::Global => GizmoOrientation::Global,
+        Orientation::Local => GizmoOrientation::Local,
+        // `Orientation` is `#[non_exhaustive]`: the app's
+        // `conventions/enums.rs` finds a kind missing here.
+        _ => GizmoOrientation::Global,
     }
 }
 
@@ -502,10 +502,17 @@ mod tests {
 
     #[test]
     fn a_gizmo_follows_the_shared_orientation_where_its_tool_shows_it() {
-        use GizmoOrientation::{Global, Local};
-        assert_eq!(axes(None, Local), Local);
-        assert_eq!(axes(Some(Orientation::Global), Local), Global);
-        assert_eq!(axes(Some(Orientation::Local), Global), Local);
+        use Orientation::{Global, Local};
+        assert_eq!(axes(None, Local), GizmoOrientation::Local);
+        assert_eq!(axes(Some(Global), Local), GizmoOrientation::Global);
+        assert_eq!(axes(Some(Local), Global), GizmoOrientation::Local);
+    }
+
+    #[test]
+    fn orientations_are_named() {
+        assert_eq!(orientation_named("local"), Ok(Orientation::Local));
+        let e = orientation_named("sideways").unwrap_err();
+        assert_eq!(e, "no orientation \"sideways\"");
     }
 
     #[test]

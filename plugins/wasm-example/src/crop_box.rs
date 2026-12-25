@@ -14,8 +14,7 @@ use gausswerk_plugin::prelude::*;
 use crate::box_select::draw_box;
 use crate::gausswerk::plugin::editing::{make_crop_volume, open_preview, set_layer_crop};
 use crate::gausswerk::plugin::tool_control::{
-    GizmoDrag, GizmoOrientation, GizmoTransform, SurfacePick, hide_gizmo, pick_surface, redraw,
-    show_gizmo,
+    GizmoDrag, GizmoTransform, SurfacePick, hide_gizmo, pick_surface, redraw, show_gizmo,
 };
 
 pub const ID: &str = "crop-box";
@@ -78,7 +77,7 @@ pub fn picked(pick: &SurfacePick, doc: &Document) -> Result<(), String> {
         names::gizmo_handle::SCALE.into(),
     ])?;
     // Along the box's own axes, as the crop is.
-    gizmo.set_orientation(GizmoOrientation::Local);
+    gizmo.set_orientation(names::orientation::LOCAL)?;
     let mut tool = BOX.lock().unwrap();
     tool.placed = Some((layer, transform));
     tool.preview(doc)

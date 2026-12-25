@@ -13,8 +13,8 @@ a3b1b37357213e9b8744c2399498502cc5681846 crates/gw-maths/src/primitive/mesh.rs
 c785ebfe976d3c299249a8470fc2489ec297d156 crates/gw-maths/src/segment.rs
 e4a6f82df0c7f29123108ba3f96041b52baf55d7 crates/gw-maths/src/spread.rs
 806a1fc226fcbd98a4b0564c6f03ba1370d39005 crates/gw-maths/src/text.rs
-e900703553bffdab243ed7105b8598251c00da15 crates/gw-plugin-wasm/wit/gausswerk.wit
-a086310e393872051edc7af13db8798dfae22d68 crates/gw-plugin-wasm/wit/names.txt
+6b313e07c78733e7f2d27a1f89766dfc6907eec3 crates/gw-plugin-wasm/wit/gausswerk.wit
+b2d10926677d784226a7c5600a5b353bccee3ce3 crates/gw-plugin-wasm/wit/names.txt
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
 424aca0b5e762a20a7a81493cf7080f26d9824d4 plugins/sdk/Cargo.lock
 f99c66aa4d3659cca8ab3583c135aaae2cdd1637 plugins/sdk/Cargo.toml

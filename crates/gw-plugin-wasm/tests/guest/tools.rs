@@ -779,8 +779,12 @@ fn a_tools_bad_answers_are_turned_away_with_what_they_asked_for() {
     harness.run();
     let status = harness.state_mut().status().unwrap();
     assert!(status.starts_with("press; "), "{status}");
-    // Handles the gizmo can't have, refused with why.
-    for why in ["a gizmo with no handles", "no gizmo handles \"spin\""] {
+    // Handles and axes the gizmo can't have, refused with why.
+    for why in [
+        "a gizmo with no handles",
+        "no gizmo handles \"spin\"",
+        "no orientation \"sideways\"",
+    ] {
         assert!(status.contains(why), "{why} in {status}");
     }
     let scene = &harness.state().scene;

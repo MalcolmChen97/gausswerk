@@ -51,14 +51,15 @@ fn every_all_lists_every_kind() {
     );
 }
 
-/// Sandboxed plugins get every kind of object and of event by its name. The
-/// host matches both enums with a `_` arm, as they're `#[non_exhaustive]`: a
-/// kind it leaves out compiles, and plugins get the object as `other` and
-/// never hear of the event.
+/// Sandboxed plugins get every kind of object, of event and of job's end by its
+/// name, and a gizmo along every orientation. The host matches these enums with
+/// a `_` arm, as they're `#[non_exhaustive]`: a kind it leaves out compiles, and
+/// plugins get the object as `other`, never hear of the event, hear of a
+/// failure, and have the gizmo along the scene's axes.
 #[test]
-fn the_sandbox_host_names_every_object_and_event() {
+fn the_sandbox_host_names_every_kind() {
     // An enum of the plugin API, and the host's functions with all its kinds.
-    let named: [(&str, &str, &str, &[&str]); 2] = [
+    let named: [(&str, &str, &str, &[&str]); 4] = [
         (
             "ActiveObject",
             "panel.rs",
@@ -71,6 +72,13 @@ fn the_sandbox_host_names_every_object_and_event() {
             "instance.rs",
             &["app_event", "event_kinds"],
         ),
+        (
+            "JobOutcome",
+            "job.rs",
+            "requests.rs",
+            &["job_end_kind", "job_end_kinds"],
+        ),
+        ("Orientation", "settings.rs", "gizmo.rs", &["axes"]),
     ];
     let crates = root().join("crates");
     let mut missing = Vec::new();

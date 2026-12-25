@@ -2404,14 +2404,6 @@ interface tool-control {
         scale: vector,
     }
 
-    // Which axes a gizmo's handles follow.
-    enum gizmo-orientation {
-        // Its own: the scene's, turned by its rotation.
-        local,
-        // The scene's.
-        global,
-    }
-
     // Shows a transform gizmo at `transform`, as the app's Move, Rotate and
     // Scale tools do, replacing the one shown, until the tool hides it,
     // shows another or is deactivated. The user can drag it: a press on one
@@ -2435,10 +2427,13 @@ interface tool-control {
         // an outer ring that scales it evenly). Fails for none or a name the
         // app doesn't have, keeping those it had.
         set-handles: func(names: list<string>) -> result<_, string>;
-        // Which axes its handles follow: global at first. While the tool
-        // shows the shared orientation (`tool.set-shared-options`), they
-        // follow that instead.
-        set-orientation: func(orientation: gizmo-orientation);
+        // Which axes its handles follow, by name (orientation in names.txt):
+        // "global", the scene's, at first; "local", its own: the scene's,
+        // turned by its rotation. More may come. While the tool shows the
+        // shared orientation (`tool.set-shared-options`), they follow that
+        // instead. Fails for a name the app doesn't have, keeping the one it
+        // had.
+        set-orientation: func(orientation: string) -> result<_, string>;
         // Has the handles `handles` ("translate", "rotate" or "scale", as
         // `set-handles`) move in steps of `step` from where the drag began:
         // of a length in the scene, of an angle in radians (0.001 or more), or
@@ -2479,14 +2474,18 @@ interface requests {
     use files.{picked-files, save-target};
     use views.{view-request, drawn-views};
 
-    // How a job ended.
-    variant job-end {
-        // It finished; the message shown for it.
-        done(string),
-        // It failed, and why.
-        failed(string),
-        // The user cancelled it, or the app had to drop it.
-        cancelled,
+    // How a job ended, which can be kept between calls.
+    resource job-end {
+        // "done"; "failed"; or "cancelled", by the user or because the app
+        // had to drop it (job-end in names.txt). More may come: `message`
+        // says enough of any.
+        kind: func() -> string;
+        // What to tell the user: the message shown for a job that's done, why
+        // one failed (its error's first line), or "Cancelled.".
+        message: func() -> string;
+        // What the message of one that failed leaves out: its error's lines
+        // after the first, or why the plugin stopped.
+        details: func() -> option<string>;
     }
 
     // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`),

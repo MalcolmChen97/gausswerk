@@ -145,7 +145,7 @@ off
 surface
 range
 
-[orientation] A choice of shared setting orientation: `setting-value.choice`.
+[orientation] A choice of shared setting orientation, and the axes a gizmo follows: `setting-value.choice`, `tool-control.gizmo.set-orientation`.
 global
 local
 
@@ -262,6 +262,11 @@ undone
 redone
 saved
 tool-changed
+
+[job-end] How a job ended: `requests.job-end.kind`.
+done
+failed
+cancelled
 
 [input] What a tool hears: `input-event.kind-name`.
 hover

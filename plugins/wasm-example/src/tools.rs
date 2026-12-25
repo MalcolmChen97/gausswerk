@@ -793,6 +793,8 @@ fn mark_test(input: &InputEvent) -> Result<(), String> {
             refused.push(gizmo.set_handles(&[]).err().unwrap_or_default());
             let spin = gizmo.set_handles(&["spin".to_string()]);
             refused.push(spin.err().unwrap_or_default());
+            let sideways = gizmo.set_orientation("sideways");
+            refused.push(sideways.err().unwrap_or_default());
             *MARK_TEST.lock().unwrap() =
                 Some(MarkTest::Every(input.position().unwrap_or_default()));
         }

@@ -92,6 +92,20 @@ fn a_panels_job_hands_back_what_it_found_for_the_gpu_to_measure() {
     harness.run();
     harness.get_by_label("Cancelled.");
     assert!(harness.query_by_label("Select Them").is_none());
+
+    // Failed: why, and the details.
+    harness.get_by_label("Find Isolated").click();
+    harness.run();
+    let app = harness.state_mut();
+    take_job(&mut app.actions).expect("a job asked for");
+    let asked = app.hook_asked();
+    let [(ended, _)] = &asked[..] else {
+        panic!("asked for {asked:?}");
+    };
+    let why = Message::new("The plugin stopped.").with_details("out of memory");
+    app.answer_hook(*ended, Answer::Job(JobOutcome::Failed(why)));
+    harness.run();
+    harness.get_by_label("Failed: The plugin stopped.\nout of memory");
 }
 
 #[test]
