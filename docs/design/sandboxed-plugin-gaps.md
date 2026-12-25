@@ -50,12 +50,12 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | similar | Nothing known | |
 | attributes | Nothing known | |
 | decimate | The GPU refine and the capture's cameras | design |
-| lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work) | design |
+| lighting | The environment map (`set-environment`, the map's pixels), which a captured one (`ask-views`) needs too; baking the relit look into a layer (`bake_light`, the app's GPU work) | design |
 | mesh-to-splats | The bake, then merge and refine | design |
-| splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
+| splats-to-mesh | The capture and its priors; the views, one a camera, held all at once (see "Smaller losses") | design |
 | outer-shell | Rayon | slow |
 | output | Views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
-| capture | The capture in the document; depth views; hard links | hard |
+| capture | The capture in the document; hard links | hard |
 
 ## What Measure's port needed
 
@@ -121,10 +121,11 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### General as proposed
 
-1. **GPU views** of the splats from given cameras, color or depth, as a job
-   (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
-   heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
-   splats-to-mesh.
+1. **The environment map**: its pixels read, and one set (`set-environment`) from a name, a
+   size and linear pixels, added in chunks as a `cloud-builder`'s splats are. Additive. User:
+   lighting, whose Capture from splats has the rest of what it needs in `requests.ask-views`.
+2. **Views of the whole scene** (`ViewOutput::Shown`): another name for `ask-views` to draw as,
+   and a reader of `drawn-views` for its 8-bit pixels. Additive. User: output's Render Image.
 
 ### Settle the shape first
 
@@ -184,11 +185,13 @@ What a tool might miss, and what does it instead:
   itself).
 - A tool's marks lag a frame or so; Shift without a pointer move leaves select's badge.
 - The host's gizmo wins a press over a tool's own handles; no cursor icons.
+- A plugin's views (`requests.ask-views`) are all held until the last is drawn, where one
+  compiled in keeps only what it makes of each (`run_view_job`'s `each`).
 - A job's progress and cancel show in its panel only when a command's `run-action` started it;
   another panel's, in the top bar.
 
 ## Where to start
 
-GPU views (under "General as proposed"): Lighting, Capture and Splats to Mesh each wait for
-them, and Output for a kind of them. What they give back has to reach a job, as what the user
-picked does (`job.give`).
+The environment map (under "General as proposed"): with it Lighting's Capture from splats can be
+written against the contract, on the views `requests.ask-views` draws. Then views of the whole
+scene, the first of what Output waits for.

@@ -410,6 +410,11 @@ only.
   SDK's `every_file` lists it all), large files a piece at a time, and a `save-target` is written
   whole or not at all. A job gets what was picked with `job.give` and `give-target`. They have a
   right of their own (`dialogs`), which the user allows as the others.
+- **Views of the splats**: a sandboxed plugin has the app draw them from cameras of its own, in
+  color or as depth, with `requests.ask-views` (its cameras and layers in a `view-request`),
+  reads them in `answered` (`requests.views`) and gives them to a job (`job.give-views`). The
+  SDK's `read_view_colors`, `read_view_depths` and `read_view_coverage` read a whole one.
+- A job that makes no edit and leaves `JobOutput::message` empty ends without a notice.
 - **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
   whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
   settle it.

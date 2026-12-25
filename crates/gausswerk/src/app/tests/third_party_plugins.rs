@@ -1113,6 +1113,78 @@ fn a_sandboxed_plugin_reads_and_saves_what_the_user_picks_in_the_app() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A sandboxed plugin has the app draw views from its own camera, in depth and
+/// in color, and gives them to a job, which makes points of them: on the grid,
+/// in its colors, with perspective and without.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugins_job_makes_points_of_views_it_asked_for_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Without gaps between the splats, red on the right and grey on the left.
+    let mut cloud = grid_cloud();
+    for (i, p) in cloud.positions.iter().enumerate() {
+        cloud.scales[i] = [0.03f32.ln(), 0.03f32.ln(), 0.001f32.ln()];
+        if p[0] > 0.0 {
+            cloud.sh_dc[i] = [1.0, -1.0, -1.0];
+        }
+    }
+    let mut harness = or_skip!(harness_with(cloud));
+    register_wasm_example(harness.state_mut(), component);
+    harness.step();
+    for projection in [
+        gw_render::Projection::Perspective,
+        gw_render::Projection::Orthographic,
+    ] {
+        harness.state_mut().camera.projection = projection;
+        // A frame that tells the plugin how the scene is seen.
+        step_answered(&mut harness, 2);
+        harness
+            .state_mut()
+            .run_menu_item("Add Points Seen from Here");
+        // Two views and the job, each started a few frames after the last.
+        for _ in 0..200 {
+            if doc(&harness).splats().len() > 10_000 {
+                break;
+            }
+            step_answered(&mut harness, 1);
+            finish_job(&mut harness);
+        }
+        let toasts = &harness.state().toasts;
+        let status = &toasts.status;
+        assert!(
+            !toasts.texts().contains(&""),
+            "the views end without a notice"
+        );
+        let d = doc(&harness);
+        assert_eq!(d.layers().len(), 2, "{projection:?}: {status}");
+        let (positions, colors) = (&d.splats().positions, &d.splats().sh_dc);
+        let points = 10_000..positions.len();
+        assert!(points.len() > 5_000, "{projection:?}: {status}");
+        let (mut red, mut grey) = (0, 0);
+        for i in points {
+            let [x, y, z] = positions[i];
+            assert!(z.abs() < 0.01, "{projection:?}: {:?}", positions[i]);
+            assert!(x.abs() < 1.1 && y.abs() < 1.1, "{:?}", positions[i]);
+            let near = |to: [f32; 3]| (0..3).all(|c| (colors[i][c] - to[c]).abs() < 0.1);
+            // Away from where the two halves blend.
+            if x > 0.1 {
+                assert!(near([1.0, -1.0, -1.0]), "{x}: {:?}", colors[i]);
+                red += 1;
+            } else if x < -0.1 {
+                assert!(near([0.0; 3]), "{x}: {:?}", colors[i]);
+                grey += 1;
+            }
+        }
+        assert!(red > 1_000 && grey > 1_000, "{red} red, {grey} grey");
+        let name = harness.state().session.history().undo_name();
+        assert_eq!(name, Some("Add Points Seen from Here"));
+        harness.state_mut().undo();
+        harness.step();
+    }
+}
+
 /// A sandboxed plugin's tools in the real app: the Erase Brush's strokes
 /// are found on the GPU and handed back to the plugin, which deletes what
 /// they hit; Band Select's box is selected as the app's own tools' are.

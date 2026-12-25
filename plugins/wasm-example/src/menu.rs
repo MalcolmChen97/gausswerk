@@ -19,7 +19,7 @@ use gausswerk_plugin::prelude::*;
 
 use crate::{
     BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, faces, looking, mesh_layers, misbehave,
-    point_files, scene,
+    point_files, scene, seen_points,
 };
 
 /// Splats fainter than this are "faint".
@@ -49,7 +49,7 @@ const BY_LOOK: &str = "by-look";
 const EDIT_BY_LOOK: &str = "edit/by-look";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 30] = [
+const ITEMS: [(&str, &str, &str, &str); 31] = [
     (
         "faint",
         "Select Faint Splats",
@@ -139,6 +139,12 @@ const ITEMS: [(&str, &str, &str, &str); 30] = [
         "Save Selection as Points…",
         names::menu::EDIT,
         "Saves the selected splats as a list, a line of position and color each.",
+    ),
+    (
+        "seen-points",
+        "Add Points Seen from Here",
+        names::menu::EDIT,
+        "Adds a layer of points on what the camera sees of the selected splats, or of the active layer.",
     ),
     (
         "delete-faint",
@@ -233,7 +239,7 @@ const ITEMS: [(&str, &str, &str, &str); 30] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 27] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 28] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -327,6 +333,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 27] = [
         "Ask Badly",
         names::menu::EDIT,
         "Asks for two file dialogs, and misuses the answer of the first.",
+    ),
+    (
+        "view-badly",
+        "View Badly",
+        names::menu::EDIT,
+        "Asks for views that can't be drawn, and misuses those that can.",
     ),
     (
         "paint-bend",
@@ -476,6 +488,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "add-point-files" => point_files::add_files(),
         "add-point-folder" => point_files::add_folder(),
         "save-points" => point_files::save_selection(),
+        "seen-points" => seen_points::add(doc),
         "delete-faint" => edits::delete_faint(doc),
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
@@ -549,6 +562,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
         "ask-badly" if cfg!(feature = "misbehave") => misbehave::ask_badly(),
+        "view-badly" if cfg!(feature = "misbehave") => misbehave::view_badly(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
         "brighter" => select_brighter(doc),
         // A job, for large clouds, that ends in GPU work.

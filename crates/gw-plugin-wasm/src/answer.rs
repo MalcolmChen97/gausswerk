@@ -32,8 +32,9 @@ use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 use crate::engine::Store;
 use crate::host::State;
 use crate::job::JobRequest;
-use crate::requests::Answered;
+use crate::requests::{Answered, Ask};
 use crate::seen::Seen;
+use crate::views::DrawnViews;
 use crate::{Action, CallError, Instance, Owner, app_control, edit, job};
 
 /// What a call that may edit gave: what it returned, and what it asked of
@@ -46,8 +47,9 @@ pub(crate) struct Reply {
     pub job: Option<JobRequest>,
     /// What it asked of the app.
     pub requests: Vec<app_control::Request>,
-    /// The GPU work it asked for, with the ids the plugin was given.
-    pub asks: Vec<(u64, gw_plugin_api::Request)>,
+    /// The GPU work, views and dialogs it asked for, with the ids the plugin
+    /// was given.
+    pub asks: Vec<(u64, Ask)>,
     /// The document the call was made on, as it was.
     pub base: Base,
 }
@@ -414,6 +416,8 @@ pub(crate) struct WasmFrameHook {
     /// What finished jobs handed back, by the id of their end, until the
     /// app says they ended.
     results: HashMap<u64, Vec<u8>>,
+    /// The views the app is drawing, by the id of their request.
+    drawing: HashMap<u64, Pending<DrawnViews>>,
     /// The document's revision last frame.
     revision: u64,
 }
@@ -425,6 +429,7 @@ impl WasmFrameHook {
             asked: Vec::new(),
             gpu: Vec::new(),
             results: HashMap::new(),
+            drawing: HashMap::new(),
             revision: 0,
         }
     }
@@ -449,20 +454,39 @@ impl WasmFrameHook {
 
     /// Asks the app for the ends of the jobs the plugin waits for, and for
     /// the GPU work its calls asked for (once edits can be made, as a
-    /// selection's would be turned away).
-    fn ask(&mut self, ctx: &mut EditorContext<'_>) {
+    /// selection's would be turned away). Views are drawn by a job, and the
+    /// app fails one started while another runs: they wait their turn.
+    fn ask(&mut self, ui: &egui::Context, ctx: &mut EditorContext<'_>) {
         let watching = std::mem::take(&mut *self.instance.watching.borrow_mut());
         for (asked, from, handle) in watching {
             let id = RequestId::new();
             ctx.ask(id, Request::JobEnded(handle));
             self.asked.push((id, asked, from));
         }
+        let mut busy = self.instance.started_job.take();
         if ctx.can_edit() {
+            let mut held = Vec::new();
             let asks = std::mem::take(&mut *self.instance.hook_asks.borrow_mut());
-            for (from, asked, request) in asks {
+            for (from, asked, ask) in asks {
                 let id = RequestId::new();
-                ctx.ask(id, request);
+                match ask {
+                    Ask::App(request) => ctx.ask(id, request),
+                    Ask::Views(_) if busy => {
+                        held.push((from, asked, ask));
+                        continue;
+                    }
+                    Ask::Views(views) => {
+                        busy = true;
+                        let (handle, drawn) = views.start(ctx);
+                        self.drawing.insert(asked, drawn);
+                        ctx.ask(id, Request::JobEnded(handle));
+                    }
+                }
                 self.asked.push((id, asked, from));
+            }
+            if !held.is_empty() {
+                self.instance.hook_asks.replace(held);
+                ui.request_repaint();
             }
         }
     }
@@ -494,7 +518,7 @@ impl FrameHook for WasmFrameHook {
             ui.request_repaint();
         }
         // After the answers, which may have started a job to hear the end of.
-        self.ask(ctx);
+        self.ask(ui, ctx);
     }
 
     fn answered(
@@ -510,7 +534,12 @@ impl FrameHook for WasmFrameHook {
             return;
         };
         let (_, asked, from) = self.asked.swap_remove(i);
+        let drawn = self.drawing.remove(&asked);
         let answered = match answer.job() {
+            Some(outcome) if let Some(drawn) = drawn => {
+                // Handed back before the app says the job ended.
+                Some(Answered::Views(outcome.clone(), drawn.try_take()))
+            }
             Some(outcome) => {
                 let result = self.results.remove(&asked).unwrap_or_default();
                 Some(Answered::Job(outcome.clone(), result))

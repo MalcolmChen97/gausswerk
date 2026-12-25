@@ -24,6 +24,7 @@ use crate::format::Source;
 use crate::host::State;
 use crate::mesh::Budget;
 use crate::room::{Room, Share};
+use crate::views::DrawnViews;
 
 /// The most files one read may fetch.
 pub const MAX_FILES: usize = 1000;
@@ -180,12 +181,25 @@ impl Saving {
     }
 }
 
-/// What a job is given of what the user picked (`job.give`,
-/// `job.give-target`).
+/// What a job is given of what the plugin has: what the user picked
+/// (`job.give`, `job.give-target`) and views (`job.give-views`).
 #[derive(Clone, Debug)]
 pub(crate) enum Given {
     Files(PickedFiles),
     Target(FileTarget),
+    Views(DrawnViews),
+}
+
+impl Given {
+    /// Why the job, given it as `name`, can't read it as something else.
+    pub(crate) fn not_that(&self, name: &str) -> String {
+        let is = match self {
+            Self::Files(_) => "files to read (`given`)",
+            Self::Target(_) => "a file to save (`given-target`)",
+            Self::Views(_) => "views (`given-views`)",
+        };
+        format!("{name:?} is {is}")
+    }
 }
 
 impl Host for State {

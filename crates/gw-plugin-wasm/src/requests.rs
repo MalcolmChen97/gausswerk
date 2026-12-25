@@ -14,6 +14,9 @@
 //! the frame hook asks for it once the job has: every job is the
 //! plugin's, whoever started it, so its answer comes to the hook too.
 //!
+//! Views (`ask-views`) are asked for as GPU work is, but the app draws them
+//! as a job, so the hook starts one and hears its end (see `views.rs`).
+//!
 //! The file dialogs (`ask-files`, `ask-folder`, `ask-save`) are asked for as
 //! GPU work is, but only in the calls the user makes ([`by_the_user`]), once
 //! in each: a plugin that could ask in `answered` could show another whenever
@@ -21,10 +24,12 @@
 use gw_plugin_api::gw_core::{ShaderFilter, ShaderValues};
 use gw_plugin_api::{FileTarget, JobOutcome, PickedFiles, Request, Values};
 
+use crate::app_control::live_layer;
 use crate::bindings::gausswerk::plugin::requests::{Host, JobEnd};
 use crate::engine::{HostResult, Resource, Store};
 use crate::files::Saving;
 use crate::host::{State, span};
+use crate::views::{DrawnViews, ViewAsk, ViewDraft};
 use crate::{Shader, engine};
 
 /// The most requests one call may make.
@@ -47,6 +52,12 @@ const MAX_TEXT: usize = 200;
 /// The most extensions an open dialog lists.
 const MAX_EXTENSIONS: usize = 64;
 
+/// What a call asked the app for.
+pub(crate) enum Ask {
+    App(Request),
+    Views(ViewAsk),
+}
+
 /// An answer, as the plugin reads it.
 #[derive(Debug)]
 pub(crate) enum Answered {
@@ -55,6 +66,8 @@ pub(crate) enum Answered {
     Values(Values),
     /// How a job ended, and what it handed back.
     Job(JobOutcome, Vec<u8>),
+    /// How the job that drew the views ended, and the views if it's done.
+    Views(JobOutcome, Option<DrawnViews>),
     /// What the user picked to read; `None` if they cancelled.
     Picked(Option<PickedFiles>),
     /// The file to save, until the plugin takes it; `None` if the user
@@ -104,13 +117,13 @@ pub(crate) struct RequestState {
     may_show: bool,
     /// The id the next request gets.
     next: u64,
-    asked: Vec<(u64, Request)>,
+    asked: Vec<(u64, Ask)>,
     /// The answer lent to `answered`, and its request's id.
     answer: Option<(u64, Answered)>,
 }
 
 impl RequestState {
-    fn push(&mut self, request: Request) -> Result<u64, String> {
+    fn push(&mut self, ask: Ask) -> Result<u64, String> {
         if !self.open {
             return Err(NOT_NOW.into());
         }
@@ -118,7 +131,7 @@ impl RequestState {
             return Err(format!("more than {MAX_ASKS} requests in one call"));
         }
         let id = self.new_id();
-        self.asked.push((id, request));
+        self.asked.push((id, ask));
         Ok(id)
     }
 
@@ -130,7 +143,7 @@ impl RequestState {
         if !self.may_show {
             return Err(NOT_THE_USERS.into());
         }
-        let id = self.push(dialog)?;
+        let id = self.push(Ask::App(dialog))?;
         self.may_show = false;
         Ok(id)
     }
@@ -155,14 +168,14 @@ impl Host for State {
         let (source, params) = crate::shader_parts(self.table.get(&filter)?.clone());
         Ok(self
             .requests
-            .push(Request::Hits(ShaderFilter { source, params })))
+            .push(Ask::App(Request::Hits(ShaderFilter { source, params }))))
     }
 
     fn ask_values(&mut self, shader: Resource<Shader>) -> HostResult<u64> {
         let (source, params) = crate::shader_parts(self.table.get(&shader)?.clone());
         Ok(self
             .requests
-            .push(Request::Values(ShaderValues { source, params })))
+            .push(Ask::App(Request::Values(ShaderValues { source, params }))))
     }
 
     fn hits(&mut self, id: u64, start: u32, count: u32) -> HostResult<Vec<u32>> {
@@ -204,6 +217,34 @@ impl Host for State {
             Ok(other) => Err(other.not_for(id, "a job's end")),
             Err(e) => Err(e),
         })
+    }
+
+    fn ask_views(
+        &mut self,
+        name: String,
+        output: String,
+        request: Resource<ViewDraft>,
+    ) -> HostResult<u64> {
+        let request = self.table.get(&request)?.clone();
+        for &layer in request.layers() {
+            if let Err(why) = live_layer(layer as u32)? {
+                return Ok(Err(why));
+            }
+        }
+        let room = self.builders.share();
+        let ask = shown("name", name).and_then(|name| request.ask(name, &output, room));
+        Ok(ask.and_then(|ask| self.requests.push(Ask::Views(ask))))
+    }
+
+    fn views(&mut self, id: u64) -> HostResult<Option<Resource<DrawnViews>>> {
+        let views = match self.requests.answer(id) {
+            Ok(Answered::Views(_, Some(views))) => views.clone(),
+            Ok(Answered::Views(JobOutcome::Cancelled, None)) => return Ok(Ok(None)),
+            Ok(Answered::Views(outcome, None)) => return Ok(Err(outcome.message().to_owned())),
+            Ok(other) => return Ok(Err(other.not_for(id, "views"))),
+            Err(e) => return Ok(Err(e)),
+        };
+        Ok(Ok(Some(self.table.push(views)?)))
     }
 
     fn ask_files(
@@ -315,6 +356,7 @@ impl Answered {
             Self::Hits(_) => "hits",
             Self::Values(_) => "values",
             Self::Job(..) => "a job's end",
+            Self::Views(..) => "views",
             Self::Picked(_) => "files to read",
             Self::Save(_) => "a file to save",
             Self::Taken => return format!("request {id}'s file to save was taken already"),
@@ -367,7 +409,7 @@ pub(crate) fn answering<R>(
 }
 
 /// What the last call asked for, with the ids the plugin was given.
-pub(crate) fn take(store: &mut Store<State>) -> Vec<(u64, Request)> {
+pub(crate) fn take(store: &mut Store<State>) -> Vec<(u64, Ask)> {
     std::mem::take(&mut store.data_mut().requests.asked)
 }
 

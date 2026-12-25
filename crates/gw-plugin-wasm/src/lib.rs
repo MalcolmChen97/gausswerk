@@ -128,6 +128,7 @@ mod stderr;
 mod tint;
 mod tool;
 mod viewport;
+mod views;
 mod wasi;
 mod widget;
 
@@ -226,6 +227,8 @@ mod bindings {
             "gausswerk:plugin/files.resolver": crate::files::Lent,
             "gausswerk:plugin/files.picked-files": gw_plugin_api::PickedFiles,
             "gausswerk:plugin/files.save-target": crate::files::Saving,
+            "gausswerk:plugin/views.view-request": crate::views::ViewDraft,
+            "gausswerk:plugin/views.drawn-views": crate::views::DrawnViews,
             "gausswerk:plugin/editing.new-layer": crate::edit::new_layer::LayerDraft,
             "gausswerk:plugin/editing.paint": crate::edit::paint::PaintSettings,
             "gausswerk:plugin/editing.step": crate::edit::state::Step,

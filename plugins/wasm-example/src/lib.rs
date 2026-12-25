@@ -25,6 +25,7 @@
 //! | `face_tool.rs` | Pick Face | the face of a mesh picked (`surface-pick.face`) and marked (`show-face-tint`) |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
 //! | `point_files.rs` | Add Point Files…, Add Folder of Points…, Save Selection as Points… | file dialogs (`ask-files`, `ask-folder`, `ask-save`), whose answer is given to a job (`job.give`, `given`); a folder read with those under it (`picked-files`), a file saved (`save-target`) |
+//! | `seen_points.rs` | Add Points Seen from Here | views of the splats the app draws from the plugin's own camera, in depth and in color (`view-request`, `ask-views`), given to a job (`job.give-views`) |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
@@ -63,6 +64,7 @@ mod opacity_filter;
 mod point_files;
 mod points;
 mod scene;
+mod seen_points;
 mod tools;
 
 /// The 0th spherical harmonic: base color = 0.5 + C0 · DC.
@@ -321,6 +323,7 @@ impl Plugin for Example {
             "brightest" => menu::select_brightest(doc, progress),
             "add-points" => point_files::add_job(progress),
             "save-points" => point_files::save_job(doc),
+            "seen-points" => seen_points::run_job(&input, progress),
             "endless" | "gpu" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
             _ => Err(format!("no job {job}")),
         }
@@ -338,6 +341,7 @@ impl Plugin for Example {
         (isolated::answered(id))
             .or_else(|| box_select::answered(id))
             .or_else(|| point_files::answered(id))
+            .or_else(|| seen_points::answered(id))
             .or_else(|| misbehave::answered(id))
             .unwrap_or_else(|| brightness::answered(id, doc))
     }

@@ -69,6 +69,9 @@ impl GausswerkApp {
 
     /// [`Self::report_job`] but for its warning.
     fn report_end(&mut self, end: JobEnd) {
+        if end.edited.is_none() && end.message.text.is_empty() {
+            return;
+        }
         let failed_here = end
             .failed_command
             .as_deref()

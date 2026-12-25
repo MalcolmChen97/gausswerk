@@ -13,14 +13,14 @@ a3b1b37357213e9b8744c2399498502cc5681846 crates/gw-maths/src/primitive/mesh.rs
 c785ebfe976d3c299249a8470fc2489ec297d156 crates/gw-maths/src/segment.rs
 e4a6f82df0c7f29123108ba3f96041b52baf55d7 crates/gw-maths/src/spread.rs
 806a1fc226fcbd98a4b0564c6f03ba1370d39005 crates/gw-maths/src/text.rs
-4aa220652dd55a18cd61045cee7fd0d597f481ed crates/gw-plugin-wasm/wit/gausswerk.wit
-e34789b36e3d30504cba806cf611b7fe8456adf6 crates/gw-plugin-wasm/wit/names.txt
+6eb21fa1583a150dfc1793eb1e1a6c76888f9951 crates/gw-plugin-wasm/wit/gausswerk.wit
+dbb55285e66a85d61658b1fe898388a2771bf2c9 crates/gw-plugin-wasm/wit/names.txt
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/sdk/.gitignore
 424aca0b5e762a20a7a81493cf7080f26d9824d4 plugins/sdk/Cargo.lock
 f99c66aa4d3659cca8ab3583c135aaae2cdd1637 plugins/sdk/Cargo.toml
 3d050746cb698c7a69cfa18a0875f31a8de82dd8 plugins/sdk/build.rs
 8bb0faca568f0a65d6ed91b5ef14f6f8525e4ee9 plugins/sdk/src/defaults.rs
-644a866308eb259264dadcfd4bc3daa03492cdd2 plugins/sdk/src/lib.rs
+9664303b3c4c1c1c6134a68a2320108a25231714 plugins/sdk/src/lib.rs
 ea8c4bf7f35f6f77f75d92ad8ce8349f6e81ddba plugins/view-menu/.gitignore
 c3232b1f2b8995cbb5e2c3f9d2eeb1fc0b91cac8 plugins/view-menu/Cargo.lock
 b48360cbfb82fb1d7621032ac09d7c9af8c9b11c plugins/view-menu/Cargo.toml

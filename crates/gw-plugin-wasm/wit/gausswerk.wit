@@ -1519,11 +1519,79 @@ interface formats {
     write-mesh: func(format: string, scene: borrow<mesh-scene>, out: borrow<output>) -> result<_, string>;
 }
 
+// Views of the splats from the plugin's own cameras, drawn by the app on the
+// GPU: asked for with `requests.ask-views`, read with `requests.views`, and
+// given to a job with `job.give-views`.
+interface views {
+    use types.{point, vector};
+
+    // The views to draw, one per camera. Made and set up by the plugin, for
+    // `requests.ask-views`, which copies it. The splats are drawn as they were
+    // captured, placed and cropped as in the viewport, without the scene's
+    // lighting, exposure or tints. Until it's told otherwise, what
+    // the viewport shows of the splats is drawn, in all their view-dependent
+    // color, without the Mip filter.
+    resource view-request {
+        constructor();
+        // Adds a perspective camera at `eye` looking along `direction`, with
+        // `up` up, `field-of-view` radians high and `width` x `height`
+        // pixels, which draws what's 0.01 to 100000 units away. Fails for
+        // values that aren't finite, a `direction` of no length or along
+        // `up`, a `field-of-view` that isn't between 0 and pi, a side that
+        // isn't 1 to 8192 pixels, and more than 10000 cameras.
+        add-camera: func(eye: point, direction: vector, up: vector, field-of-view: f32, width: u32, height: u32) -> result<_, string>;
+        // Adds a camera by its matrices, as `viewport.camera` has them:
+        // `view` from world to view space (looking along -z, y up), and
+        // `projection` from there to clip space (depth 0 to 1). For an
+        // orthographic camera, or one off center. Fails as `add-camera`, and
+        // for matrices that can't be inverted.
+        add-camera-matrices: func(view: list<f32>, projection: list<f32>, width: u32, height: u32) -> result<_, string>;
+        // Draws these layers' splats (indices as `document.layer` takes),
+        // shown or not, rather than the shown layers'.
+        set-layers: func(layers: list<u32>);
+        // Draws only the selected splats.
+        set-only-selected: func(on: bool);
+        // Draws with the Mip filter, as the viewport does with its view
+        // setting mip-filter on.
+        set-mip-filter: func(on: bool);
+        // The highest spherical-harmonic degree drawn, 0 to 3. Fails for
+        // another.
+        set-sh-degree: func(degree: u32) -> result<_, string>;
+    }
+
+    // Views the app drew, in the order of their cameras, which can be kept
+    // between calls. They're held outside the plugin's memory, and count
+    // against a limit of their own with what it builds (`cloud-builder`):
+    // drop them once they're read. Pixels are numbered row by row from the
+    // top left.
+    resource drawn-views {
+        // How many there are.
+        count: func() -> u32;
+        // View `view`'s width and height in pixels. Fails if there's no such
+        // view, as the functions below do.
+        size: func(view: u32) -> result<tuple<u32, u32>, string>;
+        // Of views drawn as "color", pixels `start` to `start + count`
+        // (fewer past the last), four numbers each: linear red, green and
+        // blue, already multiplied by the coverage, and the coverage. Fails
+        // for views drawn as something else.
+        colors: func(view: u32, start: u32, count: u32) -> result<list<f32>, string>;
+        // Of views drawn as "depth", pixels `start` to `start + count`: how
+        // far along the camera's direction (not along the pixel's ray) the
+        // splats are, on average by how much each covers, or NaN where
+        // there's next to nothing. Fails for views drawn as something else.
+        depths: func(view: u32, start: u32, count: u32) -> result<list<f32>, string>;
+        // How much the splats cover pixels `start` to `start + count`, 0 to
+        // 1, of views drawn as either.
+        coverage: func(view: u32, start: u32, count: u32) -> result<list<f32>, string>;
+    }
+}
+
 // Long work away from the UI: a plugin asks for a job while one of its calls
 // that may edit runs, and the app runs it on a worker thread, with its
 // progress shown and a button to cancel it.
 interface job-control {
     use files.{picked-files, save-target};
+    use views.{drawn-views};
 
     // How far a job has got, lent to `run-job`.
     resource progress {
@@ -1553,6 +1621,10 @@ interface job-control {
         // `given-target(name)`. Fails as `give` does, and for one that has
         // been written to.
         give-target: func(name: string, target: save-target) -> result<_, string>;
+        // Gives the job views the app drew, which it reads as
+        // `given-views(name)`. The plugin keeps them too. Fails as `give`
+        // does.
+        give-views: func(name: string, views: borrow<drawn-views>) -> result<_, string>;
     }
 
     // Asks the app to run job `job` (the plugin's name for it) on `input`
@@ -1586,6 +1658,9 @@ interface job-control {
     // (`job.give-target`), once. Fails as `given` does. A job that's cancelled
     // before it has saved it leaves no file.
     given-target: func(name: string) -> result<save-target, string>;
+    // During `run-job`: the views the job was given as `name`
+    // (`job.give-views`). Fails as `given` does.
+    given-views: func(name: string) -> result<drawn-views, string>;
 }
 
 // The jobs a plugin asks for with `start-job`.
@@ -2343,6 +2418,7 @@ interface tool-control {
 interface requests {
     use types.{shader};
     use files.{picked-files, save-target};
+    use views.{view-request, drawn-views};
 
     // How a job ended.
     variant job-end {
@@ -2381,6 +2457,21 @@ interface requests {
     // (`job-control.hand-back`; none if it didn't). Fails as `hits` does.
     job-result: func(id: u64, start: u32, count: u32) -> result<list<u8>, string>;
 
+    // Asks the app to draw `request`'s views as `output`: "color" or "depth"
+    // (view-output in names.txt). Returns the request's id: `answered` reads
+    // them with `views`. They're drawn in the background, a few a frame, as a
+    // job shown as `name`, which the user can cancel and which keeps edits
+    // from being made until it ends. A job the same call starts goes first,
+    // and other views asked for after it. Fails as `ask-hits` does, for a
+    // request without cameras or with a layer that isn't there or was removed,
+    // and for more pixels than the app holds for a plugin (16 bytes each in
+    // color, 8 in depth).
+    ask-views: func(name: string, output: string, request: borrow<view-request>) -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-views`: the views, or none
+    // if the user cancelled them. Fails with why if they couldn't be drawn
+    // (another job was running, say), and as `hits` does.
+    views: func(id: u64) -> result<option<drawn-views>, string>;
+
     // Asks the user for files to read, in the app's open dialog, which lists
     // those with `extensions` (without their dots: "xyz"; none for every
     // file), called `description` ("Point lists"). With `several` they can
@@ -2414,9 +2505,10 @@ interface requests {
 interface answering {
     use host.{document};
 
-    // The app answered request `id`: GPU work, the end of a job, or a file
-    // dialog. Read the answer with `requests.hits`, `values`, `job-ended`,
-    // `job-result`, `picked` or `save-to` (only during this call). May edit (see `editing`), and ask for a job
+    // The app answered request `id`: GPU work, views, the end of a job, or a
+    // file dialog. Read the answer with `requests.hits`, `values`, `views`,
+    // `job-ended`, `job-result`, `picked` or `save-to` (only during this
+    // call). May edit (see `editing`), and ask for a job
     // and more requests. A plugin that asks nothing never has it called. One
     // function for every kind of answer, which it reads by calling in: a new
     // kind of request is new `requests` functions, and this signature never
@@ -2585,6 +2677,7 @@ world plugin {
 world full-plugin {
     include plugin;
     import editing;
+    import views;
     import job-control;
     import tool-control;
     import requests;

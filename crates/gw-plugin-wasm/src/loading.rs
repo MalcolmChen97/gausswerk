@@ -593,6 +593,7 @@ impl Prepared {
                 hears_events,
                 takes_answers,
                 hook_asks: RefCell::default(),
+                started_job: Cell::default(),
                 watching: RefCell::default(),
                 after_jobs: crate::job::AfterJobs::new(),
                 runs: RefCell::default(),

@@ -10,7 +10,7 @@
 //! out the rest of the world), but an interface whose types its exports
 //! use is imported for those alone: every mesh format imports `files`, for
 //! the `resolver` its `read-mesh` is lent, and every job `job-control`, for
-//! `progress` (and with it `files`, for what a job may be given). So rights go by the functions imported, not the interfaces.
+//! `progress` (and with it `files` and `views`, for what a job may be given). So rights go by the functions imported, not the interfaces.
 //! A function that both reads and writes, or an interface whose functions
 //! can't be told apart by what they do, gets one right covering all of it.
 
@@ -99,7 +99,12 @@ impl Right {
             // only runs once started.
             (
                 "job-control",
-                "[method]progress.report" | "hand-back" | "warn" | "given" | "given-target",
+                "[method]progress.report"
+                | "hand-back"
+                | "warn"
+                | "given"
+                | "given-target"
+                | "given-views",
             ) => None,
             ("job-control", _) => Some(Right::Jobs),
             ("files", "[method]resolver.resolve") => Some(Right::Files),
@@ -107,6 +112,10 @@ impl Right {
             // the dialogs give the plugin either.
             ("files", _) => None,
             ("requests", "ask-files" | "ask-folder" | "ask-save") => Some(Right::Dialogs),
+            // Views the app drew of the scene, which only `requests` gives the
+            // plugin, and requests for them, which do nothing until it has them
+            // drawn.
+            ("views", _) => None,
             // Reads of the scene (`host`; `tool-control`'s picks of the
             // surface under the pointer, previews and gizmo), and what the
             // user could do as easily and undo or redo (`app-control`'s
@@ -135,7 +144,7 @@ impl Right {
 /// `Right::of_function`: a test checks the WIT file's `full-plugin` world
 /// imports no other, so a new one gets a right (or a reason for none) with
 /// it.
-pub const INTERFACES: [&str; 14] = [
+pub const INTERFACES: [&str; 15] = [
     "types",
     "host",
     "registry",
@@ -145,6 +154,7 @@ pub const INTERFACES: [&str; 14] = [
     "splat-io",
     "mesh-io",
     "files",
+    "views",
     "job-control",
     "editing",
     "tool-control",

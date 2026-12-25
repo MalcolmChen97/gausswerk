@@ -21,6 +21,7 @@ use crate::engine::{HostResult, Resource, Store, format_err};
 use crate::files::{Given, Saving};
 use crate::host::State;
 use crate::seen::Seen;
+use crate::views::DrawnViews;
 use crate::{Action, Template, engine, host};
 
 /// The host's side of a `progress` handle: plugins only get borrowed ones,
@@ -78,7 +79,8 @@ pub(crate) struct JobRequest {
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
-    /// What it's given of what the user picked, by the plugin's names.
+    /// What it's given of what the user picked and of views, by the plugin's
+    /// names.
     given: BTreeMap<String, Given>,
     /// What the app said about the scene in the call that asked for it.
     seen: Seen,
@@ -98,7 +100,7 @@ impl JobRequest {
     }
 }
 
-/// The most picks and files to save a job is given.
+/// The most picks, files to save and views a job is given.
 const MAX_GIVEN: usize = 16;
 
 /// What a job reads of the document that it has to ask for, as copying it
@@ -230,9 +232,7 @@ impl Host for State {
     fn given(&mut self, name: String) -> HostResult<Resource<PickedFiles>> {
         let files = match self.job.given.get(&name) {
             Some(Given::Files(files)) => files.clone(),
-            Some(Given::Target(_)) => {
-                return Ok(Err(format!("{name:?} is a file to save (`given-target`)")));
-            }
+            Some(other) => return Ok(Err(other.not_that(&name))),
             None => return Ok(Err(self.job.nothing_given(&name))),
         };
         Ok(Ok(self.table.push(files)?))
@@ -241,15 +241,22 @@ impl Host for State {
     fn given_target(&mut self, name: String) -> HostResult<Resource<Saving>> {
         let target = match self.job.given.get(&name) {
             Some(Given::Target(target)) => target.clone(),
-            Some(Given::Files(_)) => {
-                return Ok(Err(format!("{name:?} is files to read (`given`)")));
-            }
+            Some(other) => return Ok(Err(other.not_that(&name))),
             None => return Ok(Err(self.job.nothing_given(&name))),
         };
         // Once: two handles would each hold a part of the file.
         self.job.given.remove(&name);
         let saving = Saving::new(target, &self.builders);
         Ok(Ok(self.table.push(saving)?))
+    }
+
+    fn given_views(&mut self, name: String) -> HostResult<Resource<DrawnViews>> {
+        let views = match self.job.given.get(&name) {
+            Some(Given::Views(views)) => views.clone(),
+            Some(other) => return Ok(Err(other.not_that(&name))),
+            None => return Ok(Err(self.job.nothing_given(&name))),
+        };
+        Ok(Ok(self.table.push(views)?))
     }
 }
 
@@ -313,6 +320,16 @@ impl HostJob for State {
             Err(why) => return Ok(Err(why)),
         };
         Ok(self.asked_job()?.give(name, Given::Target(target)))
+    }
+
+    fn give_views(
+        &mut self,
+        _: Resource<AskedJob>,
+        name: String,
+        views: Resource<DrawnViews>,
+    ) -> HostResult {
+        let views = self.table.get(&views)?.clone();
+        Ok(self.asked_job()?.give(name, Given::Views(views)))
     }
 
     fn drop(&mut self, _: Resource<AskedJob>) -> engine::Result<()> {

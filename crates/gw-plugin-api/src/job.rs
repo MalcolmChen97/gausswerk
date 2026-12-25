@@ -23,7 +23,8 @@ pub struct JobOutput {
     /// made against the document as it was when the job started, which
     /// can't be edited while a job runs.
     pub edit: Option<(String, Edit)>,
-    /// Shown in a notice, e.g. "Filled 120 cells".
+    /// Shown in a notice, e.g. "Filled 120 cells". Empty, a job that makes no
+    /// edit ends without one: another goes on from what it hands back.
     pub message: String,
     /// What it left out or couldn't do as asked, though it's done (files
     /// that didn't read): shown beside `message` in a warning of its own,

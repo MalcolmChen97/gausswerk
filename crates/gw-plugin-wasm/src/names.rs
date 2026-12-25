@@ -255,6 +255,11 @@ fn made_sets() -> Vec<Set> {
             plain(names_of(&crate::edit::paint::paint_modes())),
         ),
         (
+            "view-output",
+            "What views are drawn as: `requests.ask-views`.",
+            plain(names_of(&crate::views::OUTPUTS)),
+        ),
+        (
             "interpolation",
             "How a lattice bends: `editing.deform`.",
             plain(names_of(&crate::edit::interpolations())),

@@ -57,6 +57,7 @@ mod meshes;
 mod panels;
 mod previews;
 mod tools;
+mod views;
 
 const SPLATS: usize = 150_000;
 

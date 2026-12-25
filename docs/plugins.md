@@ -845,6 +845,9 @@ job's output. Keep each call short: the interface waits for it. The app knows su
 by `ViewSink::on_ui` and polls it with `ViewSink::poll_finish`. Render Video uses it in
 the browser, where `gw_io::video::ON_UI_THREAD` is true.
 
+A sandboxed plugin asks for views with `requests.ask-views`, in color or as depth, and reads
+them in `answered` or a job (see [Sandboxed plugins](#sandboxed-plugins), "Views of the splats").
+
 For a capture's photos, `gw_io::capture::CaptureViews`
 makes the cameras and adds the views' priors: see `crates/plugins/splats-to-mesh`.
 
@@ -1179,6 +1182,16 @@ ones, or a layer's.
   with `files.save`, whole or not at all, in `answered` or in a job given it
   (`job.give-target`, `given-target`), as Save Selection as Points does. What was picked can be
   kept while the app runs, not between sessions.
+- **Views of the splats** (`seen_points.rs`): `requests.ask-views` has the app draw the splats
+  from cameras of the plugin's own, in color or as depth, from the calls `ask-hits` works in.
+  The cameras go in a `view-request`, each by where it is and looks (`add-camera`) or by its
+  matrices (`add-camera-matrices`: without perspective, say), with which layers are drawn, or
+  only the selection. They're drawn in the background, as a job the user can cancel, and come to
+  `answered`, which reads them with `requests.views`: none if the user cancelled. Read them
+  there if they're small (in the SDK, `read_view_colors`, `read_view_depths` and
+  `read_view_coverage`), or give them to a job (`job.give-views`, `given-views`): Add Points Seen
+  from Here asks for the depth, then the colors, and its job makes a splat of each pixel. The app
+  keeps them outside the plugin's memory until it drops them, up to a limit.
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer` and `add-mesh-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name` and `-transform`,
@@ -1420,7 +1433,7 @@ calls:
 | `files`' `resolve` | Read the files next to a file opened with its formats |
 | `requests`' `ask-files`, `ask-folder` and `ask-save` | Ask for files and folders to read, and where to save files: only what the user picks |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
-| `registry`'s, `widgets`', `viewport`'s and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders that only run through the functions above |
+| `registry`'s, `widgets`', `viewport`'s, `views`' and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders and cameras that are only used through the functions above |
 | WASI's (from Rust's std or another language's runtime) | Nothing: the host grants none of it but stderr, the time and random numbers, and a filesystem with no folders |
 
 `wasm-tools component wit plugin.wasm` shows what a component imports. What the user

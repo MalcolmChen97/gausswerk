@@ -9,7 +9,7 @@ use crate::bindings::gausswerk::plugin::splat_io::Splats;
 use crate::bindings::gausswerk::plugin::types::{Quaternion, Vector};
 
 /// `list` as `N` finite values, named `name` in what's wrong.
-pub(super) fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> {
+pub(crate) fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N], String> {
     let values: [f32; N] = list
         .try_into()
         .map_err(|_| format!("{} values in `{name}` ({N} expected)", list.len()))?;
@@ -20,7 +20,7 @@ pub(super) fn floats<const N: usize>(name: &str, list: &[f32]) -> Result<[f32; N
 }
 
 /// `v`, if it's finite; named `name` in what's wrong.
-pub(super) fn vector(name: &str, v: Vector) -> Result<Vec3, String> {
+pub(crate) fn vector(name: &str, v: Vector) -> Result<Vec3, String> {
     let v = Vec3::from(v);
     match v.is_finite() {
         true => Ok(v),

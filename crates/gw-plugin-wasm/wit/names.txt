@@ -153,6 +153,10 @@ local
 paint
 tint
 
+[view-output] What views are drawn as: `requests.ask-views`.
+color
+depth
+
 [interpolation] How a lattice bends: `editing.deform`.
 smooth
 linear

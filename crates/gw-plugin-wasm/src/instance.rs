@@ -248,7 +248,9 @@ pub(crate) struct Instance {
     /// are (to tag a failure) and the ids the plugin was given. Through the
     /// hook, whose frame comes whether or not a panel is shown or a tool
     /// active (see `requests.rs`).
-    pub(crate) hook_asks: RefCell<Vec<(Caller, u64, gw_plugin_api::Request)>>,
+    pub(crate) hook_asks: RefCell<Vec<(Caller, u64, crate::requests::Ask)>>,
+    /// One of its calls started a job since the frame hook last asked.
+    pub(crate) started_job: Cell<bool>,
     /// The jobs whose ends the plugin asked to hear, for the frame hook to
     /// ask the app for: the id the plugin was given, whose call started it
     /// and its handle.
@@ -639,6 +641,7 @@ impl Instance {
             crate::app_control::apply(request, ctx);
         }
         let started = job.is_some();
+        self.started_job.set(self.started_job.get() || started);
         if let Some(request) = job {
             let ended = request.ended;
             let handle = crate::job::start(ctx, &self.template, request, &self.after_jobs);

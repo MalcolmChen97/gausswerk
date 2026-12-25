@@ -45,7 +45,8 @@
 //! lent, [`editing`] the splats, [`selecting`] them, starting a job with
 //! [`job_control`], [`tool_control`] for tools, [`app_control`] for
 //! notices, colors, tools, layers and the camera, [`requests`] for GPU
-//! work and file dialogs, [`files`] for what the user picked in one, [`widgets`] and [`viewport`] for what panels and tools show)
+//! work, views and file dialogs, [`views`] for the cameras of the views and what they show,
+//! [`files`] for what the user picked in a dialog, [`widgets`] and [`viewport`] for what panels and tools show)
 //! are the generated ones, documented in the WIT file. The helpers here
 //! ([`chunks`], [`Reader`], [`to_pixel`] and the rest) are plain Rust on
 //! top of them, and [`maths`] is what native plugins share for planes and
@@ -93,7 +94,7 @@ pub mod names {
 
 pub use bindings::gausswerk::plugin::{
     app_control, editing, files, host, job_control, mesh_io, registry, requests, selecting,
-    splat_io, tool_control, types, viewport, widgets,
+    splat_io, tool_control, types, viewport, views, widgets,
 };
 /// The maths native plugins have through the kit, so a plugin needn't copy
 /// it: planes through points, lengths and counts as text, rotations as Euler
@@ -131,6 +132,7 @@ use splat_io::{Cloud, CloudBuilder, Output, Source};
 use tool_control::{GizmoDrag, StrokeHits, SurfacePick};
 use types::{Pixel, Point};
 use viewport::{Camera, HandleDrag, InputEvent, Painter};
+use views::DrawnViews;
 use widgets::{CommandAction, Event, SectionRow, Ui};
 
 /// A sandboxed plugin: what the app may ask it, each method one of the
@@ -426,6 +428,29 @@ pub fn read_values(id: u64) -> Result<Vec<f32>, String> {
 /// [`Plugin::answered`] for it. Empty if it handed back nothing.
 pub fn read_job_result(id: u64) -> Result<Vec<u8>, String> {
     read_all(|start| requests::job_result(id, start, CHUNK))
+}
+
+/// The colors of view `view` of `views`, drawn as "color", read in chunks of
+/// [`CHUNK`]: a pixel's linear red, green and blue, already multiplied by its
+/// coverage, and the coverage, row by row from the top left.
+pub fn read_view_colors(views: &DrawnViews, view: u32) -> Result<Vec<[f32; 4]>, String> {
+    read_all(|start| {
+        let values = views.colors(view, start, CHUNK)?;
+        Ok(values.as_chunks().0.to_vec())
+    })
+}
+
+/// The depths of view `view` of `views`, drawn as "depth", read in chunks of
+/// [`CHUNK`]: a pixel's distance along the camera's direction, or NaN where
+/// it shows no splat, row by row from the top left.
+pub fn read_view_depths(views: &DrawnViews, view: u32) -> Result<Vec<f32>, String> {
+    read_all(|start| views.depths(view, start, CHUNK))
+}
+
+/// How much the splats cover each pixel of view `view` of `views`, 0 to 1,
+/// read in chunks of [`CHUNK`], row by row from the top left.
+pub fn read_view_coverage(views: &DrawnViews, view: u32) -> Result<Vec<f32>, String> {
+    read_all(|start| views.coverage(view, start, CHUNK))
 }
 
 /// The splats a stroke hit, in chunks of [`CHUNK`], during

@@ -10,11 +10,12 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::{FaceBits, FaceSet};
+use gausswerk_plugin::views::ViewRequest;
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::job_control::{given, hand_back, start_job, warn};
+use crate::gausswerk::plugin::job_control::{given, given_views, hand_back, start_job, warn};
 use crate::gausswerk::plugin::requests::{
-    ask_folder, ask_hits, ask_save, job_ended, picked, save_to,
+    ask_folder, ask_hits, ask_save, ask_views, job_ended, picked, save_to, views,
 };
 use crate::read_hits;
 
@@ -26,6 +27,9 @@ static COUNTING: Mutex<Option<u64>> = Mutex::new(None);
 
 /// The file dialog Ask Badly asked for, until it's answered.
 static SAVING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// The views View Badly asked for, until they're answered.
+static VIEWING: Mutex<Option<u64>> = Mutex::new(None);
 
 /// The panels for the host's tests.
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
@@ -101,18 +105,79 @@ fn misuse(id: u64) -> Result<(), String> {
         given("picked").err(),
         job.give_target("target", target).err(),
     ];
+    say_refused(refused)
+}
+
+/// Says why each of the views that can't be drawn isn't, then asks for two that
+/// can, one after the other, and a job.
+pub fn view_badly() -> Result<(), String> {
+    const EYE: (f32, f32, f32) = (0.0, 0.0, 5.0);
+    const AHEAD: (f32, f32, f32) = (0.0, 0.0, -1.0);
+    const UP: (f32, f32, f32) = (0.0, 1.0, 0.0);
+    let ask = |output: &str, request: &ViewRequest| ask_views("View Badly", output, request);
+    let empty = ViewRequest::new();
+    let large = ViewRequest::new();
+    for _ in 0..10 {
+        large.add_camera(EYE, AHEAD, UP, 1.0, 8192, 8192)?;
+    }
+    let good = ViewRequest::new();
+    good.add_camera(EYE, AHEAD, UP, 1.0, 2, 1)?;
+    good.add_camera(EYE, AHEAD, UP, 1.0, 1, 1)?;
+    let elsewhere = ViewRequest::new();
+    elsewhere.add_camera(EYE, AHEAD, UP, 1.0, 1, 1)?;
+    elsewhere.set_layers(&[99]);
+    let refused = [
+        ask(names::view_output::COLOR, &empty).err(),
+        ask(names::view_output::COLOR, &large).err(),
+        ask(names::view_output::COLOR, &elsewhere).err(),
+        ask("normals", &good).err(),
+        good.add_camera(EYE, UP, UP, 1.0, 1, 1).err(),
+        good.add_camera_matrices(&[0.0; 16], &[0.0; 16], 1, 1).err(),
+        good.set_sh_degree(4).err(),
+        given_views("depth").err(),
+    ];
+    *VIEWING.lock().unwrap() = Some(ask(names::view_output::DEPTH, &good)?);
+    ask(names::view_output::COLOR, &good)?;
+    start_job("Before the Views", "gpu", &[])?;
+    say_refused(refused)
+}
+
+/// Says why each of the wrong ways to read the views fails, and what the right
+/// one reads.
+fn misread(id: u64) -> Result<(), String> {
+    let Some(drawn) = views(id)? else {
+        return app_control::status("no views");
+    };
+    let read = format!(
+        "{} views, the first {:?} with {:?}",
+        drawn.count(),
+        drawn.size(0)?,
+        drawn.depths(0, 0, 9)?,
+    );
+    let job = start_job("Misread", "endless", &[])?;
+    job.give_views("depth", &drawn)?;
+    say_refused([
+        read_hits(id).err(),
+        drawn.colors(0, 0, 1).err(),
+        drawn.size(2).err(),
+        job.give_views("depth", &drawn).err(),
+        Some(read),
+    ])
+}
+
+fn say_refused<const N: usize>(refused: [Option<String>; N]) -> Result<(), String> {
     let refused = refused.map(|why| why.unwrap_or_else(|| "done".into()));
     app_control::status(&refused.join("; "))
 }
 
-/// The count, if `id` is the one asked for last, or Ask Badly's answer.
+/// The count, if `id` is the one asked for last, or Ask Badly's or View
+/// Badly's answer.
 pub fn answered(id: u64) -> Option<Result<(), String>> {
-    if SAVING
-        .lock()
-        .unwrap()
-        .take_if(|saving| *saving == id)
-        .is_some()
-    {
+    let is_it = |asked: &Mutex<Option<u64>>| asked.lock().unwrap().take_if(|a| *a == id).is_some();
+    if is_it(&VIEWING) {
+        return Some(misread(id));
+    }
+    if is_it(&SAVING) {
         return Some(misuse(id));
     }
     let mut counting = COUNTING.lock().unwrap();
