@@ -38,10 +38,10 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | select | Nothing known | |
 | transform | Nothing known | |
 | fill | Nothing known | |
-| formats | Project formats | design |
+| formats | Project formats; splats among a mesh file's meshes, and vertices' tangents (glTF); Mip-Splatting's 3D filter per splat (PLY) | design |
 | edit-menu | Nothing known | |
 | clipboard | Nothing known | |
-| paint | Faces painted with a soft edge (a weight per vertex) | additive |
+| paint | Faces painted with a soft edge (a weight per vertex); Blend and Stamp: a stroke's hits while it lasts (`SelectionStep::live`), their previews, and the cells those used (`StrokeResult::BlendCells`, `StampCells`) | design |
 | align | Nothing known | |
 | level | The surface fit on meshes | design |
 | lattice | Nothing known | |
@@ -53,7 +53,7 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | lighting | The environment map (`set-environment`, the map's pixels), which a captured one (`ask-views`) needs too; baking the relit look into a layer (`bake_light`, the app's GPU work) | design |
 | mesh-to-splats | The bake, then merge and refine | design |
 | splats-to-mesh | The capture and its priors; the views, one a camera, held all at once (see "Smaller losses") | design |
-| outer-shell | Rayon | slow |
+| outer-shell | Rayon; its preview, a mesh layer drawn as another scene (`draw_mesh_as`) | slow |
 | output | Views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
 | capture | The capture in the document; hard links | hard |
 
@@ -121,11 +121,22 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### General as proposed
 
-1. **The environment map**: its pixels read, and one set (`set-environment`) from a name, a
+1. **Acting on what happened**: `events.on-event` can only note an event, so a plugin acts on it
+   at its next menu item, panel or tool call, where one compiled in has `FrameHook::frame`. One
+   that does something to every file opened can't be written. A new exported interface,
+   called with the document after `on-event`, that may edit and start jobs as `answered` does.
+   An edit made there is an event too: the plugin mustn't hear its own, or it could go on forever.
+   Additive. Users: none built in.
+2. **The environment map**: its pixels read, and one set (`set-environment`) from a name, a
    size and linear pixels, added in chunks as a `cloud-builder`'s splats are. Additive. User:
    lighting, whose Capture from splats has the rest of what it needs in `requests.ask-views`.
-2. **Views of the whole scene** (`ViewOutput::Shown`): another name for `ask-views` to draw as,
+3. **Views of the whole scene** (`ViewOutput::Shown`): another name for `ask-views` to draw as,
    and a reader of `drawn-views` for its 8-bit pixels. Additive. User: output's Render Image.
+4. **What formats leave out**: splats placed among a mesh file's meshes (`MeshFile::splats`), which a
+   `mesh-builder` would take as a `cloud-builder` with a name and a transform; tangents, as
+   functions of their own beside the `vertices` record, which can't gain a field; and the 3D
+   filter (`SplatCloud::filter_3d`), read and written beside the `splats` record likewise.
+   Additive. User: formats.
 
 ### Settle the shape first
 
@@ -192,6 +203,7 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-The environment map (under "General as proposed"): with it Lighting's Capture from splats can be
-written against the contract, on the views `requests.ask-views` draws. Then views of the whole
+Acting on what happened (under "General as proposed"): it stops a whole kind of plugin, not one
+port. Then the environment map: with it Lighting's Capture from splats can be
+written against the contract, on the views `requests.ask-views` draws. After that, views of the whole
 scene, the first of what Output waits for.

@@ -63,8 +63,8 @@ const CARRIED: &[(&str, &str)] = &[
     ),
     (
         "CaptureRef",
-        "none: a capture is read from a dataset folder, which sandboxed plugins \
-         can't read yet (`sandboxed-plugin-gaps.md`, \"Files\")",
+        "none yet: plugins read a dataset's folder (`requests.ask-folder`), but the \
+         contract has no captures (`sandboxed-plugin-gaps.md`, capture)",
     ),
     (
         "LostCapture",
@@ -245,8 +245,7 @@ fn every_edit_has_its_wit_function() {
         ),
         (
             "LayerChange::Capture",
-            "plugins can't read a dataset folder yet \
-             (`sandboxed-plugin-gaps.md`, \"Files\")",
+            "the contract has no captures yet (`sandboxed-plugin-gaps.md`, capture)",
         ),
         (
             "LayerChange::LostCapture",
