@@ -73,7 +73,9 @@ Docs: `docs/plugins.md`.
     keeps the default repository. Installing from a file works everywhere.
   - Web: a plugin is compiled once for each of its workers.
   - Web plugins are checked in Chromium and Firefox, not yet Safari, nor is ending the worker
-    of a call that hangs (`guard.rs`) there.
+    of a call that hangs (`guard.rs`) there. The dialogs for files and folders
+    (`app/pickers.rs`) are checked in Chromium alone: in Safari, whether `webkitdirectory` picks
+    folders at all, and whether a click still counts once the plugin's answer has come.
   - Web: a worker ended in a call that hangs leaves its stack and the engine's data in the app's
     memory. wasm-bindgen's `__wbindgen_thread_destroy` takes a stack to free, so another thread
     could perhaps do it (not tried).
