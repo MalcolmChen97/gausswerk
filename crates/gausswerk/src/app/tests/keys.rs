@@ -183,6 +183,76 @@ fn frame_hooks_hear_what_happens() {
     }));
 }
 
+/// A frame hook that answers each edit it hears of with one that joins it.
+struct Answerer {
+    heard: std::rc::Rc<std::cell::Cell<usize>>,
+    answered: usize,
+}
+
+impl gw_plugin_api::FrameHook for Answerer {
+    fn frame(&mut self, _ui: &egui::Context, ctx: &mut gw_plugin_api::EditorContext<'_>) {
+        if self.answered == self.heard.get() {
+            return;
+        }
+        self.answered = self.heard.get();
+        let edit = gw_core::Edit::SetUnits {
+            per_meter: Some(self.answered as f32),
+        };
+        ctx.edit_named(gw_core::Named {
+            joins: true,
+            ..gw_core::Named::new("Answer", edit, ctx.document())
+        });
+    }
+
+    fn on_events(&mut self, events: &[gw_plugin_api::AppEvent]) {
+        let edited = |e: &&_| matches!(e, gw_plugin_api::AppEvent::Edited { .. });
+        let heard = events.iter().filter(edited).count();
+        self.heard.set(self.heard.get() + heard);
+    }
+}
+
+/// An edit that answers another is undone with it, and isn't told as an event,
+/// which would have it answered in turn. A toast that offers to undo the
+/// step still does.
+#[test]
+fn an_edit_that_answers_another_is_undone_with_it() {
+    use super::super::toasts::{Notice, Offer};
+    let mut harness = or_skip!(harness());
+    let heard = std::rc::Rc::default();
+    let answerer = Answerer {
+        heard: std::rc::Rc::clone(&heard),
+        answered: 0,
+    };
+    harness.state_mut().registry.register_frame_hook(answerer);
+    harness.step();
+    let app = harness.state_mut();
+    let steps = app.session.history().done_names().count();
+    app.edit("Select All", select_all());
+    let revision = app.session.document().unwrap().revision();
+    app.toasts.push(Notice::Done, "Selected");
+    app.toasts.offer(Offer::Undo(revision));
+    for _ in 0..4 {
+        harness.step();
+    }
+    assert_eq!(heard.get(), 1, "the answer isn't heard of");
+    let app = harness.state();
+    let doc = app.session.document().unwrap();
+    assert_eq!(doc.units_per_meter(), Some(1.0));
+    assert_eq!(app.session.history().done_names().count(), steps + 1);
+    harness.get_by_label("Undo").click();
+    harness.step();
+    harness.step();
+    let doc = harness.state().session.document().unwrap();
+    assert_eq!((doc.selected_count(), doc.units_per_meter()), (0, None));
+}
+
+fn select_all() -> gw_core::Edit {
+    gw_core::Edit::Select {
+        splats: gw_core::Splats::All,
+        mode: gw_core::SelectionMode::Set,
+    }
+}
+
 /// A key a tool takes without listing it as claimed in its `keys` stays the
 /// app's: Delete still deletes the selection.
 #[test]

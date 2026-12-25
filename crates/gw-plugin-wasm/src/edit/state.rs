@@ -27,6 +27,9 @@ pub(crate) struct Labeled {
     /// The key of the `replace-step` it is: it's made in place of the last one
     /// with it.
     pub replaces: Option<u64>,
+    /// It answers an edit, and joins its undo step
+    /// ([`gw_plugin_api::gw_core::Named::joins`]).
+    pub joins: bool,
 }
 
 impl Labeled {
@@ -221,9 +224,11 @@ enum StepKind {
 pub(crate) struct EditState {
     /// A call that may edit is running.
     open: bool,
-    /// One that may only change how the scene is shown is running: a view-only
-    /// menu item's.
-    showing: bool,
+    /// One that may only change how the scene is shown is running, and why
+    /// it can't edit.
+    shows_only: Option<&'static str>,
+    /// What the call edits joins the last undo step.
+    joins: bool,
     pub(super) edits: Vec<Labeled>,
     /// The GPU work and status asked for, in order: done once the edits
     /// are made.
@@ -248,7 +253,8 @@ impl EditState {
     pub(crate) fn new(room: usize) -> Self {
         Self {
             open: false,
-            showing: false,
+            shows_only: None,
+            joins: false,
             edits: Vec::new(),
             actions: Vec::new(),
             step: None,
@@ -296,6 +302,7 @@ impl EditState {
             label,
             edit,
             replaces: None,
+            joins: self.joins,
         };
         self.hold(edit.bytes())?;
         if let Edit::AddLayer {
@@ -311,7 +318,7 @@ impl EditState {
 
     /// Keeps `action`, which holds `bytes`.
     pub(crate) fn push_action(&mut self, action: Action, bytes: usize) -> Result<(), String> {
-        if !(self.showing && action.only_shows()) {
+        if !(self.shows_only.is_some() && action.only_shows()) {
             self.check_open()?;
         }
         self.hold(bytes)?;
@@ -355,6 +362,7 @@ impl EditState {
             mode,
             label,
             replaces,
+            joins: self.joins,
         };
         self.push_action(action, bytes)?;
         if let Some(OpenStep {
@@ -404,8 +412,8 @@ impl EditState {
         if self.open {
             return Ok(());
         }
-        if self.showing {
-            return Err("a view-only menu item (`set-view-only`) can't edit".into());
+        if let Some(why) = self.shows_only {
+            return Err(why.into());
         }
         Err(concat!(
             "edits can only be made during ",
@@ -430,6 +438,9 @@ impl EditState {
     /// Opens a step as [`Self::open_step`], in place of the last one with
     /// `key`.
     pub(super) fn replace_step(&mut self, key: u64, label: String) -> Result<u64, String> {
+        if self.joins {
+            return Err("a `replace-step` can't answer an edit, whose step edits join".into());
+        }
         self.open(StepKind::Replacing {
             key,
             label,
@@ -519,6 +530,7 @@ impl EditState {
             label,
             edit,
             replaces,
+            joins: self.joins,
         });
     }
 
@@ -667,12 +679,14 @@ impl HostStep for State {
 
 /// Calls `f` (one of [`crate::asking_calls`] or [`crate::tool_calls`], a
 /// tool's `hits` or `run-job`) with edits allowed.
-/// They're kept in the store for [`take`], unless the call fails.
+/// They're kept in the store for [`take`], unless the call fails. What had
+/// the call made may keep it from editing ([`crate::cause`]).
 pub(crate) fn allowing<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
 ) -> HostResult<R> {
-    keeping(store, true, f)
+    let why_not = store.data().seen.cause.why_no_edits();
+    keeping(store, why_not, f)
 }
 
 /// Calls `f`, a view-only menu item's, with what it says and the splats'
@@ -681,18 +695,21 @@ pub(crate) fn allowing_shows<R>(
     store: &mut Store<State>,
     f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
 ) -> HostResult<R> {
-    keeping(store, false, f)
+    let why = "a view-only menu item (`set-view-only`) can't edit";
+    keeping(store, Some(why), f)
 }
 
 /// Calls `f` with nothing asked for yet, and keeps what it asks for: edits
-/// if it `edits`, else only what shows.
+/// unless it `shows_only`, for the reason that gives, then only what shows.
 fn keeping<R>(
     store: &mut Store<State>,
-    edits: bool,
+    shows_only: Option<&'static str>,
     f: impl FnOnce(&mut Store<State>) -> HostResult<R>,
 ) -> HostResult<R> {
+    let joins = store.data().seen.cause.joins();
     let state = &mut store.data_mut().edit;
-    (state.open, state.showing) = (edits, !edits);
+    (state.open, state.shows_only) = (shows_only.is_none(), shows_only);
+    state.joins = joins;
     state.edits.clear();
     state.actions.clear();
     state.preview = None;
@@ -703,7 +720,7 @@ fn keeping<R>(
     let state = &mut store.data_mut().edit;
     // A step still open closes with its call.
     state.close_step();
-    (state.open, state.showing) = (false, false);
+    (state.open, state.shows_only, state.joins) = (false, None, false);
     if !matches!(result, Ok(Ok(_))) {
         state.edits.clear();
         state.actions.clear();

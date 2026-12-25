@@ -320,6 +320,11 @@ pub struct Named {
     pub name: String,
     pub edit: Edit,
     pub base: Base,
+    /// It's part of the last undo step, whose name that keeps, rather than
+    /// one of its own: for an edit made in answer to the one before it,
+    /// which is undone, redone and replaced with it. It isn't made if there's
+    /// no step to join, or one to redo: what it answers was undone.
+    pub joins: bool,
 }
 
 impl Named {
@@ -329,6 +334,7 @@ impl Named {
             name: name.into(),
             edit,
             base: Base::of(doc),
+            joins: false,
         }
     }
 }

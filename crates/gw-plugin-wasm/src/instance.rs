@@ -26,6 +26,7 @@ use crate::bindings::exports::gausswerk::plugin::{
     answering, commands, events, menus, panels, sections, tools,
 };
 use crate::calls::Calls;
+use crate::cause::Cause;
 #[cfg(not(wcmp))]
 use crate::deadline;
 use crate::edit::Labeled;
@@ -39,26 +40,10 @@ use crate::viewport::{Camera, Mark};
 use crate::widget::{Event, Widget};
 use crate::{Action, Limits, allowing, shader_colors, shader_parts};
 
+pub(crate) mod event_calls;
 mod menu_calls;
 mod panel_calls;
 mod tool_calls;
-
-/// `event` as the WIT file's `app-event` names it (its kind and name), if
-/// it's of a kind the file names.
-pub(crate) fn app_event(event: &gw_plugin_api::AppEvent) -> Option<(String, Option<String>)> {
-    use gw_plugin_api::AppEvent as E;
-    let (kind, name) = match event {
-        E::Opened { name } => ("opened", Some(name.clone())),
-        E::Closed => ("closed", None),
-        E::Edited { name } => ("edited", Some(name.clone())),
-        E::Undone { name } => ("undone", Some(name.clone())),
-        E::Redone { name } => ("redone", Some(name.clone())),
-        E::Saved { path } => ("saved", Some(path.clone())),
-        E::ToolChanged { tool } => ("tool-changed", tool.clone()),
-        _ => return None,
-    };
-    Some((kind.into(), name))
-}
 
 /// What starting an instance of a plugin takes. Unlike an [`Instance`], it
 /// can be shared with worker threads (`Send + Sync`, in an `Arc`), so
@@ -319,6 +304,16 @@ impl std::fmt::Display for CallError {
 /// one is open). On the UI's side, so not `Send` itself.
 pub(crate) type Outgoing = Box<dyn FnOnce(&Calls, Option<&Lent>)>;
 
+/// Whether a call takes the document.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum On {
+    /// It does, and isn't made with none open.
+    Document,
+    /// It does if one is open.
+    DocumentIfOpen,
+    Nothing,
+}
+
 /// What a call into a tool does on the plugin's thread: `input`,
 /// `picked`, `gizmo-moved`, `command` or `set-option`, with its
 /// arguments moved in.
@@ -358,7 +353,7 @@ impl Instance {
         }
     }
 
-    /// Makes a call (`f`), on the document if `on_doc`, with `ticks` to
+    /// Makes a call (`f`), `on` the document or not, with `ticks` to
     /// run, once sent; `deliver` gets its answer, or an error if it needs
     /// the document and none is open by then. The changes the call made
     /// through the plugin's kept handles go to the UI's side before its
@@ -366,7 +361,7 @@ impl Instance {
     fn call<R: Send + 'static>(
         &self,
         ticks: u64,
-        on_doc: bool,
+        on: On,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> crate::engine::Result<R>
         + Send
         + 'static,
@@ -382,19 +377,23 @@ impl Instance {
             }
             result
         };
-        self.post(move |calls, doc| match (on_doc, doc) {
-            (true, None) => deliver(Err(CallError::Plugin("no document is open".into()))),
-            (true, Some(doc)) => calls.call(ticks, Some(doc.clone()), f, deliver),
-            (false, _) => calls.call(ticks, None, f, deliver),
+        self.post(move |calls, doc| match (on, doc) {
+            (On::Document, None) => {
+                deliver(Err(CallError::Plugin("no document is open".into())));
+            }
+            (On::Document | On::DocumentIfOpen, doc) => {
+                calls.call(ticks, doc.cloned(), f, deliver);
+            }
+            (On::Nothing, _) => calls.call(ticks, None, f, deliver),
         });
     }
 
-    /// Makes a call (`f`), on the document if `on_doc`, whose answer
+    /// Makes a call (`f`), `on` the document or not, whose answer
     /// (or why it failed) is to come.
     fn ask_flat<R: Send + 'static>(
         &self,
         ticks: u64,
-        on_doc: bool,
+        on: On,
         f: impl FnOnce(&mut Running, Resource<LentDocument>) -> HostResult<R, CallError>
         + Send
         + 'static,
@@ -402,7 +401,7 @@ impl Instance {
         let (deliver, pending) = crate::answer::pending();
         let deliver =
             move |answer: Result<Result<R, CallError>, CallError>| deliver(answer.and_then(|r| r));
-        self.call(ticks, on_doc, f, deliver);
+        self.call(ticks, on, f, deliver);
         pending
     }
 
@@ -414,7 +413,7 @@ impl Instance {
         + Send
         + 'static,
     ) {
-        self.call(self.ticks, false, f, |_| {});
+        self.call(self.ticks, On::Nothing, f, |_| {});
     }
 
     /// The changes the plugin's calls made to its menu items and tools,
@@ -473,7 +472,7 @@ impl Instance {
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
-        self.call(self.ticks, true, call, deliver);
+        self.call(self.ticks, On::Document, call, deliver);
     }
 
     /// Tells panel `panel` what the user did; `deliver` gets its reply.
@@ -509,7 +508,7 @@ impl Instance {
     /// call made, and sends what it asks for to the frame hook. It may open a
     /// preview if `from` is a tool or a panel, whose it is then.
     pub(crate) fn ask_answered(&self, from: &Caller, id: u64, answer: crate::requests::Answered) {
-        let may_preview = from.owner.is_some();
+        let (may_preview, cause) = (from.owner.is_some(), from.cause);
         let call = move |running: &mut Running, doc| {
             let Running {
                 store, answering, ..
@@ -517,7 +516,10 @@ impl Instance {
             let answering = answering
                 .as_ref()
                 .expect("only plugins that take answers ask");
-            let lend = |state: &mut State| state.edit.may_preview = may_preview;
+            let lend = |state: &mut State| {
+                state.edit.may_preview = may_preview;
+                state.seen.cause = cause;
+            };
             lending(store, lend, |store| {
                 crate::requests::answering(store, id, answer, |store| {
                     allowing(store, |store| {
@@ -572,8 +574,14 @@ impl Instance {
             label: name,
             edit,
             replaces,
+            joins,
         } = edit;
-        let named = Named { name, edit, base };
+        let named = Named {
+            name,
+            edit,
+            base,
+            joins,
+        };
         match replaces {
             Some(key) => ctx.replace_edit(self.step_key(key), named),
             None => ctx.edit_named(named),
@@ -599,6 +607,7 @@ impl Instance {
                 mode,
                 label,
                 replaces,
+                joins,
             } => {
                 let (source, params) = shader_parts(shader);
                 let filter = ShaderFilter { source, params };
@@ -607,6 +616,7 @@ impl Instance {
                     mode,
                     label: Some(label),
                     amend: replaces.map(|key| self.step_key(key)),
+                    joins,
                     ..SelectionStep::new(SelectionShape::Shader(Arc::new(filter)))
                 });
             }
@@ -654,45 +664,6 @@ impl Instance {
         started
     }
 
-    /// Tells the plugin what happened in the app, if it hears events: those
-    /// of the kinds the WIT file names, one call each. A change, as they
-    /// may change what its panels show.
-    pub(crate) fn tell_events(&self, events: &[gw_plugin_api::AppEvent]) {
-        if !self.hears_events {
-            return;
-        }
-        let events: Vec<(String, Option<String>)> = events.iter().filter_map(app_event).collect();
-        if events.is_empty() {
-            return;
-        }
-        self.changed();
-        self.tell(
-            move |Running {
-                      store,
-                      events: guest,
-                      ..
-                  },
-                  _| {
-                let guest = guest
-                    .as_ref()
-                    .expect("only plugins that hear events are told");
-                for event in events {
-                    let told = lending(
-                        store,
-                        |state| state.event = Some(event),
-                        |store| {
-                            crate::engine::now(guest.call_on_event(store, Resource::new_borrow(0)))
-                        },
-                    )?;
-                    if let Err(e) = told {
-                        log::warn!("[{}] on-event: {e}", store.data().name);
-                    }
-                }
-                Ok(())
-            },
-        );
-    }
-
     /// Tells tool `tool`, `from`, it was deactivated: what it holds lands
     /// then, as one undo step named after it, made by the frame hook.
     pub(crate) fn deactivate(&self, from: &Caller, tool: &str) {
@@ -711,7 +682,7 @@ impl Instance {
         let tool = tool.to_owned();
         self.ask_flat(
             self.view_ticks,
-            true,
+            On::Document,
             move |Running { store, tools, .. }, doc| {
                 let tools = tools.as_ref().expect(NO_TOOLS);
                 store.data_mut().ui.begin();
@@ -875,6 +846,7 @@ fn lending<R>(
     state.ui.lend(None);
     state.edit.may_preview = false;
     state.event = None;
+    state.seen.cause = Cause::User;
     result
 }
 
@@ -931,23 +903,3 @@ pub(crate) fn wait<T>(pending: Pending<Result<T, CallError>>) -> Result<T, CallE
 
 pub(crate) const NO_PANELS: &str = "only panels' plugins have panels";
 pub(crate) const NO_TOOLS: &str = "only tools' plugins have tools";
-
-/// The kinds [`app_event`] gives, for `wit/names.txt`'s `[event]` set, from
-/// an event of each (the app's `conventions/enums.rs` finds one missing).
-#[cfg(test)]
-pub(crate) fn event_kinds() -> Vec<String> {
-    use gw_plugin_api::AppEvent as E;
-    let events = [
-        E::Opened { name: "a".into() },
-        E::Closed,
-        E::Edited { name: "a".into() },
-        E::Undone { name: "a".into() },
-        E::Redone { name: "a".into() },
-        E::Saved { path: "a".into() },
-        E::ToolChanged { tool: None },
-    ];
-    events
-        .iter()
-        .map(|e| app_event(e).expect("a kind the WIT names").0)
-        .collect()
-}

@@ -8,6 +8,7 @@ use gw_plugin_api::{ActiveObject, EditorContext};
 
 use crate::bindings::gausswerk::plugin::app_control::{HostCameraFocus, HostTransformTarget};
 use crate::bindings::gausswerk::plugin::types::Quaternion;
+use crate::cause::Cause;
 use crate::engine::{self, Resource};
 use crate::host::State;
 use crate::settings::shared::Shared;
@@ -22,6 +23,9 @@ pub(crate) struct Seen {
     /// `None` before a scene is open.
     pub focus: Option<Focus>,
     pub target: Option<Target>,
+    /// What had the call made: with the rest, so that a job the call starts
+    /// has it too.
+    pub cause: Cause,
 }
 
 impl Default for Seen {
@@ -32,6 +36,7 @@ impl Default for Seen {
             shared: Shared::default(),
             focus: None,
             target: None,
+            cause: Cause::User,
         }
     }
 }
@@ -44,6 +49,7 @@ impl Seen {
             shared: Shared::of(ctx),
             focus: Some(Focus::of(ctx)),
             target: Target::of(ctx),
+            cause: Cause::User,
         }
     }
 

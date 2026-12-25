@@ -29,6 +29,7 @@ use std::sync::mpsc;
 use gw_plugin_api::gw_core::{Base, Document};
 use gw_plugin_api::{EditorContext, FrameHook, Notice, Request, RequestId, egui};
 
+use crate::cause::Cause;
 use crate::engine::Store;
 use crate::host::State;
 use crate::job::JobRequest;
@@ -100,11 +101,13 @@ impl Reply {
 pub(crate) struct Caller {
     /// The panel or tool, which what's kept for it (a preview, a run) goes
     /// by: a tool, a panel and a menu item may share a name. `None` for a
-    /// menu item, for which nothing is kept.
+    /// menu item or `on-event`, for which nothing is kept.
     pub owner: Option<Owner>,
     /// A menu item's label, a panel's title or a tool's name: it tags a
     /// failure, and names the undo step of a `one_step` answer.
     pub name: String,
+    /// What had it made, which goes on to the `answered` of what it asks.
+    pub cause: Cause,
 }
 
 impl Caller {
@@ -112,6 +115,15 @@ impl Caller {
         Self {
             owner: None,
             name: label.to_owned(),
+            cause: Cause::User,
+        }
+    }
+
+    /// The `on-event` of the plugin called `name`, for what `cause` says.
+    pub(crate) fn event(name: &str, cause: Cause) -> Self {
+        Self {
+            cause,
+            ..Self::menu_item(name)
         }
     }
 
@@ -120,6 +132,7 @@ impl Caller {
         Self {
             owner: Some(owner.clone()),
             name: name.to_owned(),
+            cause: Cause::User,
         }
     }
 

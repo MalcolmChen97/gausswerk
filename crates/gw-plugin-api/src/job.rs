@@ -23,6 +23,9 @@ pub struct JobOutput {
     /// made against the document as it was when the job started, which
     /// can't be edited while a job runs.
     pub edit: Option<(String, Edit)>,
+    /// `edit` joins the last undo step ([`gw_core::Named::joins`]): for a
+    /// job started in answer to an edit.
+    pub joins: bool,
     /// Shown in a notice, e.g. "Filled 120 cells". Empty, a job that makes no
     /// edit ends without one: another goes on from what it hands back.
     pub message: String,

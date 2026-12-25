@@ -53,6 +53,7 @@ fn labeled(label: &str, edit: Edit) -> Labeled {
         label: label.into(),
         edit,
         replaces: None,
+        joins: false,
     }
 }
 

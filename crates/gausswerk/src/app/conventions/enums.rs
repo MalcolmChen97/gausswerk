@@ -69,7 +69,7 @@ fn the_sandbox_host_names_every_kind() {
         (
             "AppEvent",
             "lib.rs",
-            "instance.rs",
+            "instance/event_calls.rs",
             &["app_event", "event_kinds"],
         ),
         (

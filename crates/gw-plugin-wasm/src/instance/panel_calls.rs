@@ -5,7 +5,7 @@
 
 use gw_plugin_api::{CommandAction, RunState};
 
-use super::{CallError, Instance, NO_PANELS, Owner, Running, lending, painting};
+use super::{CallError, Instance, NO_PANELS, On, Owner, Running, lending, painting};
 use crate::allowing;
 use crate::answer::{Caller, Pending};
 use crate::engine::Resource;
@@ -17,7 +17,7 @@ impl Instance {
     /// row from a plugin without `sections`.
     pub(crate) fn ask_row(&self, panel: &str) -> Pending<Result<Row, CallError>> {
         let panel = panel.to_owned();
-        self.ask_flat(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, On::Document, move |running, doc| {
             let Running {
                 store, sections, ..
             } = running;
@@ -61,7 +61,7 @@ impl Instance {
         panel: &str,
     ) -> Pending<Result<Option<CommandAction>, CallError>> {
         let panel = panel.to_owned();
-        self.ask_flat(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, On::Document, move |running, doc| {
             let Running {
                 store, commands, ..
             } = running;
@@ -155,7 +155,7 @@ impl Instance {
     /// Asks for panel `panel`'s widgets, or why they can't be shown.
     pub(crate) fn ask_view(&self, panel: &str) -> Pending<Result<Vec<Widget>, CallError>> {
         let panel = panel.to_owned();
-        self.ask_flat(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, On::Document, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
             store.data_mut().ui.begin();
@@ -178,7 +178,7 @@ impl Instance {
         camera: Camera,
     ) -> Pending<Result<Option<Vec<Mark>>, CallError>> {
         let panel = panel.to_owned();
-        self.ask_flat(self.view_ticks, true, move |running, doc| {
+        self.ask_flat(self.view_ticks, On::Document, move |running, doc| {
             let Running { store, panels, .. } = running;
             let panels = panels.as_ref().expect(NO_PANELS);
             let marks = lending(

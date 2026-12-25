@@ -19,7 +19,7 @@ use gausswerk_plugin::prelude::*;
 
 use crate::{
     BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, faces, looking, mesh_layers, misbehave,
-    point_files, scene, seen_points,
+    point_files, scene, seen_points, tidy,
 };
 
 /// Splats fainter than this are "faint".
@@ -49,7 +49,7 @@ const BY_LOOK: &str = "by-look";
 const EDIT_BY_LOOK: &str = "edit/by-look";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 31] = [
+const ITEMS: [(&str, &str, &str, &str); 32] = [
     (
         "faint",
         "Select Faint Splats",
@@ -67,6 +67,12 @@ const ITEMS: [(&str, &str, &str, &str); 31] = [
         "Select Brightest 10%",
         EDIT_BY_LOOK,
         "Selects the brightest tenth of the splats (in the background, then on the GPU).",
+    ),
+    (
+        "faint-out",
+        "Keep Faint Splats Out",
+        EDIT_BY_LOOK,
+        "While checked, takes splats less than 10% opaque out of every selection made.",
     ),
     (
         "by-opacity",
@@ -239,7 +245,7 @@ const ITEMS: [(&str, &str, &str, &str); 31] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 29] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 30] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -335,6 +341,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 29] = [
         "Counts the splats brighter than grey on the GPU, and says how many.",
     ),
     (
+        "answer-events",
+        "Answer Events",
+        names::menu::EDIT,
+        "Has every event answered with one of each thing, turned away or not.",
+    ),
+    (
         "ask-badly",
         "Ask Badly",
         names::menu::EDIT,
@@ -421,6 +433,7 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.add_shortcut("shift+o")?;
                 item.set_group("example")?;
             }
+            "faint-out" => tidy::keep(item),
             "view-only-edit" => item.set_view_only()?,
             "relabel" => {
                 item.set_help("For the host's tests: run it to see its name change.")?;
@@ -488,6 +501,7 @@ pub(crate) fn hear(happened: &Happened) {
 pub fn run(id: String, doc: &Document) -> Result<(), String> {
     match id.as_str() {
         "faint" => select_faint(doc),
+        "faint-out" => tidy::toggle(doc),
         "filter" => app_control::show_panel("filter"),
         "copy-points" => clipboard::copy(doc),
         "paste-points" => clipboard::paste(),
@@ -568,6 +582,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         }
         "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
+        "answer-events" if cfg!(feature = "misbehave") => misbehave::answer_events(),
         "ask-badly" if cfg!(feature = "misbehave") => misbehave::ask_badly(),
         "view-badly" if cfg!(feature = "misbehave") => misbehave::view_badly(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),

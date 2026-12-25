@@ -38,6 +38,9 @@ pub struct SelectionStep {
     /// one made with that key (undone and redone or not), that edit is
     /// undone first, so the new one starts from the selection it started from.
     pub amend: Option<StepKey>,
+    /// The selection joins the last undo step ([`gw_core::Named::joins`]):
+    /// for one made in answer to an edit, which has no `amend`.
+    pub joins: bool,
     /// With [`StrokeUse::Tool`]: hand the tool the hits so far every few
     /// frames while the stroke lasts ([`crate::StrokeResult::LiveHits`]),
     /// for what it previews. Read at each step: a stroke stops asking once
@@ -60,6 +63,7 @@ impl SelectionStep {
             purpose: StrokeUse::Select,
             label: None,
             amend: None,
+            joins: false,
             live: false,
         }
     }

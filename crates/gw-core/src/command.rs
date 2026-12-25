@@ -54,6 +54,18 @@ struct Step {
     command: Box<dyn Command>,
 }
 
+impl Step {
+    /// The step with `command`, just applied, as its last part.
+    fn joined_by(self, command: Box<dyn Command>) -> Self {
+        let name = self.command.name().to_owned();
+        let commands = vec![self.command, command];
+        Self {
+            id: self.id,
+            command: Box::new(Batch { name, commands }),
+        }
+    }
+}
+
 /// Which step of a [`History`] a step is: each new step gets the next one,
 /// kept through undo and redo, never given to another step.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -85,17 +97,26 @@ impl History {
     }
 
     /// Applies `named`'s edit, made against the document as it is now,
-    /// and records it as one undo step named `named.name`. Clears the redo
-    /// stack. `Ok(false)` if it changes nothing: then nothing is recorded.
+    /// and records it as one undo step named `named.name`, or as part of the
+    /// last one ([`Named::joins`]). Clears the redo stack. `Ok(false)` if it
+    /// changes nothing, or has no step to join: then nothing is recorded.
     ///
     /// Refuses it, leaving `doc` as it was, if it doesn't fit `doc` (a
     /// layer or splat that isn't there, a value out of range), was made for
     /// another document, or names a layer or splat an undo took away since
     /// it was made ([`Named::base`]).
     pub fn apply(&mut self, doc: &mut Document, named: Named) -> Result<bool, EditError> {
-        let Named { name, edit, base } = named;
+        let Named {
+            name,
+            edit,
+            base,
+            joins,
+        } = named;
         if base.document != doc.id() {
             return Err(EditError::OtherDocument);
+        }
+        if joins && (self.done.is_empty() || !self.undone.is_empty()) {
+            return Ok(false);
         }
         let (layer, splat) = edit.highest();
         let cut = self.shrinks.iter().filter(|s| s.revision > base.revision);
@@ -109,6 +130,10 @@ impl History {
             return Ok(false);
         };
         self.note_shrink(before, doc);
+        if joins && let Some(step) = self.done.pop() {
+            self.done.push(step.joined_by(command));
+            return Ok(true);
+        }
         // Named as asked, whatever its commands call themselves.
         let command = if command.name() == name {
             command
@@ -236,6 +261,48 @@ mod tests {
     fn set(history: &mut History, doc: &mut Document, v: &str) {
         let set = SetPluginData::new("Set", doc, DataOwner::Document, "k", Some(v.to_owned()));
         history.execute(doc, Box::new(set.unwrap()));
+    }
+
+    /// The document's value "k".
+    fn value(doc: &Document) -> Option<&str> {
+        doc.plugin_data().get("k").map(String::as_str)
+    }
+
+    #[test]
+    fn an_edit_that_joins_is_undone_and_redone_with_the_step_it_joined() {
+        let mut doc = Document::new(SplatCloud::with_capacity(0, 0), "a");
+        let mut history = History::default();
+        let joining = |doc: &Document, v: &str| Named {
+            joins: true,
+            ..Named::new(
+                "Answer",
+                Edit::SetPluginData {
+                    key: "k".into(),
+                    layer: None,
+                    value: Some(v.to_owned()),
+                },
+                doc,
+            )
+        };
+        let alone = joining(&doc, "0");
+        assert_eq!(history.apply(&mut doc, alone), Ok(false), "nothing to join");
+
+        set(&mut history, &mut doc, "1");
+        let step = history.last_step();
+        for v in ["2", "3"] {
+            let answer = joining(&doc, v);
+            assert_eq!(history.apply(&mut doc, answer), Ok(true));
+        }
+        assert_eq!(value(&doc), Some("3"));
+        assert_eq!(history.last_step(), step);
+        assert_eq!(history.done_names().collect::<Vec<_>>(), ["Set"]);
+
+        let late = joining(&doc, "4");
+        assert!(history.undo(&mut doc));
+        assert_eq!(value(&doc), None);
+        assert_eq!(history.apply(&mut doc, late), Ok(false), "it was undone");
+        assert!(history.redo(&mut doc), "the redo is still there");
+        assert_eq!(value(&doc), Some("3"));
     }
 
     #[test]

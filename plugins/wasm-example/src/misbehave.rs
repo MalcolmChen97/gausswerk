@@ -6,13 +6,15 @@
 //! And jobs: one that never ends, one whose edit comes before its GPU work.
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::{FaceBits, FaceSet};
 use gausswerk_plugin::views::ViewRequest;
 
-use crate::gausswerk::plugin::editing::{StateChange, change_states};
+use crate::gausswerk::plugin::editing::{
+    StateChange, change_states, commit_transform, open_preview, replace_step,
+};
 use crate::gausswerk::plugin::job_control::{given, given_views, hand_back, start_job, warn};
 use crate::gausswerk::plugin::requests::{
     ask_folder, ask_hits, ask_save, ask_views, job_ended, picked, save_to, views,
@@ -30,6 +32,12 @@ static SAVING: Mutex<Option<u64>> = Mutex::new(None);
 
 /// The views View Badly asked for, until they're answered.
 static VIEWING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// Whether Answer Events was run.
+static ANSWERING: AtomicBool = AtomicBool::new(false);
+
+/// The end of the job an event was answered with, until it's told.
+static ENDING: Mutex<Option<u64>> = Mutex::new(None);
 
 /// The panels for the host's tests.
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
@@ -70,8 +78,47 @@ pub(crate) fn run_job(job: &str) -> Result<(), String> {
             warn("Splat 4 was left out.", Some("Only splat 3 goes."))?;
             app_control::status("GPU work asked for")
         }
+        "answer" => change_states(
+            &SplatSet::Indices(vec![2]),
+            StateChange::Delete,
+            "Delete Splat 2",
+        ),
         _ => Err(format!("no job {job}")),
     }
+}
+
+/// Has every event from here on answered ([`hear`]).
+pub fn answer_events() -> Result<(), String> {
+    ANSWERING.store(true, Ordering::Relaxed);
+    Ok(())
+}
+
+/// Answers an event with one of each thing, saying why those turned away
+/// were, and with a job, whose end is answered in turn.
+pub fn hear(doc: Option<&Document>) -> Result<(), String> {
+    if !ANSWERING.load(Ordering::Relaxed) || doc.is_none() {
+        return Ok(());
+    }
+    let mut still = vec![0.0; 16];
+    for i in 0..4 {
+        still[i * 5] = 1.0;
+    }
+    let hide = change_states(
+        &SplatSet::Indices(vec![1]),
+        StateChange::Hide,
+        "Hide Splat 1",
+    );
+    let refused = [
+        hide.err(),
+        replace_step(7, "Again").err(),
+        open_preview().err(),
+        commit_transform(&still, "Stay").err(),
+        app_control::set_tool(None).err(),
+        ask_folder("Pick").err(),
+    ];
+    let job = start_job("Answer", "answer", &[])?;
+    *ENDING.lock().unwrap() = Some(job.ask_ended()?);
+    say_refused(refused)
 }
 
 /// A menu item's GPU work: it gets no answers, so the frame hook asks for
@@ -179,6 +226,13 @@ pub fn answered(id: u64) -> Option<Result<(), String>> {
     }
     if is_it(&SAVING) {
         return Some(misuse(id));
+    }
+    if is_it(&ENDING) {
+        return Some(change_states(
+            &SplatSet::Indices(vec![4]),
+            StateChange::Lock,
+            "Lock Splat 4",
+        ));
     }
     let mut counting = COUNTING.lock().unwrap();
     if *counting != Some(id) {

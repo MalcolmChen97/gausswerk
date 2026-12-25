@@ -554,6 +554,7 @@ fn output(
 ) -> JobOutput {
     let outcome = edit::outcome(name, actions, edits);
     let output = JobOutput {
+        joins: outcome.edit.as_ref().is_some_and(|e| e.joins),
         edit: outcome
             .edit
             .map(|Labeled { label, edit, .. }| (label, edit)),

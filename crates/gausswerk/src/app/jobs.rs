@@ -305,6 +305,7 @@ impl Jobs {
                         name,
                         edit,
                         base: running.base,
+                        joins: output.joins,
                     }),
                     hand_back: output.hand_back,
                     message: output.message.into(),

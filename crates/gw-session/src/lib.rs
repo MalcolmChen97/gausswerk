@@ -156,14 +156,17 @@ impl Session {
 
     /// Makes an edit, as one undo step. Whether it changed the document
     /// (not while that's shared). One that only selects makes a layer the
-    /// active object again.
+    /// active object again. One that joins the last step ([`Named::joins`])
+    /// does neither that, as it isn't the user's, nor tells of an event:
+    /// plugins that answer each other's edits would never be done.
     ///
     /// # Errors
     ///
     /// If the edit doesn't fit the document (see [`History::apply`]), which
     /// is then as it was.
     pub fn apply(&mut self, named: Named) -> Result<bool, EditError> {
-        if active::only_selects(&named.edit) && !self.is_saving() {
+        let joins = named.joins;
+        if !joins && active::only_selects(&named.edit) && !self.is_saving() {
             self.hand_back_to_layer();
         }
         let Some(doc) = self.document.as_mut().and_then(Arc::get_mut) else {
@@ -171,7 +174,7 @@ impl Session {
         };
         let name = named.name.clone();
         let changed = self.history.apply(doc, named)?;
-        if changed {
+        if changed && !joins {
             self.events.push(AppEvent::Edited { name });
         }
         Ok(changed)

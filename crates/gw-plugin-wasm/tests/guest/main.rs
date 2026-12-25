@@ -22,7 +22,8 @@ use gw_plugin_api::gw_core::mesh::{Material, Mesh, MeshNode, MeshScene, Primitiv
 use gw_plugin_api::gw_core::primitive::SelectionSample;
 use gw_plugin_api::gw_core::scene_geometry::SceneGeometry;
 use gw_plugin_api::gw_core::{
-    Document, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Touch, Trs,
+    Document, Edit, History, Named, SelectionMode, SelectionShape, SplatCloud, SplatState, Splats,
+    Touch, Trs,
 };
 use gw_plugin_api::{
     Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
@@ -42,6 +43,7 @@ mod clipboard;
 mod contract;
 mod dialogs;
 mod edits;
+mod events;
 mod face_tint;
 mod formats;
 mod host;

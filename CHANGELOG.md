@@ -156,6 +156,10 @@ only.
 - **Breaking: only a frame hook hears what happened**: `Tool::on_events`,
   `Panel::on_events` and `MenuItem::on_events` are gone. Register a `FrameHook` whose
   `on_events` notes what you need in state the tool or panel shares with it.
+- **An edit can answer another in its undo step**: one with `Named::joins`, or a
+  `SelectionStep` or `JobOutput` with `joins`, is undone, redone and replaced with the step
+  before it, and isn't told as an `AppEvent`. **Breaking: `Named` has the field `joins`**: build
+  one with `Named::new`, or add `joins: false`.
 - **Breaking: `MenuItem::save_settings` and `MenuItem::load_settings` are gone**: keep a
   menu item's settings in a panel's or tool's.
 - **Breaking: `Splats::All` and `Splats::Unselected`, and `Faces::All` and
@@ -318,7 +322,13 @@ only.
   - `gizmo.set-orientation` takes its axes by name:
     `gizmo.set_orientation(names::orientation::LOCAL)?`.
   - `start-job` returns a `job` handle (`set-sh-rest`, `ask-ended`); formats read their file
-    from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time.
+    from a `source`, a piece at a time; `events.on-event` hears one `app-event` at a time, and
+    gets the document: `fn on_event(event: &AppEvent, doc: Option<&Document>)` in the SDK.
+- **Plugins act on what happens**: `events.on-event` can edit, start jobs, ask the GPU and ask
+  the app, where it could only note an event for a later call. What answers a scene opened is an
+  undo step of its own; what answers an edit joins that edit's step, so one undo takes back
+  both, and is told as no event, so plugins can't answer themselves or each other for good. An
+  undo, a redo, a save or another tool can't be answered with edits.
 - **Layers' settings by name**: a layer's `setting` reads its color adjustment and how it takes
   part in the lighting (`color.hue`, `lighting.captured-light`, ...; the WIT file lists them),
   and `editing.set-layer-setting` sets one, those with one label in a row one undo step. The

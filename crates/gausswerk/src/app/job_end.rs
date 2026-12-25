@@ -37,10 +37,13 @@ impl GausswerkApp {
         }
         let finished = self.jobs.poll(ctx, self.render_state.as_ref())?;
         let mut edited = None;
-        if let Some(named) = finished.edit
-            && self.apply_edit(named)
-        {
-            edited = self.session.document().map(|doc| doc.revision());
+        if let Some(named) = finished.edit {
+            // Undo would take back the edit it answers with it, which the
+            // toast doesn't name.
+            let offers_undo = !named.joins;
+            if self.apply_edit(named) && offers_undo {
+                edited = self.session.document().map(|doc| doc.revision());
+            }
         }
         if let Some(hand_back) = finished.hand_back {
             hand_back();

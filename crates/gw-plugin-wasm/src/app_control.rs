@@ -13,6 +13,7 @@ use gw_plugin_api::{
 use crate::bindings::gausswerk::plugin::app_control::Host;
 use crate::bindings::gausswerk::plugin::host::SettingValue;
 use crate::bindings::gausswerk::plugin::types::{FaceSet, ObjectRef, Quaternion};
+use crate::cause::Cause;
 use crate::edit::checks::rotation_from;
 use crate::engine::{HostResult, Resource, Store};
 use crate::host::{Doc as _, State, with_document};
@@ -232,6 +233,11 @@ impl Host for State {
     }
 
     fn set_tool(&mut self, id: Option<String>) -> HostResult {
+        if self.seen.cause == Cause::Tool {
+            return Ok(Err(
+                "`tool-changed` can't be answered with `set-tool`".into()
+            ));
+        }
         let id = id.map(|id| self.full_id(id));
         Ok(self.app.push(Request::SetTool(id)))
     }
@@ -334,6 +340,13 @@ pub(crate) fn commit_transform(
 ) -> Result<(), String> {
     state.edit.check_open()?;
     state.edit.check_made("commit-transform")?;
+    if state.seen.cause.joins() {
+        return Err(concat!(
+            "`commit-transform` can't answer an edit: ",
+            "`move-selection` and `set-layer-transform` can"
+        )
+        .into());
+    }
     let finite = delta.iter().all(|v| v.is_finite());
     if delta.len() != 16 || !finite {
         return Err("a transform that isn't 16 finite numbers".into());

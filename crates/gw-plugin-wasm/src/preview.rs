@@ -107,6 +107,7 @@ impl Previews {
                 label: String::new(),
                 edit: Edit::Batch(Vec::new()),
                 replaces: Some(key),
+                joins: false,
             });
         }
         let nothing = matches!(&what, What::Edits(edits) if edits.is_empty());

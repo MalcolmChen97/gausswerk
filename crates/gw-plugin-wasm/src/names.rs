@@ -322,7 +322,7 @@ fn made_sets() -> Vec<Set> {
         (
             "event",
             "What happened in the app: `app-event.kind`.",
-            plain(crate::instance::event_kinds()),
+            plain(crate::instance::event_calls::event_kinds()),
         ),
         (
             "job-end",

@@ -1738,8 +1738,8 @@ interface jobs {
 
 // Edits to the document, asked for during the calls that may edit:
 // `menus.run-menu-item`, `panels.update`, `sections.reset`,
-// `sections.handle-moved`, `commands.run-action`, `answering.answered`,
-// `jobs.run-job`, and a tool's `input`, `picked`, `gizmo-moved`, `hits`,
+// `sections.handle-moved`, `commands.run-action`, `events.on-event` (which
+// says after what), `answering.answered`, `jobs.run-job`, and a tool's `input`, `picked`, `gizmo-moved`, `hits`,
 // `command`, `deactivate` and `set-option`.
 //
 // Each edit is one undoable step named `label`, made once the call returns,
@@ -2705,15 +2705,35 @@ interface commands {
 
 // What happened in the app, told to the plugin whether or not its panels
 // are shown or its tools active: for dropping what it keeps about a
-// document once another is opened, say.
+// document once another is opened, say, or for answering each edit with one
+// of its own.
 interface events {
-    use host.{app-event};
+    use host.{app-event, document};
 
-    // One thing that happened, called for each, oldest first, at the start
-    // of a frame after something did. Nothing can be asked of the app here
-    // (no edits, no jobs): note what's needed, and act on it in the next
-    // call that can. An error is logged.
-    on-event: func(event: borrow<app-event>) -> result<_, string>;
+    // One thing that happened, called for each, oldest first, within a frame
+    // or two of it. `doc` is the document as it is by then, which more may
+    // have happened to; none if none is open, and then nothing can be asked
+    // of the app.
+    //
+    // It may ask for what `answering.answered` may (jobs, GPU work, the app),
+    // and for edits by what happened, here and in what comes of what's asked
+    // (the job, `answered`):
+    //
+    // - After "opened", each edit is an undo step of its own.
+    // - After "edited", edits join the step of the edit they answer, whatever
+    //   their labels: undone, redone and replaced (`replace-step`) with it.
+    //   They aren't told as events, to this plugin or another, so none can
+    //   answer itself for good; a panel showing the document is asked for
+    //   its view again as after any edit. They're dropped if that edit is
+    //   undone before they're made. `replace-step` and `commit-transform`
+    //   fail.
+    // - After anything else, edits fail: they'd lose what there is to redo,
+    //   say. After "tool-changed", `app-control.set-tool` does too.
+    //
+    // It's told of every edit, a slider's as it's dragged too, so keep it
+    // short, or leave the work to a job. File dialogs and previews can't be
+    // opened. An error is logged, and what was asked is dropped.
+    on-event: func(event: borrow<app-event>, doc: option<borrow<document>>) -> result<_, string>;
 }
 
 // The smallest plugin: menu items, which may select splats and tell the

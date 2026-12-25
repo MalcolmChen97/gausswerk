@@ -12,7 +12,7 @@ use gw_core::faces::{self, FaceFlag, FaceHits, FaceStroke, PlacedPrimitive};
 use gw_core::mesh::Id;
 use gw_core::paint::{self, PaintPreview, StampCells};
 use gw_core::soft::SoftField;
-use gw_core::{Document, Edit, Faces, SelectionMode, SelectionShape, Splats};
+use gw_core::{Document, Edit, Faces, Named, SelectionMode, SelectionShape, Splats};
 use gw_plugin_api::{Answer, Asker, RequestId, SelectionStep, StepKey, StrokeResult, StrokeUse};
 use gw_render::{Falloff, FinishedStroke, HighlightFaces, SelectionRequest};
 
@@ -110,6 +110,8 @@ pub(super) struct PendingSelection {
     /// ([`SelectionStep::live`]).
     pub(super) live: bool,
     pub(super) amend: Option<StepKey>,
+    /// [`SelectionStep::joins`].
+    pub(super) joins: bool,
     /// Its last step was sent: the hits are being read back.
     pub(super) finished: bool,
     /// It selects by a filter, of attributes or a shader's, rather than by
@@ -251,6 +253,7 @@ impl GausswerkApp {
                 paint,
                 live: false,
                 amend: step.amend,
+                joins: step.joins,
                 finished: false,
                 filter,
                 asked: false,
@@ -394,8 +397,14 @@ impl GausswerkApp {
                 }
                 if edits.is_empty() {
                     false
-                } else if self.can_edit() {
-                    self.edit(&*pending.label, Edit::Batch(edits))
+                } else if self.can_edit()
+                    && let Some(doc) = self.session.document()
+                {
+                    let named = Named {
+                        joins: pending.joins,
+                        ..Named::new(&*pending.label, Edit::Batch(edits), doc)
+                    };
+                    self.apply_edit(named)
                 } else {
                     self.refused_edit();
                     false

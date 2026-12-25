@@ -223,6 +223,33 @@ fn select_contents_of_mesh_and_splat_layers() {
 
 /// A plugin's WGSL that doesn't compile selects nothing, and a notice
 /// says why (rather than wgpu taking the app down).
+/// A selection the GPU makes in answer to an edit joins its undo step.
+#[test]
+fn a_selection_by_a_shader_can_join_the_last_step() {
+    let mut harness = or_skip!(harness());
+    let filter = gw_core::ShaderFilter {
+        source: "fn keep(i: u32) -> bool { return true; }".into(),
+        params: Vec::new(),
+    };
+    let app = harness.state_mut();
+    let units = Edit::SetUnits {
+        per_meter: Some(2.0),
+    };
+    assert!(app.edit("Set Units", units));
+    let steps = app.session.history().done_names().count();
+    let shape = SelectionShape::Shader(Arc::new(filter));
+    app.frame_actions
+        .push(ToolAction::Select(gw_plugin_api::SelectionStep {
+            joins: true,
+            ..gw_plugin_api::SelectionStep::new(shape)
+        }));
+    settle(&mut harness);
+    assert!(selected(&harness) > 0);
+    let history = harness.state().session.history();
+    assert_eq!(history.done_names().count(), steps);
+    assert_eq!(history.undo_name(), Some("Set Units"));
+}
+
 #[test]
 fn a_shader_filter_that_does_not_compile_selects_nothing() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
@@ -243,6 +270,7 @@ fn a_shader_filter_that_does_not_compile_selects_nothing() {
             purpose: StrokeUse::Select,
             label: Some("Broken".into()),
             amend: None,
+            joins: false,
             live: false,
         }));
     settle(&mut harness);

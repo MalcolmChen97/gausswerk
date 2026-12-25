@@ -5,7 +5,7 @@
 use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::gw_core::{Base, Document};
 
-use super::{CallError, Instance, NO_TOOLS, Running, ToolCall, discard, lending, marks_of};
+use super::{CallError, Instance, NO_TOOLS, On, Running, ToolCall, discard, lending, marks_of};
 use crate::allowing_tool;
 use crate::answer::{Caller, Pending, Reply};
 use crate::bindings::exports::gausswerk::plugin::tools;
@@ -93,7 +93,7 @@ impl Instance {
         let deliver = move |answer: Result<crate::tool::ToolAnswer, CallError>| {
             deliver(answer.unwrap_or_else(|e| Err(e.to_string())))
         };
-        self.call(ticks, true, f, deliver);
+        self.call(ticks, On::Document, f, deliver);
         pending
     }
 
@@ -294,6 +294,6 @@ impl Instance {
         let deliver = move |reply: Result<Result<Reply, String>, CallError>| {
             deliver(reply.and_then(|r| r.map_err(CallError::Plugin)))
         };
-        self.call(self.ticks, true, call, deliver);
+        self.call(self.ticks, On::Document, call, deliver);
     }
 }

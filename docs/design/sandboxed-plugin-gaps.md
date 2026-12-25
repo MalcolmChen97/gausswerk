@@ -121,18 +121,12 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### General as proposed
 
-1. **Acting on what happened**: `events.on-event` can only note an event, so a plugin acts on it
-   at its next menu item, panel or tool call, where one compiled in has `FrameHook::frame`. One
-   that does something to every file opened can't be written. A new exported interface,
-   called with the document after `on-event`, that may edit and start jobs as `answered` does.
-   An edit made there is an event too: the plugin mustn't hear its own, or it could go on forever.
-   Additive. Users: none built in.
-2. **The environment map**: its pixels read, and one set (`set-environment`) from a name, a
+1. **The environment map**: its pixels read, and one set (`set-environment`) from a name, a
    size and linear pixels, added in chunks as a `cloud-builder`'s splats are. Additive. User:
    lighting, whose Capture from splats has the rest of what it needs in `requests.ask-views`.
-3. **Views of the whole scene** (`ViewOutput::Shown`): another name for `ask-views` to draw as,
+2. **Views of the whole scene** (`ViewOutput::Shown`): another name for `ask-views` to draw as,
    and a reader of `drawn-views` for its 8-bit pixels. Additive. User: output's Render Image.
-4. **What formats leave out**: splats placed among a mesh file's meshes (`MeshFile::splats`), which a
+3. **What formats leave out**: splats placed among a mesh file's meshes (`MeshFile::splats`), which a
    `mesh-builder` would take as a `cloud-builder` with a name and a transform; tangents, as
    functions of their own beside the `vertices` record, which can't gain a field; and the 3D
    filter (`SplatCloud::filter_3d`), read and written beside the `splats` record likewise.
@@ -153,6 +147,11 @@ the plugin calling in rather than returning records), before adding a seam:
 
 ### Later
 
+- What `on-event` refuses, if a plugin needs it: edits after a save or another tool, and
+  `commit-transform` after an edit. Allowing more is additive.
+- An edit that answers another is told to no plugin, so one that mirrors the document in state
+  of its own finds out by `document.revision` at its next call. A kind of event that can't be
+  answered with edits would tell it. Additive.
 - Answers made on an older document adjusted (a tool's stroke lands where it was meant),
   not only re-applied.
 - Files dropped or picked together on the web: a format's `resolver` has none of them there,
@@ -203,7 +202,6 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-Acting on what happened (under "General as proposed"): it stops a whole kind of plugin, not one
-port. Then the environment map: with it Lighting's Capture from splats can be
+The environment map (under "General as proposed"): with it Lighting's Capture from splats can be
 written against the contract, on the views `requests.ask-views` draws. After that, views of the whole
 scene, the first of what Output waits for.

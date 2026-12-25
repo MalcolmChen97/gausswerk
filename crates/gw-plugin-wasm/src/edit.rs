@@ -629,6 +629,7 @@ pub(crate) fn together(name: &str, mut edits: Vec<Labeled>) -> Option<Labeled> {
     Some(Labeled {
         label: name.into(),
         replaces: edits.iter().find_map(|e| e.replaces),
+        joins: edits.iter().any(|e| e.joins),
         edit: Edit::Batch(edits.into_iter().map(|e| e.edit).collect()),
     })
 }

@@ -389,10 +389,12 @@ pub trait Plugin {
 
     /// Something happened in the app ([`AppEvent::happened`] says what),
     /// whether or not the plugin's panels are shown or its tools active.
-    /// Nothing can be asked of the app here but changes through kept
-    /// handles: note what's needed and act on it in the next call that can.
-    fn on_event(event: &AppEvent) -> Result<(), String> {
-        let _ = event;
+    /// `doc` is the document, if one is open. After `Opened` and `Edited`
+    /// it may edit: what answers an edit joins its undo step, and is told as
+    /// no event. After anything it may start jobs and ask the GPU and the
+    /// app. Told of every edit, so keep it short.
+    fn on_event(event: &AppEvent, doc: Option<&Document>) -> Result<(), String> {
+        let _ = (event, doc);
         Ok(())
     }
 
@@ -828,8 +830,8 @@ macro_rules! export {
             }
 
             impl e::events::Guest for Exports {
-                fn on_event(event: &AppEvent) -> Result<(), String> {
-                    <P as Plugin>::on_event(event)
+                fn on_event(event: &AppEvent, doc: Option<&Document>) -> Result<(), String> {
+                    <P as Plugin>::on_event(event, doc)
                 }
             }
 

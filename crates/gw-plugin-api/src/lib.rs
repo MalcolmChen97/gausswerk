@@ -159,7 +159,9 @@ pub enum AppEvent {
     Opened { name: String },
     /// The scene was closed: there's no document now.
     Closed,
-    /// An edit was made, named as the History panel names it.
+    /// An edit was made, named as the History panel names it. One in answer
+    /// to it joins its step ([`gw_core::Named::joins`]), and isn't told as
+    /// an event itself.
     Edited { name: String },
     /// The edit named `name` was undone.
     Undone { name: String },

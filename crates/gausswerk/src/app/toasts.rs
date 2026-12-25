@@ -198,6 +198,18 @@ impl Toasts {
         self.list.iter().map(|t| t.message.text.as_str()).collect()
     }
 
+    /// An edit joined the step that left the document at revision `before`
+    /// (now `after`): the toast offering to undo it still does.
+    pub(super) fn follow(&mut self, before: u64, after: u64) {
+        for toast in &mut self.list {
+            if let Some(Offer::Undo(made)) = &mut toast.offer
+                && *made == before
+            {
+                *made = after;
+            }
+        }
+    }
+
     /// Draws them stacked up from `anchor` (their bottom center) in `rect`,
     /// newest at the bottom, and counts their time down. `revision` is the
     /// document's now: a toast still offers to undo its edit if it's the

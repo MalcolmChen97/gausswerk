@@ -59,6 +59,37 @@ fn edits_are_undone_and_told() {
     );
 }
 
+/// An edit in answer to another joins its step: it's told as no event, and a
+/// step made again with its key takes back both.
+#[test]
+fn an_edit_that_joins_a_step_is_replaced_with_it_and_not_told() {
+    let mut session = session(4);
+    session.events.clear();
+    let key = StepKey::new();
+    let answer = |session: &Session| Named {
+        joins: true,
+        ..Named::new(
+            "Answer",
+            Edit::SetUnits {
+                per_meter: Some(2.0),
+            },
+            session.document().unwrap(),
+        )
+    };
+    for _ in 0..2 {
+        let named = select_all(&session);
+        assert_eq!(session.replace(key, named), Ok(true));
+        assert_eq!(session.history().done_names().count(), 1);
+        let named = answer(&session);
+        assert_eq!(session.apply(named), Ok(true));
+    }
+    let told = |e: &AppEvent| matches!(e, AppEvent::Edited { name } if name == "Answer");
+    assert!(!session.events.iter().any(told));
+    assert!(session.undo());
+    let doc = session.document().unwrap();
+    assert_eq!((doc.selected_count(), doc.units_per_meter()), (0, None));
+}
+
 #[test]
 fn nothing_changes_while_the_document_is_shared() {
     let mut session = session(4);

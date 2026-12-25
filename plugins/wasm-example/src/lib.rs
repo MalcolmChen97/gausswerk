@@ -27,6 +27,7 @@
 //! | `point_files.rs` | Add Point Files…, Add Folder of Points…, Save Selection as Points… | file dialogs (`ask-files`, `ask-folder`, `ask-save`), whose answer is given to a job (`job.give`, `given`); a folder read with those under it (`picked-files`), a file saved (`save-target`) |
 //! | `seen_points.rs` | Add Points Seen from Here | views of the splats the app draws from the plugin's own camera, in depth and in color (`view-request`, `ask-views`), given to a job (`job.give-views`) |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
+//! | `tidy.rs` | Keep Faint Splats Out | an event answered (`events.on-event`): each edit followed by one of the plugin's, in the same undo step |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
 //! Build it with
@@ -65,6 +66,7 @@ mod point_files;
 mod points;
 mod scene;
 mod seen_points;
+mod tidy;
 mod tools;
 
 /// The 0th spherical harmonic: base color = 0.5 + C0 · DC.
@@ -324,15 +326,17 @@ impl Plugin for Example {
             "add-points" => point_files::add_job(progress),
             "save-points" => point_files::save_job(doc),
             "seen-points" => seen_points::run_job(&input, progress),
-            "endless" | "gpu" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
+            "endless" | "gpu" | "answer" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
             _ => Err(format!("no job {job}")),
         }
     }
 
-    fn on_event(event: &AppEvent) -> Result<(), String> {
+    fn on_event(event: &AppEvent, doc: Option<&Document>) -> Result<(), String> {
         let happened = event.happened();
         opacity_filter::hear(&happened);
         menu::hear(&happened);
+        misbehave::hear(doc)?;
+        tidy::hear(&happened, doc)?;
         scene::hear(happened);
         Ok(())
     }

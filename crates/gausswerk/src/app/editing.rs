@@ -14,7 +14,12 @@ impl GausswerkApp {
     /// Returns whether it changed the document.
     pub(super) fn apply_edit(&mut self, named: Named) -> bool {
         let name = named.name.clone();
+        let revision = |app: &Self| app.session.document().map(|doc| doc.revision());
+        let joined = revision(self).filter(|_| named.joins);
         let made = self.session.apply(named);
+        if let (Some(before), Some(after)) = (joined, revision(self)) {
+            self.toasts.follow(before, after);
+        }
         self.report_edit(&name, made)
     }
 

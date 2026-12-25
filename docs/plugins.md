@@ -474,7 +474,15 @@ edit's name, as the History panel shows it), `Saved { path }` (as a project) or
 `replaces_document()` and `changes_document()` group them. There's no context in
 `on_events`: note what you need, and act on it in your next `frame`, or in the `ui`,
 `update` or `run` of a tool, panel or menu item the plugin hands the same note when it
-registers both (an `Rc<RefCell<..>>`). Dropping what you keep about a document once it's replaced is the usual use;
+registers both (an `Rc<RefCell<..>>`).
+
+An edit made in answer to `Edited` should join the step it answers: ask for it with
+`ctx.edit_named(Named { joins: true, ..Named::new(name, edit, doc) })`, or set `joins` in a
+`SelectionStep` or a `JobOutput`. It's then undone, redone and replaced with that step, is
+dropped if that was undone meanwhile, and isn't told as an event, so two plugins can't
+answer each other for good. Don't answer `Undone` and `Redone` with edits: they'd lose what
+there is to redo.
+ Dropping what you keep about a document once it's replaced is the usual use;
 for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
 ### File formats
@@ -1273,8 +1281,13 @@ ones, or a layer's.
   ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`), and `show-panel` a panel's. A plugin that exports `events` hears what happens (`on-event`, once for each: a
   scene opened or closed, an edit made, undone or redone, a save, another tool), each an
   `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
-  `AppEvent::happened` saying what it is. It can't ask the app for anything there but
-  changes through kept handles, as Show Hidden Layers is greyed again when a scene closes.
+  `AppEvent::happened` saying what it is. It gets the document too, if one is open, and may
+  start jobs, ask the GPU and ask the app there as in `answered` (not for file dialogs or
+  previews). After `opened` its edits are undo steps of their own; after `edited` they join the
+  step they answer (`tidy.rs`, which keeps faint splats out of every selection), are undone with
+  it and are told as no event, so no plugin answers itself; after anything else they fail, and
+  after `tool-changed` so does `set-tool`. The same goes for the job or the `answered` that comes
+  of it. It's called for every edit, a dragged slider's too, so keep it short.
 - **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events (`input`)
   rather than frames, and answers by calling the app: a selection stroke (`stroke`, whose
   `stroke-step` can instead hand its hits to the tool, or preview them, as the Erase Brush

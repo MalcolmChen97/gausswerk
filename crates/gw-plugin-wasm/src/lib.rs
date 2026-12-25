@@ -88,6 +88,7 @@ mod cache;
 #[cfg(wcmp)]
 mod call;
 mod calls;
+mod cause;
 mod cloud_builder;
 mod edit;
 mod engine;
@@ -279,6 +280,8 @@ pub enum Action {
         label: String,
         /// The key of the `replace-step` it is.
         replaces: Option<u64>,
+        /// It answers an edit, and joins its undo step.
+        joins: bool,
     },
     /// None draws the splats as they are again.
     SetSplatColors(Option<Shader>),
@@ -296,7 +299,7 @@ impl Action {
     fn only_shows(&self) -> bool {
         matches!(
             self,
-            Self::SetSplatColors(_) | Self::SetFaceTint(_) | Self::Status(_)
+            Self::SetSplatColors(_) | Self::SetFaceTint(_) | Self::Status(_) | Self::Warn(_)
         )
     }
 }
@@ -646,7 +649,7 @@ impl MenuItem for WasmMenuItem {
 /// them.
 macro_rules! asking_calls {
     () => {
-        "`run-menu-item`, `update`, a command's `run-action`, `answered`"
+        "`run-menu-item`, `update`, a command's `run-action`, `on-event`, `answered`"
     };
 }
 pub(crate) use asking_calls;
@@ -659,7 +662,7 @@ macro_rules! tool_calls {
 }
 pub(crate) use tool_calls;
 
-/// Calls `f` (`run-menu-item`, a panel's `update` or `answered`) with
+/// Calls `f` (`run-menu-item`, a panel's `update`, `on-event` or `answered`) with
 /// `start-job`, edits and requests of the GPU allowed.
 fn allowing<R>(
     store: &mut Store<State>,
