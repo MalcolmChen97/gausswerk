@@ -169,8 +169,8 @@ pub(crate) struct State {
     pub ui: crate::widget::Building,
     /// The camera, input and painter lent (see `viewport.rs`).
     pub view: crate::viewport::Lent,
-    /// The file a format's read is lent (see `format.rs`).
-    pub source: Option<crate::format::Source>,
+    /// How many of the picked files the plugin has open (see `files.rs`).
+    pub open_files: usize,
     /// The app event lent to `on-event`.
     pub event: Option<(String, Option<String>)>,
     /// What the app says about the scene during the call (see [`Lent`]).

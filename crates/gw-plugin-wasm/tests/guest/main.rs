@@ -40,6 +40,7 @@ use gw_plugin_wasm::{
 mod cache;
 mod clipboard;
 mod contract;
+mod dialogs;
 mod edits;
 mod face_tint;
 mod formats;

@@ -17,7 +17,11 @@ impl Instance {
         let id = id.to_owned();
         let call = move |Running { store, menus, .. }: &mut Running, doc| {
             let menus = menus.as_ref().expect("only menus' plugins have menu items");
-            let run = |store: &mut _| crate::engine::now(menus.call_run_menu_item(store, &id, doc));
+            let run = |store: &mut _| {
+                crate::requests::by_the_user(store, |store| {
+                    crate::engine::now(menus.call_run_menu_item(store, &id, doc))
+                })
+            };
             store.data_mut().app.pasted = pasted;
             let ran = match view_only {
                 true => allowing_shows(store, run),

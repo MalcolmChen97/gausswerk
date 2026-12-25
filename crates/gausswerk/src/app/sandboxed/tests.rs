@@ -344,8 +344,11 @@ fn an_update_asking_for_more_is_asked_about_and_a_refusal_kept() {
     let mut harness = dialog(plugins);
     harness.run_steps(2);
     harness.get_by_label("Updated from 0.0.9 to 0.1.0 since you allowed it.");
-    // Edit, Jobs and Files are new.
-    assert_eq!(harness.query_all_by_label("(new)").count(), 3);
+    // All but Scene are new.
+    assert_eq!(
+        harness.query_all_by_label("(new)").count(),
+        Right::ALL.len() - 1
+    );
     assert!(click(&mut harness, "Don't allow", &mut approvals).is_none());
     let approval = &approvals[ID];
     assert_eq!(approval.allowed, set(&["scene"]), "kept");

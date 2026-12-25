@@ -114,7 +114,7 @@ pub(crate) fn new_state(name: &str, id: &str, limits: Limits, jobs: bool) -> Sta
         registry: Default::default(),
         ui: Default::default(),
         view: Default::default(),
-        source: None,
+        open_files: 0,
         event: None,
         seen: Seen::default(),
     }
@@ -493,7 +493,9 @@ impl Instance {
                 |store| {
                     allowing(store, |store| {
                         let event = Resource::new_borrow(0);
-                        crate::engine::now(panels.call_update(store, &panel, event, doc))
+                        crate::requests::by_the_user(store, |store| {
+                            crate::engine::now(panels.call_update(store, &panel, event, doc))
+                        })
                     })
                 },
             )

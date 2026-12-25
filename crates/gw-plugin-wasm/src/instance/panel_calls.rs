@@ -92,7 +92,9 @@ impl Instance {
                 return Ok(Err("the plugin doesn't export `commands`".into()));
             };
             allowing(store, |store| {
-                crate::engine::now(commands.call_run_action(store, &id, doc))
+                crate::requests::by_the_user(store, |store| {
+                    crate::engine::now(commands.call_run_action(store, &id, doc))
+                })
             })
         };
         self.set_run(from, RunState::Working);

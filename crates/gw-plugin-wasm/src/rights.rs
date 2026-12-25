@@ -10,7 +10,7 @@
 //! out the rest of the world), but an interface whose types its exports
 //! use is imported for those alone: every mesh format imports `files`, for
 //! the `resolver` its `read-mesh` is lent, and every job `job-control`, for
-//! `progress`. So rights go by the functions imported, not the interfaces.
+//! `progress` (and with it `files`, for what a job may be given). So rights go by the functions imported, not the interfaces.
 //! A function that both reads and writes, or an interface whose functions
 //! can't be told apart by what they do, gets one right covering all of it.
 
@@ -33,10 +33,20 @@ pub enum Right {
     Jobs,
     /// Read the files next to a file it opens: `files`' `resolve`.
     Files,
+    /// Ask the user for files and folders to read and for where to save
+    /// files, and read and write those: `requests`' `ask-files`, `ask-folder`
+    /// and `ask-save`.
+    Dialogs,
 }
 
 impl Right {
-    pub const ALL: [Right; 4] = [Right::Scene, Right::Edit, Right::Jobs, Right::Files];
+    pub const ALL: [Right; 5] = [
+        Right::Scene,
+        Right::Edit,
+        Right::Jobs,
+        Right::Files,
+        Right::Dialogs,
+    ];
 
     /// A name that stays the same between versions, to store approvals by.
     pub fn key(self) -> &'static str {
@@ -45,6 +55,7 @@ impl Right {
             Right::Edit => "edit",
             Right::Jobs => "jobs",
             Right::Files => "files",
+            Right::Dialogs => "dialogs",
         }
     }
 
@@ -72,6 +83,10 @@ impl Right {
                 "Read the files next to a file opened with its formats (in that file's folder \
                  and the folders under it)"
             }
+            Right::Dialogs => {
+                "Ask you for files and folders to read, and where to save files (only what \
+                 you pick)"
+            }
         }
     }
 
@@ -82,9 +97,16 @@ impl Right {
             ("editing", _) => Some(Right::Edit),
             // A job reporting its progress or handing back its result: it
             // only runs once started.
-            ("job-control", "[method]progress.report" | "hand-back" | "warn") => None,
+            (
+                "job-control",
+                "[method]progress.report" | "hand-back" | "warn" | "given" | "given-target",
+            ) => None,
             ("job-control", _) => Some(Right::Jobs),
-            ("files", _) => Some(Right::Files),
+            ("files", "[method]resolver.resolve") => Some(Right::Files),
+            // What the user picked, or a file to save where they said: only
+            // the dialogs give the plugin either.
+            ("files", _) => None,
+            ("requests", "ask-files" | "ask-folder" | "ask-save") => Some(Right::Dialogs),
             // Reads of the scene (`host`; `tool-control`'s picks of the
             // surface under the pointer, previews and gizmo), and what the
             // user could do as easily and undo or redo (`app-control`'s
@@ -203,6 +225,18 @@ mod tests {
             rights(files, &["[method]resolver.resolve"]),
             with(Right::Files)
         );
+        // Dialogs, but not what's read of what they gave.
+        let requests = "gausswerk:plugin/requests@0.3.0";
+        for function in ["ask-files", "ask-folder", "ask-save"] {
+            assert_eq!(
+                rights(requests, &[function]),
+                with(Right::Dialogs),
+                "{function}"
+            );
+        }
+        assert_eq!(rights(requests, &["ask-hits"]), BTreeSet::from(SCENE));
+        let picked = ["[method]picked-files.open", "save"];
+        assert_eq!(rights(files, &picked), BTreeSet::from(SCENE));
         // Without a version too.
         let files = "gausswerk:plugin/files";
         assert_eq!(

@@ -158,7 +158,7 @@ pub(crate) fn push_line(text: &mut String, position: [f32; 3], dc: [f32; 3]) {
 /// Parses the file a line at a time as it's read, handing the host a chunk
 /// of splats at a time: neither the file nor the cloud is held here. The lists
 /// it includes are fetched from `files`, if there are any to follow.
-fn read_points(
+pub(crate) fn read_points(
     file: impl BufRead,
     out: &CloudBuilder,
     files: Option<&Resolver>,

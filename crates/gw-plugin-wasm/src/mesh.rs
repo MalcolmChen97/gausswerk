@@ -181,17 +181,17 @@ pub(crate) fn read_mesh_with(
 ) -> HostResult<MeshFile> {
     let state = store.data_mut();
     state.files = Files::new(path, room);
-    state.source = Some(crate::format::Source {
+    let lent = state.table.push(crate::format::Source::Lent {
         name: file_name(path),
         data,
-    });
+    })?;
     let builder = Builder::reading(&state.builders);
     let builder = state.table.push(builder)?;
-    let (source, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let (source, files) = (Resource::new_borrow(lent.rep()), Resource::new_borrow(0));
     let out = Resource::new_borrow(builder.rep());
     let result = engine::now(guest.call_read_mesh(&mut *store, id, source, out, files));
     let state = store.data_mut();
-    state.source = None;
+    state.table.delete(lent)?;
     let builder = state.table.delete(builder)?;
     Ok(result?.map(|()| builder.finish()))
 }

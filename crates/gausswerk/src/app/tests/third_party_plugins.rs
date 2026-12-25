@@ -924,10 +924,7 @@ fn a_sandboxed_plugins_mesh_format_imports_a_mesh_with_its_files() {
     finish_files(&mut harness);
     std::fs::remove_dir_all(&root).ok();
     let status = &harness.state().toasts.status;
-    assert!(
-        status.contains("`..` leads out of the file's folder"),
-        "{status}"
-    );
+    assert!(status.contains("`..` leads out of the folder"), "{status}");
     assert_eq!(
         doc(&harness).layers()[0].mesh_scene().unwrap().nodes.len(),
         2
@@ -1067,6 +1064,53 @@ fn a_sandboxed_plugins_job_ends_in_a_gpu_selection_in_the_app() {
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     assert_eq!(doc(&harness).selected_count(), 0);
+}
+
+/// A sandboxed plugin adds the point lists in a folder the user picks, those
+/// deep in it too, and saves the selection where they say, each in a job.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_plugin_reads_and_saves_what_the_user_picks_in_the_app() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    register_wasm_example(harness.state_mut(), component);
+    let dir = temp_path("sandbox-picks");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("rooms/attic")).unwrap();
+    std::fs::write(dir.join("rooms/hall.xyz"), "1 0 0\n").unwrap();
+    std::fs::write(dir.join("rooms/attic/box.xyz"), "2 0 0\n3 0 0\n").unwrap();
+    let saved = dir.join("saved.xyz");
+    let (folder, to) = (dir.join("rooms"), saved.clone());
+    let pickers = &mut harness.state_mut().pickers;
+    pickers.folder = Box::new(move |_| Some(folder.clone()));
+    pickers.save = Box::new(move |_, _| Some(to.clone()));
+    harness.step();
+
+    harness.state_mut().run_menu_item("Add Folder of Points…");
+    // The frames that send the call, ask for the dialog, hand its answer over
+    // and start the job.
+    step_answered(&mut harness, 5);
+    finish_job(&mut harness);
+    settle(&mut harness);
+    assert_eq!(harness.state().toasts.status, "2 point lists added");
+    let layers = doc(&harness).layers();
+    assert_eq!(layers.len(), 2);
+    assert_eq!(layers[1].name, "rooms");
+    assert_eq!(doc(&harness).splats().len(), 10_003);
+
+    // The new layer's splats are selected.
+    harness
+        .state_mut()
+        .run_menu_item("Save Selection as Points…");
+    step_answered(&mut harness, 5);
+    finish_job(&mut harness);
+    settle(&mut harness);
+    let text = std::fs::read_to_string(&saved).unwrap();
+    let points: Vec<_> = text.lines().map(|line| &line[..5]).collect();
+    assert_eq!(points, ["1 0 0", "2 0 0", "3 0 0"]);
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// A sandboxed plugin's tools in the real app: the Erase Brush's strokes

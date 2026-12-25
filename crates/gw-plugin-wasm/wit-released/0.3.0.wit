@@ -1188,8 +1188,9 @@ interface splat-io {
         sh-rest: list<f32>,
     }
 
-    // The file being read, splat or mesh, read a piece at a time, so the
-    // plugin needn't hold it all.
+    // A file read a piece at a time, so the plugin needn't hold it all: the
+    // one a format reads, splat or mesh, or one the user picked
+    // (`files.picked-files.open`).
     resource source {
         // Its name, without its folder: "scan.xyz"; empty if the app doesn't
         // say.
@@ -1423,10 +1424,14 @@ interface mesh-io {
     }
 }
 
-// The files a file refers to (an OBJ's materials, a glTF's buffers and
-// textures, the pictures beside a splat format's `meta.json`), for a format
-// to fetch while it reads.
+// Files besides the one a format reads: those it refers to (an OBJ's
+// materials, a glTF's buffers and textures, the pictures beside a splat
+// format's `meta.json`), for the format to fetch while it reads, and those the
+// user picked in a dialog the plugin asked for (`requests.ask-files`,
+// `ask-folder`, `ask-save`).
 interface files {
+    use splat-io.{source};
+
     // Lent to a format's read for that call.
     //
     // Only files in the folder of the file being read, or in folders under
@@ -1441,6 +1446,44 @@ interface files {
         // The file at `path`, or why not.
         resolve: func(path: string) -> result<list<u8>, string>;
     }
+
+    // What the user picked to read: a folder with everything under it, or
+    // files (`requests.picked`). Kept, it's there in later calls, for as long
+    // as the app runs; a job is given it with `job-control.job.give`. Where it
+    // is on the disk isn't told.
+    //
+    // Paths are relative to it, with `/` (or `\`) between folders, to any
+    // depth: "images/left/0001.jpg". A picked file's is its name. As a
+    // `resolver`'s, they can't lead out of it, by `..` or by a link.
+    resource picked-files {
+        // The folder's name, or the first file's: "house", for messages.
+        name: func() -> string;
+        // The names of the files directly in `folder`, in order; "" is the
+        // top. Fails if there's no such folder.
+        files: func(folder: string) -> result<list<string>, string>;
+        // The names of the folders directly in `folder`, in order, to list
+        // in turn. Links to folders are left out, so that going through all
+        // of them ends; on the web, so are folders with no files under them.
+        folders: func(folder: string) -> result<list<string>, string>;
+        // Opens the file at `path`, to read a piece at a time. At most 64
+        // are open at once: drop one when it's read.
+        open: func(path: string) -> result<source, string>;
+    }
+
+    // A file to save, where the user picked (`requests.save-to`), written
+    // once: `write` it, then `save`. Dropped without that, it leaves the
+    // file that was there, if any, as it was.
+    resource save-target {
+        // Its name, without its folder: "points.xyz".
+        name: func() -> string;
+        // Adds bytes to its end. The app holds them until `save`; fails past
+        // the host's limit on how much it holds for the plugin.
+        write: func(bytes: list<u8>) -> result<_, string>;
+    }
+
+    // Writes the file: whole, or not at all if this fails, saying why. On the
+    // web, downloads it.
+    save: func(target: save-target) -> result<_, string>;
 }
 
 // Splat and mesh file formats, read, written or both (`registrar.add-format`,
@@ -1480,6 +1523,8 @@ interface formats {
 // that may edit runs, and the app runs it on a worker thread, with its
 // progress shown and a button to cancel it.
 interface job-control {
+    use files.{picked-files, save-target};
+
     // How far a job has got, lent to `run-job`.
     resource progress {
         // The fraction done, 0 to 1, shown with the job.
@@ -1500,6 +1545,14 @@ interface job-control {
         // whoever started it (a menu item, a panel or a tool). Fails if the
         // plugin doesn't export `answering`.
         ask-ended: func() -> result<u64, string>;
+        // Gives the job what the user picked, which it reads as `given(name)`.
+        // The plugin keeps it too. Fails for a second thing of that name, and
+        // for more than 16.
+        give: func(name: string, files: borrow<picked-files>) -> result<_, string>;
+        // Gives the job a file to save, which it writes as
+        // `given-target(name)`. Fails as `give` does, and for one that has
+        // been written to.
+        give-target: func(name: string, target: save-target) -> result<_, string>;
     }
 
     // Asks the app to run job `job` (the plugin's name for it) on `input`
@@ -1525,6 +1578,14 @@ interface job-control {
     // replaces it. Lost if the job fails or is cancelled. Fails outside a
     // job, for a message over 1000 characters and for details over 10000.
     warn: func(message: string, details: option<string>) -> result<_, string>;
+
+    // During `run-job`: the files or folder the job was given as `name`
+    // (`job.give`). Fails if there are none, and outside a job.
+    given: func(name: string) -> result<picked-files, string>;
+    // During `run-job`: the file to save the job was given as `name`
+    // (`job.give-target`), once. Fails as `given` does. A job that's cancelled
+    // before it has saved it leaves no file.
+    given-target: func(name: string) -> result<save-target, string>;
 }
 
 // The jobs a plugin asks for with `start-job`.
@@ -2272,8 +2333,8 @@ interface tool-control {
     redraw: func() -> result<_, string>;
 }
 
-// Work a plugin asks of the GPU, and the ends of its jobs, whose answers
-// come a frame or more later: to `answering.answered`, with the id the
+// Work a plugin asks of the GPU, the ends of its jobs, and what the user picks
+// in a file dialog, whose answers come a frame or more later: to `answering.answered`, with the id the
 // request was given. GPU work is asked for during the calls that may edit
 // (see `editing`) but `run-job`, and made once the call returns (dropped if
 // it fails), on the document as its edits left it; asked for at any other
@@ -2281,6 +2342,7 @@ interface tool-control {
 // is still shown, or the tool that asked still active.
 interface requests {
     use types.{shader};
+    use files.{picked-files, save-target};
 
     // How a job ended.
     variant job-end {
@@ -2318,15 +2380,43 @@ interface requests {
     // to `start + count` of what the job handed back
     // (`job-control.hand-back`; none if it didn't). Fails as `hits` does.
     job-result: func(id: u64, start: u32, count: u32) -> result<list<u8>, string>;
+
+    // Asks the user for files to read, in the app's open dialog, which lists
+    // those with `extensions` (without their dots: "xyz"; none for every
+    // file), called `description` ("Point lists"). With `several` they can
+    // pick more than one. Returns the request's id: `answered` reads what they
+    // picked with `picked`.
+    //
+    // A dialog can be asked for only in the calls the user makes:
+    // `run-menu-item` (but a view-only item's), `panels.update`,
+    // `run-action`, and a tool's `command` and `set-option`; once per call. A
+    // plugin can't ask again in `answered` when they cancel. Fails if the
+    // plugin doesn't export `answering`.
+    ask-files: func(description: string, extensions: list<string>, several: bool) -> result<u64, string>;
+    // Asks the user for a folder to read, in a dialog titled `title` (on the
+    // web, the browser's own title). As `ask-files`.
+    ask-folder: func(title: string) -> result<u64, string>;
+    // Asks the user where to save a file, suggesting `name` ("points.xyz"),
+    // in a dialog that lists those with `extension`, called `description`. As
+    // `ask-files`, but `answered` reads it with `save-to`. On the web nothing
+    // is asked: the file is downloaded once it's saved. A job that makes the
+    // file is started after this is answered, and given it.
+    ask-save: func(name: string, description: string, extension: string) -> result<u64, string>;
+    // During `answered` for request `id`, from `ask-files` or `ask-folder`:
+    // what the user picked, or none if they cancelled. Fails as `hits` does.
+    picked: func(id: u64) -> result<option<picked-files>, string>;
+    // During `answered` for request `id`, from `ask-save`, once: the file to
+    // save, or none if the user cancelled. Fails as `hits` does.
+    save-to: func(id: u64) -> result<option<save-target>, string>;
 }
 
 // The answers to a plugin's requests.
 interface answering {
     use host.{document};
 
-    // The app answered request `id`: GPU work, or the end of a job. Read
-    // the answer with `requests.hits`, `values`, `job-ended` or `job-result`
-    // (only during this call). May edit (see `editing`), and ask for a job
+    // The app answered request `id`: GPU work, the end of a job, or a file
+    // dialog. Read the answer with `requests.hits`, `values`, `job-ended`,
+    // `job-result`, `picked` or `save-to` (only during this call). May edit (see `editing`), and ask for a job
     // and more requests. A plugin that asks nothing never has it called. One
     // function for every kind of answer, which it reads by calling in: a new
     // kind of request is new `requests` functions, and this signature never

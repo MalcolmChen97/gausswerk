@@ -24,6 +24,7 @@
 //! | `faces.rs` | Select Upward Faces, Paint Selected Faces | faces of a mesh by their numbers (`face-set`): their states read, selected and painted in a job |
 //! | `face_tool.rs` | Pick Face | the face of a mesh picked (`surface-pick.face`) and marked (`show-face-tint`) |
 //! | `points.rs` | point lists (.xyz) | a splat format read as a stream, with the lists it includes fetched from its folder, anti-aliasing |
+//! | `point_files.rs` | Add Point Files…, Add Folder of Points…, Save Selection as Points… | file dialogs (`ask-files`, `ask-folder`, `ask-save`), whose answer is given to a job (`job.give`, `given`); a folder read with those under it (`picked-files`), a file saved (`save-target`) |
 //! | `meshes.rs` | ASCII STL, mesh lists | mesh formats found by their first bytes, their axes, files fetched from the list's folder, materials and textures |
 //! | `misbehave.rs` | with the `misbehave` feature | what the host's tests need to see turned away |
 //!
@@ -59,6 +60,7 @@ mod meshes;
 mod misbehave;
 mod notes;
 mod opacity_filter;
+mod point_files;
 mod points;
 mod scene;
 mod tools;
@@ -317,6 +319,8 @@ impl Plugin for Example {
             "face-edits" if cfg!(feature = "misbehave") => faces::face_edits(),
             "describe" => scene::describe(doc),
             "brightest" => menu::select_brightest(doc, progress),
+            "add-points" => point_files::add_job(progress),
+            "save-points" => point_files::save_job(doc),
             "endless" | "gpu" if cfg!(feature = "misbehave") => misbehave::run_job(&job),
             _ => Err(format!("no job {job}")),
         }
@@ -333,6 +337,7 @@ impl Plugin for Example {
     fn answered(id: u64, doc: &Document) -> Result<(), String> {
         (isolated::answered(id))
             .or_else(|| box_select::answered(id))
+            .or_else(|| point_files::answered(id))
             .or_else(|| misbehave::answered(id))
             .unwrap_or_else(|| brightness::answered(id, doc))
     }

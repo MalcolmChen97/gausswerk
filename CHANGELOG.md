@@ -400,6 +400,11 @@ only.
   Escape. A view can have 5000 widgets, up from 1000.
 - Panels' views are asked for again when the active object changes, so a list shows the one
   picked elsewhere.
+- **Files the user picks**: `requests.ask-files`, `ask-folder` and `ask-save` show the app's
+  file dialogs, on the web too. A folder is read with everything under it (`picked-files`; the
+  SDK's `every_file` lists it all), large files a piece at a time, and a `save-target` is written
+  whole or not at all. A job gets what was picked with `job.give` and `give-target`. They have a
+  right of their own (`dialogs`), which the user allows as the others.
 - **Formats found by content**: with `format.set-sniffed`, a plugin looks into a file to say
   whether it's in its format (`formats.sniff`, `sniff-mesh`), where the first bytes don't
   settle it.

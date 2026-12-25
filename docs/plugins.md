@@ -45,7 +45,7 @@ There are two kinds, and both can add tools, panels, menu items, formats, jobs a
 
 The sandbox's contract isn't kept to some kinds of plugin: what a compiled-in plugin can do
 and a sandboxed one can't is a gap to close, unless the sandbox itself is the reason
-(threads, files). `docs/design/sandboxed-plugin-gaps.md` lists the gaps and which come
+(threads, files the user didn't pick). `docs/design/sandboxed-plugin-gaps.md` lists the gaps and which come
 first. If one stops your plugin, open an issue.
 
 ## The shape of a plugin
@@ -1165,6 +1165,20 @@ ones, or a layer's.
   (`isolated.rs`) chains all of it: its job hands back the splats it found, `answered` asks
   the GPU how bright they are and plots that, and its buttons select or delete them by a
   mask.
+- **Files the user picks** (`point_files.rs`): `requests.ask-files` and `ask-folder` show the
+  app's open dialogs, and `ask-save` its save dialog, from a call the user makes (a menu item,
+  a panel's `update`, a command's action, a tool's command or option), once in each. Ask first
+  thing in it: a browser shows a dialog only shortly after a click. The answer comes to
+  `answered`, which reads it with `picked` or `save-to`: none if the user cancelled.
+  A `picked-files` lists a folder at a time, to any depth (`files("images/left")`, `folders`;
+  the SDK's `every_file` goes through them all), and opens a file by its path in it as a
+  `source`, read a piece at a time as a format's is. It never says where on the disk it is.
+  To read more than a little, start a job in `answered` and give it what was picked
+  (`job.give`), which `run-job` gets with `job-control.given`: Add Folder of Points makes one
+  layer of every list under a folder. A `save-target` is written a piece at a time and saved
+  with `files.save`, whole or not at all, in `answered` or in a job given it
+  (`job.give-target`, `given-target`), as Save Selection as Points does. What was picked can be
+  kept while the app runs, not between sessions.
 - **Edits** (`edits.rs`, and the Layers panel's in `layers.rs`): `change-states` (delete, hide, lock, ...), `set-splats`,
   `merge-splats`, `add-layer` and `add-mesh-layer`, `set-plugin-data` (read back with the document's
   `plugin-data`; the app keeps each plugin's keys apart, by its id), a layer's `set-layer-visible`, `-name` and `-transform`,
@@ -1400,10 +1414,11 @@ calls:
 
 | Functions imported | Right shown to the user |
 |---|---|
-| any of `host`, `selecting`, `tool-control`, `app-control` and `requests` | Read the open scene, select splats, color them in the view, show notices, pick tools, panels, the active layer and camera views, and put text on the clipboard (every plugin has this one) |
+| any of `host`, `selecting`, `tool-control`, `app-control` and `requests` (but the file dialogs, below) | Read the open scene, select splats, color them in the view, show notices, pick tools, panels, the active layer and camera views, and put text on the clipboard (every plugin has this one) |
 | any of `editing` | Change the scene: select, delete, hide, lock, move, paint, bend or recolor splats, add, change and remove layers, and keep data in it |
 | `job-control`'s `start-job` (and the `job` it returns) | Run work in the background, without a time limit, on a copy of the splats |
 | `files`' `resolve` | Read the files next to a file opened with its formats |
+| `requests`' `ask-files`, `ask-folder` and `ask-save` | Ask for files and folders to read, and where to save files: only what the user picks |
 | `splat-io`'s and `mesh-io`'s | Nothing more: a format only gets the file the user opens or saves with it |
 | `registry`'s, `widgets`', `viewport`'s and `types`' | Nothing more: what it adds to the app, draws in its own panels and marks, and shaders that only run through the functions above |
 | WASI's (from Rust's std or another language's runtime) | Nothing: the host grants none of it but stderr, the time and random numbers, and a filesystem with no folders |
@@ -1441,7 +1456,7 @@ it:
 - `description` (500 characters), `homepage` (an `http(s)` URL): optional, shown in Help →
   Plugins.
 - `rights`: a reason for some or all of its rights, by key (`scene`, `edit`, `jobs`,
-  `files`; 300 characters each). It explains a right; it can't grant one.
+  `files`, `dialogs`; 300 characters each). It explains a right; it can't grant one.
 
 Unknown fields are skipped; a plugin without a manifest, or with one that's wrong, isn't
 loaded, with why in the log. In Rust,

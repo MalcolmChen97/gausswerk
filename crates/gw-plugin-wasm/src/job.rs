@@ -5,11 +5,12 @@
 //! worker thread, in a fresh instance of the plugin started from its
 //! [`Template`] (on the web, in its side instance, `side.rs`).
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, mpsc};
 
 use gw_plugin_api::gw_core::Snapshot;
 use gw_plugin_api::gw_core::progress::Progress;
-use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, Message};
+use gw_plugin_api::{EditorContext, JobError, JobHandle, JobOutput, Message, PickedFiles};
 #[cfg(not(wcmp))]
 use wasmtime::UpdateDeadline;
 
@@ -17,6 +18,7 @@ use crate::app_control::{MAX_DETAILS, MAX_NOTICE};
 use crate::bindings::gausswerk::plugin::job_control::{Host, HostJob, HostProgress};
 use crate::edit::{self, Labeled};
 use crate::engine::{HostResult, Resource, Store, format_err};
+use crate::files::{Given, Saving};
 use crate::host::State;
 use crate::seen::Seen;
 use crate::{Action, Template, engine, host};
@@ -76,9 +78,28 @@ pub(crate) struct JobRequest {
     /// The id the plugin was given for its end (`ask-job-ended`), if it
     /// asked to hear it.
     pub ended: Option<u64>,
+    /// What it's given of what the user picked, by the plugin's names.
+    given: BTreeMap<String, Given>,
     /// What the app said about the scene in the call that asked for it.
     seen: Seen,
 }
+
+impl JobRequest {
+    /// Keeps `given` for the job as `name`.
+    fn give(&mut self, name: String, given: Given) -> Result<(), String> {
+        if self.given.contains_key(&name) {
+            Err(format!("the job was given something as {name:?} already"))
+        } else if self.given.len() >= MAX_GIVEN {
+            Err(format!("a job is given at most {MAX_GIVEN} things"))
+        } else {
+            self.given.insert(name, given);
+            Ok(())
+        }
+    }
+}
+
+/// The most picks and files to save a job is given.
+const MAX_GIVEN: usize = 16;
 
 /// What a job reads of the document that it has to ask for, as copying it
 /// may take long.
@@ -108,6 +129,8 @@ pub(crate) struct JobState {
     reads: Option<Reads>,
     /// A job's store: the result it handed back (`hand-back`).
     handed: Vec<u8>,
+    /// A job's store: what it was given ([`JobRequest::given`]).
+    given: BTreeMap<String, Given>,
 }
 
 impl JobState {
@@ -119,6 +142,15 @@ impl JobState {
             progress: None,
             reads: None,
             handed: Vec::new(),
+            given: BTreeMap::new(),
+        }
+    }
+
+    /// Why there's nothing given as `name`.
+    fn nothing_given(&self, name: &str) -> String {
+        match self.progress {
+            None => "what a job is given can only be read during `run-job`".into(),
+            Some(_) => format!("the job wasn't given {name:?}, or has taken it"),
         }
     }
 
@@ -160,6 +192,7 @@ impl Host for State {
                 input,
                 reads: Reads::default(),
                 ended: None,
+                given: BTreeMap::new(),
                 seen: self.seen,
             });
             Ok(Resource::new_own(0))
@@ -192,6 +225,31 @@ impl Host for State {
             };
             self.edit.push_action(Action::Warn(message), bytes)
         })
+    }
+
+    fn given(&mut self, name: String) -> HostResult<Resource<PickedFiles>> {
+        let files = match self.job.given.get(&name) {
+            Some(Given::Files(files)) => files.clone(),
+            Some(Given::Target(_)) => {
+                return Ok(Err(format!("{name:?} is a file to save (`given-target`)")));
+            }
+            None => return Ok(Err(self.job.nothing_given(&name))),
+        };
+        Ok(Ok(self.table.push(files)?))
+    }
+
+    fn given_target(&mut self, name: String) -> HostResult<Resource<Saving>> {
+        let target = match self.job.given.get(&name) {
+            Some(Given::Target(target)) => target.clone(),
+            Some(Given::Files(_)) => {
+                return Ok(Err(format!("{name:?} is files to read (`given`)")));
+            }
+            None => return Ok(Err(self.job.nothing_given(&name))),
+        };
+        // Once: two handles would each hold a part of the file.
+        self.job.given.remove(&name);
+        let saving = Saving::new(target, &self.builders);
+        Ok(Ok(self.table.push(saving)?))
     }
 }
 
@@ -232,6 +290,29 @@ impl HostJob for State {
         let id = self.requests.new_id();
         self.asked_job()?.ended = Some(id);
         Ok(Ok(id))
+    }
+
+    fn give(
+        &mut self,
+        _: Resource<AskedJob>,
+        name: String,
+        files: Resource<PickedFiles>,
+    ) -> HostResult {
+        let files = self.table.get(&files)?.clone();
+        Ok(self.asked_job()?.give(name, Given::Files(files)))
+    }
+
+    fn give_target(
+        &mut self,
+        _: Resource<AskedJob>,
+        name: String,
+        target: Resource<Saving>,
+    ) -> HostResult {
+        let target = match self.table.delete(target)?.unwritten() {
+            Ok(target) => target,
+            Err(why) => return Ok(Err(why)),
+        };
+        Ok(self.asked_job()?.give(name, Given::Target(target)))
     }
 
     fn drop(&mut self, _: Resource<AskedJob>) -> engine::Result<()> {
@@ -285,6 +366,7 @@ pub(crate) fn run_on(
     job: &str,
     input: &[u8],
     seen: Seen,
+    given: &BTreeMap<String, Given>,
     doc: &crate::call::JobDoc,
     progress: Option<Progress>,
 ) -> HostResult<Asked> {
@@ -294,6 +376,7 @@ pub(crate) fn run_on(
     };
     store.data_mut().job.progress = progress;
     store.data_mut().job.reads = Some(doc.reads);
+    store.data_mut().job.given = given.clone();
     store.data_mut().seen = seen;
     let (doc_handle, progress_handle) = (Resource::new_borrow(0), Resource::new_borrow(0));
     let ran = host::DOCUMENT.set(&doc.doc, || {
@@ -352,12 +435,14 @@ impl Template {
             input,
             reads,
             ended,
+            given,
             seen,
         } = request;
         let call = crate::call::Call::Job {
             job,
             input,
             seen: Box::new(seen),
+            given,
             doc: crate::call::JobDoc {
                 reads,
                 // A snapshot of the snapshot, which copies nothing.
@@ -389,6 +474,7 @@ impl Template {
             let mut store = self.store();
             store.data_mut().job.progress = Some(progress.clone());
             store.data_mut().job.reads = Some(request.reads);
+            store.data_mut().job.given = request.given.clone();
             store.data_mut().seen = request.seen;
             // No time limit: instead the clock's every tick checks whether
             // the job was cancelled, and stops it if so. (The callback runs

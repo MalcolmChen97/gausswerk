@@ -19,7 +19,7 @@ use gausswerk_plugin::prelude::*;
 
 use crate::{
     BRIGHTER, BY_OPACITY, SH_C0, chunks, clipboard, edits, faces, looking, mesh_layers, misbehave,
-    scene,
+    point_files, scene,
 };
 
 /// Splats fainter than this are "faint".
@@ -49,7 +49,7 @@ const BY_LOOK: &str = "by-look";
 const EDIT_BY_LOOK: &str = "edit/by-look";
 
 /// Every menu item: id, label, menu and tooltip.
-const ITEMS: [(&str, &str, &str, &str); 27] = [
+const ITEMS: [(&str, &str, &str, &str); 30] = [
     (
         "faint",
         "Select Faint Splats",
@@ -121,6 +121,24 @@ const ITEMS: [(&str, &str, &str, &str); 27] = [
         "Paste Points",
         names::menu::EDIT,
         "Adds a layer of the points pasted, a line of position and color each.",
+    ),
+    (
+        "add-point-files",
+        "Add Point Files…",
+        names::menu::EDIT,
+        "Adds a layer of the points in the lists you pick (.xyz).",
+    ),
+    (
+        "add-point-folder",
+        "Add Folder of Points…",
+        names::menu::EDIT,
+        "Adds a layer of the points in every list (.xyz) in a folder, and in the folders under it.",
+    ),
+    (
+        "save-points",
+        "Save Selection as Points…",
+        names::menu::EDIT,
+        "Saves the selected splats as a list, a line of position and color each.",
     ),
     (
         "delete-faint",
@@ -215,7 +233,7 @@ const ITEMS: [(&str, &str, &str, &str); 27] = [
 ];
 
 /// The menu items for the host's tests, with the `misbehave` feature.
-const MISBEHAVING: [(&str, &str, &str, &str); 26] = [
+const MISBEHAVING: [(&str, &str, &str, &str); 27] = [
     ("loop", "Loop Forever", "edit", "Never returns."),
     ("panic", "Panic", "edit", "Crashes."),
     ("hog", "Grab Memory", "edit", "Asks for 1.5 GB."),
@@ -305,6 +323,12 @@ const MISBEHAVING: [(&str, &str, &str, &str); 26] = [
         "Counts the splats brighter than grey on the GPU, and says how many.",
     ),
     (
+        "ask-badly",
+        "Ask Badly",
+        names::menu::EDIT,
+        "Asks for two file dialogs, and misuses the answer of the first.",
+    ),
+    (
         "paint-bend",
         "Paint and Bend",
         names::menu::EDIT,
@@ -390,6 +414,7 @@ pub fn register(app: &Registrar) -> Result<(), String> {
                 item.set_view_only()?;
             }
             "paste-points" => item.set_clipboard(names::clipboard::PASTE)?,
+            "save-points" => item.set_needs_selection(Some("Select some splats first.")),
             "level-axes" => {
                 item.set_needs_selection(Some("Select some splats first."));
                 item.set_view_only()?;
@@ -448,6 +473,9 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         "filter" => app_control::show_panel("filter"),
         "copy-points" => clipboard::copy(doc),
         "paste-points" => clipboard::paste(),
+        "add-point-files" => point_files::add_files(),
+        "add-point-folder" => point_files::add_folder(),
+        "save-points" => point_files::save_selection(),
         "delete-faint" => edits::delete_faint(doc),
         "grey" => edits::grey_out(doc),
         "axes" => edits::add_axes(),
@@ -520,6 +548,7 @@ pub fn run(id: String, doc: &Document) -> Result<(), String> {
         }
         "step-edits" if cfg!(feature = "misbehave") => edits::step_edits(),
         "count-brighter" if cfg!(feature = "misbehave") => misbehave::count_brighter(),
+        "ask-badly" if cfg!(feature = "misbehave") => misbehave::ask_badly(),
         "paint-bend" if cfg!(feature = "misbehave") => edits::paint_and_bend(doc),
         "brighter" => select_brighter(doc),
         // A job, for large clouds, that ends in GPU work.

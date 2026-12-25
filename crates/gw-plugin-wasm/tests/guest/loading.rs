@@ -20,7 +20,7 @@ fn a_plugins_manifest_is_read_before_it_starts() {
     let reasons: BTreeSet<_> = manifest.reasons.keys().copied().collect();
     assert_eq!(
         reasons,
-        BTreeSet::from([Right::Edit, Right::Jobs, Right::Files])
+        BTreeSet::from([Right::Edit, Right::Jobs, Right::Files, Right::Dialogs])
     );
     let plugin = prepared.start().expect("it starts");
     assert_eq!(plugin.manifest().id, "gausswerk.example");
@@ -164,7 +164,8 @@ fn a_plugins_rights_are_read_from_its_imports_before_it_starts() {
     let host = PluginHost::new(limits()).unwrap();
     let prepared = host.prepare(component).expect("it's prepared");
     assert_eq!(prepared.file_name(), "gw_wasm_example.wasm");
-    // The example edits, runs jobs and reads the files a mesh list names.
+    // The example edits, runs jobs, reads the files a mesh list names and
+    // those the user picks.
     let all = BTreeSet::from(Right::ALL);
     assert_eq!(prepared.rights(), &all);
     let plugin = prepared.start().expect("it starts");
@@ -184,5 +185,5 @@ fn a_plugins_rights_are_read_from_its_imports_before_it_starts() {
             (p.file_name(), p.rights().len())
         })
         .collect();
-    assert_eq!(found, [("a.wasm", 1), ("b.wasm", 4)]);
+    assert_eq!(found, [("a.wasm", 1), ("b.wasm", 5)]);
 }

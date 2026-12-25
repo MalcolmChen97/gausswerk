@@ -236,17 +236,25 @@ fn the_resolver_keeps_to_the_files_folder() {
         ("sub/../../secret.txt", "`..`"),
         ("/etc/passwd", "absolute"),
         ("\\\\server\\share\\a.txt", "absolute"),
-        ("C:/Windows/win.ini", "drive"),
         (secret.as_str(), absolute),
-        ("sub/near.txt:stream", "stream"),
-        ("nul", "device"),
-        ("sub/con.txt", "device"),
         ("sub/gone.txt", "not found"),
         ("sub", "not a file"),
         ("big.bin", "larger than the 1 MB"),
     ] {
         let said = say(&format!("resolve {path}"));
         assert!(said.contains(why), "{path}: {said}");
+    }
+    // What only Windows gives a meaning: elsewhere they're names like others.
+    if cfg!(windows) {
+        for (path, why) in [
+            ("C:/Windows/win.ini", "drive"),
+            ("sub/near.txt:stream", "stream"),
+            ("nul", "device"),
+            ("sub/con.txt", "device"),
+        ] {
+            let said = say(&format!("resolve {path}"));
+            assert!(said.contains(why), "{path}: {said}");
+        }
     }
     let many = say("many sub/near.txt");
     assert!(
@@ -264,7 +272,7 @@ fn the_resolver_keeps_to_the_files_folder() {
     match made {
         Ok(()) => {
             let said = say("resolve link.txt");
-            assert!(said.contains("leads out of the file's folder"), "{said}");
+            assert!(said.contains("leads out of the folder"), "{said}");
         }
         Err(e) => eprintln!("no link made ({e}): not checked"),
     }
@@ -282,7 +290,7 @@ fn the_resolver_keeps_to_the_files_folder() {
             .is_ok_and(|out| out.status.success());
         if made {
             let said = say("resolve junction/far.txt");
-            assert!(said.contains("leads out of the file's folder"), "{said}");
+            assert!(said.contains("leads out of the folder"), "{said}");
         } else {
             eprintln!("no junction made: not checked");
         }

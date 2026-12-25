@@ -50,12 +50,12 @@ Rated by the hardest gap: **additive** (within 0.3, as the WIT file's header say
 | similar | Nothing known | |
 | attributes | Nothing known | |
 | decimate | The GPU refine and the capture's cameras | design |
-| lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work); a file dialog | design |
+| lighting | The environment map (`set-environment`, the map's pixels); capturing one (GPU views); baking the relit look into a layer (`bake_light`, the app's GPU work) | design |
 | mesh-to-splats | The bake, then merge and refine | design |
 | splats-to-mesh | Depth views on the GPU; the capture and its priors | design |
 | outer-shell | Rayon | slow |
-| output | A save dialog and writing the file (`SaveFile`); views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
-| capture | A folder picker and reading the dataset; the capture in the document; depth views; hard links | hard |
+| output | Views of the whole scene (`ViewOutput::Shown`); the viewport's camera and an overlay; saved views and camera paths (reading them, `add-view`, `add-path` and their kin, going to one); a section's object bar; picking its objects in the viewport (`Panel::pick`); views handed over as they're drawn (`run_view_stream`, `run_view_job_on_ui`) and the video encoder | design |
+| capture | The capture in the document; depth views; hard links | hard |
 
 ## What Measure's port needed
 
@@ -125,8 +125,6 @@ the plugin calling in rather than returning records), before adding a seam:
    (`run_view_job`), which asks the GPU through the plugin's own instance: its end is
    heard in `answered`, which can ask for hits and values. Design. Users: lighting, capture,
    splats-to-mesh.
-2. **Files:** a folder the user picks, read through a `resolver` in a job; an open
-   dialog. Design. Users: capture, lighting, splats-to-mesh.
 
 ### Settle the shape first
 
@@ -191,6 +189,6 @@ What a tool might miss, and what does it instead:
 
 ## Where to start
 
-Files (under "General as proposed"): an open dialog, and a folder the user picks, read through
-a `resolver` in a job. Lighting's maps, Capture and Splats to Mesh need them, and a save dialog
-that writes what a job made would be the same seam the other way, for Output.
+GPU views (under "General as proposed"): Lighting, Capture and Splats to Mesh each wait for
+them, and Output for a kind of them. What they give back has to reach a job, as what the user
+picked does (`job.give`).

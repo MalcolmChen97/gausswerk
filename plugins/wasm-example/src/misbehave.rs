@@ -12,8 +12,10 @@ use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::types::{FaceBits, FaceSet};
 
 use crate::gausswerk::plugin::editing::{StateChange, change_states};
-use crate::gausswerk::plugin::job_control::{hand_back, start_job, warn};
-use crate::gausswerk::plugin::requests::{ask_hits, job_ended};
+use crate::gausswerk::plugin::job_control::{given, hand_back, start_job, warn};
+use crate::gausswerk::plugin::requests::{
+    ask_folder, ask_hits, ask_save, job_ended, picked, save_to,
+};
 use crate::read_hits;
 
 /// How often the Views panel was asked for its widgets.
@@ -21,6 +23,9 @@ static VIEWS: AtomicU32 = AtomicU32::new(0);
 
 /// The id of the count Count Brighter than Grey asked for last.
 static COUNTING: Mutex<Option<u64>> = Mutex::new(None);
+
+/// The file dialog Ask Badly asked for, until it's answered.
+static SAVING: Mutex<Option<u64>> = Mutex::new(None);
 
 /// The panels for the host's tests.
 pub(crate) fn register(app: &Registrar) -> Result<(), String> {
@@ -74,8 +79,42 @@ pub fn count_brighter() -> Result<(), String> {
     Ok(())
 }
 
-/// The count, if `id` is the one asked for last.
+/// Asks for a file to save, then for a folder in the same call.
+pub fn ask_badly() -> Result<(), String> {
+    *SAVING.lock().unwrap() = Some(ask_save("bad.xyz", "Point list", "xyz")?);
+    match ask_folder("Again") {
+        Ok(id) => Err(format!("asked again, as {id}")),
+        Err(why) => app_control::status(&why),
+    }
+}
+
+/// Says why each of the wrong things to do with the answer isn't done.
+fn misuse(id: u64) -> Result<(), String> {
+    let files = picked(id).err();
+    let target = save_to(id)?.ok_or("nowhere to save")?;
+    target.write(b"half")?;
+    let job = start_job("Misuse", "endless", &[])?;
+    let refused = [
+        files,
+        save_to(id).err(),
+        ask_folder("Again").err(),
+        given("picked").err(),
+        job.give_target("target", target).err(),
+    ];
+    let refused = refused.map(|why| why.unwrap_or_else(|| "done".into()));
+    app_control::status(&refused.join("; "))
+}
+
+/// The count, if `id` is the one asked for last, or Ask Badly's answer.
 pub fn answered(id: u64) -> Option<Result<(), String>> {
+    if SAVING
+        .lock()
+        .unwrap()
+        .take_if(|saving| *saving == id)
+        .is_some()
+    {
+        return Some(misuse(id));
+    }
     let mut counting = COUNTING.lock().unwrap();
     if *counting != Some(id) {
         return None;

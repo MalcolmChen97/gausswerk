@@ -255,7 +255,7 @@ mod tests {
             error(r#"{"id": "a.b", "version": "1", "name": "B", "homepage": "file:///etc"}"#);
         assert!(homepage.contains("isn't an http(s) URL"), "{homepage}");
         let right = error(r#"{"id": "a.b", "version": "1", "name": "B", "rights": {"edti": "x"}}"#);
-        assert!(right.contains(r#"no right "edti" (there are scene, edit, jobs, files)"#));
+        assert!(right.contains(r#"no right "edti" (there are scene, edit, jobs, files, dialogs)"#));
         let long = "x".repeat(301);
         let reason = error(&format!(
             r#"{{"id": "a.b", "version": "1", "name": "B", "rights": {{"edit": "{long}"}}}}"#

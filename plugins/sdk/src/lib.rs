@@ -45,7 +45,7 @@
 //! lent, [`editing`] the splats, [`selecting`] them, starting a job with
 //! [`job_control`], [`tool_control`] for tools, [`app_control`] for
 //! notices, colors, tools, layers and the camera, [`requests`] for GPU
-//! work, [`widgets`] and [`viewport`] for what panels and tools show)
+//! work and file dialogs, [`files`] for what the user picked in one, [`widgets`] and [`viewport`] for what panels and tools show)
 //! are the generated ones, documented in the WIT file. The helpers here
 //! ([`chunks`], [`Reader`], [`to_pixel`] and the rest) are plain Rust on
 //! top of them, and [`maths`] is what native plugins share for planes and
@@ -115,14 +115,14 @@ pub mod prelude {
         CommandAction, DropPlace, Event, Picture, SectionRow, Ui, Widget, make_picture,
     };
     pub use crate::{
-        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, names, read_hits,
-        read_job_result, read_values, selecting, to_pixel,
+        CHUNK, Happened, Plugin, Reader, app_control, chunks, editing, every_file, names,
+        read_hits, read_job_result, read_values, selecting, to_pixel,
     };
 }
 
 mod defaults;
 
-use files::Resolver;
+use files::{PickedFiles, Resolver};
 use host::{AppEvent, Document};
 use job_control::Progress;
 use mesh_io::{MeshBuilder, MeshScene};
@@ -451,7 +451,25 @@ fn read_all<T>(read: impl Fn(u32) -> Result<Vec<T>, String>) -> Result<Vec<T>, S
     }
 }
 
-/// A file a format reads, as a stream: wrap it in a
+/// The path of every file the user picked, with those in folders under the
+/// folder they picked, to any depth: in order, each folder's own before those
+/// in its folders. [`PickedFiles::open`] opens each.
+pub fn every_file(picked: &PickedFiles) -> Result<Vec<String>, String> {
+    let mut all = Vec::new();
+    // Folders still to list, the next one last. The top's name is empty.
+    let mut folders = vec![String::new()];
+    while let Some(folder) = folders.pop() {
+        let within = |name: String| match folder.as_str() {
+            "" => name,
+            folder => format!("{folder}/{name}"),
+        };
+        all.extend(picked.files(&folder)?.into_iter().map(within));
+        folders.extend(picked.folders(&folder)?.into_iter().rev().map(within));
+    }
+    Ok(all)
+}
+
+/// A file a format reads, or one the user picked, as a stream: wrap it in a
 /// [`std::io::BufReader`] to read it by lines.
 pub struct Reader<'a> {
     source: &'a Source,

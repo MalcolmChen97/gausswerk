@@ -3,6 +3,7 @@
 //! them (`lane.rs`), which they're sent to, and which hands back what they
 //! came to ([`Return`]); natively, for the tests, in place (`side.rs`).
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -15,6 +16,7 @@ use gw_plugin_api::gw_core::{Snapshot, SplatCloud};
 use crate::bindings::exports::gausswerk::plugin::formats;
 use crate::edit::Labeled;
 use crate::engine::{HostResult, Store};
+use crate::files::Given;
 use crate::format::Kind;
 use crate::host::State;
 use crate::job::Reads;
@@ -58,6 +60,8 @@ pub(crate) enum Call {
         input: Vec<u8>,
         /// What the app says about the scene.
         seen: Box<Seen>,
+        /// What the user picked for it.
+        given: BTreeMap<String, Given>,
         doc: JobDoc,
     },
 }
@@ -130,8 +134,9 @@ impl Call {
                 job,
                 input,
                 seen,
+                given,
                 doc,
-            } => crate::job::run_on(side, job, input, **seen, doc, progress)?
+            } => crate::job::run_on(side, job, input, **seen, given, doc, progress)?
                 .map(|(actions, edits, result)| Return::Job(actions, edits, result)),
         })
     }

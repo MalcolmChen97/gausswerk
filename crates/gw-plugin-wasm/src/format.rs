@@ -32,35 +32,45 @@ pub struct Writing;
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
 pub struct Output;
 
-/// The host's side of a `source` handle: plugins only get the borrowed one
-/// lent to a format's read, which names [`State::source`].
+/// The host's side of a `source` handle.
 #[expect(unreachable_pub, reason = "`bindgen!` re-exports it with `pub use`")]
-pub struct LentSource;
-
-/// The file a format's read is lent.
-pub(crate) struct Source {
-    /// Without its folder; empty when the app doesn't say.
-    pub name: String,
-    pub data: Arc<Vec<u8>>,
+pub enum Source {
+    /// The file a format's read is lent, which the app holds.
+    Lent {
+        /// Without its folder; empty when the app doesn't say.
+        name: String,
+        data: Arc<Vec<u8>>,
+    },
+    /// One the plugin opened of those the user picked.
+    Picked(crate::files::Opened),
 }
 
 /// The most bytes one `source.read` hands over.
 const MAX_READ: u32 = 64 << 20;
 
 impl HostSource for State {
-    fn name(&mut self, _: Resource<LentSource>) -> engine::Result<String> {
-        Ok(lent_source(self)?.name.clone())
+    fn name(&mut self, source: Resource<Source>) -> engine::Result<String> {
+        Ok(match self.table.get(&source)? {
+            Source::Lent { name, .. } => name.clone(),
+            Source::Picked(file) => file.name().to_owned(),
+        })
     }
 
-    fn size(&mut self, _: Resource<LentSource>) -> engine::Result<u64> {
-        Ok(lent_source(self)?.data.len() as u64)
+    fn size(&mut self, source: Resource<Source>) -> engine::Result<u64> {
+        Ok(match self.table.get(&source)? {
+            Source::Lent { data, .. } => data.len() as u64,
+            Source::Picked(file) => file.size(),
+        })
     }
 
-    fn read(&mut self, _: Resource<LentSource>, offset: u64, length: u32) -> HostResult<Vec<u8>> {
+    fn read(&mut self, source: Resource<Source>, offset: u64, length: u32) -> HostResult<Vec<u8>> {
         if length > MAX_READ {
             return Ok(Err(format!("{length} bytes at once (at most {MAX_READ})")));
         }
-        let data = &lent_source(self)?.data;
+        let data = match self.table.get_mut(&source)? {
+            Source::Lent { data, .. } => data,
+            Source::Picked(file) => return Ok(file.read(offset, length)),
+        };
         let start = usize::try_from(offset)
             .unwrap_or(usize::MAX)
             .min(data.len());
@@ -68,16 +78,13 @@ impl HostSource for State {
         Ok(Ok(data[start..end].to_vec()))
     }
 
-    fn drop(&mut self, _: Resource<LentSource>) -> engine::Result<()> {
+    // Plugins own only those they opened.
+    fn drop(&mut self, source: Resource<Source>) -> engine::Result<()> {
+        if let Source::Picked(_) = self.table.delete(source)? {
+            self.open_files -= 1;
+        }
         Ok(())
     }
-}
-
-fn lent_source(state: &State) -> engine::Result<&Source> {
-    state
-        .source
-        .as_ref()
-        .ok_or_else(|| format_err!("a `source` is only lent during a format's read"))
 }
 
 /// What a format call writes to, in its store.
@@ -360,13 +367,13 @@ pub(crate) fn sniff_with(
 ) -> HostResult<bool> {
     // By content alone: the file's name isn't given.
     let name = String::new();
-    store.data_mut().source = Some(Source { name, data });
-    let source = Resource::new_borrow(0);
+    let lent = store.data_mut().table.push(Source::Lent { name, data })?;
+    let source = Resource::new_borrow(lent.rep());
     let found = match kind {
         Kind::Splats => engine::now(guest.call_sniff(&mut *store, id, source)),
         Kind::Meshes => engine::now(guest.call_sniff_mesh(&mut *store, id, source)),
     };
-    store.data_mut().source = None;
+    store.data_mut().table.delete(lent)?;
     Ok(Ok(found?))
 }
 
@@ -383,17 +390,17 @@ pub(crate) fn read_with(
 ) -> HostResult<SplatFile> {
     let state = store.data_mut();
     state.files = Files::new(path, room);
-    state.source = Some(Source {
+    let lent = state.table.push(Source::Lent {
         name: file_name(path),
         data: Arc::clone(data),
-    });
+    })?;
     let builder = CloudBuilder::reading(&state.builders);
     let builder = state.table.push(builder)?;
-    let (source, files) = (Resource::new_borrow(0), Resource::new_borrow(0));
+    let (source, files) = (Resource::new_borrow(lent.rep()), Resource::new_borrow(0));
     let out = Resource::new_borrow(builder.rep());
     let result = engine::now(guest.call_read(&mut *store, id, source, out, files));
     let state = store.data_mut();
-    state.source = None;
+    state.table.delete(lent)?;
     let builder = state.table.delete(builder)?;
     Ok(result?.map(|()| builder.finish()))
 }

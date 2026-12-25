@@ -222,7 +222,9 @@ impl Instance {
         self.changed();
         let id = spec.id.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_command(store, &id, command.name(), doc))
+            crate::requests::by_the_user(store, |store| {
+                crate::engine::now(tools.call_command(store, &id, command.name(), doc))
+            })
         };
         let name = Some(spec.name.clone());
         let call = Box::new(call);
@@ -242,7 +244,10 @@ impl Instance {
         let tool = tool.to_owned();
         let id = tool.clone();
         let call = move |store: &mut Store<State>, tools: &tools::Guest, doc| {
-            crate::engine::now(tools.call_set_option(store, &id, Resource::new_borrow(0), doc))
+            crate::requests::by_the_user(store, |store| {
+                let event = Resource::new_borrow(0);
+                crate::engine::now(tools.call_set_option(store, &id, event, doc))
+            })
         };
         self.ask_tool(
             tool,
