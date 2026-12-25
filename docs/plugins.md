@@ -1291,6 +1291,27 @@ The host's tests (`cargo test -p gw-plugin-wasm`) build the
 example and skip without the `wasm32-wasip2` target; they run the Go and
 TypeScript examples from their builds kept in `crates/gw-plugin-wasm/tests/fixtures/`.
 
+### Heavy work
+
+A sandboxed plugin's code is slower than the same code compiled in, and its memory is
+limited. For one that decodes files or goes over millions of splats:
+
+- **Optimize for speed.** The examples' `opt-level = "s"` makes a small component; use
+  `opt-level = 3` in the plugin's `[profile.release]`.
+- **Turn on SIMD**, which Rust leaves off for WebAssembly, in `.cargo/config.toml` in the
+  plugin's folder (cargo finds it when run from there). The app runs it on the desktop and
+  on the web:
+
+  ```toml
+  [target.wasm32-wasip2]
+  rustflags = ["-C", "target-feature=+simd128"]
+  ```
+
+- **Read a file as a stream** (the SDK's `Reader`) rather than whole (`Reader::read_all`),
+  and hand splats and vertices over in chunks.
+- **Hand each texture over once it's decoded**, and free it: decoded, a picture takes four
+  bytes a pixel, many times its file's size.
+
 ### Other languages
 
 A plugin can be written in any language whose tools make WebAssembly components (WASI

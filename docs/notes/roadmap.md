@@ -64,11 +64,6 @@ Docs: `docs/plugins.md`.
 - Sandboxed plugins, what's left:
   - The gaps between what they and compiled-in plugins can do
     (`docs/design/sandboxed-plugin-gaps.md`, "Where to start" first).
-  - Before contract 0.3.0 is released, and its functions can't change: move a
-    built-in plugin into the sandbox that leans on file formats and jobs (a format). Those
-    there (Measure, Primitives, Scene, View menu) use none of either: only the example tries
-    them, which is written to the contract rather than to a need. Primitives' port
-    changed five things in the contract.
   - CI runs the web's engine (wcmp) natively, never in a browser: the workers
     (`lane.rs`, `guard.rs`) are only tried by hand.
   - Finding plugins: from a URL (`?plugin=https://…`), a `plugins.json` next to the web

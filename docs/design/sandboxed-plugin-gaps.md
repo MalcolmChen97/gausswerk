@@ -145,8 +145,13 @@ the plugin calling in rather than returning records), before adding a seam:
 
 - Answers made on an older document adjusted (a tool's stroke lands where it was meant),
   not only re-applied.
-- `add-encoded-texture` (PNG or JPEG decoded by the host), if decoding in a guest proves
-  too costly.
+- Files dropped or picked together on the web: a format's `resolver` has none of them there,
+  where the app's own formats get them (an OBJ's materials, a glTF's textures).
+- Pictures decoded by the host, only if decoding them in a guest proves too costly: it would
+  run an image decoder, `unsafe` code included, on bytes a plugin hands over, which the
+  sandbox contains otherwise. A function that takes a PNG or JPEG for a texture isn't enough:
+  an OBJ's reader looks at the pixels too (a normal map or a height map, roughness and
+  metalness maps put together), so it would be a handle to a picture.
 - Finer rights: "only selects" against "deletes and moves" (`editing` split), rights by
   file format.
 - The component model's async (WASI 0.3) on the same request-and-answer model.
@@ -154,8 +159,11 @@ the plugin calling in rather than returning records), before adding a seam:
 ## Hard gaps
 
 1. **Heavy CPU work in a guest:** no threads (slower by about the core count), data
-   copied in, 4 GB of memory. Host functions for heavy ops help (formats already read
-   their file a piece at a time); none fixes it.
+   copied in, and memory up to the host's limit (`Limits::memory`; 4 GB at most, as wasm32
+   is). A format reads its file a piece at a time, but one that has to hold what it
+   parsed (an OBJ's vertices, SPZ's attributes, stored one after another) fails on very big
+   files, which a format compiled in reads. Host functions for heavy ops help; none
+   fixes it.
 2. **GPU-sized work** (the bake, training): host services, never guest code.
 3. **Every edit kind needs a host wrapper.** `set-splats` is the escape for splat data
    and settings by name for the lighting and layers; nothing like them exists for meshes.
