@@ -5,13 +5,19 @@
 //! neighbour graph ([`crate::graph`]): one Dijkstra pass from all the
 //! strokes' splats at once, each splat taking the side of the stroke that
 //! reaches it first. A link between touching splats costs its length times
-//! one plus its differences, each weighed ([`Cues`]) and squared, so the
-//! links where the object meets its surroundings, whose differences jump,
-//! cost far more than links within either.
+//! the fourth power ([`link_cost`]) of one plus its differences, each weighed
+//! ([`Cues`]) and squared.
+//!
+//! The power is what makes edges count rather than distance. Costs add up
+//! along a path, so without it the many small differences across a crumpled
+//! object cost as much as the one edge around it, and the smooth floor's
+//! stroke reaches the object's far parts first. The length stays out of it:
+//! raised too, it charges more for crossing the same distance over sparse
+//! splats, such as a plain floor's, than over dense ones.
 //!
 //! Each difference is measured in units of its median over the scene's
-//! links, so a weight of 1 makes a typical difference cost as much again as
-//! the link's length, whatever the scene's scale or colors.
+//! links ([`units`]), so a weight means the same whatever the scene's scale
+//! or colors.
 //!
 //! No single difference finds the edge everywhere. A floor's gaps and
 //! shadows are as sharp a change of color as where an object stands on it,
@@ -23,16 +29,22 @@
 //! Height, or how steeply a link climbs, isn't a cue: it charges as much for
 //! going down an object's own sides from a stroke on its top as for
 //! climbing onto it from the floor, so the floor's stroke takes the lower
-//! sides. An object's own sharp edges are creases too, so a face no stroke
-//! is on goes to whichever stroke is nearer: telling an object's convex
-//! edges from the concave crease it stands in would take normals that
-//! point outwards, which splats don't have.
+//! sides.
+//!
+//! An object's own sharp edges are creases too, but they bend away from the
+//! viewer where the crease it stands in bends towards them, so they cost less
+//! ([`CONVEX`]). Which way a surface faces isn't in the splats: a stroke's
+//! splats face the eye that saw them, and each splat reached faces the way
+//! the one it was reached from does.
+//!
+//! How much a splat's color is like either side's strokes isn't a cue: light
+//! and shadow vary it as much within the floor as between it and the object.
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::sync::Arc;
 
-use glam::{DMat3, DVec3, Mat3, Vec3};
+use glam::{DMat3, DVec3, Mat3, Vec3, Vec4};
 use gw_core::Snapshot;
 use gw_core::attributes::oklab;
 use gw_core::encoding::sh_dc_to_rgb;
@@ -80,6 +92,11 @@ impl Default for Cues {
     }
 }
 
+/// How much of a crease counts where the surface bends away from the side
+/// it's seen from, as along an object's own edges. Not 0: rounded parts and
+/// noise bend that way too, next to the edge to be found.
+const CONVEX: f32 = 0.3;
+
 /// Which side a stroke paints.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
@@ -100,6 +117,9 @@ struct Features {
     /// the splat's own.
     normal: Vec3,
     curvature: f32,
+    /// How far the splats two links away lie along the normal past those one
+    /// link away: positive where the surface bends towards the normal.
+    bend: f32,
     /// Log of its largest scale.
     size: f32,
     opacity: f32,
@@ -133,18 +153,29 @@ impl Own {
 }
 
 impl Features {
+    /// Its curvature, less where the surface bends away from `out`, the way
+    /// it faces.
+    fn crease(&self, out: Vec3) -> f32 {
+        if self.bend * self.normal.dot(out) < 0.0 {
+            self.curvature * CONVEX
+        } else {
+            self.curvature
+        }
+    }
+
     fn of(graph: &Graph, own: &[Own], i: usize) -> Self {
         let near = graph.neighbours(i);
         let lab = near
             .iter()
             .fold(own[i].lab, |sum, &j| sum + own[j as usize].lab)
             / (near.len() + 1) as f32;
-        let (normal, curvature) = surface(graph, own, i);
+        let (normal, curvature, bend) = surface(graph, own, i);
         Self {
             center: own[i].center,
             lab,
             normal,
             curvature,
+            bend,
             size: own[i].size,
             opacity: own[i].opacity,
         }
@@ -152,9 +183,10 @@ impl Features {
 }
 
 /// The plane fitted to the centers within two links of splat `i`: its
-/// normal, and the share of the spread across it (the surface variation of
-/// point-cloud processing, a measure of curvature).
-fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
+/// normal, the share of the spread across it (the surface variation of
+/// point-cloud processing, a measure of curvature), and which way it bends
+/// ([`Features::bend`]).
+fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32, f32) {
     let origin = own[i].center.as_dvec3();
     let mut sum = DVec3::ZERO;
     let mut outer = DMat3::ZERO;
@@ -166,14 +198,16 @@ fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
         count += 1.0;
     };
     add(i);
+    let mut close = DVec3::ZERO;
     for &j in graph.neighbours(i) {
         add(j as usize);
+        close += own[j as usize].center.as_dvec3() - origin;
         for &k in graph.neighbours(j as usize) {
             add(k as usize);
         }
     }
     if count < 4.0 {
-        return (Vec3::ZERO, 0.0);
+        return (Vec3::ZERO, 0.0, 0.0);
     }
     let mean = sum / count;
     let cov = outer / count - DMat3::from_cols(mean * mean.x, mean * mean.y, mean * mean.z);
@@ -181,7 +215,7 @@ fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
     let [l1, l2, l3] = symmetric_eigenvalues([x.x, x.y, x.z, y.y, y.z, z.z]);
     let total = l1 + l2 + l3;
     if total <= 0.0 {
-        return (Vec3::ZERO, 0.0);
+        return (Vec3::ZERO, 0.0, 0.0);
     }
     // (C - l1)(C - l2) = (l3 - l1)(l3 - l2) v vᵀ for the smallest one's
     // eigenvector v: its longest column points along v.
@@ -192,8 +226,13 @@ fn surface(graph: &Graph, own: &[Own], i: usize) -> (Vec3, f32) {
         .max_by(|a, b| a.length_squared().total_cmp(&b.length_squared()))
         .unwrap_or(DVec3::ZERO)
         .normalize_or_zero();
-    (normal.as_vec3(), (l3 / total) as f32)
+    let close = close / (graph.neighbours(i).len() + 1) as f64;
+    let bend = (mean - close).dot(normal);
+    (normal.as_vec3(), (l3 / total) as f32, bend as f32)
 }
+
+/// The creases' place among the [`differences`].
+const CREASE: usize = 3;
 
 /// The differences between two touching splats, in the order of
 /// [`Cues::weights`], and the distance between them.
@@ -227,10 +266,33 @@ impl Cues {
     }
 }
 
+/// What the link between two touching splats costs, facing along `out_a` and
+/// `out_b` (their normals, turned out of the surface).
+fn link_cost(
+    (a, out_a): (&Features, Vec3),
+    (b, out_b): (&Features, Vec3),
+    weights: &[f32; 6],
+    units: &[f32; 6],
+) -> f32 {
+    let (mut diffs, length) = differences(a, b);
+    diffs[CREASE] = a.crease(out_a).max(b.crease(out_b));
+    let penalty: f32 = (0..6)
+        .map(|k| {
+            let d = diffs[k] / units[k];
+            weights[k] * d * d
+        })
+        .sum();
+    let squared = (1.0 + penalty) * (1.0 + penalty);
+    length * squared * squared
+}
+
 /// A stroke: the splats it painted, for one side.
 #[derive(Clone)]
 pub struct Stroke {
     pub side: Side,
+    /// Where it was painted from: the eye's position and 1, or, where the
+    /// view has no perspective, the direction to the eye and 0.
+    pub eye: Vec4,
     pub splats: Arc<[u32]>,
 }
 
@@ -240,12 +302,14 @@ pub struct Stroke {
 /// stroke only adds places to start from, so it can only lower what
 /// reaching a splat costs: the pass goes on from the new stroke alone, over
 /// the splats it now reaches first, rather than over the whole scene again.
+/// (The way a splat faces comes from the path to it, so a stroke added can
+/// leave a few splats otherwise than all the strokes at once would.)
 /// The splats' features are kept too, as they change only with the scene.
 pub struct Split {
     /// The graph the features were measured on.
     graph: Arc<Graph>,
     features: Vec<Features>,
-    scales: [f32; 6],
+    units: [f32; 6],
     /// The cues and strokes the sides were found with.
     cues: Cues,
     strokes: Vec<Stroke>,
@@ -253,6 +317,9 @@ pub struct Split {
     /// paints (0 for none, else `Side as u8 + 1`).
     best: Vec<f32>,
     side: Vec<u8>,
+    /// Whether each splat's normal points into the surface rather than out
+    /// of it, as far as the strokes reached.
+    flipped: Vec<bool>,
 }
 
 impl Split {
@@ -280,15 +347,16 @@ impl Split {
             .collect();
         drop(own);
         progress.set(0.9)?;
-        let scales = median_differences(&graph, &features);
+        let units = units(&graph, &features);
         Ok(Self {
             graph,
             features,
-            scales,
+            units,
             cues: Cues::default(),
             strokes: Vec::new(),
             best: vec![f32::INFINITY; n],
             side: vec![0; n],
+            flipped: vec![false; n],
         })
     }
 
@@ -341,10 +409,13 @@ impl Split {
         let n = self.best.len();
         let mut heap = BinaryHeap::new();
         for stroke in from {
-            for &i in stroke.splats.iter().filter(|&&i| (i as usize) < n) {
-                self.best[i as usize] = 0.0;
-                self.side[i as usize] = stroke.side as u8 + 1;
-                heap.push(Reverse((0u32, i)));
+            for i in stroke.splats.iter().map(|&i| i as usize).filter(|&i| i < n) {
+                let f = &self.features[i];
+                let to_eye = stroke.eye.truncate() - f.center * stroke.eye.w;
+                self.best[i] = 0.0;
+                self.side[i] = stroke.side as u8 + 1;
+                self.flipped[i] = f.normal.dot(to_eye) < 0.0;
+                heap.push(Reverse((0u32, i as u32)));
             }
         }
         self.spread(heap, progress)
@@ -354,52 +425,45 @@ impl Split {
     /// pass from them all at once, each splat it reaches more cheaply than
     /// before taking the side that got there. Costs are non-negative, so
     /// their bits sort as they do.
+    ///
+    /// Stopping once the object has nowhere left to go saves nothing: some
+    /// splat in a nook always costs it more to reach than most of the scene
+    /// costs its surroundings.
     fn spread(
         &mut self,
         mut heap: BinaryHeap<Reverse<(u32, u32)>>,
         progress: Span,
     ) -> Result<(), Cancelled> {
-        // Borrowing the fields apart lets `cost` read the features while
-        // the loop writes `best` and `side`, which borrowing `self` whole
-        // wouldn't.
-        let Self {
-            graph,
-            features,
-            scales,
-            cues,
-            best,
-            side,
-            ..
-        } = self;
-        let n = best.len();
-        let weights = cues.weights();
-        let cost = |i: usize, j: usize| {
-            let (diffs, length) = differences(&features[i], &features[j]);
-            let penalty: f32 = (0..6)
-                .map(|k| {
-                    let d = diffs[k] / scales[k];
-                    weights[k] * d * d
-                })
-                .sum();
-            length * (1.0 + penalty)
-        };
+        let n = self.best.len();
+        let weights = self.cues.weights();
         let mut settled = 0usize;
         while let Some(Reverse((bits, i))) = heap.pop() {
-            let i = i as usize;
+            let (cost, i) = (f32::from_bits(bits), i as usize);
             // A splat reached more cheaply since this entry was pushed.
-            if f32::from_bits(bits) > best[i] {
+            if cost > self.best[i] {
                 continue;
             }
             settled += 1;
             if settled.is_multiple_of(65_536) {
                 progress.set(settled as f32 / n as f32)?;
             }
-            for &j in graph.neighbours(i) {
+            let a = &self.features[i];
+            let out_a = if self.flipped[i] { -a.normal } else { a.normal };
+            for &j in self.graph.neighbours(i) {
                 let j = j as usize;
-                let reach = best[i] + cost(i, j);
-                if reach < best[j] {
-                    best[j] = reach;
-                    side[j] = side[i];
+                // Most links lead back to splats reached for less, whose
+                // costs needn't be worked out.
+                if self.best[j] <= cost {
+                    continue;
+                }
+                let b = &self.features[j];
+                let flip = out_a.dot(b.normal) < 0.0;
+                let out_b = if flip { -b.normal } else { b.normal };
+                let reach = cost + link_cost((a, out_a), (b, out_b), &weights, &self.units);
+                if reach < self.best[j] {
+                    self.best[j] = reach;
+                    self.side[j] = self.side[i];
+                    self.flipped[j] = flip;
                     heap.push(Reverse((reach.to_bits(), j as u32)));
                 }
             }
@@ -421,10 +485,14 @@ impl Split {
     }
 }
 
-/// Each difference's median over a sample of the links, the unit it's
-/// measured in (never 0, so a cue the scene doesn't vary in costs nothing
-/// extra but doesn't divide by zero).
-fn median_differences(graph: &Graph, features: &[Features]) -> [f32; 6] {
+/// The least [`units`]: about what can't be seen. Where most of a scene has
+/// no noise (a plain wall, a made-up scene) the medians are next to nothing,
+/// and links' costs would overflow.
+const LEAST_UNITS: [f32; 6] = [0.002, 0.005, 0.001, 0.001, 0.05, 0.02];
+
+/// What each difference is measured in: its median over a sample of the
+/// links, or its least unit.
+fn units(graph: &Graph, features: &[Features]) -> [f32; 6] {
     const SAMPLE: usize = 20_000;
     let n = graph.len().min(features.len());
     let step = (n / SAMPLE).max(1);
@@ -437,7 +505,11 @@ fn median_differences(graph: &Graph, features: &[Features]) -> [f32; 6] {
             }
         }
     }
-    columns.map(|mut column| median(&mut column).map_or(1.0, |m| m.max(1e-6)))
+    let mut units = LEAST_UNITS;
+    for (unit, mut column) in units.iter_mut().zip(columns) {
+        *unit = median(&mut column).map_or(*unit, |m| m.max(*unit));
+    }
+    units
 }
 
 #[cfg(test)]
@@ -449,7 +521,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::graph::{Touching, bit};
 
-    /// A floor of flat splats a tenth apart in z = 0, from -1 to 1, and a
+    /// A floor of flat splats a twentieth apart in z = 0, from -1 to 1, and a
     /// box of side 0.6 standing on its middle, made of flat splats on its
     /// top and sides, colored `floor` and `object` (sRGB). The box's
     /// splats come after the floor's; returns how many the floor has.
@@ -460,14 +532,14 @@ pub(crate) mod tests {
             cloud.positions.push(at.into());
             cloud
                 .scales
-                .push([0.08f32.ln(), 0.08f32.ln(), 0.004f32.ln()]);
+                .push([0.04f32.ln(), 0.04f32.ln(), 0.002f32.ln()]);
             cloud.rotations.push([q.w, q.x, q.y, q.z]);
             cloud.opacities.push(4.0);
             cloud.sh_dc.push(gw_core::encoding::rgb_to_sh_dc(color));
         };
         let steps = |from: f32, to: f32| {
-            let n = ((to - from) / 0.1).round() as i32;
-            (0..=n).map(move |k| from + k as f32 * 0.1)
+            let n = ((to - from) / 0.05).round() as i32;
+            (0..=n).map(move |k| from + k as f32 * 0.05)
         };
         for x in steps(-1.0, 1.0) {
             for y in steps(-1.0, 1.0) {
@@ -479,7 +551,7 @@ pub(crate) mod tests {
             for b in steps(-0.3, 0.3) {
                 add(&mut cloud, Vec3::new(a, b, 0.6), Vec3::Z, object);
             }
-            for h in steps(0.1, 0.5) {
+            for h in steps(0.05, 0.55) {
                 add(&mut cloud, Vec3::new(a, -0.3, h), Vec3::NEG_Y, object);
                 add(&mut cloud, Vec3::new(a, 0.3, h), Vec3::Y, object);
                 add(&mut cloud, Vec3::new(-0.3, a, h), Vec3::NEG_X, object);
@@ -535,9 +607,7 @@ pub(crate) mod tests {
         assert!(ground < 0.05, "{ground} of the floor");
     }
 
-    /// Where the box is the floor's color, its shape still parts them,
-    /// once each face has a stroke: its own edges are creases too, so a
-    /// face without one goes to whichever stroke is nearer.
+    /// Where the box is the floor's color, its shape still parts them.
     #[test]
     fn the_shape_parts_what_the_color_doesnt() {
         let color = Vec3::new(0.5, 0.45, 0.4);
@@ -546,6 +616,31 @@ pub(crate) mod tests {
         let (object, ground) = shares(cloud, floor, every_face, &Cues::default());
         assert!(object > 0.95, "{object} of the box");
         assert!(ground < 0.05, "{ground} of the floor");
+    }
+
+    /// The box's own edges don't stop its stroke, even where the floor's
+    /// is nearer the sides.
+    #[test]
+    fn a_stroke_on_top_takes_the_sides_too() {
+        let color = Vec3::new(0.5, 0.45, 0.4);
+        let (cloud, floor) = box_on_floor(color, color);
+        let doc = Document::new(cloud, "t");
+        let strokes = [
+            stroke(&doc, Side::Object, |i, p| {
+                i >= floor && p.z > 0.55 && p.x.abs().max(p.y.abs()) < 0.08
+            }),
+            stroke(&doc, Side::Surroundings, |i, p| {
+                i < floor && (0.33..0.42).contains(&p.x) && p.y.abs() < 0.3
+            }),
+        ];
+        let (object, _) = at_once_and_added(&doc, &strokes, 1);
+        let on = |range: std::ops::Range<usize>| {
+            let len = range.len() as f32;
+            range.filter(|&i| bit(&object, i)).count() as f32 / len
+        };
+        let (on_box, on_floor) = (on(floor..doc.len()), on(0..floor));
+        assert!(on_box > 0.95, "{on_box} of the box");
+        assert!(on_floor < 0.01, "{on_floor} of the floor");
     }
 
     /// The object's side split from `strokes` all at once, and taking in
@@ -573,6 +668,8 @@ pub(crate) mod tests {
         let positions = &doc.splats().positions;
         Stroke {
             side,
+            // From above.
+            eye: Vec4::Z,
             splats: (0..doc.len())
                 .filter(|&i| on(i, Vec3::from(positions[i])))
                 .map(|i| i as u32)

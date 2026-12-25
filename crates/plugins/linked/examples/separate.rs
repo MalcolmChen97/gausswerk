@@ -1,14 +1,19 @@
 //! Separates the object in the middle of a scene (a bag on a floor, say)
 //! from strokes made up for it, and draws the result, for tuning
 //! `separate::Cues`:
-//! `cargo run --release -p gw-plugin-linked --example separate -- scene.ply out.png [cue=weight ...]`
+//! `cargo run --release -p gw-plugin-linked --example separate -- scene.ply out.png [trials=N] [cue=weight ...]`
 //! The floor is the plane most splats lie in, and the object what stands on
 //! it near the scene's middle. The object's stroke crosses it as a stroke
 //! seen from above would (the top splats along a line); the surroundings'
 //! is a ring of the floor around it. The drawing shows it from above and
 //! two sides: the object's side red, the strokes green and blue.
+//!
+//! With `trials`, it splits from that many pairs of short strokes instead,
+//! one at a random place on each side, and says how well they do: one pair
+//! says little about the costs, as much depends on where it happens to be.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use gw_plugin_api::Progress;
 use gw_plugin_api::glam::{Mat3, Vec3};
@@ -24,16 +29,33 @@ fn main() {
         eprintln!("usage: separate <scene> <out.png> [cue=weight ...]");
         std::process::exit(2);
     };
-    let cues = parse_cues(&args[2..]);
+    let mut cues = Cues::default();
+    let mut trials = 0;
+    for arg in &args[2..] {
+        let (name, value) = arg.split_once('=').expect("name=value");
+        if name == "trials" {
+            trials = value.parse().expect("a number of trials");
+        } else {
+            *cue(&mut cues, name) = value.parse().expect("weight");
+        }
+    }
     let data = std::fs::read(input).expect("read input");
     let cloud = gw_io::read_any(input, &data).expect("parse input").cloud;
     drop(data);
-    let doc = Document::new(cloud, "scene");
+    let mut doc = Document::new(cloud, "scene");
+    // As the app opens files: neighbours are near in memory too.
+    let order = doc.morton_order();
+    doc.permute_splats(&order);
     let progress = Progress::default();
     let graph = Graph::for_doc(&doc, Touching::default(), None, progress.span(0.0, 1.0)).unwrap();
 
     let scene = Scene::new(&doc);
+    if trials > 0 {
+        scene.try_strokes(&doc, &graph, &cues, trials);
+        return;
+    }
     let seeds = scene.strokes();
+    let eye = scene.up.extend(0.0);
     let count = |side| seeds.iter().filter(|s| s.1 == side).count();
     println!(
         "{cues:?}: {} object seeds, {} surroundings seeds",
@@ -50,6 +72,7 @@ fn main() {
     let third = ring.len().div_ceil(3).max(1);
     let strokes: Vec<Stroke> = std::iter::once(Stroke {
         side: Side::Object,
+        eye,
         splats: seeds
             .iter()
             .filter(|s| s.1 == Side::Object)
@@ -58,6 +81,7 @@ fn main() {
     })
     .chain(ring.chunks(third).map(|chunk| Stroke {
         side: Side::Surroundings,
+        eye,
         splats: chunk.into(),
     }))
     .collect();
@@ -78,26 +102,31 @@ fn main() {
     let object = split.object();
     let on = (0..doc.len()).filter(|&i| bit(&object, i)).count();
     println!("{on} splats on the object's side");
+    let score = scene.score(&graph, &object);
+    println!(
+        "{:.1}% of the object, {:.2}% too much",
+        score.got, score.wrong
+    );
     scene.draw(&doc, &graph, &object, &seeds, output);
 }
 
-fn parse_cues(args: &[String]) -> Cues {
-    let mut cues = Cues::default();
-    for arg in args {
-        let (name, value) = arg.split_once('=').expect("cue=weight");
-        let value: f32 = value.parse().expect("weight");
-        let cue = match name {
-            "color" => &mut cues.color,
-            "lightness" => &mut cues.lightness,
-            "orientation" => &mut cues.orientation,
-            "crease" => &mut cues.crease,
-            "size" => &mut cues.size,
-            "opacity" => &mut cues.opacity,
-            _ => panic!("no cue {name}"),
-        };
-        *cue = value;
+fn cue<'a>(cues: &'a mut Cues, name: &str) -> &'a mut f32 {
+    match name {
+        "color" => &mut cues.color,
+        "lightness" => &mut cues.lightness,
+        "orientation" => &mut cues.orientation,
+        "crease" => &mut cues.crease,
+        "size" => &mut cues.size,
+        "opacity" => &mut cues.opacity,
+        _ => panic!("no cue {name}"),
     }
-    cues
+}
+
+/// How much of the object its side has, and how much of the floor under it
+/// and of what's well away from it, both in percent of the object's splats.
+struct Score {
+    got: f32,
+    wrong: f32,
 }
 
 /// Where the floor and the object are.
@@ -184,6 +213,118 @@ impl Scene {
         (d.dot(self.across[0]), d.dot(self.across[1]))
     }
 
+    /// How well `object` covers what stands in the middle.
+    fn score(&self, graph: &Graph, object: &[u32]) -> Score {
+        let r = self.radius;
+        let (mut all, mut got, mut wrong) = (0usize, 0usize, 0usize);
+        for (i, &p) in self.positions.iter().enumerate() {
+            if graph.neighbours(i).is_empty() {
+                continue;
+            }
+            let on = usize::from(bit(object, i));
+            let (height, across) = (self.height(p), self.across(p));
+            if (0.03 * r..0.35 * r).contains(&height) && across < 0.33 * r {
+                all += 1;
+                got += on;
+            } else if height < -0.003 * r || across > 0.5 * r {
+                wrong += on;
+            }
+        }
+        let percent = |count: usize| 100.0 * count as f32 / all.max(1) as f32;
+        Score {
+            got: percent(got),
+            wrong: percent(wrong),
+        }
+    }
+
+    /// Splits from strokes at random places, one short one on each side.
+    fn try_strokes(&self, doc: &Document, graph: &Arc<Graph>, cues: &Cues, trials: usize) {
+        let r = self.radius;
+        let progress = Progress::default();
+        let span = || progress.span(0.0, 1.0);
+        let seen = self.seen_from_above(graph);
+        // The same strokes each run, so runs compare.
+        let mut state = 1u64;
+        let mut random = move || {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (state >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let mut paint = |side: Side| {
+            let on_side: Vec<u32> = seen.iter().filter(|s| s.1 == side).map(|s| s.0).collect();
+            let at = on_side[(random() * on_side.len() as f32) as usize];
+            let (a, b) = self.plan(self.positions[at as usize]);
+            let (sin, cos) = (random() * std::f32::consts::TAU).sin_cos();
+            let under_brush = |&i: &u32| {
+                let (x, y) = self.plan(self.positions[i as usize]);
+                let (x, y) = (x - a, y - b);
+                (x * cos + y * sin).abs() < 0.05 * r && (y * cos - x * sin).abs() < 0.02 * r
+            };
+            Stroke {
+                side,
+                eye: self.up.extend(0.0),
+                splats: on_side.iter().copied().filter(under_brush).collect(),
+            }
+        };
+        let mut split = Split::new(doc, Arc::clone(graph), span()).unwrap();
+        let mut scores: Vec<Score> = (0..trials)
+            .map(|_| {
+                let strokes = [paint(Side::Object), paint(Side::Surroundings)];
+                split.take_in(&strokes, cues, span()).unwrap();
+                self.score(graph, &split.object())
+            })
+            .collect();
+        scores.sort_by(|a, b| a.got.total_cmp(&b.got));
+        let mean = |of: fn(&Score) -> f32| scores.iter().map(of).sum::<f32>() / trials as f32;
+        let good = scores.iter().filter(|s| s.got > 98.0 && s.wrong < 2.0);
+        println!(
+            "{} of {trials} good; {:.1}% of the object (median {:.1}%, worst {:.1}%), {:.2}% too much",
+            good.count(),
+            mean(|s| s.got),
+            scores[trials / 2].got,
+            scores[0].got,
+            mean(|s| s.wrong),
+        );
+    }
+
+    /// The splats seen from above, on the object or on the floor around it.
+    fn seen_from_above(&self, graph: &Graph) -> Vec<(u32, Side)> {
+        let r = self.radius;
+        let cell = 0.005 * r;
+        let cell_of = |p: Vec3| {
+            let (a, b) = self.plan(p);
+            ((a / cell).floor() as i32, (b / cell).floor() as i32)
+        };
+        let near = |p: Vec3| self.across(p) < 0.8 * r && self.height(p) < 0.35 * r;
+        let mut highest = HashMap::<(i32, i32), f32>::new();
+        for &p in self.positions.iter().filter(|&&p| near(p)) {
+            let top = highest.entry(cell_of(p)).or_insert(f32::MIN);
+            *top = top.max(self.height(p));
+        }
+        let side_of = |p: Vec3| {
+            let (height, across) = (self.height(p), self.across(p));
+            if height > 0.04 * r && across < 0.3 * r {
+                Some(Side::Object)
+            } else if height.abs() < 0.01 * r && across > 0.33 * r {
+                Some(Side::Surroundings)
+            } else {
+                None
+            }
+        };
+        (0..self.positions.len())
+            .filter(|&i| !graph.neighbours(i).is_empty())
+            .filter_map(|i| {
+                let p = self.positions[i];
+                let top = highest.get(&cell_of(p)).filter(|_| near(p))?;
+                (self.height(p) > top - 0.02 * r)
+                    .then(|| side_of(p))?
+                    .map(|side| (i as u32, side))
+            })
+            .collect()
+    }
+
+    /// The strokes' splats.
     fn strokes(&self) -> Vec<(u32, Side)> {
         let r = self.radius;
         // In each cell along a line through the object's middle, the

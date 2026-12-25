@@ -14,7 +14,7 @@
 use std::sync::Arc;
 
 use gw_plugin_api::egui::{self, Color32, Key, Stroke};
-use gw_plugin_api::glam::Vec3;
+use gw_plugin_api::glam::{Vec3, Vec4};
 use gw_plugin_api::gw_core::mesh::Id;
 use gw_plugin_api::gw_core::{
     DepthLimit, Document, Edit, Named, SelectionMode, SelectionShape, Splats,
@@ -22,7 +22,7 @@ use gw_plugin_api::gw_core::{
 use gw_plugin_api::serde::{Deserialize, Serialize};
 use gw_plugin_api::{
     EditorContext, JobHandle, JobOutput, Role, SelectionStep, StrokeResult, StrokeUse, Tool,
-    ToolAbout, ToolContext, ToolKey, icons, serde_json,
+    ToolAbout, ToolContext, ToolKey, ViewInfo, icons, serde_json,
 };
 use gw_plugin_kit::Slot;
 use gw_plugin_kit::widgets::{self, format_count};
@@ -40,6 +40,8 @@ const MARKS: usize = 150;
 /// their centers to draw.
 struct Painted {
     side: Side,
+    /// Where it was painted from ([`separate::Stroke::eye`]).
+    eye: Vec4,
     splats: Arc<[u32]>,
     marks: Vec<Vec3>,
 }
@@ -77,9 +79,9 @@ pub(crate) struct SeparateTool {
     applied: Vec<Applied>,
     undone: Vec<Undone>,
     /// The stroke being painted: its side and last position (viewport
-    /// pixels), and its side while its hits are read back.
+    /// pixels), and its side and eye while its hits are read back.
     painting: Option<(Side, [f32; 2])>,
-    reading: Option<Side>,
+    reading: Option<(Side, Vec4)>,
     splitting: Option<Splitting>,
     /// Strokes or settings changed since the last split.
     stale: bool,
@@ -145,6 +147,7 @@ impl SeparateTool {
             .iter()
             .map(|s| separate::Stroke {
                 side: s.side,
+                eye: s.eye,
                 splats: Arc::clone(&s.splats),
             })
             .collect();
@@ -243,6 +246,18 @@ impl SeparateTool {
         if response.changed() || response.drag_stopped() {
             self.stale = true;
         }
+    }
+}
+
+/// The eye of `view`, as [`separate::Stroke::eye`] has it.
+fn eye_of(view: &ViewInfo) -> Vec4 {
+    let to_scene = view.view.inverse();
+    // Only a perspective projection's w depends on the depth.
+    if view.proj.w_axis.w == 0.0 {
+        to_scene.w_axis
+    } else {
+        // The view looks down its -Z.
+        to_scene.z_axis
     }
 }
 
@@ -475,7 +490,7 @@ impl Tool for SeparateTool {
             }
             if finish {
                 self.painting = None;
-                self.reading = Some(side);
+                self.reading = Some((side, eye_of(&ctx.view())));
             } else {
                 self.painting = Some((side, p));
             }
@@ -501,7 +516,7 @@ impl Tool for SeparateTool {
         let StrokeResult::Hits { hits, .. } = result else {
             return None;
         };
-        let side = self.reading.take()?;
+        let (side, eye) = self.reading.take()?;
         let mut splats = Vec::new();
         for (w, &word) in hits.iter().enumerate() {
             let mut bits = word;
@@ -529,6 +544,7 @@ impl Tool for SeparateTool {
             .collect();
         self.strokes.push(Painted {
             side,
+            eye,
             splats: splats.into(),
             marks,
         });

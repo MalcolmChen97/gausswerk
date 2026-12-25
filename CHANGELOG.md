@@ -38,6 +38,11 @@ only.
 
 ### Changed
 
+- **Separate needs fewer strokes**: a short one on the object and one on its surroundings
+  usually take all of it, straps and undersides included, where parts far from the stroke went
+  to the surroundings. An object's own edges stop it less than where it meets the floor. A
+  stroke on a part with a clear edge around it, such as a pocket, can take that part alone:
+  another stroke adds the rest.
 - Locked splats and faces show gray and darker, rather than tinted blue, so they aren't taken
   for a selection.
 - Edit → Hide Unselected, Unhide All and Unlock All work in the active layer, as the other
