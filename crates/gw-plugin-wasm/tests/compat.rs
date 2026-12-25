@@ -16,7 +16,8 @@
 //! world has are checked.
 //!
 //! While the current version is unreleased, the file changes in place, and
-//! `scripts/sync.sh` remakes its copies and the guests built for it.
+//! `scripts/sync.sh` remakes its copies and the guests built for it (the Go
+//! and TypeScript ones only when a change breaks them, and for the release).
 //!
 //! After a release, if the file or `wit/names.txt` (the names of the sets it
 //! names by strings) changed: bump its version (patch for an additive

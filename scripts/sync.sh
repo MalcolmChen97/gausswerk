@@ -17,8 +17,12 @@
 # - While the contract's version is unreleased (the last release's WIT file has another), what's
 #   kept of it in `crates/gw-plugin-wasm`: the copies of the WIT file and the names in
 #   `wit-released/`, and the guests built for it in `tests/fixtures/`. The Go and TypeScript ones
-#   only if they have a build of this version there, and componentize-go or npm is installed. A
-#   released version's stay as they are (`tests/compat.rs` says what to do with a change then).
+#   are big, and no two builds of them are the same, so each remake adds megabytes to the
+#   repo: only if they have a build of this version there, and either their own files changed
+#   since, it doesn't pass its tests on the contract as it is, or a release is being prepared
+#   (`Cargo.toml`'s version is past the last tag's) and the contract changed since. That
+#   takes componentize-go and npm. A released version's stay as they are
+#   (`tests/compat.rs` says what to do with a change then).
 # - `crates/gausswerk/Cargo.toml`'s lines for the built-in plugins, a feature each, made from
 #   their folders (`crates/plugins/`, and `plugins/` for the sandboxed ones) by a test of the
 #   app's (`src/app/feature_list.rs`). After the sandboxed ones are built, as the app embeds
@@ -35,7 +39,8 @@
 #   installed.
 #
 #   scripts/sync.sh                     # all of it
-#   scripts/sync.sh --check             # fails while the notices are stale (check.sh, CI)
+#   scripts/sync.sh --check             # fails while the notices are stale, or at a release
+#                                       # the Go and TypeScript guests (check.sh, CI)
 #   scripts/sync.sh contract            # the unreleased contract's copies and guests only
 #   scripts/sync.sh built-in --staged   # the built-in plugins whose files are staged,
 #                                       # built and staged (the pre-commit hook)
@@ -138,8 +143,43 @@ build_js() {
   (cd plugins/wasm-js && npm ci --silent && npm run --silent build >/dev/null)
 }
 
+# Whether files of `$2`... changed since the kept build of the Go or TypeScript guest (`$1`,
+# its file) was committed.
+changed_since() {
+  local fixture=$1 built
+  shift
+  built=$(git log -1 --format=%H -- "$fixture")
+  ! git diff --quiet "${built:-HEAD}" -- "$@" \
+    || [ -n "$(git ls-files -o --exclude-standard -- "$@")" ]
+}
+
+# Whether the kept build of `$1` (go or js; `$2` is its file) is to be remade for the release
+# being prepared, whose last one is tagged `$3`. One not committed yet was just made.
+stale_at_release() {
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+  [ "v$version" != "$3" ] && [ -z "$(git status --porcelain -- "$2")" ] \
+    && changed_since "$2" "plugins/wasm-$1" crates/gw-plugin-wasm/wit/gausswerk.wit
+}
+
+# Fails when the release being prepared would keep an older build of the Go or TypeScript guest.
+check_guests() {
+  local dir=crates/gw-plugin-wasm version tag released guest fixture
+  version=$(wit_version <"$dir/wit/gausswerk.wit")
+  tag=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null) || return 0
+  released=$(git show "$tag:$dir/wit/gausswerk.wit" 2>/dev/null | wit_version || true)
+  [ "$released" != "$version" ] || return 0
+  for guest in go js; do
+    fixture=$dir/tests/fixtures/$guest-$version.wasm
+    if [ -e "$fixture" ] && stale_at_release "$guest" "$fixture" "$tag"; then
+      echo "sync: $fixture is older than the contract to release: run scripts/sync.sh" >&2
+      return 1
+    fi
+  done
+}
+
 contract() {
-  local dir=crates/gw-plugin-wasm version tag released guest
+  local dir=crates/gw-plugin-wasm version tag released guest fixture fit=true
   version=$(wit_version <"$dir/wit/gausswerk.wit")
   if [ -z "$version" ]; then
     echo "sync: no version in $dir/wit/gausswerk.wit" >&2
@@ -157,13 +197,18 @@ contract() {
   for guest in example minimal; do
     component "wasm-$guest" "$dir/tests/fixtures/$guest-$version.wasm"
   done
-  # Two builds of these differ, so only when what they're made from changed.
+  # Both guests run the same tests, so one that fails has both remade.
+  if ! cargo test --quiet -p gw-plugin-wasm --test languages >/dev/null 2>&1; then
+    fit=false
+  fi
   for guest in go js; do
-    if [ -e "$dir/tests/fixtures/$guest-$version.wasm" ] \
-      && ! { cmp -s "$dir/wit/gausswerk.wit" "$dir/wit-released/$version.wit" \
-        && [ -z "$(git status --porcelain -- "plugins/wasm-$guest")" ]; }; then
+    fixture=$dir/tests/fixtures/$guest-$version.wasm
+    [ -e "$fixture" ] || continue
+    if ! $fit || changed_since "$fixture" "plugins/wasm-$guest" \
+      || stale_at_release "$guest" "$fixture" "$tag"; then
       if "build_$guest"; then
-        cp "plugins/wasm-$guest/gw_wasm_$guest.wasm" "$dir/tests/fixtures/$guest-$version.wasm"
+        cp "plugins/wasm-$guest/gw_wasm_$guest.wasm" "$fixture"
+        echo "sync: remade $guest-$version.wasm"
       else
         echo "sync: $guest-$version.wasm isn't remade" >&2
       fi
@@ -214,6 +259,7 @@ licenses() {
 }
 
 if $check; then
+  check_guests
   licenses
 elif [ "$what" = built-in ]; then
   built_in
