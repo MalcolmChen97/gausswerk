@@ -29,14 +29,19 @@ func Splats(doc *host.Document, threshold float64) []uint32 {
 		opacities := doc.Opacities(start, count)
 		selectable := doc.Selectable(start, count)
 		for k, opacity := range opacities {
-			// A mask: bit k % 32 of word k / 32.
-			can := selectable[k/32]>>(k%32)&1 != 0
-			if can && opacity < limit {
+			if opacity < limit && isSet(selectable, k) {
 				found = append(found, start+uint32(k))
 			}
 		}
 	}
 	return found
+}
+
+// isSet returns whether splat k of a chunk is in mask, as Document.Selectable
+// gives one for the chunk: 32 splats a word, the first in its lowest bit.
+func isSet(mask []uint32, k int) bool {
+	word, bit := k/32, k%32
+	return mask[word]&(1<<bit) != 0
 }
 
 // Select selects the splats less opaque than threshold, saying how many. The

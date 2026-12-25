@@ -15,7 +15,12 @@ use gw_plugin_wasm::{
     Action, CallError, Event, Limits, PluginHost, Right, Value, WasmPlugin, WidgetKind,
 };
 
-const SPLATS: usize = 3000;
+/// More than the guests read at once (65536).
+const SPLATS: usize = 70_000;
+
+/// Faint splats that can't be selected: at both ends of a mask's words, and of
+/// the first chunk the guests read and the second.
+const HIDDEN: [u32; 9] = [0, 30, 33, 63, 96, 65_535, 65_538, 65_568, 69_999];
 
 /// One of the examples.
 struct Guest {
@@ -74,7 +79,7 @@ fn selected(edits: &[(String, Edit)]) -> Vec<u32> {
     }
 }
 
-/// Every third splat faint (below 10% opaque), the first of them hidden.
+/// Every third splat faint (below 10% opaque), some of them [`HIDDEN`].
 fn document() -> Document {
     let mut cloud = SplatCloud::with_capacity(SPLATS, 0);
     for i in 0..SPLATS {
@@ -85,13 +90,14 @@ fn document() -> Document {
         cloud.sh_dc.push([0.0; 3]);
     }
     let mut doc = Document::new(cloud, "test");
-    doc.set_flags(&[0], SplatState::HIDDEN, true);
+    doc.set_flags(&HIDDEN, SplatState::HIDDEN, true);
     doc
 }
 
-/// The faint splats that can be selected: all but the hidden first.
+/// The faint splats that can be selected.
 fn faint() -> Vec<u32> {
-    (3..SPLATS as u32).step_by(3).collect()
+    let faint = (0..SPLATS as u32).step_by(3);
+    faint.filter(|i| !HIDDEN.contains(i)).collect()
 }
 
 #[test]
@@ -167,11 +173,13 @@ fn their_panels_count_and_grey_the_count_out_after_an_edit() {
         plugin.update("faint", &slide(false), &doc).unwrap();
         assert!(!count(&doc).1);
         plugin.update("faint", &slide(true), &doc).unwrap();
-        assert_eq!(count(&doc), (format!("{} splats", SPLATS - 2), true));
+        // All but the hidden ones, splat 3 among them.
+        let shown = SPLATS - HIDDEN.len() - 1;
+        assert_eq!(count(&doc), (format!("{shown} splats"), true));
 
         let ran = plugin.update("faint", &click("select"), &doc).unwrap();
         assert!(matches!(&ran.actions[..], [Action::Status(_)]));
-        assert_eq!(selected(&ran.edits).len(), SPLATS - 2);
+        assert_eq!(selected(&ran.edits).len(), shown);
         let Err(CallError::Plugin(why)) = plugin.update("faint", &click("nope"), &doc) else {
             panic!("an error from the plugin");
         };

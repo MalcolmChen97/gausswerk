@@ -17,12 +17,18 @@ export function faintSplats(doc: Document, threshold: number): number[] {
     const opacities = doc.opacities(start, CHUNK);
     const selectable = doc.selectable(start, CHUNK);
     for (let k = 0; k < opacities.length; k++) {
-      // A mask: bit `k % 32` of word `k / 32`.
-      const can = (selectable[k >> 5]! >>> (k & 31)) & 1;
-      if (can && opacities[k]! < limit) found.push(start + k);
+      if (opacities[k]! < limit && isSet(selectable, k)) found.push(start + k);
     }
   }
   return found;
+}
+
+/** Whether splat `k` of a chunk is in `mask`, as `Document.selectable` gives one
+ * for the chunk: 32 splats a word, the first in its lowest bit. */
+function isSet(mask: Uint32Array, k: number): boolean {
+  const word = Math.floor(k / 32);
+  const bit = k % 32;
+  return (mask[word]! & (1 << bit)) !== 0;
 }
 
 /** Selects the splats less opaque than `threshold`, saying how many. The app

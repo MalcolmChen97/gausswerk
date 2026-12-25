@@ -1,6 +1,8 @@
 //! What is read from a plugin before it starts: its manifest, rights and
 //! contract version, and the parts it has.
 
+use gw_plugin_api::gw_core::{Edit, Splats};
+
 use super::*;
 
 /// What a plugin says about itself (its `gausswerk:manifest` section) is
@@ -124,14 +126,33 @@ fn a_plugin_with_only_menus_has_nothing_else() {
     let mut registry = Registry::default();
     registry.register(plugin);
     let mut doc = document();
+    // More faint ones, at both ends of a mask's words and of the chunks read.
+    let hidden = [30, 33, 63, 96, 65_535, 65_538, 65_568, SPLATS as u32 - 3];
+    doc.set_flags(&hidden, SplatState::HIDDEN, true);
     let actions = run_in_app(&mut registry, "Select Faint Splats", &doc).expect("it runs");
     assert!(
         actions
             .iter()
             .any(|a| matches!(a, ToolAction::Say(s) if s.contains("faint")))
     );
-    make(the_edit(actions), &mut doc);
-    assert_eq!(doc.selected_count(), SPLATS / 3 - 1);
+    // What it asked for, as the app leaves hidden splats out by itself.
+    let asked = the_edit(actions).edit;
+    let Edit::Select {
+        splats: Splats::Indices(asked),
+        ..
+    } = &asked
+    else {
+        panic!("a selection by indices, not {asked:?}");
+    };
+    let faint = (3..SPLATS as u32).step_by(3);
+    let faint: Vec<u32> = faint.filter(|i| !hidden.contains(i)).collect();
+    // Without the lists, which are long.
+    assert!(
+        asked[..] == faint[..],
+        "{} splats asked for, not the {} faint ones",
+        asked.len(),
+        faint.len()
+    );
 }
 
 #[test]

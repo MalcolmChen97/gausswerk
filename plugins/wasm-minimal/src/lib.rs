@@ -45,10 +45,9 @@ impl menus::Guest for Minimal {
             let opacities = doc.opacities(start, count);
             let selectable = doc.selectable(start, count);
             for (k, &o) in opacities.iter().enumerate() {
-                // A mask: bit `k % 32` of word `k / 32`.
-                let selectable = selectable[k / 32] >> (k % 32) & 1 != 0;
                 // Stored before the sigmoid: below 10% is below ln(1/9).
-                if selectable && o < (1.0f32 / 9.0).ln() {
+                let below = o < (1.0f32 / 9.0).ln();
+                if below && is_set(&selectable, k) {
                     faint.push(start + k as u32);
                 }
             }
@@ -60,6 +59,13 @@ impl menus::Guest for Minimal {
             "Select Faint Splats",
         )
     }
+}
+
+/// Whether splat `k` of a chunk is in `mask`, as `document.selectable` gives
+/// one for the chunk: 32 splats a word, the first in its lowest bit.
+fn is_set(mask: &[u32], k: usize) -> bool {
+    let (word, bit) = (k / 32, k % 32);
+    mask[word] & (1 << bit) != 0
 }
 
 export!(Minimal);
