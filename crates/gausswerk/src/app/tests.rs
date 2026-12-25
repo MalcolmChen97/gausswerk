@@ -64,6 +64,7 @@ mod lighting;
 mod measure;
 mod meshes;
 mod output;
+mod picked_files;
 mod rails;
 mod sections;
 mod selection;

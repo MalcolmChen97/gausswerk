@@ -348,7 +348,7 @@ impl Alignment {
 }
 
 /// A capture a project names that wasn't read when it opened: its folder
-/// moved, or the app runs on the web, where there are no folders. Kept
+/// moved, or the app runs on the web, which can't open a folder by its path. Kept
 /// ([`crate::Layer::lost_capture`]), so that saving the project doesn't
 /// forget it.
 #[derive(Clone, Debug, PartialEq)]

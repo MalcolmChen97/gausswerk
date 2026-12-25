@@ -25,6 +25,7 @@ mod menus;
 mod orientation;
 mod palette;
 mod persisted;
+mod pickers;
 mod picking;
 pub(crate) mod plugins;
 mod preferences;
@@ -133,7 +134,7 @@ pub(crate) struct GausswerkApp {
     toasts: toasts::Toasts,
     /// Asks the user for places in the file system; tests answer
     /// themselves.
-    pickers: Pickers,
+    pickers: pickers::Pickers,
 }
 
 /// The tool in use, as the app tracks it (plugins see its name,
@@ -279,11 +280,7 @@ impl GausswerkApp {
             palette: palette::Palette::default(),
             command_panel: command_panel::CommandPanel::default(),
             toasts: toasts::Toasts::new(status),
-            pickers: Pickers {
-                folder: Box::new(pick_folder),
-                #[cfg(not(target_arch = "wasm32"))]
-                save: Box::new(pick_save),
-            },
+            pickers: pickers::Pickers::default(),
         };
         if let Some(saved) = saved {
             app.restore(saved);
@@ -576,44 +573,6 @@ impl GausswerkApp {
             Err(e) => self.notify(Notice::Error, e),
         }
     }
-}
-
-/// The dialogs that ask the user for a place in the file system, for
-/// plugins.
-struct Pickers {
-    /// A folder ([`ToolAction::RunFolderJob`]), with a title saying what
-    /// for.
-    folder: Box<FolderPicker>,
-    /// Where to save a file ([`gw_plugin_api::Request::SaveFile`]): with
-    /// the name suggested, and the files listed (description, extension).
-    /// The web downloads files instead (`Loader::download_file`).
-    #[cfg(not(target_arch = "wasm32"))]
-    save: Box<SavePicker>,
-}
-
-type FolderPicker = dyn FnMut(&str) -> Option<std::path::PathBuf>;
-#[cfg(not(target_arch = "wasm32"))]
-type SavePicker = dyn FnMut(&str, (&str, &str)) -> Option<std::path::PathBuf>;
-
-/// The native folder dialog. The web has no folders to read thousands of
-/// files from.
-fn pick_folder(title: &str) -> Option<std::path::PathBuf> {
-    #[cfg(not(target_arch = "wasm32"))]
-    return rfd::FileDialog::new().set_title(title).pick_folder();
-    #[cfg(target_arch = "wasm32")]
-    {
-        let _ = title;
-        None
-    }
-}
-
-/// The native save dialog.
-#[cfg(not(target_arch = "wasm32"))]
-fn pick_save(name: &str, (description, extension): (&str, &str)) -> Option<std::path::PathBuf> {
-    rfd::FileDialog::new()
-        .set_file_name(name)
-        .add_filter(description, &[extension])
-        .save_file()
 }
 
 fn panel_infos(registry: &mut gw_plugin_api::Registry) -> Vec<column::PanelInfo> {

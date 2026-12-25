@@ -371,7 +371,11 @@ impl super::GausswerkApp {
     pub(super) fn run_folder_job(&mut self, ctx: &egui::Context, job: FolderJob) {
         if let Some(doc) = self.session.document() {
             let base = Base::of(doc);
+            #[cfg(not(target_arch = "wasm32"))]
             let folder = (self.pickers.folder)(&job.title);
+            // The web gives no folder's path, which the job takes.
+            #[cfg(target_arch = "wasm32")]
+            let folder = None;
             self.jobs.start_folder(ctx, job, folder, base);
         } else {
             job.handle.finish(no_scene());

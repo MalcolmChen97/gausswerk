@@ -109,6 +109,8 @@ impl GausswerkApp {
         // edit that was never shown.
         let job_end = self.poll_job(ctx);
         self.answer_ended_jobs();
+        #[cfg(target_arch = "wasm32")]
+        self.answer_picks();
         self.sync_gpu();
         if self.session.count_sh_usage() {
             ctx.request_repaint();
@@ -378,6 +380,23 @@ impl GausswerkApp {
             } => {
                 let file = self.file_target(&name, (&description, &extension));
                 self.answer(asker, id, Answer::SaveFile(file));
+                None
+            }
+            Request::OpenFiles {
+                description,
+                extensions,
+                several,
+            } => {
+                let filter = super::pickers::FileFilter {
+                    description,
+                    extensions,
+                    several,
+                };
+                self.open_files(ctx, (asker, id), &filter);
+                None
+            }
+            Request::OpenFolder { title } => {
+                self.open_folder(ctx, (asker, id), &title);
                 None
             }
         }

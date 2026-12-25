@@ -748,8 +748,8 @@ impl<'a> EditorContext<'a> {
 
     /// Asks the user for a folder (titled `title`), then runs `work` on it
     /// in the background like [`EditorContext::run_job`]. If no folder is
-    /// chosen the job ends cancelled. The web has no folders: there it
-    /// fails at once.
+    /// chosen the job ends cancelled. The web gives no folder's path: there
+    /// it fails at once (see [`Request::OpenFolder`] for one to read).
     pub fn run_folder_job(
         &mut self,
         name: impl Into<String>,

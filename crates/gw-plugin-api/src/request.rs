@@ -5,7 +5,7 @@ use glam::Vec3;
 use gw_core::paint::PaintPreview;
 use gw_core::{DepthLimit, SelectionMode, SelectionShape, ShaderFilter, ShaderValues};
 
-use crate::{FileTarget, JobHandle, JobOutcome};
+use crate::{FileTarget, JobHandle, JobOutcome, PickedFiles};
 
 /// One step of a GPU selection, evaluated by the renderer. A stroke is a
 /// sequence of steps; the first has `begin`, the last has `finish`, and the
@@ -155,6 +155,21 @@ pub enum Request {
         description: String,
         extension: String,
     },
+    /// Files for the user to pick, to read: the open dialog, listing the
+    /// files with `extensions` (without their dots; none: every file), which
+    /// `description` names ("Environment maps"). With `several` they can pick
+    /// more than one.
+    ///
+    /// Ask for it, or a folder, when the user does something: a browser shows
+    /// the dialog only shortly after a click or a key.
+    OpenFiles {
+        description: String,
+        extensions: Vec<String>,
+        several: bool,
+    },
+    /// A folder for the user to pick, to read with everything under it: the
+    /// folder dialog, titled `title` (a browser titles it itself).
+    OpenFolder { title: String },
 }
 
 /// The app's answer to a [`Request`].
@@ -179,6 +194,9 @@ pub enum Answer {
     /// To [`Request::SaveFile`]: the file to write, or `None` if the user
     /// cancelled.
     SaveFile(Option<FileTarget>),
+    /// To [`Request::OpenFiles`] and [`Request::OpenFolder`]: what the user
+    /// picked, or `None` if they cancelled.
+    Picked(Option<PickedFiles>),
 }
 
 impl Answer {
@@ -218,6 +236,14 @@ impl Answer {
     pub fn into_file(self) -> Option<Option<FileTarget>> {
         match self {
             Self::SaveFile(file) => Some(file),
+            _ => None,
+        }
+    }
+
+    /// The files or folder picked (`Some(None)`: the user cancelled).
+    pub fn into_picked(self) -> Option<Option<PickedFiles>> {
+        match self {
+            Self::Picked(picked) => Some(picked),
             _ => None,
         }
     }

@@ -612,7 +612,7 @@ buttons with it, and use `why_no_edit()` (or `why_no_job()`) as their tooltip.
 | `ctx.run_view_job(name, request, each, work)` | The same, on images of the splats drawn from cameras of yours |
 | `ctx.run_view_stream(name, request, work)` | The same, the images handed to the work one at a time as they're drawn |
 | `ctx.run_view_job_on_ui(name, request, work)` | The same, the work on the UI thread, polled until it ends (`ViewsOnUi`) |
-| `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it (desktop only) |
+| `ctx.run_folder_job(name, title, work)` | Asks for a folder, then runs a job on it with its path, to write into it, say (desktop only; `Request::OpenFolder` below is for reading one, on the web too) |
 | `ctx.preview(edit)` | Shows the scene as `edit` would leave it for one frame, without making it: a move of the target (`ctx.target().moved(delta)`), a bend of the selection (`Edit::Deform`), a layer's settings (`Edit::ChangeLayer`), the lighting (`Edit::SetLighting`), or a batch of them. Ask at each frame of a drag, then for the same edit with `ctx.edit` when it ends |
 | `ctx.tint_faces(tint)` | Covers faces of meshes in a color for one frame, as the selected ones are in theirs: a `FaceTint`, kept in an `Arc` from frame to frame |
 | `ctx.draw_mesh_as(layer, scene)` | Draws a mesh layer as another scene for one frame (Outer Shell's hidden faces in red, from both sides) |
@@ -636,7 +636,16 @@ editor context to act on it (make an edit, ask again):
 | `JobEnded(handle)`: the end of a job (below) | `job()`: how it ended |
 | `Hits(filter)`: the splats a `ShaderFilter` keeps | `into_hits()`: a bit per splat (bit `i % 32` of word `i / 32`) |
 | `Values(shader)`: a number per splat (below) | `into_values()`: the values, or the shader's error |
+| `OpenFiles { description, extensions, several }`: files for the user to pick in the open dialog, to read; ask when the user does something, as a browser shows the dialog only just after a click or a key | `into_picked()`: a `PickedFiles`, or `None` if cancelled |
+| `OpenFolder { title }`: a folder for the user to pick, with everything under it | `into_picked()`, as `OpenFiles` |
 | `SaveFile { name, description, extension }`: where to save a file, asked with the save dialog (on the web, a download) | `into_file()`: a `FileTarget`, or `None` if cancelled; a job writes it once with `file.write(\|out\| ..)` |
+
+What `Answer::Picked` holds, a `PickedFiles`, lists what was picked a folder at a time (`files("images")`,
+`folders("images")`), to any depth, and opens a file by its path under it
+(`open("images/left/0001.jpg")`: a `PickedFile`, read with `std::io::Read` and `Seek`). It never
+says where that is on the disk, and works on the web too, where files are read in a job
+(`run_job`): the page's own thread can't wait for them. A test makes one from a folder of its own
+with `PickedFiles::of_folder(path)`.
 
 `id` is a `RequestId::new()` kept until the answer comes: it tells apart what a plugin
 asked for, and an answer to an id it no longer waits for is one to drop. A tool asks from

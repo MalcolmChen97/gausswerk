@@ -32,6 +32,7 @@ mod job;
 mod menu;
 pub mod overlay;
 mod panel;
+mod picked;
 mod registry;
 mod request;
 mod settings;
@@ -74,6 +75,7 @@ pub use self::panel::{
     ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, RunState,
     Section, SectionGroup, SectionRow,
 };
+pub use self::picked::{FileSource, PickedFile, PickedFiles, ReadSeek};
 pub use self::registry::{PluginInfo, PluginKey, Registry, Unregistered};
 pub use self::request::{
     Answer, Asker, Request, RequestId, SelectionStep, StepKey, StrokeUse, Values,

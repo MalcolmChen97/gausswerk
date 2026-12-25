@@ -97,6 +97,9 @@ only.
 - **A plugin can live in a repository of its own, without a fork**: the app is a library
   too, and `gausswerk::Gausswerk::default().plugin(my_plugin::plugin()).run()` runs it with
   yours, on the desktop and the web (docs/plugins.md, "In a repository of your own").
+- **A plugin can ask for files or a folder to read**, on the web too: `Request::OpenFiles` and
+  `Request::OpenFolder` are answered with a `PickedFiles`, which lists the folder, however deep,
+  and opens its files.
 - `Menu`, `SectionGroup`, `Notice` and `AppliesTo` have an `ALL` listing their kinds, as
   `Role` does.
 - `Edit::check()` tells whether an edit's values are in range and its lists go together,

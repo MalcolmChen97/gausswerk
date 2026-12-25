@@ -364,7 +364,7 @@ fn is_yes(b: &bool) -> bool {
 
 /// Re-reads the capture of the layer called `layer` from its folder and
 /// moves it into its saved frame. One that can't be read (moved, or on the
-/// web, where there are no folders) is lost rather than failing the
+/// web, which can't open a folder by its path) is lost rather than failing the
 /// project; that, and priors that don't read, goes in `left_out`.
 pub(super) fn read_capture(
     layer: &str,
