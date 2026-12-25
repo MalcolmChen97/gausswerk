@@ -42,13 +42,11 @@ pub fn input(input: &InputEvent) -> Result<(), String> {
 
 /// The set of `face` alone.
 fn only(face: FaceRef) -> FaceSet {
-    let mut bits = vec![0; face.triangle as usize / 32 + 1];
-    bits[face.triangle as usize / 32] = 1 << (face.triangle % 32);
     FaceSet::Faces(vec![FaceBits {
         layer: face.layer,
         node: face.node,
         primitive: face.primitive,
-        bits,
+        bits: mask(&[face.triangle]),
     }])
 }
 

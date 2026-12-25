@@ -179,10 +179,11 @@ pub fn update(event: &Event) -> Result<(), String> {
             };
         }
         "select-found" => {
-            selecting::select(&mask(&state.found), event.mode(), "Select Isolated Splats")?;
+            let found = SplatSet::Mask(mask(&state.found));
+            selecting::select(&found, event.mode(), "Select Isolated Splats")?;
         }
         "delete-found" => {
-            let found = mask(&state.found);
+            let found = SplatSet::Mask(mask(&state.found));
             change_states(&found, StateChange::Delete, "Delete Isolated Splats")?;
             state.found.clear();
             state.bars = None;
@@ -190,16 +191,6 @@ pub fn update(event: &Event) -> Result<(), String> {
         id => return Err(format!("no widget {id}")),
     }
     Ok(())
-}
-
-/// `indices` as a mask: bit `i % 32` of word `i / 32` for splat `i`.
-pub(crate) fn mask(indices: &[u32]) -> SplatSet {
-    let words = indices.iter().max().map_or(0, |&i| i as usize / 32 + 1);
-    let mut mask = vec![0u32; words];
-    for &i in indices {
-        mask[i as usize / 32] |= 1 << (i % 32);
-    }
-    SplatSet::Mask(mask)
 }
 
 /// The job: finds the isolated splats, and hands them back.

@@ -24,7 +24,6 @@ use gausswerk_plugin::names::layer_setting::COLOR_BRIGHTNESS;
 use gausswerk_plugin::prelude::*;
 use gausswerk_plugin::requests::{ask_hits, ask_values};
 
-use crate::isolated::mask;
 use crate::{BRIGHTER, thousands};
 
 /// Each splat's brightness, its base color's luminance.
@@ -124,7 +123,8 @@ pub fn update(event: &Event) -> Result<(), String> {
         "darkest" => {
             state.darkest = event.number().ok_or("not a number")?;
             let n = (state.measured.len() as f64 * state.darkest / 100.0).round() as usize;
-            let darkest = mask(&state.measured[..n.min(state.measured.len())]);
+            let darkest = &state.measured[..n.min(state.measured.len())];
+            let darkest = SplatSet::Mask(mask(darkest));
             let _step = replace_step(state.key, SELECT)?;
             selecting::select(&darkest, SelectionMode::Add, SELECT)?;
         }

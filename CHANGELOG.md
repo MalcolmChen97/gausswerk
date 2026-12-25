@@ -301,7 +301,8 @@ only.
   - So is a `measurement`, made with `editing.make-measurement(name, kind, points)` and lent to
     `add-measurement` and `change-measurement`.
   - `document.selectable` and `selected` give a mask, bit `i % 32` of word `i / 32`, in place of a
-    list of `bool`: `bits(&doc.selectable(start, count))` goes through it in the SDK.
+    list of `bool`: `bits(&doc.selectable(start, count))` goes through it in the SDK, and
+    `mask(&indices)` makes one, for a `splat-set` or `face-bits`.
   - `formats.read` is lent a `resolver`, as `read-mesh` is: a splat format fetches the files
     beside its own (`files.resolve(path)`), and `source.name` is its file's name.
   - `add-layer` takes a `new-layer` in place of a name, which can say where the layer is, its

@@ -1049,7 +1049,7 @@ send names newer than the plugin (an event or input kind), so a `match` on them 
 The document is lent for one call and read by range, in chunks (`positions`, `scales`,
 `opacities`, `colors`, or both as shown (`shown-opacities`, `shown-colors`), `selectable`, `selected`, `states`,
 `layer-of`, ...; `selectable` and `selected` as a mask, bit `i % 32` of word `i / 32` for the chunk's `i`th
-splat, which the SDK's `bits` goes through), with its `layer`s, the
+splat, which the SDK's `bits` goes through and `mask` makes from indices), with its `layer`s, the
 `active-layer`, `units-per-meter`, the scene's `up` direction and the `active-object`
 whole. For something made to fit the selection, `sample-selection` gives some of its points
 with their colors and the splats' size (Add Beads in `edits.rs`), without reading it all. While a call runs, the plugin selects
@@ -1236,7 +1236,7 @@ ones, or a layer's.
   `set-layer-node-visible` and `set-layer-node-transform` change a node by its number in it:
   Hide Small Parts measures every part. A job has to ask for the meshes
   (`job.set-meshes`), as Spread Parts' does.
-- **Faces of meshes** (`faces.rs`): a `face-set` names them, by bits for a primitive of a
+- **Faces of meshes** (`faces.rs`): a `face-set` names them, by bits (the SDK's `mask`) for a primitive of a
   node as `layer.meshes` numbers them, or as all, the selected or unselected ones, or a
   layer's. `selecting.select-faces`, `change-face-states`, `split-off-faces` and
   `paint-faces` do for them what the splats' functions do, apart from the splats, and

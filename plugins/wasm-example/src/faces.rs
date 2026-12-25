@@ -32,20 +32,16 @@ fn faces_where(
         let Some(mesh) = n.mesh else {
             continue;
         };
-        for (primitive, info) in (0..).zip(&meshes[mesh as usize].primitives) {
+        for primitive in 0..meshes[mesh as usize].primitives.len() as u32 {
             let kept = keep(node, primitive);
             if kept.is_empty() {
                 continue;
-            }
-            let mut bits = vec![0; info.triangle_count.div_ceil(32) as usize];
-            for t in kept {
-                bits[t as usize / 32] |= 1 << (t % 32);
             }
             faces.push(FaceBits {
                 layer,
                 node,
                 primitive,
-                bits,
+                bits: mask(&kept),
             });
         }
     }

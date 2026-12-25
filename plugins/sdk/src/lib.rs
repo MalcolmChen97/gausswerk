@@ -116,8 +116,8 @@ pub mod prelude {
         CommandAction, DropPlace, Event, Picture, SectionRow, Ui, Widget, make_picture,
     };
     pub use crate::{
-        CHUNK, Happened, Plugin, Reader, app_control, bits, chunks, editing, every_file, names,
-        read_hits, read_job_result, read_values, selecting, to_pixel,
+        CHUNK, Happened, Plugin, Reader, app_control, bits, chunks, editing, every_file, mask,
+        names, read_hits, read_job_result, read_values, selecting, to_pixel,
     };
 }
 
@@ -470,6 +470,19 @@ pub fn read_stroke_hits(hits: &StrokeHits) -> Vec<u32> {
 pub fn bits(mask: &[u32]) -> impl Iterator<Item = bool> {
     mask.iter()
         .flat_map(|word| (0..32).map(move |bit| word >> bit & 1 != 0))
+}
+
+/// A mask with the bits `indices` on, in any order: [`bits`] the other way
+/// round, for splats ([`SplatSet::Mask`](types::SplatSet::Mask)) or a
+/// primitive's triangles ([`FaceBits::bits`](types::FaceBits::bits)). It ends
+/// at the highest of them, as the app takes those past a mask's end as off.
+pub fn mask(indices: &[u32]) -> Vec<u32> {
+    let words = indices.iter().max().map_or(0, |&i| i as usize / 32 + 1);
+    let mut mask = vec![0; words];
+    for &i in indices {
+        mask[i as usize / 32] |= 1 << (i % 32);
+    }
+    mask
 }
 
 /// Every chunk `read` gives from 0 on, until one comes short.
@@ -841,4 +854,26 @@ pub fn chunks(n: u32) -> impl Iterator<Item = (u32, u32)> {
     (0..n)
         .step_by(CHUNK as usize)
         .map(move |s| (s, CHUNK.min(n - s)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{bits, mask};
+
+    #[test]
+    fn a_mask_has_the_first_index_in_its_lowest_bit() {
+        assert_eq!(mask(&[]), []);
+        assert_eq!(mask(&[0]), [1]);
+        assert_eq!(mask(&[33, 31, 0]), [1 << 31 | 1, 2]);
+    }
+
+    #[test]
+    fn bits_gives_back_what_mask_was_made_of() {
+        let indices = [0, 1, 30, 31, 32, 63, 64, 100];
+        let on: Vec<u32> = (0..)
+            .zip(bits(&mask(&indices)))
+            .filter_map(|(i, on)| on.then_some(i))
+            .collect();
+        assert_eq!(on, indices);
+    }
 }
