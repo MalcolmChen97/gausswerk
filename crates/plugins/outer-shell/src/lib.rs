@@ -14,8 +14,9 @@ use gw_plugin_api::{
     CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Role, egui, glam,
     gw_core,
 };
-use gw_plugin_kit::widgets::{PanelJob, checkbox_line, format_count, value_line};
-use gw_plugin_kit::{Slot, active_mesh_layer, widgets};
+use gw_plugin_kit::form::{self, Form};
+use gw_plugin_kit::widgets::{PanelJob, format_count};
+use gw_plugin_kit::{Slot, active_mesh_layer};
 
 use crate::visibility::{FaceVisibility, Split, VisibilitySettings, face_visibility};
 
@@ -62,6 +63,13 @@ struct Measured {
     /// Every triangle's share, sorted, to count the hidden ones at any
     /// threshold without a pass over them all.
     sorted: Vec<f32>,
+}
+
+impl Measured {
+    /// How many faces are hidden, seen from less than `threshold`.
+    fn hidden_under(&self, threshold: f32) -> usize {
+        self.sorted.partition_point(|&s| s < threshold)
+    }
 }
 
 /// The preview of the split at a threshold.
@@ -180,119 +188,54 @@ impl Panel for ShellPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         self.hidden_shown = None;
         let doc = ctx.document();
-        let Some((index, ..)) = widgets::mesh_layer(
-            ui,
-            doc,
-            active_mesh_layer(ctx),
-            "Make a mesh layer active to split off the faces that can't be seen from \
-             outside, such as the inside of a scanned building.",
-        ) else {
+        let active = active_mesh_layer(ctx);
+        let (Some(index), Some(key)) = (active, self.key(doc, active)) else {
+            form::show(ui, |form| {
+                form.note(
+                    "Make a mesh layer active to split off the faces that can't be seen from \
+                     outside, such as the inside of a scanned building.",
+                );
+            });
             return;
         };
-        let Some(key) = self.key(doc, active_mesh_layer(ctx)) else {
-            return;
-        };
-
         let running = self.job.poll();
-        ui.horizontal_wrapped(|ui| {
-            if running {
-                return;
-            }
-            if widgets::add_unless(
-                ui,
-                ctx.why_no_job().as_deref(),
-                egui::Button::new("Measure"),
-            )
-            .on_hover_text(
-                "Looks at the layer from every direction and counts, for each face, \
-                     the directions it's seen from outside: from the sky, or from below \
-                     out of a place open to the sky (so eaves seen from the patio count, \
-                     but not ceilings seen through an open underside).",
-            )
-            .clicked()
-            {
-                self.measure(ctx, key.clone());
-            }
-            if !self.job.status.is_empty() {
-                ui.label(egui::RichText::new(&self.job.status).small().weak());
-            }
-        });
-        let d = VisibilitySettings::default();
-        value_line(
-            ui,
-            "Directions",
-            (&mut self.settings.directions, &d.directions),
-            &d.directions.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 16..=1024).logarithmic(true))
-                    .on_hover_text("More directions measure more finely, and take longer.")
-            },
-        );
-        value_line(
-            ui,
-            "Detail",
-            (&mut self.settings.resolution, &d.resolution),
-            &format!("{} px", d.resolution),
-            |ui, v| {
-                ui.add(
-                    egui::Slider::new(v, 256..=4096)
-                        .logarithmic(true)
-                        .suffix(" px"),
-                )
-                .on_hover_text(
-                    "Pixels across each view from the sky (views from below have half \
-                     as many). Faces seen through gaps narrower than a pixel count as \
-                     hidden there.",
-                )
-            },
-        );
-        let others = key.blockers.len();
-        // Built for its blockers' default: the rest is the panel's state.
-        let blockers = Self::default().blockers;
-        checkbox_line(
-            ui,
-            "Other mesh layers block",
-            (&mut self.blockers, blockers),
-        )
-        .on_hover_text(
-            "The other shown mesh layers block the views like the measured one, without \
-                 being measured: put stand-ins over windows or other openings that let the \
-                 sky in. Showing, hiding or changing them takes a new measurement.",
-        );
-        if self.blockers && others > 0 {
-            ui.label(
-                egui::RichText::new(format!(
-                    "{others} blocking layer{}",
-                    if others == 1 { "" } else { "s" }
-                ))
-                .small()
-                .weak(),
-            );
-        }
-
-        // A clone, so that `measured_ui` can borrow `self` meanwhile.
+        // A clone, so that `self` can be borrowed meanwhile.
         let slot = self.measured.clone();
-        slot.with(|measured| match measured.filter(|m| m.key == key) {
-            Some(measured) => self.measured_ui(ui, ctx, &key, measured),
-            None => self.shown = None,
+        slot.with(|measured| {
+            let measured = measured.filter(|m| m.key == key);
+            let mut dragging = false;
+            form::show(ui, |form| {
+                if !running {
+                    self.measure_row(form, ctx, &key);
+                }
+                self.settings_lines(form, key.blockers.len());
+                if let Some(measured) = measured {
+                    dragging = self.measured_lines(form, measured);
+                }
+                let selected = ctx.document().selected_face_count();
+                let split = form
+                    .button("Split off selected faces")
+                    .enabled(selected > 0)
+                    .hint(match selected {
+                        0 => "Select some faces first.",
+                        _ => {
+                            "Moves the selected faces to a new mesh layer, so the outer shell and \
+                             the inside can be exported separately (also Edit → Split Off \
+                             Selected Faces). Undo puts them back."
+                        }
+                    });
+                if split.clicked() {
+                    let faces = Faces::Selected;
+                    ctx.edit("Split Off Selected Faces", Edit::SplitOffFaces { faces });
+                    // Adding the layer made it the active one; the shell stays active.
+                    ctx.set_active_layer(index);
+                }
+            });
+            match measured {
+                Some(measured) => self.show_hidden(ctx, &key, measured, dragging),
+                None => self.shown = None,
+            }
         });
-
-        let selected = doc.selected_face_count();
-        if ui
-            .add_enabled(selected > 0, egui::Button::new("Split off selected faces"))
-            .on_hover_text(
-                "Moves the selected faces to a new mesh layer, so the outer shell and the \
-                 inside can be exported separately (also Edit → Split Off Selected \
-                 Faces). Undo puts them back.",
-            )
-            .on_disabled_hover_text("Select some faces first.")
-            .clicked()
-        {
-            let faces = Faces::Selected;
-            ctx.edit("Split Off Selected Faces", Edit::SplitOffFaces { faces });
-            // Adding the layer made it the active one; the shell stays active.
-            ctx.set_active_layer(index);
-        }
     }
 }
 
@@ -324,59 +267,98 @@ impl ShellPanel {
 }
 
 impl ShellPanel {
-    /// The threshold, preview and selecting, once the layer is measured.
-    fn measured_ui(
+    /// The button that measures, and what came of it last.
+    fn measure_row(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>, key: &Key) {
+        form.wrapped_row(|form| {
+            let why_not = ctx.why_no_job();
+            let measure = form.button("Measure").enabled(why_not.is_none());
+            let measure = measure.hint(why_not.unwrap_or_else(|| {
+                "Looks at the layer from every direction and counts, for each face, the \
+                 directions it's seen from outside: from the sky, or from below out of a place \
+                 open to the sky (so eaves seen from the patio count, but not ceilings seen \
+                 through an open underside)."
+                    .into()
+            }));
+            if measure.clicked() {
+                self.measure(ctx, key.clone());
+            }
+            if !self.job.status.is_empty() {
+                form.note(&self.job.status);
+            }
+        });
+    }
+
+    /// How it measures, with `others` layers that block the views.
+    fn settings_lines(&mut self, form: &mut Form, others: usize) {
+        let d = VisibilitySettings::default();
+        let directions = (&mut self.settings.directions, d.directions);
+        form.slider("Directions", directions, 16..=1024)
+            .logarithmic(true)
+            .hint("More directions measure more finely, and take longer.");
+        let resolution = (&mut self.settings.resolution, d.resolution);
+        form.slider("Detail", resolution, 256..=4096)
+            .logarithmic(true)
+            .unit(" px")
+            .hint(
+                "Pixels across each view from the sky (views from below have half as many). Faces \
+                 seen through gaps narrower than a pixel count as hidden there.",
+            );
+        // Built for its blockers' default: the rest is the panel's state.
+        let blockers = Self::default().blockers;
+        form.checkbox("Other mesh layers block", (&mut self.blockers, blockers))
+            .hint(
+                "The other shown mesh layers block the views like the measured one, without being \
+                 measured: put stand-ins over windows or other openings that let the sky in. \
+                 Showing, hiding or changing them takes a new measurement.",
+            );
+        if self.blockers && others > 0 {
+            let s = if others == 1 { "" } else { "s" };
+            form.note(format!("{others} blocking layer{s}"));
+        }
+    }
+
+    /// The threshold, preview and selecting, once the layer is measured. Returns
+    /// whether the threshold is being dragged.
+    fn measured_lines(&mut self, form: &mut Form, measured: &Measured) -> bool {
+        form.separator();
+        let threshold = (&mut self.threshold, DEFAULT_THRESHOLD);
+        let dragging = form
+            .share("Hidden under", threshold, 0.0..=0.5, 1)
+            .hint(
+                "Faces seen from less than this share of the directions count as hidden. Outer \
+                 walls see about half of them.",
+            )
+            .dragging();
+        let total = measured.sorted.len();
+        let hidden = measured.hidden_under(self.threshold);
+        form.note(format!(
+            "{} of {} faces hidden ({:.1} %)",
+            format_count(hidden),
+            format_count(total),
+            hidden as f64 / total.max(1) as f64 * 100.0
+        ));
+        form.checkbox("Preview", &mut self.preview)
+            .hint("Shows the hidden faces in red.");
+        // How the action's selection combines with the current one.
+        form.selection_mode(&mut self.mode);
+        dragging
+    }
+
+    /// Shows the faces hidden under the threshold, if they're to be.
+    fn show_hidden(
         &mut self,
-        ui: &mut egui::Ui,
         ctx: &mut EditorContext<'_>,
         key: &Key,
         measured: &Measured,
+        dragging: bool,
     ) {
-        let (index, scene) = (key.layer, &key.scene);
-        ui.separator();
-        let dragging = value_line(
-            ui,
-            "Hidden under",
-            (&mut self.threshold, &DEFAULT_THRESHOLD),
-            &format!("{:.1} %", DEFAULT_THRESHOLD * 100.0),
-            |ui, v| {
-                ui.add(
-                    egui::Slider::new(v, 0.0..=0.5)
-                        .custom_formatter(|v, _| format!("{:.1} %", v * 100.0))
-                        .custom_parser(|t| {
-                            let v = t.trim_end_matches('%').trim().parse::<f64>().ok()?;
-                            Some(v / 100.0)
-                        }),
-                )
-                .on_hover_text(
-                    "Faces seen from less than this share of the directions count as \
-                     hidden. Outer walls see about half of them.",
-                )
-            },
-        )
-        .dragged();
-        let total = measured.sorted.len();
-        let hidden = measured.sorted.partition_point(|&s| s < self.threshold);
-        ui.label(
-            egui::RichText::new(format!(
-                "{} of {} faces hidden ({:.1} %)",
-                format_count(hidden),
-                format_count(total),
-                hidden as f64 / total.max(1) as f64 * 100.0
-            ))
-            .small()
-            .weak(),
-        );
-        ui.checkbox(&mut self.preview, "Preview")
-            .on_hover_text("Shows the hidden faces in red.");
-
         // Splitting takes a pass over the mesh: not on every step of a drag.
         let stale = self
             .shown
             .as_ref()
             .is_none_or(|s| s.key != *key || s.threshold != self.threshold);
         if stale && !dragging {
-            let split = measured.visibility.split(scene, self.threshold);
+            let split = measured.visibility.split(&key.scene, self.threshold);
             let preview = preview_scene(&split, &self.tint);
             self.shown = Some(Shown {
                 key: key.clone(),
@@ -388,11 +370,9 @@ impl ShellPanel {
         if self.preview
             && let Some(shown) = shown
         {
-            ctx.draw_mesh_as(index, shown.preview.clone());
+            ctx.draw_mesh_as(key.layer, shown.preview.clone());
         }
-        // How the action's selection combines with the current one.
-        widgets::selection_mode(ui, &mut self.mode, false);
-        self.hidden_shown = Some(hidden);
+        self.hidden_shown = Some(measured.hidden_under(self.threshold));
     }
 
     /// Measures the layer's faces in a background job, which leaves the

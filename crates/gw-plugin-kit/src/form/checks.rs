@@ -131,8 +131,10 @@ fn check_steps(name: &str, step: Option<f64>, decimals: Option<Decimals>) -> Res
     if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
         return Err(format!("{name}: step not above 0"));
     }
-    let (Decimals::Fixed(digits) | Decimals::AtMost(digits) | Decimals::Significant(digits)) =
-        decimals.unwrap_or(Decimals::Fixed(0));
+    let digits = match decimals {
+        Some(Decimals::Fixed(n) | Decimals::AtMost(n) | Decimals::Significant(n)) => n,
+        Some(Decimals::Grouped) | None => 0,
+    };
     if digits > 15 {
         return Err(format!("{name}: more than 15 decimals"));
     }
@@ -168,6 +170,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             }
             WidgetKind::Row
             | WidgetKind::WrappedRow
+            | WidgetKind::LabeledRow
             | WidgetKind::AtEnd
             | WidgetKind::Indented
             | WidgetKind::Menu(_) => {

@@ -10,12 +10,11 @@ use gw_io::capture::{CaptureViews, MapSize, PriorKinds, ViewPick};
 use gw_op_meshing::{Cells, EmptySpace, MeshSettings, MeshSource, SplatMesh, Width};
 use gw_plugin_api::{
     CommandAction, EditorContext, JobError, JobOutput, Message, Panel, PanelAbout, PanelKind, Role,
-    Span, ViewOutput, ViewRequest, egui, gw_core,
+    Span, ViewOutput, ViewRequest, egui, gw_core, icons,
 };
 use gw_plugin_kit::active_splat_layer;
-use gw_plugin_kit::widgets::{
-    self, PanelJob, checkbox_line, choice, format_count, labeled_line, value_line,
-};
+use gw_plugin_kit::form::{self, Decimals, Entry, Form};
+use gw_plugin_kit::widgets::{PanelJob, format_count};
 
 /// The Mesh from Splats plugin.
 pub struct SplatsToMeshPlugin;
@@ -430,15 +429,17 @@ impl Panel for MeshPanel {
         // What it would mesh is the result line (`CommandAction::outcome`),
         // what it made the panel's header.
         self.job.poll();
-        self.settings_ui(ui);
         // The selection lies in the active layer. With neither, as once a
         // mesh is made, the layer it was made of.
         let meshed = active_splat_layer(ctx)
             .or((ctx.target().selected > 0).then(|| ctx.document().active_layer()))
             .or(self.meshed);
-        if let Some(layer) = meshed {
-            self.capture_ui(ui, ctx.document(), layer);
-        }
+        form::show(ui, |form| {
+            self.lines(form);
+            if let Some(layer) = meshed {
+                self.capture_lines(form, ctx.document(), layer);
+            }
+        });
     }
 }
 
@@ -464,363 +465,196 @@ impl MeshPanel {
         }
     }
 
-    fn settings_ui(&mut self, ui: &mut egui::Ui) {
+    fn lines(&mut self, form: &mut Form) {
         let d = Self::default();
-        value_line(
-            ui,
-            "Mesh",
-            (&mut self.subject, &d.subject),
-            d.subject.label(),
-            |ui, v| {
-                choice(ui, |ui| {
-                    Subject::ALL
-                        .into_iter()
-                        .map(|subject| {
-                            ui.selectable_value(v, subject, subject.label())
-                                .on_hover_text(subject.hint())
-                        })
-                        .reduce(|a, b| a | b)
-                        .expect("a subject")
-                })
-            },
-        );
-        checkbox_line(
-            ui,
-            "Other shown splats block",
-            (&mut self.others_block, d.others_block),
-        )
-        .on_hover_text(
-            "Mesh the selected splats (or the active layer's), with the other shown \
-             ones, in this layer or others, shaping the surface but not meshed: plugs \
-             over windows keep the inside from being carved out, and a part meshed \
-             with the rest of the scene shown is the whole scene's mesh, cut open at \
-             the part's edge.",
+        let subjects = Subject::ALL.map(|s| (s, s.label(), s.hint()));
+        form.choice("Mesh", (&mut self.subject, d.subject), subjects);
+        let others = (&mut self.others_block, d.others_block);
+        form.checkbox("Other shown splats block", others).hint(
+            "Mesh the selected splats (or the active layer's), with the other shown ones, in this \
+             layer or others, shaping the surface but not meshed: plugs over windows keep the \
+             inside from being carved out, and a part meshed with the rest of the scene shown is \
+             the whole scene's mesh, cut open at the part's edge.",
         );
         let simplifying = match self.simplify() {
             Width::Cells(n) => n > 0.0,
             Width::Size(size) => size > 0.0,
         };
-        ui.indent("rims", |ui| {
-            ui.add_enabled_ui(self.others_block && simplifying, |ui| {
-                checkbox_line(
-                    ui,
-                    "Keep the cut exact",
-                    (&mut self.settings.keep_rims, d.settings.keep_rims),
-                )
-            })
-            .inner
-            .on_hover_text(
-                "Don't simplify the rim where the mesh is cut open, so it meets a mesh \
-                 of the rest made the same way (the rest selected, these blocking, the \
-                 same cells) exactly. Unticked, the rim is smoothed and simplified too, \
-                 moving about half as far as Simplify lets the rest.",
-            )
-            .on_disabled_hover_text("Only with other shown splats blocking, when simplifying.");
+        let cuts = self.others_block && simplifying;
+        form.indented(|form| {
+            let rims = (&mut self.settings.keep_rims, d.settings.keep_rims);
+            form.checkbox("Keep the cut exact", rims)
+                .enabled(cuts)
+                .hint(match cuts {
+                    true => {
+                        "Don't simplify the rim where the mesh is cut open, so it meets a mesh of \
+                         the rest made the same way (the rest selected, these blocking, the same \
+                         cells) exactly. Unticked, the rim is smoothed and simplified too, moving \
+                         about half as far as Simplify lets the rest."
+                    }
+                    false => "Only with other shown splats blocking, when simplifying.",
+                });
         });
         let last = f32::from_bits(self.last_cell.load(Ordering::Relaxed));
-        self.main_rows(ui, last);
-        checkbox_line(
-            ui,
-            "Fit to splats",
-            (&mut self.settings.fit, d.settings.fit),
-        )
-        .on_hover_text(
-            "Move the surface into the middle of the splats it wraps. Without it, \
-                 surfaces lie around their outermost splats and come out puffed up.",
+        self.main_lines(form, last);
+        form.checkbox("Fit to splats", (&mut self.settings.fit, d.settings.fit))
+            .hint(
+                "Move the surface into the middle of the splats it wraps. Without it, surfaces lie \
+                 around their outermost splats and come out puffed up.",
+            );
+        form.checkbox("Hide the splats", (&mut self.hide_splats, d.hide_splats))
+            .hint("Hide the splats the mesh is made of (undo shows them again).");
+        form.checkbox("Unlit", (&mut self.unlit, d.unlit)).hint(
+            "Show the splats' colors as they are. Untick to light the mesh like other meshes, \
+             which shows its shape better.",
         );
-        checkbox_line(
-            ui,
-            "Hide the splats",
-            (&mut self.hide_splats, d.hide_splats),
-        )
-        .on_hover_text("Hide the splats the mesh is made of (undo shows them again).");
-        checkbox_line(ui, "Unlit", (&mut self.unlit, d.unlit)).on_hover_text(
-            "Show the splats' colors as they are. Untick to light the mesh like other \
-                 meshes, which shows its shape better.",
-        );
-        widgets::advanced(ui, "mesh advanced", |ui| {
-            self.advanced_rows(ui, simplifying, last);
+        form.collapsing("Advanced", false, |form| {
+            self.advanced_lines(form, simplifying, last);
         });
     }
 
-    /// The settings' lines: the cells, simplifying and smoothing. `last` is
-    /// the last mesh's cell size (0 for none).
-    fn main_rows(&mut self, ui: &mut egui::Ui, last: f32) {
+    /// The cells, simplifying and smoothing. `last` is the last mesh's cell size
+    /// (0 for none).
+    fn main_lines(&mut self, form: &mut Form, last: f32) {
         let d = Self::default();
         let mut picked_last = false;
-        value_line(
-            ui,
-            "Cells",
-            (&mut self.by_size, &d.by_size),
-            "By count",
-            |ui, v| {
-                let picked = count_or_size(ui, v, CELLS_BY);
-                // The last mesh's cell size, to mesh another part with the
-                // same detail: an icon, as a number on the line takes the
-                // room of the value column's sliders.
-                if last > 0.0 {
-                    let button = ui.add(
-                        egui::Button::new(gw_plugin_api::icons::CLOCK_COUNTER_CLOCKWISE)
-                            .frame(false),
-                    );
-                    button.widget_info(|| {
-                        egui::WidgetInfo::labeled(
-                            egui::WidgetType::Button,
-                            true,
-                            "Use the last mesh's cells",
-                        )
-                    });
-                    picked_last = button
-                        .on_hover_text(format!(
-                            "Use the cell size of the last mesh made, {last:.5}, to mesh \
-                             another part with the same detail."
-                        ))
-                        .clicked();
-                }
-                picked
-            },
-        );
-        if self.by_size {
-            // No default: a size in scene units depends on the scene.
-            let value = self
-                .size
-                .get_or_insert(if last > 0.0 { last } else { 0.01 });
-            labeled_line(ui, "Size", |ui| {
-                // Read before `DragValue` borrows `value` mutably.
-                let speed = *value * 0.01;
-                ui.add(
-                    egui::DragValue::new(value)
-                        .speed(speed)
-                        .range(1e-6..=f32::MAX)
-                        .max_decimals(5),
-                )
-                .on_hover_text(
-                    "Cell width in scene units. Details smaller than a cell or two \
-                     are lost; halving it takes about 4 × as long.",
+        form.labeled_row("Cells", |form| {
+            count_or_size(form, "", (&mut self.by_size, d.by_size), CELLS_BY).side_by_side();
+            // The last mesh's cell size, to mesh another part with the same
+            // detail: an icon, as a number on the line takes the room of the
+            // value column's sliders.
+            if last > 0.0 {
+                let hint = format!(
+                    "Use the cell size of the last mesh made, {last:.5}, to mesh another part \
+                     with the same detail."
                 );
-            });
-        } else {
-            value_line(
-                ui,
-                "Count",
-                (&mut self.count, &d.count),
-                &format!("{} cells", d.count),
-                |ui, v| {
-                    ui.add(
-                        egui::Slider::new(v, 32..=4096)
-                            .logarithmic(true)
-                            .suffix(" cells"),
-                    )
-                    .on_hover_text(
-                        "Cells along the longest side of what's meshed. Details smaller \
-                             than a cell or two are lost. Large grids are worked through in \
-                             tiles; doubling it takes about 4 × as long.",
-                    )
-                },
-            );
-        }
+                let button = form.icon_button(icons::CLOCK_COUNTER_CLOCKWISE, &hint);
+                picked_last = button.clicked();
+            }
+        });
         if picked_last {
             self.by_size = true;
             self.size = Some(last);
         }
-        value_line(
-            ui,
-            "Simplify",
-            (&mut self.simplify_by_size, &d.simplify_by_size),
-            "In cells",
-            |ui, v| count_or_size(ui, v, SIMPLIFY_BY),
-        );
-        let hint = "Merges triangles where that moves the surface less than this, \
-                    so flat areas get large triangles. Edges and corners keep \
-                    theirs. 0 keeps them all.";
+        if self.by_size {
+            // No default: a size in scene units depends on the scene.
+            let size = self
+                .size
+                .get_or_insert(if last > 0.0 { last } else { 0.01 });
+            length_line(form, "Size", size, 1e-6).hint(
+                "Cell width in scene units. Details smaller than a cell or two are lost; halving \
+                 it takes about 4 × as long.",
+            );
+        } else {
+            form.slider("Count", (&mut self.count, d.count), 32..=4096)
+                .logarithmic(true)
+                .unit(" cells")
+                .hint(
+                    "Cells along the longest side of what's meshed. Details smaller than a cell or \
+                     two are lost. Large grids are worked through in tiles; doubling it takes \
+                     about 4 × as long.",
+                );
+        }
+        let by = (&mut self.simplify_by_size, d.simplify_by_size);
+        count_or_size(form, "Simplify", by, SIMPLIFY_BY);
+        let hint = "Merges triangles where that moves the surface less than this, so flat areas \
+                    get large triangles. Edges and corners keep theirs. 0 keeps them all.";
         if self.simplify_by_size {
             // What the cells gave with the last mesh's cells.
-            let value = self.simplify_size.get_or_insert(if last > 0.0 {
+            let size = self.simplify_size.get_or_insert(if last > 0.0 {
                 last * self.simplify_cells
             } else {
                 0.003
             });
-            labeled_line(ui, "Distance", |ui| {
-                // Read before `DragValue` borrows `value` mutably.
-                let speed = (*value * 0.01).max(1e-6);
-                ui.add(
-                    egui::DragValue::new(value)
-                        .speed(speed)
-                        .range(0.0..=f32::MAX)
-                        .max_decimals(5),
-                )
-                .on_hover_text(hint);
-            });
+            length_line(form, "Distance", size, 0.0).hint(hint);
         } else {
-            value_line(
-                ui,
-                "Distance",
-                (&mut self.simplify_cells, &d.simplify_cells),
-                &format!("{} cells", d.simplify_cells),
-                |ui, v| {
-                    ui.add(
-                        egui::Slider::new(v, 0.0..=2.0)
-                            .suffix(" cells")
-                            .max_decimals(2),
-                    )
-                    .on_hover_text(hint)
-                },
-            );
+            let cells = (&mut self.simplify_cells, d.simplify_cells);
+            form.slider("Distance", cells, 0.0..=2.0)
+                .unit(" cells")
+                .decimals(Decimals::AtMost(2))
+                .hint(hint);
         }
-        let smoothing = d.settings.smoothing;
-        value_line(
-            ui,
-            "Smoothing",
-            (&mut self.settings.smoothing, &smoothing),
-            &format!("{smoothing} cells"),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.0..=4.0).suffix(" cells"))
-                    .on_hover_text("Blurs the splats' opacity before finding the surface.")
-            },
-        );
+        let smoothing = (&mut self.settings.smoothing, d.settings.smoothing);
+        form.slider("Smoothing", smoothing, 0.0..=4.0)
+            .unit(" cells")
+            .hint("Blurs the splats' opacity before finding the surface.");
     }
 
-    /// The advanced settings' lines (color detail only counts when
-    /// `simplifying`).
-    fn advanced_rows(&mut self, ui: &mut egui::Ui, simplifying: bool, last: f32) {
+    /// The advanced settings (color detail only counts when `simplifying`).
+    fn advanced_lines(&mut self, form: &mut Form, simplifying: bool, last: f32) {
         let d = Self::default();
         let ds = d.settings;
         let s = &mut self.settings;
-        value_line(
-            ui,
+        form.slider(
             "Color detail",
-            (&mut s.color_detail, &ds.color_detail),
-            &ds.color_detail.to_string(),
-            |ui, v| {
-                ui.add_enabled(simplifying, egui::Slider::new(v, 0.0..=4.0))
-                    .on_hover_text(
-                        "How much color changes hold back simplifying: higher keeps more \
-                         triangles where colors change, 0 simplifies by shape alone.",
-                    )
-                    .on_disabled_hover_text("Only when simplifying.")
-            },
-        );
-        value_line(
-            ui,
-            "Relax",
-            (&mut s.relax, &ds.relax),
-            &format!("{} steps", ds.relax),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0..=50).suffix(" steps"))
-                    .on_hover_text("Evens out the mesh's faces without shrinking it.")
-            },
-        );
-        value_line(
-            ui,
-            "Surface opacity",
-            (&mut s.level, &ds.level),
-            &ds.level.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.05..=0.95)).on_hover_text(
-                    "How opaque the splats must be where the surface lies. Lower \
-                     makes the mesh fuller and follows fainter splats.",
-                )
-            },
-        );
-        value_line(
-            ui,
-            "Close gaps",
-            (&mut s.close_gaps, &ds.close_gaps),
-            &format!("{} cells", ds.close_gaps),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0..=6).suffix(" cells"))
-                    .on_hover_text(
-                        "Holes about twice this wide are closed when filling the inside \
-                         (Object and Room). Wider, it also joins surfaces near each \
-                         other, such as a railing's bars: for the gaps around a house's \
-                         windows, use Close openings.",
-                    )
-            },
-        );
-        value_line(
-            ui,
-            "Close openings",
-            (&mut self.openings_by_size, &d.openings_by_size),
-            "By count",
-            |ui, v| count_or_size(ui, v, OPENINGS_BY),
-        );
-        let hint = "Openings into a closed-off space, such as the gaps around a \
-                    house's windows, stay closed up to about twice this wide, so \
-                    its inside is filled. Unlike Close gaps, it doesn't join \
-                    surfaces elsewhere, such as a railing's bars. Never less than \
-                    Close gaps; a space no wider than this isn't found.";
+            (&mut s.color_detail, ds.color_detail),
+            0.0..=4.0,
+        )
+        .enabled(simplifying)
+        .hint(match simplifying {
+            true => {
+                "How much color changes hold back simplifying: higher keeps more triangles \
+                     where colors change, 0 simplifies by shape alone."
+            }
+            false => "Only when simplifying.",
+        });
+        form.slider("Relax", (&mut s.relax, ds.relax), 0..=50)
+            .unit(" steps")
+            .hint("Evens out the mesh's faces without shrinking it.");
+        form.slider("Surface opacity", (&mut s.level, ds.level), 0.05..=0.95)
+            .hint(
+                "How opaque the splats must be where the surface lies. Lower makes the mesh fuller \
+                 and follows fainter splats.",
+            );
+        form.slider("Close gaps", (&mut s.close_gaps, ds.close_gaps), 0..=6)
+            .unit(" cells")
+            .hint(
+                "Holes about twice this wide are closed when filling the inside (Object and \
+                 Room). Wider, it also joins surfaces near each other, such as a railing's bars: \
+                 for the gaps around a house's windows, use Close openings.",
+            );
+        let by = (&mut self.openings_by_size, d.openings_by_size);
+        count_or_size(form, "Close openings", by, OPENINGS_BY);
+        let hint = "Openings into a closed-off space, such as the gaps around a house's windows, \
+                    stay closed up to about twice this wide, so its inside is filled. Unlike Close \
+                    gaps, it doesn't join surfaces elsewhere, such as a railing's bars. Never less \
+                    than Close gaps; a space no wider than this isn't found.";
         if self.openings_by_size {
             // What the count gave with the last mesh's cells.
-            let value = self.openings_size.get_or_insert(if last > 0.0 {
+            let size = self.openings_size.get_or_insert(if last > 0.0 {
                 last * self.openings_count as f32
             } else {
                 0.1
             });
-            labeled_line(ui, "Width", |ui| {
-                // Read before `DragValue` borrows `value` mutably.
-                let speed = (*value * 0.01).max(1e-6);
-                ui.add(
-                    egui::DragValue::new(value)
-                        .speed(speed)
-                        .range(0.0..=f32::MAX)
-                        .max_decimals(5),
-                )
-                .on_hover_text(hint);
-            });
+            length_line(form, "Width", size, 0.0).hint(hint);
         } else {
-            value_line(
-                ui,
+            form.slider(
                 "Width",
-                (&mut self.openings_count, &d.openings_count),
-                &format!("{} cells", d.openings_count),
-                |ui, v| {
-                    ui.add(
-                        egui::Slider::new(v, 1..=64)
-                            .logarithmic(true)
-                            .suffix(" cells"),
-                    )
-                    .on_hover_text(hint)
-                },
-            );
+                (&mut self.openings_count, d.openings_count),
+                1..=64,
+            )
+            .logarithmic(true)
+            .unit(" cells")
+            .hint(hint);
         }
         let s = &mut self.settings;
-        value_line(
-            ui,
+        form.share(
             "Drop pieces under",
-            (&mut s.min_piece, &ds.min_piece),
-            &format!("{:.0} %", ds.min_piece * 100.0),
-            |ui, v| {
-                ui.add(
-                    egui::Slider::new(v, 0.0..=0.5)
-                        .custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
-                        .custom_parser(|t| {
-                            t.trim_end_matches('%')
-                                .trim()
-                                .parse::<f64>()
-                                .ok()
-                                .map(|v| v / 100.0)
-                        }),
-                )
-                .on_hover_text("Pieces smaller than this share of the largest are floaters.")
-            },
-        );
-        value_line(
-            ui,
-            "Ignore splats under",
-            (&mut s.min_opacity, &ds.min_opacity),
-            &ds.min_opacity.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.0..=0.5))
-                    .on_hover_text("Fainter splats are left out: haze and floaters.")
-            },
-        );
+            (&mut s.min_piece, ds.min_piece),
+            0.0..=0.5,
+            0,
+        )
+        .hint("Pieces smaller than this share of the largest are floaters.");
+        let opacity = (&mut s.min_opacity, ds.min_opacity);
+        form.slider("Ignore splats under", opacity, 0.0..=0.5)
+            .hint("Fainter splats are left out: haze and floaters.");
     }
 }
 
 impl MeshPanel {
     /// The option to use a capture's views, if `layer`, the one meshed, has
     /// a capture.
-    fn capture_ui(&mut self, ui: &mut egui::Ui, doc: &Document, layer: usize) {
+    fn capture_lines(&mut self, form: &mut Form, doc: &Document, layer: usize) {
         // The layer meshed last counts while hidden: its mesh hid it ("Hide
         // the splats"), and Update undoes that before meshing it again.
         let hidden_by_mesh = self.meshed == Some(layer)
@@ -836,67 +670,70 @@ impl MeshPanel {
         };
         let name = &doc.layers()[layer].name;
         let d = Self::default();
-        checkbox_line(
-            ui,
+        form.checkbox(
             "Use the capture's views",
             (&mut self.use_views, d.use_views),
         )
-        .on_hover_text(format!(
-            "Render the splats' depth from the cameras of “{name}”'s capture: the \
-                 surface goes where the photos see it (not around the outermost \
-                 splats), and floaters they saw through go."
+        .hint(format!(
+            "Render the splats' depth from the cameras of “{name}”'s capture: the surface goes \
+                 where the photos see it (not around the outermost splats), and floaters they saw \
+                 through go."
         ));
         let (depth, normals) = (has_priors(doc, layer), has_normals(doc, layer));
         let carving = self.subject != Subject::Open;
-        ui.add_enabled_ui(self.use_views, |ui| {
-            ui.indent("views", |ui| {
-                ui.add_enabled_ui(carving, |ui| {
-                    checkbox_line(
-                        ui,
-                        "Fill what no camera saw",
-                        (&mut self.settings.fill_unseen, d.settings.fill_unseen),
-                    )
-                })
-                .inner
-                .on_hover_text(
-                    "Count space none of the photos saw as inside: the backs of things \
-                     (under a deck, behind where the splats were cropped, inside walls) \
-                     aren't meshed. Where that space meets space the photos saw, the mesh \
-                     is left open.",
+        let views = self.use_views;
+        form.indented(|form| {
+            let unseen = (&mut self.settings.fill_unseen, d.settings.fill_unseen);
+            form.checkbox("Fill what no camera saw", unseen)
+                .enabled(views && carving)
+                .hint(match (views, carving) {
+                    (true, true) => {
+                        "Count space none of the photos saw as inside: the backs of things (under \
+                         a deck, behind where the splats were cropped, inside walls) aren't \
+                         meshed. Where that space meets space the photos saw, the mesh is left \
+                         open."
+                    }
+                    (true, false) => "Not with Open, which fills nothing.",
+                    (false, _) => NO_VIEWS,
+                });
+            if depth {
+                form.checkbox(
+                    "Fill thin spots from depth priors",
+                    (&mut self.use_priors, d.use_priors),
                 )
-                .on_disabled_hover_text("Not with Open, which fills nothing.");
-                if depth {
-                    checkbox_line(
-                        ui,
-                        "Fill thin spots from depth priors",
-                        (&mut self.use_priors, d.use_priors),
-                    )
-                    .on_hover_text(
-                        "Where the splats are too faint to show a surface from a \
-                                 view, use that photo's depth estimate instead (refit to \
-                                 the splats' depth; views that still disagree are left \
-                                 out). Only near splats: what you deleted stays deleted.",
-                    );
-                }
-                if normals {
-                    checkbox_line(
-                        ui,
-                        "Sharpen with normal priors",
-                        (&mut self.use_normals, d.use_normals),
-                    )
-                    .on_hover_text(
-                        "Use the photos' normal estimates: rays they show grazing \
-                                 a surface count less, and the mesh's vertices move onto \
-                                 the surfaces the views see, which brings back edges and \
-                                 corners that smoothing rounds off (by up to a cell). \
-                                 Views whose normals disagree with the splats are left \
-                                 out.",
-                    );
-                }
-            });
+                .enabled(views)
+                .hint(match views {
+                    true => {
+                        "Where the splats are too faint to show a surface from a view, use that \
+                         photo's depth estimate instead (refit to the splats' depth; views that \
+                         still disagree are left out). Only near splats: what you deleted stays \
+                         deleted."
+                    }
+                    false => NO_VIEWS,
+                });
+            }
+            if normals {
+                form.checkbox(
+                    "Sharpen with normal priors",
+                    (&mut self.use_normals, d.use_normals),
+                )
+                .enabled(views)
+                .hint(match views {
+                    true => {
+                        "Use the photos' normal estimates: rays they show grazing a surface count \
+                         less, and the mesh's vertices move onto the surfaces the views see, which \
+                         brings back edges and corners that smoothing rounds off (by up to a \
+                         cell). Views whose normals disagree with the splats are left out."
+                    }
+                    false => NO_VIEWS,
+                });
+            }
         });
     }
 }
+
+/// Why an option of the capture's views is greyed out.
+const NO_VIEWS: &str = "Turn on Use the capture's views first.";
 
 /// Whether layer `layer`'s capture has normal priors whose convention is
 /// known.
@@ -954,16 +791,22 @@ const OPENINGS_BY: [(&str, &str); 2] = [
 
 /// How a length is given: in cells (`false`) or in scene units (`true`),
 /// each option's word and tooltip.
-fn count_or_size(
-    ui: &mut egui::Ui,
-    by_size: &mut bool,
+fn count_or_size<'f>(
+    form: &'f mut Form,
+    label: &str,
+    by_size: (&mut bool, bool),
     options: [(&str, &str); 2],
-) -> egui::Response {
+) -> Entry<'f> {
     let [(cells, cells_hint), (size, size_hint)] = options;
-    choice(ui, |ui| {
-        ui.selectable_value(by_size, false, cells)
-            .on_hover_text(cells_hint)
-            | ui.selectable_value(by_size, true, size)
-                .on_hover_text(size_hint)
-    })
+    let options = [(false, cells, cells_hint), (true, size, size_hint)];
+    form.choice(label, by_size, options)
+}
+
+/// A length in scene units, at least `min`, of whatever magnitude the scene has.
+fn length_line<'f>(form: &'f mut Form, label: &str, length: &mut f32, min: f64) -> Entry<'f> {
+    let speed = f64::from(*length * 0.01).max(1e-6);
+    form.number(label, length)
+        .speed(speed)
+        .limits(min..=f32::MAX.into())
+        .decimals(Decimals::AtMost(5))
 }

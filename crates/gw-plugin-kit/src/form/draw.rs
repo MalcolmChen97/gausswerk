@@ -142,7 +142,7 @@ pub(super) fn draw_part(
         };
         let response = if widget.kind.has_line() {
             Some(draw_line(ui, widget, events))
-        } else if flows(ui, widget) {
+        } else if flows(ui, widget) || widget.kind == WidgetKind::LabeledRow {
             draw_other(ui, widget, body, (view, dims), events)
         } else {
             // Plots that hear nothing keep no state, and needn't have ids of
@@ -344,6 +344,10 @@ fn draw_value(
                 Some(Decimals::Significant(n)) => {
                     widget.custom_formatter(move |v, _| significant(v, n))
                 }
+                // What's typed may have the gaps too: egui leaves them out.
+                Some(Decimals::Grouped) => widget
+                    .custom_formatter(|v, _| widgets::format_count(v as usize))
+                    .integer(),
             };
             let response = ui.add(widget);
             send_number(&response, slider.value, send);
@@ -508,6 +512,7 @@ fn draw_other(
         }
         WidgetKind::Row
         | WidgetKind::WrappedRow
+        | WidgetKind::LabeledRow
         | WidgetKind::AtEnd
         | WidgetKind::Indented
         | WidgetKind::Collapsing(_)
@@ -546,6 +551,7 @@ fn draw_group(
             ui.horizontal(|ui| draw_part(ui, body, view, false, events))
                 .response
         }
+        WidgetKind::LabeledRow => draw_labeled_row(ui, widget, body, view, events),
         WidgetKind::WrappedRow => {
             ui.horizontal_wrapped(|ui| {
                 // Between its widgets, never in them.
@@ -591,6 +597,45 @@ fn draw_group(
         }
         other => unreachable!("{other:?} is no group"),
     }
+}
+
+/// Draws the row `widget` opens after its label, with `body` in it. The ↺ of the
+/// first that has one is at the line's end, where other lines have theirs.
+fn draw_labeled_row(
+    ui: &mut egui::Ui,
+    widget: &Widget,
+    body: &mut [Widget],
+    view: &View<'_>,
+    events: &mut Vec<Event>,
+) -> egui::Response {
+    // Its label's column is the panel's, by whose id the lines line up.
+    let scope = scope_of(ui.id(), &widget.id, widget.enabled);
+    let row = |ui: &mut egui::Ui, body: &mut [Widget], events: &mut Vec<Event>| {
+        ui.scope_builder(scope, |ui| draw_part(ui, body, view, false, events))
+            .response
+    };
+    if ui.layout().is_horizontal() {
+        ui.label(&widget.label);
+        return row(ui, body, events);
+    }
+    let resets = body.iter().position(|w| w.reset.is_some());
+    let reset = resets.and_then(|k| body[k].reset.take());
+    let (response, was_reset) =
+        widgets::labeled_line_with_reset(ui, &widget.label, reset.as_deref(), |ui| {
+            row(ui, body, events)
+        });
+    if let Some(k) = resets {
+        body[k].reset = reset;
+        if was_reset {
+            events.push(Event {
+                id: body[k].id.clone(),
+                value: Value::Reset,
+                done: true,
+                held: ui.input(|i| i.modifiers),
+            });
+        }
+    }
+    response
 }
 
 /// A checkbox, or the icon it's shown as, and whether it was clicked.
@@ -753,6 +798,9 @@ pub(super) fn draw_number(
         Some(Decimals::Fixed(n)) => drag.fixed_decimals(n as usize),
         Some(Decimals::AtMost(n)) => drag.max_decimals(n as usize),
         Some(Decimals::Significant(n)) => drag.custom_formatter(move |v, _| significant(v, n)),
+        Some(Decimals::Grouped) => drag
+            .custom_formatter(|v, _| widgets::format_count(v as usize))
+            .max_decimals(0),
     };
     let mut response = ui.add(drag);
     // A drag value has no steps of its own: the value is rounded to

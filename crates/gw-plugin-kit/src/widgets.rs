@@ -738,10 +738,24 @@ pub fn labeled_line<R>(
     label: impl Into<egui::WidgetText>,
     add: impl FnOnce(&mut Ui) -> R,
 ) -> R {
+    labeled_line_with_reset(ui, label, None, add).0
+}
+
+/// A [`labeled_line`] that ends in a reset button if there's a `reset`, the
+/// default as text. Returns whether it was clicked, too.
+pub(crate) fn labeled_line_with_reset<R>(
+    ui: &mut Ui,
+    label: impl Into<egui::WidgetText>,
+    reset: Option<&str>,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
+    let label = label.into();
+    let name = label.text().to_owned();
     let mut line = Line::start(ui, label);
     let inner = line.value(ui, add);
+    let was_reset = reset.is_some_and(|default| line.reset(ui, &name, default));
     line.finish(ui);
-    inner
+    (inner, was_reset)
 }
 
 /// The button at the end of a changed value's line, in the accent the

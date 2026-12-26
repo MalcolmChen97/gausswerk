@@ -13,8 +13,9 @@ use gw_plugin_api::{
     BakeFinish, BakeRequest, CommandAction, EditorContext, JobError, Panel, PanelAbout, PanelKind,
     Progress, RefineRequest, Role, egui, gw_core,
 };
+use gw_plugin_kit::form::{self, CheckboxLook, Decimals, Form};
 use gw_plugin_kit::views::{self, RefineSettings, Surface};
-use gw_plugin_kit::widgets::{self, PanelJob, format_count, on_off, value_line};
+use gw_plugin_kit::widgets::{PanelJob, format_count};
 use gw_plugin_kit::{PerEdit, active_mesh_layer};
 
 /// The Splats from Mesh plugin.
@@ -140,14 +141,13 @@ impl Panel for BakePanel {
         let doc = ctx.document();
         self.area_shown = None;
         self.outcome_shown.clear();
-        let Some((index, layer, _)) = widgets::mesh_layer(
-            ui,
-            doc,
-            active_mesh_layer(ctx),
-            "Make a mesh layer active to bake it into splats, lit as it's shown.",
-        ) else {
+        let Some(index) = active_mesh_layer(ctx) else {
+            form::show(ui, |form| {
+                form.note("Make a mesh layer active to bake it into splats, lit as it's shown.");
+            });
             return;
         };
+        let layer = &doc.layers()[index];
         let Some(plan) = self.plan(doc, index) else {
             return;
         };
@@ -166,83 +166,51 @@ impl Panel for BakePanel {
         // what it made the panel's header.
         self.job.poll();
 
+        form::show(ui, |form| self.lines(form));
+    }
+}
+
+impl BakePanel {
+    fn lines(&mut self, form: &mut Form) {
         let d = Self::default();
-        value_line(
-            ui,
-            "Splats",
-            (&mut self.budget, &d.budget),
-            &format_count(d.budget),
-            |ui, v| {
-                ui.add(
-                    egui::Slider::new(v, 10_000..=20_000_000)
-                        .logarithmic(true)
-                        .custom_formatter(|n, _| format_count(n as usize)),
-                )
-                .on_hover_text(
-                    "About how many splats to make. Aim for splats about as big as \
-                     the scene's around the object.",
-                )
-            },
+        let budget = (&mut self.budget, d.budget);
+        form.slider("Splats", budget, 10_000..=20_000_000)
+            .logarithmic(true)
+            .decimals(Decimals::Grouped)
+            .hint(
+                "About how many splats to make. Aim for splats about as big as the scene's around \
+                 the object.",
+            );
+        form.slider("Oversample", (&mut self.oversample, d.oversample), 1..=16)
+            .unit("×")
+            .hint(
+                "Bakes this many times as many splats, then merges neighbouring ones down to the \
+                 count above, as Decimate does: flat, even areas end up with fewer, larger splats, \
+                 and edges and texture detail keep more, smaller ones. 1 bakes the count directly, \
+                 spread evenly. Higher takes longer and needs more memory while baking.",
+            );
+        let roughness = (&mut self.min_roughness, d.min_roughness);
+        form.slider("Min. roughness", roughness, 0.0..=1.0).hint(
+            "Shinier materials are lit as if this rough. Splat colors (SH degree 3) can't hold \
+             sharp highlights: below about 0.5 they come out wrong rather than sharp.",
         );
-        value_line(
-            ui,
-            "Oversample",
-            (&mut self.oversample, &d.oversample),
-            &format!("{}×", d.oversample),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 1..=16).suffix("×"))
-                    .on_hover_text(
-                        "Bakes this many times as many splats, then merges neighbouring \
-                         ones down to the count above, as Decimate does: flat, even areas \
-                         end up with fewer, larger splats, and edges and texture detail \
-                         keep more, smaller ones. 1 bakes the count directly, spread \
-                         evenly. Higher takes longer and needs more memory while baking.",
-                    )
-            },
-        );
-        value_line(
-            ui,
-            "Min. roughness",
-            (&mut self.min_roughness, &d.min_roughness),
-            &d.min_roughness.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.0..=1.0)).on_hover_text(
-                    "Shinier materials are lit as if this rough. Splat colors (SH \
-                     degree 3) can't hold sharp highlights: below about 0.5 they \
-                     come out wrong rather than sharp.",
-                )
-            },
-        );
-        value_line(
-            ui,
-            "Refine",
-            (&mut self.refine, &d.refine),
-            on_off(d.refine),
-            |ui, v| {
-                ui.checkbox(v, "").on_hover_text(
-                    "After baking (and merging), trains the splats against \
-                     views of the mesh lit as baked, on the GPU, so that drawn together \
-                     they match it: colors and opacities settle where splats overlap, \
-                     edges and silhouettes sharpen. The settings are under Advanced.",
-                )
-            },
-        );
-        value_line(
-            ui,
-            "Sky occlusion",
-            (&mut self.sky_occlusion, &d.sky_occlusion),
-            on_off(d.sky_occlusion),
-            |ui, v| {
-                ui.checkbox(v, "").on_hover_text(
-                    "The meshes and splats around block the environment's light, as \
-                     contact shadows do in the viewport but from more directions: \
-                     corners, gaps and the ground under things get darker, and what \
-                     light is left comes from where the sky is open. Layers that \
-                     don't cast contact shadows don't block it.",
-                )
-            },
-        );
-        widgets::advanced(ui, "bake advanced", |ui| self.advanced_ui(ui, &d));
+        form.checkbox("Refine", (&mut self.refine, d.refine))
+            .look(CheckboxLook::Line)
+            .hint(
+                "After baking (and merging), trains the splats against views of the mesh lit as \
+                 baked, on the GPU, so that drawn together they match it: colors and opacities \
+                 settle where splats overlap, edges and silhouettes sharpen. The settings are \
+                 under Advanced.",
+            );
+        form.checkbox("Sky occlusion", (&mut self.sky_occlusion, d.sky_occlusion))
+            .look(CheckboxLook::Line)
+            .hint(
+                "The meshes and splats around block the environment's light, as contact shadows do \
+                 in the viewport but from more directions: corners, gaps and the ground under \
+                 things get darker, and what light is left comes from where the sky is open. \
+                 Layers that don't cast contact shadows don't block it.",
+            );
+        form.collapsing("Advanced", false, |form| self.advanced(form, &d));
     }
 }
 
@@ -355,82 +323,32 @@ impl BakePanel {
         })
     }
 
-    fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &Self) {
-        value_line(
-            ui,
-            "Sun size",
-            (&mut self.sun_size, &d.sun_size),
-            &format!("{}°", d.sun_size),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.0..=10.0).suffix("°").max_decimals(2))
-                    .on_hover_text(
-                        "How wide the sun looks: its shadows get soft edges as wide as a \
-                         disc that size makes them, wider the farther they fall from what \
-                         casts them. The real sun is 0.53°; haze makes it look bigger. \
-                         0 gives hard edges. Only with the sun's hard shadows on.",
-                    )
-            },
-        );
-        let style = d.style;
-        value_line(
-            ui,
-            "Splat size",
-            (&mut self.style.size, &style.size),
-            &format!("{} × spacing", style.size),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.3..=1.5).suffix(" × spacing"))
-                    .on_hover_text("Around 0.7 the splats blend into a closed surface.")
-            },
-        );
-        value_line(
-            ui,
-            "Thickness",
-            (&mut self.style.thickness, &style.thickness),
-            &style.thickness.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.01..=1.0))
-                    .on_hover_text("1 makes round blobs, small values flat discs.")
-            },
-        );
-        value_line(
-            ui,
-            "Opacity",
-            (&mut self.style.opacity, &style.opacity),
-            &style.opacity.to_string(),
-            |ui, v| ui.add(egui::Slider::new(v, 0.01..=1.0)),
-        );
-        value_line(
-            ui,
-            "Refine steps",
-            (&mut self.refine_settings.steps, &d.refine_settings.steps),
-            &d.refine_settings.steps.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 50..=5000).logarithmic(true))
-                    .on_hover_text(
-                        "Steps of training, each against a fresh view of the mesh: half \
-                         from all around it and above, half from closer in, spread over \
-                         the surface. Trained only from all around, the splats sink into \
-                         the surface to look sharp from there, and look shrunk from \
-                         closer. A few more views are held out to measure the result.",
-                    )
-            },
-        );
-        value_line(
-            ui,
-            "View size",
-            (
-                &mut self.refine_settings.view_size,
-                &d.refine_settings.view_size,
-            ),
-            &format!("{} px", d.refine_settings.view_size),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 128..=4096).suffix(" px"))
-                    .on_hover_text(
-                        "The views' largest size across: they're made about two pixels \
-                         a splat, up to this. Smaller trains faster, but splats smaller \
-                         than a pixel train poorly and can turn see-through.",
-                    )
-            },
+    fn advanced(&mut self, form: &mut Form, d: &Self) {
+        form.slider("Sun size", (&mut self.sun_size, d.sun_size), 0.0..=10.0)
+            .unit("°")
+            .decimals(Decimals::AtMost(2))
+            .hint(
+                "How wide the sun looks: its shadows get soft edges as wide as a disc that size \
+                 makes them, wider the farther they fall from what casts them. The real sun is \
+                 0.53°; haze makes it look bigger. 0 gives hard edges. Only with the sun's hard \
+                 shadows on.",
+            );
+        form.splat_style((&mut self.style, d.style), None);
+        let (refine, default) = (&mut self.refine_settings, d.refine_settings);
+        let steps = (&mut refine.steps, default.steps);
+        form.slider("Refine steps", steps, 50..=5000)
+            .logarithmic(true)
+            .hint(
+                "Steps of training, each against a fresh view of the mesh: half from all around it \
+                 and above, half from closer in, spread over the surface. Trained only from all \
+                 around, the splats sink into the surface to look sharp from there, and look \
+                 shrunk from closer. A few more views are held out to measure the result.",
+            );
+        let size = (&mut refine.view_size, default.view_size);
+        form.slider("View size", size, 128..=4096).unit(" px").hint(
+            "The views' largest size across: they're made about two pixels a splat, up to this. \
+             Smaller trains faster, but splats smaller than a pixel train poorly and can turn \
+             see-through.",
         );
     }
 }

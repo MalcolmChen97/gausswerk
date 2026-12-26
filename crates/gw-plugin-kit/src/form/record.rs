@@ -125,8 +125,8 @@ pub struct Form {
 /// A value a widget changes; made from `&mut value`, or from
 /// `(&mut value, default)` for one with a ↺ while it isn't at its default.
 pub struct Field<'v, T> {
-    value: &'v mut T,
-    default: Option<T>,
+    pub(super) value: &'v mut T,
+    pub(super) default: Option<T>,
 }
 
 impl<'v, T> Field<'v, T> {
@@ -511,6 +511,16 @@ impl Form {
     /// Side by side.
     pub fn row(&mut self, contents: impl FnOnce(&mut Self)) {
         self.group("", WidgetKind::Row, contents);
+    }
+
+    /// Side by side after `label`, lined up with the panel's other lines.
+    pub fn labeled_row(&mut self, label: &str, contents: impl FnOnce(&mut Self)) -> Entry<'_> {
+        self.group(label, WidgetKind::LabeledRow, contents)
+    }
+
+    /// Under the line before it, whose options they are.
+    pub fn indented(&mut self, contents: impl FnOnce(&mut Self)) -> Entry<'_> {
+        self.group("", WidgetKind::Indented, contents)
     }
 
     /// Side by side, and on the next line what doesn't fit.

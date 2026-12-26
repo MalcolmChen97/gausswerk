@@ -280,7 +280,8 @@ only.
 - **Panels written as data**: with the kit's `form::show`, a panel is a list of widgets that the
   kit lays out and draws as the built-in ones, by the code that draws a sandboxed plugin's.
   `form.draft` says when a value the user drags or types is to be shown and when it's an edit.
-  A transform has its widgets: `form.xyz` with `.scales(..)`, `xyz_buttons`, `orientation`.
+  A transform has its widgets: `form.xyz` with `.scales(..)`, `xyz_buttons`, `orientation`; a
+  command that makes splats has `splat_style`; and `labeled_row` puts several widgets on a line.
 - **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
   that draws nothing. The app makes a menu item or a panel of it, and recipes (`Recipe`) run it
   by its id. `gw_plugin_api::names` has the icons and keys by name.

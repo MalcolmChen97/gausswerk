@@ -609,6 +609,107 @@ fn placement_drawn_from_data_shots() {
     activate(&mut harness, node, "Placement", "node");
 }
 
+/// Pictures of the other panels, with what's under Advanced, and of each tool's
+/// options.
+#[test]
+fn every_panel_and_its_options_shots() {
+    // Slow, and it checks nothing by itself.
+    if std::env::var_os("GAUSSWERK_TEST_SHOTS").is_none() {
+        return;
+    }
+    let mut harness = or_skip!(harness());
+    harness.set_size(egui::vec2(1500.0, 1300.0));
+    let picture = |harness: &mut Harness<'_, GausswerkApp>, panel: &str, name: &str| {
+        open_panel(harness, panel);
+        harness.event(Event::PointerMoved(egui::pos2(700.0, 1280.0)));
+        harness.run_steps(20);
+        if harness.query_all_by_label("Advanced").count() == 1 {
+            harness.get_by_label("Advanced").click();
+            harness.run_steps(20);
+            harness.event(Event::PointerMoved(egui::pos2(700.0, 1280.0)));
+            harness.run_steps(5);
+        }
+        let file = panel.to_lowercase().replace(' ', "_");
+        shot(harness, &format!("panel_{file}{name}"));
+    };
+    for panel in ["Fill Holes", "Mesh from Splats", "Render Image", "Capture"] {
+        picture(&mut harness, panel, "");
+    }
+    let pose = harness.state().camera.pose();
+    let mut farther = pose;
+    farther.eye *= 1.5;
+    let keys = [(0.0, pose), (2.0, farther), (5.0, pose)]
+        .map(|(at, pose)| gw_core::camera_path::PathKey::new(at, pose));
+    let path = gw_core::camera_path::CameraPath {
+        name: "Path 1".into(),
+        visible: true,
+        duration: 5.0,
+        keys: keys.to_vec(),
+    };
+    harness.state_mut().edit("Fill", Edit::AddPath { path });
+    harness.state_mut().session.shared.active_object = Some(ActiveObject::Path(0));
+    harness.run_steps(3);
+    picture(&mut harness, "Keys", "");
+    picture(&mut harness, "Render Video", "");
+    harness.state_mut().session.shared.active_object = Some(ActiveObject::Scene);
+    harness.run_steps(3);
+    let sections = [
+        "Environment",
+        "Sun",
+        "Relight",
+        "Contact Shadows",
+        "Exposure",
+    ];
+    for panel in sections {
+        picture(&mut harness, panel, "");
+    }
+    let mut lighting = doc(&harness).lighting().clone();
+    lighting.relight = !lighting.relight;
+    lighting.sun = !lighting.sun;
+    lighting.contact_shadows = !lighting.contact_shadows;
+    lighting.sun_intensity += 1.0;
+    let edit = Edit::SetLighting { lighting };
+    harness.state_mut().edit("Fill", edit);
+    for panel in sections {
+        picture(&mut harness, panel, "_changed");
+    }
+    let scene = red_quad(-1.2, -0.2, -0.5, 0.5, 0.5);
+    let layer = harness.state().mesh_layer("quad.glb", scene);
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.run_steps(3);
+    for panel in ["Splats from Mesh", "Outer Shell", "Bake Lighting"] {
+        picture(&mut harness, panel, "");
+    }
+
+    harness.state_mut().set_active_layer(0);
+    let tools = [
+        "Box Select",
+        "Brush Select",
+        "Lasso Select",
+        "Separate",
+        "Select Similar",
+        "Lattice",
+        "Paint",
+        "Level",
+        "Align",
+    ];
+    for tool in tools {
+        pick_tool(&mut harness, tool);
+        harness.run_steps(20);
+        let file = tool.to_lowercase().replace(' ', "_");
+        shot(&mut harness, &format!("tool_{file}"));
+        if harness.query_all_by_label("More options").count() == 1 {
+            harness.get_by_label("More options").click();
+            harness.run_steps(10);
+            shot(&mut harness, &format!("tool_{file}_more"));
+            key(&mut harness, Key::Escape, Modifiers::NONE);
+            harness.run_steps(3);
+        }
+    }
+}
+
 /// Pictures of a command's panel and of Select by Attributes with rules of
 /// every look (a strip of colors, a logarithmic axis, no limits, a reference).
 #[test]

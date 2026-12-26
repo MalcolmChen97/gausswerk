@@ -18,6 +18,7 @@ mod menu;
 mod plot;
 mod record;
 mod seen;
+mod style;
 mod xyz;
 
 pub use self::checks::check;
@@ -114,6 +115,8 @@ pub enum WidgetKind {
     Row,
     /// A row that goes on below where it's full, between its widgets.
     WrappedRow,
+    /// A row after its label, lined up with a panel's other lines.
+    LabeledRow,
     /// In a row: from its right end leftwards, the first widget last.
     AtEnd,
     /// Under the line before it, whose options it holds.
@@ -136,6 +139,7 @@ impl WidgetKind {
         match self {
             Self::Row
             | Self::WrappedRow
+            | Self::LabeledRow
             | Self::AtEnd
             | Self::Indented
             | Self::Collapsing(_)
@@ -216,6 +220,8 @@ pub enum Decimals {
     /// As many as this many significant digits take: for a value of any
     /// magnitude.
     Significant(u32),
+    /// None, and its digits in groups of three: for a count that gets large.
+    Grouped,
 }
 
 /// Text typed in, on one line.
