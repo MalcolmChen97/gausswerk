@@ -12,7 +12,7 @@ use gw_plugin_api::{
     OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
     SectionRow, ToolContext, egui, icons,
 };
-use gw_plugin_kit::widgets;
+use gw_plugin_kit::form::{self, Decimals, Draft, Form};
 
 use crate::draw::{Canvas, Look, Playing, VIEW};
 use crate::handles::{CameraHandles, Outcome, Part};
@@ -75,8 +75,8 @@ fn active_view(ctx: &EditorContext<'_>) -> Option<usize> {
 /// drawing.
 #[derive(Default)]
 pub(crate) struct ViewSection {
-    /// The fields being edited on view `.0`, shown until they're let go.
-    editing: Option<(usize, SavedView)>,
+    /// View `.0` as the user has it while they're at one of its fields.
+    held: Option<(usize, SavedView)>,
     /// The active view, as the handles last saw it (they run only while
     /// one is active): drawn by them, on top, rather than by the overlay.
     active: Option<usize>,
@@ -104,85 +104,60 @@ impl ViewSection {
                 ..saved.clone()
             };
         }
-        match &self.editing {
+        match &self.held {
             Some((e, view)) if *e == k => view.clone(),
             _ => saved.clone(),
         }
     }
 
-    /// The fields of view `k`; a change is one edit once let go.
-    fn fields(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
-        let saved = ctx.document().views()[k].clone();
-        let mut shown = self.shown(k, &saved);
-        let (mut changed, mut active) = (false, false);
-        let pose = &mut shown.pose;
-        widgets::labeled_line(ui, "Projection", |ui| {
-            let name = |orthographic| {
-                if orthographic {
-                    "Orthographic"
-                } else {
-                    "Perspective"
-                }
-            };
-            egui::ComboBox::from_id_salt("view projection")
-                .selected_text(name(pose.orthographic))
-                .show_ui(ui, |ui| {
-                    for (orthographic, tip) in [
-                        (false, "Farther things look smaller, as to the eye."),
-                        (true, "Sizes don't change with depth, as in a plan."),
-                    ] {
-                        let r = ui
-                            .selectable_value(
-                                &mut pose.orthographic,
-                                orthographic,
-                                name(orthographic),
-                            )
-                            .on_hover_text(tip);
-                        changed |= r.changed();
-                    }
-                });
-        });
-        widgets::labeled_line(ui, "Field of view", |ui| {
+    /// Writes view `k`'s camera, which a change to is an edit of, a number's as
+    /// it's let go. Returns the view as the user holds it.
+    fn lines(&self, form: &mut Form, ctx: &mut EditorContext<'_>, k: usize) -> Option<SavedView> {
+        let mut view = ctx.document().views()[k].clone();
+        if let Some((_, pose)) = self.handles.dragged(k) {
+            view.pose = pose;
+        }
+        let draft = form.draft(&view, |form, SavedView { pose, .. }| {
+            let projections = [
+                (
+                    false,
+                    "Perspective",
+                    "Farther things look smaller, as to the eye.",
+                ),
+                (
+                    true,
+                    "Orthographic",
+                    "Sizes don't change with depth, as in a plan.",
+                ),
+            ];
+            form.choice("Projection", &mut pose.orthographic, projections);
             let mut degrees = pose.fov_y.to_degrees();
-            let r = ui
-                .add(
-                    egui::DragValue::new(&mut degrees)
-                        .range(5.0..=150.0)
-                        .speed(0.25)
-                        .max_decimals(1)
-                        .suffix("°"),
-                )
-                .on_hover_text(
+            let field_of_view = form
+                .number("Field of view", &mut degrees)
+                .limits(5.0..=150.0)
+                .speed(0.25)
+                .decimals(Decimals::AtMost(1))
+                .unit("°")
+                .hint(
                     "How much the camera takes in from top to bottom: a smaller angle zooms in. \
                      An orthographic view shows as much as a perspective one does where it looks.",
                 );
-            if r.changed() {
+            if field_of_view.changed() {
                 pose.fov_y = degrees.to_radians();
             }
-            changed |= r.changed();
-            active |= r.dragged() || r.has_focus();
+            // No defaults: a camera is where it was put.
+            form.xyz("Position", &mut pose.eye).headed();
+            form.xyz("Looks at", &mut pose.target);
         });
-        // No defaults: a camera is where it was put.
-        widgets::xyz_header(ui, false);
-        for (name, point) in [("Position", &mut pose.eye), ("Looks at", &mut pose.target)] {
-            let edit = widgets::xyz_line(ui, name, (point, None), 0.01, "");
-            changed |= edit.changed;
-            active |= edit.editing;
-        }
-        if changed {
-            self.editing = Some((k, shown.clone()));
-        }
-        if self.editing.as_ref().is_some_and(|(e, _)| *e == k) && !active {
-            let (_, edited) = self.editing.take().expect("editing");
+        match draft {
+            Draft::Held(view) => return Some(view),
             // A camera on its target isn't one: the fields go back.
-            if edited != saved && edited.is_valid() {
-                let edit = Edit::ChangeView {
-                    index: k,
-                    view: edited,
-                };
-                ctx.edit("Edit View", edit);
+            Draft::Made(view) if view.is_valid() => {
+                ctx.edit("Edit View", Edit::ChangeView { index: k, view });
             }
+            Draft::Made(_) | Draft::Same => {}
         }
+        None
     }
 }
 
@@ -226,35 +201,14 @@ impl Panel for ViewSection {
         let Some(k) = active_view(ctx) else {
             return;
         };
-        ui.horizontal(|ui| {
-            let pose = ctx.document().views()[k].pose;
-            if ui
-                .button(format!("{}  Go to", icons::SIGN_IN))
-                .on_hover_text("Look from the view's camera.")
-                .clicked()
-            {
-                ctx.move_camera(CameraMove::Go(pose));
-            }
-            let here = ctx.camera().pose();
-            let set = widgets::add_unless(
-                ui,
-                (here == pose).then_some("The view is the viewport's camera already."),
-                egui::Button::new("Set from viewport"),
-            )
-            .on_hover_text("Make the view the viewport's camera as it is now.");
-            if set.clicked() {
-                let view = SavedView {
-                    pose: here,
-                    ..ctx.document().views()[k].clone()
-                };
-                ctx.edit(
-                    "Set View from Viewport",
-                    Edit::ChangeView { index: k, view },
-                );
-            }
+        let mut held = None;
+        form::show(ui, |form| {
+            form.scope(k, |form| {
+                form.row(|form| camera_buttons(form, ctx, k));
+                held = self.lines(form, ctx, k);
+            });
         });
-        ui.add_space(4.0);
-        self.fields(ui, ctx, k);
+        self.held = held.map(|view| (k, view));
     }
 
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
@@ -314,6 +268,34 @@ impl Panel for ViewSection {
                 draw_view(&canvas, &self.shown(k, view), false);
             }
         }
+    }
+}
+
+/// Writes buttons that put the viewport's camera at view `k`'s, and the other way
+/// round.
+fn camera_buttons(form: &mut Form, ctx: &mut EditorContext<'_>, k: usize) {
+    let view = ctx.document().views()[k].clone();
+    let go = form
+        .button(format!("{}  Go to", icons::SIGN_IN))
+        .hint("Look from the view's camera.");
+    if go.clicked() {
+        ctx.move_camera(CameraMove::Go(view.pose));
+    }
+    let here = ctx.camera().pose();
+    let differs = here != view.pose;
+    let set = form
+        .button("Set from viewport")
+        .enabled(differs)
+        .hint(match differs {
+            true => "Make the view the viewport's camera as it is now.",
+            false => "The view is the viewport's camera already.",
+        });
+    if set.clicked() {
+        let view = SavedView { pose: here, ..view };
+        ctx.edit(
+            "Set View from Viewport",
+            Edit::ChangeView { index: k, view },
+        );
     }
 }
 

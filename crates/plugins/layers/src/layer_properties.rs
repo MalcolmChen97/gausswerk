@@ -6,30 +6,31 @@ use gw_plugin_api::{
     ActiveObject, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup, SectionRow,
     egui, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{checkbox_line, icon_toggle_default, value_line};
+use gw_plugin_kit::form::{self, CheckboxLook, Draft, Form};
 
 use crate::LayersPanel;
 
-/// The Look section: the active layer's hue, saturation, brightness and
-/// opacity.
-#[derive(Default)]
-pub(crate) struct LookSection {
-    /// Color settings being dragged: (layer, current value).
-    color_edit: Option<(usize, ColorAdjust)>,
-}
-
-impl LookSection {
-    /// The active layer's color adjustment, as being dragged if it is.
-    fn adjust(&self, ctx: &EditorContext<'_>) -> Option<ColorAdjust> {
-        let doc = ctx.document();
-        let layer = doc.layers().get(doc.active_layer())?;
-        Some(
-            self.color_edit
-                .filter(|(i, _)| *i == doc.active_layer())
-                .map_or(layer.adjust, |(_, current)| current),
-        )
+/// Shows what a section's widgets made of a setting of layer `layer` while the
+/// user is at one, and then makes it an edit named `name`.
+fn apply<T>(
+    ctx: &mut EditorContext<'_>,
+    (layer, name): (usize, &str),
+    draft: Draft<T>,
+    change: fn(T) -> LayerChange,
+) {
+    match draft {
+        Draft::Same => {}
+        Draft::Held(value) => {
+            let change = change(value);
+            ctx.preview(Edit::ChangeLayer { layer, change });
+        }
+        Draft::Made(value) => LayersPanel::change_layer(ctx, layer, name, change(value)),
     }
 }
+
+/// The Look section: the active layer's hue, saturation, brightness and
+/// opacity.
+pub(crate) struct LookSection;
 
 impl Panel for LookSection {
     fn about(&self) -> PanelAbout<'_> {
@@ -44,17 +45,16 @@ impl Panel for LookSection {
     }
 
     fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
+        let doc = ctx.document();
+        let layer = doc.layers().get(doc.active_layer());
         SectionRow {
-            edited: self
-                .adjust(ctx)
-                .is_some_and(|adjust| adjust != ColorAdjust::IDENTITY),
+            edited: layer.is_some_and(|layer| layer.adjust != ColorAdjust::IDENTITY),
             resettable: true,
             ..SectionRow::default()
         }
     }
 
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
-        self.color_edit = None;
         let index = ctx.document().active_layer();
         let change = LayerChange::Adjust(ColorAdjust::IDENTITY);
         LayersPanel::change_layer(ctx, index, "Reset Look", change);
@@ -62,120 +62,38 @@ impl Panel for LookSection {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document().active_layer();
-        let layer = ctx.document().layers()[index].clone();
-        // Color: previewed while dragging, one undo step per drag. The
-        // document keeps the old value until the drag ends.
-        let mut adjust = self
-            .color_edit
-            .filter(|(i, _)| *i == index)
-            .map_or(layer.adjust, |(_, current)| current);
-        let mut changed = false;
-        let mut active = false;
-        let d = ColorAdjust::IDENTITY;
-        let mut line = |label: &str, (value, default): (&mut f32, f32), range, suffix: &str| {
-            let shown = format!("{default}{suffix}");
-            let r = value_line(ui, label, (value, &default), &shown, |ui, v| {
-                ui.add(egui::Slider::new(v, range).suffix(suffix))
-            });
-            changed |= r.changed();
-            active |= r.dragged() || r.has_focus();
-        };
-        line("Hue", (&mut adjust.hue_deg, d.hue_deg), -180.0..=180.0, "°");
-        line(
-            "Saturation",
-            (&mut adjust.saturation, d.saturation),
-            0.0..=2.0,
-            "",
-        );
-        line(
-            "Brightness",
-            (&mut adjust.brightness, d.brightness),
-            0.0..=2.0,
-            "",
-        );
-        line("Opacity", (&mut adjust.opacity, d.opacity), 0.0..=1.0, "");
-        // Keep the matrix invertible, so merging layers can be undone.
-        adjust.saturation = adjust.saturation.max(0.01);
-        adjust.brightness = adjust.brightness.max(0.01);
-        adjust.opacity = adjust.opacity.max(0.01);
-        if changed {
-            self.color_edit = Some((index, adjust));
-        }
-        if self.color_edit.is_some_and(|(i, _)| i == index) {
-            let change = LayerChange::Adjust(adjust);
-            if active {
-                let layer = index;
-                ctx.preview(Edit::ChangeLayer { layer, change });
-            } else {
-                self.color_edit = None;
-                LayersPanel::change_layer(ctx, index, "Adjust Layer Color", change);
-            }
-        }
+        let adjust = ctx.document().layers()[index].adjust;
+        form::show(ui, |form| {
+            let draft = form.scope(index, |form| form.draft(&adjust, adjust_lines));
+            apply(
+                ctx,
+                (index, "Adjust Layer Color"),
+                draft,
+                LayerChange::Adjust,
+            );
+        });
     }
+}
+
+fn adjust_lines(form: &mut Form, adjust: &mut ColorAdjust) {
+    let d = ColorAdjust::IDENTITY;
+    form.slider("Hue", (&mut adjust.hue_deg, d.hue_deg), -180.0..=180.0)
+        .unit("°");
+    let saturation = (&mut adjust.saturation, d.saturation);
+    form.slider("Saturation", saturation, 0.0..=2.0);
+    let brightness = (&mut adjust.brightness, d.brightness);
+    form.slider("Brightness", brightness, 0.0..=2.0);
+    form.slider("Opacity", (&mut adjust.opacity, d.opacity), 0.0..=1.0);
+    // Keep the matrix invertible, so merging layers can be undone.
+    adjust.saturation = adjust.saturation.max(0.01);
+    adjust.brightness = adjust.brightness.max(0.01);
+    adjust.opacity = adjust.opacity.max(0.01);
 }
 
 /// The Light section: whether the active layer casts and receives contact
 /// shadows and is relit, as icon toggles on its row; in it, the settings
 /// that need their explanation at hand.
-#[derive(Default)]
-pub(crate) struct LightSection {
-    /// The captured light being dragged: (layer, current value).
-    captured_edit: Option<(usize, f32)>,
-}
-
-impl LightSection {
-    /// The slider of splat layer `index`'s captured light: previewed while
-    /// dragged, one undo step per drag.
-    fn captured_light_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &mut EditorContext<'_>,
-        (index, layer): (usize, &Layer),
-    ) {
-        let default = Layer::new("").captured_light;
-        let mut light = self
-            .captured_edit
-            .filter(|(i, _)| *i == index)
-            .map_or(layer.captured_light, |(_, current)| current);
-        let relit = ctx.lighting().relight && layer.relit;
-        let shown = format!("{default}×");
-        let r = value_line(
-            ui,
-            "Captured light",
-            (&mut light, &default),
-            &shown,
-            |ui, v| {
-                let slider = egui::Slider::new(v, 0.25..=4.0)
-                    .logarithmic(true)
-                    .suffix("×");
-                ui.add_enabled(relit, slider)
-                    .on_hover_text(
-                        "How bright the sky was when this layer was captured, relative to the \
-                         environment map. Raise it if the layer looks too bright relit, lower \
-                         it if it looks too dark.",
-                    )
-                    .on_disabled_hover_text(
-                        "Only for relit layers: turn on the Scene's Relight, and Relit on this \
-                         section's row.",
-                    )
-            },
-        );
-        if r.changed() {
-            self.captured_edit = Some((index, light));
-        }
-        if self.captured_edit.is_none_or(|(i, _)| i != index) {
-            return;
-        }
-        let change = LayerChange::CapturedLight(light);
-        if r.dragged() || r.has_focus() {
-            let layer = index;
-            ctx.preview(Edit::ChangeLayer { layer, change });
-        } else {
-            self.captured_edit = None;
-            LayersPanel::change_layer(ctx, index, "Captured Light", change);
-        }
-    }
-}
+pub(crate) struct LightSection;
 
 /// What contact shadows are, for the toggles' tooltips.
 const CONTACT: &str = "Contact shadows: soft shadows from the sky between meshes and splats \
@@ -219,7 +137,6 @@ impl Panel for LightSection {
 
     /// The settings as a new layer has them.
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
-        self.captured_edit = None;
         let layer = ctx.document().active_layer();
         let default = Layer::new("");
         let mut changes = vec![
@@ -241,105 +158,110 @@ impl Panel for LightSection {
     /// tell, so they're on the row.
     fn row_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document().active_layer();
-        let layer = ctx.document().layers()[index].clone();
+        let layer = &ctx.document().layers()[index];
         let default = Layer::new("");
         ui.spacing_mut().item_spacing.x = 2.0;
-        // Right to left: the last one first.
-        if !layer.is_mesh()
-            && icon_toggle_default(
-                ui,
-                (layer.relit, default.relit),
-                icons::SUN,
-                "Relit",
-                "Follows the environment and the sun when splats are relit (the \
-                 Scene's Relight). Turn it off for splats that aren't lit surfaces, like a sky, or \
-                 that already have the scene's light (like a mesh baked to splats).",
-            )
-            .clicked()
-        {
-            let change = LayerChange::Relit(!layer.relit);
-            LayersPanel::change_layer(ctx, index, "Relit", change);
-        }
-        let mut contact = layer.contact_shadows;
-        if icon_toggle_default(
-            ui,
-            (contact.receives, default.contact_shadows.receives),
-            icons::SQUARE_HALF_BOTTOM,
-            "Receives shadows",
-            &format!("{CONTACT}\n\nGets darker where something blocks its sky."),
-        )
-        .clicked()
-        {
-            contact.receives = !contact.receives;
-        }
-        if icon_toggle_default(
-            ui,
-            (contact.casts, default.contact_shadows.casts),
-            icons::CIRCLE_HALF_TILT,
-            "Casts shadows",
-            &format!(
-                "{CONTACT}\n\nBlocks the sky for the layers around it. Turning this off for \
-                 big or far-away layers (like the rest of a neighborhood) also makes contact \
-                 shadows faster, and for meshes keeps the shadow maps sharp."
-            ),
-        )
-        .clicked()
-        {
-            contact.casts = !contact.casts;
-        }
-        if contact != layer.contact_shadows {
-            let change = LayerChange::ContactShadows(contact);
-            LayersPanel::change_layer(ctx, index, "Contact Shadow Settings", change);
-        }
+        form::show(ui, |form| {
+            // Right to left: the last one first.
+            if !layer.is_mesh() {
+                let relit = form.draft(&layer.relit, |form, relit| {
+                    form.checkbox("Relit", (relit, default.relit))
+                        .look(CheckboxLook::Toggle(icons::SUN))
+                        .hint(
+                            "Follows the environment and the sun when splats are relit (the \
+                             Scene's Relight). Turn it off for splats that aren't lit surfaces, \
+                             like a sky, or that already have the scene's light (like a mesh \
+                             baked to splats).",
+                        );
+                });
+                apply(ctx, (index, "Relit"), relit, LayerChange::Relit);
+            }
+            let contact = form.draft(&layer.contact_shadows, |form, contact| {
+                let d = default.contact_shadows;
+                form.checkbox("Receives shadows", (&mut contact.receives, d.receives))
+                    .look(CheckboxLook::Toggle(icons::SQUARE_HALF_BOTTOM))
+                    .hint(format!(
+                        "{CONTACT}\n\nGets darker where something blocks its sky."
+                    ));
+                form.checkbox("Casts shadows", (&mut contact.casts, d.casts))
+                    .look(CheckboxLook::Toggle(icons::CIRCLE_HALF_TILT))
+                    .hint(format!(
+                        "{CONTACT}\n\nBlocks the sky for the layers around it. Turning this off \
+                         for big or far-away layers (like the rest of a neighborhood) also makes \
+                         contact shadows faster, and for meshes keeps the shadow maps sharp."
+                    ));
+            });
+            let named = (index, "Contact Shadow Settings");
+            apply(ctx, named, contact, LayerChange::ContactShadows);
+        });
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let index = ctx.document().active_layer();
-        let layer = ctx.document().layers()[index].clone();
-        if layer.is_mesh() {
-            ui.label(
-                egui::RichText::new("A mesh casts and receives shadows as set on the row.").weak(),
-            );
-            scene_light_link(ui, ctx);
-            return;
-        }
-        self.captured_light_ui(ui, ctx, (index, &layer));
-        let default = Layer::new("");
-        let mut contact = layer.contact_shadows;
-        let captured = default.contact_shadows.captured;
-        checkbox_line(ui, "Part of the capture", (&mut contact.captured, captured)).on_hover_text(
-            "Captured together with what's around it, so how those splats shade each \
-             other is in their colors already and isn't added again. Turn it off for \
-             splats added to the scene (like a model baked to splats): they then shade \
-             the captured splats, and are shaded by everything, as meshes are.",
-        );
-        if contact != layer.contact_shadows {
-            let change = LayerChange::ContactShadows(contact);
-            LayersPanel::change_layer(ctx, index, "Contact Shadow Settings", change);
-        }
-        let mut baked = layer.light_baked;
-        let unbaked = default.light_baked;
-        checkbox_line(ui, "Light baked in", (&mut baked, unbaked)).on_hover_text(
-            "The scene's light is in the splats' colors already (Splats from Mesh, Bake \
-             Lighting): they're shown as they are, without the exposure and contact \
-             shadows that would light them a second time.",
-        );
-        if baked != layer.light_baked {
-            let change = LayerChange::LightBaked(baked);
-            LayersPanel::change_layer(ctx, index, "Light Baked In", change);
-        }
-        scene_light_link(ui, ctx);
+        let layer = &ctx.document().layers()[index];
+        form::show(ui, |form| {
+            if layer.is_mesh() {
+                form.dim("A mesh casts and receives shadows as set on the row.");
+            } else {
+                form.scope(index, |form| splat_light(form, ctx, (index, layer)));
+            }
+            let scene_light = form
+                .link(format!("Scene light {}", icons::CARET_RIGHT))
+                .hint("The environment, the sun and relighting: the Scene's, for every layer.");
+            // The way from a layer's Light to the light itself.
+            if scene_light.clicked() {
+                ctx.set_active_object(ActiveObject::Scene);
+            }
+        });
     }
 }
 
-/// The way from a layer's Light to the light itself, which is the Scene's.
-fn scene_light_link(ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-    ui.add_space(4.0);
-    if ui
-        .link(format!("Scene light {}", icons::CARET_RIGHT))
-        .on_hover_text("The environment, the sun and relighting: the Scene's, for every layer.")
-        .clicked()
-    {
-        ctx.set_active_object(ActiveObject::Scene);
-    }
+/// The settings of splat layer `index` that need their explanation at hand.
+fn splat_light(form: &mut Form, ctx: &mut EditorContext<'_>, (index, layer): (usize, &Layer)) {
+    let default = Layer::new("");
+    let relit = ctx.lighting().relight && layer.relit;
+    let light = form.draft(&layer.captured_light, |form, light| {
+        form.slider(
+            "Captured light",
+            (light, default.captured_light),
+            0.25..=4.0,
+        )
+        .logarithmic(true)
+        .unit("×")
+        .enabled(relit)
+        .hint(match relit {
+            true => {
+                "How bright the sky was when this layer was captured, relative to the \
+                     environment map. Raise it if the layer looks too bright relit, lower it if \
+                     it looks too dark."
+            }
+            false => {
+                "Only for relit layers: turn on the Scene's Relight, and Relit on this \
+                     section's row."
+            }
+        });
+    });
+    let named = (index, "Captured Light");
+    apply(ctx, named, light, LayerChange::CapturedLight);
+    let contact = form.draft(&layer.contact_shadows, |form, contact| {
+        let captured = (&mut contact.captured, default.contact_shadows.captured);
+        form.checkbox("Part of the capture", captured).hint(
+            "Captured together with what's around it, so how those splats shade each other is in \
+             their colors already and isn't added again. Turn it off for splats added to the \
+             scene (like a model baked to splats): they then shade the captured splats, and are \
+             shaded by everything, as meshes are.",
+        );
+    });
+    let named = (index, "Contact Shadow Settings");
+    apply(ctx, named, contact, LayerChange::ContactShadows);
+    let baked = form.draft(&layer.light_baked, |form, baked| {
+        form.checkbox("Light baked in", (baked, default.light_baked))
+            .hint(
+                "The scene's light is in the splats' colors already (Splats from Mesh, Bake \
+                 Lighting): they're shown as they are, without the exposure and contact shadows \
+                 that would light them a second time.",
+            );
+    });
+    let named = (index, "Light Baked In");
+    apply(ctx, named, baked, LayerChange::LightBaked);
 }

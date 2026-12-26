@@ -13,6 +13,7 @@ use gw_plugin_api::{
     ActiveObject, AppliesTo, EditorContext, Panel, PanelAbout, PanelKind, Section, SectionGroup,
     ToolContext, glam, gw_core, icons,
 };
+use gw_plugin_kit::form::{self, Draft, Form};
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
 use gw_plugin_kit::widgets;
 
@@ -69,9 +70,6 @@ impl Fields {
 #[derive(Default)]
 pub(crate) struct VolumeSection {
     face_drag: Option<FaceDrag>,
-    /// Fields being edited (dragged, or typed into) on volume `.0` of
-    /// layer `.1`, previewed until they're let go.
-    editing: Option<((usize, usize), Fields)>,
 }
 
 /// `crop` with volume `k` replaced by `volume`.
@@ -103,76 +101,7 @@ fn active_volume(ctx: &EditorContext<'_>) -> Option<(usize, usize, Crop)> {
     (volume < crop.volumes.len()).then_some((layer, volume, crop))
 }
 
-/// A row of words to pick one of: `options` (their label, value and
-/// tooltip). Returns the one clicked, if it isn't `current`.
-fn choice<T: Copy + PartialEq>(
-    ui: &mut egui::Ui,
-    label: &str,
-    current: T,
-    options: &[(&str, T, &str)],
-) -> Option<T> {
-    widgets::labeled_line(ui, label, |ui| {
-        widgets::choice(ui, |ui| {
-            let mut picked = None;
-            for &(text, value, hint) in options {
-                if ui
-                    .selectable_label(current == value, text)
-                    .on_hover_text(hint)
-                    .clicked()
-                    && current != value
-                {
-                    picked = Some(value);
-                }
-            }
-            picked
-        })
-    })
-}
-
 impl VolumeSection {
-    /// The volume's fields, previewed while they're edited and made one
-    /// edit when they're let go.
-    fn fields(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &mut EditorContext<'_>,
-        (layer, volume): (usize, usize),
-        crop: &Crop,
-    ) {
-        let v = crop.volumes[volume];
-        let mut fields = self
-            .editing
-            .filter(|(at, _)| *at == (layer, volume))
-            .map_or_else(|| Fields::of(&v), |(_, f)| f);
-        let (mut changed, mut active) = (false, false);
-        // No defaults: a volume is placed where it's needed.
-        widgets::xyz_header(ui, false);
-        for edit in [
-            widgets::xyz_line(ui, "Position", (&mut fields.position, None), 0.01, ""),
-            widgets::xyz_line(ui, "Rotation", (&mut fields.rotation_deg, None), 0.5, "°"),
-            widgets::xyz_line(ui, "Size", (&mut fields.size, None), 0.01, ""),
-        ] {
-            changed |= edit.changed;
-            active |= edit.editing;
-        }
-        if changed {
-            self.editing = Some(((layer, volume), fields));
-        }
-        if let Some((at, fields)) = self.editing
-            && at == (layer, volume)
-        {
-            let edited = with_volume(crop, volume, fields.apply(v));
-            if active {
-                preview(ctx, layer, edited);
-            } else {
-                self.editing = None;
-                if edited != *crop {
-                    set_crop(ctx, layer, edited, "Edit Crop Volume");
-                }
-            }
-        }
-    }
-
     /// Resizes a volume by dragging a face's dot (a press on another
     /// volume's dot makes it active); returns the crop as dragged, while a
     /// dot is being dragged.
@@ -336,6 +265,64 @@ fn draw(ctx: &ToolContext<'_>, v: &CropVolume, world: Mat4, active: bool) {
     }
 }
 
+/// Writes volume `volume` of `crop`, layer `layer`'s: each change is an edit, its
+/// numbers' as they're let go.
+fn volume_lines(
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
+    (layer, volume): (usize, usize),
+    crop: &Crop,
+) {
+    let v = crop.volumes[volume];
+    let mut picked = v;
+    let shapes = [
+        (
+            CropShape::Box,
+            "Box",
+            "A box, resized by the dots on its faces",
+        ),
+        (
+            CropShape::Sphere,
+            "Sphere",
+            "A sphere, or an ellipsoid once a dot is dragged",
+        ),
+    ];
+    if form.choice("Shape", &mut picked.shape, shapes).changed() {
+        let crop = with_volume(crop, volume, picked);
+        set_crop(ctx, layer, crop, "Crop Volume Shape");
+    }
+    let keeps = [
+        (
+            false,
+            "Inside",
+            "Keep the splats inside it (with several, inside any of them)",
+        ),
+        (true, "Outside", "Cut away the splats inside it"),
+    ];
+    if form.choice("Keep", &mut picked.cut, keeps).changed() {
+        let crop = with_volume(crop, volume, picked);
+        set_crop(ctx, layer, crop, "Crop Volume Keep");
+    }
+    // No defaults: a volume is placed where it's needed.
+    let placed = form.draft(&Fields::of(&v), |form, fields| {
+        form.xyz("Position", &mut fields.position).headed();
+        form.xyz("Rotation", &mut fields.rotation_deg)
+            .unit("°")
+            .speed(0.5);
+        form.xyz("Size", &mut fields.size);
+    });
+    match placed {
+        Draft::Same => {}
+        Draft::Held(fields) => {
+            preview(ctx, layer, with_volume(crop, volume, fields.apply(v)));
+        }
+        Draft::Made(fields) => {
+            let crop = with_volume(crop, volume, fields.apply(v));
+            set_crop(ctx, layer, crop, "Edit Crop Volume");
+        }
+    }
+}
+
 impl Panel for VolumeSection {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
@@ -355,39 +342,11 @@ impl Panel for VolumeSection {
         let Some((layer, volume, crop)) = active_volume(ctx) else {
             return;
         };
-        let v = crop.volumes[volume];
-        let mut picked = None;
-        let shapes = [
-            (
-                "Box",
-                CropShape::Box,
-                "A box, resized by the dots on its faces",
-            ),
-            (
-                "Sphere",
-                CropShape::Sphere,
-                "A sphere, or an ellipsoid once a dot is dragged",
-            ),
-        ];
-        if let Some(shape) = choice(ui, "Shape", v.shape, &shapes) {
-            picked = Some((CropVolume { shape, ..v }, "Crop Volume Shape"));
-        }
-        let keeps = [
-            (
-                "Inside",
-                false,
-                "Keep the splats inside it (with several, inside any of them)",
-            ),
-            ("Outside", true, "Cut away the splats inside it"),
-        ];
-        if let Some(cut) = choice(ui, "Keep", v.cut, &keeps) {
-            picked = Some((CropVolume { cut, ..v }, "Crop Volume Keep"));
-        }
-        if let Some((changed, name)) = picked {
-            set_crop(ctx, layer, with_volume(&crop, volume, changed), name);
-        }
-        ui.add_space(4.0);
-        self.fields(ui, ctx, (layer, volume), &crop);
+        form::show(ui, |form| {
+            form.scope(format!("{layer}/{volume}"), |form| {
+                volume_lines(form, ctx, (layer, volume), &crop);
+            });
+        });
     }
 
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {

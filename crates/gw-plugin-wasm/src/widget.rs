@@ -351,6 +351,7 @@ impl HostUi for State {
             hints: Vec::new(),
             icons: Vec::new(),
             headings: Vec::new(),
+            side_by_side: false,
         };
         self.ui.add(id, label, WidgetKind::Choice(choice))
     }

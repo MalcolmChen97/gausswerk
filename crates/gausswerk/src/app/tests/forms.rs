@@ -385,6 +385,230 @@ fn layers_drawn_from_data_shots() {
     shot(&mut harness, "layers_drag");
 }
 
+/// A value of the document's dragged in a section shows in the viewport, for as
+/// long as it's held, and is one undo step once it's let go; one typed in, once
+/// the field is left.
+#[test]
+fn a_section_previews_what_is_held_and_edits_once() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1100.0, 900.0));
+    open_panel(&mut harness, "Look");
+    harness.run_steps(5);
+    let state = |h: &Harness<'_, GausswerkApp>| {
+        let session = &h.state().session;
+        let adjust = session.document().expect("open").layers()[0].adjust;
+        (adjust.brightness, session.history().done_names().count())
+    };
+    let view = harness.state().viewport.rect.center();
+    let lit = pixel_at(&mut harness, view);
+    let (before, steps) = state(&harness);
+
+    // The slider's track, which has no name of its own: from its line's.
+    let line = harness.get_by_label("Brightness").rect();
+    let hue = harness.get_by_label("Hue").rect();
+    let track = |x: f32| egui::pos2(hue.left() + x, line.center().y);
+    let press = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    let from = track(130.0);
+    harness.event(Event::PointerMoved(from));
+    harness.step();
+    harness.event(press(from, true));
+    harness.step();
+    for x in [120.0, 110.0, 100.0] {
+        harness.event(Event::PointerMoved(track(x)));
+        harness.step();
+        assert_eq!(state(&harness), (before, steps));
+    }
+    // Held still, it shows all the same.
+    for _ in 0..3 {
+        harness.step();
+        assert_eq!(state(&harness), (before, steps));
+        let dark = pixel_at(&mut harness, view);
+        assert!(dark[0] + 20 < lit[0], "{dark:?}, {lit:?} before");
+    }
+    shot(&mut harness, "section_held");
+    harness.event(press(track(100.0), false));
+    harness.run_steps(3);
+    let (dragged, after) = state(&harness);
+    assert!(dragged < before && after == steps + 1, "{dragged}, {after}");
+
+    // The first number in Brightness's line is typed over.
+    let number = |h: &Harness<'_, GausswerkApp>| {
+        let numbers = h.get_all_by_role(egui::accesskit::Role::SpinButton);
+        let on_line = |r: &egui::Rect| (r.center().y - line.center().y).abs() < 4.0;
+        let mut rects = numbers.map(|n| n.rect()).filter(on_line);
+        rects.next().expect("a number").center()
+    };
+    let at = number(&harness);
+    click_with(&mut harness, PointerButton::Primary, at, Modifiers::NONE);
+    for typed in ["1", ".", "5"] {
+        harness.event(Event::Text(typed.into()));
+        harness.run_steps(2);
+        assert_eq!(state(&harness), (dragged, steps + 1), "after {typed:?}");
+    }
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.run_steps(3);
+    assert_eq!(state(&harness), (1.5, steps + 2));
+    harness.get_by_label("Reset Brightness").click();
+    harness.run_steps(3);
+    assert_eq!(state(&harness), (1.0, steps + 3));
+    let name = harness.state().session.history().undo_name();
+    assert_eq!(name, Some("Adjust Layer Color"));
+}
+
+/// Pictures of a layer's Look and Light, at their defaults and off them, and of
+/// a toggle's tooltip on a row.
+#[test]
+fn layer_sections_drawn_from_data_shots() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    harness.set_size(egui::vec2(1100.0, 900.0));
+    for (panel, name) in [("Look", "look"), ("Light", "light")] {
+        open_panel(&mut harness, panel);
+        harness.run_steps(20);
+        shot(&mut harness, &format!("section_{name}"));
+    }
+    let mut lighting = harness
+        .state()
+        .session
+        .document()
+        .expect("open")
+        .lighting()
+        .clone();
+    lighting.relight = true;
+    let adjust = gw_core::ColorAdjust {
+        hue_deg: 30.0,
+        brightness: 1.5,
+        ..gw_core::ColorAdjust::IDENTITY
+    };
+    let changes = [
+        LayerChange::Adjust(adjust),
+        LayerChange::CapturedLight(2.0),
+        LayerChange::LightBaked(true),
+        LayerChange::ContactShadows(gw_core::ContactShadowSettings {
+            receives: false,
+            captured: false,
+            ..Default::default()
+        }),
+    ];
+    let mut edits = vec![Edit::SetLighting { lighting }];
+    edits.extend(changes.map(|change| Edit::ChangeLayer { layer: 0, change }));
+    harness.state_mut().edit("Fill", Edit::Batch(edits));
+    for (panel, name) in [("Look", "look"), ("Light", "light")] {
+        open_panel(&mut harness, panel);
+        harness.run_steps(20);
+        shot(&mut harness, &format!("section_{name}_changed"));
+    }
+    let toggle = harness.get_by_label("Receives shadows").rect().center();
+    harness.event(Event::PointerMoved(toggle));
+    harness.run_steps(60);
+    shot(&mut harness, "section_light_tooltip");
+}
+
+/// Pictures of the sections with X, Y and Z lines: a layer's, a selection's, a
+/// mesh node's, a crop volume's and a view's.
+#[test]
+fn placement_drawn_from_data_shots() {
+    let mut harness = or_skip!(harness());
+    harness.set_size(egui::vec2(1100.0, 900.0));
+    let picture = |harness: &mut Harness<'_, GausswerkApp>, panel: &str, name: &str| {
+        open_panel(harness, panel);
+        harness.event(Event::PointerMoved(egui::pos2(500.0, 880.0)));
+        harness.run_steps(20);
+        shot(harness, &format!("placement_{name}"));
+    };
+    picture(&mut harness, "Placement", "layer");
+    let transform = gw_core::Trs {
+        translation: glam::Vec3::new(0.3, -1.25, 2.0),
+        rotation: glam::Quat::from_euler(glam::EulerRot::XYZ, 0.2, 0.5, 0.1),
+        scale: glam::Vec3::splat(1.3),
+    };
+    let volume = gw_core::crop::CropVolume::around(
+        gw_core::crop::CropShape::Box,
+        glam::Vec3::NEG_ONE,
+        glam::Vec3::ONE,
+    );
+    let volumes = vec![volume];
+    let view = gw_core::saved_view::SavedView {
+        name: "View 1".into(),
+        visible: true,
+        pose: harness.state().camera.pose(),
+    };
+    let edits = vec![
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Transform(transform),
+        },
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Crop(Some(gw_core::crop::Crop { volumes })),
+        },
+        Edit::AddView { view },
+    ];
+    harness.state_mut().edit("Fill", Edit::Batch(edits));
+    picture(&mut harness, "Placement", "layer_changed");
+
+    // Scale X held, with all three going along.
+    harness
+        .state_mut()
+        .session
+        .shared
+        .transform_settings
+        .uniform_scale = true;
+    harness.run_steps(2);
+    let field = harness.get_by_label("Scale X").rect().center();
+    let press = |pressed| Event::PointerButton {
+        pos: field,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    harness.event(Event::PointerMoved(field));
+    harness.step();
+    harness.event(press(true));
+    harness.step();
+    for k in 1..=4 {
+        harness.event(Event::PointerMoved(
+            field + egui::vec2(15.0 * k as f32, 0.0),
+        ));
+        harness.step();
+    }
+    harness.run_steps(10);
+    shot(&mut harness, "placement_layer_held");
+    harness.event(press(false));
+    harness.run_steps(3);
+
+    let splats = Splats::Indices((0..2500).collect());
+    let mode = SelectionMode::Set;
+    make_edit(&mut harness, "Select", Edit::Select { splats, mode });
+    key(&mut harness, Key::W, Modifiers::NONE);
+    picture(&mut harness, "Placement", "selection");
+    make_edit(&mut harness, "Deselect", Edit::deselect_all());
+
+    let activate = |harness: &mut Harness<'_, GausswerkApp>, object, panel, name| {
+        harness.state_mut().session.shared.active_object = Some(object);
+        harness.run_steps(3);
+        picture(harness, panel, name);
+    };
+    let volume = ActiveObject::CropVolume {
+        layer: 0,
+        volume: 0,
+    };
+    activate(&mut harness, volume, "Volume", "volume");
+    activate(&mut harness, ActiveObject::View(0), "Viewpoint", "view");
+    let scene = red_quad(-1.2, -0.2, -0.5, 0.5, 0.5);
+    let layer = harness.state().mesh_layer("quad.glb", scene);
+    harness
+        .state_mut()
+        .import_mesh_layer("quad.glb".into(), layer);
+    harness.run_steps(3);
+    let node = ActiveObject::Node { layer: 1, node: 0 };
+    activate(&mut harness, node, "Placement", "node");
+}
+
 /// Pictures of a command's panel and of Select by Attributes with rules of
 /// every look (a strip of colors, a logarithmic axis, no limits, a reference).
 #[test]

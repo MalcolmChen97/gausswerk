@@ -6,7 +6,7 @@ use gw_core::mesh::MeshScene;
 use gw_core::primitive::SplatStyle;
 use gw_core::{Document, Layer};
 pub use gw_maths::{euler_degrees, format_count, format_length, from_euler_degrees};
-use gw_plugin_api::{JobHandle, Orientation, TransformSettings, icons};
+use gw_plugin_api::{JobHandle, TransformSettings, icons};
 
 /// Icon size in toggles and strip buttons, in points.
 pub const ICON_SIZE: f32 = 16.0;
@@ -421,32 +421,7 @@ pub fn splat_style_ui(
 /// ([`gw_plugin_api::EditorContext::set_local_axes`] with `None`).
 pub fn orientation_row(ui: &mut Ui, settings: &mut TransformSettings, has_selection: bool) -> bool {
     let mut auto = false;
-    ui.horizontal_wrapped(|ui| {
-        ui.label("Axes");
-        choice(ui, |ui| {
-            for o in Orientation::ALL {
-                ui.selectable_value(&mut settings.orientation, o, o.label())
-                    .on_hover_text(o.description());
-            }
-        });
-        ui.add_enabled_ui(has_selection, |ui| {
-            let edit = ui
-                .toggle_value(&mut settings.edit_axes, "Edit")
-                .on_hover_text(
-                    "Turn the selection's local axes with a gizmo, without moving it. \
-                     Hold D to edit briefly; Ctrl snaps to 15°.",
-                );
-            if edit.changed() && settings.edit_axes {
-                settings.orientation = Orientation::Local;
-            }
-            auto = ui
-                .button("Auto")
-                .on_hover_text("Go back to the axes worked out from the selection's shape.")
-                .clicked();
-        })
-        .response
-        .on_disabled_hover_text("Only for a selection's local axes. Select something first.");
-    });
+    crate::form::show(ui, |form| auto = form.orientation(settings, has_selection));
     auto
 }
 
@@ -871,14 +846,16 @@ pub(crate) fn xyz_text(values: [f32; 3], suffix: &str) -> String {
 }
 
 /// An [`xyz_line`] of the fields `add` adds, one for each axis (0 for X), with
-/// a reset button while there's a `reset`, the default as text. Returns the
-/// fields' responses as one, and whether the button was clicked.
+/// a reset button (whose column it has if `resets`) while there's a `reset`, the
+/// default as text. Returns the fields' responses as one, and whether the button
+/// was clicked.
 pub(crate) fn xyz_line_of(
     ui: &mut Ui,
-    (label, reset): (&str, Option<&str>),
+    (label, resets): (&str, bool),
+    reset: Option<&str>,
     add: impl FnMut(&mut Ui, usize) -> Response,
 ) -> (Response, bool) {
-    let (mut line, fields) = xyz_fields(ui, label, true, add);
+    let (mut line, fields) = xyz_fields(ui, label, resets || reset.is_some(), add);
     let was_reset = reset.is_some_and(|default| line.reset(ui, label, default));
     line.finish(ui);
     (fields, was_reset)
@@ -936,24 +913,56 @@ pub(crate) fn mark_axis(ui: &Ui, field: &Response, label: &str, axis: usize) {
 /// its `hints` entry on hover. Each is named "`label` X" and so on, for
 /// assistive technology and tests. Returns the axis clicked (0 for X).
 pub fn xyz_buttons(ui: &mut Ui, label: &str, reset: bool, hints: [&str; 3]) -> Option<usize> {
+    xyz_buttons_of(ui, (label, reset), true, hints).1
+}
+
+/// [`xyz_buttons`], greyed out unless `enabled`, and their responses as one.
+pub(crate) fn xyz_buttons_of(
+    ui: &mut Ui,
+    (label, reset): (&str, bool),
+    enabled: bool,
+    hints: [&str; 3],
+) -> (Response, Option<usize>) {
     let mut line = xyz_start(ui, label, reset);
     let mut clicked = None;
-    for (axis, rect) in xyz_columns(ui, line.value).into_iter().enumerate() {
-        let name = AXES[axis];
-        let r = line.cell(ui, rect, |ui| {
-            let r = ui.add_sized(rect.size(), egui::Button::new(name));
-            axis_stripe(ui, &r, axis);
-            r
+    let columns = xyz_columns(ui, line.value);
+    let [x, y, z] = std::array::from_fn(|axis| {
+        let rect = columns[axis];
+        let button = line.cell(ui, rect, |ui| {
+            if !enabled {
+                ui.disable();
+            }
+            xyz_button(ui, (label, axis), Some(rect.size()), hints[axis])
         });
-        r.widget_info(|| {
-            WidgetInfo::labeled(WidgetType::Button, r.enabled(), format!("{label} {name}"))
-        });
-        if r.on_hover_text(hints[axis]).clicked() {
+        if button.clicked() {
             clicked = Some(axis);
         }
-    }
+        button
+    });
     line.finish(ui);
-    clicked
+    (x | y | z, clicked)
+}
+
+/// The button of `axis` among those named `label`, of `size` or as small as it gets.
+pub(crate) fn xyz_button(
+    ui: &mut Ui,
+    (label, axis): (&str, usize),
+    size: Option<egui::Vec2>,
+    hint: &str,
+) -> Response {
+    let name = AXES[axis];
+    let button = egui::Button::new(name);
+    let response = match size {
+        Some(size) => ui.add_sized(size, button),
+        None => ui.add(button),
+    };
+    axis_stripe(ui, &response, axis);
+    let named = format!("{label} {name}");
+    response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, response.enabled(), &named));
+    match hint {
+        "" => response,
+        hint => response.on_hover_text(hint),
+    }
 }
 
 /// The gap between X, Y and Z fields.

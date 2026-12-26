@@ -601,6 +601,36 @@ fn scale_fields_mirror_past_zero_without_flattening() {
     assert_eq!(cloud_scale(&harness), glam::Vec3::ONE);
 }
 
+/// With Uniform scale on, a drag of one scale takes all three along, by its
+/// ratio, and is one undo step as it's let go.
+#[test]
+fn a_scale_field_takes_the_others_along() {
+    let mut harness = or_skip!(harness());
+    let scale = glam::Vec3::new(1.0, 2.0, -0.5);
+    let change = LayerChange::Transform(gw_core::Trs {
+        scale,
+        ..gw_core::Trs::IDENTITY
+    });
+    make_edit(
+        &mut harness,
+        "Scale",
+        Edit::ChangeLayer { layer: 0, change },
+    );
+    let settings = &mut harness.state_mut().session.shared.transform_settings;
+    settings.uniform_scale = true;
+    open_panel(&mut harness, "Placement");
+    harness.run_steps(2);
+    let steps = |h: &Harness<'_, GausswerkApp>| h.state().session.history().done_names().count();
+    let before = steps(&harness);
+    let field = harness.get_by_label("Scale X").rect().center();
+    drag(&mut harness, field, field + egui::vec2(100.0, 0.0));
+    harness.run_steps(2);
+    let after = cloud_scale(&harness);
+    assert!(after.x > 1.2, "{after}");
+    assert!((after / scale).abs_diff_eq(glam::Vec3::splat(after.x), 1e-4));
+    assert_eq!(steps(&harness), before + 1);
+}
+
 /// A selection's Placement fields apply when an edit ends, one undo step
 /// that the gizmo follows, and its Mirror row mirrors it through its center.
 #[test]

@@ -22,6 +22,10 @@ pub(super) fn draw_over_footer(
     seen: &mut Seen,
     events: &mut Vec<Event>,
 ) {
+    // On a line there's nothing to scroll, and a scroll area would take all of it.
+    if ui.layout().is_horizontal() {
+        return draw_part(ui, widgets, view, true, events);
+    }
     let footer = widgets.iter().position(|w| w.kind == WidgetKind::Footer);
     let (list, footer) = widgets.split_at_mut(footer.unwrap_or(widgets.len()));
     // Widgets take the width they're given, which a scroll area otherwise

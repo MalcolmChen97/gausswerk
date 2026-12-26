@@ -462,10 +462,20 @@ fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
 - **In a frame in which the user did something the closure runs twice**, the second time with what
   they did, so a click is answered at once. So what it does whether or not it's answered (asking for
   histograms, counting) has to be fine to do twice, or belongs outside `form::show`.
+- **A value of the document's** goes in a `form.draft`, which gives its widgets a copy and says what
+  they made of it: `Draft::Held` in every frame the user is still at one, to be shown with
+  `ctx.preview`, then `Draft::Made` once, to be the edit, one undo step. The panel keeps nothing
+  meanwhile (`crates/plugins/layers/src/layer_properties.rs`).
 - **Lists and trees**: `form.item` is a line that can be picked, dragged onto others (`drag`,
   `takes_beside`, `takes_onto`, `dropped`) and have a `menu`; `form.branch` a line with others under
   it. What's folded, and a menu that's closed, isn't asked for, so a large tree costs what shows
   of it. `Fold::Unfold` and `reveal` bring a line into view once, as they come on.
+- **On a section's row** (`row_ui`), `form::show` lays its widgets out along the row:
+  a `checkbox` with `.look(CheckboxLook::Toggle(icon))` is a switch there. `form.link` leads to
+  another object's settings.
+- **A transform**: `form.xyz` with `.scales(together)` for its scale, which stays off zero and can
+  change all three by one's ratio, `form.xyz_buttons` for something done along an axis, and
+  `form.orientation` for which axes are meant (`crates/plugins/transform`).
 - `form.histogram` has a range picked on it, and `form.footer` stays at the bottom while what's
   above it scrolls.
 

@@ -12,13 +12,13 @@ use super::histogram::draw_histogram;
 use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
 use super::seen::{Seen, View};
-use super::xyz::{draw_xyz, draw_xyz_line};
+use super::xyz::{draw_xyz, draw_xyz_buttons, draw_xyz_line};
 use super::{
     Checkbox, CheckboxLook, Choice, Decimals, Event, Number, Pointed, Value, Widget, WidgetKind,
     WidgetMenu, footer, menu,
 };
 use crate::dropping::UNDROPPABLE_OPACITY;
-use crate::widgets::{self, line_with_reset, reset_button};
+use crate::widgets::{self, icon_toggle_default, line_with_reset, reset_button};
 
 /// The textures of a view's images, by picture, kept while they're shown:
 /// a plugin draws its view again after every event (while a slider is
@@ -159,7 +159,9 @@ pub(super) fn draw_part(
         };
         if let Some(response) = response {
             menu::show(&response, widget, view, events);
-            if let Some(hint) = &widget.hint {
+            // A toggle's tooltip has its hint in it, but not while it's greyed out.
+            let told = widget.enabled && is_toggle(widget);
+            if let Some(hint) = widget.hint.as_ref().filter(|_| !told) {
                 // A greyed-out one says why with it. One the whole panel is
                 // greyed out around leaves that to the panel.
                 if widget.enabled {
@@ -172,6 +174,10 @@ pub(super) fn draw_part(
         ui.set_opacity(opacity);
         i = end;
     }
+}
+
+fn is_toggle(widget: &Widget) -> bool {
+    matches!(&widget.kind, WidgetKind::Checkbox(c) if matches!(c.look, CheckboxLook::Toggle(_)))
 }
 
 /// Whether `widget` is drawn in `ui` itself, not in a scope: in a row that
@@ -207,6 +213,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
     let Widget {
         id,
         label,
+        hint,
         enabled,
         reset,
         kind,
@@ -238,6 +245,33 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
         let (response, was_reset) = draw_xyz_line(ui, (label, to), xyz, scope, &mut send);
         if was_reset {
             send(Value::Reset, true);
+        }
+        return response;
+    }
+    if let WidgetKind::XyzButtons(hints) = kind
+        && !in_row
+    {
+        let hints = hints.each_ref().map(String::as_str);
+        let (response, clicked) =
+            widgets::xyz_buttons_of(ui, (label.as_str(), true), *enabled, hints);
+        if let Some(axis) = clicked {
+            send(Value::Picked(axis as u32), true);
+        }
+        return response;
+    }
+    if let WidgetKind::Checkbox(checkbox) = kind
+        && let CheckboxLook::Toggle(icon) = checkbox.look
+    {
+        let default = checkbox.on != reset.is_some();
+        let help = hint.as_deref().unwrap_or_default();
+        let toggle =
+            |ui: &mut egui::Ui| icon_toggle_default(ui, (checkbox.on, default), icon, label, help);
+        let response = ui
+            .scope_builder(scope_of(ui_id, id, *enabled), toggle)
+            .inner;
+        if response.clicked() {
+            checkbox.on ^= true;
+            send(Value::Toggled(checkbox.on), true);
         }
         return response;
     }
@@ -312,17 +346,18 @@ fn draw_value(
                 }
             };
             let response = ui.add(widget);
-            // Done once the drag ends, or straight away for a click or a
-            // typed number.
-            if response.changed() {
-                send(Value::Number(slider.value), !response.dragged());
-            } else if response.drag_stopped() {
-                send(Value::Number(slider.value), true);
-            }
+            send_number(&response, slider.value, send);
             response
         }
         WidgetKind::Number(number) => draw_number(ui, number, send),
         WidgetKind::Xyz(xyz) => draw_xyz(ui, label, xyz, send),
+        WidgetKind::XyzButtons(hints) => {
+            let (response, clicked) = draw_xyz_buttons(ui, label, hints);
+            if let Some(axis) = clicked {
+                send(Value::Picked(axis as u32), true);
+            }
+            response
+        }
         WidgetKind::TextInput(input) => {
             let mut field = egui::TextEdit::singleline(&mut input.text);
             if !in_row || input.full_width {
@@ -385,6 +420,16 @@ fn draw_other(
             let response = draw_button(ui, label, *icon, widget.hint.as_deref());
             // A click opens its menu instead.
             if response.clicked() && widget.menu == WidgetMenu::None {
+                send(Value::Clicked, true);
+            }
+            response
+        }
+        WidgetKind::Link => {
+            if !ui.layout().is_horizontal() {
+                ui.add_space(4.0);
+            }
+            let response = ui.link(label);
+            if response.clicked() {
                 send(Value::Clicked, true);
             }
             response
@@ -476,6 +521,7 @@ fn draw_other(
         | WidgetKind::Slider(_)
         | WidgetKind::Number(_)
         | WidgetKind::Xyz(_)
+        | WidgetKind::XyzButtons(_)
         | WidgetKind::TextInput(_)
         | WidgetKind::Choice(_)
         | WidgetKind::Color(_) => return None,
@@ -555,6 +601,7 @@ fn draw_checkbox(
 ) -> (egui::Response, bool) {
     let (on, off) = match checkbox.look {
         CheckboxLook::Icons(on, off) => (on, off),
+        CheckboxLook::Toggle(icon) => (icon, icon),
         CheckboxLook::Pressed => {
             let response = ui.selectable_label(checkbox.on, label);
             let clicked = response.clicked();
@@ -632,11 +679,12 @@ fn draw_choice(
         hints,
         icons,
         headings,
+        side_by_side: always,
     } = choice;
     let was = *selected;
     let shown = options[was as usize].as_str();
     let hint = |k: u32| hints.get(k as usize).map_or("", String::as_str);
-    let fit = !in_row && side_by_side(ui, options) <= ui.available_width();
+    let fit = *always || !in_row && side_by_side(ui, options) <= ui.available_width();
     let mut add = |ui: &mut egui::Ui| {
         for (k, option) in (0..).zip(options.iter()) {
             if !fit && let Some((_, heading)) = headings.iter().find(|(at, _)| *at == k) {
@@ -718,15 +766,20 @@ pub(super) fn draw_number(
             response.mark_changed();
         }
     }
-    // Dragged, or typed in (each key changes it): done once the
-    // drag ends or the field is left.
+    send_number(&response, number.value, send);
+    response
+}
+
+/// Sends what `response`, a number's or a slider's, made of its `value`. Dragged,
+/// or typed in (each key changes it), it's done once the drag ends or the field
+/// is left.
+fn send_number(response: &egui::Response, value: f64, send: &mut impl FnMut(Value, bool)) {
     let busy = response.dragged() || response.has_focus();
     if response.changed() {
-        send(Value::Number(number.value), !busy);
+        send(Value::Number(value), !busy);
     } else if response.drag_stopped() || response.lost_focus() {
-        send(Value::Number(number.value), true);
+        send(Value::Number(value), true);
     }
-    response
 }
 
 /// A color button, which opens a picker.

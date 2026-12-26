@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use gw_plugin_api::egui;
 
 use super::item::{Dragged, takes};
-use super::{Fold, Images, Widget, WidgetKind};
+use super::{Event, Fold, Images, Widget, WidgetKind};
 
 /// The most frames an item to be seen is scrolled to: one in a list too short
 /// to show it whole never comes into full view.
@@ -30,6 +30,8 @@ pub(super) struct Seen {
     pub(super) asked: Option<String>,
     /// The item being scrolled to, and for how many frames it has been.
     pub(super) reveal: Option<(String, u32)>,
+    /// What the user is in the middle of, in a [`Form`](super::Form).
+    pub(super) held: Vec<Event>,
 }
 
 impl Seen {

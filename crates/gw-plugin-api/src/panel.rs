@@ -30,7 +30,8 @@ pub trait Panel {
 
     /// For a section: small controls on its row, at its right end before
     /// the summary, shown whether it's open or not: on/off settings as icon
-    /// toggles (`gw_plugin_kit::widgets::icon_toggle_default`, marked while
+    /// toggles (`CheckboxLook::Toggle` of `gw_plugin_kit::form`, or
+    /// `gw_plugin_kit::widgets::icon_toggle_default`; marked while
     /// one isn't at its default) named by their tooltips, changed without
     /// opening the section. Never a choice between modes, which goes inside
     /// the section, in words. The `ui`

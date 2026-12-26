@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use gw_plugin_api::egui;
 
+mod axes;
 mod checks;
+mod draft;
 mod draw;
 mod footer;
 mod histogram;
@@ -19,6 +21,7 @@ mod seen;
 mod xyz;
 
 pub use self::checks::check;
+pub use self::draft::Draft;
 pub use self::draw::{Images, draw, draw_panel};
 pub use self::item::{Dropped, Item, Place};
 pub use self::menu::attach;
@@ -88,12 +91,17 @@ pub enum WidgetKind {
     Separator,
     /// With its icon's glyph, if it has one.
     Button(Option<&'static str>),
+    /// Leads elsewhere: to another object's settings, say. In a panel it's set
+    /// off from what's above it.
+    Link,
     Item(Item),
     Checkbox(Checkbox),
     Slider(Slider),
     Number(Number),
     /// Boxed: much larger than the others.
     Xyz(Box<Xyz>),
+    /// A button for each axis, with these tooltips.
+    XyzButtons(Box<[String; 3]>),
     TextInput(TextInput),
     TextArea(TextArea),
     Choice(Choice),
@@ -140,7 +148,7 @@ impl WidgetKind {
     }
 
     /// Whether it takes a line in a panel: its label, then a value the user
-    /// changes.
+    /// changes, or what else lines up with those.
     pub fn has_line(&self) -> bool {
         matches!(
             self,
@@ -148,6 +156,7 @@ impl WidgetKind {
                 | Self::Slider(_)
                 | Self::Number(_)
                 | Self::Xyz(_)
+                | Self::XyzButtons(_)
                 | Self::TextInput(_)
                 | Self::Choice(_)
                 | Self::Color(_)
@@ -166,7 +175,11 @@ impl WidgetKind {
 
     /// Whether it has a value, which can be reset.
     pub fn has_value(&self) -> bool {
-        self.has_line() || matches!(self, Self::TextArea(_))
+        match self {
+            Self::XyzButtons(_) => false,
+            Self::TextArea(_) => true,
+            other => other.has_line(),
+        }
     }
 }
 
@@ -188,6 +201,10 @@ pub enum CheckboxLook {
     Pressed,
     /// One of these glyphs: while it's on, and off.
     Icons(&'static str, &'static str),
+    /// This glyph on a button that stays pressed while it's on, with a dot
+    /// while it isn't at its default: a section's switch, on its row. Its
+    /// tooltip begins with its label.
+    Toggle(&'static str),
 }
 
 /// How many decimals a number is shown with.
@@ -242,6 +259,21 @@ pub struct Xyz {
     pub fields: [Number; 3],
     /// With X, Y and Z over the fields: the first of several under each other.
     pub headed: bool,
+    /// Leaves room for a ↺ in a panel, whether it has one now or not. Lines under
+    /// each other line up if they all do, or none.
+    pub resets: bool,
+    /// They're scales, if this is set.
+    pub scales: Option<Scales>,
+}
+
+/// How scales along the axes change. None gets closer to zero than a small
+/// limit, on either side: what they scale would be flat, which can't be undone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scales {
+    /// Each alone.
+    Apart,
+    /// Changing one changes all three, by its ratio.
+    Together,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -260,6 +292,8 @@ pub struct Choice {
     pub icons: Vec<&'static str>,
     /// In a list that opens: what's written above the option at an index.
     pub headings: Vec<(u32, String)>,
+    /// Side by side in a row too, where there would be a list that opens.
+    pub side_by_side: bool,
 }
 
 /// A picture the plugin made (`make-picture`), shown at `size` points.

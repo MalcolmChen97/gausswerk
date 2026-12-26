@@ -8,12 +8,13 @@ use gw_plugin_api::egui;
 use gw_plugin_api::egui::emath::Numeric;
 use gw_plugin_api::glam::Vec3;
 
+use super::draft::{still_held, to_hold};
 use super::footer::draw_over_footer;
 use super::menu::show_open;
 use super::seen::{Opened, Seen, View};
 use super::{
     Branch, Checkbox, CheckboxLook, Choice, Decimals, Event, Fold, Histogram, Images, Item, Number,
-    Place, Slider, TextInput, Value, Widget, WidgetKind, WidgetMenu, Xyz, attach, check,
+    Place, Scales, Slider, TextInput, Value, Widget, WidgetKind, WidgetMenu, Xyz, attach, check,
 };
 use crate::widgets::{format_count, mode_look, on_off, xyz_text};
 
@@ -22,10 +23,16 @@ use crate::widgets::{format_count, mode_look, on_off, xyz_text};
 /// widgets are drawn: a click is answered in its own frame. What that run
 /// writes isn't shown, but in the next frame, which is asked for. So what
 /// `contents` does whether or not it's answered, it may do twice in a frame.
+/// While they hold a value (a slider dragged, a number being typed), every frame
+/// is one in which they did something.
 pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
     let (ctx, id) = (ui.ctx().clone(), ui.id().with("form"));
+    let mut seen = Seen::take(&ctx, id);
+    let held = std::mem::take(&mut seen.held);
     let mut form = Form {
-        seen: Seen::take(&ctx, id),
+        seen,
+        events: held.clone(),
+        unanswered: true,
         ..Form::default()
     };
     contents(&mut form);
@@ -43,7 +50,10 @@ pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
     let mut events = Vec::new();
     draw_over_footer(ui, &mut widgets, &view, &mut seen, &mut events);
     let opened = view.now.borrow_mut().opened.take();
+    let happened = !events.is_empty() || opened.is_some();
+    events.extend(still_held(&ctx, held, &widgets, &events));
     if !events.is_empty() || opened.is_some() {
+        seen.held = to_hold(&events);
         // Of the branches and menus as they were drawn: a click that closes a
         // menu is on one of its buttons.
         if let Some(opened) = &opened {
@@ -59,7 +69,9 @@ pub fn show(ui: &mut egui::Ui, mut contents: impl FnMut(&mut Form)) {
         if let Some(opened) = opened {
             open_menu(opened, answered.widgets, &view);
         }
-        ctx.request_repaint();
+        if happened {
+            ctx.request_repaint();
+        }
     }
     view.end(&ctx, &mut seen);
     seen.keep(&ctx, id);
@@ -99,6 +111,11 @@ pub struct Form {
     widgets: Vec<Widget>,
     /// What the user did, until the widgets it was done to are written.
     events: Vec<Event>,
+    /// Written to be drawn, before what the user does in this frame is known:
+    /// values they hold are as they have them, but nothing is said of it.
+    pub(super) unanswered: bool,
+    /// Whether the user is still at one of the widgets written so far.
+    pub(super) at_it: bool,
     /// What the ids in the scope begin with.
     scope: String,
     /// What shows, which is all that needs writing.
@@ -110,6 +127,13 @@ pub struct Form {
 pub struct Field<'v, T> {
     value: &'v mut T,
     default: Option<T>,
+}
+
+impl<'v, T> Field<'v, T> {
+    /// With a ↺ if there's a `default`.
+    pub fn new(value: &'v mut T, default: Option<T>) -> Self {
+        Self { value, default }
+    }
 }
 
 impl<'v, T> From<&'v mut T> for Field<'v, T> {
@@ -151,6 +175,7 @@ impl Form {
             .into_iter()
             .partition(|event: &Event| !id.is_empty() && event.id == id);
         self.events = others;
+        self.at_it |= mine.iter().any(|event| !event.done);
         self.widgets.push(Widget {
             id,
             label: label.to_owned(),
@@ -162,8 +187,8 @@ impl Form {
         });
         Entry {
             at: self.widgets.len() - 1,
+            did: if self.unanswered { Vec::new() } else { mine },
             form: self,
-            did: mine,
             changed: false,
         }
     }
@@ -193,7 +218,7 @@ impl Form {
         }
         let reset = default.filter(|default| default != value);
         let kind = kind(value);
-        let changed = *value != before;
+        let changed = *value != before && !self.unanswered;
         let mut entry = self.add(id, label, kind);
         entry.widget().reset = reset.as_ref().map(text);
         entry.changed = changed;
@@ -202,11 +227,16 @@ impl Form {
 
     /// Writes `contents` with ids of their own, by `name`: a line of a list, by
     /// its place.
-    pub fn scope(&mut self, name: impl std::fmt::Display, contents: impl FnOnce(&mut Self)) {
+    pub fn scope<R>(
+        &mut self,
+        name: impl std::fmt::Display,
+        contents: impl FnOnce(&mut Self) -> R,
+    ) -> R {
         let outer = self.scope.clone();
         self.scope = format!("{outer}{name}/");
-        contents(self);
+        let result = contents(self);
         self.scope = outer;
+        result
     }
 
     pub fn text(&mut self, text: impl AsRef<str>) -> Entry<'_> {
@@ -216,6 +246,11 @@ impl Form {
     /// A dim text: a reading, or what there is to do here.
     pub fn dim(&mut self, text: impl AsRef<str>) -> Entry<'_> {
         self.add(String::new(), text.as_ref(), WidgetKind::Dim)
+    }
+
+    /// A small dim text: a remark on what's above it.
+    pub fn note(&mut self, text: impl AsRef<str>) -> Entry<'_> {
+        self.add(String::new(), text.as_ref(), WidgetKind::Note)
     }
 
     /// The name of what the panel is about now.
@@ -243,6 +278,13 @@ impl Form {
     pub fn icon_button(&mut self, icon: &'static str, hint: &str) -> Entry<'_> {
         let id = self.id(hint, "button");
         self.add(id, "", WidgetKind::Button(Some(icon))).hint(hint)
+    }
+
+    /// A text that leads elsewhere when it's clicked, such as to the object that
+    /// has a setting this one goes by.
+    pub fn link(&mut self, label: impl AsRef<str>) -> Entry<'_> {
+        let label = label.as_ref();
+        self.add(self.id(label, "link"), label, WidgetKind::Link)
     }
 
     /// A button that opens the [menu](Entry::menu) `contents` writes.
@@ -357,8 +399,24 @@ impl Form {
             _ => None,
         };
         let text = |value: &Vec3| xyz_text(value.to_array(), "");
-        self.valued((label, "xyz"), value.into(), read, text, |value| {
-            WidgetKind::Xyz(Box::new(Xyz::new(value.to_array())))
+        let field = value.into();
+        let resets = field.default.is_some();
+        self.valued((label, "xyz"), field, read, text, |value| {
+            WidgetKind::Xyz(Box::new(Xyz {
+                resets,
+                ..Xyz::new(value.to_array())
+            }))
+        })
+    }
+
+    /// A button for each axis, lined up with the [`xyz`](Self::xyz)s of a panel,
+    /// each with its tooltip. Returns the axis clicked (0 for X).
+    pub fn xyz_buttons(&mut self, label: &str, hints: [String; 3]) -> Option<usize> {
+        let id = self.id(label, "xyz buttons");
+        let entry = self.add(id, label, WidgetKind::XyzButtons(Box::new(hints)));
+        entry.did.iter().find_map(|event| match event.value {
+            Value::Picked(axis) => Some(axis as usize),
+            _ => None,
         })
     }
 
@@ -383,6 +441,7 @@ impl Form {
                 options: options.iter().map(|(_, text, _)| (*text).into()).collect(),
                 icons: Vec::new(),
                 headings: Vec::new(),
+                side_by_side: false,
             })
         })
     }
@@ -745,6 +804,18 @@ impl Entry<'_> {
         self
     }
 
+    /// An X, Y and Z of scales, which stay off zero. If `together`, changing one
+    /// changes all three by its ratio.
+    pub fn scales(mut self, together: bool) -> Self {
+        if let WidgetKind::Xyz(xyz) = self.kind() {
+            xyz.scales = Some(match together {
+                true => Scales::Together,
+                false => Scales::Apart,
+            });
+        }
+        self
+    }
+
     /// How a checkbox is drawn.
     pub fn look(mut self, look: CheckboxLook) -> Self {
         if let WidgetKind::Checkbox(checkbox) = self.kind() {
@@ -757,6 +828,15 @@ impl Entry<'_> {
     pub fn icons(mut self, glyphs: impl IntoIterator<Item = &'static str>) -> Self {
         if let WidgetKind::Choice(choice) = self.kind() {
             choice.icons = glyphs.into_iter().collect();
+        }
+        self
+    }
+
+    /// Shows a choice's options side by side in a row too, where it's a list that
+    /// opens otherwise: for a few short ones.
+    pub fn side_by_side(mut self) -> Self {
+        if let WidgetKind::Choice(choice) = self.kind() {
+            choice.side_by_side = true;
         }
         self
     }
@@ -774,6 +854,7 @@ impl Entry<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::form::Draft;
 
     fn event(id: &str, value: Value, done: bool) -> Event {
         Event {
@@ -818,6 +899,34 @@ mod tests {
         let mut refine = false;
         assert!(form.checkbox("Refine", (&mut refine, true)).changed());
         assert!(refine);
+    }
+
+    #[test]
+    fn a_draft_is_held_until_the_user_is_done() {
+        let write = |form: &mut Form| {
+            let draft = form.draft(&[1.0f32, 2.0], |form, [a, b]| {
+                form.slider("a", a, 0.0..=10.0);
+                form.slider("b", b, 0.0..=10.0);
+            });
+            let WidgetKind::Slider(b) = &form.widgets[1].kind else {
+                panic!("a slider");
+            };
+            (draft, b.value)
+        };
+        let moved = |to, done| vec![event("b", Value::Number(to), done)];
+        assert_eq!(write(&mut Form::default()), (Draft::Same, 2.0));
+        let held = write(&mut answered(moved(5.0, false)));
+        assert_eq!(held, (Draft::Held([1.0, 5.0]), 5.0));
+        let made = write(&mut answered(moved(5.0, true)));
+        assert_eq!(made, (Draft::Made([1.0, 5.0]), 5.0));
+        // Back where it was, there's nothing to make of it.
+        let back = write(&mut answered(moved(2.0, true)));
+        assert_eq!(back, (Draft::Same, 2.0));
+        // As it's written to be drawn, it's where the user has it, and nobody is
+        // told.
+        let mut drawn = answered(moved(5.0, false));
+        drawn.unanswered = true;
+        assert_eq!(write(&mut drawn), (Draft::Same, 5.0));
     }
 
     #[test]

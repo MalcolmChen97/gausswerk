@@ -27,11 +27,11 @@ use gw_plugin_api::{
     SectionGroup, SectionRow, SharedOptions, Tool, ToolAbout, ToolContext, ToolKey,
     TransformTarget, egui, glam, gw_core, icons,
 };
+use gw_plugin_kit::form::{self, Draft, Form};
 use gw_plugin_kit::gizmo::{gizmo_transform, matrix, row_matrix};
 use gw_plugin_kit::overlay::{HANDLE_REACH, to_screen};
-use gw_plugin_kit::widgets;
 
-use self::trs::{TrsFields, gizmo_fields, trs_fields};
+use self::trs::{TrsFields, dragged_lines, trs_lines};
 
 /// The Transform plugin.
 pub struct TransformPlugin;
@@ -378,22 +378,17 @@ impl Tool for TransformTool {
 
 /// Numeric transform input, linked to the gizmo tools.
 ///
-/// With nothing selected it edits the active layer's transform directly. With a
-/// selection it builds a relative transform (around the selection's center)
-/// that is previewed live and applied with a button. With a node of a mesh
-/// layer active, it edits that node's transform relative to its parent.
-/// While a gizmo is being dragged, the fields show its transform live.
+/// It has the active layer's transform, or that of an active mesh node
+/// relative to its parent. With a selection, it has a move of that around its
+/// center, which starts over from none after each edit. What's dragged or
+/// typed is previewed, and one undo step once the field is let go. While a
+/// gizmo is being dragged, the fields show its transform live.
 pub struct TransformPanel {
     /// The active node's transform while a gizmo drags it, and the node
     /// pivot, shared with the gizmo tools.
     shared: Shared,
-    /// The active node's transform being edited in the fields: previewed
-    /// until the edit ends, then one undo step.
-    node_edit: Option<(node::NodeRef, TrsFields)>,
-    /// Cloud transform being edited: the value when editing started, and now.
-    cloud_edit: Option<(Trs, TrsFields)>,
-    /// Pending relative transform for the selection.
-    relative: TrsFields,
+    /// The fields as the user has them while they're at one, and of what.
+    held: Option<(ActiveObject, TrsFields)>,
     /// The outline of a layer that becomes active.
     outline: outline::LayerOutline,
 }
@@ -402,178 +397,159 @@ impl TransformPanel {
     fn new(shared: Shared) -> Self {
         Self {
             shared,
-            node_edit: None,
-            cloud_edit: None,
-            relative: TrsFields::IDENTITY,
+            held: None,
             outline: outline::LayerOutline::default(),
         }
     }
-}
 
-impl TransformPanel {
-    fn cloud_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let current = ctx.document().layers()[ctx.document().active_layer()].transform;
-        if let (Some(delta), None) = (ctx.tool_preview(), self.cloud_edit) {
-            let live = Trs::from_matrix_like(delta * current.matrix(), &current);
-            gizmo_fields(ui, TrsFields::from_trs(live), ctx.transform().uniform_scale);
-            return;
-        }
-        let mut fields = self
-            .cloud_edit
-            .map_or_else(|| TrsFields::from_trs(current), |(_, f)| f);
-        let identity = Some(TrsFields::IDENTITY);
-        let uniform = &mut ctx.transform_mut().uniform_scale;
-        let (changed, active) = trs_fields(ui, &mut fields, identity, uniform);
-        if changed {
-            let start = self.cloud_edit.map_or(current, |(start, _)| start);
-            self.cloud_edit = Some((start, fields));
-        }
-        if let Some((start, fields)) = self.cloud_edit {
-            if active {
-                let delta = fields.to_trs().matrix() * start.matrix().inverse();
-                ctx.preview(ctx.target().moved(delta));
-            } else {
-                // The layer's transform as the fields have it, not a move
-                // by their difference: see `TrsFields::onto`.
-                self.cloud_edit = None;
-                let transform = fields.onto(start);
-                if transform != start {
-                    set_layer_transform(ctx, "Transform", transform);
-                }
-            }
-        }
-        if self.cloud_edit.is_none()
-            && let Some(axis) = mirror_row(ui, "the layer along its own")
-        {
-            let pivot = ctx.target().pivot;
-            set_layer_transform(ctx, "Mirror Layer", mirrored_layer(current, axis, pivot));
-        }
-    }
-
-    fn selection_ui(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &mut EditorContext<'_>,
-        target: TransformTarget,
-    ) {
-        if let Some(delta) = ctx.tool_preview()
-            && self.relative == TrsFields::IDENTITY
-        {
-            let live = TrsFields::around(delta, target.pivot, ctx.transform().axes(&target));
-            gizmo_fields(ui, live, ctx.transform().uniform_scale);
-            return;
-        }
-        // The fields hold a change while it's dragged or typed, previewed,
-        // and apply it when the edit ends (one undo step, as the layer's
-        // fields and the gizmo do), going back to no change: values left
-        // waiting for a button were easy to take for an edit made.
-        let mut fields = self.relative;
-        let identity = Some(TrsFields::IDENTITY);
-        let (_, editing) = trs_fields(
-            ui,
-            &mut fields,
-            identity,
-            &mut ctx.transform_mut().uniform_scale,
-        );
-        let axes = ctx.transform().axes(&target);
-        let delta = fields.delta_around(target.pivot, axes);
-        self.relative = TrsFields::IDENTITY;
-        if fields != TrsFields::IDENTITY {
-            if editing {
-                self.relative = fields;
-                ctx.preview(target.moved(delta));
-            } else {
-                ctx.commit_transform(delta, "Transform Selection");
-            }
-        }
-        if !editing && let Some(axis) = mirror_row(ui, "the selection along the") {
-            let mirror = mirror_around(axis, target.pivot, axes);
-            ctx.commit_transform(mirror, "Mirror Selection");
-        }
-    }
-
-    /// The active node's transform relative to its parent: fields that the
-    /// gizmo tools drive while they drag it; and where their gizmo sits on it.
-    fn node_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, active: node::NodeRef) {
-        let Some(layer) = active.layer(ctx.document()).cloned() else {
-            return;
-        };
-        let Some(scene) = layer.mesh_scene() else {
-            return;
-        };
-        let local = scene.nodes[active.node].local;
-        if let Some(local) = self.shared.dragged.get() {
-            self.node_edit = None;
-            let uniform = ctx.transform().uniform_scale;
-            gizmo_fields(ui, TrsFields::from_trs(Trs::from_matrix(local)), uniform);
-        } else {
-            self.node_fields(ui, ctx, active, local);
-        }
-        // No Reset: an imported node's transform is where its file put it
-        // (a wheel on its axle), not the identity, and undo puts it back.
-        ui.horizontal(|ui| {
-            ui.label("Pivot");
-            let mut pivot = self.shared.pivot.get();
-            widgets::choice(ui, |ui| {
-                ui.selectable_value(&mut pivot, node::Pivot::Center, "Center")
-                    .on_hover_text("The gizmo at the middle of the node and the nodes under it.");
-                ui.selectable_value(&mut pivot, node::Pivot::Origin, "Origin")
-                    .on_hover_text(
-                        "The gizmo at the node's origin, which its file turns and scales it around",
-                    );
-            });
-            self.shared.pivot.set(pivot);
-        });
-    }
-
-    /// The fields of node `active` of `layer`, whose transform is `local`:
-    /// its edits are previewed while a field is dragged or typed in, then
-    /// made one undo step.
-    fn node_fields(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &mut EditorContext<'_>,
-        active: node::NodeRef,
-        local: Mat4,
-    ) {
-        let mut fields = self
-            .node_edit
-            .filter(|(n, _)| *n == active)
-            .map_or_else(|| TrsFields::from_trs(Trs::from_matrix(local)), |(_, f)| f);
-        // No defaults: an imported node's transform is where its file put
-        // it, not the identity.
-        let (changed, editing) = trs_fields(
-            ui,
-            &mut fields,
-            None,
-            &mut ctx.transform_mut().uniform_scale,
-        );
-        if changed {
-            self.node_edit = Some((active, fields));
-        }
-        if let Some((n, fields)) = self.node_edit.filter(|(n, _)| *n == active) {
-            let edit = Edit::ChangeLayer {
-                layer: n.layer,
-                change: LayerChange::NodeTransform {
-                    node: n.node,
-                    local: fields.to_trs().matrix(),
-                },
-            };
-            if editing {
-                ctx.preview(edit);
-            } else {
-                self.node_edit = None;
-                ctx.edit("Transform Node", edit);
-            }
-        }
+    /// The active node's transform as it shows now, while it's dragged by a
+    /// gizmo or a field.
+    fn shown_node(&self, active: ActiveObject) -> Option<Mat4> {
+        let held = self.held.filter(|(object, _)| *object == active);
+        let held = held.map(|(_, fields)| fields.to_trs().matrix());
+        self.shared.dragged.get().or(held)
     }
 }
 
-/// The Mirror row: X, Y and Z buttons that mirror `what` ("the selection
-/// along") along an axis, through its center. Returns the axis clicked.
-fn mirror_row(ui: &mut egui::Ui, what: &str) -> Option<usize> {
+/// The active layer's transform. `gizmo` is what a gizmo previews on it.
+/// Returns what the user holds a field at.
+fn layer_lines(
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
+    gizmo: Option<Mat4>,
+) -> Option<TrsFields> {
+    let current = ctx.document().layers()[ctx.document().active_layer()].transform;
+    if let Some(delta) = gizmo {
+        let live = Trs::from_matrix_like(delta * current.matrix(), &current);
+        dragged_lines(
+            form,
+            TrsFields::from_trs(live),
+            ctx.transform().uniform_scale,
+        );
+        return None;
+    }
+    let fields = (&TrsFields::from_trs(current), Some(TrsFields::IDENTITY));
+    let held = match trs_lines(form, fields, &mut ctx.transform_mut().uniform_scale) {
+        Draft::Same => None,
+        Draft::Held(fields) => {
+            let delta = fields.to_trs().matrix() * current.matrix().inverse();
+            ctx.preview(ctx.target().moved(delta));
+            Some(fields)
+        }
+        // The layer's transform as the fields have it, not a move by their
+        // difference: see `TrsFields::onto`.
+        Draft::Made(fields) => {
+            set_layer_transform(ctx, "Transform", fields.onto(current));
+            None
+        }
+    };
+    if let Some(axis) = mirror_line(form, "the layer along its own") {
+        let mirrored = mirrored_layer(current, axis, ctx.target().pivot);
+        set_layer_transform(ctx, "Mirror Layer", mirrored);
+    }
+    held
+}
+
+/// A move of the selection, `target`, as [`layer_lines`] has the layer's
+/// transform. An edit is made as a field is let go, rather than by a button:
+/// values left waiting for one are easy to take for an edit made.
+fn selection_lines(
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
+    target: TransformTarget,
+    gizmo: Option<Mat4>,
+) -> Option<TrsFields> {
+    if form.orientation(ctx.transform_mut(), true) {
+        ctx.set_local_axes(None);
+    }
+    let axes = ctx.transform().axes(&target);
+    if let Some(delta) = gizmo {
+        let live = TrsFields::around(delta, target.pivot, axes);
+        dragged_lines(form, live, ctx.transform().uniform_scale);
+        return None;
+    }
+    let none = TrsFields::IDENTITY;
+    let uniform = &mut ctx.transform_mut().uniform_scale;
+    let held = match trs_lines(form, (&none, Some(none)), uniform) {
+        Draft::Same => None,
+        Draft::Held(fields) => {
+            ctx.preview(target.moved(fields.delta_around(target.pivot, axes)));
+            Some(fields)
+        }
+        Draft::Made(fields) => {
+            let delta = fields.delta_around(target.pivot, axes);
+            ctx.commit_transform(delta, "Transform Selection");
+            None
+        }
+    };
+    if let Some(axis) = mirror_line(form, "the selection along the") {
+        let mirror = mirror_around(axis, target.pivot, axes);
+        ctx.commit_transform(mirror, "Mirror Selection");
+    }
+    held
+}
+
+/// The transform of the active node, `node`, relative to its parent, as
+/// [`layer_lines`] has the layer's; and where the gizmo sits on it.
+fn node_lines(
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
+    node: node::NodeRef,
+    shared: &Shared,
+) -> Option<TrsFields> {
+    let scene = node.layer(ctx.document())?.mesh_scene()?;
+    let local = Trs::from_matrix(scene.nodes[node.node].local);
+    let held = if let Some(local) = shared.dragged.get() {
+        let live = TrsFields::from_trs(Trs::from_matrix(local));
+        dragged_lines(form, live, ctx.transform().uniform_scale);
+        None
+    } else {
+        // No default: an imported node's transform is where its file put it (a
+        // wheel on its axle), not the identity, and undo puts it back.
+        let fields = (&TrsFields::from_trs(local), None);
+        let draft = trs_lines(form, fields, &mut ctx.transform_mut().uniform_scale);
+        let edit = |fields: TrsFields| Edit::ChangeLayer {
+            layer: node.layer,
+            change: LayerChange::NodeTransform {
+                node: node.node,
+                local: fields.to_trs().matrix(),
+            },
+        };
+        match draft {
+            Draft::Same => None,
+            Draft::Held(fields) => {
+                ctx.preview(edit(fields));
+                Some(fields)
+            }
+            Draft::Made(fields) => {
+                ctx.edit("Transform Node", edit(fields));
+                None
+            }
+        }
+    };
+    let mut pivot = shared.pivot.get();
+    let options = [
+        (
+            node::Pivot::Center,
+            "Center",
+            "The gizmo at the middle of the node and the nodes under it.",
+        ),
+        (
+            node::Pivot::Origin,
+            "Origin",
+            "The gizmo at the node's origin, which its file turns and scales it around",
+        ),
+    ];
+    form.choice("Pivot", &mut pivot, options);
+    shared.pivot.set(pivot);
+    held
+}
+
+/// X, Y and Z buttons that mirror `what` ("the selection along the") along an
+/// axis, through its center. Returns the axis clicked.
+fn mirror_line(form: &mut Form, what: &str) -> Option<usize> {
     let hints = ["X", "Y", "Z"].map(|a| format!("Mirror {what} {a} axis, through its center"));
-    widgets::xyz_buttons(ui, "Mirror", true, hints.each_ref().map(String::as_str))
+    form.xyz_buttons("Mirror", hints)
 }
 
 /// A mirror along axis `axis` (0 for X) of `axes`, through `pivot`.
@@ -642,7 +618,7 @@ impl Panel for TransformPanel {
     /// The outline of an object without handles: the active node's box, as
     /// it's dragged or typed in, and a layer's when it becomes active.
     fn handles(&mut self, ctx: &mut ToolContext<'_>) -> bool {
-        let moving = self.cloud_edit.is_some() || ctx.tool_preview().is_some();
+        let moving = self.held.is_some() || ctx.tool_preview().is_some();
         self.outline.update(ctx, moving);
         let Some(active) = node::NodeRef::active(ctx.active_object()) else {
             return false;
@@ -650,11 +626,7 @@ impl Panel for TransformPanel {
         let Some(layer) = active.layer(ctx.document()) else {
             return false;
         };
-        let edited = self
-            .node_edit
-            .filter(|(n, _)| *n == active)
-            .map(|(_, fields)| fields.to_trs().matrix());
-        let layer = match self.shared.dragged.get().or(edited) {
+        let layer = match self.shown_node(ctx.active_object()) {
             Some(local) => node::with_local(layer, active.node, local),
             None => layer.clone(),
         };
@@ -670,19 +642,13 @@ impl Panel for TransformPanel {
     fn row(&self, ctx: &EditorContext<'_>) -> SectionRow {
         let node = node::NodeRef::active(ctx.active_object()).is_some();
         let selection = ctx.target().is_selection();
-        // With a selection, a field being edited; else the active layer
-        // moved, turned or scaled. A node's transform is where its file put
-        // it, which isn't a default.
-        let edited = if node {
-            false
-        } else if selection {
-            self.relative != TrsFields::IDENTITY
-        } else {
-            let doc = ctx.document();
-            doc.layers()
-                .get(doc.active_layer())
-                .is_some_and(|layer| layer.transform != Trs::IDENTITY)
-        };
+        // The active layer moved, turned or scaled. A selection has no transform
+        // of its own, and a node's is where its file put it, which isn't a
+        // default.
+        let doc = ctx.document();
+        let layer = doc.layers().get(doc.active_layer());
+        let moved = layer.is_some_and(|layer| layer.transform != Trs::IDENTITY);
+        let edited = moved && !node && !selection;
         SectionRow {
             // With a selection, that it moves the selection rather than the
             // layer. How much is selected is the selection bar's to say.
@@ -692,33 +658,31 @@ impl Panel for TransformPanel {
         }
     }
 
-    /// With a selection, the field being edited back to no change; else the active layer back
-    /// where it was loaded. (Never asked for a node, which isn't
-    /// edited.)
+    /// The active layer back where it was loaded. (Never asked for a selection
+    /// or a node, which aren't edited.)
     fn reset(&mut self, ctx: &mut EditorContext<'_>) {
-        if ctx.target().is_selection() {
-            self.relative = TrsFields::IDENTITY;
-            return;
-        }
         set_layer_transform(ctx, "Reset Placement", Trs::IDENTITY);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        if let Some(active) = node::NodeRef::active(ctx.active_object()) {
-            self.node_ui(ui, ctx, active);
-            return;
-        }
-        self.node_edit = None;
+        let active = ctx.active_object();
         let target = ctx.target();
-        if !target.is_selection() {
-            self.relative = TrsFields::IDENTITY;
-            self.cloud_ui(ui, ctx);
-        } else {
-            self.cloud_edit = None;
-            if widgets::orientation_row(ui, ctx.transform_mut(), true) {
-                ctx.set_local_axes(None);
-            }
-            self.selection_ui(ui, ctx, target);
-        }
+        // Not while a field is held: what's previewed is the field's then.
+        let gizmo = ctx.tool_preview().filter(|_| self.held.is_none());
+        let mut held = None;
+        form::show(ui, |form| {
+            held = if let Some(node) = node::NodeRef::active(active) {
+                let name = format!("node {}/{}", node.layer, node.node);
+                form.scope(name, |form| node_lines(form, ctx, node, &self.shared))
+            } else if target.is_selection() {
+                form.scope("selection", |form| {
+                    selection_lines(form, ctx, target, gizmo)
+                })
+            } else {
+                let layer = ctx.document().active_layer();
+                form.scope(layer, |form| layer_lines(form, ctx, gizmo))
+            };
+        });
+        self.held = held.map(|fields| (active, fields));
     }
 }

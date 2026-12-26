@@ -1,13 +1,10 @@
 //! Position, rotation and scale fields: the X, Y and Z rows the Placement
 //! section edits, with the transform they stand for.
 
-use gw_plugin_api::egui;
 use gw_plugin_api::glam::{Mat4, Quat, Vec3};
 use gw_plugin_api::gw_core::Trs;
+use gw_plugin_kit::form::{Draft, Field, Form};
 use gw_plugin_kit::widgets;
-
-/// The smallest scale the fields go down to (see [`trs_fields`]).
-pub(crate) const MIN_SCALE: f32 = 1e-4;
 
 /// Translation, rotation (Euler XYZ, degrees) and scale as edited in the UI.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -88,95 +85,54 @@ impl TrsFields {
     }
 }
 
-/// Edits all three rows; returns (changed, still being edited). With
-/// `defaults`, each row ends in a reset button while it differs from them.
-/// `uniform` is the shared uniform-scale setting
-/// (`gw_plugin_api::TransformSettings::uniform_scale`). Scales stay at least
-/// [`MIN_SCALE`] from zero.
-pub(crate) fn trs_fields(
-    ui: &mut egui::Ui,
-    fields: &mut TrsFields,
-    defaults: Option<TrsFields>,
+/// Writes the three lines for `value`, each with a ↺ while it isn't at its
+/// `default`, and the switch that has a scale change all three, `uniform`
+/// ([`gw_plugin_api::TransformSettings::uniform_scale`]). Says what the lines
+/// made of `value`.
+pub(crate) fn trs_lines(
+    form: &mut Form,
+    (value, default): (&TrsFields, Option<TrsFields>),
     uniform: &mut bool,
-) -> (bool, bool) {
-    let before_scale = fields.scale;
-    widgets::xyz_header(ui, defaults.is_some());
-    let rows = [
-        widgets::xyz_line(
-            ui,
-            "Position",
-            (&mut fields.translation, defaults.map(|d| d.translation)),
-            0.01,
-            "",
-        ),
-        widgets::xyz_line(
-            ui,
-            "Rotation",
-            (&mut fields.rotation_deg, defaults.map(|d| d.rotation_deg)),
-            0.5,
-            "°",
-        ),
-        widgets::xyz_line(
-            ui,
-            "Scale",
-            (&mut fields.scale, defaults.map(|d| d.scale)),
-            0.005,
-            "",
-        ),
-    ];
-    let changed = rows.iter().any(|r| r.changed);
-    let active = rows.iter().any(|r| r.editing);
-    // A reset sets all three to the default; only a field typed or dragged
-    // spreads its ratio.
-    if *uniform && !rows[2].reset && fields.scale != before_scale {
-        // Apply the edited component's ratio to all three.
-        let ratio = (fields.scale / before_scale).to_array();
-        let r = ratio
-            .into_iter()
-            .find(|r| r.is_finite() && (*r - 1.0).abs() > 1e-7)
-            .unwrap_or(1.0);
-        fields.scale = before_scale * r;
-    }
-    // A reset's scale is the default's, of whichever sign.
-    if !rows[2].reset && fields.scale != before_scale {
-        fields.scale = keep_off_zero(fields.scale, before_scale);
-    }
-    ui.checkbox(uniform, "Uniform scale").on_hover_text(
-        "Editing one scale field changes all three. (On the scale gizmo, use the \
-             center dot or the outer ring to scale uniformly.)",
+) -> Draft<TrsFields> {
+    let draft = form.draft(value, |form, fields| {
+        let of = |part: fn(TrsFields) -> Vec3| default.map(part);
+        let position = Field::new(&mut fields.translation, of(|d| d.translation));
+        form.xyz("Position", position).headed();
+        let rotation = Field::new(&mut fields.rotation_deg, of(|d| d.rotation_deg));
+        form.xyz("Rotation", rotation).unit("°").speed(0.5);
+        let scale = Field::new(&mut fields.scale, of(|d| d.scale));
+        form.xyz("Scale", scale).speed(0.005).scales(*uniform);
+    });
+    form.checkbox("Uniform scale", uniform).hint(
+        "Editing one scale field changes all three. (On the scale gizmo, use the center dot or \
+         the outer ring to scale uniformly.)",
     );
-    (changed, active)
+    draft
 }
 
-/// `scale` after an edit from `before`, with each factor kept at least
-/// [`MIN_SCALE`] from zero: a flattened transform can't be undone, and
-/// inverting it to edit it further gives infinities. A factor taken past
-/// zero mirrors; one that lands near zero (or isn't a number) stays on the
-/// side it was on.
-fn keep_off_zero(scale: Vec3, before: Vec3) -> Vec3 {
-    let keep = |s: f32, before: f32| {
-        if s.is_finite() && s.abs() >= MIN_SCALE {
-            s
-        } else {
-            MIN_SCALE.copysign(before)
+/// Writes `value` as a gizmo's drag has it, greyed out until that ends.
+pub(crate) fn dragged_lines(form: &mut Form, value: TrsFields, uniform: bool) {
+    let mut lines = [
+        ("Position", value.translation, ""),
+        ("Rotation", value.rotation_deg, "°"),
+        ("Scale", value.scale, ""),
+    ];
+    for (k, (name, part, unit)) in lines.iter_mut().enumerate() {
+        let line = form.xyz(name, part).unit(unit).enabled(false);
+        if k == 0 {
+            line.headed();
         }
-    };
-    Vec3::new(
-        keep(scale.x, before.x),
-        keep(scale.y, before.y),
-        keep(scale.z, before.z),
-    )
-}
-
-/// Shows fields a gizmo drag is driving: read-only until the drag ends.
-pub(crate) fn gizmo_fields(ui: &mut egui::Ui, mut fields: TrsFields, mut uniform: bool) {
-    ui.add_enabled_ui(false, |ui| trs_fields(ui, &mut fields, None, &mut uniform));
-    ui.label(egui::RichText::new("Gizmo in use…").small().weak());
+    }
+    form.checkbox("Uniform scale", &mut { uniform })
+        .enabled(false);
+    form.note("Gizmo in use…");
 }
 
 #[cfg(test)]
 mod tests {
+    use gw_plugin_api::egui;
     use gw_plugin_api::glam::EulerRot;
+    use gw_plugin_kit::form;
 
     use super::*;
 
@@ -195,8 +151,10 @@ mod tests {
         // A Grid sizes its columns from the previous pass: run it twice.
         for _ in 0..2 {
             let mut out = ctx.run_ui(input(), |ui| {
-                let mut fields = TrsFields::IDENTITY;
-                trs_fields(ui, &mut fields, None, &mut false);
+                form::show(ui, |form| {
+                    let fields = (&TrsFields::IDENTITY, None);
+                    let _ = trs_lines(form, fields, &mut false);
+                });
             });
             // No renderer takes the font atlas: dropping it unhandled panics.
             out.textures_delta.clear();
@@ -251,16 +209,6 @@ mod tests {
             TrsFields::from_trs(fields.onto(base)).rotation_deg,
             Vec3::ZERO
         );
-    }
-
-    #[test]
-    fn scale_fields_stop_short_of_zero() {
-        let before = Vec3::new(0.5, -2.0, 1.0);
-        let after = keep_off_zero(Vec3::new(0.0, -1e-5, f32::NAN), before);
-        assert_eq!(after, Vec3::new(MIN_SCALE, -MIN_SCALE, MIN_SCALE));
-        // Ordinary edits pass unchanged, mirroring ones included.
-        let edit = Vec3::new(-0.25, 3.0, 1e-3);
-        assert_eq!(keep_off_zero(edit, before), edit);
     }
 
     #[test]

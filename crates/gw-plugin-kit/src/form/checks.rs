@@ -265,8 +265,10 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             }
             WidgetKind::Title
             | WidgetKind::Button(_)
+            | WidgetKind::Link
             | WidgetKind::Item(_)
             | WidgetKind::Checkbox(_)
+            | WidgetKind::XyzButtons(_)
             | WidgetKind::TextInput(_) => true,
         };
         if keeps_state && !ids.insert(id.as_str()) {
