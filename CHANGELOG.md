@@ -282,6 +282,10 @@ only.
   `form.draft` says when a value the user drags or types is to be shown and when it's an edit.
   A transform has its widgets: `form.xyz` with `.scales(..)`, `xyz_buttons`, `orientation`; a
   command that makes splats has `splat_style`; and `labeled_row` puts several widgets on a line.
+- **Breaking: the kit's `widgets::splat_style_ui`, `variation_ui`, `advanced`, `mesh_layer` and
+  `xyz_buttons` are gone**: write the panel's lines with `form::show` and use `form.splat_style`,
+  `form.slider`, `form.collapsing("Advanced", false, ..)`, `active_mesh_layer(ctx)` with a
+  `form.note` for the hint, and `form.xyz_buttons`.
 - **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
   that draws nothing. The app makes a menu item or a panel of it, and recipes (`Recipe`) run it
   by its id. `gw_plugin_api::names` has the icons and keys by name.

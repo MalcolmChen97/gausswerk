@@ -4,7 +4,7 @@
 pub use gw_maths::srgb_to_linear;
 
 /// A linear channel sRGB-encoded, clamped to 0..1 first.
-pub(crate) fn linear_to_srgb(c: f32) -> f32 {
+pub fn linear_to_srgb(c: f32) -> f32 {
     let c = c.clamp(0.0, 1.0);
     if c <= 0.003_130_8 {
         c * 12.92

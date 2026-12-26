@@ -365,24 +365,22 @@ and is a command's button on the commands rail.
   cameras", "None"), never a description of the settings; `edited` puts a dot on it while
   the section isn't at its defaults, which resets the section when clicked if it's
   `resettable` (`Panel::reset` makes the edit, one undo step named "Reset" and the title);
-  `Panel::row_ui` adds on/off settings as icon toggles (`widgets::icon_toggle_default`,
-  which marks one that isn't at its default as the dot marks the section;
-  `icon_toggle_help` says what one does in its tooltip, under its name, in one card: egui
-  shows a further `on_hover_text` as a second card), changed without opening it (a choice
+  `Panel::row_ui` adds on/off settings as icon toggles (a form's checkboxes with
+  `.look(CheckboxLook::Toggle(icon))`, marked while they aren't at their default as the dot
+  marks the section), changed without opening it (a choice
   between modes goes inside, in words). The `Section` gives its group (Placement,
   Appearance or Information, drawn in that order; its place in the group is the panel's
   `order`) and the objects it applies to: an `AppliesTo`, the kinds
   of object joined with `|` (`AppliesTo::LAYERS | AppliesTo::MESH_NODES`; in a `const`,
   `AppliesTo::LAYERS.union(..)`): it isn't shown for others. Build it with `..` from
   `Section::new(group)` (every layer) or `Section::default()` (an Information section
-  for every layer). Rarely used settings go under
-  `widgets::advanced`. Lay a section's values out as lines that fit any width of the column:
-  `widgets::value_line` (a label, the widget, and ↺ while the value isn't at its default,
-  which sets it back), and `widgets::xyz_line` under `widgets::xyz_header` for X, Y and Z
-  (with a default, ↺ too; its `XyzEdit` says whether a field changed, is being edited or was
-  reset); `widgets::checkbox_line` for a checkbox, whose ↺ it names for the checkbox;
-  `widgets::labeled_line` lines up what has no default (a readout). Options to pick one of
-  go in `widgets::choice`, which draws them as one control. A command's
+  for every layer). A section's values are lines that fit any width of the column, which a
+  panel [written as data](#panels-written-as-data) gets by itself: a label, the widget, and ↺
+  while the value isn't at its default, which sets it back. Rarely used settings go under
+  `form.collapsing("Advanced", false, ..)`. A line drawn with egui is laid out the same by
+  `widgets::value_line` (`checkbox_line` for a checkbox, `labeled_line` for what has no
+  default, `xyz_line` under `xyz_header` for X, Y and Z), and `widgets::choice` draws the
+  options to pick one of as one control. A command's
   settings are laid out the same way, against the command's defaults (its `Default`); a
   value the panel holds to the scene (a count to the splats there are) has its default held
   the same way, or ↺ could never go. `Panel::handles` gives the object handles in the viewport, what's
@@ -435,8 +433,7 @@ one. Only the first such section of the object shows its bar.
 
 `gw_plugin_kit::form` writes a panel as a list of widgets, which the kit lays out and draws as
 the built-in panels are, rather than with egui. Its calls read like egui's, and a sandboxed
-plugin's panel is drawn by the same code. Select by Attributes, Layers and the
-panels of [commands](#commands) are written with it:
+plugin's panel is drawn by the same code. The built-in panels are written with it:
 
 ```rust
 fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
@@ -476,6 +473,11 @@ fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
 - **A transform**: `form.xyz` with `.scales(together)` for its scale, which stays off zero and can
   change all three by one's ratio, `form.xyz_buttons` for something done along an axis, and
   `form.orientation` for which axes are meant (`crates/plugins/transform`).
+- **Lines that belong together**: `form.labeled_row` puts several widgets after one label,
+  `form.indented` has the options of the line above it, and `form.together(..).enabled(on)` greys
+  its lines out with their labels. `form.warning` says what may go wrong as things are, and
+  `form.light_color` picks a color kept in linear light. `.unless(why_not)` greys a widget out
+  with the reason as its tooltip, if there's one.
 - `form.histogram` has a range picked on it, and `form.footer` stays at the bottom while what's
   above it scrolls.
 
@@ -1028,9 +1030,7 @@ In `gw-plugin-kit`:
   `overlay::pointer_ray`: the line through the scene under a point of the viewport.
 - `widgets`: compact fields for the options bar, `PanelJob`, `format_count` ("1 234 567"),
   `add_unless` (greys a control out with the reason as its tooltip: a disabled control
-  should always say what it waits for), `advanced` (a closed section for the settings
-  most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
-  `mesh_layer` (a mesh layer's scene, or a hint to make one active).
+  should always say what it waits for), `axis_stripe` (an X/Y/Z field's axis color).
 - `form`: a panel [written as data](#panels-written-as-data).
 - `dropping::DropPlace`: where on a list's line a dragged one would land (above, onto or
   below it), and the mark that shows it.

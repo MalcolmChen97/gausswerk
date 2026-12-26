@@ -13,6 +13,8 @@ mod paths;
 pub mod video;
 pub mod views;
 
+use std::ops::RangeInclusive;
+
 use gw_io::picture::{PictureFormat, write_picture};
 use gw_plugin_api::egui::{self, Color32};
 use gw_plugin_api::{
@@ -20,7 +22,8 @@ use gw_plugin_api::{
     PanelKind, Request, RequestId, Role, ViewCamera, ViewInfo, ViewOutput, ViewRequest, icons,
     serde, serde_json,
 };
-use gw_plugin_kit::widgets::{PanelJob, checkbox_line, labeled_line, value_line};
+use gw_plugin_kit::form::{self, Form};
+use gw_plugin_kit::widgets::PanelJob;
 
 /// The Output plugin.
 pub struct OutputPlugin;
@@ -340,73 +343,76 @@ impl Panel for RenderImagePanel {
         let viewport = self.seen.map_or([1.0; 2], |(_, v)| v);
         let d = ImageSettings::default();
         let s = &mut self.settings;
-        value_line(
-            ui,
-            "Size",
-            (&mut s.size, &d.size),
-            d.size.label(),
-            |ui, size| {
-                egui::ComboBox::from_id_salt("render size")
-                    .selected_text(size.label())
-                    .show_ui(ui, |ui| {
-                        for choice in Size::ALL {
-                            let text = match choice.fixed() {
-                                Some([w, h]) => format!("{}  {w} × {h}", choice.label()),
-                                None => choice.label().to_owned(),
-                            };
-                            ui.selectable_value(size, choice, text);
-                        }
-                    })
-                    .response
-            },
-        );
-        if s.size == Size::Custom {
-            labeled_line(ui, "Pixels", |ui| {
-                for (k, tip) in [(0, "Width in pixels."), (1, "Height in pixels.")] {
-                    if k == 1 {
-                        ui.label("×");
-                    }
-                    ui.add(egui::DragValue::new(&mut s.custom[k]).range(1..=MOST_PIXELS))
-                        .on_hover_text(tip);
-                }
-            });
-        } else if s.size == Size::Viewport {
-            let [w, h] = s.pixels(viewport);
-            labeled_line(ui, "Pixels", |ui| ui.weak(format!("{w} × {h}")));
-        }
-        value_line(ui, "Format", (&mut s.jpeg, &d.jpeg), "PNG", |ui, jpeg| {
-            egui::ComboBox::from_id_salt("render format")
-                .selected_text(if *jpeg { "JPEG" } else { "PNG" })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(jpeg, false, "PNG")
-                        .on_hover_text("Lossless, and can be see-through.");
-                    ui.selectable_value(jpeg, true, "JPEG")
-                        .on_hover_text("Smaller files; never see-through.");
-                })
-                .response
-        });
-        if s.jpeg {
-            value_line(
-                ui,
-                "Quality",
-                (&mut s.quality, &d.quality),
-                &d.quality.to_string(),
-                |ui, q| {
-                    ui.add(egui::Slider::new(q, 50..=100))
-                        .on_hover_text("Higher keeps more detail in bigger files.")
-                },
-            );
-        }
-        ui.add_enabled_ui(!s.jpeg, |ui| {
-            checkbox_line(
-                ui,
+        form::show(ui, |form| {
+            let sizes = Size::ALL.map(|size| (size, size.label(), size.fixed()));
+            size_line(form, (&mut s.size, d.size), &sizes);
+            if s.size == Size::Custom {
+                pixels_line(form, &mut s.custom, 1..=MOST_PIXELS, "in pixels");
+            } else if s.size == Size::Viewport {
+                let [w, h] = s.pixels(viewport);
+                form.labeled_row("Pixels", |form| {
+                    form.dim(format!("{w} × {h}"));
+                });
+            }
+            let formats = [
+                (false, "PNG", "Lossless, and can be see-through."),
+                (true, "JPEG", "Smaller files; never see-through."),
+            ];
+            form.choice("Format", (&mut s.jpeg, d.jpeg), formats);
+            if s.jpeg {
+                form.slider("Quality", (&mut s.quality, d.quality), 50..=100)
+                    .hint("Higher keeps more detail in bigger files.");
+            }
+            form.checkbox(
                 "Transparent background",
                 (&mut s.transparent, d.transparent),
             )
-            .on_hover_text("Leave out the background, so what nothing covers is see-through.")
-            .on_disabled_hover_text("JPEG can't be see-through: choose PNG.");
+            .hint("Leave out the background, so what nothing covers is see-through.")
+            .unless(s.jpeg.then_some("JPEG can't be see-through: choose PNG."));
         });
     }
+}
+
+/// The line that picks one of `sizes`, each with its name and, if it has them,
+/// its pixels.
+pub(crate) fn size_line<T: Clone + PartialEq>(
+    form: &mut Form,
+    size: (&mut T, T),
+    sizes: &[(T, &str, Option<[u32; 2]>)],
+) {
+    let texts: Vec<String> = sizes
+        .iter()
+        .map(|(_, name, pixels)| match pixels {
+            Some([w, h]) => format!("{name}  {w} × {h}"),
+            None => (*name).to_owned(),
+        })
+        .collect();
+    let options = sizes.iter().zip(&texts);
+    let options = options.map(|((size, ..), text)| (size.clone(), text.as_str(), ""));
+    form.choice("Size", size, options);
+}
+
+/// The line with a custom size's two sides, each in `range`; `unit` ends what
+/// their tooltips say.
+pub(crate) fn pixels_line(
+    form: &mut Form,
+    sides: &mut [u32; 2],
+    range: RangeInclusive<u32>,
+    unit: &str,
+) {
+    let limits = f64::from(*range.start())..=f64::from(*range.end());
+    form.labeled_row("Pixels", |form| {
+        for (k, side) in ["Width", "Height"].into_iter().enumerate() {
+            if k == 1 {
+                form.text("×");
+            }
+            form.scope(side, |form| {
+                form.number("", &mut sides[k])
+                    .limits(limits.clone())
+                    .hint(format!("{side} {unit}."));
+            });
+        }
+    });
 }
 
 /// Dims the viewport `rect` outside the picture's frame (its half extents

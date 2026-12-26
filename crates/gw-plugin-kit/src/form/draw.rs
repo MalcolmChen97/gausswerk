@@ -419,6 +419,7 @@ fn draw_other(
         WidgetKind::Text => ui.label(label),
         WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
         WidgetKind::Dim => ui.label(egui::RichText::new(label).weak()),
+        WidgetKind::Warning => ui.label(warning_text(ui, label)),
         WidgetKind::Separator => ui.separator(),
         WidgetKind::Button(icon) => {
             let response = draw_button(ui, label, *icon, widget.hint.as_deref());
@@ -514,6 +515,7 @@ fn draw_other(
         | WidgetKind::WrappedRow
         | WidgetKind::LabeledRow
         | WidgetKind::AtEnd
+        | WidgetKind::Group
         | WidgetKind::Indented
         | WidgetKind::Collapsing(_)
         | WidgetKind::Branch(_)
@@ -563,6 +565,10 @@ fn draw_group(
         WidgetKind::AtEnd => {
             let leftwards = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(leftwards, |ui| draw_part(ui, body, view, false, events))
+                .response
+        }
+        WidgetKind::Group => {
+            ui.scope(|ui| draw_part(ui, body, view, dims, events))
                 .response
         }
         WidgetKind::Indented => {
@@ -828,6 +834,13 @@ fn send_number(response: &egui::Response, value: f64, send: &mut impl FnMut(Valu
     } else if response.drag_stopped() || response.lost_focus() {
         send(Value::Number(value), true);
     }
+}
+
+/// A `Warning`'s text.
+pub(super) fn warning_text(ui: &egui::Ui, text: &str) -> egui::RichText {
+    egui::RichText::new(format!("⚠ {text}"))
+        .small()
+        .color(ui.visuals().warn_fg_color)
 }
 
 /// A color button, which opens a picker.

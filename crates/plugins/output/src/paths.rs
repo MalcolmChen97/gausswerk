@@ -7,6 +7,8 @@
 //! its eye's line with a camera per key, except while one plays: the
 //! viewport is its camera then. The motion is `path.rs`'s.
 
+use std::ops::RangeInclusive;
+
 use gw_plugin_api::egui::{self, Pos2, WidgetInfo, WidgetType};
 use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
@@ -16,6 +18,7 @@ use gw_plugin_api::{
     OverlayContext, Panel, PanelAbout, PanelKind, RequestId, Role, Section, SectionGroup,
     SectionRow, ToolContext, icons,
 };
+use gw_plugin_kit::form::{self, Decimals, Draft, Form};
 use gw_plugin_kit::widgets;
 
 use crate::draw::{Canvas, Look, PATH, Playing};
@@ -222,11 +225,11 @@ impl PathSection {
     ) {
         let following = self.following(ctx);
         let tip = if following {
-            "The camera follows the playhead. Turn it off, or move the camera, \
-             and the playhead moves alone, so a shot framed for a key stays."
+            "The camera follows the playhead. Turn it off, or move the camera, and the playhead \
+             moves alone, so a shot framed for a key stays."
         } else {
-            "The playhead moves alone: the camera stays as it is, for a key. \
-             Turn it on to put the camera on the path, following the playhead."
+            "The playhead moves alone: the camera stays as it is, for a key. Turn it on to put the \
+             camera on the path, following the playhead."
         };
         let text = format!("{} Follow", icons::VIDEO_CAMERA);
         if ui
@@ -287,15 +290,12 @@ impl PathSection {
         let response = ui
             .add(
                 egui::DragValue::new(&mut seconds)
-                    .range(0.1..=3600.0)
+                    .range(DURATIONS)
                     .speed(0.05)
                     .max_decimals(2)
                     .suffix(" s"),
             )
-            .on_hover_text(
-                "How long the path is. Keys stay where they are; a length that ends \
-                 before the last key squeezes them in.",
-            );
+            .on_hover_text(DURATION);
         response.widget_info(|| WidgetInfo::labeled(WidgetType::DragValue, true, "Duration"));
         if response.changed() {
             self.duration = Some((k, field, seconds));
@@ -306,92 +306,59 @@ impl PathSection {
             && f == field
         {
             self.duration = None;
-            let path = path::with_duration(&saved, seconds);
-            if p == k && path != saved && path.is_valid() {
-                ctx.edit("Change Path Duration", Edit::ChangePath { index: k, path });
+            if p == k {
+                change_duration(ctx, k, seconds);
             }
         }
     }
 
     /// The rows of path `k`'s keys: each one's time, and buttons to go to
     /// it, set it from the viewport and delete it.
-    fn key_rows(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
-        let saved = ctx.document().paths()[k].clone();
-        let shown = self.shown(k, &saved);
+    fn key_lines(
+        &mut self,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
+        k: usize,
+        [saved, shown]: [&CameraPath; 2],
+    ) {
         let mut action = None;
-        let mut typing = false;
-        egui::Grid::new("path keys")
-            .num_columns(6)
-            .spacing([6.0, 4.0])
-            .show(ui, |ui| {
-                for (i, key) in shown.keys.iter().enumerate() {
-                    ui.label(egui::RichText::new(format!("{}", i + 1)).monospace().weak());
-                    let mut time = key.time;
-                    let field = ui.add(
-                        egui::DragValue::new(&mut time)
-                            .speed(0.02)
-                            .max_decimals(2)
-                            .suffix(" s"),
-                    );
-                    if field.changed() {
-                        self.typed = Some((k, i, time));
+        for (i, key) in shown.keys.iter().enumerate() {
+            let mut line = |form: &mut Form| {
+                form.reading(format!("{}", i + 1));
+                let time = form.draft(&key.time, |form, time| {
+                    form.number("", time)
+                        .speed(0.02)
+                        .decimals(Decimals::AtMost(2))
+                        .unit(" s");
+                });
+                // From the right end, so they're in columns whatever the time's width.
+                form.at_end(|form| action = action.take().or(key_buttons(form, shown, i)));
+                time
+            };
+            let mut time = Draft::Same;
+            form.scope(i, |form| form.row(|form| time = line(form)));
+            match time {
+                Draft::Same => {}
+                Draft::Held(time) => self.typed = Some((k, i, time)),
+                Draft::Made(time) => {
+                    let path = path::retime(saved, i, time);
+                    if path != *saved {
+                        ctx.edit("Change Key Time", Edit::ChangePath { index: k, path });
                     }
-                    typing |= field.dragged() || field.has_focus();
-                    let motion = ui.menu_button(motion_icon(key.motion), |ui| {
-                        if let Some(motion) = motion_menu(ui, key.motion) {
-                            action = Some(KeyAction::Motion(i, motion));
-                            ui.close();
-                        }
-                    });
-                    motion.response.on_hover_text(format!(
-                        "How the camera moves through the key: {}.",
-                        motion_name(key.motion)
-                    ));
-                    let go = ui
-                        .small_button(icons::SIGN_IN)
-                        .on_hover_text("Go to the key.");
-                    if go.clicked() {
-                        action = Some(KeyAction::Go(i));
-                    }
-                    let set = ui
-                        .small_button(icons::ARROWS_CLOCKWISE)
-                        .on_hover_text("Make the key the viewport's camera as it is now.");
-                    if set.clicked() {
-                        action = Some(KeyAction::Set(i));
-                    }
-                    let only = (shown.keys.len() < 2).then_some("A path keeps one key at least.");
-                    let delete =
-                        widgets::add_unless(ui, only, egui::Button::new(icons::TRASH).small())
-                            .on_hover_text("Delete the key.");
-                    if delete.clicked() {
-                        action = Some(KeyAction::Delete(i));
-                    }
-                    ui.end_row();
                 }
-            });
-        if !typing && let Some((p, i, time)) = self.typed.take() {
-            let moved = path::retime(&saved, i, time);
-            if p == k && moved != saved {
-                ctx.edit(
-                    "Change Key Time",
-                    Edit::ChangePath {
-                        index: k,
-                        path: moved,
-                    },
-                );
             }
         }
         if let Some(action) = action {
-            self.act(ctx, k, &saved, action);
+            self.act(ctx, k, saved, action);
         }
     }
 
     /// A menu of the saved views, each of which becomes the key at the
     /// playhead (a new one, or the one there), and the camera goes to it.
-    fn view_key_menu(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
-        let path = ctx.document().paths()[k].clone();
-        let views = ctx.document().views().to_vec();
-        let (text, name) = match path::key_at(&path, self.playhead.1) {
+    fn view_key_menu(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>, k: usize) {
+        let document = ctx.document();
+        let (path, views) = (&document.paths()[k], document.views());
+        let (text, name) = match path::key_at(path, self.playhead.1) {
             Some(_) => ("Update key from view", "Update Key"),
             None => ("Add key from view", "Add Key"),
         };
@@ -403,31 +370,22 @@ impl PathSection {
             None
         };
         let mut chosen = None;
-        ui.add_enabled_ui(why_not.is_none(), |ui| {
-            let menu = ui.menu_button(format!("{} {text}", icons::BOOKMARK_SIMPLE), |ui| {
-                for view in &views {
-                    if ui.button(&view.name).clicked() {
-                        chosen = Some(view.pose);
-                        ui.close();
-                    }
+        form.menu_button(format!("{} {text}", icons::BOOKMARK_SIMPLE), |form| {
+            for (i, view) in views.iter().enumerate() {
+                if form.scope(i, |form| form.button(&view.name).clicked()) {
+                    chosen = Some(view.pose);
                 }
-            });
-            let tip = why_not.unwrap_or("A saved view's camera becomes the key at the playhead.");
-            menu.response.on_hover_text(tip).on_disabled_hover_text(tip);
-        });
+            }
+        })
+        .hint("A saved view's camera becomes the key at the playhead.")
+        .unless(why_not);
         if let Some(pose) = chosen {
-            let (keyed, i) = path::add_key(&path, self.playhead.1, pose);
+            let (path, i) = path::add_key(path, self.playhead.1, pose);
             self.playing.set(false);
-            self.playhead = (k, keyed.keys[i].time);
+            self.playhead = (k, path.keys[i].time);
             self.went = Some(pose);
             ctx.move_camera(CameraMove::Go(pose));
-            ctx.edit(
-                name,
-                Edit::ChangePath {
-                    index: k,
-                    path: keyed,
-                },
-            );
+            ctx.edit(name, Edit::ChangePath { index: k, path });
         }
     }
 
@@ -501,26 +459,43 @@ impl PathSection {
     }
 
     /// Path `k`'s duration, and a button that spreads the keys over it.
-    fn duration_line(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>, k: usize) {
-        let saved = ctx.document().paths()[k].clone();
-        let mut spread = None;
-        widgets::labeled_line(ui, "Duration", |ui| {
-            self.duration_field(ui, ctx, k, Field::Section);
-            spread = path::spread(&saved);
+    fn duration_line(
+        &mut self,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
+        k: usize,
+        [saved, shown]: [&CameraPath; 2],
+    ) {
+        let mut duration = Draft::Same;
+        let mut spread = path::spread(saved);
+        form.labeled_row("Duration", |form| {
+            duration = form.draft(&shown.duration, |form, seconds| {
+                form.number("", seconds)
+                    .limits(DURATIONS)
+                    .speed(0.05)
+                    .decimals(Decimals::AtMost(2))
+                    .unit(" s")
+                    .hint(DURATION);
+            });
             let why_not = spread
                 .is_none()
                 .then_some("The keys reach the end already, or there's one.");
-            let button = egui::Button::new(icons::ARROWS_OUT_LINE_HORIZONTAL);
-            if !widgets::add_unless(ui, why_not, button)
-                .on_hover_text(
-                    "Spread the keys over the whole duration: their times stretch alike, \
-                     the last to the end.",
+            let button = form
+                .icon_button(
+                    icons::ARROWS_OUT_LINE_HORIZONTAL,
+                    "Spread the keys over the whole duration: their times stretch alike, the last \
+                     to the end.",
                 )
-                .clicked()
-            {
+                .unless(why_not);
+            if !button.clicked() {
                 spread = None;
             }
         });
+        match duration {
+            Draft::Same => {}
+            Draft::Held(seconds) => self.duration = Some((k, Field::Section, seconds)),
+            Draft::Made(seconds) => change_duration(ctx, k, seconds),
+        }
         if let Some(path) = spread {
             ctx.edit("Spread Keys", Edit::ChangePath { index: k, path });
         }
@@ -565,6 +540,54 @@ impl PathSection {
             );
         }
     }
+}
+
+/// How long a path can be, in seconds.
+const DURATIONS: RangeInclusive<f64> = 0.1..=3600.0;
+
+/// What a path's duration is, for its fields.
+const DURATION: &str = "How long the path is. Keys stay where they are; a length that ends before \
+                        the last key squeezes them in.";
+
+/// Makes path `k` `seconds` long.
+fn change_duration(ctx: &mut EditorContext<'_>, k: usize, seconds: f32) {
+    let saved = &ctx.document().paths()[k];
+    let path = path::with_duration(saved, seconds);
+    if path != *saved && path.is_valid() {
+        ctx.edit("Change Path Duration", Edit::ChangePath { index: k, path });
+    }
+}
+
+/// The buttons of key `i` of `path`, from the last to the first, and what was
+/// asked of them.
+fn key_buttons(form: &mut Form, path: &CameraPath, i: usize) -> Option<KeyAction> {
+    let mut action = None;
+    let only = (path.keys.len() < 2).then_some("A path keeps one key at least.");
+    let delete = form.icon_button(icons::TRASH, "Delete the key.");
+    if delete.unless(only).clicked() {
+        action = Some(KeyAction::Delete(i));
+    }
+    let set = "Make the key the viewport's camera as it is now.";
+    if form.icon_button(icons::ARROWS_CLOCKWISE, set).clicked() {
+        action = Some(KeyAction::Set(i));
+    }
+    if form.icon_button(icons::SIGN_IN, "Go to the key.").clicked() {
+        action = Some(KeyAction::Go(i));
+    }
+    let now = path.keys[i].motion;
+    form.menu_button(motion_icon(now), |form| {
+        for (motion, icon, name, what) in MOTIONS {
+            let item = form.item(format!("{icon} {name}"), motion == now);
+            if item.hint(what).clicked() {
+                action = Some(KeyAction::Motion(i, motion));
+            }
+        }
+    })
+    .hint(format!(
+        "How the camera moves through the key: {}.",
+        motion_name(now)
+    ));
+    action
 }
 
 /// What a key's row asked for.
@@ -663,11 +686,20 @@ impl Panel for PathSection {
         let Some(k) = active_path(ctx) else {
             return;
         };
-        self.duration_line(ui, ctx, k);
-        ui.add_space(4.0);
-        self.key_rows(ui, ctx, k);
-        ui.add_space(4.0);
-        self.view_key_menu(ui, ctx, k);
+        let saved = ctx.document().paths()[k].clone();
+        // What was being typed here is said again while it is, and the fields
+        // have it themselves.
+        self.typed = None;
+        if matches!(self.duration, Some((_, Field::Section, _))) {
+            self.duration = None;
+        }
+        let shown = self.shown(k, &saved);
+        form::show(ui, |form| {
+            let paths = [&saved, &shown];
+            self.duration_line(form, ctx, k, paths);
+            self.key_lines(form, ctx, k, paths);
+            self.view_key_menu(form, ctx, k);
+        });
     }
 
     fn object_bar(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {

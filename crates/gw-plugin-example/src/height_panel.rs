@@ -30,10 +30,8 @@
 //! splats: their bounds take a pass over every splat, so they wait in a
 //! [`PerEdit`], which works them out again only once the document changes.
 //!
-//! Its settings are value lines, as the built-in commands' are:
-//! [`widgets::value_line`] and [`widgets::checkbox_line`] show ↺ while a
-//! setting isn't the panel's `Default`, and [`widgets::labeled_line`] lines
-//! up what has no default (the buttons, the heights measured).
+//! It's written as data, with the kit's [`form`], as the built-in panels are: a
+//! setting is given with the panel's `Default`, and shows ↺ while it isn't at it.
 
 use std::sync::Arc;
 
@@ -46,7 +44,7 @@ use gw_plugin_api::{
     Answer, CommandAction, EditorContext, OverlayContext, Panel, PanelAbout, PanelKind, Request,
     RequestId, Role, icons,
 };
-use gw_plugin_kit::{PerEdit, widgets};
+use gw_plugin_kit::{PerEdit, form, widgets};
 
 /// Keeps splats higher than param 0's `w` along its `xyz` (the scene's up).
 const ABOVE: &str = "
@@ -283,61 +281,47 @@ impl Panel for HeightPanel {
             self.colored = false;
         }
         let d = Self::default();
-        let height = widgets::value_line(
-            ui,
-            "Height",
-            (&mut self.height, &d.height),
-            &d.height.to_string(),
-            |ui, height| {
-                ui.add(egui::DragValue::new(height).speed(0.01))
-                    .on_hover_text("Along the scene's up axis, in its units.")
-            },
-        );
-        if height.changed() {
-            // The count was for the height before.
-            self.counted = None;
-        }
-        // No label: the buttons line up with the fields.
-        widgets::labeled_line(ui, "", |ui| {
-            ui.horizontal_wrapped(|ui| {
+        form::show(ui, |form| {
+            let height = form
+                .number("Height", (&mut self.height, d.height))
+                .speed(0.01)
+                .hint("Along the scene's up axis, in its units.");
+            if height.changed() {
+                // The count was for the height before.
+                self.counted = None;
+            }
+            form.wrapped_row(|form| {
                 // Counting changes nothing: the result line shows what
                 // Select above would select.
-                if ui
-                    .add_enabled(self.counting.is_none(), egui::Button::new("Count above"))
-                    .clicked()
-                {
+                let count = form.button("Count above").enabled(self.counting.is_none());
+                if count.clicked() {
                     let id = RequestId::new();
                     ctx.ask(id, Request::Hits(self.filter(ctx)));
                     self.counting = Some(id);
                 }
                 // Measuring changes nothing, so it doesn't wait for
                 // `can_edit`.
-                if ui
-                    .add_enabled(
-                        self.measuring.is_none(),
-                        egui::Button::new("Measure heights"),
-                    )
-                    .clicked()
-                {
+                let measuring = self.measuring.is_some();
+                if form.button("Measure heights").enabled(!measuring).clicked() {
                     let id = RequestId::new();
                     ctx.ask(id, Request::Values(self.heights(ctx)));
                     self.measuring = Some(id);
                 }
             });
+            match &self.measured {
+                Some(Ok(summary)) => {
+                    form.text(summary);
+                }
+                Some(Err(error)) => {
+                    form.warning(error);
+                }
+                None => {}
+            }
+            form.checkbox("Color by height", (&mut self.colored, d.colored));
+            form.checkbox("Show the plane", (&mut self.show_plane, d.show_plane));
         });
-        if let Some(measured) = &self.measured {
-            widgets::labeled_line(ui, "Heights", |ui| {
-                // Wrapped: a line cuts what's too wide for the column.
-                let text = match measured {
-                    Ok(summary) => egui::RichText::new(summary),
-                    Err(error) => egui::RichText::new(error).color(ui.visuals().error_fg_color),
-                };
-                ui.add(egui::Label::new(text).wrap())
-            });
-        }
-        widgets::checkbox_line(ui, "Color by height", (&mut self.colored, d.colored));
+        // Once, whatever the form did: it runs twice in a frame with a click.
         self.update_colors(ctx);
-        widgets::checkbox_line(ui, "Show the plane", (&mut self.show_plane, d.show_plane));
     }
 
     fn viewport_overlay(&mut self, ctx: &OverlayContext<'_>) {

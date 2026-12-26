@@ -518,30 +518,6 @@ fn real_splats_decimate() {
     eprintln!("all views: {:.2} dB", psnr(total, count));
 }
 
-/// Types `value` into the drag value showing `now` (a slider's): focused,
-/// it selects its text, so the typing replaces it.
-fn set_drag_value(harness: &mut Harness<'_, GausswerkApp>, now: f32, value: f32) {
-    let shows = |node: &egui_kittest::Node<'_>| {
-        node.value()
-            .and_then(|v| v.split_whitespace().next()?.parse::<f32>().ok())
-            .is_some_and(|v| (v - now).abs() < 1e-3)
-    };
-    harness
-        .get_all_by_role(egui::accesskit::Role::SpinButton)
-        .find(|node| shows(node))
-        .unwrap_or_else(|| panic!("no drag value shows {now}"))
-        .focus();
-    harness.step();
-    harness
-        .get_all_by_role(egui::accesskit::Role::SpinButton)
-        .find(|node| shows(node))
-        .expect("still there")
-        .type_text(&value.to_string());
-    harness.step();
-    key(harness, Key::Enter, Modifiers::NONE);
-    harness.step();
-}
-
 /// Display color (view-independent) of the grid splat nearest (x, y).
 fn grid_color(harness: &Harness<'_, GausswerkApp>, x: f32, y: f32) -> glam::Vec3 {
     let index = |v: f32| ((v + 1.0) * 0.5 * 99.0).round() as usize;

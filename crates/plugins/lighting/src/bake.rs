@@ -5,8 +5,8 @@
 use gw_plugin_api::{
     BakeLightRequest, CommandAction, EditorContext, Panel, PanelAbout, PanelKind, Role, egui, icons,
 };
-use gw_plugin_kit::active_splat_layer;
 use gw_plugin_kit::widgets::PanelJob;
+use gw_plugin_kit::{active_splat_layer, form};
 
 /// Baking the relit look of the active layer into its splats.
 #[derive(Default)]
@@ -72,23 +72,17 @@ impl Panel for BakeLightingPanel {
         // Why it can't bake is the button's (`CommandAction::why_not`), what
         // it made the panel's header.
         self.job.poll();
-        ui.label(
-            egui::RichText::new(
+        form::show(ui, |form| {
+            form.note(
                 "The layer's Light section then has Relit off and Light baked in on, and its \
                  color adjustment is reset, as that's baked in too (opacity stays).",
-            )
-            .small()
-            .weak(),
-        );
-        if ctx.lighting().relight && !ctx.lighting().sky_occlusion {
-            ui.label(
-                egui::RichText::new(
-                    "⚠ Turn on Sky occlusion (Scene, Relight) for a closer bake: it tells \
-                     which side of each splat faces out.",
-                )
-                .small()
-                .color(ui.visuals().warn_fg_color),
             );
-        }
+            if ctx.lighting().relight && !ctx.lighting().sky_occlusion {
+                form.warning(
+                    "Turn on Sky occlusion (Scene, Relight) for a closer bake: it tells which \
+                     side of each splat faces out.",
+                );
+            }
+        });
     }
 }

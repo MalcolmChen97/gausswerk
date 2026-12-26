@@ -2,9 +2,6 @@
 //! behave alike.
 
 use egui::{Response, RichText, Ui, WidgetInfo, WidgetType};
-use gw_core::mesh::MeshScene;
-use gw_core::primitive::SplatStyle;
-use gw_core::{Document, Layer};
 pub use gw_maths::{euler_degrees, format_count, format_length, from_euler_degrees};
 use gw_plugin_api::{JobHandle, TransformSettings, icons};
 
@@ -58,30 +55,6 @@ pub fn add_unless(ui: &mut Ui, why_not: Option<&str>, widget: impl egui::Widget)
         Some(why) => response.on_disabled_hover_text(why),
         None => response,
     }
-}
-
-/// The mesh layer at `index` (the one a command works on,
-/// [`crate::active_mesh_layer`]), with its index and scene. Without one,
-/// shows `hint` (what making one active is for) and returns `None`, so a
-/// panel working on mesh layers can return early:
-/// `let Some((index, layer, scene)) = mesh_layer(ui, doc, active_mesh_layer(ctx), "..") else { return };`
-///
-/// The `'d` says the layer and scene are borrowed from `doc`, not from
-/// `ui`: they stay usable while `ui` is borrowed again to add widgets.
-pub fn mesh_layer<'d>(
-    ui: &mut Ui,
-    doc: &'d Document,
-    index: Option<usize>,
-    hint: &str,
-) -> Option<(usize, &'d Layer, &'d MeshScene)> {
-    let found = index.and_then(|index| {
-        let layer = doc.layers().get(index).filter(|layer| !layer.removed)?;
-        Some((index, layer, layer.mesh_scene()?))
-    });
-    if found.is_none() {
-        ui.label(RichText::new(hint).small().weak());
-    }
-    found
 }
 
 /// The width of a tooltip that explains a control, in points.
@@ -253,21 +226,6 @@ pub fn more_options<R>(ui: &mut Ui, add_contents: impl FnOnce(&mut Ui) -> R) -> 
         .map(|r| r.inner)
 }
 
-/// A section for settings most people leave alone, closed until opened:
-/// keeps a panel down to the few settings that matter. egui remembers
-/// whether it's open, per `id_salt`.
-pub fn advanced<R>(
-    ui: &mut Ui,
-    id_salt: impl egui::AsIdSalt,
-    add_contents: impl FnOnce(&mut Ui) -> R,
-) -> Option<R> {
-    egui::CollapsingHeader::new("Advanced")
-        .id_salt(id_salt)
-        .default_open(false)
-        .show(ui, add_contents)
-        .body_returned
-}
-
 /// A selection mode's icon, what it does, and the keys that pick it.
 pub(crate) fn mode_look(
     mode: gw_core::SelectionMode,
@@ -350,67 +308,6 @@ impl PanelJob {
             }
         }
     }
-}
-
-/// Random brightness changes per splat, for the panels that make splats,
-/// with the panel's `default`.
-pub fn variation_ui(ui: &mut Ui, (variation, default): (&mut f32, f32)) {
-    value_line(
-        ui,
-        "Variation",
-        (variation, &default),
-        &default.to_string(),
-        |ui, v| {
-            ui.add(egui::Slider::new(v, 0.0..=0.5))
-                .on_hover_text("Random brightness changes per splat.")
-        },
-    );
-}
-
-/// Settings for how generated splats look, shared by the panels that make
-/// them, with the panel's defaults.
-pub fn splat_style_ui(
-    ui: &mut Ui,
-    (style, defaults): (&mut SplatStyle, SplatStyle),
-    (jitter, default_jitter): (&mut f32, f32),
-) {
-    value_line(
-        ui,
-        "Splat size",
-        (&mut style.size, &defaults.size),
-        &format!("{} × spacing", defaults.size),
-        |ui, v| {
-            ui.add(egui::Slider::new(v, 0.3..=1.5).suffix(" × spacing"))
-                .on_hover_text("Around 0.7 the splats blend into a closed surface.")
-        },
-    );
-    value_line(
-        ui,
-        "Thickness",
-        (&mut style.thickness, &defaults.thickness),
-        &defaults.thickness.to_string(),
-        |ui, v| {
-            ui.add(egui::Slider::new(v, 0.01..=1.0))
-                .on_hover_text("1 makes round blobs, small values flat discs.")
-        },
-    );
-    value_line(
-        ui,
-        "Opacity",
-        (&mut style.opacity, &defaults.opacity),
-        &defaults.opacity.to_string(),
-        |ui, v| ui.add(egui::Slider::new(v, 0.01..=1.0)),
-    );
-    value_line(
-        ui,
-        "Jitter",
-        (jitter, &default_jitter),
-        &default_jitter.to_string(),
-        |ui, v| {
-            ui.add(egui::Slider::new(v, 0.0..=1.0))
-                .on_hover_text("Moves splats randomly so their regular pattern doesn't show.")
-        },
-    );
 }
 
 /// The Global / Local switch of [`TransformSettings::orientation`], plus
@@ -921,16 +818,12 @@ pub(crate) fn mark_axis(ui: &Ui, field: &Response, label: &str, axis: usize) {
         .accesskit_node_builder(field.id, |node| node.set_label(name));
 }
 
-/// A line of X, Y and Z buttons under `label`, laid out as an
-/// [`xyz_line`]'s fields are (`reset`: whether the lines around it have a
-/// reset button's column), each marked with its axis's color and showing
-/// its `hints` entry on hover. Each is named "`label` X" and so on, for
-/// assistive technology and tests. Returns the axis clicked (0 for X).
-pub fn xyz_buttons(ui: &mut Ui, label: &str, reset: bool, hints: [&str; 3]) -> Option<usize> {
-    xyz_buttons_of(ui, (label, reset), true, hints).1
-}
-
-/// [`xyz_buttons`], greyed out unless `enabled`, and their responses as one.
+/// A line of X, Y and Z buttons under `label`, laid out as an [`xyz_line`]'s
+/// fields are (`reset`: whether the lines around it have a reset button's
+/// column), each marked with its axis's color, showing its `hints` entry on
+/// hover, and greyed out unless `enabled`. Each is named "`label` X" and so on,
+/// for assistive technology and tests. Returns their responses as one, and the
+/// axis clicked (0 for X).
 pub(crate) fn xyz_buttons_of(
     ui: &mut Ui,
     (label, reset): (&str, bool),

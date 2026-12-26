@@ -19,7 +19,8 @@ use gw_plugin_api::{
     PanelAbout, PanelKind, Request, RequestId, Section, SectionGroup, SectionRow, ViewOutput,
     ViewRequest, egui, gw_core, icons,
 };
-use gw_plugin_kit::widgets::{PanelJob, checkbox_line, icon_toggle_default, value_line};
+use gw_plugin_kit::form::{self, CheckboxLook, Draft, Form};
+use gw_plugin_kit::widgets::PanelJob;
 use gw_plugin_kit::{PerEdit, Slot};
 
 /// The Lighting plugin.
@@ -66,46 +67,65 @@ fn scene_section() -> Section {
     }
 }
 
-/// A section's change to the lighting, which its widgets make on a copy:
-/// previewed while one is dragged or typed into, then one undo step.
+/// A section's change to the lighting: previewed while a widget is held, then
+/// one undo step.
 #[derive(Default)]
 struct LightingEdit {
-    /// The settings shown while a widget is held, not yet in the document.
-    held: Option<LightingSettings>,
+    /// What the user made of it while no edit could be made (a selection
+    /// being worked out): shown until one can.
+    waiting: Option<LightingSettings>,
 }
 
 impl LightingEdit {
-    /// Runs `widgets` on the lighting, and edits the document with what
+    /// The settings `lines` are written for.
+    fn settings(&self, ctx: &EditorContext<'_>) -> LightingSettings {
+        let waiting = self.waiting.as_ref();
+        waiting.unwrap_or(ctx.document().lighting()).clone()
+    }
+
+    /// Shows `lines` for the lighting, and edits the document with what
     /// they changed, as `name`.
-    fn ui(
+    fn show(
         &mut self,
         ui: &mut egui::Ui,
         ctx: &mut EditorContext<'_>,
         name: &str,
-        widgets: impl FnOnce(&mut egui::Ui, &mut LightingSettings),
+        lines: impl Fn(&mut Form, &mut LightingSettings),
     ) {
-        let mut settings = self
-            .held
-            .take()
-            .unwrap_or_else(|| ctx.document().lighting().clone());
-        widgets(ui, &mut settings);
-        if settings == *ctx.document().lighting() {
+        let settings = self.settings(ctx);
+        let mut draft = Draft::Same;
+        form::show(ui, |form| draft = form.draft(&settings, &lines));
+        self.settle(ui, ctx, name, draft);
+    }
+
+    /// Previews or edits what a form made of [`Self::settings`], once the form
+    /// is shown: its last run has the answer.
+    fn settle(
+        &mut self,
+        ui: &egui::Ui,
+        ctx: &mut EditorContext<'_>,
+        name: &str,
+        draft: Draft<LightingSettings>,
+    ) {
+        let (lighting, done) = match draft {
+            Draft::Same => match self.waiting.take() {
+                Some(waiting) => (waiting, true),
+                None => return,
+            },
+            Draft::Held(lighting) => (lighting, false),
+            Draft::Made(lighting) => (lighting, true),
+        };
+        if done && ctx.can_edit() {
+            self.waiting = None;
+            set_lighting(ctx, name, lighting);
             return;
         }
-        // A slider dragged or a number typed: each frame's value is shown,
-        // and the last one becomes the edit. Edits held back (a selection
-        // being worked out) wait the same way.
-        let held = ui.ctx().dragged_id().is_some() || ui.ctx().text_edit_focused();
-        if held || !ctx.can_edit() {
-            let lighting = settings.clone();
-            ctx.preview(Edit::SetLighting { lighting });
-            self.held = Some(settings);
-            // Released, nothing else may draw a frame: the edit is made in
-            // the next one.
+        if done {
+            self.waiting = Some(lighting.clone());
+            // Nothing else may draw the frame the edit is made in.
             ui.ctx().request_repaint();
-        } else {
-            set_lighting(ctx, name, settings);
         }
+        ctx.preview(Edit::SetLighting { lighting });
     }
 }
 
@@ -128,11 +148,6 @@ fn reset_lighting(ctx: &mut EditorContext<'_>, name: &str, to_defaults: fn(&mut 
     let mut settings = ctx.lighting().clone();
     to_defaults(&mut settings);
     set_lighting(ctx, name, settings);
-}
-
-/// An angle as a value line's reset button says it.
-fn degrees(v: f32) -> String {
-    format!("{v}°")
 }
 
 /// The Environment section's settings at their defaults.
@@ -184,18 +199,24 @@ fn exposure_defaults(s: &mut LightingSettings) {
 fn toggle(
     ui: &mut egui::Ui,
     ctx: &mut EditorContext<'_>,
-    (icon, label, hint): (&str, &str, &str),
+    (icon, label, hint): (&'static str, &str, &str),
     what: &str,
     on: fn(&mut LightingSettings) -> &mut bool,
 ) {
-    let mut settings = ctx.lighting().clone();
-    let was = *on(&mut settings);
+    let lighting = ctx.document().lighting().clone();
     let default = *on(&mut LightingSettings::default());
-    if icon_toggle_default(ui, (was, default), icon, label, hint).clicked() {
-        *on(&mut settings) = !was;
-        let verb = if was { "Off" } else { "On" };
-        set_lighting(ctx, &format!("Turn {what} {verb}"), settings);
-    }
+    form::show(ui, |form| {
+        let mut settings = lighting.clone();
+        let flipped = form
+            .checkbox(label, (on(&mut settings), default))
+            .look(CheckboxLook::Toggle(icon))
+            .hint(hint)
+            .changed();
+        if flipped {
+            let verb = if *on(&mut settings) { "On" } else { "Off" };
+            set_lighting(ctx, &format!("Turn {what} {verb}"), settings);
+        }
+    });
 }
 
 /// The environment map: loaded, captured from the splats or the default
@@ -281,7 +302,15 @@ impl Panel for EnvironmentSection {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        self.environment_ui(ui, ctx);
+        // A job's progress is the top bar's.
+        let capturing = self.capture.poll();
+        let settings = self.edit.settings(ctx);
+        let mut draft = Draft::Same;
+        form::show(ui, |form| {
+            self.source_lines(form, ctx, capturing);
+            draft = form.draft(&settings, environment_lines);
+        });
+        self.edit.settle(ui, ctx, "Change Environment", draft);
     }
 }
 
@@ -329,8 +358,8 @@ impl Panel for SunSection {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let environment = ctx.environment();
-        self.edit.ui(ui, ctx, "Change Sun", |ui, settings| {
-            sun_ui(ui, environment, settings);
+        self.edit.show(ui, ctx, "Change Sun", |form, settings| {
+            sun_lines(form, environment, settings);
         });
     }
 
@@ -384,9 +413,10 @@ impl Panel for RelightSection {
         } else {
             &[]
         };
-        self.edit.ui(ui, ctx, "Change Relighting", |ui, settings| {
-            relight_ui(ui, settings, warnings);
-        });
+        self.edit
+            .show(ui, ctx, "Change Relighting", |form, settings| {
+                relight_lines(form, settings, warnings);
+            });
     }
 }
 
@@ -442,7 +472,7 @@ impl Panel for ContactShadowsSection {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         self.edit
-            .ui(ui, ctx, "Change Contact Shadows", contact_shadows_ui);
+            .show(ui, ctx, "Change Contact Shadows", contact_shadows_lines);
     }
 }
 
@@ -477,61 +507,56 @@ impl Panel for ExposureSection {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        self.edit.ui(ui, ctx, "Change Exposure", output_ui);
+        self.edit.show(ui, ctx, "Change Exposure", output_lines);
     }
 }
 
 impl EnvironmentSection {
-    fn environment_ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        ui.horizontal_wrapped(|ui| {
-            if ui
+    /// Where the environment comes from.
+    fn source_lines(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>, capturing: bool) {
+        form.wrapped_row(|form| {
+            let load = form
                 .button("Load HDRI…")
-                .on_hover_text("An equirectangular .hdr or .exr panorama (also .png/.jpg)")
-                .clicked()
-            {
+                .hint("An equirectangular .hdr or .exr panorama (also .png/.jpg)");
+            if load.clicked() {
                 ctx.open_dialog(OpenMode::Environment);
             }
-            if ui
-                .add_enabled(
-                    ctx.environment().is_some(),
-                    egui::Button::new("Default sky"),
-                )
-                .on_hover_text("Go back to the built-in sky.")
-                .on_disabled_hover_text("The default sky is in use.")
-                .clicked()
-            {
-                ctx.edit(
-                    "Use Default Sky",
-                    Edit::SetEnvironment { environment: None },
-                );
+            let loaded = ctx.environment().is_some();
+            let default = form
+                .button("Default sky")
+                .enabled(loaded)
+                .hint(match loaded {
+                    true => "Go back to the built-in sky.",
+                    false => "The default sky is in use.",
+                });
+            if default.clicked() {
+                let environment = None;
+                ctx.edit("Use Default Sky", Edit::SetEnvironment { environment });
             }
         });
-        // A job's progress is the top bar's.
-        if !self.capture.poll() {
-            let has_splats = !ctx.document().splats().is_empty();
-            if ui
-                .add_enabled(has_splats, egui::Button::new("Capture from splats"))
-                .on_hover_text(
-                    "Light the meshes with the captured scene itself, as seen from the middle \
-                     of the meshes (or the view's target without any). The HDRI or default sky \
-                     loaded before shows where there are no splats, usually the sky. Splat \
-                     layers that aren't part of the capture (Layers panel) are left out.",
-                )
-                .on_disabled_hover_text("There are no splats to capture.")
-                .clicked()
-            {
-                self.capture_environment(ctx);
-            }
-            if !self.capture.status.is_empty() {
-                ui.label(egui::RichText::new(&self.capture.status).small().weak());
-            }
+        if capturing {
+            return;
         }
-        self.edit
-            .ui(ui, ctx, "Change Environment", environment_settings_ui);
+        let has_splats = !ctx.document().splats().is_empty();
+        let capture = form.button("Capture from splats").enabled(has_splats).hint(
+            match has_splats {
+                true => {
+                    "Light the meshes with the captured scene itself, as seen from the middle of \
+                     the meshes (or the view's target without any). The HDRI or default sky loaded \
+                     before shows where there are no splats, usually the sky. Splat layers that \
+                     aren't part of the capture (Layers panel) are left out."
+                }
+                false => "There are no splats to capture.",
+            },
+        );
+        if capture.clicked() {
+            self.capture_environment(ctx);
+        }
+        if !self.capture.status.is_empty() {
+            form.note(&self.capture.status);
+        }
     }
-}
 
-impl EnvironmentSection {
     /// Captures an environment from the splats, seen from the middle of the
     /// meshes (or the camera's target without any), and lights with it.
     fn capture_environment(&mut self, ctx: &mut EditorContext<'_>) {
@@ -599,203 +624,137 @@ impl EnvironmentSection {
 }
 
 /// How the environment lights and shows.
-fn environment_settings_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
+fn environment_lines(form: &mut Form, settings: &mut LightingSettings) {
     let d = LightingSettings::default();
-    value_line(
-        ui,
-        "Intensity",
-        (
-            &mut settings.environment_intensity,
-            &d.environment_intensity,
-        ),
-        &d.environment_intensity.to_string(),
-        |ui, v| ui.add(egui::Slider::new(v, 0.0..=4.0)),
-    );
-    value_line(
-        ui,
-        "Rotation",
-        (&mut settings.environment_rotation, &d.environment_rotation),
-        &degrees(d.environment_rotation),
-        |ui, v| ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°")),
-    );
-    checkbox_line(
-        ui,
-        "Show as background",
-        (&mut settings.show_environment, d.show_environment),
-    );
-    let shown = settings.show_environment;
-    value_line(
-        ui,
-        "Blur",
-        (&mut settings.background_blur, &d.background_blur),
-        &d.background_blur.to_string(),
-        |ui, v| {
-            ui.add_enabled(shown, egui::Slider::new(v, 0.0..=1.0))
-                .on_disabled_hover_text("Only when shown as background.")
-        },
-    );
+    let intensity = (&mut settings.environment_intensity, d.environment_intensity);
+    form.slider("Intensity", intensity, 0.0..=4.0);
+    let rotation = (&mut settings.environment_rotation, d.environment_rotation);
+    form.slider("Rotation", rotation, -180.0..=180.0).unit("°");
+    let show = (&mut settings.show_environment, d.show_environment);
+    form.checkbox("Show as background", show);
+    let blur = (&mut settings.background_blur, d.background_blur);
+    let blur = form
+        .slider("Blur", blur, 0.0..=1.0)
+        .enabled(settings.show_environment);
+    if !settings.show_environment {
+        blur.hint("Only when shown as background.");
+    }
 }
 
-fn sun_ui(ui: &mut egui::Ui, environment: Option<&Arc<HdrImage>>, settings: &mut LightingSettings) {
+fn sun_lines(form: &mut Form, environment: Option<&Arc<HdrImage>>, s: &mut LightingSettings) {
     let d = LightingSettings::default();
-    ui.add_enabled_ui(settings.sun, |ui| {
-        if let Some(env) = environment
-            && ui
+    let on = s.sun;
+    form.together(|form| {
+        if let Some(env) = environment {
+            let matched = form
                 .button("Match environment")
-                .on_hover_text("Point the sun at the brightest spot of the environment map.")
-                .clicked()
-        {
-            settings.match_sun_to(env);
+                .hint("Point the sun at the brightest spot of the environment map.")
+                .clicked();
+            if matched {
+                s.match_sun_to(env);
+            }
         }
-        value_line(
-            ui,
-            "Azimuth",
-            (&mut settings.sun_azimuth, &d.sun_azimuth),
-            &degrees(d.sun_azimuth),
-            |ui, v| ui.add(egui::Slider::new(v, -180.0..=180.0).suffix("°")),
-        );
-        value_line(
-            ui,
-            "Elevation",
-            (&mut settings.sun_elevation, &d.sun_elevation),
-            &degrees(d.sun_elevation),
-            |ui, v| ui.add(egui::Slider::new(v, -90.0..=90.0).suffix("°")),
-        );
-        value_line(
-            ui,
+        let azimuth = (&mut s.sun_azimuth, d.sun_azimuth);
+        form.slider("Azimuth", azimuth, -180.0..=180.0).unit("°");
+        let elevation = (&mut s.sun_elevation, d.sun_elevation);
+        form.slider("Elevation", elevation, -90.0..=90.0).unit("°");
+        form.slider(
             "Intensity",
-            (&mut settings.sun_intensity, &d.sun_intensity),
-            &d.sun_intensity.to_string(),
-            |ui, v| ui.add(egui::Slider::new(v, 0.0..=20.0).logarithmic(true)),
-        );
-        value_line(
-            ui,
-            "Color",
-            (&mut settings.sun_color, &d.sun_color),
-            "warm white",
-            |ui, v| ui.color_edit_button_rgb(v),
-        );
-        checkbox_line(ui, "Hard shadows", (&mut settings.shadows, d.shadows)).on_hover_text(
-            "Meshes cast shadows in the sunlight, and so do splat layers that cast \
-             contact shadows (their Light section: Casts). With relit splats, splats and \
-             meshes shade each other.",
-        );
-    });
+            (&mut s.sun_intensity, d.sun_intensity),
+            0.0..=20.0,
+        )
+        .logarithmic(true);
+        form.light_color("Color", (&mut s.sun_color, d.sun_color));
+        form.checkbox("Hard shadows", (&mut s.shadows, d.shadows))
+            .hint(
+                "Meshes cast shadows in the sunlight, and so do splat layers that cast contact \
+                 shadows (their Light section: Casts). With relit splats, splats and meshes shade \
+                 each other.",
+            );
+    })
+    .enabled(on);
 }
 
 /// The Relight section's settings, off while relighting is.
-fn relight_ui(ui: &mut egui::Ui, settings: &mut LightingSettings, warnings: &[RelightWarning]) {
-    if !settings.relight {
-        ui.label(egui::RichText::new(RELIGHT).small().weak());
+fn relight_lines(form: &mut Form, settings: &mut LightingSettings, warnings: &[RelightWarning]) {
+    let on = settings.relight;
+    if !on {
+        form.note(RELIGHT);
     }
     let d = LightingSettings::default();
-    ui.add_enabled_ui(settings.relight, |ui| {
-        checkbox_line(
-            ui,
-            "Sky occlusion",
-            (&mut settings.sky_occlusion, d.sky_occlusion),
-        )
-        .on_hover_text(
-            "Work out how much of the sky each splat sees (worked out over a few \
-             frames after changes), so places that saw little of the captured sky, \
-             like under eaves and trees, still get the sun's full light.",
+    form.together(|form| {
+        let occlusion = (&mut settings.sky_occlusion, d.sky_occlusion);
+        form.checkbox("Sky occlusion", occlusion).hint(
+            "Work out how much of the sky each splat sees (worked out over a few frames after \
+             changes), so places that saw little of the captured sky, like under eaves and trees, \
+             still get the sun's full light.",
         );
-        ui.label(
-            egui::RichText::new(
-                "Works best on matte surfaces captured under an overcast sky. Reflections \
-                 and highlights stay where they were captured, and shadows of a sunny \
-                 capture stay in. If a layer looks too bright or too dark, set its Captured \
-                 light (in its Light section). Layers block the sun if they cast contact shadows \
-                 (their Light section: Casts). Bake Lighting, on the commands rail, keeps \
-                 the result in a layer's colors.",
-            )
-            .small()
-            .weak(),
+        form.note(
+            "Works best on matte surfaces captured under an overcast sky. Reflections and \
+             highlights stay where they were captured, and shadows of a sunny capture stay in. If \
+             a layer looks too bright or too dark, set its Captured light (in its Light section). \
+             Layers block the sun if they cast contact shadows (their Light section: Casts). Bake \
+             Lighting, on the commands rail, keeps the result in a layer's colors.",
         );
         for w in warnings {
-            ui.label(
-                egui::RichText::new(format!(
-                    "⚠ {}: {:.0} % view-dependent (reflections, shiny surfaces): relit as \
-                     matte, highlights stay",
-                    w.layer,
-                    w.view_dependent * 100.0
-                ))
-                .small()
-                .color(ui.visuals().warn_fg_color),
-            )
-            .on_hover_text(
-                "Select these splats with Select by Attributes → Shiny to look at them, or \
-                 turn Relit off in the layer's Light section.",
+            form.warning(format!(
+                "{}: {:.0} % view-dependent (reflections, shiny surfaces): relit as matte, \
+                 highlights stay",
+                w.layer,
+                w.view_dependent * 100.0
+            ))
+            .hint(
+                "Select these splats with Select by Attributes → Shiny to look at them, or turn \
+                 Relit off in the layer's Light section.",
             );
         }
-    });
+    })
+    .enabled(on);
 }
 
-fn contact_shadows_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
-    if !settings.contact_shadows {
-        ui.label(egui::RichText::new(CONTACT).small().weak());
+fn contact_shadows_lines(form: &mut Form, settings: &mut LightingSettings) {
+    let on = settings.contact_shadows;
+    if !on {
+        form.note(CONTACT);
     }
     let d = LightingSettings::default();
-    ui.add_enabled_ui(settings.contact_shadows, |ui| {
-        value_line(
-            ui,
-            "Strength",
-            (&mut settings.contact_strength, &d.contact_strength),
-            &d.contact_strength.to_string(),
-            |ui, v| ui.add(egui::Slider::new(v, 0.0..=1.0)),
-        );
-        value_line(
-            ui,
+    form.together(|form| {
+        let strength = (&mut settings.contact_strength, d.contact_strength);
+        form.slider("Strength", strength, 0.0..=1.0);
+        form.slider(
             "Reach",
-            (&mut settings.contact_reach, &d.contact_reach),
-            &format!("{}×", d.contact_reach),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.5..=20.0).suffix("×"))
-                    .on_hover_text("How far away things still block the sky, in mesh sizes.")
-            },
-        );
-    });
+            (&mut settings.contact_reach, d.contact_reach),
+            0.5..=20.0,
+        )
+        .unit("×")
+        .hint("How far away things still block the sky, in mesh sizes.");
+    })
+    .enabled(on);
 }
 
-fn output_ui(ui: &mut egui::Ui, settings: &mut LightingSettings) {
+fn output_lines(form: &mut Form, settings: &mut LightingSettings) {
     let d = LightingSettings::default();
-    value_line(
-        ui,
-        "Exposure",
-        (&mut settings.exposure, &d.exposure),
-        &format!("{} EV", d.exposure),
-        |ui, v| ui.add(egui::Slider::new(v, -6.0..=6.0).suffix(" EV")),
-    );
-    value_line(
-        ui,
+    form.slider("Exposure", (&mut settings.exposure, d.exposure), -6.0..=6.0)
+        .unit(" EV");
+    let mappings = ToneMapping::ALL.iter().enumerate();
+    let mappings = mappings.map(|(i, mapping)| (i, mapping.label(), ""));
+    form.choice(
         "Tone mapping",
-        (&mut settings.tone_mapping, &d.tone_mapping),
-        d.tone_mapping().label(),
-        |ui, v| {
-            let selected = ToneMapping::ALL.get(*v).copied().unwrap_or_default();
-            egui::ComboBox::from_id_salt("tone mapping")
-                .selected_text(selected.label())
-                .show_ui(ui, |ui| {
-                    for (i, t) in ToneMapping::ALL.iter().enumerate() {
-                        ui.selectable_value(v, i, t.label());
-                    }
-                })
-                .response
-                .on_hover_text(
-                    "For meshes and relit splats; other splats keep the look they were captured \
-                 with. PBR Neutral leaves all but the brightest colors nearly unchanged, so \
-                 meshes match unrelit splats best.",
-                )
-        },
+        (&mut settings.tone_mapping, d.tone_mapping),
+        mappings,
+    )
+    .hint(
+        "For meshes and relit splats; other splats keep the look they were captured with. PBR \
+         Neutral leaves all but the brightest colors nearly unchanged, so meshes match unrelit \
+         splats best.",
     );
-    checkbox_line(
-        ui,
+    form.checkbox(
         "Exposure applies to splats too",
         (&mut settings.exposure_splats, d.exposure_splats),
     )
-    .on_hover_text(
-        "Brighten or darken the splats with the meshes, so they keep matching. Splats \
-         have nothing above white, so brightening them clips their highlights.",
+    .hint(
+        "Brighten or darken the splats with the meshes, so they keep matching. Splats have nothing \
+         above white, so brightening them clips their highlights.",
     );
 }
 

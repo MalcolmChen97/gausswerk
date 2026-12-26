@@ -2,7 +2,7 @@
 
 use gw_plugin_api::egui;
 
-use super::draw::group_len;
+use super::draw::{group_len, warning_text};
 use super::seen::{Opened, View};
 use super::{Event, Value, Widget, WidgetKind, WidgetMenu};
 
@@ -103,6 +103,12 @@ fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], events: &mut Vec<Event>) {
                 did = response.clicked().then_some(Value::Clicked);
                 Some(response)
             }
+            // One of several to pick from.
+            WidgetKind::Item(item) => {
+                let response = ui.add(egui::Button::selectable(item.picked, label));
+                did = response.clicked().then_some(Value::Clicked);
+                Some(response)
+            }
             WidgetKind::Checkbox(checkbox) => {
                 let response = ui.checkbox(&mut checkbox.on, label);
                 did = response.changed().then_some(Value::Toggled(checkbox.on));
@@ -118,6 +124,7 @@ fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], events: &mut Vec<Event>) {
             WidgetKind::Text => Some(ui.label(label)),
             WidgetKind::Note => Some(ui.label(egui::RichText::new(label).small().weak())),
             WidgetKind::Dim => Some(ui.label(egui::RichText::new(label).weak())),
+            WidgetKind::Warning => Some(ui.label(warning_text(ui, label))),
             WidgetKind::Separator => Some(ui.separator()),
             // `check` turned away the rest.
             _ => None,

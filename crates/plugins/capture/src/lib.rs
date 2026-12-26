@@ -22,7 +22,8 @@ use gw_plugin_api::{
     ViewOutput, ViewRequest, egui, glam, gw_core, serde_json,
 };
 use gw_plugin_kit::files::file_error;
-use gw_plugin_kit::widgets::{self, PanelJob};
+use gw_plugin_kit::form::{self, Form};
+use gw_plugin_kit::widgets::{PanelJob, format_count};
 use gw_plugin_kit::{Slot, overlay};
 
 use crate::frame::find_frame;
@@ -343,6 +344,112 @@ impl CapturePanel {
     }
 }
 
+/// Why nothing that reads or writes a dataset can be done.
+const NOT_NOW: &str = "Desktop app only, and not while a job runs.";
+
+impl CapturePanel {
+    /// What there is to do with layer `index`'s `capture`.
+    fn capture_lines(
+        &mut self,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
+        (index, capture): (usize, &CaptureRef),
+        why_not: Option<&str>,
+    ) {
+        form.checkbox("Show cameras", &mut self.show_cameras);
+        let check = form
+            .button("Compare depth")
+            .hint(
+                "Render the splats' depth from some of the capture's views: how much of each view \
+                 they cover as surface, and how well that agrees with the depth priors",
+            )
+            .unless(why_not);
+        if check.clicked() {
+            self.compare_depth(ctx, index, capture.clone());
+        }
+        self.report.with(|report| match report {
+            Some((checked, text)) if checked == capture => {
+                form.text(text);
+            }
+            _ if !self.job.status.is_empty() => {
+                form.text(&self.job.status);
+            }
+            _ => {}
+        });
+        if let Some(how) = frame_line(form, capture, why_not)
+            && let Some(handle) = reframe(ctx, how)
+        {
+            self.job.start(handle);
+        }
+        let transform = ctx.document().layers()[index].transform;
+        let sim = Similarity::from_trs(&transform);
+        let unmoved = transform == gw_core::transform::Trs::IDENTITY;
+        let why_not = if unmoved {
+            Some("The layer isn't moved, turned or scaled.")
+        } else if sim.is_none() {
+            Some(
+                "The layer is scaled differently along its axes (or mirrored): cameras can't \
+                 follow that.",
+            )
+        } else {
+            let now = why_not.is_none() && !cfg!(target_arch = "wasm32");
+            (!now).then_some(NOT_NOW)
+        };
+        let export = form
+            .button("Export aligned…")
+            .hint(
+                "Write a copy of the dataset moved, turned and scaled like the layer, so splats \
+                 trained from it come out in place. Images and priors are hard-linked, not copied; \
+                 depth anchors are left for the trainer to refit.",
+            )
+            .unless(why_not);
+        if export.clicked()
+            && let Some(sim) = sim
+            && let Some(handle) = export_aligned(ctx, sim)
+        {
+            self.job.start(handle);
+        }
+    }
+}
+
+/// The buttons that move `capture` to another frame, and which was clicked.
+fn frame_line(form: &mut Form, capture: &CaptureRef, why_not: Option<&str>) -> Option<Reframe> {
+    let mut how = None;
+    form.wrapped_row(|form| {
+        form.text("Frame:");
+        let find = form
+            .button("Find")
+            .hint(
+                "Turn, move and scale the capture to fit the layer's splats: for splats turned \
+                 (Y-up to Z-up), recentred or rescaled after training",
+            )
+            .unless(why_not);
+        if find.clicked() {
+            how = Some(Reframe::Find);
+        }
+        for (label, axis) in [("X", DVec3::X), ("Y", DVec3::Y), ("Z", DVec3::Z)] {
+            let turn = form
+                .button(format!("{label} 90°"))
+                .hint(format!(
+                    "Turn the capture a quarter turn about the layer's {label} axis"
+                ))
+                .unless(why_not);
+            if turn.clicked() {
+                how = Some(Reframe::Turn(axis));
+            }
+        }
+        let own = capture.frame == Similarity::IDENTITY;
+        let reset = form
+            .button("Reset")
+            .hint("Back to the dataset's own frame.")
+            .unless(why_not.or(own.then_some("It's in the dataset's own frame.")));
+        if reset.clicked() {
+            how = Some(Reframe::Reset);
+        }
+    });
+    how
+}
+
 impl Panel for CapturePanel {
     fn about(&self) -> PanelAbout<'_> {
         PanelAbout {
@@ -372,7 +479,7 @@ impl Panel for CapturePanel {
             .map(|layer| match &layer.capture {
                 Some(capture) => match capture.views.len() {
                     1 => "1 camera".into(),
-                    n => format!("{} cameras", widgets::format_count(n)),
+                    n => format!("{} cameras", format_count(n)),
                 },
                 None if layer.lost_capture.is_none() => "None".into(),
                 None if cfg!(target_arch = "wasm32") => "Desktop app only".into(),
@@ -396,135 +503,53 @@ impl Panel for CapturePanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         let Some(index) = capture_layer(ctx.document()) else {
-            ui.label(
-                egui::RichText::new("Make a splat layer active to attach its capture.").weak(),
-            );
+            form::show(ui, |form| {
+                form.dim("Make a splat layer active to attach its capture.");
+            });
             return;
         };
-        let capture = ctx.document().layers()[index].capture.clone();
-        let lost = ctx.document().layers()[index].lost_capture.clone();
-        about_ui(ui, capture.as_ref(), lost.as_ref());
         // Its progress is the top bar's.
         let busy = self.job.poll();
-        let can_edit = ctx.can_edit() && !busy;
         let why_not = if busy {
             Some("Wait for the capture's job to finish.".to_owned())
         } else {
             ctx.why_no_edit()
         };
         let why_not = why_not.as_deref();
-        ui.horizontal(|ui| {
-            let attach_button = ui
-                .add_enabled(
-                    can_edit && !cfg!(target_arch = "wasm32"),
-                    egui::Button::new(if capture.is_some() {
-                        "Replace…"
-                    } else if lost.is_some() {
-                        "Find folder…"
-                    } else {
-                        "Attach…"
-                    }),
-                )
-                .on_hover_text("Pick the dataset folder (the one holding sparse/0)")
-                .on_disabled_hover_text("Desktop app only, and not while a job runs.");
-            if attach_button.clicked()
-                && let Some(handle) = attach(ctx)
-            {
-                self.job.start(handle);
-            }
-            if (capture.is_some() || lost.is_some())
-                && widgets::add_unless(ui, why_not, egui::Button::new("Detach"))
-                    .on_hover_text("Remove the dataset from the layer.")
-                    .clicked()
-            {
-                detach(ctx);
-            }
-        });
-        let Some(capture) = capture else {
-            return;
-        };
-        ui.checkbox(&mut self.show_cameras, "Show cameras");
-        let check = widgets::add_unless(ui, why_not, egui::Button::new("Compare depth"))
-            .on_hover_text(
-                "Render the splats' depth from some of the capture's views: how much of \
-                 each view they cover as surface, and how well that agrees with the \
-                 depth priors",
-            );
-        if check.clicked() {
-            self.compare_depth(ctx, index, capture.clone());
-        }
-        self.report.with(|report| {
-            if let Some((checked, text)) = report
-                && *checked == capture
-            {
-                ui.label(text);
-            } else if !self.job.status.is_empty() {
-                ui.label(&self.job.status);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Frame:");
-            let mut how = None;
-            if widgets::add_unless(ui, why_not, egui::Button::new("Find"))
-                .on_hover_text(
-                    "Turn, move and scale the capture to fit the layer's splats: for \
-                     splats turned (Y-up to Z-up), recentred or rescaled after training",
-                )
-                .clicked()
-            {
-                how = Some(Reframe::Find);
-            }
-            for (label, axis) in [("X", DVec3::X), ("Y", DVec3::Y), ("Z", DVec3::Z)] {
-                if widgets::add_unless(ui, why_not, egui::Button::new(format!("{label} 90°")))
-                    .on_hover_text(format!(
-                        "Turn the capture a quarter turn about the layer's {label} axis"
-                    ))
-                    .clicked()
+        let layer = &ctx.document().layers()[index];
+        let (capture, lost) = (layer.capture.clone(), layer.lost_capture.clone());
+        form::show(ui, |form| {
+            about_lines(form, capture.as_ref(), lost.as_ref());
+            form.row(|form| {
+                let folder = match (&capture, &lost) {
+                    (Some(_), _) => "Replace…",
+                    (None, Some(_)) => "Find folder…",
+                    (None, None) => "Attach…",
+                };
+                let can_attach = why_not.is_none() && !cfg!(target_arch = "wasm32");
+                let attached = form
+                    .button(folder)
+                    .hint("Pick the dataset folder (the one holding sparse/0)")
+                    .unless((!can_attach).then_some(NOT_NOW));
+                if attached.clicked()
+                    && let Some(handle) = attach(ctx)
                 {
-                    how = Some(Reframe::Turn(axis));
+                    self.job.start(handle);
                 }
-            }
-            let why_not = why_not.or((capture.frame == Similarity::IDENTITY)
-                .then_some("It's in the dataset's own frame."));
-            if widgets::add_unless(ui, why_not, egui::Button::new("Reset"))
-                .on_hover_text("Back to the dataset's own frame.")
-                .clicked()
-            {
-                how = Some(Reframe::Reset);
-            }
-            if let Some(how) = how
-                && let Some(handle) = reframe(ctx, how)
-            {
-                self.job.start(handle);
+                if capture.is_some() || lost.is_some() {
+                    let detached = form
+                        .button("Detach")
+                        .hint("Remove the dataset from the layer.")
+                        .unless(why_not);
+                    if detached.clicked() {
+                        detach(ctx);
+                    }
+                }
+            });
+            if let Some(capture) = &capture {
+                self.capture_lines(form, ctx, (index, capture), why_not);
             }
         });
-        let transform = ctx.document().layers()[index].transform;
-        let sim = Similarity::from_trs(&transform);
-        let moved = transform != gw_core::transform::Trs::IDENTITY;
-        let export = ui
-            .add_enabled(
-                can_edit && moved && sim.is_some() && !cfg!(target_arch = "wasm32"),
-                egui::Button::new("Export aligned…"),
-            )
-            .on_hover_text(
-                "Write a copy of the dataset moved, turned and scaled like the layer, so \
-                 splats trained from it come out in place. Images and priors are \
-                 hard-linked, not copied; depth anchors are left for the trainer to refit.",
-            )
-            .on_disabled_hover_text(if !moved {
-                "The layer isn't moved, turned or scaled."
-            } else if sim.is_none() {
-                "The layer is scaled differently along its axes (or mirrored): cameras \
-                 can't follow that."
-            } else {
-                "Desktop app only, and not while a job runs."
-            });
-        if export.clicked()
-            && let Some(sim) = sim
-            && let Some(handle) = export_aligned(ctx, sim)
-        {
-            self.job.start(handle);
-        }
     }
 
     /// Draws the cameras of the active layer's capture as frustums.
@@ -638,46 +663,37 @@ fn frustum_size(capture: &Capture) -> f32 {
 }
 
 /// What the active layer's `capture` is (or what one would be for).
-fn about_ui(ui: &mut egui::Ui, capture: Option<&CaptureRef>, lost: Option<&LostCapture>) {
+fn about_lines(form: &mut Form, capture: Option<&CaptureRef>, lost: Option<&LostCapture>) {
     match (capture, lost) {
         (None, Some(lost)) => {
-            ui.label(egui::RichText::new(&lost.root).small().weak());
+            form.note(&lost.root);
             if cfg!(target_arch = "wasm32") {
-                ui.label("Captures are read in the desktop app. The project keeps this one.");
+                form.text("Captures are read in the desktop app. The project keeps this one.");
             } else {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "The project's capture wasn't read from this folder. If it moved, \
-                     find it to have the capture back; until then the project keeps \
-                     this one.",
+                form.warning(
+                    "The project's capture wasn't read from this folder. If it moved, find it to \
+                     have the capture back; until then the project keeps this one.",
                 );
             }
         }
         (Some(capture), _) => {
-            ui.label(egui::RichText::new(&capture.root).small().weak());
-            ui.label(summary(capture));
+            form.note(&capture.root);
+            form.text(summary(capture));
             if capture.frame != Similarity::IDENTITY {
-                ui.label(frame_text(&capture.frame) + " to fit the splats.");
+                form.text(frame_text(&capture.frame) + " to fit the splats.");
             }
-            if let Some(a) = capture.alignment
-                && !a.is_good()
-            {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    "Few sparse points lie on the layer's splats: the capture may \
-                     not be in the splats' frame (a trainer that turned, recentred \
-                     or rescaled the scene?). Try Find frame.",
+            if capture.alignment.is_some_and(|a| !a.is_good()) {
+                form.warning(
+                    "Few sparse points lie on the layer's splats: the capture may not be in the \
+                     splats' frame (a trainer that turned, recentred or rescaled the scene?). Try \
+                     Find frame.",
                 );
             }
         }
         (None, None) => {
-            ui.label(
-                egui::RichText::new(
-                    "The COLMAP dataset the layer was trained from (cameras, sparse \
-                     points, depth and normal priors) helps Mesh from Splats where the \
-                     splats are thin.",
-                )
-                .weak(),
+            form.dim(
+                "The COLMAP dataset the layer was trained from (cameras, sparse points, depth and \
+                 normal priors) helps Mesh from Splats where the splats are thin.",
             );
         }
     }
@@ -798,8 +814,8 @@ fn depth_report(summary: &DepthSummary, least_covered: Option<&str>) -> String {
     text += ".";
     if summary.compared_views > 0 {
         text += &format!(
-            " Where the depth priors have depth too, {:.0} % of them agree within 5 % \
-             (median error {:.1} %).",
+            " Where the depth priors have depth too, {:.0} % of them agree within 5 % (median \
+             error {:.1} %).",
             summary.within * 100.0,
             summary.median * 100.0
         );

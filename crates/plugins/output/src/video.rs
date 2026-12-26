@@ -14,9 +14,11 @@ use gw_plugin_api::{
     OverlayContext, Panel, PanelAbout, PanelKind, Request, RequestId, Role, ViewOutput,
     ViewRequest, ViewsOnUi, egui, icons, serde, serde_json,
 };
-use gw_plugin_kit::widgets::{PanelJob, labeled_line, value_line};
+use gw_plugin_kit::form;
+use gw_plugin_kit::widgets::PanelJob;
 
 use crate::path::pose_at;
+use crate::{pixels_line, size_line};
 
 /// How big a video is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -419,87 +421,31 @@ impl Panel for RenderVideoPanel {
     fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
         self.job.poll();
         let paths = ctx.document().paths();
-        if paths.len() > 1 {
-            let shown = self.path(ctx);
-            labeled_line(ui, "Path", |ui| {
-                let name = shown.map_or("", |k| paths[k].name.as_str());
-                egui::ComboBox::from_id_salt("video path")
-                    .selected_text(name)
-                    .show_ui(ui, |ui| {
-                        for (k, path) in paths.iter().enumerate() {
-                            if ui.selectable_label(shown == Some(k), &path.name).clicked() {
-                                self.chosen = Some(k);
-                            }
-                        }
-                    });
-            });
-        }
+        let shown = self.path(ctx).unwrap_or(0);
         let d = RenderVideoSettings::default();
-        let s = &mut self.settings;
-        value_line(
-            ui,
-            "Size",
-            (&mut s.size, &d.size),
-            d.size.label(),
-            |ui, size| {
-                egui::ComboBox::from_id_salt("video size")
-                    .selected_text(size.label())
-                    .show_ui(ui, |ui| {
-                        for choice in VideoSize::ALL {
-                            let text = match choice.fixed() {
-                                Some([w, h]) => format!("{}  {w} × {h}", choice.label()),
-                                None => choice.label().to_owned(),
-                            };
-                            ui.selectable_value(size, choice, text);
-                        }
-                    })
-                    .response
-            },
-        );
-        if s.size == VideoSize::Custom {
-            labeled_line(ui, "Pixels", |ui| {
-                for (k, tip) in [
-                    (0, "Width in pixels, even."),
-                    (1, "Height in pixels, even."),
-                ] {
-                    if k == 1 {
-                        ui.label("×");
-                    }
-                    ui.add(
-                        egui::DragValue::new(&mut s.custom[k])
-                            .range(16..=MOST_PIXELS)
-                            .speed(2.0),
-                    )
-                    .on_hover_text(tip);
+        form::show(ui, |form| {
+            if paths.len() > 1 {
+                let mut path = shown;
+                let names = paths
+                    .iter()
+                    .enumerate()
+                    .map(|(k, p)| (k, p.name.as_str(), ""));
+                if form.choice("Path", &mut path, names).changed() {
+                    self.chosen = Some(path);
                 }
-            });
-        }
-        value_line(
-            ui,
-            "Frame rate",
-            (&mut s.fps, &d.fps),
-            &format!("{} fps", d.fps),
-            |ui, fps| {
-                egui::ComboBox::from_id_salt("video fps")
-                    .selected_text(format!("{fps} fps"))
-                    .show_ui(ui, |ui| {
-                        for choice in FRAME_RATES {
-                            ui.selectable_value(fps, choice, format!("{choice} fps"));
-                        }
-                    })
-                    .response
-            },
-        );
-        value_line(
-            ui,
-            "Quality",
-            (&mut s.quality, &d.quality),
-            &d.quality.to_string(),
-            |ui, q| {
-                ui.add(egui::Slider::new(q, 1..=100))
-                    .on_hover_text("Higher keeps more detail in a bigger file.")
-            },
-        );
+            }
+            let s = &mut self.settings;
+            let sizes = VideoSize::ALL.map(|size| (size, size.label(), size.fixed()));
+            size_line(form, (&mut s.size, d.size), &sizes);
+            if s.size == VideoSize::Custom {
+                pixels_line(form, &mut s.custom, 16..=MOST_PIXELS, "in pixels, even");
+            }
+            let rates = FRAME_RATES.map(|fps| (fps, format!("{fps} fps")));
+            let rates = rates.iter().map(|(fps, text)| (*fps, text.as_str(), ""));
+            form.choice("Frame rate", (&mut s.fps, d.fps), rates);
+            form.slider("Quality", (&mut s.quality, d.quality), 1..=100)
+                .hint("Higher keeps more detail in a bigger file.");
+        });
     }
 }
 

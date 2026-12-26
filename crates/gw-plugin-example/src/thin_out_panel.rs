@@ -2,10 +2,10 @@
 //! e.g. to delete those and thin out an area that has far more splats than
 //! it needs.
 //!
-//! A panel draws itself with egui every frame it's shown and gets an
-//! [`EditorContext`]: the document (read-only) and ways to ask the app for
-//! things. Edits are [`gw_plugin_api::gw_core::Edit`]s, which land in the
-//! undo history like every built-in edit.
+//! A panel draws itself every frame it's shown, here as data with the kit's
+//! [`form`], and gets an [`EditorContext`]: the document (read-only) and ways to
+//! ask the app for things. Edits are [`gw_plugin_api::gw_core::Edit`]s, which
+//! land in the undo history like every built-in edit.
 //!
 //! Picking the splats takes a pass over every selected one, so it runs as a
 //! background job (`ctx.run_job`), as the built-in commands' heavy work does:
@@ -14,9 +14,8 @@
 //! the app makes once it ends. A [`PanelJob`] follows it and keeps how it
 //! ended, shown as the result line.
 //!
-//! Its settings are value lines ([`value_line`]), as the built-in
-//! commands' are: a label, the field, and ↺ while the value isn't the
-//! panel's `Default`, which sets it back.
+//! Its settings are given with the panel's `Default`, and show ↺ while they aren't
+//! at it, which sets them back.
 
 use gw_plugin_api::gw_core::{Edit, SelectionMode, Snapshot, Splats};
 use gw_plugin_api::serde::{Deserialize, Serialize};
@@ -24,7 +23,8 @@ use gw_plugin_api::{
     Cancelled, CommandAction, EditorContext, JobOutput, Panel, PanelAbout, PanelKind, Progress,
     Role, egui, icons, serde_json,
 };
-use gw_plugin_kit::widgets::{PanelJob, format_count, value_line};
+use gw_plugin_kit::form;
+use gw_plugin_kit::widgets::{PanelJob, format_count};
 
 /// The panel's settings, remembered between sessions (see
 /// `save_settings`). serde comes through the plugin API, so `crate` tells
@@ -82,43 +82,19 @@ impl Panel for ThinOutPanel {
         // Follows the job, every frame the panel is open.
         self.job.poll();
         let d = Self::default();
-        value_line(
-            ui,
-            "Keep",
-            (&mut self.keep, &d.keep),
-            &format!("{} %", d.keep * 100.0),
-            |ui, keep| {
-                // Stored as a share, shown as a percentage.
-                let mut percent = *keep * 100.0;
-                let response = ui
-                    .add(egui::Slider::new(&mut percent, 1.0..=99.0).suffix(" %"))
-                    .on_hover_text("The share of the selected splats kept selected.");
-                if response.changed() {
-                    *keep = percent / 100.0;
-                }
-                response
-            },
-        );
-        value_line(
-            ui,
-            "Seed",
-            (&mut self.seed, &d.seed),
-            &d.seed.to_string(),
-            |ui, seed| {
-                let field = ui.add(egui::DragValue::new(seed)).on_hover_text(
-                    "Picks which splats are kept: the same seed keeps the same ones.",
-                );
-                let mut new = ui
-                    .button(icons::DICE_FIVE)
-                    .on_hover_text("A new seed, which keeps other splats.");
+        form::show(ui, |form| {
+            form.share("Keep", (&mut self.keep, d.keep), 0.01..=0.99, 0)
+                .hint("The share of the selected splats kept selected.");
+            form.labeled_row("Seed", |form| {
+                form.number("", (&mut self.seed, d.seed))
+                    .hint("Picks which splats are kept: the same seed keeps the same ones.");
+                let new =
+                    form.icon_button(icons::DICE_FIVE, "A new seed, which keeps other splats.");
                 if new.clicked() {
-                    *seed = seed.wrapping_add(1);
-                    new.mark_changed();
+                    self.seed = self.seed.wrapping_add(1);
                 }
-                // One response for the line: changed if either changed it.
-                field | new
-            },
-        );
+            });
+        });
     }
 
     fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {

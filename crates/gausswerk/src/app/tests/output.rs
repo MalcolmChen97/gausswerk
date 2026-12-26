@@ -715,3 +715,69 @@ fn work_on_the_ui_thread_is_polled_until_it_ends() {
     finish_job(&mut harness);
     assert_eq!(harness.state().toasts.status, "3 views");
 }
+
+/// In the Keys section a key's time and the path's length are shown as they're
+/// typed, and each is one undo step once it's entered; a key's motion is picked
+/// from its menu.
+#[test]
+fn the_keys_section_changes_times_and_motions() {
+    use gw_plugin_api::gw_core::camera_path::{CameraPath, KeyMotion, PathKey};
+    use gw_plugin_api::icons;
+    let mut harness = or_skip!(harness());
+    let pose = harness.state().camera.pose();
+    let keys = [0.0, 2.0, 5.0].map(|at| PathKey::new(at, pose));
+    let path = CameraPath {
+        name: "Path 1".into(),
+        visible: true,
+        duration: 8.0,
+        keys: keys.to_vec(),
+    };
+    harness.state_mut().edit("Fill", Edit::AddPath { path });
+    harness.state_mut().session.shared.active_object = Some(ActiveObject::Path(0));
+    harness.run_steps(3);
+    let path = |h: &Harness<'_, GausswerkApp>| doc(h).paths()[0].clone();
+    let last = |h: &Harness<'_, GausswerkApp>| {
+        let undo = h.state().session.history().undo_name();
+        undo.map(str::to_owned)
+    };
+
+    set_drag_value(&mut harness, 2.0, 3.5);
+    harness.run_steps(2);
+    assert_eq!(path(&harness).keys[1].time, 3.5);
+    assert_eq!(last(&harness).as_deref(), Some("Change Key Time"));
+
+    // The section's field, not the bar's: beside its label.
+    let label = egui::accesskit::Role::Label;
+    let line = harness.get_by_role_and_label(label, "Duration").rect();
+    let field = harness
+        .get_all_by_role(egui::accesskit::Role::SpinButton)
+        .map(|node| node.rect())
+        .find(|rect| (rect.center().y - line.center().y).abs() < 6.0)
+        .expect("the duration's field");
+    let at = field.center();
+    click_with(&mut harness, PointerButton::Primary, at, Modifiers::NONE);
+    harness.event(Event::Text("12".into()));
+    harness.run_steps(2);
+    assert_eq!(path(&harness).duration, 8.0, "typed, but not entered");
+    key(&mut harness, Key::Enter, Modifiers::NONE);
+    harness.run_steps(3);
+    assert_eq!(path(&harness).duration, 12.0);
+    assert_eq!(last(&harness).as_deref(), Some("Change Path Duration"));
+
+    let motions = harness.get_all_by_label(icons::CIRCLE);
+    let lowest = motions.max_by(|a, b| a.rect().top().total_cmp(&b.rect().top()));
+    lowest.expect("the last key's motion").click();
+    harness.run_steps(2);
+    shot(&mut harness, "keys_motion_menu");
+    harness.get_by_label_contains("Stop").click();
+    harness.run_steps(2);
+    let motions = path(&harness)
+        .keys
+        .iter()
+        .map(|key| key.motion)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        motions,
+        [KeyMotion::Smooth, KeyMotion::Smooth, KeyMotion::Stop]
+    );
+}

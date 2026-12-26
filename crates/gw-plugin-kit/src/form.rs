@@ -89,6 +89,8 @@ pub enum WidgetKind {
     Note,
     /// Dim, in the size of a `Text`.
     Dim,
+    /// Small, in the color of warnings, after a warning sign.
+    Warning,
     Separator,
     /// With its icon's glyph, if it has one.
     Button(Option<&'static str>),
@@ -119,6 +121,8 @@ pub enum WidgetKind {
     LabeledRow,
     /// In a row: from its right end leftwards, the first widget last.
     AtEnd,
+    /// Its widgets as they'd be without it, to be greyed out together.
+    Group,
     /// Under the line before it, whose options it holds.
     Indented,
     /// Open at first.
@@ -141,6 +145,7 @@ impl WidgetKind {
             | Self::WrappedRow
             | Self::LabeledRow
             | Self::AtEnd
+            | Self::Group
             | Self::Indented
             | Self::Collapsing(_)
             | Self::Branch(_)

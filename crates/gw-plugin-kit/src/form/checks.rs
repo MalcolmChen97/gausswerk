@@ -27,17 +27,19 @@ impl Menus {
             self.depth += kind.opens();
             return match kind {
                 WidgetKind::Button(_)
+                | WidgetKind::Item(_)
                 | WidgetKind::Checkbox(_)
                 | WidgetKind::Heading
                 | WidgetKind::Text
                 | WidgetKind::Note
                 | WidgetKind::Dim
+                | WidgetKind::Warning
                 | WidgetKind::Separator
                 | WidgetKind::Collapsing(_)
                 | WidgetKind::End => Ok(()),
                 _ => Err(format!(
-                    "widget {:?} can't be in a menu: buttons, checkboxes, texts, separators and \
-                     collapsing groups can",
+                    "widget {:?} can't be in a menu: buttons, items, checkboxes, texts, separators \
+                     and collapsing groups can",
                     widgets[i].id
                 )),
             };
@@ -160,6 +162,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             | WidgetKind::Text
             | WidgetKind::Note
             | WidgetKind::Dim
+            | WidgetKind::Warning
             | WidgetKind::Separator => false,
             WidgetKind::Footer => {
                 if depth > 0 || i + group_len(&widgets[i..]) < widgets.len() {
@@ -172,6 +175,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             | WidgetKind::WrappedRow
             | WidgetKind::LabeledRow
             | WidgetKind::AtEnd
+            | WidgetKind::Group
             | WidgetKind::Indented
             | WidgetKind::Menu(_) => {
                 depth += 1;

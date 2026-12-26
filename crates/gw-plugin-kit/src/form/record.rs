@@ -4,6 +4,7 @@
 use std::ops::RangeInclusive;
 
 use gw_core::SelectionMode;
+use gw_core::color::{linear_to_srgb, srgb_to_linear};
 use gw_plugin_api::egui;
 use gw_plugin_api::egui::emath::Numeric;
 use gw_plugin_api::glam::Vec3;
@@ -253,6 +254,11 @@ impl Form {
         self.add(String::new(), text.as_ref(), WidgetKind::Note)
     }
 
+    /// Something that may go wrong as things are, and what to do about it.
+    pub fn warning(&mut self, text: impl AsRef<str>) -> Entry<'_> {
+        self.add(String::new(), text.as_ref(), WidgetKind::Warning)
+    }
+
     /// The name of what the panel is about now.
     pub fn title(&mut self, text: impl AsRef<str>) -> Entry<'_> {
         let id = self.id("", "title");
@@ -465,6 +471,24 @@ impl Form {
         })
     }
 
+    /// The color of a light, in linear light, each part 0 to 1: picked as it's
+    /// shown.
+    pub fn light_color<'v>(
+        &mut self,
+        label: &str,
+        value: impl Into<Field<'v, [f32; 3]>>,
+    ) -> Entry<'_> {
+        let read = |value: &Value| match value {
+            Value::Color((r, g, b)) => Some([*r, *g, *b].map(srgb_to_linear)),
+            _ => None,
+        };
+        let text = |_: &[f32; 3]| "the default".to_owned();
+        self.valued((label, "color"), value.into(), read, text, |value| {
+            let [r, g, b] = value.map(linear_to_srgb);
+            WidgetKind::Color((r, g, b))
+        })
+    }
+
     /// `histogram` with the range picked on it, `range` in place of its own.
     /// `label` isn't shown, but names it for screen readers.
     pub fn histogram(
@@ -506,6 +530,12 @@ impl Form {
             did,
             changed: false,
         }
+    }
+
+    /// Lines that depend on something together: greyed out, their labels are
+    /// too, which a line's own [`enabled`](Entry::enabled) leaves as they are.
+    pub fn together(&mut self, contents: impl FnOnce(&mut Self)) -> Entry<'_> {
+        self.group("", WidgetKind::Group, contents)
     }
 
     /// Side by side.
@@ -668,8 +698,17 @@ impl Entry<'_> {
         self
     }
 
+    /// Greyed out, its tooltip saying `why_not`, if there's a reason: after its
+    /// [`hint`](Self::hint), which that takes the place of.
+    pub fn unless(self, why_not: Option<impl Into<String>>) -> Self {
+        match why_not {
+            Some(why_not) => self.enabled(false).hint(why_not),
+            None => self,
+        }
+    }
+
     /// The menu a right click on an item opens, or a click on a button:
-    /// buttons, checkboxes, texts and [submenus](Form::submenu). `contents` is
+    /// buttons, items, checkboxes, texts and [submenus](Form::submenu). `contents` is
     /// asked only while it's open.
     pub fn menu(mut self, contents: impl FnOnce(&mut Form)) -> Self {
         let id = self.widget().id.clone();
