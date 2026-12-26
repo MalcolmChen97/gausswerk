@@ -1,10 +1,11 @@
 //! Renaming a row in its place: one editor for the four kinds of row the
 //! panel lists (layers, measurements, saved views and camera paths).
 
+use gw_plugin_api::EditorContext;
 use gw_plugin_api::gw_core::{Document, LayerChange};
-use gw_plugin_api::{EditorContext, egui};
+use gw_plugin_kit::form::Form;
 
-use crate::{Action, LayersPanel};
+use crate::LayersPanel;
 
 /// The kinds of row that are renamed in place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,10 +40,10 @@ impl LayersPanel {
     /// renamed: returns whether it is.
     pub(crate) fn rename_line(
         &mut self,
-        ui: &mut egui::Ui,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
         row: Row,
         index: usize,
-        actions: &mut Vec<Action>,
     ) -> bool {
         let Some(renaming) = self
             .renaming
@@ -51,20 +52,16 @@ impl LayersPanel {
         else {
             return false;
         };
-        let edit = ui.add(
-            egui::TextEdit::singleline(&mut renaming.name)
-                .desired_width(f32::INFINITY)
-                .hint_text(row.hint()),
-        );
-        if !edit.has_focus() && !edit.lost_focus() {
-            edit.request_focus();
-        }
-        if edit.lost_focus() {
-            let cancelled = ui.input(|i| i.key_pressed(egui::Key::Escape));
-            let renaming = self.renaming.take().expect("renaming this row");
-            if !cancelled {
-                actions.push(Action::Rename(row, index, renaming.name));
-            }
+        let field = form
+            .text_input("", &mut renaming.name)
+            .placeholder(row.hint())
+            .focused()
+            .full_width();
+        if field.entered() {
+            Self::rename(ctx, row, index, &renaming.name);
+            self.renaming = None;
+        } else if field.cancelled() {
+            self.renaming = None;
         }
         true
     }
@@ -82,7 +79,7 @@ impl LayersPanel {
 
     /// Names row `index` of kind `row` `name`, trimmed; a blank name
     /// changes nothing.
-    pub(crate) fn rename(ctx: &mut EditorContext<'_>, row: Row, index: usize, name: &str) {
+    fn rename(ctx: &mut EditorContext<'_>, row: Row, index: usize, name: &str) {
         let name = name.trim().to_owned();
         if name.is_empty() {
             return;

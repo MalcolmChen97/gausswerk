@@ -6,17 +6,15 @@
 //! doesn't matter to the picture, and only layers of the same kind can be merged, so a drag
 //! moves or merges a layer within its group.
 
-use std::cell::Cell;
-
-use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::gw_core::crop::{Crop, CropShape};
 use gw_plugin_api::gw_core::mesh::MeshScene;
-use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
-use gw_plugin_kit::dropping::{DropPlace, UNDROPPABLE_OPACITY};
+use gw_plugin_api::gw_core::{Edit, LayerChange};
+use gw_plugin_api::{ActiveObject, EditorContext, icons};
+use gw_plugin_kit::form::{CheckboxLook, Fold, Form, Place};
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;
-use crate::{Action, DraggedLayer, LayersPanel, MAX_REVEAL_FRAMES};
+use crate::{LayersPanel, triangles};
 
 /// What every row of a frame's tree reads.
 struct Shown {
@@ -25,72 +23,71 @@ struct Shown {
     /// The highest SH band the document stores.
     stored_band: u8,
     object: ActiveObject,
-    /// The layer with selected splats (the active one, if any are).
-    selected_in: Option<usize>,
-    /// A node made active outside the tree (from the selection bar) and not
-    /// yet scrolled to: its layer, and the node with the
-    /// nodes above it, which unfold so it can be.
+    /// A node made active since the tree was last drawn: its layer, and the
+    /// node with the nodes above it, which unfold so it can be seen.
     reveal: Option<(usize, Vec<usize>)>,
-    /// Its row was drawn in full view.
-    revealed: Cell<bool>,
-    /// The layer being dragged, if one is.
-    dragged: Option<usize>,
 }
 
 impl Shown {
-    /// Whether node `node` of layer `layer` is the one revealed or above it.
-    fn reveals(&self, layer: usize, node: usize) -> bool {
-        self.reveal
-            .as_ref()
-            .is_some_and(|(l, path)| *l == layer && path.contains(&node))
+    fn reveals_in(&self, layer: usize) -> bool {
+        self.reveal.as_ref().is_some_and(|(l, _)| *l == layer)
+    }
+
+    /// Whether the node revealed is under node `node` of layer `layer`.
+    fn reveals_under(&self, layer: usize, node: usize) -> bool {
+        self.reveal.as_ref().is_some_and(|(l, path)| {
+            *l == layer && path.first() != Some(&node) && path.contains(&node)
+        })
     }
 }
 
+/// How a line folds: unfolded now if `now`, else as it is, open at first if
+/// `open`.
+fn fold(now: bool, open: bool) -> Fold {
+    match (now, open) {
+        (true, _) => Fold::Unfold,
+        (false, true) => Fold::Open,
+        (false, false) => Fold::Closed,
+    }
+}
+
+/// The group `title` of the tree, with the rows `under` writes; `unfold` opens
+/// it.
+pub(crate) fn group(form: &mut Form, title: &str, unfold: bool, under: impl FnOnce(&mut Form)) {
+    form.scope(title, |form| {
+        let line = |form: &mut Form| {
+            form.dim(title);
+        };
+        form.branch(fold(unfold, true), line, under);
+    });
+}
+
 impl LayersPanel {
-    pub(crate) fn list(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
-        actions: &mut Vec<Action>,
-    ) {
+    pub(crate) fn list(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>) {
         let doc = ctx.document();
         let object = ctx.active_object();
-        let active_node = match object {
-            ActiveObject::Node { layer, node } => Some((layer, node)),
+        let reveal = match object {
+            ActiveObject::Node { layer, node } if self.shown != Some(object) => {
+                doc.layers()[layer].mesh_scene().map(|scene| {
+                    let path = std::iter::successors(Some(node), |&n| scene.nodes[n].parent);
+                    (layer, path.collect())
+                })
+            }
             _ => None,
         };
-        let reveal = active_node
-            .filter(|n| self.revealed != Some(*n) && self.reveal_frames < MAX_REVEAL_FRAMES)
-            .and_then(|(layer, node)| {
-                let scene = doc.layers()[layer].mesh_scene()?;
-                let path = std::iter::successors(Some(node), |&n| scene.nodes[n].parent);
-                Some((layer, path.collect()))
-            });
-        let dragged = egui::DragAndDrop::payload::<DraggedLayer>(ui.ctx()).map(|d| d.0);
         let shown = Shown {
             counts: self.counts(ctx),
             stored_band: Self::stored_band(ctx),
             object,
-            selected_in: (ctx.counts().selected > 0).then(|| ctx.document().active_layer()),
             reveal,
-            revealed: Cell::new(false),
-            dragged,
         };
-        let scene = egui::RichText::new(format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST));
-        let scene_clicked = dimmed(ui, dragged.is_some(), |ui| {
-            ui.add(
-                egui::Button::selectable(shown.object == ActiveObject::Scene, scene)
-                    .min_size(egui::vec2(ui.available_width(), 0.0)),
-            )
-            .on_hover_text(
-                "What every layer shares: the environment, the sun, relighting, exposure",
-            )
-            .clicked()
-        });
-        if scene_clicked {
-            actions.push(Action::ActivateScene);
+        let scene = form
+            .item("Scene", object == ActiveObject::Scene)
+            .icon(icons::GLOBE_HEMISPHERE_WEST)
+            .hint("What every layer shares: the environment, the sun, relighting, exposure");
+        if scene.clicked() {
+            ctx.set_active_object(ActiveObject::Scene);
         }
-        let mut rows = Vec::new();
         for (mesh, title) in [(false, "Splats"), (true, "Meshes")] {
             // Top of the list = top of the order.
             let layers: Vec<usize> = doc
@@ -103,356 +100,204 @@ impl LayersPanel {
             if layers.is_empty() {
                 continue;
             }
-            let id = ui.make_persistent_id(("layer group", title));
-            let mut group = CollapsingState::load_with_default_open(ui.ctx(), id, true);
-            if shown
-                .reveal
-                .as_ref()
-                .is_some_and(|(l, _)| layers.contains(l))
-            {
-                group.set_open(true);
-            }
-            // A layer merges with and moves among the layers of its kind only.
-            let other_kind = dragged.is_some_and(|d| doc.layers()[d].is_mesh() != mesh);
-            dimmed(ui, other_kind, |ui| {
-                group
-                    .show_header(ui, |ui| ui.label(egui::RichText::new(title).weak()))
-                    .body(|ui| {
-                        for index in layers {
-                            let rect = self.layer_row(ui, ctx, index, &shown, actions);
-                            rows.push((index, rect));
-                        }
-                    });
+            let unfold = layers.iter().any(|&layer| shown.reveals_in(layer));
+            group(form, title, unfold, |form| {
+                for index in layers {
+                    form.scope(index, |form| self.layer_row(form, ctx, index, &shown));
+                }
             });
         }
-        dimmed(ui, dragged.is_some(), |ui| {
-            self.measurement_group(ui, ctx, actions);
-            self.view_group(ui, ctx, actions);
-            self.path_group(ui, ctx, actions);
-        });
-        if let Some(dragged) = dragged {
-            self.drop_target(ui, ctx, dragged, &rows, actions);
-        }
-        // The rows above a revealed node unfold over a few frames, and the
-        // list grows with them: it's scrolled to until it's in full view
-        // (or for so many frames, if the list is too short to show it).
-        if shown.reveal.is_some() && !shown.revealed.get() {
-            self.reveal_frames += 1;
-            ui.ctx().request_repaint();
-        } else {
-            self.revealed = active_node;
-            self.reveal_frames = 0;
-        }
+        self.measurement_group(form, ctx);
+        self.view_group(form, ctx);
+        self.path_group(form, ctx);
     }
 
     /// Layer `index`'s row, which unfolds to its nodes if it's a mesh layer
-    /// of more than one, or to its crop volumes. Returns the row's
-    /// rectangle, to drop layers on.
+    /// of more than one, or to its crop volumes.
     fn layer_row(
         &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
         index: usize,
         shown: &Shown,
-        actions: &mut Vec<Action>,
-    ) -> egui::Rect {
-        let doc = ctx.document();
-        if let Some(crop) = doc.layers()[index]
-            .crop
-            .as_ref()
-            .filter(|c| !c.volumes.is_empty())
-        {
+    ) {
+        let layer = &ctx.document().layers()[index];
+        let volumes = layer.crop.as_ref().filter(|c| !c.volumes.is_empty());
+        let nodes = layer.mesh_scene().filter(|s| s.nodes.len() > 1);
+        // Both the row and what's under it make edits.
+        let ctx = std::cell::RefCell::new(ctx);
+        let line = |form: &mut Form| self.layer_line(form, &mut ctx.borrow_mut(), index, shown);
+        if let Some(crop) = volumes {
+            let unfold = matches!(
+                shown.object,
+                ActiveObject::CropVolume { layer, .. } if layer == index
+            );
             // Unfolded at first, so the volumes are seen to be there.
-            let id = ui.make_persistent_id(("layer volumes", index));
-            let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, true);
-            if matches!(shown.object, ActiveObject::CropVolume { layer, .. } if layer == index) {
-                state.set_open(true);
-            }
-            let mut rect = egui::Rect::NOTHING;
-            state
-                .show_header(ui, |ui| {
-                    self.layer_line(ui, ctx, index, shown, actions);
-                    rect = ui.min_rect();
-                })
-                .body(|ui| {
-                    dimmed(ui, shown.dragged.is_some(), |ui| {
-                        for volume in 0..crop.volumes.len() {
-                            volume_row(ui, crop, index, volume, shown, actions);
-                        }
-                    });
-                });
-            return rect;
-        }
-        let Some(scene) = doc.layers()[index]
-            .mesh_scene()
-            .filter(|s| s.nodes.len() > 1)
-        else {
-            return ui
-                .horizontal(|ui| {
-                    // Lined up with the rows that have an arrow.
-                    ui.add_space(ui.spacing().indent);
-                    self.layer_line(ui, ctx, index, shown, actions);
-                })
-                .response
-                .rect;
-        };
-        let id = ui.make_persistent_id(("layer nodes", index));
-        let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
-        if shown.reveal.as_ref().is_some_and(|(l, _)| *l == index) {
-            state.set_open(true);
-        }
-        let mut rect = egui::Rect::NOTHING;
-        state
-            .show_header(ui, |ui| {
-                self.layer_line(ui, ctx, index, shown, actions);
-                rect = ui.min_rect();
-            })
-            .body(|ui| {
-                dimmed(ui, shown.dragged.is_some(), |ui| {
-                    for root in scene.children(None) {
-                        node_row(ui, scene, root, index, shown, actions);
-                    }
-                });
+            form.branch(fold(unfold, true), line, |form| {
+                for volume in 0..crop.volumes.len() {
+                    let ctx = &mut ctx.borrow_mut();
+                    form.scope(volume, |form| volume_row(form, ctx, crop, (index, volume)));
+                }
             });
-        rect
+        } else if let Some(scene) = nodes {
+            form.branch(fold(shown.reveals_in(index), false), line, |form| {
+                for root in scene.children(None) {
+                    node_row(form, &mut ctx.borrow_mut(), scene, (index, root), shown);
+                }
+            });
+        } else {
+            form.leaf(line);
+        }
     }
 
     /// What's on layer `index`'s row: its eye, and its name with its
     /// count, or the field it's being renamed in.
     fn layer_line(
         &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
         index: usize,
         shown: &Shown,
-        actions: &mut Vec<Action>,
     ) {
-        let layer = &ctx.document().layers()[index];
-        if eye(ui, layer.visible, "Visible", "Show or hide this layer") {
-            actions.push(Action::SetVisible(index, !layer.visible));
+        let doc = ctx.document();
+        let layer = &doc.layers()[index];
+        if eye(form, layer.visible, "Visible", "Show or hide this layer") {
+            let visible = !layer.visible;
+            let name = if visible { "Show Layer" } else { "Hide Layer" };
+            Self::change_layer(ctx, index, name, LayerChange::Visible(visible));
         }
-        if self.rename_line(ui, Row::Layer, index, actions) {
+        if self.rename_line(form, ctx, Row::Layer, index) {
             return;
         }
         let count = shown.counts[index];
-        let unit = match (layer.is_mesh(), count) {
-            (false, _) => "",
-            (true, 1) => " triangle",
-            (true, _) => " triangles",
+        let count = match layer.is_mesh() {
+            true => triangles(count),
+            false => widgets::format_count(count),
         };
-        let mut name = egui::RichText::new(&layer.name);
-        if !layer.visible {
-            name = name.weak();
-        }
-        // The SH bands used, when the scene stores any.
-        let stored_band = shown.stored_band;
-        let (sh, sh_hint) = match Self::layer_bands(ctx, index) {
-            _ if layer.is_mesh() || stored_band == 0 => (String::new(), String::new()),
-            None => ("SH… · ".to_owned(), String::new()),
-            Some(b) => (
-                format!("SH{} · ", b.highest()),
-                format!(
-                    "\n\nSH {}: {} of {} splats ({:.1} %) have view-dependent color \
-                     (the scene stores SH {stored_band}).",
-                    b.highest(),
-                    widgets::format_count(b.view_dependent() as usize),
-                    widgets::format_count(b.total() as usize),
-                    100.0 * b.view_dependent() as f64 / b.total().max(1) as f64,
-                ),
-            ),
-        };
-        // In the normal text color, as weak gray is hard to read; weak only
-        // along with the name of a hidden layer.
-        let mut count = egui::RichText::new(format!("{sh}{}{unit}", widgets::format_count(count)));
-        if !layer.visible {
-            count = count.weak();
-        }
-        let active = shown.object == ActiveObject::Layer(index);
-        let response = ui
-            .add(
-                egui::Button::selectable(active, name)
-                    .right_text(count)
-                    .min_size(egui::vec2(ui.available_width(), 0.0))
-                    .sense(egui::Sense::click_and_drag()),
-            )
-            .on_hover_text(format!(
+        let (sh, sh_hint) = Self::sh_detail(ctx, index, shown.stored_band);
+        // Only layers of a kind move among and merge into each other.
+        let kind = if layer.is_mesh() { "meshes" } else { "splats" };
+        let row = form
+            .item(&layer.name, shown.object == ActiveObject::Layer(index))
+            .detail(format!("{sh}{count}"))
+            .dimmed(!layer.visible)
+            .key(index)
+            .drag(kind)
+            .takes_beside(kind)
+            .takes_onto(kind, format!("Merge into {}", layer.name))
+            .hint(format!(
                 "Double-click to rename, right-click for more. Drag to reorder, or onto \
                  another layer of the same kind to merge into it.{sh_hint}"
-            ));
-        response.dnd_set_drag_payload(DraggedLayer(index));
-        if response.clicked() || response.drag_started() {
-            actions.push(Action::Activate(index));
+            ))
+            .menu(|form| self.layer_menu(form, ctx, index));
+        if row.clicked() {
+            ctx.set_active_layer(index);
         }
-        if response.double_clicked() {
-            actions.push(Action::StartRename(Row::Layer, index));
+        if row.double_clicked() {
+            self.start_rename(doc, Row::Layer, index);
         }
-        response.context_menu(|ui| Self::layer_menu(ui, ctx, index, actions));
-    }
-
-    /// Shows where the dragged layer would go, and moves or merges it when
-    /// it's let go: beside a layer of its kind, or into one.
-    fn drop_target(
-        &self,
-        ui: &egui::Ui,
-        ctx: &EditorContext<'_>,
-        dragged: usize,
-        rows: &[(usize, egui::Rect)],
-        actions: &mut Vec<Action>,
-    ) {
-        let Some(pointer) = ui.ctx().pointer_interact_pos() else {
-            return;
-        };
-        let doc = ctx.document();
-        let width = ui.min_rect().x_range();
-        let Some(&(target, rect)) = rows.iter().find(|(target, r)| {
-            r.y_range().contains(pointer.y)
-                && width.contains(pointer.x)
-                && doc.layers()[*target].same_kind(&doc.layers()[dragged])
-        }) else {
-            return;
-        };
-        if target == dragged {
-            return;
-        }
-        let Some(place) = DropPlace::at(rect, pointer.y, true, true) else {
-            return;
-        };
-        let rect = egui::Rect::from_x_y_ranges(width, rect.y_range());
-        let (hint, action) = match place {
-            DropPlace::Onto => (
-                format!("Merge into {}", doc.layers()[target].name),
-                Action::MergeInto {
-                    src: dragged,
-                    dst: target,
-                },
-            ),
-            DropPlace::Above | DropPlace::Below => (
-                "Move here".to_owned(),
-                Action::Move {
-                    layer: dragged,
+        match row.dropped() {
+            Some((target, Place::Onto)) => Self::merge(ctx, index, target),
+            Some((target, place)) => {
+                let edit = Edit::MoveLayer {
+                    layer: index,
                     target,
-                    above: place == DropPlace::Above,
-                },
-            ),
-        };
-        place.show(ui, rect, &hint);
-        if ui.input(|i| i.pointer.any_released()) {
-            egui::DragAndDrop::clear_payload(ui.ctx());
-            actions.push(action);
+                    above: place == Place::Above,
+                };
+                ctx.edit("Move Layer", edit);
+            }
+            None => {}
         }
     }
-}
 
-/// What `add` draws in `ui`, dimmed if `dim`: the rows a dragged layer
-/// can't be dropped on, so the ones it can stand out. The opacity is set and
-/// put back rather than scoped in a child `Ui`, whose new id would move the
-/// ids the groups' folding is kept under.
-fn dimmed<R>(ui: &mut egui::Ui, dim: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    let opacity = ui.opacity();
-    if dim {
-        ui.multiply_opacity(UNDROPPABLE_OPACITY);
+    /// The SH bands layer `index` uses, before its count and in its tooltip:
+    /// nothing if the scene stores none.
+    fn sh_detail(ctx: &EditorContext<'_>, index: usize, stored_band: u8) -> (String, String) {
+        if ctx.document().layers()[index].is_mesh() || stored_band == 0 {
+            return (String::new(), String::new());
+        }
+        let Some(bands) = Self::layer_bands(ctx, index) else {
+            return ("SH… · ".to_owned(), String::new());
+        };
+        let hint = format!(
+            "\n\nSH {}: {} of {} splats ({:.1} %) have view-dependent color \
+             (the scene stores SH {stored_band}).",
+            bands.highest(),
+            widgets::format_count(bands.view_dependent() as usize),
+            widgets::format_count(bands.total() as usize),
+            100.0 * bands.view_dependent() as f64 / bands.total().max(1) as f64,
+        );
+        (format!("SH{} · ", bands.highest()), hint)
     }
-    let inner = add(ui);
-    ui.set_opacity(opacity);
-    inner
 }
 
 /// Node `node` of layer `layer`'s row, and under it the rows of its
 /// children while it's unfolded.
 fn node_row(
-    ui: &mut egui::Ui,
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
     scene: &MeshScene,
-    node: usize,
-    layer: usize,
+    (layer, node): (usize, usize),
     shown: &Shown,
-    actions: &mut Vec<Action>,
+) {
+    form.scope(node, |form| {
+        let children: Vec<usize> = scene.children(Some(node)).collect();
+        if children.is_empty() {
+            form.leaf(|form| node_line(form, ctx, scene, (layer, node), shown));
+            return;
+        }
+        let ctx = std::cell::RefCell::new(ctx);
+        form.branch(
+            fold(shown.reveals_under(layer, node), false),
+            |form| node_line(form, &mut ctx.borrow_mut(), scene, (layer, node), shown),
+            |form| {
+                for child in children {
+                    node_row(form, &mut ctx.borrow_mut(), scene, (layer, child), shown);
+                }
+            },
+        );
+    });
+}
+
+/// What's on a node's row: its eye, and its name with its triangles.
+fn node_line(
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
+    scene: &MeshScene,
+    (layer, node): (usize, usize),
+    shown: &Shown,
 ) {
     let n = &scene.nodes[node];
-    let line = |ui: &mut egui::Ui, actions: &mut Vec<Action>| {
-        if eye(
-            ui,
-            n.visible,
-            "Visible",
-            "Show or hide this node and the nodes under it",
-        ) {
-            actions.push(Action::SetNodeVisible(layer, node, !n.visible));
-        }
-        let mut text = egui::RichText::new(&n.name);
-        if !n.visible {
-            text = text.weak();
-        }
-        let active = shown.object == ActiveObject::Node { layer, node };
-        let triangles: usize = n.mesh.as_ref().map_or(0, |mesh| {
-            mesh.primitives.iter().map(|p| p.triangle_count()).sum()
-        });
-        // A right text, if only an empty one, keeps the name at the left.
-        let count = match (&n.mesh, triangles) {
-            (None, _) => String::new(),
-            (Some(_), 1) => "1 triangle".to_owned(),
-            (Some(_), t) => format!("{} triangles", widgets::format_count(t)),
-        };
-        let mut count = egui::RichText::new(count);
-        if !n.visible {
-            count = count.weak();
-        }
-        let response = ui.add(
-            egui::Button::selectable(active, text)
-                .right_text(count)
-                .min_size(egui::vec2(ui.available_width(), 0.0)),
-        );
-        response.context_menu(|ui| {
-            LayersPanel::node_menu(ui, scene, layer, node, actions);
-        });
-        if active && shown.reveals(layer, node) {
-            if ui.clip_rect().contains_rect(response.rect) {
-                shown.revealed.set(true);
-            } else {
-                response.scroll_to_me(Some(egui::Align::Center));
-            }
-        }
-        if response.clicked() {
-            actions.push(Action::ActivateNode(layer, node));
-        }
-        if let Some(mesh) = &n.mesh {
-            let materials: Vec<&str> = mesh
-                .primitives
-                .iter()
-                .map(|p| p.material.name.as_str())
-                .filter(|m| !m.is_empty())
-                .collect();
-            let mut hover = format!(
-                "Mesh {:?}: {} triangles",
-                mesh.name,
-                widgets::format_count(triangles)
-            );
-            if !materials.is_empty() {
-                hover += &format!("\nMaterials: {}", materials.join(", "));
-            }
-            response.on_hover_text(hover);
-        }
-    };
-    let children: Vec<usize> = scene.children(Some(node)).collect();
-    if children.is_empty() {
-        ui.horizontal(|ui| {
-            // Lined up with the rows that have an arrow.
-            ui.add_space(ui.spacing().indent);
-            line(ui, actions);
-        });
-        return;
+    let hint = "Show or hide this node and the nodes under it";
+    if eye(form, n.visible, "Visible", hint) {
+        let name = if n.visible { "Hide Node" } else { "Show Node" };
+        LayersPanel::set_nodes_visible(ctx, layer, name, [node], !n.visible);
     }
-    let id = ui.make_persistent_id(("node", layer, node));
-    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
-    let above_revealed = shown.reveal.as_ref().is_some_and(|(l, path)| {
-        *l == layer && path.first() != Some(&node) && path.contains(&node)
-    });
-    if above_revealed {
-        state.set_open(true);
-    }
-    state.show_header(ui, |ui| line(ui, actions)).body(|ui| {
-        for child in children {
-            node_row(ui, scene, child, layer, shown, actions);
+    let (mut count, mut hover) = (String::new(), String::new());
+    if let Some(mesh) = &n.mesh {
+        count = triangles(mesh.primitives.iter().map(|p| p.triangle_count()).sum());
+        let materials: Vec<&str> = mesh
+            .primitives
+            .iter()
+            .map(|p| p.material.name.as_str())
+            .filter(|m| !m.is_empty())
+            .collect();
+        hover = format!("Mesh {:?}: {count}", mesh.name);
+        if !materials.is_empty() {
+            hover += &format!("\nMaterials: {}", materials.join(", "));
         }
-    });
+    }
+    let object = ActiveObject::Node { layer, node };
+    let row = form
+        .item(&n.name, shown.object == object)
+        .detail(count)
+        .dimmed(!n.visible)
+        .reveal(shown.reveal.is_some() && shown.object == object)
+        .hint(hover)
+        .menu(|form| LayersPanel::node_menu(form, ctx, layer, node));
+    if row.clicked() {
+        ctx.set_active_object(object);
+    }
 }
 
 /// The name of volume `k` of `crop`: what it does and its shape ("Crop
@@ -479,70 +324,39 @@ pub(crate) fn volume_icon(cut: bool) -> &'static str {
 /// Crop volume `volume` of layer `layer`'s row: its eye, which turns it
 /// off without losing it, and its name, which makes it the active object.
 fn volume_row(
-    ui: &mut egui::Ui,
+    form: &mut Form,
+    ctx: &mut EditorContext<'_>,
     crop: &Crop,
-    layer: usize,
-    volume: usize,
-    shown: &Shown,
-    actions: &mut Vec<Action>,
+    (layer, volume): (usize, usize),
 ) {
     let v = &crop.volumes[volume];
-    ui.horizontal(|ui| {
-        // Lined up with the rows that have an arrow.
-        ui.add_space(ui.spacing().indent);
-        if eye(
-            ui,
-            v.enabled,
-            "On",
-            "Turn the volume on or off: off, it cuts nothing but stays",
-        ) {
-            actions.push(Action::SetVolumeEnabled(layer, volume, !v.enabled));
+    let object = ActiveObject::CropVolume { layer, volume };
+    form.leaf(|form| {
+        let hint = "Turn the volume on or off: off, it cuts nothing but stays";
+        if eye(form, v.enabled, "On", hint) {
+            LayersPanel::set_volume_enabled(ctx, layer, volume, !v.enabled);
         }
-        let mut text = egui::RichText::new(format!(
-            "{}  {}",
-            volume_icon(v.cut),
-            volume_name(crop, volume)
-        ));
-        if !v.enabled {
-            text = text.weak();
-        }
-        let active = shown.object == ActiveObject::CropVolume { layer, volume };
-        // A right text, if only an empty one, keeps the name at the left.
-        let response = ui
-            .add(
-                egui::Button::selectable(active, text)
-                    .right_text("")
-                    .min_size(egui::vec2(ui.available_width(), 0.0)),
-            )
-            .on_hover_text(if v.cut {
+        let row = form
+            .item(volume_name(crop, volume), ctx.active_object() == object)
+            .icon(volume_icon(v.cut))
+            .dimmed(!v.enabled)
+            .hint(if v.cut {
                 "Cuts away the layer's splats inside it"
             } else {
                 "Keeps the layer's splats inside it (with several, inside any of them)"
-            });
-        if response.clicked() {
-            actions.push(Action::ActivateVolume(layer, volume));
+            })
+            .menu(|form| LayersPanel::volume_menu(form, ctx, crop, (layer, volume)));
+        if row.clicked() {
+            ctx.set_active_object(object);
         }
-        let fits = shown.selected_in == Some(layer);
-        response
-            .context_menu(|ui| LayersPanel::volume_menu(ui, crop, (layer, volume), fits, actions));
     });
 }
 
 /// An eye that shows or hides what its row is (or turns it on and off);
 /// returns whether it was clicked. Named `name` for assistive technology
 /// and tests, and checked while shown.
-pub(crate) fn eye(ui: &mut egui::Ui, visible: bool, name: &str, hover: &str) -> bool {
-    let mut text = egui::RichText::new(if visible {
-        icons::EYE
-    } else {
-        icons::EYE_SLASH
-    });
-    if !visible {
-        text = text.weak();
-    }
-    let response = ui.add(egui::Button::new(text).frame(false));
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, visible, name)
-    });
-    response.on_hover_text(hover).clicked()
+pub(crate) fn eye(form: &mut Form, visible: bool, name: &str, hint: &str) -> bool {
+    let mut on = visible;
+    let look = CheckboxLook::Icons(icons::EYE, icons::EYE_SLASH);
+    form.checkbox(name, &mut on).look(look).hint(hint).changed()
 }

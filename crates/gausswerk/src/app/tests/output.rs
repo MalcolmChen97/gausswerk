@@ -179,7 +179,7 @@ fn saved_views_keep_the_camera_to_go_back_to() {
     harness.step();
     assert!(harness.state().camera.eye().distance(saved.eye) > 0.1);
     shot(&mut harness, "saved_view_seen");
-    harness.get_by_label(gw_plugin_api::icons::SIGN_IN).click();
+    harness.get_by_label("Go to the view.").click();
     harness.run_steps(2);
     let back = harness.state().camera.pose();
     assert!(back.eye.abs_diff_eq(saved.eye, 1e-3), "{back:?} {saved:?}");

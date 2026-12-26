@@ -99,7 +99,8 @@ fn crop_volumes_hide_cut_splats_everywhere_and_apply_deletes_them() {
         harness.state().session.shared.active_object,
         None | Some(ActiveObject::Layer(0))
     ));
-    harness.get_by_label_contains("Deleted");
+    let deleted = gw_plugin_kit::widgets::format_count(10_000 - kept);
+    harness.get_by_label_contains(&format!("Deleted {deleted} splats"));
     key(&mut harness, Key::Z, Modifiers::COMMAND);
     harness.step();
     let d = doc(&harness);

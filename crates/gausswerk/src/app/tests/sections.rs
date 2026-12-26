@@ -175,9 +175,7 @@ fn picking_the_scene_clears_the_selection() {
     let mut harness = or_skip!(harness_with(grid_cloud()));
     key(&mut harness, Key::A, Modifiers::COMMAND);
     assert_eq!(selected(&harness), 10_000);
-    harness
-        .get_by_label(&format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST))
-        .click();
+    harness.get_by_label("Scene").click();
     harness.run_steps(2);
     assert_eq!(selected(&harness), 0);
     assert_eq!(
@@ -201,9 +199,7 @@ fn the_scene_holds_the_lighting() {
     let scene = |h: &Harness<'_, GausswerkApp>| {
         h.state().session.shared.active_object == Some(gw_plugin_api::ActiveObject::Scene)
     };
-    harness
-        .get_by_label(&format!("{}  Scene", icons::GLOBE_HEMISPHERE_WEST))
-        .click();
+    harness.get_by_label("Scene").click();
     harness.run_steps(2);
     assert!(scene(&harness));
     harness.get_by_label(&format!(

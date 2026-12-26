@@ -3,102 +3,78 @@
 //! belongs to the scene, not to a layer; its section (with its points and
 //! lengths) and its handles are the Measure plugin's.
 
-use gw_plugin_api::egui::collapsing_header::CollapsingState;
+use gw_plugin_api::gw_core::Edit;
 use gw_plugin_api::gw_core::measure::{MeasureKind, Measurement};
-use gw_plugin_api::{ActiveObject, EditorContext, egui, icons};
+use gw_plugin_api::{ActiveObject, EditorContext, icons};
+use gw_plugin_kit::form::Form;
 use gw_plugin_kit::widgets;
 
 use crate::rename::Row;
-use crate::tree::eye;
-use crate::{Action, LayersPanel, count_line};
+use crate::tree::{eye, group};
+use crate::{LayersPanel, title_line};
 
 impl LayersPanel {
     /// The Measurements group, if there are any.
-    pub(crate) fn measurement_group(
-        &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
-        actions: &mut Vec<Action>,
-    ) {
+    pub(crate) fn measurement_group(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>) {
         let measurements = ctx.document().measurements();
         if measurements.is_empty() {
             return;
         }
-        let active = match ctx.active_object() {
-            ActiveObject::Measurement(k) => Some(k),
-            _ => None,
-        };
-        let id = ui.make_persistent_id("measurement group");
-        let mut group = CollapsingState::load_with_default_open(ui.ctx(), id, true);
-        if active.is_some() {
-            group.set_open(true);
-        }
-        group
-            .show_header(ui, |ui| {
-                ui.label(egui::RichText::new("Measurements").weak())
-            })
-            .body(|ui| {
-                for (k, m) in measurements.iter().enumerate() {
-                    self.measurement_row(ui, k, m, active == Some(k), actions);
-                }
-            });
+        let unfold = matches!(ctx.active_object(), ActiveObject::Measurement(_));
+        group(form, "Measurements", unfold, |form| {
+            for (k, m) in measurements.iter().enumerate() {
+                form.scope(k, |form| {
+                    form.leaf(|form| self.measurement_line(form, ctx, k, m));
+                });
+            }
+        });
     }
 
-    /// Measurement `k`'s row: its eye and its name, which makes it the
-    /// active object (a double-click renames it).
-    fn measurement_row(
+    /// What's on measurement `k`'s row: its eye and its name, which makes it
+    /// the active object (a double-click renames it).
+    fn measurement_line(
         &mut self,
-        ui: &mut egui::Ui,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
         k: usize,
         m: &Measurement,
-        active: bool,
-        actions: &mut Vec<Action>,
     ) {
-        ui.horizontal(|ui| {
-            // Lined up with the rows that have an arrow.
-            ui.add_space(ui.spacing().indent);
-            if eye(ui, m.visible, "Visible", "Show or hide the measurement") {
-                actions.push(Action::SetMeasurementVisible(k, !m.visible));
-            }
-            if self.rename_line(ui, Row::Measurement, k, actions) {
-                return;
-            }
-            let mut name = egui::RichText::new(format!("{}  {}", icons::RULER, m.name));
-            if !m.visible {
-                name = name.weak();
-            }
-            let response = ui
-                .add(
-                    egui::Button::selectable(active, name)
-                        .right_text("")
-                        .min_size(egui::vec2(ui.available_width(), 0.0)),
-                )
-                .on_hover_text("Double-click to rename, right-click for more.");
-            if response.clicked() {
-                actions.push(Action::ActivateMeasurement(k));
-            }
-            if response.double_clicked() {
-                actions.push(Action::StartRename(Row::Measurement, k));
-            }
-            response.context_menu(|ui| Self::measurement_menu(ui, k, actions));
-        });
+        if eye(form, m.visible, "Visible", "Show or hide the measurement") {
+            let name = if m.visible {
+                "Hide Measurement"
+            } else {
+                "Show Measurement"
+            };
+            Self::change_measurement(ctx, k, name, |m| m.visible = !m.visible);
+        }
+        if self.rename_line(form, ctx, Row::Measurement, k) {
+            return;
+        }
+        let object = ActiveObject::Measurement(k);
+        let row = form
+            .item(&m.name, ctx.active_object() == object)
+            .icon(icons::RULER)
+            .dimmed(!m.visible)
+            .hint("Double-click to rename, right-click for more.")
+            .menu(|form| self.measurement_menu(form, ctx, k));
+        if row.clicked() {
+            ctx.set_active_object(object);
+        }
+        if row.double_clicked() {
+            self.start_rename(ctx.document(), Row::Measurement, k);
+        }
     }
 
     /// The commands for measurement `k`: in its row's context menu and in
     /// its header's ⋯.
-    fn measurement_menu(ui: &mut egui::Ui, k: usize, actions: &mut Vec<Action>) {
-        if ui.button("Rename").clicked() {
-            actions.push(Action::StartRename(Row::Measurement, k));
-            ui.close();
+    fn measurement_menu(&mut self, form: &mut Form, ctx: &mut EditorContext<'_>, k: usize) {
+        if form.button("Rename").clicked() {
+            self.start_rename(ctx.document(), Row::Measurement, k);
         }
-        ui.separator();
-        if ui
-            .button("Delete")
-            .on_hover_text("Delete the measurement.")
-            .clicked()
-        {
-            actions.push(Action::RemoveMeasurement(k));
-            ui.close();
+        form.separator();
+        let delete = form.button("Delete").hint("Delete the measurement.");
+        if delete.clicked() {
+            ctx.edit("Delete Measurement", Edit::RemoveMeasurement { index: k });
         }
     }
 
@@ -106,37 +82,35 @@ impl LayersPanel {
     /// measures.
     pub(crate) fn measurement_header(
         &mut self,
-        ui: &mut egui::Ui,
-        ctx: &EditorContext<'_>,
+        form: &mut Form,
+        ctx: &mut EditorContext<'_>,
         k: usize,
-        actions: &mut Vec<Action>,
     ) {
         let doc = ctx.document();
         let Some(m) = doc.measurements().get(k) else {
             return;
         };
-        ui.horizontal(|ui| {
-            let name = format!("{}  {}", icons::RULER, m.name);
-            let name = ui
-                .add(
-                    egui::Label::new(egui::RichText::new(name).strong().size(15.0))
-                        .truncate()
-                        .sense(egui::Sense::click()),
-                )
-                .on_hover_text("Double-click to rename.");
-            if name.double_clicked() {
-                actions.push(Action::StartRename(Row::Measurement, k));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.menu_button(icons::DOTS_THREE, |ui| {
-                    Self::measurement_menu(ui, k, actions);
-                })
-                .response
-                .on_hover_text("Rename or delete the measurement.");
-            });
-        });
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.add(count_line(summary(m, doc.units_per_meter())));
+        let name = format!("{}  {}", icons::RULER, m.name);
+        let commands = "Rename or delete the measurement.";
+        let menu = |form: &mut Form| self.measurement_menu(form, ctx, k);
+        if title_line(form, &name, true, commands, menu) {
+            self.start_rename(doc, Row::Measurement, k);
+        }
+        form.reading(summary(m, doc.units_per_meter()));
+    }
+
+    /// Changes measurement `index` by `change`, as one edit.
+    pub(crate) fn change_measurement(
+        ctx: &mut EditorContext<'_>,
+        index: usize,
+        name: &str,
+        change: impl FnOnce(&mut Measurement),
+    ) {
+        let Some(mut measurement) = ctx.document().measurements().get(index).cloned() else {
+            return;
+        };
+        change(&mut measurement);
+        ctx.edit(name, Edit::ChangeMeasurement { index, measurement });
     }
 }
 
