@@ -4,9 +4,9 @@
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::egui::{self, Vec2};
 
-use super::Widget;
+use super::seen::View;
+use super::{Branch, Fold, Widget};
 pub use crate::dropping::DropPlace as Place;
-use crate::dropping::UNDROPPABLE_OPACITY;
 
 /// A line of a list or a tree.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -23,52 +23,50 @@ pub struct Item {
     pub beside: Vec<String>,
     /// The kinds that can be dropped on it, with what that does.
     pub onto: Vec<(String, String)>,
+    /// What the code of a [`Form`](super::Form) knows it by, for drops on it.
+    pub key: usize,
+    /// Scrolled to as this comes on, until it's in full view.
+    pub reveal: bool,
 }
 
-/// Where an item was let go: on the one with id `target`.
+/// Whether `item` takes one dragged as `kind`, above, below or on it.
+pub(super) fn takes(item: &Item, kind: &str) -> bool {
+    item.beside.iter().any(|k| k == kind) || item.onto.iter().any(|(k, _)| k == kind)
+}
+
+/// Where an item was let go: on the one with id `target`, whose [`Item::key`]
+/// is `key`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dropped {
     pub target: String,
+    pub key: usize,
     pub place: Place,
 }
 
 /// What's carried while an item is dragged.
-struct Dragged {
+pub(super) struct Dragged {
     /// The view it's of: ids and kinds mean nothing in another.
-    view: egui::Id,
+    pub(super) view: egui::Id,
     id: String,
-    kind: String,
+    pub(super) kind: String,
 }
 
 /// What the user did to an item.
 pub(super) enum Did {
-    Clicked {
-        twice: bool,
-    },
+    /// Or began to drag it, which picks it as a click does.
+    Clicked { twice: bool },
     /// Item `id` was let go on this one.
-    Took {
-        id: String,
-        place: Place,
-    },
+    Took { id: String, place: Place },
 }
 
 /// Draws `item`, named `id` in the view `view`, and returns its response and
 /// what was done to it.
 pub(super) fn draw_item(
     ui: &mut egui::Ui,
-    (view, id): (egui::Id, &str),
+    (view, id): (&View<'_>, &str),
     label: &str,
     item: &Item,
 ) -> (egui::Response, Option<Did>) {
-    let carried =
-        egui::DragAndDrop::payload::<Dragged>(ui.ctx()).filter(|dragged| dragged.view == view);
-    let onto = |kind: &str| item.onto.iter().find(|(k, _)| k == kind);
-    if let Some(dragged) = &carried
-        && !item.beside.contains(&dragged.kind)
-        && onto(&dragged.kind).is_none()
-    {
-        ui.multiply_opacity(UNDROPPABLE_OPACITY);
-    }
     let text = |text: String| {
         let text = egui::RichText::new(text);
         if item.dim { text.weak() } else { text }
@@ -98,23 +96,27 @@ pub(super) fn draw_item(
     });
     if let Some(kind) = &item.drag {
         response.dnd_set_drag_payload(Dragged {
-            view,
+            view: view.id,
             id: id.to_owned(),
             kind: kind.clone(),
         });
     }
-    if response.clicked() {
+    view.show_item(ui, id, &response);
+    if response.clicked() || response.drag_started() {
         let twice = response.double_clicked();
         return (response, Some(Did::Clicked { twice }));
     }
-    let took = carried.and_then(|dragged| {
+    let took = view.carried.as_ref().and_then(|dragged| {
         // Dropped on itself, it stays where it is.
         if dragged.id == id {
             return None;
         }
-        let onto = onto(&dragged.kind).map(|(_, hint)| hint.as_str());
+        let onto = item.onto.iter().find(|(kind, _)| *kind == dragged.kind);
+        let onto = onto.map(|(_, hint)| hint.as_str());
         let beside = item.beside.contains(&dragged.kind);
-        let place = drop_target(ui, response.rect, beside, onto)?;
+        // Its whole line, what's beside it included.
+        let line = egui::Rect::from_x_y_ranges(view.across, response.rect.y_range());
+        let place = drop_target(ui, line, beside, onto)?;
         let released = ui.input(|i| i.pointer.any_released());
         released.then(|| {
             egui::DragAndDrop::clear_payload(ui.ctx());
@@ -142,27 +144,33 @@ fn drop_target(ui: &egui::Ui, rect: egui::Rect, beside: bool, onto: Option<&str>
 }
 
 /// Draws a branch: `contents` holds its line and what's under it, and `draw`
-/// draws a part of them.
+/// draws a part of them, told whether it's what's under it. Returns whether
+/// that shows, too.
 pub(super) fn draw_branch(
     ui: &mut egui::Ui,
-    open: bool,
+    branch: Branch,
     contents: &mut [Widget],
-    mut draw: impl FnMut(&mut egui::Ui, &mut [Widget]),
-) -> egui::Response {
+    mut draw: impl FnMut(&mut egui::Ui, &mut [Widget], bool),
+) -> (egui::Response, bool) {
     let line = super::draw::group_len(contents);
     let (line, under) = contents.split_at_mut(line);
-    if under.is_empty() {
-        return ui
-            .horizontal(|ui| {
-                // Lined up with the lines that have an arrow.
-                ui.add_space(ui.spacing().indent);
-                draw(ui, line);
-            })
-            .response;
+    if under.is_empty() && !branch.unwritten {
+        let line = ui.horizontal(|ui| {
+            // Lined up with the lines that have an arrow.
+            ui.add_space(ui.spacing().indent);
+            draw(ui, line, false);
+        });
+        return (line.response, false);
     }
     let id = ui.id().with("branch");
-    let state = CollapsingState::load_with_default_open(ui.ctx(), id, open);
-    let header = state.show_header(ui, |ui| draw(ui, line));
-    let (_, response, _) = header.body(|ui| draw(ui, under));
-    response.response
+    let open = branch.fold != Fold::Closed;
+    let mut state = CollapsingState::load_with_default_open(ui.ctx(), id, open);
+    if branch.fold == Fold::Unfold {
+        state.set_open(true);
+    }
+    let header = state.show_header(ui, |ui| draw(ui, line, false));
+    let (_, response, body) = header.body(|ui| draw(ui, under, true));
+    // One that closes shows until it has.
+    let open = CollapsingState::load(ui.ctx(), id).is_some_and(|state| state.is_open());
+    (response.response, open || body.is_some())
 }

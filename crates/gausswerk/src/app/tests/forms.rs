@@ -1,8 +1,8 @@
 //! Panels written as data (`gw_plugin_kit::form`): that they behave as ones
 //! drawn with egui, and pictures of them.
 
-use gw_plugin_api::icons;
-use gw_plugin_kit::form;
+use gw_plugin_api::{ActiveObject, icons};
+use gw_plugin_kit::form::{self, Fold, Form};
 use gw_plugin_kit::widgets::value_line;
 
 use super::*;
@@ -92,6 +92,209 @@ fn a_form_answers_in_the_frame_egui_does() {
         shares.len() > 5,
         "the slider followed the pointer: {frames:?}"
     );
+}
+
+/// The same clicks fold and unfold a tree, open a line's menu and pick from it
+/// in the same frames whether it's drawn with egui or written as data, though
+/// what's folded and closed isn't written.
+#[test]
+fn a_tree_answers_in_the_frame_egui_does() {
+    use egui::collapsing_header::CollapsingState;
+
+    #[derive(Clone, Debug, Default, PartialEq)]
+    struct Did {
+        picked: usize,
+        deleted: usize,
+    }
+    fn with_egui(ui: &mut egui::Ui, did: &mut Did) {
+        let id = ui.make_persistent_id("tree");
+        CollapsingState::load_with_default_open(ui.ctx(), id, false)
+            .show_header(ui, |ui| ui.label("Group"))
+            .body(|ui| {
+                let row = ui.selectable_label(false, "line");
+                did.picked += usize::from(row.clicked());
+                row.context_menu(|ui| {
+                    did.deleted += usize::from(ui.button("Delete").clicked());
+                });
+            });
+    }
+    fn with_form(ui: &mut egui::Ui, did: &mut Did) {
+        form::show(ui, |form| {
+            let group = |form: &mut Form| {
+                form.dim("Group");
+            };
+            form.branch(Fold::Closed, group, |form| {
+                let row = form.item("line", false).menu(|form| {
+                    did.deleted += usize::from(form.button("Delete").clicked());
+                });
+                did.picked += usize::from(row.clicked());
+            });
+        });
+    }
+    let build = |panel: fn(&mut egui::Ui, &mut Did)| {
+        let builder = Harness::builder().with_size(egui::vec2(300.0, 200.0));
+        let mut panel = builder.build_ui_state(panel, Did::default());
+        panel.run_steps(3);
+        panel
+    };
+    let mut panels = [build(with_egui), build(with_form)];
+    let click =
+        |panels: &mut [Harness<'_, Did>; 2], button, find: fn(&Harness<'_, Did>) -> Pos2| {
+            for pressed in [true, false] {
+                let seen = panels.each_mut().map(|panel| {
+                    let pos = find(panel);
+                    panel.event(Event::PointerMoved(pos));
+                    panel.event(Event::PointerButton {
+                        pos,
+                        button,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                    panel.step();
+                    let menu = panel.query_by_label("Delete").is_some();
+                    (panel.state().clone(), menu)
+                });
+                assert_eq!(seen[0], seen[1], "pressed: {pressed}");
+            }
+            for panel in panels {
+                panel.run_steps(20);
+            }
+        };
+    let arrow = |h: &Harness<'_, Did>| {
+        let label = h.get_by_label("Group").rect();
+        egui::pos2(label.left() - 12.0, label.center().y)
+    };
+    let line =
+        |h: &Harness<'_, Did>| h.get_by_label("line").rect().left_center() + egui::vec2(5.0, 0.0);
+    let delete = |h: &Harness<'_, Did>| h.get_by_label("Delete").rect().center();
+    assert!(panels.iter().all(|h| h.query_by_label("line").is_none()));
+    click(&mut panels, PointerButton::Primary, arrow);
+    click(&mut panels, PointerButton::Primary, line);
+    click(&mut panels, PointerButton::Secondary, line);
+    click(&mut panels, PointerButton::Primary, delete);
+    let did = Did {
+        picked: 1,
+        deleted: 1,
+    };
+    assert!(panels.iter().all(|h| *h.state() == did));
+    assert!(panels.iter().all(|h| h.query_by_label("Delete").is_none()));
+    click(&mut panels, PointerButton::Primary, arrow);
+    assert!(panels.iter().all(|h| h.query_by_label("line").is_none()));
+}
+
+/// Pictures of the Layers panel with a row of every kind, a node active, and
+/// of a row's menu, a name being typed and a layer being dragged.
+#[test]
+fn layers_drawn_from_data_shots() {
+    let mut harness = or_skip!(harness());
+    harness.set_size(egui::vec2(1100.0, 1100.0));
+    let mut pair = red_quad(-1.2, -0.2, -0.5, 0.5, 0.5);
+    let other = red_quad(0.2, 1.2, -0.5, 0.5, 0.5);
+    pair.append(&other, glam::Mat4::IDENTITY, glam::Mat3::IDENTITY, 1.0);
+    pair.nodes[0].name = "left".into();
+    pair.nodes[1].name = "right".into();
+    pair.nodes[0].visible = false;
+    for (name, scene) in [("pair.glb", pair.clone()), ("other.glb", pair)] {
+        let layer = harness.state().mesh_layer(name, scene);
+        harness.state_mut().import_mesh_layer(name.into(), layer);
+        harness.step();
+    }
+    let app = harness.state_mut();
+    let volume = |shape, cut| gw_core::crop::CropVolume {
+        cut,
+        ..gw_core::crop::CropVolume::around(shape, glam::Vec3::NEG_ONE, glam::Vec3::ONE)
+    };
+    let mut volumes = vec![
+        volume(gw_core::crop::CropShape::Box, false),
+        volume(gw_core::crop::CropShape::Sphere, true),
+    ];
+    volumes[1].enabled = false;
+    let pose = app.camera.pose();
+    let points = vec![glam::Vec3::ZERO, glam::Vec3::X];
+    let edits = vec![
+        Edit::ChangeLayer {
+            layer: 0,
+            change: LayerChange::Crop(Some(gw_core::crop::Crop { volumes })),
+        },
+        Edit::ChangeLayer {
+            layer: 2,
+            change: LayerChange::Visible(false),
+        },
+        Edit::AddMeasurement {
+            measurement: gw_core::measure::Measurement {
+                name: "Distance 1".into(),
+                visible: true,
+                kind: gw_core::measure::MeasureKind::Distance { points },
+            },
+        },
+        Edit::AddView {
+            view: gw_core::saved_view::SavedView {
+                name: "View 1".into(),
+                visible: true,
+                pose,
+            },
+        },
+        Edit::AddPath {
+            path: gw_core::camera_path::CameraPath {
+                name: "Path 1".into(),
+                visible: false,
+                duration: 5.0,
+                keys: vec![gw_core::camera_path::PathKey::new(0.0, pose)],
+            },
+        },
+    ];
+    app.edit("Fill", Edit::Batch(edits));
+    let active = ActiveObject::Node { layer: 1, node: 1 };
+    app.set_active_layer(1);
+    app.session.shared.active_object = Some(active);
+    harness.run_steps(20);
+    shot(&mut harness, "layers_all");
+
+    // A layer's row: the button with its name (its header isn't one).
+    let row = |h: &Harness<'_, GausswerkApp>, name: &str| {
+        let by = egui_kittest::kittest::By::new()
+            .role(egui::accesskit::Role::Button)
+            .label_contains(name);
+        h.get(by).rect().center()
+    };
+    let (pair, other) = (row(&harness, "pair"), row(&harness, "other"));
+    let away = egui::pos2(500.0, 900.0);
+    harness.event(Event::PointerMoved(pair));
+    harness.step();
+    for pressed in [true, false] {
+        harness.event(Event::PointerButton {
+            pos: pair,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        harness.step();
+    }
+    harness.event(Event::PointerMoved(away));
+    harness.run_steps(20);
+    shot(&mut harness, "layers_menu");
+    harness.get_by_label("Rename").click();
+    harness.run_steps(20);
+    shot(&mut harness, "layers_rename");
+    key(&mut harness, Key::Escape, Modifiers::NONE);
+    harness.run_steps(20);
+
+    harness.event(Event::PointerMoved(other));
+    harness.step();
+    harness.event(Event::PointerButton {
+        pos: other,
+        button: PointerButton::Primary,
+        pressed: true,
+        modifiers: Modifiers::NONE,
+    });
+    harness.step();
+    for k in 1..=4 {
+        let at = other.lerp(pair, k as f32 / 4.0);
+        harness.event(Event::PointerMoved(at));
+        harness.step();
+    }
+    harness.run_steps(20);
+    shot(&mut harness, "layers_drag");
 }
 
 /// Pictures of a command's panel and of Select by Attributes with rules of

@@ -11,10 +11,12 @@ use super::check;
 use super::histogram::draw_histogram;
 use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
+use super::seen::{Seen, View};
 use super::{
     Checkbox, CheckboxLook, Choice, Decimals, Event, Number, Pointed, Value, Widget, WidgetKind,
-    menu,
+    WidgetMenu, menu,
 };
+use crate::dropping::UNDROPPABLE_OPACITY;
 use crate::widgets::{self, line_with_reset, reset_button};
 
 /// The textures of a view's images, by picture, kept while they're shown:
@@ -66,27 +68,39 @@ pub(super) fn group_len(widgets: &[Widget]) -> usize {
     closing.map_or(widgets.len(), |end| end + 1)
 }
 
-/// What the widgets of a view share as they're drawn.
-struct View<'a> {
-    images: &'a Images,
-    /// Names the view: an item is dragged within it.
-    id: egui::Id,
-}
-
 /// Draws `widgets` (a [`check`]ed view), with the images' textures from
 /// `images`, and adds what the user did to `events`.
 /// Values are changed in place as the user edits them, so a slider follows
 /// the mouse before the plugin answers.
 pub fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], images: &Images, events: &mut Vec<Event>) {
-    let id = ui.id();
-    draw_part(ui, widgets, &View { images, id }, events);
+    let (ctx, id) = (ui.ctx().clone(), ui.id());
+    let mut seen = Seen::take(&ctx, id);
+    let view = View::new(ui, id, images, widgets, &mut seen);
+    draw_part(ui, widgets, &view, true, events);
+    view.end(&ctx, &mut seen);
+    seen.keep(&ctx, id);
 }
 
-/// Draws a part of a view: all of it, or a group's contents.
-fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events: &mut Vec<Event>) {
+/// Draws a part of a view: all of it, or a group's contents. With `dims`, each
+/// line that doesn't take the item being dragged is dimmed; a line's own
+/// widgets are dimmed along with it, or not at all.
+pub(super) fn draw_part(
+    ui: &mut egui::Ui,
+    widgets: &mut [Widget],
+    view: &View<'_>,
+    dims: bool,
+    events: &mut Vec<Event>,
+) {
     let mut i = 0;
     while i < widgets.len() {
         let end = i + group_len(&widgets[i..]);
+        let dimmed = dims && view.dims(&widgets[i..end]);
+        let dims = dims && !dimmed;
+        // Set and put back, as not every widget has a `Ui` of its own.
+        let opacity = ui.opacity();
+        if dimmed {
+            ui.multiply_opacity(UNDROPPABLE_OPACITY);
+        }
         // Two borrows of one slice that can't overlap: the widget, and its
         // group's contents (without the closing `end`).
         let (widget, body) = widgets[i..end].split_first_mut().expect("not empty");
@@ -97,7 +111,7 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
         let response = if widget.kind.has_line() {
             Some(draw_line(ui, widget, events))
         } else if flows(ui, widget) {
-            draw_other(ui, widget, body, view, events)
+            draw_other(ui, widget, body, (view, dims), events)
         } else {
             // Plots that hear nothing keep no state, and needn't have ids of
             // their own.
@@ -106,12 +120,13 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
                 _ => widget.id.as_str(),
             };
             let scope = scope_of(ui.id(), id, widget.enabled);
-            ui.scope_builder(scope, |ui| draw_other(ui, widget, body, view, events))
-                .inner
+            ui.scope_builder(scope, |ui| {
+                draw_other(ui, widget, body, (view, dims), events)
+            })
+            .inner
         };
         if let Some(response) = response {
-            let is_button = matches!(widget.kind, WidgetKind::Button(_));
-            menu::show(&response, &mut widget.menu, is_button, events);
+            menu::show(&response, widget, view, events);
             if let Some(hint) = &widget.hint {
                 // A greyed-out one says why with it. One the whole panel is
                 // greyed out around leaves that to the panel.
@@ -122,6 +137,7 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
                 }
             }
         }
+        ui.set_opacity(opacity);
         i = end;
     }
 }
@@ -274,6 +290,9 @@ fn draw_value(
             if !in_row || input.full_width {
                 field = field.desired_width(f32::INFINITY);
             }
+            if !input.placeholder.is_empty() {
+                field = field.hint_text(&input.placeholder);
+            }
             let response = ui.add(field);
             if input.focused {
                 focus_as_it_appears(&response);
@@ -286,13 +305,13 @@ fn draw_value(
     }
 }
 
-/// Draws a widget without a line (with `body`, if it's a group) and returns its
-/// response, for the tooltip.
+/// Draws a widget without a line (with `body`, if it's a group, whose lines
+/// `dims` is for) and returns its response, for the tooltip.
 fn draw_other(
     ui: &mut egui::Ui,
     widget: &mut Widget,
     body: &mut [Widget],
-    view: &View<'_>,
+    (view, dims): (&View<'_>, bool),
     events: &mut Vec<Event>,
 ) -> Option<egui::Response> {
     let held = ui.input(|i| i.modifiers);
@@ -307,6 +326,19 @@ fn draw_other(
     let label = widget.label.as_str();
     Some(match &mut widget.kind {
         WidgetKind::Heading => ui.heading(label),
+        WidgetKind::Title => {
+            let text = egui::RichText::new(label).strong().size(15.0);
+            let title = egui::Label::new(text).truncate();
+            let response = ui.add(title.sense(egui::Sense::click()));
+            if response.double_clicked() {
+                send(Value::DoubleClicked, true);
+            }
+            response
+        }
+        WidgetKind::Reading => {
+            let text = egui::RichText::new(label).font(egui::FontId::monospace(10.5));
+            ui.add(egui::Label::new(text.weak()).truncate())
+        }
         WidgetKind::Text => ui.label(label),
         WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
         WidgetKind::Dim => ui.label(egui::RichText::new(label).weak()),
@@ -314,22 +346,26 @@ fn draw_other(
         WidgetKind::Button(icon) => {
             let response = draw_button(ui, label, *icon, widget.hint.as_deref());
             // A click opens its menu instead.
-            if response.clicked() && widget.menu.is_empty() {
+            if response.clicked() && widget.menu == WidgetMenu::None {
                 send(Value::Clicked, true);
             }
             response
         }
         WidgetKind::Item(item) => {
-            let (response, did) = draw_item(ui, (view.id, &widget.id), label, item);
+            let (response, did) = draw_item(ui, (view, &widget.id), label, item);
             match did {
                 Some(Did::Clicked { twice: false }) => send(Value::Clicked, true),
                 Some(Did::Clicked { twice: true }) => send(Value::DoubleClicked, true),
                 // The event is of the item dragged here, not of this one.
                 Some(Did::Took { id, place }) => {
-                    let target = widget.id.clone();
+                    let dropped = Dropped {
+                        target: widget.id.clone(),
+                        key: item.key,
+                        place,
+                    };
                     events.push(Event {
                         id,
-                        value: Value::Dropped(Dropped { target, place }),
+                        value: Value::Dropped(dropped),
                         done: true,
                         held,
                     });
@@ -387,36 +423,13 @@ fn draw_other(
                 text => bar.text(text),
             })
         }
-        WidgetKind::Row => {
-            ui.horizontal(|ui| draw_part(ui, body, view, events))
-                .response
-        }
-        WidgetKind::WrappedRow => {
-            ui.horizontal_wrapped(|ui| {
-                // Between its widgets, never in them.
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
-                draw_part(ui, body, view, events);
-            })
-            .response
-        }
-        WidgetKind::AtEnd => {
-            let leftwards = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(leftwards, |ui| draw_part(ui, body, view, events))
-                .response
-        }
-        WidgetKind::Indented => {
-            ui.indent("indented", |ui| draw_part(ui, body, view, events))
-                .response
-        }
-        WidgetKind::Collapsing(open) => {
-            egui::CollapsingHeader::new(label)
-                .default_open(*open)
-                .show(ui, |ui| draw_part(ui, body, view, events))
-                .header_response
-        }
-        WidgetKind::Branch(open) => draw_branch(ui, *open, body, |ui, part| {
-            draw_part(ui, part, view, events);
-        }),
+        WidgetKind::Row
+        | WidgetKind::WrappedRow
+        | WidgetKind::AtEnd
+        | WidgetKind::Indented
+        | WidgetKind::Collapsing(_)
+        | WidgetKind::Branch(_)
+        | WidgetKind::Footer => draw_group(ui, widget, body, (view, dims), events),
         // Consumed by the group it closes (`check` turned away stray ones), and
         // by the widget it's of.
         WidgetKind::End | WidgetKind::Menu(_) => return None,
@@ -428,6 +441,70 @@ fn draw_other(
         | WidgetKind::Choice(_)
         | WidgetKind::Color(_) => return None,
     })
+}
+
+/// Whether `widget` is a row and nothing more: not greyed out, without a tooltip.
+fn is_plain_row(widget: &Widget) -> bool {
+    widget.kind == WidgetKind::Row && widget.enabled && widget.hint.is_none()
+}
+
+/// Draws the group `widget` opens, with `body` in it, whose lines `dims` is for.
+fn draw_group(
+    ui: &mut egui::Ui,
+    widget: &Widget,
+    body: &mut [Widget],
+    (view, dims): (&View<'_>, bool),
+    events: &mut Vec<Event>,
+) -> egui::Response {
+    match &widget.kind {
+        WidgetKind::Row => {
+            ui.horizontal(|ui| draw_part(ui, body, view, false, events))
+                .response
+        }
+        WidgetKind::WrappedRow => {
+            ui.horizontal_wrapped(|ui| {
+                // Between its widgets, never in them.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                draw_part(ui, body, view, false, events);
+            })
+            .response
+        }
+        WidgetKind::AtEnd => {
+            let leftwards = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(leftwards, |ui| draw_part(ui, body, view, false, events))
+                .response
+        }
+        WidgetKind::Indented => {
+            ui.indent("indented", |ui| draw_part(ui, body, view, dims, events))
+                .response
+        }
+        WidgetKind::Collapsing(open) => {
+            egui::CollapsingHeader::new(&widget.label)
+                .default_open(*open)
+                .show(ui, |ui| draw_part(ui, body, view, dims, events))
+                .header_response
+        }
+        WidgetKind::Branch(branch) => {
+            let (response, shows) = draw_branch(ui, *branch, body, |ui, part, under| {
+                // A branch lays its line out as a row already: another `Ui` for
+                // the same would cost each line of a long tree.
+                match part {
+                    [row, line @ .., _end] if !under && is_plain_row(row) => {
+                        draw_part(ui, line, view, false, events);
+                    }
+                    part => draw_part(ui, part, view, dims && under, events),
+                }
+            });
+            let mut now = view.now.borrow_mut();
+            now.branches.push((widget.id.clone(), shows));
+            response
+        }
+        WidgetKind::Footer => {
+            ui.vertical(|ui| draw_part(ui, body, view, dims, events))
+                .response
+        }
+        other => unreachable!("{other:?} is no group"),
+    }
 }
 
 /// A checkbox, or the icon it's shown as, and whether it was clicked.

@@ -2,9 +2,10 @@
 
 use std::collections::HashSet;
 
+use super::draw::group_len;
 use super::{
-    Decimals, Histogram, Image, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS,
-    Number, Widget, WidgetKind,
+    Decimals, Histogram, Image, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, Number, Plot,
+    Widget, WidgetKind,
 };
 
 /// The menus of a view, as its widgets are gone through.
@@ -89,6 +90,22 @@ fn check_histogram(id: &str, histogram: &Histogram) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `plot`, of the widget `id`, has a height and numbers to draw.
+fn check_plot(id: &str, plot: &Plot) -> Result<(), String> {
+    if !(plot.height > 0.0 && plot.height <= 1000.0) {
+        return Err(format!("plot {id}: bad height"));
+    }
+    let finite = plot.series.iter().all(|series| {
+        let (r, g, b) = series.color;
+        let points = || series.points.iter().flat_map(|&(x, y)| [x, y]);
+        [r, g, b].iter().all(|v| v.is_finite()) && points().all(f64::is_finite)
+    });
+    match finite {
+        true => Ok(()),
+        false => Err(format!("plot {id}: a number that isn't one")),
+    }
+}
+
 /// Whether `number`, of the widget `id`, is within limits that make sense.
 fn check_number(id: &str, number: &Number) -> Result<(), String> {
     // A missing limit is no limit: infinity, which is fine.
@@ -105,13 +122,10 @@ fn check_number(id: &str, number: &Number) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `widgets` can be drawn: groups closed, not too many, numbers
+/// Whether `widgets` can be drawn: groups closed, numbers
 /// finite and in range, ids of widgets with state unique, images not too
 /// large in all, plots not too long, menus of what can have one.
 pub fn check(widgets: &[Widget]) -> Result<(), String> {
-    if widgets.len() > MAX_WIDGETS {
-        return Err(format!("more than {MAX_WIDGETS} widgets"));
-    }
     let finite = |values: &[f64]| values.iter().all(|v| v.is_finite());
     let mut depth = 0usize;
     let mut ids = HashSet::new();
@@ -134,10 +148,18 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
         let id = &widget.id;
         let keeps_state = match &widget.kind {
             WidgetKind::Heading
+            | WidgetKind::Reading
             | WidgetKind::Text
             | WidgetKind::Note
             | WidgetKind::Dim
             | WidgetKind::Separator => false,
+            WidgetKind::Footer => {
+                if depth > 0 || i + group_len(&widgets[i..]) < widgets.len() {
+                    return Err("a footer in a group, or not last".into());
+                }
+                depth += 1;
+                false
+            }
             WidgetKind::Row
             | WidgetKind::WrappedRow
             | WidgetKind::AtEnd
@@ -206,19 +228,8 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 true
             }
             WidgetKind::Plot(plot) => {
-                if !(plot.height > 0.0 && plot.height <= 1000.0) {
-                    return Err(format!("plot {id}: bad height"));
-                }
-                for series in &plot.series {
-                    let (r, g, b) = series.color;
-                    let numbers = series.points.iter().flat_map(|&(x, y)| [x, y]);
-                    if !finite(&[r, g, b].map(f64::from))
-                        || !numbers.into_iter().all(f64::is_finite)
-                    {
-                        return Err(format!("plot {id}: a number that isn't one"));
-                    }
-                    points += series.points.len();
-                }
+                check_plot(id, plot)?;
+                points += plot.series.iter().map(|s| s.points.len()).sum::<usize>();
                 if points > MAX_PLOT_POINTS {
                     return Err(format!("more than {MAX_PLOT_POINTS} points in plots"));
                 }
@@ -235,7 +246,8 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 }
                 false
             }
-            WidgetKind::Button(_)
+            WidgetKind::Title
+            | WidgetKind::Button(_)
             | WidgetKind::Item(_)
             | WidgetKind::Checkbox(_)
             | WidgetKind::TextInput(_) => true,

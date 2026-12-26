@@ -3,7 +3,8 @@
 use gw_plugin_api::egui;
 
 use super::draw::group_len;
-use super::{Event, Value, Widget, WidgetKind};
+use super::seen::{Opened, View};
+use super::{Event, Value, Widget, WidgetKind, WidgetMenu};
 
 /// `widgets` (a [`check`](super::check)ed view) with each menu in it given to
 /// the widget it's of.
@@ -20,7 +21,10 @@ pub fn attach(widgets: Vec<Widget>) -> Vec<Widget> {
             *depth += widget.kind.opens();
             match *depth {
                 0 => menu = None,
-                _ => shown[*of].menu.push(widget),
+                _ => match &mut shown[*of].menu {
+                    WidgetMenu::Widgets(menu) => menu.push(widget),
+                    menu => *menu = WidgetMenu::Widgets(vec![widget]),
+                },
             }
         } else if let WidgetKind::Menu(of) = widget.kind {
             menu = Some((places[of], 1));
@@ -31,25 +35,49 @@ pub fn attach(widgets: Vec<Widget>) -> Vec<Widget> {
     shown
 }
 
-/// Shows the menu of the widget `response` is of while it's open: at a right
-/// click, or with `at_click` at a click too.
+/// Shows the menu of `widget`, just drawn, while it's open.
 pub(super) fn show(
+    response: &egui::Response,
+    widget: &mut Widget,
+    view: &View<'_>,
+    events: &mut Vec<Event>,
+) {
+    let at_click = matches!(widget.kind, WidgetKind::Button(_));
+    let mut now = view.now.borrow_mut();
+    match &mut widget.menu {
+        WidgetMenu::None => {}
+        WidgetMenu::Unwritten => {
+            if response.secondary_clicked() || at_click && response.clicked() {
+                now.opened = Some(Opened {
+                    id: widget.id.clone(),
+                    response: response.clone(),
+                    at_click,
+                });
+            }
+        }
+        WidgetMenu::Widgets(menu) => {
+            if show_open(response, menu, at_click, events) {
+                now.menu = Some(widget.id.clone());
+            }
+        }
+    }
+}
+
+/// Shows the menu `menu` of the widget `response` is of while it's open: at a
+/// right click, or with `at_click` at a click too. Returns whether it is.
+pub(super) fn show_open(
     response: &egui::Response,
     menu: &mut [Widget],
     at_click: bool,
     events: &mut Vec<Event>,
-) {
-    if menu.is_empty() {
-        return;
-    }
-    if at_click {
+) -> bool {
+    let popup = if at_click {
         let open = response.clicked() || response.secondary_clicked();
-        egui::Popup::menu(response)
-            .open_memory(open.then_some(egui::SetOpenCommand::Toggle))
-            .show(|ui| draw(ui, menu, events));
+        egui::Popup::menu(response).open_memory(open.then_some(egui::SetOpenCommand::Toggle))
     } else {
-        response.context_menu(|ui| draw(ui, menu, events));
-    }
+        egui::Popup::context_menu(response)
+    };
+    popup.show(|ui| draw(ui, menu, events)).is_some()
 }
 
 /// Draws a menu's widgets, those [`check`](super::check) lets in one.

@@ -906,7 +906,8 @@ interface widgets {
         set-focused: func() -> result<_, string>;
         // Has an item be dragged, onto the items of the same view that take
         // `kind`, a name of the plugin's own; the others dim meanwhile. The
-        // drop is an event of the dragged item's (`event.dropped`).
+        // drag begins with a click of it (`event.clicked`), and the drop is an
+        // event of the dragged item's too (`event.dropped`).
         set-drag: func(kind: string) -> result<_, string>;
         // Items dragged as `kind` can be dropped above and below this one.
         take-beside: func(kind: string) -> result<_, string>;

@@ -288,7 +288,7 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
         hint: None,
         enabled: true,
         reset: None,
-        menu: Vec::new(),
+        menu: gw_plugin_wasm::WidgetMenu::None,
         kind,
     };
     let (row, end) = (
@@ -320,10 +320,6 @@ fn widgets_that_cant_be_drawn_are_turned_away() {
     assert!(check(&[slider(0.0, 1.0)]).is_ok());
     assert!(check(&[slider(1.0, 0.0)]).is_err());
     assert!(check(&[slider(0.0, f64::NAN)]).is_err());
-    let many: Vec<_> = (0..=gw_plugin_wasm::MAX_WIDGETS)
-        .map(|_| widget("", WidgetKind::Separator))
-        .collect();
-    assert!(check(&many).is_err());
 
     // A plugin's: the panel says why instead.
     let Some(plugin) = load(limits()) else {
@@ -662,7 +658,7 @@ fn bad_images_and_plots_are_turned_away_with_a_reason() {
         hint: None,
         enabled: true,
         reset: None,
-        menu: Vec::new(),
+        menu: gw_plugin_wasm::WidgetMenu::None,
         kind,
     };
     let image = |side: u32, bytes: usize| {

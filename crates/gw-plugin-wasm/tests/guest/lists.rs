@@ -191,7 +191,7 @@ fn bad_menus_and_branches_are_turned_away() {
         hint: None,
         enabled: true,
         reset: None,
-        menu: Vec::new(),
+        menu: gw_plugin_wasm::WidgetMenu::None,
         kind,
     };
     let item = |id| widget(id, WidgetKind::Item(Item::default()));
@@ -199,7 +199,15 @@ fn bad_menus_and_branches_are_turned_away() {
     let button = |id| widget(id, WidgetKind::Button(None));
     let submenu = || widget("sub", WidgetKind::Collapsing(false));
     let text = || widget("", WidgetKind::Text);
-    let branch = || widget("branch", WidgetKind::Branch(true));
+    let branch = || {
+        widget(
+            "branch",
+            WidgetKind::Branch(gw_plugin_wasm::Branch {
+                fold: gw_plugin_wasm::Fold::Open,
+                unwritten: false,
+            }),
+        )
+    };
     let end = || widget("", WidgetKind::End);
 
     let good = [

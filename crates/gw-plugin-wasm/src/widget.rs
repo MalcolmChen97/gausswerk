@@ -16,6 +16,11 @@ mod setters;
 
 pub use gw_plugin_kit::form::*;
 
+/// More widgets than this in a view is a mistake (or a plugin trying to slow
+/// the app down): the panel shows an error instead. A line of a tree with a menu
+/// takes a dozen.
+pub const MAX_WIDGETS: usize = 5000;
+
 /// The most bytes of pixels the pictures a plugin keeps may have together.
 const MAX_PICTURE_BYTES: usize = 64 << 20;
 
@@ -165,7 +170,7 @@ impl Building {
                 hint: None,
                 enabled: true,
                 reset: None,
-                menu: Vec::new(),
+                menu: WidgetMenu::None,
                 kind,
             });
         }
@@ -411,7 +416,11 @@ impl HostUi for State {
     }
 
     fn begin_branch(&mut self, _: Resource<LentUi>, id: String, open: bool) -> engine::Result<()> {
-        self.ui.add(id, String::new(), WidgetKind::Branch(open))?;
+        let branch = Branch {
+            fold: if open { Fold::Open } else { Fold::Closed },
+            unwritten: false,
+        };
+        self.ui.add(id, String::new(), WidgetKind::Branch(branch))?;
         Ok(())
     }
 

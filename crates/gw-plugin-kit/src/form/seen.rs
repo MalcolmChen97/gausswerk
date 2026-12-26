@@ -1,0 +1,161 @@
+//! What a view's widgets looked like as they were last drawn, kept in egui's
+//! memory from one frame to the next.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+use gw_plugin_api::egui;
+
+use super::item::{Dragged, takes};
+use super::{Images, Widget, WidgetKind};
+
+/// The most frames an item to be seen is scrolled to: one in a list too short
+/// to show it whole never comes into full view.
+const MAX_REVEAL_FRAMES: u32 = 30;
+
+/// What a view remembers of its last frame.
+#[derive(Clone, Default)]
+pub(super) struct Seen {
+    /// Whether each branch showed what's under it, by its id.
+    pub(super) branches: HashMap<String, bool>,
+    /// The widget whose menu was open.
+    pub(super) menu: Option<String>,
+    /// How high the footer was.
+    pub(super) footer: Option<f32>,
+    /// The item that asked to be seen.
+    pub(super) asked: Option<String>,
+    /// The item being scrolled to, and for how many frames it has been.
+    pub(super) reveal: Option<(String, u32)>,
+}
+
+impl Seen {
+    fn key(view: egui::Id) -> egui::Id {
+        view.with("seen")
+    }
+
+    /// Takes view `view`'s out of egui's memory, to be [kept](Self::keep) again.
+    pub(super) fn take(ctx: &egui::Context, view: egui::Id) -> Self {
+        let seen = ctx.data_mut(|data| data.remove_temp(Self::key(view)));
+        seen.unwrap_or_default()
+    }
+
+    pub(super) fn keep(self, ctx: &egui::Context, view: egui::Id) {
+        ctx.data_mut(|data| data.insert_temp(Self::key(view), self));
+    }
+
+    /// Starts scrolling to the item of `widgets` that asks to be seen, unless it
+    /// asked in the last frame too.
+    fn look_for(&mut self, widgets: &[Widget]) {
+        let asks = |widget: &&Widget| matches!(&widget.kind, WidgetKind::Item(item) if item.reveal);
+        let id = widgets.iter().find(asks).map(|widget| widget.id.clone());
+        if id.is_some() && id != self.asked {
+            self.reveal = id.clone().map(|id| (id, 0));
+        }
+        self.asked = id;
+    }
+}
+
+/// A menu that opened in this frame and isn't written yet.
+pub(super) struct Opened {
+    pub(super) id: String,
+    pub(super) response: egui::Response,
+    /// Whether a click opens it, not only a right click.
+    pub(super) at_click: bool,
+}
+
+/// What the widgets of a view share as they're drawn.
+pub(super) struct View<'a> {
+    pub(super) images: &'a Images,
+    /// Names the view: an item is dragged within it.
+    pub(super) id: egui::Id,
+    /// From its left edge to its right one.
+    pub(super) across: egui::Rangef,
+    /// The item being dragged, if it's one of this view.
+    pub(super) carried: Option<std::sync::Arc<Dragged>>,
+    /// The item being scrolled to.
+    reveal: Option<String>,
+    /// What drawing it finds out.
+    pub(super) now: RefCell<Now>,
+}
+
+/// What drawing a view found out.
+#[derive(Default)]
+pub(super) struct Now {
+    /// The branches drawn, and whether they show what's under them.
+    pub(super) branches: Vec<(String, bool)>,
+    pub(super) menu: Option<String>,
+    pub(super) opened: Option<Opened>,
+    /// The item being scrolled to is in full view.
+    revealed: bool,
+}
+
+impl<'a> View<'a> {
+    /// The view `id` of `widgets`, about to be drawn in `ui`.
+    pub(super) fn new(
+        ui: &egui::Ui,
+        id: egui::Id,
+        images: &'a Images,
+        widgets: &[Widget],
+        seen: &mut Seen,
+    ) -> Self {
+        seen.look_for(widgets);
+        let carried = egui::DragAndDrop::payload::<Dragged>(ui.ctx());
+        Self {
+            images,
+            id,
+            across: ui.max_rect().x_range(),
+            carried: carried.filter(|dragged| dragged.view == id),
+            reveal: seen.reveal.as_ref().map(|(id, _)| id.clone()),
+            now: RefCell::default(),
+        }
+    }
+
+    /// Whether `widgets`, a line or a group, are dimmed so that what the dragged
+    /// item can be dropped on stands out: they hold items, and none takes it.
+    pub(super) fn dims(&self, widgets: &[Widget]) -> bool {
+        let Some(dragged) = &self.carried else {
+            return false;
+        };
+        let mut items = widgets.iter().filter_map(|widget| match &widget.kind {
+            WidgetKind::Item(item) => Some(takes(item, &dragged.kind)),
+            _ => None,
+        });
+        items
+            .next()
+            .is_some_and(|first| !first && !items.any(|takes| takes))
+    }
+
+    /// Scrolls to the item `id`, just drawn, if it's to be seen and isn't yet.
+    pub(super) fn show_item(&self, ui: &egui::Ui, id: &str, response: &egui::Response) {
+        if self.reveal.as_deref() != Some(id) {
+            return;
+        }
+        if ui.clip_rect().contains_rect(response.rect) {
+            self.now.borrow_mut().revealed = true;
+        } else {
+            response.scroll_to_me(Some(egui::Align::Center));
+        }
+    }
+
+    /// Ends the drawing: `seen` is as the view is now.
+    pub(super) fn end(self, ctx: &egui::Context, seen: &mut Seen) {
+        let now = self.now.into_inner();
+        for (id, shows) in now.branches {
+            // One that opened gets what's under it in the next frame.
+            if seen.branches.insert(id, shows) != Some(shows) {
+                ctx.request_repaint();
+            }
+        }
+        seen.menu = now.menu;
+        // The lines above it may unfold over a few frames, and the list grows
+        // with them.
+        if let Some((_, frames)) = &mut seen.reveal {
+            *frames += 1;
+            if now.revealed || *frames >= MAX_REVEAL_FRAMES {
+                seen.reveal = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+    }
+}

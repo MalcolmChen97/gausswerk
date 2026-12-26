@@ -14,6 +14,7 @@ mod item;
 mod menu;
 mod plot;
 mod record;
+mod seen;
 
 pub use self::checks::check;
 pub use self::draw::{Images, draw};
@@ -34,15 +35,50 @@ pub struct Widget {
     pub enabled: bool,
     /// Its default as text, while it isn't at it: offers to reset it.
     pub reset: Option<String>,
-    /// What a right click on it opens: empty for most.
-    pub menu: Vec<Widget>,
+    /// What a right click on it opens.
+    pub menu: WidgetMenu,
     pub kind: WidgetKind,
+}
+
+/// A widget's menu.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum WidgetMenu {
+    #[default]
+    None,
+    /// It has one, which isn't among the widgets as it isn't open: a
+    /// [`Form`] writes it when it opens.
+    Unwritten,
+    Widgets(Vec<Widget>),
+}
+
+/// How a branch folds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fold {
+    /// At first, until the user opens it.
+    Closed,
+    /// At first, until the user closes it.
+    Open,
+    /// Opens now, if it was closed.
+    Unfold,
+}
+
+/// A line of a tree with what's under it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Branch {
+    pub fold: Fold,
+    /// There's more under it, which isn't among the widgets as it's closed: a
+    /// [`Form`] writes it when it opens.
+    pub unwritten: bool,
 }
 
 /// What a widget is, with what it shows.
 #[derive(Clone, Debug, PartialEq)]
 pub enum WidgetKind {
     Heading,
+    /// The name of what the panel is about now, on one line.
+    Title,
+    /// Counts and measures, small and on one line.
+    Reading,
     Text,
     Note,
     /// Dim, in the size of a `Text`.
@@ -72,8 +108,10 @@ pub enum WidgetKind {
     Indented,
     /// Open at first.
     Collapsing(bool),
-    /// Open at first.
-    Branch(bool),
+    Branch(Branch),
+    /// Stays at the panel's bottom while what's above it scrolls. Outside any
+    /// other group, and last.
+    Footer,
     /// The menu of the widget at this index of the view. Only while the view
     /// is built: it becomes that widget's [`Widget::menu`].
     Menu(usize),
@@ -90,6 +128,7 @@ impl WidgetKind {
             | Self::Indented
             | Self::Collapsing(_)
             | Self::Branch(_)
+            | Self::Footer
             | Self::Menu(_) => 1,
             Self::End => -1,
             _ => 0,
@@ -151,6 +190,8 @@ pub enum Decimals {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TextInput {
     pub text: String,
+    /// Shown while it's empty.
+    pub placeholder: String,
     /// Has the keyboard as it appears.
     pub focused: bool,
     /// As wide as what's left of its row.
@@ -281,7 +322,7 @@ pub enum Value {
     /// A [`Histogram`]'s range. Not `done` in every frame it's dragged.
     Range([f32; 2]),
     Pointed(Pointed),
-    /// An item was clicked for the second time of a double click.
+    /// An item or a title was clicked for the second time of a double click.
     DoubleClicked,
     /// An item was dragged onto another.
     Dropped(Dropped),
@@ -297,11 +338,6 @@ pub struct Pointed {
     /// for a double click.
     pub clicks: u32,
 }
-
-/// More widgets than this is a mistake (or a plugin trying to slow the app
-/// down): the panel shows an error instead. A line of a tree with a menu
-/// takes a dozen.
-pub const MAX_WIDGETS: usize = 5000;
 
 /// The most pixels a picture may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 1024;
