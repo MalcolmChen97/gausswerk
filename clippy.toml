@@ -10,6 +10,7 @@ disallowed-methods = [
     { path = "std::thread::scope", reason = "the web has no threads: write parallel loops with rayon" },
     { path = "std::sync::mpsc::Receiver::recv_timeout", reason = "it reads std's clock, which panics on the web: wait on a gw_threads::queue's bell, or poll try_recv" },
     { path = "transform_gizmo_egui::GizmoExt::interact", reason = "it puts a widget under the cursor every frame, which steals the viewport's drags: use gw_plugin_kit::gizmo::interact" },
+    { path = "egui::Ui::color_edit_button_rgb", reason = "it takes linear light, and the app's colors are display values: use gw_plugin_kit::form's color, or color_edit_button_srgb" },
     { path = "wgpu::Adapter::request_device", reason = "tests share one device per test binary (NVIDIA deadlocks on devices created side by side): use gw-render's test device() or the app tests' shared_gpu()" },
 ]
 

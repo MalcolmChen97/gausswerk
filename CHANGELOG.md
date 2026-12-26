@@ -550,7 +550,7 @@ only.
 
 - Applying a crop says how many splats it deleted, where it always said 0.
 - Select by Attributes shows the color that Color difference measures from as it is, where its
-  swatch was too light and a color picked there came out darker.
+  swatch was too light and a color picked there came out darker. So does Paint.
 - **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
   reads is stood upright. A `--up` step that made up for it is to be left out.
 - `editing.merge-splats` fails, as the contract says, for a splat in two groups, and

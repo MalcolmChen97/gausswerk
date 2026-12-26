@@ -383,14 +383,12 @@ impl Tool for PaintTool {
                 }
             });
             ui.add_enabled_ui(self.effect == Effect::Paint, |ui| {
-                let mut rgb = self.paint.color.to_array();
-                ui.color_edit_button_rgb(&mut rgb)
+                swatch(ui, &mut self.paint.color)
                     .on_hover_text("Ctrl + click in the view picks up the color there.")
                     .on_disabled_hover_text(match self.effect {
                         Effect::Stamp => "Stamp copies the colors at its source.",
                         _ => "Blend takes the colors around each splat.",
                     });
-                self.paint.color = Vec3::from(rgb);
             });
             ui.add_enabled(
                 self.effect == Effect::Stamp,
@@ -739,6 +737,18 @@ impl PaintTool {
     }
 }
 
+/// A button of `color`, a display value, which opens a picker.
+fn swatch(ui: &mut egui::Ui, color: &mut Vec3) -> egui::Response {
+    let [r, g, b, _] = to_color32(*color).to_array();
+    let mut rgb = [r, g, b];
+    let response = ui.color_edit_button_srgb(&mut rgb);
+    // Only then: a picked-up color would be rounded.
+    if response.changed() {
+        *color = Vec3::from(rgb.map(|v| f32::from(v) / 255.0));
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests {
     use gw_plugin_api::glam::Mat4;
@@ -858,5 +868,27 @@ mod tests {
             rayon::current_num_threads(),
             start.elapsed()
         );
+    }
+
+    /// The swatch shows what's painted, and leaves it as it is.
+    #[test]
+    fn the_swatch_shows_the_color_painted() {
+        fn fills(shape: &egui::Shape, color: Color32) -> bool {
+            match shape {
+                egui::Shape::Rect(rect) => rect.fill == color,
+                egui::Shape::Vec(shapes) => shapes.iter().any(|s| fills(s, color)),
+                _ => false,
+            }
+        }
+        let picked = Vec3::new(0.2003, 0.5, 0.7);
+        let mut color = picked;
+        let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {
+            swatch(ui, &mut color);
+        });
+        // egui panics when textures it handed out are dropped unused.
+        output.textures_delta.clear();
+        let mut shapes = output.shapes.iter();
+        assert!(shapes.any(|s| fills(&s.shape, to_color32(picked))));
+        assert_eq!(color, picked);
     }
 }
