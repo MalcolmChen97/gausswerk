@@ -236,7 +236,8 @@ impl Splats {
     /// (an edit names only splats there are).
     pub fn mask_within(mut words: Vec<u32>, len: usize) -> Self {
         words.truncate(len.div_ceil(32));
-        if let (Some(last), rest @ 1..) = (words.last_mut(), len % 32) {
+        // The word the splats end in, if the mask doesn't end before it.
+        if let (Some(last), rest @ 1..) = (words.get_mut(len / 32), len % 32) {
             *last &= (1 << rest) - 1;
         }
         Self::Mask(words)

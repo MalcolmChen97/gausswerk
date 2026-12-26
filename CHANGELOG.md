@@ -522,6 +522,8 @@ only.
 - `editing.merge-splats` fails, as the contract says, for a splat in two groups, and
   `set-layer-transform` for a scale too near zero to undo, rather than the edit failing once
   the call has returned.
+- An edit or a selection a sandboxed plugin makes by a mask that ends before the scene's last
+  splat takes in every splat of the mask, where it could leave out up to 31 of the last ones.
 - Cancelling a sandboxed plugin's `step` gives back the room its edits took of what one call
   may hold.
 - A project save that ends after another scene was opened no longer makes the project's file

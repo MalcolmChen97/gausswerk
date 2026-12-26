@@ -1081,6 +1081,8 @@ fn a_mask_within_leaves_out_splats_past_the_end() {
     };
     assert_eq!(within(vec![u32::MAX; 3], 40), [u32::MAX, 0xff]);
     assert_eq!(within(vec![7], 64), [7]);
+    // One that ends before the splats do is whole.
+    assert_eq!(within(vec![u32::MAX], 40), [u32::MAX]);
     assert_eq!(within(vec![u32::MAX; 2], 32), [u32::MAX]);
 }
 
