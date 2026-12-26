@@ -58,6 +58,7 @@ macro_rules! scene_var {
 mod camera;
 mod capture;
 mod crop;
+mod forms;
 mod keys;
 mod layers;
 mod lighting;

@@ -678,3 +678,43 @@ fn a_mesh_primitive_color_is_at_its_default() {
     assert!(harness.query_by_label("Reset Make").is_none());
     assert!(harness.query_by_label("Reset Color").is_none());
 }
+
+/// Update runs on the document without the result, and so says what it makes of
+/// that: of all the splats that were selected, not of those the last run left.
+#[test]
+fn update_says_what_it_makes_of_the_original() {
+    let mut harness = or_skip!(harness_with(grid_cloud()));
+    key(&mut harness, Key::A, Modifiers::COMMAND);
+    harness.run_steps(2);
+    open_panel(&mut harness, "Decimate");
+    let keep = |harness: &mut Harness<'_, GausswerkApp>, percent: u32| {
+        let registry = &mut harness.state_mut().registry;
+        let i = registry
+            .panel_with_id("gausswerk.decimate/decimate")
+            .unwrap();
+        let settings = format!(r#"{{"percent": {percent}, "refine": false}}"#);
+        registry.panels_mut()[i].load_settings(&settings);
+        harness.state_mut().command_panel.folded = false;
+        harness.run_steps(20);
+    };
+    let line = |to: usize| {
+        let [from, to] = [10_000, to].map(gw_plugin_kit::widgets::format_count);
+        format!("{from} selected splats → {to}")
+    };
+    keep(&mut harness, 50);
+    harness.get_by_label(&line(5000));
+    harness.get_by_label("Decimate Enter").click();
+    harness.run_steps(2);
+    finish_job(&mut harness);
+    assert_eq!(selected(&harness), 5000);
+
+    keep(&mut harness, 25);
+    harness.get_by_label("Update Enter").click();
+    harness.run_steps(2);
+    harness.get_by_label(&line(2500));
+    finish_job(&mut harness);
+    assert_eq!(selected(&harness), 2500);
+    // Kept for the next Update.
+    keep(&mut harness, 10);
+    harness.get_by_label(&line(2500));
+}

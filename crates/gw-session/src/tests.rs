@@ -245,6 +245,20 @@ fn what_a_plugin_asks_of_the_document_is_done() {
     assert_eq!((doc.active_layer(), doc.selected_count()), (0, 0));
 }
 
+/// What a plugin is told after an undo or a redo is counted on the document as
+/// it is then, without waiting for the next frame.
+#[test]
+fn undo_and_redo_count_the_selection_again() {
+    let mut session = session(4);
+    session.run(|ctx| ctx.edit("Select All", select_all_edit()));
+    let counted = |session: &Session| session.shared.counts.selected;
+    assert_eq!(counted(&session), 4);
+    assert!(session.undo());
+    assert_eq!(counted(&session), 0);
+    assert!(session.redo());
+    assert_eq!(counted(&session), 4);
+}
+
 /// Splat `i` added to the selection, as step "Select" made with `key`.
 fn add_splat(session: &mut Session, key: StepKey, i: u32) -> Vec<ToolAction> {
     session.run(|ctx| {

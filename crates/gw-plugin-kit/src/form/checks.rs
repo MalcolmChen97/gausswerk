@@ -3,7 +3,8 @@
 use std::collections::HashSet;
 
 use super::{
-    Image, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS, Widget, WidgetKind,
+    Decimals, Histogram, Image, MAX_IMAGE_BYTES, MAX_IMAGE_SIDE, MAX_PLOT_POINTS, MAX_WIDGETS,
+    Number, Widget, WidgetKind,
 };
 
 /// The menus of a view, as its widgets are gone through.
@@ -29,6 +30,7 @@ impl Menus {
                 | WidgetKind::Heading
                 | WidgetKind::Text
                 | WidgetKind::Note
+                | WidgetKind::Dim
                 | WidgetKind::Separator
                 | WidgetKind::Collapsing(_)
                 | WidgetKind::End => Ok(()),
@@ -74,6 +76,35 @@ fn check_image(id: &str, image: &Image) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether `histogram`, of the widget `id`, has bars and a range to draw.
+fn check_histogram(id: &str, histogram: &Histogram) -> Result<(), String> {
+    let bars = histogram.bars.iter().flat_map(|&(all, part)| [all, part]);
+    let height = histogram.height > 0.0 && histogram.height <= 1000.0;
+    if !height || histogram.range.iter().any(|end| end.is_nan()) {
+        return Err(format!("histogram {id}: bad height or range"));
+    }
+    if !bars.into_iter().all(|v| (0.0..=1.0).contains(&v)) {
+        return Err(format!("histogram {id}: a bar not from 0 to 1"));
+    }
+    Ok(())
+}
+
+/// Whether `number`, of the widget `id`, is within limits that make sense.
+fn check_number(id: &str, number: &Number) -> Result<(), String> {
+    // A missing limit is no limit: infinity, which is fine.
+    let min = number.min.unwrap_or(f64::NEG_INFINITY);
+    let max = number.max.unwrap_or(f64::INFINITY);
+    let limits = [number.min, number.max];
+    let limits = limits.iter().flatten().all(|v| v.is_finite());
+    if !number.value.is_finite() || !limits || min > max {
+        return Err(format!("number {id}: bad range"));
+    }
+    if !(number.speed.is_finite() && number.speed > 0.0) {
+        return Err(format!("number {id}: speed not above 0"));
+    }
+    Ok(())
+}
+
 /// Whether `widgets` can be drawn: groups closed, not too many, numbers
 /// finite and in range, ids of widgets with state unique, images not too
 /// large in all, plots not too long, menus of what can have one.
@@ -87,11 +118,13 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     let (mut image_bytes, mut points) = (0usize, 0usize);
     let mut pictures = HashSet::new();
     let mut menus = Menus::default();
-    let steps = |id: &str, step: Option<f64>, decimals: Option<u32>| {
+    let steps = |id: &str, step: Option<f64>, decimals: Option<Decimals>| {
         if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
             return Err(format!("{id}: step not above 0"));
         }
-        if decimals.is_some_and(|d| d > 15) {
+        let (Decimals::Fixed(digits) | Decimals::AtMost(digits) | Decimals::Significant(digits)) =
+            decimals.unwrap_or(Decimals::Fixed(0));
+        if digits > 15 {
             return Err(format!("{id}: more than 15 decimals"));
         }
         Ok(())
@@ -100,10 +133,16 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
         menus.read(widgets, i)?;
         let id = &widget.id;
         let keeps_state = match &widget.kind {
-            WidgetKind::Heading | WidgetKind::Text | WidgetKind::Note | WidgetKind::Separator => {
-                false
-            }
-            WidgetKind::Row | WidgetKind::Indented | WidgetKind::Menu(_) => {
+            WidgetKind::Heading
+            | WidgetKind::Text
+            | WidgetKind::Note
+            | WidgetKind::Dim
+            | WidgetKind::Separator => false,
+            WidgetKind::Row
+            | WidgetKind::WrappedRow
+            | WidgetKind::AtEnd
+            | WidgetKind::Indented
+            | WidgetKind::Menu(_) => {
                 depth += 1;
                 false
             }
@@ -144,16 +183,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 true
             }
             WidgetKind::Number(n) => {
-                // A missing limit is no limit: infinity, which is fine.
-                let min = n.min.unwrap_or(f64::NEG_INFINITY);
-                let max = n.max.unwrap_or(f64::INFINITY);
-                let limits = [n.min, n.max].iter().flatten().all(|v| v.is_finite());
-                if !n.value.is_finite() || !limits || min > max {
-                    return Err(format!("number {id}: bad range"));
-                }
-                if !(n.speed.is_finite() && n.speed > 0.0) {
-                    return Err(format!("number {id}: speed not above 0"));
-                }
+                check_number(id, n)?;
                 steps(&format!("number {id}"), n.step, n.decimals)?;
                 true
             }
@@ -194,6 +224,10 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 }
                 // Its events go by its id, and a drag on it.
                 plot.hears_pointer
+            }
+            WidgetKind::Histogram(histogram) => {
+                check_histogram(id, histogram)?;
+                true
             }
             WidgetKind::Progress(p) => {
                 if !p.is_finite() {

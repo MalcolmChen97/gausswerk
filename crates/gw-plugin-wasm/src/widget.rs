@@ -237,7 +237,10 @@ impl HostUi for State {
         label: String,
         on: bool,
     ) -> engine::Result<Resource<WidgetHandle>> {
-        let checkbox = Checkbox { on, icons: None };
+        let checkbox = Checkbox {
+            on,
+            look: CheckboxLook::Box,
+        };
         self.ui.add(id, label, WidgetKind::Checkbox(checkbox))
     }
 
@@ -308,6 +311,7 @@ impl HostUi for State {
             selected: picked,
             hints: Vec::new(),
             icons: Vec::new(),
+            headings: Vec::new(),
         };
         self.ui.add(id, label, WidgetKind::Choice(choice))
     }

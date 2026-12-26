@@ -1,6 +1,7 @@
 //! A panel's widgets as data: a list of them ([`Widget`]), [`check`]ed and
 //! drawn ([`draw()`]), with what the user did coming back as [`Event`]s. The
-//! sandboxed plugins' panels and tools' options are made of them.
+//! sandboxed plugins' panels and tools' options are made of them, and so are
+//! panels written with a [`Form`].
 
 use std::sync::Arc;
 
@@ -8,14 +9,17 @@ use gw_plugin_api::egui;
 
 mod checks;
 mod draw;
+mod histogram;
 mod item;
 mod menu;
 mod plot;
+mod record;
 
 pub use self::checks::check;
 pub use self::draw::{Images, draw};
 pub use self::item::{Dropped, Item, Place};
 pub use self::menu::attach;
+pub use self::record::{Entry, Field, Form, show};
 
 /// sRGB-encoded red, green and blue, 0 to 1.
 pub type Rgb = (f32, f32, f32);
@@ -41,6 +45,8 @@ pub enum WidgetKind {
     Heading,
     Text,
     Note,
+    /// Dim, in the size of a `Text`.
+    Dim,
     Separator,
     /// With its icon's glyph, if it has one.
     Button(Option<&'static str>),
@@ -54,8 +60,14 @@ pub enum WidgetKind {
     Color(Rgb),
     Image(Image),
     Plot(Plot),
+    /// Boxed: much larger than the others.
+    Histogram(Box<Histogram>),
     Progress(f32),
     Row,
+    /// A row that goes on below where it's full, between its widgets.
+    WrappedRow,
+    /// In a row: from its right end leftwards, the first widget last.
+    AtEnd,
     /// Under the line before it, whose options it holds.
     Indented,
     /// Open at first.
@@ -72,7 +84,13 @@ impl WidgetKind {
     /// How many groups more are open after it: one closed for an `End`.
     fn opens(&self) -> isize {
         match self {
-            Self::Row | Self::Indented | Self::Collapsing(_) | Self::Branch(_) | Self::Menu(_) => 1,
+            Self::Row
+            | Self::WrappedRow
+            | Self::AtEnd
+            | Self::Indented
+            | Self::Collapsing(_)
+            | Self::Branch(_)
+            | Self::Menu(_) => 1,
             Self::End => -1,
             _ => 0,
         }
@@ -101,8 +119,32 @@ impl WidgetKind {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Checkbox {
     pub on: bool,
-    /// Shown as one of these glyphs instead: while it's on, and off.
-    pub icons: Option<(&'static str, &'static str)>,
+    pub look: CheckboxLook,
+}
+
+/// How a checkbox is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CheckboxLook {
+    /// Its label after the box.
+    #[default]
+    Box,
+    /// Its label in the column the lines share, as other values'.
+    Line,
+    /// A button that stays pressed while it's on.
+    Pressed,
+    /// One of these glyphs: while it's on, and off.
+    Icons(&'static str, &'static str),
+}
+
+/// How many decimals a number is shown with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Decimals {
+    Fixed(u32),
+    /// As many as it needs, up to this.
+    AtMost(u32),
+    /// As many as this many significant digits take: for a value of any
+    /// magnitude.
+    Significant(u32),
 }
 
 /// Text typed in, on one line.
@@ -122,7 +164,7 @@ pub struct Slider {
     pub max: f64,
     pub logarithmic: bool,
     pub step: Option<f64>,
-    pub decimals: Option<u32>,
+    pub decimals: Option<Decimals>,
     pub suffix: String,
 }
 
@@ -133,7 +175,7 @@ pub struct Number {
     pub max: Option<f64>,
     pub speed: f64,
     pub step: Option<f64>,
-    pub decimals: Option<u32>,
+    pub decimals: Option<Decimals>,
     pub suffix: String,
 }
 
@@ -151,6 +193,8 @@ pub struct Choice {
     pub hints: Vec<String>,
     /// What the options are drawn as, one each, or none at all for their texts.
     pub icons: Vec<&'static str>,
+    /// In a list that opens: what's written above the option at an index.
+    pub headings: Vec<(u32, String)>,
 }
 
 /// A picture the plugin made (`make-picture`), shown at `size` points.
@@ -186,6 +230,31 @@ pub struct Plot {
     pub hears_pointer: bool,
 }
 
+/// A histogram with a range picked on it: dragged from empty space a new one,
+/// near an end that end. Places on it are fractions of its width, and an end
+/// past an edge is infinite: no limit.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Histogram {
+    pub height: f32,
+    /// Each bar's height and the part of that in the range's color, both 0 to
+    /// 1.
+    pub bars: Vec<(f32, f32)>,
+    /// A bar's tooltip, one each.
+    pub hints: Vec<String>,
+    /// Shown while there are no bars.
+    pub empty: String,
+    pub range: [f32; 2],
+    /// Whether a range may start after its end, and go round.
+    pub wraps: bool,
+    /// The range is what's outside its ends.
+    pub inverted: bool,
+    pub color: Rgb,
+    /// The colors along the axis, in a strip under the bars; empty for none.
+    pub strip: Vec<Rgb>,
+    /// Texts at the top left and right: what's beyond the edges.
+    pub beyond: [String; 2],
+}
+
 /// What the user did to a widget, sent to the plugin as an `event`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -209,6 +278,8 @@ pub enum Value {
     Cancelled(String),
     Picked(u32),
     Color(Rgb),
+    /// A [`Histogram`]'s range. Not `done` in every frame it's dragged.
+    Range([f32; 2]),
     Pointed(Pointed),
     /// An item was clicked for the second time of a double click.
     DoubleClicked,

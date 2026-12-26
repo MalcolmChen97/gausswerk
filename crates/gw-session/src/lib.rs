@@ -234,6 +234,9 @@ impl Session {
         if undone {
             self.events.push(AppEvent::Undone { name });
             self.follow_selection();
+            // Update asks a command about the document, and runs it, in the
+            // frame it undoes the last result in.
+            self.count_states();
         }
         undone
     }
@@ -249,6 +252,7 @@ impl Session {
         if redone {
             self.events.push(AppEvent::Redone { name });
             self.follow_selection();
+            self.count_states();
         }
         redone
     }

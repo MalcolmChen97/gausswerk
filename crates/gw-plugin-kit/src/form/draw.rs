@@ -3,13 +3,18 @@
 
 use std::collections::{HashMap, HashSet};
 
+use gw_core::attributes::format_significant;
 use gw_plugin_api::egui::{self, Pos2, Vec2};
 
 #[cfg(doc)]
 use super::check;
+use super::histogram::draw_histogram;
 use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
-use super::{Checkbox, Choice, Event, Number, Pointed, Value, Widget, WidgetKind, menu};
+use super::{
+    Checkbox, CheckboxLook, Choice, Decimals, Event, Number, Pointed, Value, Widget, WidgetKind,
+    menu,
+};
 use crate::widgets::{self, line_with_reset, reset_button};
 
 /// The textures of a view's images, by picture, kept while they're shown:
@@ -91,6 +96,8 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
         };
         let response = if widget.kind.has_line() {
             Some(draw_line(ui, widget, events))
+        } else if flows(ui, widget) {
+            draw_other(ui, widget, body, view, events)
         } else {
             // Plots that hear nothing keep no state, and needn't have ids of
             // their own.
@@ -119,6 +126,18 @@ fn draw_part(ui: &mut egui::Ui, widgets: &mut [Widget], view: &View<'_>, events:
     }
 }
 
+/// Whether `widget` is drawn in `ui` itself, not in a scope: in a row that
+/// wraps, where a scope takes the room left in the line and what's in it
+/// can't go on to the next. Its egui id is then from its place. One that's
+/// greyed out, or remembers something by its scope's id, has a scope still.
+fn flows(ui: &egui::Ui, widget: &Widget) -> bool {
+    let stateful = matches!(
+        widget.kind,
+        WidgetKind::Choice(_) | WidgetKind::Color(_) | WidgetKind::TextInput(_)
+    );
+    ui.layout().main_wrap() && widget.enabled && !stateful
+}
+
 /// The scope a widget named `id` is drawn in, in the `Ui` with id `parent`:
 /// its own id comes from the plugin's name rather than from its place, which
 /// egui's count, so a slider being dragged keeps its drag when a line above it
@@ -136,6 +155,7 @@ fn scope_of(parent: egui::Id, id: &str, enabled: bool) -> egui::UiBuilder {
 /// lines are (`crate::widgets::value_line`); in a row or an options
 /// bar, its label follows it.
 fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) -> egui::Response {
+    let flows = flows(ui, widget);
     let Widget {
         id,
         label,
@@ -146,7 +166,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
     } = widget;
     // A checkbox's text is the widget's own.
     let column = match kind {
-        WidgetKind::Checkbox(_) => "",
+        WidgetKind::Checkbox(c) if c.look != CheckboxLook::Line => "",
         _ => label.as_str(),
     };
     // So is a slider's in a row, by which egui names its number too.
@@ -167,6 +187,9 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
                 held,
             });
         };
+        if flows {
+            return draw_value(ui, label, kind, in_row, &mut send);
+        }
         ui.scope_builder(scope, |ui| draw_value(ui, label, kind, in_row, &mut send))
             .inner
     };
@@ -227,9 +250,14 @@ fn draw_value(
             if let Some(step) = slider.step {
                 widget = widget.step_by(step);
             }
-            if let Some(decimals) = slider.decimals {
-                widget = widget.fixed_decimals(decimals as usize);
-            }
+            widget = match slider.decimals {
+                None => widget,
+                Some(Decimals::Fixed(n)) => widget.fixed_decimals(n as usize),
+                Some(Decimals::AtMost(n)) => widget.max_decimals(n as usize),
+                Some(Decimals::Significant(n)) => {
+                    widget.custom_formatter(move |v, _| significant(v, n))
+                }
+            };
             let response = ui.add(widget);
             // Done once the drag ends, or straight away for a click or a
             // typed number.
@@ -281,6 +309,7 @@ fn draw_other(
         WidgetKind::Heading => ui.heading(label),
         WidgetKind::Text => ui.label(label),
         WidgetKind::Note => ui.label(egui::RichText::new(label).small().weak()),
+        WidgetKind::Dim => ui.label(egui::RichText::new(label).weak()),
         WidgetKind::Separator => ui.separator(),
         WidgetKind::Button(icon) => {
             let response = draw_button(ui, label, *icon, widget.hint.as_deref());
@@ -350,6 +379,7 @@ fn draw_other(
             response
         }
         WidgetKind::Plot(plot) => draw_plot(ui, label, plot, &mut send),
+        WidgetKind::Histogram(histogram) => draw_histogram(ui, label, histogram, &mut send),
         WidgetKind::Progress(fraction) => {
             let bar = egui::ProgressBar::new(fraction.clamp(0.0, 1.0));
             ui.add(match label {
@@ -359,6 +389,19 @@ fn draw_other(
         }
         WidgetKind::Row => {
             ui.horizontal(|ui| draw_part(ui, body, view, events))
+                .response
+        }
+        WidgetKind::WrappedRow => {
+            ui.horizontal_wrapped(|ui| {
+                // Between its widgets, never in them.
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
+                draw_part(ui, body, view, events);
+            })
+            .response
+        }
+        WidgetKind::AtEnd => {
+            let leftwards = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(leftwards, |ui| draw_part(ui, body, view, events))
                 .response
         }
         WidgetKind::Indented => {
@@ -393,10 +436,24 @@ fn draw_checkbox(
     checkbox: &mut Checkbox,
     label: &str,
 ) -> (egui::Response, bool) {
-    let Some((on, off)) = checkbox.icons else {
-        let response = ui.checkbox(&mut checkbox.on, label);
-        let changed = response.changed();
-        return (response, changed);
+    let (on, off) = match checkbox.look {
+        CheckboxLook::Icons(on, off) => (on, off),
+        CheckboxLook::Pressed => {
+            let response = ui.selectable_label(checkbox.on, label);
+            let clicked = response.clicked();
+            checkbox.on ^= clicked;
+            return (response, clicked);
+        }
+        look => {
+            let text = if look == CheckboxLook::Line {
+                ""
+            } else {
+                label
+            };
+            let response = ui.checkbox(&mut checkbox.on, text);
+            let changed = response.changed();
+            return (response, changed);
+        }
     };
     let glyph = egui::RichText::new(if checkbox.on { on } else { off });
     let glyph = if checkbox.on { glyph } else { glyph.weak() };
@@ -457,6 +514,7 @@ fn draw_choice(
         selected,
         hints,
         icons,
+        headings,
     } = choice;
     let was = *selected;
     let shown = options[was as usize].as_str();
@@ -464,6 +522,9 @@ fn draw_choice(
     let fit = !in_row && side_by_side(ui, options) <= ui.available_width();
     let mut add = |ui: &mut egui::Ui| {
         for (k, option) in (0..).zip(options.iter()) {
+            if !fit && let Some((_, heading)) = headings.iter().find(|(at, _)| *at == k) {
+                ui.label(egui::RichText::new(heading).weak());
+            }
             let response = ui.selectable_value(selected, k, option);
             if !hint(k).is_empty() {
                 response.on_hover_text(hint(k));
@@ -504,6 +565,10 @@ fn side_by_side(ui: &egui::Ui, options: &[String]) -> f32 {
     options.iter().map(|option| text(option) + padding).sum()
 }
 
+fn significant(value: f64, digits: u32) -> String {
+    format_significant(value as f32, digits as i32)
+}
+
 /// A number dragged or typed in.
 fn draw_number(
     ui: &mut egui::Ui,
@@ -518,9 +583,12 @@ fn draw_number(
         .range(min..=max)
         .speed(number.speed)
         .suffix(number.suffix.as_str());
-    if let Some(decimals) = number.decimals {
-        drag = drag.fixed_decimals(decimals as usize);
-    }
+    drag = match number.decimals {
+        None => drag,
+        Some(Decimals::Fixed(n)) => drag.fixed_decimals(n as usize),
+        Some(Decimals::AtMost(n)) => drag.max_decimals(n as usize),
+        Some(Decimals::Significant(n)) => drag.custom_formatter(move |v, _| significant(v, n)),
+    };
     let mut response = ui.add(drag);
     // A drag value has no steps of its own: the value is rounded to
     // them as it changes.

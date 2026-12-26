@@ -11,12 +11,12 @@ use eframe::egui;
 use gw_plugin_api::names::{icon_named, shortcut_named};
 use gw_plugin_api::{
     BarButton, Check, Command, CommandAction, CommandInput, CommandPlace, EditorContext, JobHandle,
-    Menu, MenuAbout, MenuItem, Notice, Panel, PanelAbout, PanelKind, Param, ParamKind, ParamRange,
-    ParamValues, Plugin, Registry, Role, Run, command_values, glam, has_effect, icons,
-    saved_values, serde_json,
+    Menu, MenuAbout, MenuItem, Notice, Panel, PanelAbout, PanelKind, Param, ParamKind, ParamValues,
+    Plugin, Registry, Role, Run, command_values, has_effect, icons, saved_values, serde_json,
 };
 use gw_plugin_kit::PerEdit;
-use gw_plugin_kit::widgets::{self, PanelJob, choice, format_count, on_off, value_line, xyz_line};
+use gw_plugin_kit::form::{self, CheckboxLook, Decimals, Form};
+use gw_plugin_kit::widgets::PanelJob;
 use serde_json::{Value, json};
 
 /// A plugin with its commands shown.
@@ -204,7 +204,7 @@ impl CommandPanel {
     }
 
     /// The lines of the parameters under Advanced, or of those that aren't.
-    fn lines(&mut self, ui: &mut egui::Ui, advanced: bool) {
+    fn lines(&mut self, form: &mut Form, advanced: bool) {
         let command = self.command.clone();
         let (params, defaults) = (command.params(), command.defaults());
         for param in params.iter().filter(|p| p.advanced == advanced) {
@@ -214,7 +214,7 @@ impl CommandPanel {
             if let (Some(value), Some(default)) =
                 (self.values.get_mut(param.id), defaults.get(param.id))
             {
-                value_ui(ui, param, value, default);
+                write_value(form, param, value, default);
             }
         }
     }
@@ -275,11 +275,15 @@ impl Panel for CommandPanel {
 
     fn ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
         self.job.poll();
-        self.lines(ui, false);
-        if self.command.params().iter().any(|p| p.advanced) {
-            let id = format!("{} advanced", self.command.about().id);
-            widgets::advanced(ui, id, |ui| self.lines(ui, true));
-        }
+        form::show(ui, |form| {
+            // Of its own, as egui keeps whether Advanced is open by it.
+            form.scope(self.command.clone().about().id, |form| {
+                self.lines(form, false);
+                if self.command.params().iter().any(|p| p.advanced) {
+                    form.collapsing("Advanced", false, |form| self.lines(form, true));
+                }
+            });
+        });
     }
 
     fn save_settings(&self) -> Option<String> {
@@ -293,108 +297,79 @@ impl Panel for CommandPanel {
     }
 }
 
-/// The line of `param`, whose value is `value`.
-fn value_ui(ui: &mut egui::Ui, param: &Param<'_>, value: &mut Value, default: &Value) {
-    let (name, hint) = (param.name, param.hint);
+/// Writes the line of `param`, whose value is `value`.
+fn write_value(form: &mut Form, param: &Param<'_>, value: &mut Value, default: &Value) {
+    let name = param.name;
     match param.kind {
         ParamKind::Switch => {
-            let (mut on, default) = (value == &json!(true), default == &json!(true));
-            value_line(ui, name, (&mut on, &default), on_off(default), |ui, v| {
-                ui.checkbox(v, "").on_hover_text(hint)
-            });
+            let mut on = value == &json!(true);
+            form.checkbox(name, (&mut on, default == &json!(true)))
+                .look(CheckboxLook::Line)
+                .hint(param.hint);
             set(value, json!(on));
         }
         ParamKind::Number(range) => {
             let number = |v: &Value| v.as_f64().unwrap_or(range.min);
-            let (mut n, default) = (number(value), number(default));
-            let text = format!("{default}{}", range.unit);
-            value_line(ui, name, (&mut n, &default), &text, |ui, v| {
-                let slider = slider(v, range);
-                // Finer digits say nothing over a range this wide.
-                let slider = match range.max - range.min {
-                    span if span >= 10.0 => slider.max_decimals(1),
-                    _ => slider,
-                };
-                ui.add(slider).on_hover_text(hint)
-            });
+            let mut n = number(value);
+            let slider = form
+                .slider(name, (&mut n, number(default)), range.min..=range.max)
+                .logarithmic(range.logarithmic)
+                .unit(range.unit)
+                .hint(param.hint);
+            // Finer digits say nothing over a range this wide.
+            if range.max - range.min >= 10.0 {
+                slider.decimals(Decimals::AtMost(1));
+            }
             set(value, json!(n));
         }
-        ParamKind::Count(range) => count_ui(ui, param, value, default, range),
+        ParamKind::Count(range) => {
+            // Over a range too wide to aim in, a field to drag or type into.
+            const SLIDER_MAX: f64 = 100_000.0;
+            let count = |v: &Value| v.as_u64().unwrap_or(range.min as u64);
+            let mut n = count(value);
+            let speed = (n as f64 * 0.005).max(1.0);
+            let slot = (&mut n, count(default));
+            let line = match range.max <= SLIDER_MAX {
+                true => form
+                    .slider(name, slot, range.min as u64..=range.max as u64)
+                    .logarithmic(range.logarithmic),
+                false => form
+                    .number(name, slot)
+                    .speed(speed)
+                    .limits(range.min..=range.max),
+            };
+            line.unit(range.unit).hint(param.hint);
+            set(value, json!(n));
+        }
         ParamKind::Choice(choices) => {
-            let mut id = value.as_str().unwrap_or_default().to_owned();
-            let default = default.as_str().unwrap_or_default().to_owned();
-            let text = choices.iter().find(|c| c.id == default);
-            let text = text.map_or("", |c| c.name);
-            value_line(ui, name, (&mut id, &default), text, |ui, v| {
-                choice(ui, |ui| {
-                    choices
-                        .iter()
-                        .map(|c| {
-                            ui.selectable_value(v, c.id.to_owned(), c.name)
-                                .on_hover_text(c.hint)
-                        })
-                        .reduce(|a, b| a | b)
-                        .unwrap_or_else(|| ui.label(""))
-                })
-            });
+            let text = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+            let mut id = text(value);
+            let options = choices.iter().map(|c| (c.id.to_owned(), c.name, c.hint));
+            form.choice(name, (&mut id, text(default)), options);
             set(value, json!(id));
         }
         ParamKind::Color => {
-            let (mut rgb, default) = (three(value), three(default));
-            value_line(ui, name, (&mut rgb, &default), "the default", |ui, v| {
-                ui.color_edit_button_rgb(v).on_hover_text(hint)
-            });
+            let mut rgb = three(value);
+            form.color(name, (&mut rgb, three(default)))
+                .hint(param.hint);
             set(value, json!(rgb));
         }
         ParamKind::Point => {
-            let (mut point, default) = (three(value), three(default).into());
-            let mut v = glam::Vec3::from(point);
-            xyz_line(ui, name, (&mut v, Some(default)), 0.01, "");
-            point = v.to_array();
+            let mut point = three(value);
+            form.row(|form| {
+                form.text(name).hint(param.hint);
+                form.scope(name, |form| {
+                    for (axis, v) in ["X", "Y", "Z"].into_iter().zip(&mut point) {
+                        form.number(axis, v).speed(0.01);
+                    }
+                });
+            });
             set(value, json!(point));
         }
         // Commands with a panel of their own alone have these
         // (`command_problems`).
         ParamKind::List { .. } => {}
     }
-}
-
-/// The line of a whole number: a slider, or over a range too wide to aim in
-/// a field to drag or type into.
-fn count_ui(
-    ui: &mut egui::Ui,
-    param: &Param<'_>,
-    value: &mut Value,
-    default: &Value,
-    range: ParamRange<'_>,
-) {
-    const SLIDER_MAX: f64 = 100_000.0;
-    let count = |v: &Value| v.as_u64().unwrap_or(range.min as u64);
-    let (mut n, default) = (count(value), count(default));
-    let text = format!("{}{}", format_count(default as usize), range.unit);
-    value_line(ui, param.name, (&mut n, &default), &text, |ui, v| {
-        let response = if range.max <= SLIDER_MAX {
-            ui.add(slider(v, range))
-        } else {
-            let speed = (*v as f64 * 0.005).max(1.0);
-            let field = egui::DragValue::new(v)
-                .speed(speed)
-                .range(range.min as u64..=range.max as u64)
-                .suffix(range.unit);
-            ui.add(field)
-        };
-        response.on_hover_text(param.hint)
-    });
-    set(value, json!(n));
-}
-
-fn slider<'a, N: egui::emath::Numeric>(
-    value: &'a mut N,
-    range: ParamRange<'a>,
-) -> egui::Slider<'a> {
-    egui::Slider::new(value, N::from_f64(range.min)..=N::from_f64(range.max))
-        .logarithmic(range.logarithmic)
-        .suffix(range.unit)
 }
 
 /// Puts `new` in `value` if it's another: one that only reads alike (`50`

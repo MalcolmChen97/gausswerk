@@ -496,11 +496,17 @@ fn plugins_read_environment_variables_in_tests_only() {
 #[test]
 fn shared_modules_have_two_users() {
     // Modules one crate may use alone, each with why.
-    let alone = [(
-        "formats",
-        "the app alone picks a file's format, but the formats plugin's and sandboxed \
-         plugins' tests read files through that dispatch, which they can't reach in the app",
-    )];
+    let alone = [
+        (
+            "formats",
+            "the app alone picks a file's format, but the formats plugin's and sandboxed \
+             plugins' tests read files through that dispatch, which they can't reach in the app",
+        ),
+        (
+            "dropping",
+            "the kit is its other user: a form's items are dropped as the layer list's rows are",
+        ),
+    ];
     let crates = crates();
     let mut found = Vec::new();
     for (owner, prefix) in [

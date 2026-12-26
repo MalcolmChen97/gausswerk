@@ -89,6 +89,7 @@ fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], events: &mut Vec<Event>) {
             WidgetKind::Heading => Some(ui.heading(label)),
             WidgetKind::Text => Some(ui.label(label)),
             WidgetKind::Note => Some(ui.label(egui::RichText::new(label).small().weak())),
+            WidgetKind::Dim => Some(ui.label(egui::RichText::new(label).weak())),
             WidgetKind::Separator => Some(ui.separator()),
             // `check` turned away the rest.
             _ => None,

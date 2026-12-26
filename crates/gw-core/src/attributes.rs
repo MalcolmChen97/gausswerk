@@ -290,7 +290,7 @@ impl Attribute {
 
 /// `value` with about `digits` significant digits, without an exponent for
 /// everyday magnitudes.
-pub(crate) fn format_significant(value: f32, digits: i32) -> String {
+pub fn format_significant(value: f32, digits: i32) -> String {
     if value == 0.0 || !value.is_finite() {
         return format!("{value}");
     }

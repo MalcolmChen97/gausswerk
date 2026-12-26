@@ -268,32 +268,39 @@ pub fn advanced<R>(
         .body_returned
 }
 
+/// A selection mode's icon, what it does, and the keys that pick it.
+pub(crate) fn mode_look(
+    mode: gw_core::SelectionMode,
+) -> (&'static str, &'static str, &'static str) {
+    use gw_core::SelectionMode as M;
+    match mode {
+        M::Set => (icons::SQUARE, "Replaces the selection.", ""),
+        M::Add => (
+            icons::UNITE_SQUARE,
+            "Adds to the selection.",
+            " Hold Shift.",
+        ),
+        M::Subtract => (
+            icons::SUBTRACT_SQUARE,
+            "Takes away from the selection.",
+            " Hold Ctrl.",
+        ),
+        M::Intersect => (
+            icons::INTERSECT_SQUARE,
+            "Keeps only what is selected already.",
+            " Hold Shift+Ctrl.",
+        ),
+    }
+}
+
 /// Set / Add / Subtract / Intersect as icon toggles. `keys` adds the
 /// modifier keys of selection tools to the tooltips. Returns whether the
 /// mode was changed.
 pub fn selection_mode(ui: &mut Ui, mode: &mut gw_core::SelectionMode, keys: bool) -> bool {
-    use gw_core::SelectionMode as M;
     choice(ui, |ui| {
         let mut changed = false;
-        for option in M::ALL {
-            let (icon, what, key) = match option {
-                M::Set => (icons::SQUARE, "Replaces the selection.", ""),
-                M::Add => (
-                    icons::UNITE_SQUARE,
-                    "Adds to the selection.",
-                    " Hold Shift.",
-                ),
-                M::Subtract => (
-                    icons::SUBTRACT_SQUARE,
-                    "Takes away from the selection.",
-                    " Hold Ctrl.",
-                ),
-                M::Intersect => (
-                    icons::INTERSECT_SQUARE,
-                    "Keeps only what is selected already.",
-                    " Hold Shift+Ctrl.",
-                ),
-            };
+        for option in gw_core::SelectionMode::ALL {
+            let (icon, what, key) = mode_look(option);
             let tip = if keys {
                 format!("{what}{key}")
             } else {

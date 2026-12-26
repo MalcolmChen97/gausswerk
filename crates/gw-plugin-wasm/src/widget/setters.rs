@@ -3,7 +3,9 @@
 
 use gw_plugin_api::names::icon_named;
 
-use super::{Item, Rgb, Series, TextArea, TextInput, WidgetHandle, WidgetKind};
+use super::{
+    CheckboxLook, Decimals, Item, Rgb, Series, TextArea, TextInput, WidgetHandle, WidgetKind,
+};
 use crate::bindings::gausswerk::plugin::widgets::HostWidget;
 use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
@@ -170,7 +172,7 @@ impl HostWidget for State {
             };
             Some(match decimals <= 15 {
                 true => {
-                    *field = Some(decimals);
+                    *field = Some(Decimals::Fixed(decimals));
                     Ok(())
                 }
                 false => Err(format!("{decimals} decimals (at most 15)")),
@@ -307,7 +309,7 @@ impl HostWidget for State {
     fn set_icons(&mut self, widget: Resource<WidgetHandle>, on: String, off: String) -> HostResult {
         setting(self, &widget, "set-icons", |kind| match kind {
             WidgetKind::Checkbox(checkbox) => Some(glyph(&on).and_then(|on| {
-                checkbox.icons = Some((on, glyph(&off)?));
+                checkbox.look = CheckboxLook::Icons(on, glyph(&off)?);
                 Ok(())
             })),
             _ => None,

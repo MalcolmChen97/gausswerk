@@ -514,6 +514,8 @@ only.
 
 ### Fixed
 
+- Select by Attributes shows the color that Color difference measures from as it is, where its
+  swatch was too light and a color picked there came out darker.
 - **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
   reads is stood upright. A `--up` step that made up for it is to be left out.
 - `editing.merge-splats` fails, as the contract says, for a splat in two groups, and
