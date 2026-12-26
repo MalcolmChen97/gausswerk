@@ -17,7 +17,7 @@ pub(crate) enum Cause {
     User,
     /// An edit: edits join its undo step.
     Edit,
-    /// An undo, a redo or a save, which an edit would spoil (what's there
+    /// An undo, a redo, an edit about to be replaced or a save, which an edit would spoil (what's there
     /// to redo would go, and what's saved be unsaved), or a scene closed.
     Settled,
     /// Another tool.

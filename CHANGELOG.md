@@ -168,6 +168,8 @@ only.
 - **Breaking: only a frame hook hears what happened**: `Tool::on_events`,
   `Panel::on_events` and `MenuItem::on_events` are gone. Register a `FrameHook` whose
   `on_events` notes what you need in state the tool or panel shares with it.
+- **A step replaced is told as `AppEvent::Replaced`**, not `Undone`, which is the user's undo
+  alone: match it too where you follow every change (`changes_document()` covers it).
 - **An edit can answer another in its undo step**: one with `Named::joins`, or a
   `SelectionStep` or `JobOutput` with `joins`, is undone, redone and replaced with the step
   before it, and isn't told as an `AppEvent`. **Breaking: `Named` has the field `joins`**: build
@@ -350,7 +352,9 @@ only.
   the app, where it could only note an event for a later call. What answers a scene opened is an
   undo step of its own; what answers an edit joins that edit's step, so one undo takes back
   both, and is told as no event, so plugins can't answer themselves or each other for good. An
-  undo, a redo, a save or another tool can't be answered with edits.
+  undo, a redo, a save or another tool can't be answered with edits. A step replaced
+  (`replace-step`) is told as `replaced`, so `undone` and `redone` are always the user's: a
+  panel can put its settings back with them.
 - **Layers' settings by name**: a layer's `setting` reads its color adjustment and how it takes
   part in the lighting (`color.hue`, `lighting.captured-light`, ...; the WIT file lists them),
   and `editing.set-layer-setting` sets one, those with one label in a row one undo step. The

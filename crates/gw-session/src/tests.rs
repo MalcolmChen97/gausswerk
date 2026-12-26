@@ -83,8 +83,11 @@ fn an_edit_that_joins_a_step_is_replaced_with_it_and_not_told() {
         let named = answer(&session);
         assert_eq!(session.apply(named), Ok(true));
     }
-    let told = |e: &AppEvent| matches!(e, AppEvent::Edited { name } if name == "Answer");
-    assert!(!session.events.iter().any(told));
+    // Nor is what's replaced told as undone, which only the user's undo is.
+    let name = || "Select All".to_owned();
+    let edited = || AppEvent::Edited { name: name() };
+    let told = [edited(), AppEvent::Replaced { name: name() }, edited()];
+    assert_eq!(session.events, told);
     assert!(session.undo());
     let doc = session.document().unwrap();
     assert_eq!((doc.selected_count(), doc.units_per_meter()), (0, None));

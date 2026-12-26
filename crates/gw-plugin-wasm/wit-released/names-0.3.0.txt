@@ -259,6 +259,7 @@ opened
 closed
 edited
 undone
+replaced
 redone
 saved
 tool-changed

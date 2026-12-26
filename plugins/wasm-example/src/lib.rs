@@ -12,7 +12,7 @@
 //! | `scene.rs` | Hide Other Layers, Show Hidden Layers, Describe the Scene, Golden Hour, Scale to Meters | reading layers and states, plugin data kept in the scene, `app-control`, `events`, settings by name (`set-setting` and the SDK's `names`), measurements, edits as one undo step (`open-step`) |
 //! | `opacity_filter.rs` | the Opacity Filter command | its main action and why it can't run, its button in the selection bar, widgets (a slider with steps, a plot, a picture made once per document), an overlay in the scene and on the screen, a GPU preview, settings kept between sessions |
 //! | `brightness.rs` | the Brightness panel | GPU work answered later: `ask-hits`, `ask-values`, `answered`; sliders that make a selection again as one undo step (`replace-step`), by a filter, previewed meanwhile (`replace-preview`), and by a mask; a preview opened in `answered` |
-//! | `range.rs` | the Select by Range panel | a range picked on a histogram (`ui.histogram`, `event.range`), one that goes round, a list with headings, a footer that stays in sight (`begin-footer`) |
+//! | `range.rs` | the Select by Range panel | a range picked on a histogram (`ui.histogram`, `event.range`), one that goes round, a list with headings, a footer that stays in sight (`begin-footer`), a live command (`set-command` without an action) |
 //! | `isolated.rs` | the Isolated Splats panel | a job that hands back what it found, heard in `answered`, which asks the GPU more; edits by a mask; a button that adds to the selection with Shift (`event.mode`) |
 //! | `layers.rs` | the Layers (Example) panel | a tree of layers (`begin-branch`, `ui.item`) that are dragged, renamed in place and have menus (`begin-menu`), edits of whole layers, the layers' order and crops, a slider whose change is previewed while it's dragged (`open-preview`), the active layer in a footer below the tree, which unfolds and scrolls to it (`set-reveal`) |
 //! | `looking.rs` | Turn a Quarter, Level the Axes, Measure from the Camera, Describe What's in View | what transforms act on (`app-control.target`), its axes and the options tools share (`set-local-axes`, `shared-setting`), where the camera looks (`focus`), colors as shown |
@@ -114,7 +114,11 @@ impl Plugin for Example {
         filter.set_keywords(&["transparent".into(), "faint".into()])?;
         edit("isolated", "Isolated Splats")?;
         edit("brightness", "Brightness")?;
-        edit("range", "Select by Range")?;
+        // Without an action (`commands.action`) it's live: it selects as the
+        // range changes.
+        let range = app.add_panel("range", "Select by Range")?;
+        range.set_command(names::role::SELECT)?;
+        range.set_icon(names::icon::CHART_BAR)?;
         let layers = app.add_panel("layers", "Layers (Example)")?;
         layers.set_icon(names::icon::STACK)?;
         layers.set_help(

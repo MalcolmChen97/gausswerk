@@ -59,6 +59,9 @@ adjusted in its sections, saved with the project and undone like anything else.
 - **Live.** The result follows the settings as they change (selecting by rules): there's no main
   button, since every change runs it again, in place of its last result. The panel holds the settings and
   says what they've made ("12 480 selected"); `Close  Esc` leaves it, keeping the result.
+  The settings say what was asked for, and stay as they are when the result is undone or changed
+  another way; what they've made is read from the document, so it's always true. A control that
+  goes back with undo shows a value the document holds, as a section's do.
 
 All three open the same way, show in the same panel and end with the same key.
 

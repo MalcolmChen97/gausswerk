@@ -412,6 +412,10 @@ interface host {
         // - "closed": the scene was closed; there's no document now.
         // - "edited", "undone", "redone": an edit was made, undone or made
         //   again; `name`, the edit's, as the History panel shows it.
+        // - "replaced": an edit was taken back for another in its place
+        //   (`editing.replace-step`, `replace-preview`), which is told as
+        //   "edited" once it's made. None may be: it can come to change
+        //   nothing. `name`, the one's taken back.
         // - "saved": the scene was saved as a project; `name`, natively its
         //   path, on the web its file name.
         // - "tool-changed": another tool became the active one; `name`, its

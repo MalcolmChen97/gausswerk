@@ -584,6 +584,9 @@ pub enum Happened {
     Edited(String),
     /// The edit named so was undone.
     Undone(String),
+    /// The edit named so was taken back for another in its place
+    /// (`editing::replace_step`), which is told as `Edited` once it's made.
+    Replaced(String),
     /// The edit named so was made again.
     Redone(String),
     /// The scene was saved as a project: natively its path, on the web its
@@ -607,6 +610,7 @@ impl AppEvent {
             event::CLOSED => Happened::Closed,
             event::EDITED => Happened::Edited(named()),
             event::UNDONE => Happened::Undone(named()),
+            event::REPLACED => Happened::Replaced(named()),
             event::REDONE => Happened::Redone(named()),
             event::SAVED => Happened::Saved(named()),
             event::TOOL_CHANGED => Happened::ToolChanged(name),

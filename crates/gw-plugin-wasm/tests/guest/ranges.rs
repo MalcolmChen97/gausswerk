@@ -90,8 +90,7 @@ fn kept(step: &SelectionStep) -> (f32, f32, bool) {
 fn held(harness: &Harness<'_, App>) -> u32 {
     let mut said = harness.get_all_by(|node| {
         let label = node.label().or(node.value()).unwrap_or_default();
-        // Not a bar's hint, which says at what value.
-        label.ends_with(" splats") && !label.contains(':')
+        label.ends_with(" in range")
     });
     // Its widget, and the text in it.
     let label = said.next().and_then(|node| {
@@ -99,8 +98,8 @@ fn held(harness: &Harness<'_, App>) -> u32 {
         node.label().or(node.value())
     });
     let label = label.expect("how many splats");
-    let count = label.trim_end_matches(" splats").replace(',', "");
-    count.parse().expect("a count")
+    let (count, _) = label.split_once(" of ").expect("how many there are");
+    count.replace(',', "").parse().expect("a count")
 }
 
 #[test]
@@ -110,8 +109,8 @@ fn a_range_is_dragged_on_a_histogram() {
     let Some(mut harness) = measured("Brightness", values) else {
         return;
     };
-    harness.get_by_label("150,000 splats");
-    harness.get_by_label("of 150,000 in the layer");
+    harness.get_by_label("150,000 of 150,000 in range");
+    harness.get_by_label("0 selected");
 
     let near = |n: u32, part: f32| (n as f32 / SPLATS as f32 - part).abs() < 0.02;
     let n = drag(&mut harness, "Brightness", 0.25, 0.5);
@@ -150,13 +149,12 @@ fn a_range_is_of_the_active_layers_splats() {
     let Some(mut harness) = measured_in(doc, "Brightness", values) else {
         return;
     };
-    harness.get_by_label("of 150,000 in the layer");
+    harness.get_by_label("150,000 of 150,000 in range");
     let before = drag(&mut harness, "Brightness", 0.5, 1.2);
     harness.state_mut().doc.set_active_layer(1);
     harness.run();
     // All of it: the range was the other's.
-    harness.get_by_label("of 1 in the layer");
-    assert_eq!(held(&harness), 1);
+    harness.get_by_label("1 of 1 in range");
     assert_eq!(drag(&mut harness, "Brightness", 0.2, 0.5), 0);
     harness.state_mut().doc.set_active_layer(0);
     harness.run();
@@ -169,7 +167,7 @@ fn a_range_of_what_goes_round_may_start_after_its_end() {
     let Some(mut harness) = measured("Hue", vec![-1.0, 10.0, 60.0, 120.0, 240.0]) else {
         return;
     };
-    harness.get_by_label("4 splats");
+    harness.get_by_label("4 of 4 in range");
     // Up to yellow, then its start is dragged past its end to blue.
     assert_eq!(drag(&mut harness, "Hue", 0.1, 0.25), 1);
     let round = drag(&mut harness, "Hue", 0.1, 0.6);
@@ -191,7 +189,7 @@ fn a_size_shows_as_many_digits_as_it_needs() {
     };
     assert_eq!(number(&harness, 0), "0.00101");
     assert_eq!(number(&harness, 1), "0.00199");
-    harness.get_by_label("1,000 splats");
+    harness.get_by_label("1,000 of 1,000 in range");
     let n = drag(&mut harness, "Size", 0.5, 0.9);
     assert!((390..420).contains(&n), "{n}");
 }

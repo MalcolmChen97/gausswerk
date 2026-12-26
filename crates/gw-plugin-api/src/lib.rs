@@ -187,6 +187,10 @@ pub enum AppEvent {
     Edited { name: String },
     /// The edit named `name` was undone.
     Undone { name: String },
+    /// The edit named `name` was taken back for another in its place
+    /// ([`EditorContext::replace_edit`], [`SelectionStep::amend`]), which is told
+    /// as `Edited` once it's made. None may be: it can come to change nothing.
+    Replaced { name: String },
     /// The edit named `name` was made again.
     Redone { name: String },
     /// The scene was saved as a project. `path`: natively its full path,
@@ -205,11 +209,12 @@ impl AppEvent {
         matches!(self, Self::Opened { .. } | Self::Closed)
     }
 
-    /// Whether the document was changed: an edit made, undone or redone.
+    /// Whether the document was changed: an edit made, undone, redone or
+    /// taken back for another.
     pub fn changes_document(&self) -> bool {
         matches!(
             self,
-            Self::Edited { .. } | Self::Undone { .. } | Self::Redone { .. }
+            Self::Edited { .. } | Self::Undone { .. } | Self::Replaced { .. } | Self::Redone { .. }
         )
     }
 }

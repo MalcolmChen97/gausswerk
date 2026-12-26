@@ -530,7 +530,7 @@ fn a_sandboxed_panels_range_selects_in_the_active_layer() {
     step_answered(&mut harness, 3);
     harness.get_by_label("Brightness").click();
     step_answered(&mut harness, 12);
-    harness.get_by_label("of 10,000 in the layer");
+    harness.get_by_label("10,000 of 10,000 in range");
 
     let steps = harness.state().session.history().done_names().count();
     for (from, to) in [(0.4, 0.6), (0.6, 0.8)] {
@@ -546,10 +546,15 @@ fn a_sandboxed_panels_range_selects_in_the_active_layer() {
         assert!((1..total / 2).contains(&selected), "{selected}");
         let mut layers = (doc.layer_of().iter().zip(doc.states())).filter(|(_, s)| s.is_selected());
         assert!(layers.all(|(layer, _)| *layer == 0));
-        let said = format!("{},{:03} splats", selected / 1000, selected % 1000);
-        let shown =
-            harness.get_all_by(|node| node.label().or(node.value()).unwrap_or_default() == said);
-        assert!(shown.count() > 0, "the panel doesn't say {said}");
+        let count = format!("{},{:03}", selected / 1000, selected % 1000);
+        for said in [
+            format!("{count} selected"),
+            format!("{count} of 10,000 in range"),
+        ] {
+            let shown = harness
+                .get_all_by(|node| node.label().or(node.value()).unwrap_or_default() == said);
+            assert!(shown.count() > 0, "the panel doesn't say {said}");
+        }
         let now = harness.state().session.history().done_names().count();
         assert_eq!(now, steps + 1, "one undo step");
     }

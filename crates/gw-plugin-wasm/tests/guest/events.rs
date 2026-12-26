@@ -95,6 +95,7 @@ fn what_an_event_may_be_answered_with_goes_by_what_happened() {
     const NO_DIALOG: &str = "file dialog";
     let name = || "it".to_owned();
     let undone = AppEvent::Undone { name: name() };
+    let replaced = AppEvent::Replaced { name: name() };
     let opened = AppEvent::Opened { name: name() };
     let tool = AppEvent::ToolChanged { tool: None };
     let saved = AppEvent::Saved { path: name() };
@@ -108,6 +109,7 @@ fn what_an_event_may_be_answered_with_goes_by_what_happened() {
         (edited(), Some(true), joining),
         (opened, Some(false), own),
         (undone, None, no_edits),
+        (replaced, None, no_edits),
         (saved, None, no_edits),
         (tool, None, no_tool),
     ] {

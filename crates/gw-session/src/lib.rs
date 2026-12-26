@@ -205,10 +205,12 @@ impl Session {
         }
     }
 
-    /// Undoes the last step if it was made with `key`. Whether it did.
+    /// Undoes the last step if it was made with `key`, for another in its
+    /// place. Whether it did.
     pub fn take_back(&mut self, key: StepKey) -> bool {
         let last = self.history.last_step();
-        last.is_some_and(|step| self.keyed.contains(&(step, key))) && self.undo()
+        last.is_some_and(|step| self.keyed.contains(&(step, key)))
+            && self.step_back(|name| AppEvent::Replaced { name })
     }
 
     /// Notes that the last step was made with `key`, for the next one with it
@@ -226,13 +228,18 @@ impl Session {
     /// Undoes the last edit. A selection it brings back has its layer active
     /// again. Whether there was one to undo.
     pub fn undo(&mut self) -> bool {
+        self.step_back(|name| AppEvent::Undone { name })
+    }
+
+    /// Undoes the last edit, told as `event` of its name.
+    fn step_back(&mut self, event: fn(String) -> AppEvent) -> bool {
         let name = self.history.undo_name().map(str::to_owned);
         let (Some(name), Some(doc)) = (name, self.document.as_mut().and_then(Arc::get_mut)) else {
             return false;
         };
         let undone = self.history.undo(doc);
         if undone {
-            self.events.push(AppEvent::Undone { name });
+            self.events.push(event(name));
             self.follow_selection();
             // Update asks a command about the document, and runs it, in the
             // frame it undoes the last result in.

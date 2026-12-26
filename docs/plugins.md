@@ -509,7 +509,8 @@ background work with a follow-up is a job (below).
 
 A frame hook has `on_events(&mut self, events)`, called at the start of a frame with
 what happened since the last call. An `AppEvent` is `Opened { name }` (a scene became the document, in place of the one
-before), `Closed`, `Edited { name }`, `Undone { name }`, `Redone { name }` (by the
+before), `Closed`, `Edited { name }`, `Undone { name }`, `Redone { name }`, `Replaced { name }`
+(taken back for another edit in its place, as a dragged slider's is; all by the
 edit's name, as the History panel shows it), `Saved { path }` (as a project) or
 `ToolChanged { tool }`; more kinds may come, so a `match` needs a `_` arm.
 `replaces_document()` and `changes_document()` group them. There's no context in
@@ -521,8 +522,8 @@ An edit made in answer to `Edited` should join the step it answers: ask for it w
 `ctx.edit_named(Named { joins: true, ..Named::new(name, edit, doc) })`, or set `joins` in a
 `SelectionStep` or a `JobOutput`. It's then undone, redone and replaced with that step, is
 dropped if that was undone meanwhile, and isn't told as an event, so two plugins can't
-answer each other for good. Don't answer `Undone` and `Redone` with edits: they'd lose what
-there is to redo.
+answer each other for good. Don't answer `Undone`, `Redone` and `Replaced` with edits: they'd
+lose what there is to redo.
  Dropping what you keep about a document once it's replaced is the usual use;
 for a value worked out from the document, a kit `PerEdit` (below) is simpler.
 
@@ -1338,7 +1339,7 @@ ones, or a layer's.
   (`looking.rs`). `set-tool` takes the id of one of the plugin's own tools, or another plugin's
   with that plugin's id before it (`names::tool::GAUSSWERK_SELECT_BOX_SELECT`; the built-in
   ones are the `tool` lines of `crates/gausswerk/built_in_ids.txt`), and `show-panel` a panel's. A plugin that exports `events` hears what happens (`on-event`, once for each: a
-  scene opened or closed, an edit made, undone or redone, a save, another tool), each an
+  scene opened or closed, an edit made, undone, redone or replaced, a save, another tool), each an
   `app-event` with a `kind` and maybe a `name`; in the SDK, `Plugin::on_event`, with
   `AppEvent::happened` saying what it is. It gets the document too, if one is open, and may
   start jobs, ask the GPU and ask the app there as in `answered` (not for file dialogs or
@@ -1347,6 +1348,12 @@ ones, or a layer's.
   it and are told as no event, so no plugin answers itself; after anything else they fail, and
   after `tool-changed` so does `set-tool`. The same goes for the job or the `answered` that comes
   of it. It's called for every edit, a dragged slider's too, so keep it short.
+  Settings that make a selection or an edit are what was asked for: on an undo the app takes
+  the result back and leaves them, as its own commands do, so read what's there now from the
+  document (`selected-count`, `selected`, a layer's own settings), which `view` gets again
+  after every change. To have them go back too, keep what they were before and after each edit
+  you make, by `edited`, and put them back at `undone` and `redone`, which are the user's:
+  a step your next one takes the place of is told as `replaced`.
 - **Tools** (`tools.rs`, `box_select.rs`): a tool hears pointer and key events (`input`)
   rather than frames, and answers by calling the app: a selection stroke (`stroke`, whose
   `stroke-step` can instead hand its hits to the tool, or preview them, as the Erase Brush

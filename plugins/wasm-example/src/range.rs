@@ -17,8 +17,10 @@
 //! histogram ends where nearly all do, and says how many are beyond
 //! (`set-beyond`).
 //!
-//! What's selected is said in a footer, which stays in sight
-//! (`begin-footer`).
+//! The range is what's asked for, and stays as it is when the selection is
+//! undone or made in another way. How many are selected is read from the
+//! document, and said beside how many the range holds in a footer, which stays
+//! in sight (`begin-footer`).
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -302,11 +304,12 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     ui.begin_footer();
     ui.separator();
     let measured = state.sorted();
-    let held = thousands(state.held(measured) as u32);
-    ui.title("held", &format!("{held} splats"))
+    let selected = thousands(doc.selected_count());
+    ui.title("selected", &format!("{selected} selected"))
         .set_hint("Double-click to select every splat of the layer measured.");
+    let held = thousands(state.held(measured) as u32);
     let measured = thousands(measured.len() as u32);
-    ui.reading(&format!("of {measured} in the layer"));
+    ui.reading(&format!("{held} of {measured} in range"));
     ui.end();
     Ok(())
 }
@@ -323,11 +326,14 @@ fn histogram(ui: &Ui, state: &Range) -> Result<(), String> {
         .max()
         .unwrap_or(0)
         .max(1) as f32;
+    // A range without limits picks nothing out.
+    let picks = state.range != ALL || state.inverted;
     let bars: Vec<(f32, f32)> = (counted.iter())
         .map(|bar| {
             // Logarithmic heights: one tall bar would flatten the others.
             let height = (bar.len() as f32).ln_1p() / peak.ln_1p();
-            (height, state.held(bar) as f32 / bar.len().max(1) as f32)
+            let held = if picks { state.held(bar) } else { 0 };
+            (height, held as f32 / bar.len().max(1) as f32)
         })
         .collect();
     let name = MEASURES[state.of].name;
@@ -398,7 +404,7 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
             state.key += 1;
             return Ok(());
         }
-        "held" if event.double_clicked() => state.range = ALL,
+        "selected" if event.double_clicked() => state.range = ALL,
         "from" | "to" => {
             let place = state.place(event.number().ok_or("not a number")? as f32);
             let from = id == "from";
