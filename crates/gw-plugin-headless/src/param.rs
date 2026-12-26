@@ -99,6 +99,11 @@ impl<'a> Param<'a> {
     }
 }
 
+impl ParamRange<'static> {
+    /// Any number a setting can hold.
+    pub const ANY: Self = Self::new(f32::MIN as f64, f32::MAX as f64);
+}
+
 impl<'a> ParamRange<'a> {
     /// `min` to `max`, without a unit.
     pub const fn new(min: f64, max: f64) -> Self {
@@ -258,6 +263,7 @@ impl ParamKind<'_> {
     pub fn takes(&self) -> String {
         match self {
             Self::Switch => "true or false".into(),
+            Self::Number(ParamRange::ANY) => "a number".into(),
             Self::Number(r) => format!("a number from {} to {}{}", r.min, r.max, r.unit),
             Self::Count(r) => format!("a whole number from {} to {}{}", r.min, r.max, r.unit),
             Self::Choice(choices) => {

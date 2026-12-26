@@ -6,12 +6,17 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Like a third-party plugin, it builds against the plugin API only (which
-# re-exports gw-core, glam and egui), so it can't reach into the app or
-# other plugins.
+[features]
+default = ["panel"]
+# The panel, which draws: without it the crate links no egui.
+panel = ["dep:gw-plugin-api", "dep:gw-plugin-kit"]
+
+# The command is on the part of the plugin contract that needs no window, so
+# that gwcli can load it too.
 [dependencies]
-gw-plugin-api.workspace = true
-gw-plugin-kit.workspace = true
+gw-plugin-headless.workspace = true
+gw-plugin-api = { workspace = true, optional = true }
+gw-plugin-kit = { workspace = true, optional = true }
 
 [lints]
 workspace = true

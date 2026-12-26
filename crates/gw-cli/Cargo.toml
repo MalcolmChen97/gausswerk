@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 gw-core.workspace = true
 gw-io.workspace = true
+gw-plugin-attributes = { path = "../plugins/attributes", default-features = false }
 gw-plugin-decimate = { path = "../plugins/decimate" }
 gw-plugin-edit-menu = { path = "../plugins/edit-menu" }
 gw-plugin-formats = { path = "../plugins/formats" }

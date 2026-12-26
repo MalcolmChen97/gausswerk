@@ -10,6 +10,7 @@ pub(crate) fn registry() -> HeadlessRegistry {
     registry.add(&gw_plugin_formats::plugin());
     registry.add(&gw_plugin_edit_menu::plugin());
     registry.add(&gw_plugin_decimate::plugin());
+    registry.add(&gw_plugin_attributes::headless());
     registry
 }
 

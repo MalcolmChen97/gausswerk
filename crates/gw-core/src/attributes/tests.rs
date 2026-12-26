@@ -5,7 +5,7 @@ use glam::{Mat3, Mat4};
 use super::values::top_eigenvalues;
 use super::*;
 use crate::encoding::{rgb_to_sh_dc, sigmoid};
-use crate::{SplatCloud, Touch, Trs};
+use crate::{Document, SplatCloud, Touch, Trs};
 
 /// Splats at `x = i` with the given colors and log-scales.
 fn doc(colors: &[Vec3], scales: &[[f32; 3]]) -> Document {

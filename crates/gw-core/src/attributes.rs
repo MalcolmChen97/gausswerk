@@ -25,7 +25,7 @@ pub use self::histograms::{BINS, Histogram, HistogramRequest, Histograms, histog
 pub use self::similar::{Sample, Similarity};
 pub(crate) use self::values::Evaluator;
 pub use self::values::{SplatValues, view_dependence};
-use crate::Document;
+use crate::Snapshot;
 
 /// Rules a filter can hold (the GPU's uniform has room for this many).
 pub const MAX_RULES: usize = 16;
@@ -118,7 +118,27 @@ impl Attribute {
         self as usize
     }
 
-    pub fn label(self) -> &'static str {
+    /// What files and recipes call it.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Hue => "hue",
+            Self::Saturation => "saturation",
+            Self::Brightness => "brightness",
+            Self::Red => "red",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::ColorDifference => "color_difference",
+            Self::Opacity => "opacity",
+            Self::Size => "size",
+            Self::Area => "area",
+            Self::Elongation => "elongation",
+            Self::Height => "height",
+            Self::Distance => "distance",
+            Self::ViewDependence => "view_dependence",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
         match self {
             Self::Hue => "Hue",
             Self::Saturation => "Saturation",
@@ -137,7 +157,7 @@ impl Attribute {
         }
     }
 
-    pub fn description(self) -> &'static str {
+    pub const fn description(self) -> &'static str {
         match self {
             Self::Hue => {
                 "Hue of the base color in degrees: 0 red, 60 yellow, 120 green, \
@@ -383,7 +403,7 @@ impl AttributeFilter {
 
     /// The selectable splats that pass, as a bitset (bit `i % 32` of word
     /// `i / 32`), computed on the CPU.
-    pub fn hits(&self, doc: &Document) -> Vec<u32> {
+    pub fn hits(&self, doc: &Snapshot) -> Vec<u32> {
         let eval = Evaluator::new(doc, self.references);
         let mut hits = vec![0u32; doc.states().len().div_ceil(32)];
         for i in 0..doc.states().len() {

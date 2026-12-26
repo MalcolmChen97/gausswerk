@@ -2290,6 +2290,7 @@ dependencies = [
  "glob",
  "gw-core",
  "gw-io",
+ "gw-plugin-attributes",
  "gw-plugin-decimate",
  "gw-plugin-edit-menu",
  "gw-plugin-formats",
@@ -2397,6 +2398,7 @@ name = "gw-plugin-attributes"
 version = "0.8.0"
 dependencies = [
  "gw-plugin-api",
+ "gw-plugin-headless",
  "gw-plugin-kit",
 ]
 

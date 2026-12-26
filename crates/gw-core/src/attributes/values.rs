@@ -6,7 +6,7 @@ use std::f32::consts::PI;
 use glam::{Mat3, Mat4, Vec3};
 
 use super::{Attribute, References, hsv, lab_distance, oklab};
-use crate::Document;
+use crate::Snapshot;
 use crate::encoding::sh_dc_to_rgb;
 
 /// All attributes of one splat, indexed by [`Attribute::index`].
@@ -22,7 +22,7 @@ impl SplatValues {
 /// Works out splats' attributes. Built once per document state, as it
 /// gathers the layers' transforms and colors.
 pub(crate) struct Evaluator<'a> {
-    doc: &'a Document,
+    doc: &'a Snapshot,
     layers: Vec<LayerInfo>,
     references: References,
     reference_lab: Vec3,
@@ -35,7 +35,7 @@ struct LayerInfo {
 }
 
 impl<'a> Evaluator<'a> {
-    pub(crate) fn new(doc: &'a Document, references: References) -> Self {
+    pub(crate) fn new(doc: &'a Snapshot, references: References) -> Self {
         let layers = doc
             .layers()
             .iter()

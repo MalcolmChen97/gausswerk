@@ -66,8 +66,8 @@ only.
   asks for anyway, and hosts that can't send the isolation headers still get them from a
   service worker. Building it takes `crates/gausswerk/web.sh` rather than `trunk` alone.
 - Every tool, command and menu item has a tooltip saying what it does.
-- **`gwcli run --command` runs the app's commands**, Decimate's and the Edit menu's, by their
-  ids with their settings (`--command "decimate percent=25 refine=false"`), and `--recipe` a
+- **`gwcli run --command` runs the app's commands**, Decimate, Select by Attributes and the
+  Edit menu's, by their ids with their settings (`--command "decimate percent=25 refine=false"`), and `--recipe` a
   file of them; `gwcli commands` lists them. It takes the place of `--decimate` and
   `--color-detail`: `--decimate 1M` is
   `--command "decimate keep=count count=1M refine=false"`, with `all_layers=true` to decimate

@@ -481,6 +481,10 @@ don't say. It implements:
 - `without_gpu`, for one that trains splats (`JobOutput::refine`): what to give it to do without,
   as `gwcli` has no GPU.
 
+One whose panel is its own (`CommandPlace::Own`) can put the panel, with `gw-plugin-api`, behind a
+Cargo feature that's on by default, so `gwcli` takes the crate without: see
+`crates/plugins/attributes`, whose panel keeps the command's settings struct as its state.
+
 It gets no editor context: what only a window knows, such as the point the view orbits, is a
 parameter.
 

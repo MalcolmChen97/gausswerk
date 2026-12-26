@@ -51,7 +51,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-session` | The editing session: the open document, its undo history, whether it's saved, what happened to it, and the rules for what's selected and active and the context plugins get. **No window or GPU deps** (gw-core and the plugin API alone); the app holds one `Session` and draws around it, and plugins' tests run their code on one (`Session::run`). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
-| `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
+| `gw-cli` | `gwcli`, the headless command line (info, convert, SH, transforms, commands and recipes, batches) on `gw-core`, `gw-io` and the headless plugins (the file formats, the Edit menu, Decimate, Select by Attributes). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
 
 ## Architecture rules
 

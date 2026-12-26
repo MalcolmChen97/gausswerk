@@ -109,6 +109,10 @@ pub(super) struct Dependency {
     pub(super) name: String,
     /// Built into the crate: not a dev- or build-dependency.
     pub(super) linked: bool,
+    /// Only with a feature that names it.
+    pub(super) optional: bool,
+    /// Taken without its default features.
+    pub(super) bare: bool,
 }
 
 /// The dependencies `manifest` names, in all its dependency tables.
@@ -131,6 +135,8 @@ pub(super) fn dependencies(manifest: &Path) -> Vec<Dependency> {
                 found.push(Dependency {
                     name: name.to_owned(),
                     linked,
+                    optional: false,
+                    bare: false,
                 });
             }
         } else if let Some(linked) = table
@@ -139,7 +145,12 @@ pub(super) fn dependencies(manifest: &Path) -> Vec<Dependency> {
             && !name.trim().is_empty()
         {
             let name = name.trim().to_owned();
-            found.push(Dependency { name, linked });
+            found.push(Dependency {
+                name,
+                linked,
+                optional: line.contains("optional = true"),
+                bare: line.contains("default-features = false"),
+            });
         }
     }
     found

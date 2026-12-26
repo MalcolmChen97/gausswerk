@@ -45,7 +45,7 @@ fn crates_without_ui_lint_nesting() {
     let crates: BTreeMap<_, _> = crates().into_iter().collect();
     let mut checked = 0;
     for (name, dir) in &crates {
-        if links_egui(name, &crates) {
+        if links_egui(name, false, &crates) {
             continue;
         }
         let roots = ["src/lib.rs", "src/main.rs"].map(|r| dir.join(r));
@@ -62,14 +62,18 @@ fn crates_without_ui_lint_nesting() {
     assert!(checked >= 8, "only {checked} crate roots without UI found");
 }
 
-/// Whether the crate `name` links egui, itself or through another of ours.
-fn links_egui(name: &str, crates: &BTreeMap<String, PathBuf>) -> bool {
+/// Whether the crate `name` links egui, itself or through another of ours:
+/// with its optional dependencies, which its default features are taken to
+/// turn on, unless it's taken without those (`bare`).
+fn links_egui(name: &str, bare: bool, crates: &BTreeMap<String, PathBuf>) -> bool {
     crates.get(name).is_some_and(|dir| {
         dependencies(&dir.join("Cargo.toml"))
             .iter()
-            .filter(|dep| dep.linked)
+            .filter(|dep| dep.linked && !(bare && dep.optional))
             .any(|dep| {
-                dep.name.contains("egui") || dep.name == "eframe" || links_egui(&dep.name, crates)
+                dep.name.contains("egui")
+                    || dep.name == "eframe"
+                    || links_egui(&dep.name, dep.bare, crates)
             })
     })
 }
@@ -79,11 +83,14 @@ fn links_egui(name: &str, crates: &BTreeMap<String, PathBuf>) -> bool {
 #[test]
 fn gwcli_links_no_ui() {
     let crates: BTreeMap<_, _> = crates().into_iter().collect();
-    assert!(links_egui("gw-plugin-api", &crates), "the check finds none");
+    assert!(
+        links_egui("gw-plugin-api", false, &crates),
+        "the check finds none"
+    );
     for name in ["gw-cli", "gw-plugin-headless"] {
         assert!(crates.contains_key(name), "no crate {name}");
         assert!(
-            !links_egui(name, &crates),
+            !links_egui(name, false, &crates),
             "{name} links egui, by its dependencies: what it needs of the plugin API \
              belongs in gw-plugin-headless"
         );
