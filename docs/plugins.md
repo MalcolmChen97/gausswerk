@@ -431,6 +431,46 @@ active: `Panel::object_bar` draws it, on one line, at the bottom center, where t
 bar is while there's a selection (picking an object clears it). A camera path's timeline is
 one. Only the first such section of the object shows its bar.
 
+### Panels written as data
+
+`gw_plugin_kit::form` writes a panel as a list of widgets, which the kit lays out and draws as
+the built-in panels are, rather than with egui. Its calls read like egui's, and a sandboxed
+plugin's panel is drawn by the same code. Select by Attributes, Layers and the
+panels of [commands](#commands) are written with it:
+
+```rust
+fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
+    form::show(ui, |form| {
+        form.slider("Keep", (&mut self.keep, 50.0), 0.0..=100.0)
+            .unit(" %")
+            .hint("How many of the splats stay.");
+        form.xyz("Center", &mut self.center).headed();
+        form.xyz("Size", (&mut self.size, Vec3::ONE)).unit(" m");
+        if form.button("Center on the view").clicked() {
+            self.center = ctx.camera().target;
+        }
+    });
+}
+```
+
+- **A value** is given as `&mut value`, or as `(&mut value, default)` for one with a ↺ while it
+  isn't at its default. It has what the user made it when the call returns, and the `Entry` the
+  call returns says what was done (`changed`, `dragging`, `clicked`, ...) and sets the widget up
+  (`unit`, `decimals`, `limits`, `hint`, `enabled`, ...).
+- **A widget is known by its label.** Two with one label, as in the lines of a list, go in
+  a `form.scope(name, ..)` each, by the line's place, say; without one, the panel shows the mistake.
+- **In a frame in which the user did something the closure runs twice**, the second time with what
+  they did, so a click is answered at once. So what it does whether or not it's answered (asking for
+  histograms, counting) has to be fine to do twice, or belongs outside `form::show`.
+- **Lists and trees**: `form.item` is a line that can be picked, dragged onto others (`drag`,
+  `takes_beside`, `takes_onto`, `dropped`) and have a `menu`; `form.branch` a line with others under
+  it. What's folded, and a menu that's closed, isn't asked for, so a large tree costs what shows
+  of it. `Fold::Unfold` and `reveal` bring a line into view once, as they come on.
+- `form.histogram` has a range picked on it, and `form.footer` stays at the bottom while what's
+  above it scrolls.
+
+What it has no widget for (a plot, a picture, a text of several lines) is drawn with egui, before or after `form::show` in the same `Panel::ui`.
+
 ### Menu items
 
 A `MenuItem`'s `MenuAbout` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a
@@ -981,6 +1021,7 @@ In `gw-plugin-kit`:
   should always say what it waits for), `advanced` (a closed section for the settings
   most people leave alone), `axis_stripe` (an X/Y/Z field's axis color),
   `mesh_layer` (a mesh layer's scene, or a hint to make one active).
+- `form`: a panel [written as data](#panels-written-as-data).
 - `dropping::DropPlace`: where on a list's line a dragged one would land (above, onto or
   below it), and the mark that shows it.
 - `active_splat_layer`, `active_mesh_layer`: the layer a command works on when nothing is

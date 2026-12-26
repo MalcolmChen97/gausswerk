@@ -277,6 +277,8 @@ only.
   formats, commands, a job's output, where a refine's views look from), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
   `HeadlessPlugin` on it. `SplatFormat::suffix` is what names of files to write in it end in, where
   `gwcli` goes by the name.
+- **Panels written as data**: with the kit's `form::show`, a panel is a list of widgets that the
+  kit lays out and draws as the built-in ones, by the code that draws a sandboxed plugin's.
 - **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
   that draws nothing. The app makes a menu item or a panel of it, and recipes (`Recipe`) run it
   by its id. `gw_plugin_api::names` has the icons and keys by name.
