@@ -11,8 +11,8 @@ use gw_core::{
     SplatState, Touch, Trs,
 };
 use gw_plugin_headless::{
-    FileFormat, FileFormats, HeadlessPlugin, SceneCamera, ViewSettings, mesh_file_document,
-    splats_to_write,
+    FileFormat, FileFormats, HeadlessPlugin, HeadlessRegistry, SceneCamera, ViewSettings,
+    mesh_file_document, splats_to_write,
 };
 
 /// A file read into a document.
@@ -32,9 +32,9 @@ pub(crate) struct Scene {
 /// The file formats of the plugins that need no window, for want of which
 /// `gwcli` can't load the others.
 fn formats() -> FileFormats {
-    let mut formats = FileFormats::default();
-    gw_plugin_formats::plugin().register(&mut formats);
-    formats
+    let mut registry = HeadlessRegistry::default();
+    gw_plugin_formats::plugin().register(&mut registry);
+    registry.formats
 }
 
 /// Reads a splat file or project, with the format the app would. Of a glTF,

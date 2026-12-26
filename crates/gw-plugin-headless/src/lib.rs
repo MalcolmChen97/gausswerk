@@ -1,6 +1,6 @@
 //! The part of the plugin contract that needs no window: the file formats,
-//! which of them reads or writes a file, and what goes between a file and a
-//! document's layers. The app has it through `gw-plugin-api`, which
+//! which of them reads or writes a file, what goes between a file and a
+//! document's layers, and what background work ends with. The app has it through `gw-plugin-api`, which
 //! re-exports it; `gwcli` builds on it alone.
 //!
 //! A plugin that only adds such things is a [`HeadlessPlugin`], on this crate
@@ -14,7 +14,12 @@
 mod format;
 mod formats;
 mod layers;
+mod message;
+mod output;
+mod place;
+mod registry;
 mod view;
+pub mod views;
 
 /// Re-exported, as are `gw_core`, `serde` and `serde_json`, so plugins build
 /// against exactly the versions the app uses.
@@ -28,9 +33,16 @@ pub use self::format::{
 };
 pub use self::formats::{FileFormat, FileFormats, format_for};
 pub use self::layers::{mesh_file_document, mesh_file_edit, mesh_layer, splats_to_write};
+pub use self::message::Message;
+pub use self::output::{
+    HandBack, JobError, JobOutput, JobWork, RefinePart, RefineRequest, RefineThen, Refined,
+    SplatRefine,
+};
+pub use self::place::{BarButton, Menu, Role};
+pub use self::registry::HeadlessRegistry;
 pub use self::view::ViewSettings;
 
-/// A plugin that needs no window: one that adds file formats alone. The
+/// A plugin that needs no window: for now, one that adds file formats alone. The
 /// app takes it wherever it takes a `gw_plugin_api::Plugin`, which every
 /// headless plugin is.
 pub trait HeadlessPlugin {
@@ -40,6 +52,6 @@ pub trait HeadlessPlugin {
     /// Human-readable name shown in the UI. It may change between versions.
     fn name(&self) -> &str;
 
-    /// Adds the plugin's formats to `formats`.
-    fn register(&self, formats: &mut FileFormats);
+    /// Adds what the plugin has to `registry`.
+    fn register(&self, registry: &mut HeadlessRegistry);
 }

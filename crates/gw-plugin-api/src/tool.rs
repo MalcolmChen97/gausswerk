@@ -6,7 +6,8 @@ use gw_core::paint::{BlendCells, StampCells};
 use gw_core::{Document, Named};
 
 use crate::{
-    Answer, CommandAction, EditorContext, OverlayContext, RequestId, RunState, ToolContext, icons,
+    Answer, CommandAction, EditorContext, OverlayContext, RequestId, Role, RunState, ToolContext,
+    icons,
 };
 
 /// An interactive viewport tool, such as box selection or the move gizmo.
@@ -406,58 +407,5 @@ impl ToolKey {
         self.shortcuts
             .iter()
             .any(|s| s.logical_key == key && modifiers.matches_logically(s.modifiers))
-    }
-}
-
-/// What a tool or a command is for, by the user's task: the group its
-/// button is in on its rail (tools on one, commands on the other), in this
-/// order. The set is fixed; a tool or command picks one rather than getting
-/// a group of its own.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Role {
-    /// Picking splats and faces: the selection tools, Select by Attributes.
-    Select,
-    /// Moving, turning and bending what's there: the gizmo, the lattice,
-    /// aligning and levelling.
-    Transform,
-    /// Getting rid of what isn't wanted: crop volumes, Decimate, Fill
-    /// Holes.
-    CleanUp,
-    /// Changing the splats' colors, by hand or from the scene's light.
-    Color,
-    Measure,
-    /// Making a new layer, such as a mesh from splats or a primitive.
-    Create,
-    /// Pictures of the scene to show elsewhere: images and videos.
-    Output,
-    /// For what fits none of the others: shown only when something is in
-    /// it.
-    More,
-}
-
-impl Role {
-    pub const ALL: [Role; 8] = [
-        Self::Select,
-        Self::Transform,
-        Self::CleanUp,
-        Self::Color,
-        Self::Measure,
-        Self::Create,
-        Self::Output,
-        Self::More,
-    ];
-
-    /// Its name, as the command palette shows it.
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Select => "Select",
-            Self::Transform => "Transform",
-            Self::CleanUp => "Clean up",
-            Self::Color => "Color",
-            Self::Measure => "Measure",
-            Self::Create => "Create",
-            Self::Output => "Output",
-            Self::More => "More",
-        }
     }
 }

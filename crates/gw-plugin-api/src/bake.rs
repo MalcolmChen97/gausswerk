@@ -4,7 +4,7 @@
 use gw_core::SplatCloud;
 use gw_core::primitive::SplatStyle;
 
-use crate::{JobError, Progress, ViewCamera};
+use crate::{JobError, Progress, RefineRequest};
 
 /// What [`crate::ToolAction::BakeMesh`] bakes, and how. Build it from
 /// [`BakeRequest::new`] with the struct update syntax,
@@ -64,38 +64,6 @@ impl BakeFinish {
         Self {
             refine: Some(refine),
             ..self
-        }
-    }
-}
-
-/// How to train splats on the GPU against views, so that drawn together
-/// they look like what the views show: where splats overlap their colors
-/// and opacities settle, and edges and silhouettes sharpen. A
-/// [`BakeFinish`] asks for it after its `then`, against views of the mesh
-/// layer lit as the splats are baked (the job's message says how close the
-/// splats came, on the views held out of the training); a [`crate::RefinePart`]
-/// against views of other splats. `gw_plugin_kit::views` picks cameras.
-///
-/// Build it from [`RefineRequest::new`] with the struct update syntax,
-/// `RefineRequest { steps: 300, ..RefineRequest::new(cameras) }`, so that
-/// fields added later get their defaults.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RefineRequest {
-    /// Where the views are drawn from: perspective cameras, any number
-    /// (only the cameras are kept, so each step can have a fresh one).
-    /// Once there are 8, one in eight, at most 32, is held out of the
-    /// training, to measure the result on.
-    pub cameras: Vec<ViewCamera>,
-    /// Training steps, one view each.
-    pub steps: usize,
-}
-
-impl RefineRequest {
-    /// Views from `cameras`, and 600 steps.
-    pub fn new(cameras: Vec<ViewCamera>) -> Self {
-        Self {
-            cameras,
-            steps: 600,
         }
     }
 }

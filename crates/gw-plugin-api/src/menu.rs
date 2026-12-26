@@ -1,23 +1,7 @@
 //! Menu items: entries in the app's menus, their shortcuts and clipboard
 //! commands, and how they show in the selection bar.
 
-use crate::{EditorContext, Role, icons};
-
-/// The app menus that plugins add items to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Menu {
-    /// Opening and attaching things (after Open, Import and Environment map).
-    File,
-    /// Selecting, hiding, locking, deleting.
-    Edit,
-    /// How the scene is shown.
-    View,
-}
-
-impl Menu {
-    /// In the menu bar's order.
-    pub const ALL: [Menu; 3] = [Self::File, Self::Edit, Self::View];
-}
+use crate::{BarButton, EditorContext, Menu, Role, icons};
 
 /// An entry in one of the app's menus, and optionally a keyboard shortcut,
 /// such as Edit → Hide Selected (H). The app greys it out (and ignores its
@@ -170,32 +154,5 @@ impl ClipboardCommand {
             Self::Paste => egui::Key::V,
         };
         egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, key)
-    }
-}
-
-/// How a [`MenuItem`] shows in the selection bar
-/// ([`MenuAbout::selection_bar`]). Build it from [`BarButton::new`] with the
-/// struct update syntax, `BarButton { label: "Hide", ..BarButton::new(icon) }`,
-/// so that fields added later get their defaults.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct BarButton<'a> {
-    /// One of the [`icons`].
-    pub icon: &'a str,
-    /// Text after the icon. Empty: the icon alone, with the item's name as
-    /// its tooltip (as always).
-    pub label: &'a str,
-    /// Buttons go lowest first, those with the same order as their items
-    /// were registered.
-    pub order: i32,
-}
-
-impl<'a> BarButton<'a> {
-    /// `icon` alone, at order 0.
-    pub fn new(icon: &'a str) -> Self {
-        Self {
-            icon,
-            label: "",
-            order: 0,
-        }
     }
 }

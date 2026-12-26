@@ -52,26 +52,27 @@ pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 /// The part of the contract that needs no window.
 pub use gw_plugin_headless::{
-    FileFormat, FileFormats, HeadlessPlugin, MeshFormat, ProjectFormat, Resolver, Scene,
-    SceneCamera, SplatFile, SplatFormat, ViewSettings, WriteSeek, format_for, mesh_file_document,
-    mesh_file_edit, mesh_layer, splats_to_write,
+    BarButton, FileFormat, FileFormats, HandBack, HeadlessPlugin, HeadlessRegistry, JobError,
+    JobOutput, JobWork, Menu, MeshFormat, Message, ProjectFormat, RefinePart, RefineRequest,
+    RefineThen, Refined, Resolver, Role, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine,
+    ViewSettings, WriteSeek, format_for, mesh_file_document, mesh_file_edit, mesh_layer,
+    splats_to_write, views,
 };
 pub use serde;
 pub use serde_json;
 pub use transform_gizmo_egui;
 
-pub use self::bake::{BakeFinish, BakeLightRequest, BakeRequest, BakeThen, RefineRequest};
+pub use self::bake::{BakeFinish, BakeLightRequest, BakeRequest, BakeThen};
 pub use self::context::{
-    Busy, EditorContext, FaceTint, Message, Notice, OpenMode, OverlayContext, ToolAction,
-    ToolContext, ViewInfo,
+    Busy, EditorContext, FaceTint, Notice, OpenMode, OverlayContext, ToolAction, ToolContext,
+    ViewInfo,
 };
 pub use self::file::{FileSink, FileTarget};
 pub use self::job::{
-    FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
-    RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
+    FolderJob, FolderWork, Job, JobHandle, JobOutcome, ViewJob, ViewRequest, ViewSink, ViewStream,
     ViewWork, ViewsOnUi,
 };
-pub use self::menu::{BarButton, ClipboardCommand, Menu, MenuAbout, MenuItem};
+pub use self::menu::{ClipboardCommand, MenuAbout, MenuItem};
 pub use self::overlay::ScenePainter;
 pub use self::panel::{
     ActiveObject, AppliesTo, CommandAction, PICK_REACH, Panel, PanelAbout, PanelKind, RunState,
@@ -85,7 +86,7 @@ pub use self::request::{
 pub use self::settings::{
     CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
 };
-pub use self::tool::{Role, SharedOptions, StrokeResult, Tool, ToolAbout, ToolKey};
+pub use self::tool::{SharedOptions, StrokeResult, Tool, ToolAbout, ToolKey};
 pub use self::view::{CameraMove, StandardView};
 
 /// Adds the icon font to `fonts`, as a fallback for proportional text.
@@ -111,7 +112,7 @@ pub trait Plugin {
     fn register(&self, registry: &mut Registry);
 }
 
-/// A headless plugin is a plugin whose formats are all it registers.
+/// A headless plugin is a plugin that registers only what needs no window.
 impl<P: HeadlessPlugin> Plugin for P {
     fn id(&self) -> &str {
         HeadlessPlugin::id(self)
@@ -122,7 +123,7 @@ impl<P: HeadlessPlugin> Plugin for P {
     }
 
     fn register(&self, registry: &mut Registry) {
-        HeadlessPlugin::register(self, registry.file_formats_mut());
+        registry.register_headless(|headless| HeadlessPlugin::register(self, headless));
     }
 }
 

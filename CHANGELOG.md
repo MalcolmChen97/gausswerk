@@ -260,7 +260,7 @@ only.
 - **Breaking: the kit's `formats` module is in the API**: `FileFormats::of(registry)` is
   `registry.file_formats()`, `Reader` is `FileFormat`, and its lists are `Vec`s.
 - **`gw-plugin-headless`**, a crate with the part of the API that needs no window (the file
-  formats), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
+  formats, a job's output, where a refine's views look from), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
   `HeadlessPlugin` on it. `SplatFormat::suffix` is what names of files to write in it end in, where
   `gwcli` goes by the name.
 - **Breaking: the kit's `format_for` and `FileFormats::reader_for` take the file as an

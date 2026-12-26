@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::{
-    Asker, FileFormats, FrameHook, MenuItem, MeshFormat, Panel, Plugin, ProjectFormat, SplatFormat,
-    Tool,
+    Asker, FileFormats, FrameHook, HeadlessRegistry, MenuItem, MeshFormat, Panel, Plugin,
+    ProjectFormat, SplatFormat, Tool,
 };
 
 /// Everything the plugins registered.
@@ -179,9 +179,13 @@ impl Registry {
         &self.files
     }
 
-    /// For a [`crate::HeadlessPlugin`], which registers in these alone.
-    pub(crate) fn file_formats_mut(&mut self) -> &mut FileFormats {
-        &mut self.files
+    /// Adds what a [`crate::HeadlessPlugin`] registers with `register`, which
+    /// finds the formats registered before it there.
+    pub(crate) fn register_headless(&mut self, register: impl FnOnce(&mut HeadlessRegistry)) {
+        let mut headless = HeadlessRegistry::default();
+        headless.formats = std::mem::take(&mut self.files);
+        register(&mut headless);
+        self.files = headless.formats;
     }
 
     /// Adds a splat file format.

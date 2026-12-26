@@ -1,4 +1,4 @@
-//! Where a refine's training views look from ([`gw_plugin_api::RefineRequest`]):
+//! Where a refine's training views look from ([`crate::RefineRequest`]):
 //! all around what's trained ([`cameras_around`]), and closer in
 //! ([`cameras_closer`], keeping out of a [`Surface`] that stands in for
 //! what's trained: a mesh, or splats' centers).
@@ -9,11 +9,11 @@
 //! too hold them out. (Pinning splats to the surface stops the sinking, but
 //! then nothing narrows the silhouette, and training gains next to nothing.)
 
-use gw_plugin_api::glam::{Mat4, Vec3};
-use gw_plugin_api::gw_core::kdtree::{KdTree, Nearest};
-use gw_plugin_api::gw_core::mesh::MeshScene;
-use gw_plugin_api::gw_core::sampling::GOLDEN_ANGLE;
-use gw_plugin_api::gw_core::views::ViewCamera;
+use glam::{Mat4, Vec3};
+use gw_core::kdtree::{KdTree, Nearest};
+use gw_core::mesh::MeshScene;
+use gw_core::sampling::GOLDEN_ANGLE;
+use gw_core::views::ViewCamera;
 
 /// How long a refine trains, on views how large. Its `Default` is what
 /// Decimate and Splats from Mesh start at.
@@ -43,7 +43,7 @@ impl Default for RefineSettings {
 }
 
 /// The most views a refine holds out of its training
-/// ([`RefineRequest::cameras`](gw_plugin_api::RefineRequest::cameras)).
+/// ([`crate::RefineRequest::cameras`]).
 const HELD_OUT: usize = 32;
 
 /// How many views a refine of `steps` steps has from all around
@@ -376,8 +376,8 @@ fn random(a: u32, b: u32) -> [f32; 2] {
 mod tests {
     use std::sync::Arc;
 
-    use gw_plugin_api::gw_core::bake::surface_area;
-    use gw_plugin_api::gw_core::mesh::{Material, Mesh, Primitive};
+    use gw_core::bake::surface_area;
+    use gw_core::mesh::{Material, Mesh, Primitive};
 
     use super::*;
 

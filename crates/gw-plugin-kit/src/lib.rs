@@ -22,8 +22,9 @@ mod per_edit;
 mod picker;
 pub mod plane;
 mod slot;
-pub mod views;
 pub mod widgets;
+
+pub use gw_plugin_api::views;
 
 pub use self::active_layer::{active_mesh_layer, active_splat_layer};
 pub use self::per_edit::PerEdit;

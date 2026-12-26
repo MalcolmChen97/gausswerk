@@ -132,8 +132,8 @@ fn the_plugin_guide_covers_the_api() {
     // enums of plain values (`StandardView`).
     const ENUMS: [(&str, &str); 9] = [
         ("crates/gw-core/src/edit.rs", "Edit"),
-        ("crates/gw-plugin-api/src/tool.rs", "Role"),
-        ("crates/gw-plugin-api/src/menu.rs", "Menu"),
+        ("crates/gw-plugin-headless/src/place.rs", "Role"),
+        ("crates/gw-plugin-headless/src/place.rs", "Menu"),
         ("crates/gw-plugin-api/src/lib.rs", "AppEvent"),
         ("crates/gw-plugin-api/src/panel.rs", "PanelKind"),
         ("crates/gw-plugin-api/src/request.rs", "Request"),

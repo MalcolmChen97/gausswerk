@@ -19,8 +19,8 @@ use gw_io::Format;
 use gw_io::project::{Project, ProjectSave};
 use gw_plugin_headless::serde::{Deserialize, Serialize};
 use gw_plugin_headless::{
-    FileFormats, HeadlessPlugin, MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera,
-    SplatFile, SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
+    FileFormats, HeadlessPlugin, HeadlessRegistry, MeshFormat, ProjectFormat, Resolver, Scene,
+    SceneCamera, SplatFile, SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
 };
 
 /// The File Formats plugin.
@@ -41,8 +41,8 @@ impl HeadlessPlugin for FormatsPlugin {
         "File Formats"
     }
 
-    fn register(&self, formats: &mut FileFormats) {
-        register(formats);
+    fn register(&self, registry: &mut HeadlessRegistry) {
+        register(&mut registry.formats);
     }
 }
 

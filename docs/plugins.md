@@ -516,7 +516,7 @@ extension with another says what its files' names end in with `suffix`, as compr
 (`compressed.ply`).
 
 A plugin that adds only formats can be a `HeadlessPlugin`: the same as a `Plugin`, but
-`register` gets the `FileFormats` alone, and its crate depends on `gw-plugin-headless`, which has
+`register` gets a `HeadlessRegistry`, whose `formats` they're added to, and its crate depends on `gw-plugin-headless`, which has
 no egui. The app registers it as any other. The built-in formats are one, which is how
 `gwcli` has them too.
 
