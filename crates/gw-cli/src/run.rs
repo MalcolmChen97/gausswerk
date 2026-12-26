@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use crate::scene::{self, count};
-use crate::steps::{self, Options, Step, StepArgs};
+use crate::steps::{self, Step, StepArgs};
 
 /// What `{stem}` in the output path is replaced by.
 const STEM: &str = "{stem}";
@@ -28,10 +28,6 @@ pub(crate) struct RunArgs {
     /// Replace output files that already exist.
     #[arg(short, long)]
     force: bool,
-    /// How much color differences hold back --decimate merges: 0 merges by
-    /// shape alone, higher keeps color edges sharper.
-    #[arg(long, value_name = "WEIGHT", default_value_t = gw_op_decimate::DecimateSettings::default().color_detail)]
-    color_detail: f32,
     /// Print errors only.
     #[arg(short, long)]
     quiet: bool,
@@ -47,10 +43,6 @@ struct Job {
 
 pub(crate) fn run(args: &RunArgs, steps: Vec<Step>) -> Result<(), String> {
     let jobs = plan(args)?;
-    let options = Options {
-        color_detail: args.color_detail,
-        quiet: args.quiet,
-    };
     let log = |message: String| {
         if !args.quiet {
             eprintln!("{message}");
@@ -58,7 +50,7 @@ pub(crate) fn run(args: &RunArgs, steps: Vec<Step>) -> Result<(), String> {
     };
     let mut failed = 0;
     for job in &jobs {
-        if let Err(e) = run_job(job, &steps, &options, &log) {
+        if let Err(e) = run_job(job, &steps, args.quiet, &log) {
             eprintln!("error: {e}");
             failed += 1;
         }
@@ -116,12 +108,7 @@ fn plan(args: &RunArgs) -> Result<Vec<Job>, String> {
     Ok(jobs)
 }
 
-fn run_job(
-    job: &Job,
-    steps: &[Step],
-    options: &Options,
-    log: &impl Fn(String),
-) -> Result<(), String> {
+fn run_job(job: &Job, steps: &[Step], quiet: bool, log: &impl Fn(String)) -> Result<(), String> {
     let mut inputs = job.inputs.iter();
     let first = inputs.next().expect("a job has inputs");
     let (scene, time) = steps::timed(|| scene::read_for_edit(first));
@@ -144,7 +131,8 @@ fn run_job(
         ));
     }
     for step in steps {
-        let (message, time) = steps::timed(|| step.apply(&mut scene.document, options));
+        let (message, time) = steps::timed(|| step.apply(&mut scene.document, quiet));
+        let message = message?;
         log(format!("  {message} ({:.1} s)", time.as_secs_f32()));
     }
     let (note, time) = steps::timed(|| scene::write(scene, &job.output));

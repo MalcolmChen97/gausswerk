@@ -10,19 +10,24 @@ use glam::{EulerRot, Quat, Vec3};
 use gw_core::progress::Progress;
 use gw_core::scene_setup::SceneMove;
 use gw_core::{Document, Edit, History, Named, UpAxis};
-use gw_op_decimate::{Budget, DecimateSettings, DecimateSource};
+use gw_plugin_headless::{CommandInput, JobError, JobOutput, ReadyStep, Recipe, Run};
 
-use crate::scene;
+use crate::{plugins, scene};
 
 /// The steps' options. Each may be given several times; they run in the
 /// order they appear on the command line.
 #[derive(clap::Args)]
 #[command(next_help_heading = "Steps (run in the order given, each may repeat)")]
 pub(crate) struct StepArgs {
-    /// Merge splats down to a count (1000000, 1.5M, 250k) or a share of
-    /// them (50%). Splats only merge within their layer.
-    #[arg(long, value_name = "COUNT|SHARE%", value_parser = parse_budget)]
-    decimate: Vec<Budget>,
+    /// Run a command of the app's, by its id, with its values:
+    /// --command "decimate percent=25 refine=false". It works on the
+    /// selection or the active layer, as in the app. `gwcli commands` lists
+    /// them. A list goes in JSON: 'name {"values": [..]}'.
+    #[arg(long, value_name = "NAME [KEY=VALUE..]", value_parser = plugins::command_step)]
+    command: Vec<Recipe>,
+    /// Run the commands in a recipe file (JSON), one after another.
+    #[arg(long, value_name = "FILE", value_parser = plugins::recipe_file)]
+    recipe: Vec<Recipe>,
     /// Drop view-dependent color above this SH band (0 keeps base colors only).
     #[arg(long, value_name = "BAND", value_parser = clap::value_parser!(u8).range(0..=3))]
     sh: Vec<u8>,
@@ -47,9 +52,10 @@ pub(crate) struct StepArgs {
     center: Vec<bool>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Step {
-    Decimate(Budget),
+    /// Commands, checked by [`plugins`].
+    Commands(Recipe),
     Sh(u8),
     Translate(Vec3),
     Rotate(Vec3),
@@ -71,10 +77,9 @@ impl StepArgs {
                 steps.extend(indices.zip(values));
             }
         };
-        add(
-            "decimate",
-            self.decimate.iter().map(|&b| Step::Decimate(b)).collect(),
-        );
+        let commands = |recipes: &[Recipe]| recipes.iter().cloned().map(Step::Commands).collect();
+        add("command", commands(&self.command));
+        add("recipe", commands(&self.recipe));
         add("sh", self.sh.iter().map(|&b| Step::Sh(b)).collect());
         add(
             "translate",
@@ -95,17 +100,19 @@ impl StepArgs {
     }
 }
 
-/// Settings that steps share, from options outside the steps.
-pub(crate) struct Options {
-    pub color_detail: f32,
-    pub quiet: bool,
-}
-
 impl Step {
     /// Applies the step to `doc`, returning what it did, for the log.
-    pub(crate) fn apply(&self, doc: &mut Document, options: &Options) -> String {
-        match *self {
-            Self::Decimate(budget) => decimate(doc, budget, options),
+    /// `quiet`: without showing progress.
+    pub(crate) fn apply(&self, doc: &mut Document, quiet: bool) -> Result<String, String> {
+        Ok(match *self {
+            Self::Commands(ref recipe) => {
+                let done: Result<Vec<_>, _> = recipe
+                    .ready(&plugins::registry().commands)?
+                    .iter()
+                    .map(|step| run_command(doc, step, quiet))
+                    .collect();
+                done?.join("\n  ")
+            }
             Self::Sh(band) => {
                 for layer in 0..doc.layers().len() {
                     let l = &doc.layers()[layer];
@@ -168,7 +175,7 @@ impl Step {
                 }
                 None => "nothing to center".into(),
             },
-        }
+        })
     }
 }
 
@@ -195,29 +202,43 @@ fn move_scene(doc: &mut Document, scene_move: SceneMove) {
     apply(doc, "Move Scene", Edit::MoveScene { scene_move });
 }
 
-fn decimate(doc: &mut Document, budget: Budget, options: &Options) -> String {
-    let Some(source) = DecimateSource::gather(doc) else {
-        return "no splats to decimate".into();
-    };
-    let settings = DecimateSettings {
-        budget,
-        color_detail: options.color_detail,
-    };
-    let result = with_progress("decimating", options.quiet, |progress| {
-        source.decimate(&settings, progress)
-    });
-    // Nothing cancels `progress`.
-    let command = result.expect("decimation was cancelled");
-    let (before, after) = (command.decimated(), command.kept());
-    if before == after {
-        return format!("{} splats already within the budget", scene::count(before));
+/// Runs a command on `doc` as the app would, or says why it was left out.
+fn run_command(doc: &mut Document, step: &ReadyStep, quiet: bool) -> Result<String, String> {
+    let label = step.command.about().name.to_owned();
+    let failed = |e: String| format!("{label}: {e}");
+    let input = CommandInput::new(doc);
+    if let Some(why_not) = step.command.check(&input, &step.values).why_not {
+        return Ok(format!("{label} skipped: {why_not}"));
     }
-    apply(doc, "Decimate", command.edit());
-    format!(
-        "decimated {} splats to {}",
-        scene::count(before),
-        scene::count(after)
-    )
+    let run = step
+        .command
+        .run(&input, &step.values)
+        .map_err(|e| failed(e.to_string()))?;
+    let output = match run {
+        Run::Edit(name, edit) => JobOutput::edit(name, *edit),
+        Run::Job(work) => match with_progress(&label, quiet, work) {
+            Ok(output) => output,
+            Err(JobError::Failed(e)) => return Err(failed(e.to_string())),
+            Err(JobError::Cancelled) => return Err(failed("cancelled".into())),
+        },
+    };
+    if output.refine.is_some() {
+        return Err(failed("it needs the GPU, which gwcli can't use".into()));
+    }
+    if let Some((name, edit)) = output.edit {
+        let named = Named::new(name, edit, doc);
+        History::default()
+            .apply(doc, named)
+            .map_err(|e| failed(e.to_string()))?;
+    }
+    let message = match output.message {
+        message if message.is_empty() => label,
+        message => format!("{label}: {message}"),
+    };
+    Ok(match output.warning {
+        Some(warning) => format!("{message} ({warning})"),
+        None => message,
+    })
 }
 
 /// Runs `work`, showing its progress on the terminal (unless `quiet`, or
@@ -264,31 +285,6 @@ fn axis_name(axis: UpAxis) -> &'static str {
         UpAxis::PosZ => "+Z",
         UpAxis::NegZ => "−Z",
     }
-}
-
-fn parse_budget(s: &str) -> Result<Budget, String> {
-    let s: String = s.chars().filter(|c| !matches!(c, '_' | ',')).collect();
-    if let Some(share) = s.strip_suffix('%') {
-        let share: f32 = share
-            .parse()
-            .map_err(|_| format!("not a percentage: {s}"))?;
-        if !(0.0..=100.0).contains(&share) {
-            return Err("a share is between 0% and 100%".into());
-        }
-        return Ok(Budget::Share(share / 100.0));
-    }
-    let (number, factor) = match s.char_indices().last() {
-        Some((i, 'k' | 'K')) => (&s[..i], 1e3),
-        Some((i, 'm' | 'M')) => (&s[..i], 1e6),
-        _ => (s.as_str(), 1.0),
-    };
-    let count: f64 = number
-        .parse()
-        .map_err(|_| format!("expected a count (1000000, 1.5M, 250k) or a share (50%), not {s}"))?;
-    if count < 1.0 {
-        return Err("keep at least one splat".into());
-    }
-    Ok(Budget::Count((count * factor).round() as usize))
 }
 
 fn parse_vec3(s: &str) -> Result<Vec3, String> {
@@ -356,8 +352,8 @@ mod tests {
             "--sh",
             "1",
             "--center",
-            "--decimate",
-            "50%",
+            "--command",
+            "decimate percent=50 refine=false",
             "--translate=-1,0,2",
             "--sh",
             "0",
@@ -370,7 +366,7 @@ mod tests {
             [
                 Step::Sh(1),
                 Step::Center,
-                Step::Decimate(Budget::Share(0.5)),
+                Step::Commands(plugins::command_step("decimate percent=50 refine=false").unwrap()),
                 Step::Translate(Vec3::new(-1.0, 0.0, 2.0)),
                 Step::Sh(0),
                 Step::Up(UpAxis::NegY, UpAxis::PosZ),
@@ -379,16 +375,54 @@ mod tests {
         );
     }
 
+    /// Selecting, hiding what isn't and decimating what's left, as a recipe
+    /// and as commands of its own: the same document.
     #[test]
-    fn budgets_take_counts_suffixes_and_shares() {
-        assert_eq!(parse_budget("1000000"), Ok(Budget::Count(1_000_000)));
-        assert_eq!(parse_budget("1_000_000"), Ok(Budget::Count(1_000_000)));
-        assert_eq!(parse_budget("1.5M"), Ok(Budget::Count(1_500_000)));
-        assert_eq!(parse_budget("250k"), Ok(Budget::Count(250_000)));
-        assert_eq!(parse_budget("25%"), Ok(Budget::Share(0.25)));
-        assert!(parse_budget("150%").is_err());
-        assert!(parse_budget("0").is_err());
-        assert!(parse_budget("lots").is_err());
+    fn a_recipe_does_what_its_commands_do() {
+        let document = || {
+            let mut cloud = gw_core::SplatCloud::with_capacity(200, 0);
+            for k in 0..200 {
+                cloud.positions.push([k as f32 * 0.01, 0.0, 0.0]);
+                cloud.scales.push([0.05f32.ln(); 3]);
+                cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+                cloud.opacities.push(2.0);
+                cloud.sh_dc.push([0.0; 3]);
+            }
+            Document::new(cloud, "row")
+        };
+        let run = |steps: &[Step]| {
+            let mut doc = document();
+            let done: Vec<_> = steps
+                .iter()
+                .map(|s| s.apply(&mut doc, true).expect("runs"))
+                .collect();
+            (doc, done)
+        };
+        let path = std::env::temp_dir().join(format!("gwcli-recipe-{}.json", std::process::id()));
+        let text = r#"{"recipe": 1, "steps": [
+            {"command": "gausswerk.edit-menu/select-all"},
+            {"command": "gausswerk.decimate/decimate", "with": {"percent": 25, "refine": false}},
+            {"command": "gausswerk.edit-menu/select-none"},
+            {"command": "gausswerk.edit-menu/hide-selected"}
+        ]}"#;
+        std::fs::write(&path, text).unwrap();
+        let recipe = parse(&["--recipe", path.to_str().unwrap()]);
+        std::fs::remove_file(&path).unwrap();
+        let (doc, _) = run(&recipe);
+        assert_eq!(doc.live_count(), 50);
+        let (other, done) = run(&parse(&[
+            "--command",
+            "select-all",
+            "--command",
+            "decimate percent=25 refine=false",
+            "--command",
+            "select-none",
+            "--command",
+            "hide-selected",
+        ]));
+        assert_eq!(doc.splats(), other.splats());
+        assert_eq!(doc.states(), other.states());
+        assert!(done[3].contains("skipped: Select some"), "{done:?}");
     }
 
     #[test]

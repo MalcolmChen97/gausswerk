@@ -79,7 +79,8 @@ one reload.
 
 ```sh
 gwcli info scan.ply
-gwcli run scan.ply --decimate 1M --sh 1 -o scan.sog
+gwcli run scan.ply --command "decimate keep=count count=1M refine=false" --sh 1 -o scan.sog
+gwcli commands      # what --command and recipe files take
 gwcli --help
 ```
 

@@ -1,10 +1,10 @@
 //! `gwcli`: Gausswerk without a window. Inspects, converts and processes
-//! splat files and projects with the code the app uses (`gw-core`, `gw-io`),
+//! splat files and projects with the code and plugins the app uses,
 //! for scripts and batches.
 //!
 //! ```sh
 //! gwcli info scan.ply
-//! gwcli run scan.ply --decimate 1M --sh 1 -o scan_web.sog
+//! gwcli run scan.ply --command "decimate percent=25 refine=false" --sh 1 -o scan_web.sog
 //! gwcli run "scans/*.ply" --up=-y:+z -o "out/{stem}.spz"
 //! ```
 
@@ -13,6 +13,7 @@
 #![warn(clippy::excessive_nesting)]
 
 mod info;
+mod plugins;
 mod run;
 mod scene;
 mod steps;
@@ -29,17 +30,19 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 )]
 struct Cli {
     #[command(subcommand)]
-    command: Commands,
+    action: Action,
 }
 
 #[derive(Subcommand)]
-enum Commands {
+enum Action {
     /// Print what files hold: splat counts, SH bands, bounds, layers.
     Info(info::InfoArgs),
     /// Read files, apply steps in the order given and write the result.
     /// With no steps, converts between formats.
     #[command(visible_alias = "convert")]
-    Run(run::RunArgs),
+    Run(Box<run::RunArgs>),
+    /// List the commands `run --command` and recipes take, with their parameters.
+    Commands,
 }
 
 fn main() -> ExitCode {
@@ -47,9 +50,13 @@ fn main() -> ExitCode {
     // (see `steps::StepArgs::ordered`), so they're kept beside the struct.
     let matches = Cli::command().get_matches();
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
-    let result = match &cli.command {
-        Commands::Info(args) => info::run(args),
-        Commands::Run(args) => {
+    let result = match &cli.action {
+        Action::Info(args) => info::run(args),
+        Action::Commands => {
+            plugins::list();
+            Ok(())
+        }
+        Action::Run(args) => {
             let (_, run_matches) = matches.subcommand().expect("clap requires a subcommand");
             run::run(args, args.steps.ordered(run_matches))
         }

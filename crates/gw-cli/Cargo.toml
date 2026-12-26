@@ -13,7 +13,8 @@ path = "src/main.rs"
 [dependencies]
 gw-core.workspace = true
 gw-io.workspace = true
-gw-op-decimate.workspace = true
+gw-plugin-decimate = { path = "../plugins/decimate" }
+gw-plugin-edit-menu = { path = "../plugins/edit-menu" }
 gw-plugin-formats = { path = "../plugins/formats" }
 gw-plugin-headless.workspace = true
 glam.workspace = true

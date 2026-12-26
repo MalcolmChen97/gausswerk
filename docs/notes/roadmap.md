@@ -157,7 +157,7 @@ Docs: `docs/plugins.md`.
 - Refine: the trainer projects as plain 3DGS, without the Mip filter, so the views of
   the original are drawn without it too: a scene viewed with the filter on is fitted to
   a slightly different look than it shows.
-- Refine: gwcli's `decimate` merges only (the training is on the GPU, in the app).
+- Refine: gwcli runs Decimate with `refine=false` only (the training is on the GPU, in the app).
 - Refine: the capture's cameras are drawn at their photo's size (up to View size), not
   at a size tied to the splats', and every one that sees enough of the splats is used,
   however many there are beside the steps.
