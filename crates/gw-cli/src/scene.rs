@@ -11,8 +11,8 @@ use gw_core::{
     SplatState, Touch, Trs,
 };
 use gw_plugin_headless::{
-    FileFormat, FileFormats, HeadlessPlugin, HeadlessRegistry, SceneCamera, ViewSettings,
-    mesh_file_document, splats_to_write,
+    FileFormat, FileFormats, HeadlessRegistry, SceneCamera, ViewSettings, mesh_file_document,
+    splats_to_write,
 };
 
 /// A file read into a document.
@@ -33,7 +33,7 @@ pub(crate) struct Scene {
 /// `gwcli` can't load the others.
 fn formats() -> FileFormats {
     let mut registry = HeadlessRegistry::default();
-    gw_plugin_formats::plugin().register(&mut registry);
+    registry.add(&gw_plugin_formats::plugin());
     registry.formats
 }
 

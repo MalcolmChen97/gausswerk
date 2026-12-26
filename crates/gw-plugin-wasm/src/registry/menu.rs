@@ -1,6 +1,7 @@
 //! The menu items a plugin adds: what's kept of each, and the `menu-item`
 //! handle that sets it up.
 
+use gw_plugin_api::names::shortcut_named;
 use gw_plugin_api::{ClipboardCommand, Menu, Role, egui};
 
 use super::{Keywords, MenuItemHandle, named, role_named};
@@ -9,7 +10,6 @@ use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
 use crate::manifest::check_item_id;
 use crate::settings::view;
-use crate::tool::keys::shortcut_named;
 
 /// The longest name of a group or a submenu, in characters.
 const MAX_GROUP: usize = 100;
@@ -230,7 +230,7 @@ impl HostMenuItem for State {
     }
 
     fn set_icon(&mut self, item: Resource<MenuItemHandle>, icon: String) -> HostResult {
-        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
+        let Some(icon) = gw_plugin_api::names::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         let spec = self.registry.menu_spec(&item)?;

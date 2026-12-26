@@ -202,6 +202,7 @@ when the API only grows:
 | `Tool` | A viewport tool on the tools rail: it owns the left mouse button while active | `probe_tool.rs` |
 | `Panel` | A page, a section of the active object, or a command: its `kind` | `thin_out_panel.rs`, `notes_panel.rs`, `height_panel.rs` |
 | `MenuItem` | A one-shot command in a menu, with an optional shortcut | `halve_menu_item.rs` |
+| `Command` | An operation on the document with parameters, which menus, `gwcli` and recipes run | `crates/plugins/decimate` |
 | `SplatFormat`, `MeshFormat` | A file format to open, import and save | `xyz_format.rs`, `off_format.rs` |
 | `ProjectFormat` | A whole scene: layers, camera, view, lighting, environment map | `xyz_scene_format.rs` |
 | `FrameHook` | Work done every frame, outside tools, panels and menu items | `gw-plugin-wasm`'s `answer.rs` |
@@ -435,7 +436,8 @@ one. Only the first such section of the object shows its bar.
 A `MenuItem`'s `MenuAbout` has a `name`, a `menu` (`Menu::File`, `Edit` or `View`), a
 `group` and optionally a `shortcut` and `description`. `enabled` greys it out, and its
 `why_disabled` should then
-say what it waits for ("Select some splats first."). `run` runs it. Besides plain items:
+say what it waits for ("Select some splats first."), or `why_not` where that depends on the
+document. `run` runs it. Besides plain items:
 
 - **Clipboard**: Ctrl+C/X/V reach egui as events, not keys, so an item answers one through
   `clipboard` (`crates/plugins/clipboard`).
@@ -452,8 +454,40 @@ say what it waits for ("Select some splats first."). `run` runs it. Besides plai
   for a step of the role's task done in one click (Crop, in Clean up, adds a crop volume and
   makes it the active object, whose section and handles do the rest).
 
-The built-in Edit and View menus are menu items too (`crates/plugins/edit-menu`, and
-`plugins/view-menu`, a sandboxed one).
+The built-in View menu's are menu items too (`plugins/view-menu`, a sandboxed plugin); the Edit
+menu's are commands (`crates/plugins/edit-menu`), below.
+
+### Commands
+
+A `Command` is something done to a document that needs no window, such as Decimate or Hide
+Selected: data and a function, which draws nothing. `registry.register_command(command)` adds it,
+the app makes a menu item or a panel of it, and `gwcli` and recipe files run it by its id. Prefer
+one to a `MenuItem` or a command `Panel` where nothing has to be drawn that its parameters
+don't say. It implements:
+
+- `about`, a `CommandAbout`: its `id`, `name` and place (`CommandPlace::Menu` with the menu and
+  the group in it, `Panel` with its role, or `Own` when its plugin has a panel of its own for
+  it), and what a `MenuAbout` has. Icons and keys are given by name (`"arrows-in"`,
+  `"shift+h"`): those of `gw_plugin_api::names`.
+- `params` and `defaults`: each `Param` has an id, a name, a hint and a `ParamKind` (`Switch`,
+  `Number`, `Count`, `Choice`, `Color`, `Point`, `List`), may be `advanced`, and may have an effect
+  only `when` another has some value. The defaults are usually a settings struct's, through
+  `to_values(&Settings::default())`; `command_problems(&command)`, in a test, finds where the two
+  disagree.
+- `check`: a `Check` with why it can't run now, if it can't, and in a line what it would make.
+- `run`: makes a `Run`, an edit or a job, from a `CommandInput` (the document, its active
+  layer and its counts) and the values, which are all there and checked:
+  `from_values::<Settings>(values)` reads them back.
+- `without_gpu`, for one that trains splats (`JobOutput::refine`): what to give it to do without,
+  as `gwcli` has no GPU.
+
+It gets no editor context: what only a window knows, such as the point the view orbits, is a
+parameter.
+
+A `Recipe` is a file of commands to run one after another:
+`{"recipe": 1, "steps": [{"command": "gausswerk.decimate/decimate", "with": {"percent": 25}}]}`.
+All of it is checked before the first step runs, so a misspelled parameter or a value out of
+its range changes nothing.
 
 ### Frame hooks
 
@@ -515,8 +549,9 @@ use too, on the `registry.file_formats()` it's registered in). So a mesh format 
 extension with another says what its files' names end in with `suffix`, as compressed PLY does
 (`compressed.ply`).
 
-A plugin that adds only formats can be a `HeadlessPlugin`: the same as a `Plugin`, but
-`register` gets a `HeadlessRegistry`, whose `formats` they're added to, and its crate depends on `gw-plugin-headless`, which has
+A plugin that adds only formats and commands can be a `HeadlessPlugin`: the same as a `Plugin`,
+but `register` gets a `HeadlessRegistry` (`registry.formats.register_format(..)`,
+`registry.register_command(..)`), and its crate depends on `gw-plugin-headless`, which has
 no egui. The app registers it as any other. The built-in formats are one, which is how
 `gwcli` has them too.
 

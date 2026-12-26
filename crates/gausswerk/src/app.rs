@@ -27,6 +27,7 @@ mod palette;
 mod persisted;
 mod pickers;
 mod picking;
+pub(crate) mod plugin_commands;
 pub(crate) mod plugins;
 mod preferences;
 mod project;

@@ -434,10 +434,13 @@ impl GausswerkApp {
             }
             .keywords(item.about().keywords);
             if !enabled {
-                let why = Some(item.about().why_disabled)
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or(if has_doc { "Not available now" } else { NO_DOC });
-                entry = entry.enabled(false, why);
+                let why = match &editor {
+                    Some(editor) if editor.can_edit() => item.why_not(editor),
+                    _ => None,
+                };
+                let hint = Some(item.about().why_disabled).filter(|s| !s.is_empty());
+                let none = if has_doc { "Not available now" } else { NO_DOC };
+                entry = entry.enabled(false, why.as_deref().or(hint).unwrap_or(none));
             }
             out.push(entry);
         }

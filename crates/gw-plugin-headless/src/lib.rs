@@ -1,6 +1,6 @@
-//! The part of the plugin contract that needs no window: the file formats,
-//! which of them reads or writes a file, what goes between a file and a
-//! document's layers, and what background work ends with. The app has it through `gw-plugin-api`, which
+//! The part of the plugin contract that needs no window: the file formats
+//! and which of them reads or writes a file, and commands with their
+//! parameters, which recipes run. The app has it through `gw-plugin-api`, which
 //! re-exports it; `gwcli` builds on it alone.
 //!
 //! A plugin that only adds such things is a [`HeadlessPlugin`], on this crate
@@ -11,12 +11,15 @@
 // the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
 #![warn(clippy::excessive_nesting)]
 
+mod command;
 mod format;
 mod formats;
 mod layers;
 mod message;
 mod output;
+mod param;
 mod place;
+mod recipe;
 mod registry;
 mod view;
 pub mod views;
@@ -28,6 +31,10 @@ pub use gw_core;
 pub use serde;
 pub use serde_json;
 
+pub use self::command::{
+    Check, Command, CommandAbout, CommandInput, CommandPlace, Commands, Run, command_problems,
+    command_values, saved_values,
+};
 pub use self::format::{
     MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera, SplatFile, SplatFormat, WriteSeek,
 };
@@ -38,12 +45,17 @@ pub use self::output::{
     HandBack, JobError, JobOutput, JobWork, RefinePart, RefineRequest, RefineThen, Refined,
     SplatRefine,
 };
+pub use self::param::{
+    Param, ParamChoice, ParamKind, ParamRange, ParamValues, When, from_values, has_effect,
+    to_values, values_from_text,
+};
 pub use self::place::{BarButton, Menu, Role};
+pub use self::recipe::{ReadyStep, Recipe, RecipeStep};
 pub use self::registry::HeadlessRegistry;
 pub use self::view::ViewSettings;
 
-/// A plugin that needs no window: for now, one that adds file formats alone. The
-/// app takes it wherever it takes a `gw_plugin_api::Plugin`, which every
+/// A plugin that needs no window: one of file formats and commands. The app
+/// takes it wherever it takes a `gw_plugin_api::Plugin`, which every
 /// headless plugin is.
 pub trait HeadlessPlugin {
     /// What it's known by, as `author.plugin`: see `gw_plugin_api::Plugin::id`.

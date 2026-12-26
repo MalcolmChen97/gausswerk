@@ -1,6 +1,6 @@
 [package]
 name = "gw-plugin-headless"
-description = "The part of Gausswerk's plugin contract that needs no window: file formats, and what background work makes"
+description = "The part of Gausswerk's plugin contract that needs no window: file formats and commands"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

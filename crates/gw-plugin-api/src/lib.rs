@@ -29,6 +29,7 @@ mod context;
 mod file;
 mod job;
 mod menu;
+pub mod names;
 pub mod overlay;
 mod panel;
 mod picked;
@@ -52,11 +53,13 @@ pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
 /// The part of the contract that needs no window.
 pub use gw_plugin_headless::{
-    BarButton, FileFormat, FileFormats, HandBack, HeadlessPlugin, HeadlessRegistry, JobError,
-    JobOutput, JobWork, Menu, MeshFormat, Message, ProjectFormat, RefinePart, RefineRequest,
-    RefineThen, Refined, Resolver, Role, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine,
-    ViewSettings, WriteSeek, format_for, mesh_file_document, mesh_file_edit, mesh_layer,
-    splats_to_write, views,
+    BarButton, Check, Command, CommandAbout, CommandInput, CommandPlace, Commands, FileFormat,
+    FileFormats, HandBack, HeadlessPlugin, HeadlessRegistry, JobError, JobOutput, JobWork, Menu,
+    MeshFormat, Message, Param, ParamChoice, ParamKind, ParamRange, ParamValues, ProjectFormat,
+    ReadyStep, Recipe, RecipeStep, RefinePart, RefineRequest, RefineThen, Refined, Resolver, Role,
+    Run, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine, ViewSettings, When, WriteSeek,
+    command_problems, command_values, format_for, from_values, has_effect, mesh_file_document,
+    mesh_file_edit, mesh_layer, saved_values, splats_to_write, to_values, values_from_text, views,
 };
 pub use serde;
 pub use serde_json;
@@ -123,7 +126,7 @@ impl<P: HeadlessPlugin> Plugin for P {
     }
 
     fn register(&self, registry: &mut Registry) {
-        registry.register_headless(|headless| HeadlessPlugin::register(self, headless));
+        registry.headless_mut().add(self);
     }
 }
 

@@ -22,6 +22,13 @@ pub trait MenuItem {
         ctx.can_edit()
     }
 
+    /// Why it can't run now, where that depends on the document: shown while
+    /// it isn't [`Self::enabled`], in place of [`MenuAbout::why_disabled`].
+    /// `None` by default.
+    fn why_not(&self, _ctx: &EditorContext<'_>) -> Option<String> {
+        None
+    }
+
     /// Runs it: clicked, or its shortcut pressed.
     fn run(&mut self, ctx: &mut EditorContext<'_>);
     /// Called at the start of every frame, before anything asks for its

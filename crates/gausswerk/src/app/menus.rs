@@ -90,9 +90,11 @@ pub(super) fn why_disabled(item: &dyn MenuItem, editor: Option<&EditorContext<'_
         Some(editor) => editor
             .why_no_edit()
             .or_else(|| {
-                Some(item.about().why_disabled)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_owned)
+                item.why_not(editor).or_else(|| {
+                    Some(item.about().why_disabled)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                })
             })
             .unwrap_or_else(|| "Not available now.".into()),
     }

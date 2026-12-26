@@ -5,8 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::{
-    Asker, FileFormats, FrameHook, HeadlessRegistry, MenuItem, MeshFormat, Panel, Plugin,
-    ProjectFormat, SplatFormat, Tool,
+    Asker, Command, Commands, FileFormats, FrameHook, HeadlessRegistry, MenuItem, MeshFormat,
+    Panel, Plugin, ProjectFormat, SplatFormat, Tool,
 };
 
 /// Everything the plugins registered.
@@ -19,7 +19,9 @@ pub struct Registry {
     panels: Vec<Box<dyn Panel>>,
     menu_items: Vec<Box<dyn MenuItem>>,
     frame_hooks: Vec<Box<dyn FrameHook>>,
-    files: FileFormats,
+    headless: HeadlessRegistry,
+    /// The id of the plugin registering now, which its commands' start with.
+    registering: String,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -115,10 +117,11 @@ impl Registry {
             self.panels.len(),
             self.menu_items.len(),
             self.frame_hooks.len(),
-            self.files.splats.len(),
-            self.files.meshes.len(),
-            self.files.projects.len(),
+            self.headless.formats.splats.len(),
+            self.headless.formats.meshes.len(),
+            self.headless.formats.projects.len(),
         );
+        self.registering = plugin.id().into();
         plugin.register(self);
         let key = PluginKey(self.next_key);
         self.next_key += 1;
@@ -129,9 +132,9 @@ impl Registry {
             panels: start.1..self.panels.len(),
             menu_items: start.2..self.menu_items.len(),
             frame_hooks: start.3..self.frame_hooks.len(),
-            formats: start.4..self.files.splats.len(),
-            mesh_formats: start.5..self.files.meshes.len(),
-            project_formats: start.6..self.files.projects.len(),
+            formats: start.4..self.headless.formats.splats.len(),
+            mesh_formats: start.5..self.headless.formats.meshes.len(),
+            project_formats: start.6..self.headless.formats.projects.len(),
         });
         key
     }
@@ -144,13 +147,20 @@ impl Registry {
     pub fn unregister(&mut self, key: PluginKey) -> Option<Unregistered> {
         let k = self.plugins.iter().position(|p| p.key == key)?;
         let gone = self.plugins.remove(k);
+        self.headless.commands.remove(gone.plugin.id());
         self.tools.drain(gone.tools.clone());
         self.panels.drain(gone.panels.clone());
         self.menu_items.drain(gone.menu_items.clone());
         self.frame_hooks.drain(gone.frame_hooks.clone());
-        self.files.splats.drain(gone.formats.clone());
-        self.files.meshes.drain(gone.mesh_formats.clone());
-        self.files.projects.drain(gone.project_formats.clone());
+        self.headless.formats.splats.drain(gone.formats.clone());
+        self.headless
+            .formats
+            .meshes
+            .drain(gone.mesh_formats.clone());
+        self.headless
+            .formats
+            .projects
+            .drain(gone.project_formats.clone());
         let down = |range: &mut Range<usize>, by: &Range<usize>| {
             if range.start >= by.end {
                 *range = range.start - by.len()..range.end - by.len();
@@ -176,48 +186,57 @@ impl Registry {
     /// Every registered format, and which of them reads a file
     /// ([`FileFormats::reader_for`]).
     pub fn file_formats(&self) -> &FileFormats {
-        &self.files
+        &self.headless.formats
     }
 
-    /// Adds what a [`crate::HeadlessPlugin`] registers with `register`, which
-    /// finds the formats registered before it there.
-    pub(crate) fn register_headless(&mut self, register: impl FnOnce(&mut HeadlessRegistry)) {
-        let mut headless = HeadlessRegistry::default();
-        headless.formats = std::mem::take(&mut self.files);
-        register(&mut headless);
-        self.files = headless.formats;
+    /// Adds a command, which the app shows where its
+    /// [`crate::CommandAbout::place`] says.
+    pub fn register_command(&mut self, command: impl Command + 'static) {
+        self.headless
+            .commands
+            .add(&self.registering, Arc::new(command));
+    }
+
+    /// The registered commands, by their full ids.
+    pub fn commands(&self) -> &Commands {
+        &self.headless.commands
+    }
+
+    /// For a [`crate::HeadlessPlugin`], which registers in this alone.
+    pub(crate) fn headless_mut(&mut self) -> &mut HeadlessRegistry {
+        &mut self.headless
     }
 
     /// Adds a splat file format.
     pub fn register_format(&mut self, format: impl SplatFormat + 'static) {
-        self.files.register_format(format);
+        self.headless.formats.register_format(format);
     }
 
     /// The registered splat formats, in registration order (which also
     /// decides which reads a file that several recognize).
     pub fn formats(&self) -> &[Arc<dyn SplatFormat>] {
-        &self.files.splats
+        &self.headless.formats.splats
     }
 
     /// Adds a mesh file format.
     pub fn register_mesh_format(&mut self, format: impl MeshFormat + 'static) {
-        self.files.register_mesh_format(format);
+        self.headless.formats.register_mesh_format(format);
     }
 
     /// The registered mesh formats, in registration order; see
     /// [`FileFormats::reader_for`] for which reads a file.
     pub fn mesh_formats(&self) -> &[Arc<dyn MeshFormat>] {
-        &self.files.meshes
+        &self.headless.formats.meshes
     }
 
     /// Adds a project (whole scene) file format.
     pub fn register_project_format(&mut self, format: impl ProjectFormat + 'static) {
-        self.files.register_project_format(format);
+        self.headless.formats.register_project_format(format);
     }
 
     /// The registered project formats, in registration order.
     pub fn project_formats(&self) -> &[Arc<dyn ProjectFormat>] {
-        &self.files.projects
+        &self.headless.formats.projects
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -250,16 +269,16 @@ impl Registry {
                 .iter()
                 .map(|m| m.about().name)
                 .collect(),
-            formats: self.files.splats[p.formats.clone()]
+            formats: self.headless.formats.splats[p.formats.clone()]
                 .iter()
                 .map(|f| f.name())
                 .chain(
-                    self.files.meshes[p.mesh_formats.clone()]
+                    self.headless.formats.meshes[p.mesh_formats.clone()]
                         .iter()
                         .map(|f| f.name()),
                 )
                 .chain(
-                    self.files.projects[p.project_formats.clone()]
+                    self.headless.formats.projects[p.project_formats.clone()]
                         .iter()
                         .map(|f| f.name()),
                 )

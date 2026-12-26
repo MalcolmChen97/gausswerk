@@ -65,7 +65,11 @@ fn plugins() {
             )
             .unwrap();
         } else {
-            writeln!(crates, "    registry.register(gw_plugin_{name}::plugin());").unwrap();
+            writeln!(
+                crates,
+                "    registry.register(super::plugin_commands::Shown(gw_plugin_{name}::plugin()));"
+            )
+            .unwrap();
         }
     }
     let param = if crates.is_empty() {

@@ -52,7 +52,7 @@ flowchart TD
 | `gausswerk` | The app: its window, panels and viewport, on the desktop and the web. |
 | `plugins/*` | The built-in tools, panels, menu items and formats, a crate each. |
 | `gw-plugin-api` | The contract: the traits a plugin implements and what it can ask of the app. |
-| `gw-plugin-headless` | The part of the contract that needs no window, file formats, for `gwcli` too. |
+| `gw-plugin-headless` | The part of the contract that needs no window, file formats and commands, for `gwcli` too. |
 | `gw-plugin-kit` | Helpers on top of the API: widgets, surface pickers, gizmos, overlays. |
 | `gw-plugin-wasm` | Runs sandboxed plugins: WebAssembly components loaded at start-up. |
 | `gw-plugin-example` | A small plugin to start from (`cargo run -p gausswerk --example with_plugin`). |

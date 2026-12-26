@@ -54,7 +54,7 @@ impl Gausswerk {
     /// they go.
     #[must_use]
     pub fn plugin(mut self, plugin: impl Plugin + 'static) -> Self {
-        self.registry.register(plugin);
+        self.registry.register(app::plugin_commands::Shown(plugin));
         self
     }
 

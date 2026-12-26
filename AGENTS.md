@@ -42,7 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
-| `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds formats alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
+| `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file; commands with their parameters, and recipes of them. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds these alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (also gwcli), `gw-op-collision` (the app's walk mode). |

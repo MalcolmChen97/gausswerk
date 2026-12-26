@@ -260,9 +260,13 @@ only.
 - **Breaking: the kit's `formats` module is in the API**: `FileFormats::of(registry)` is
   `registry.file_formats()`, `Reader` is `FileFormat`, and its lists are `Vec`s.
 - **`gw-plugin-headless`**, a crate with the part of the API that needs no window (the file
-  formats, a job's output, where a refine's views look from), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
+  formats, commands, a job's output, where a refine's views look from), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
   `HeadlessPlugin` on it. `SplatFormat::suffix` is what names of files to write in it end in, where
   `gwcli` goes by the name.
+- **Commands**: `registry.register_command` adds a `Command`, an operation with typed parameters
+  that draws nothing. The app makes a menu item or a panel of it, and recipes (`Recipe`) run it
+  by its id. `gw_plugin_api::names` has the icons and keys by name.
+- `MenuItem::why_not` says why an item can't run now where that depends on the document.
 - **Breaking: the kit's `format_for` and `FileFormats::reader_for` take the file as an
   `&Arc<Vec<u8>>`**: pass `&Arc::new(bytes)`. They ask formats with `sniff_shared`, whose
   default calls `sniff`.

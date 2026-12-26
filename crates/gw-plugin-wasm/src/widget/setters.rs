@@ -1,11 +1,12 @@
 //! The setters of a `widget` handle: what a view sets a widget up with
 //! after adding it.
 
+use gw_plugin_api::names::icon_named;
+
 use super::{Item, Rgb, Series, TextArea, TextInput, WidgetHandle, WidgetKind};
 use crate::bindings::gausswerk::plugin::widgets::HostWidget;
 use crate::engine::{self, HostResult, Resource};
 use crate::host::State;
-use crate::tool::keys::icon_named;
 
 /// The colors a plot's series take when the plugin names none, in turn.
 const SERIES_COLORS: [Rgb; 6] = [

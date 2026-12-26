@@ -152,7 +152,7 @@ fn menu_names() -> Vec<String> {
 /// The keys; one named by a symbol or digit takes egui's name for it as its
 /// identifier.
 fn key_names() -> Vec<(String, Option<String>)> {
-    crate::tool::keys::KEYS
+    gw_plugin_api::names::KEYS
         .iter()
         .map(|&(name, key)| {
             let alias = identifier(name)
@@ -212,7 +212,7 @@ fn made_sets() -> Vec<Set> {
         (
             "modifier",
             "A key held with a shortcut's, before it with a `+` after: `menu-item.add-shortcut`.",
-            plain(names_of(&crate::tool::keys::MODIFIERS)),
+            plain(names_of(&gw_plugin_api::names::MODIFIERS)),
         ),
         (
             "clipboard",

@@ -629,7 +629,7 @@ impl HostPanel for State {
     }
 
     fn set_icon(&mut self, panel: Resource<PanelHandle>, icon: String) -> HostResult {
-        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
+        let Some(icon) = gw_plugin_api::names::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         let spec = self.registry.panel_spec(&panel)?;
@@ -722,7 +722,7 @@ impl HostTool for State {
     }
 
     fn set_icon(&mut self, tool: Resource<ToolHandle>, icon: String) -> HostResult {
-        let Some(icon) = crate::tool::keys::icon_named(&icon) else {
+        let Some(icon) = gw_plugin_api::names::icon_named(&icon) else {
             return Ok(Err(format!("no icon {icon:?}")));
         };
         Ok(self.registry.tool_spec(&tool)?.map(|spec| spec.icon = icon))
@@ -762,7 +762,7 @@ impl HostTool for State {
     }
 
     fn add_key(&mut self, tool: Resource<ToolHandle>, key: String, does: String) -> HostResult {
-        let Some((egui_key, name)) = crate::tool::keys::tool_key(&key) else {
+        let Some((egui_key, name)) = gw_plugin_api::names::key_named(&key) else {
             return Ok(Err(format!("no key {key:?} for tools")));
         };
         Ok(self.registry.tool_spec(&tool)?.and_then(|spec| {
