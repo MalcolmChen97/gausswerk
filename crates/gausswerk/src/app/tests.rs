@@ -68,6 +68,8 @@ mod output;
 mod picked_files;
 mod rails;
 mod recipes;
+#[cfg(feature = "wasm-plugins")]
+mod sandboxed_plugins;
 mod sections;
 mod selection;
 mod shell;

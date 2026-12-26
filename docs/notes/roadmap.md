@@ -362,5 +362,10 @@ Goal: simple stand-ins (like Outer Shell blockers) need no other app.
   functions over it are split (clippy with `CLIPPY_CONF_DIR` set to a folder holding a
   copy of it, lowered, lists them).
 
+- `plugins/wasm-example` is both what plugin authors read and what the tests of the sandbox and
+  the app run, which know its panels and labels: changing it breaks them, and what only a test
+  needs (`misbehave`, a call for each function of the contract) is in it. A plugin of the tests' own would
+  leave the example to teach. `docs/plugins.md` names many of the example's files too, which
+  nothing checks.
 - Kept by hand still, against AGENTS.md's rule: the shaders `fxc_tests` lists (a glob over
   `gw-render`'s `.wgsl` files could find them).
