@@ -85,7 +85,10 @@ fn the_plugin_guide_covers_the_api() {
             .collect()
     };
     let mut missing = Vec::new();
-    for (_, code) in code_under(&root.join("crates/gw-plugin-api/src")) {
+    let api = ["gw-plugin-api", "gw-plugin-headless"]
+        .into_iter()
+        .flat_map(|name| code_under(&root.join("crates").join(name).join("src")));
+    for (_, code) in api {
         // Inside a trait (`true`) or a context's `impl` (`false`).
         let mut inside: Option<(String, bool)> = None;
         for line in code.lines() {

@@ -13,10 +13,11 @@ use eframe::egui;
 use gw_core::environment::HdrImage;
 use gw_core::mesh::{MeshFile, MeshScene};
 use gw_core::{Base, SplatCloud};
-use gw_plugin_api::{MeshFormat, Message, ProjectFormat, Scene, SplatFormat, WriteSeek};
+pub(crate) use gw_plugin_api::FileFormats as Formats;
+use gw_plugin_api::{
+    FileFormat, MeshFormat, Message, ProjectFormat, Scene, SplatFormat, WriteSeek,
+};
 use gw_plugin_kit::files::{base_name, file_error};
-pub(crate) use gw_plugin_kit::formats::FileFormats as Formats;
-use gw_plugin_kit::formats::Reader;
 
 /// What to do with a loaded file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -203,7 +204,7 @@ fn read_with_formats(
     formats: &Formats,
 ) -> Result<Content, Message> {
     match formats.reader_for(name, bytes) {
-        Some(Reader::Splats(format)) => {
+        Some(FileFormat::Splats(format)) => {
             let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
             let order = file.cloud.morton_order();
             file.cloud.permute(&order);
@@ -212,7 +213,7 @@ fn read_with_formats(
                 antialiased: file.antialiased,
             })
         }
-        Some(Reader::Mesh(format)) => {
+        Some(FileFormat::Mesh(format)) => {
             let mut file = format.read_from(path, Arc::clone(bytes), resolve)?;
             for placed in &mut file.splats {
                 let order = placed.cloud.morton_order();
@@ -220,7 +221,7 @@ fn read_with_formats(
             }
             Ok(Content::Mesh(file))
         }
-        Some(Reader::Project(format)) => {
+        Some(FileFormat::Project(format)) => {
             let mut scene = format.read(bytes, resolve)?;
             // A format that kept a share of the document leaves it as it
             // is (`open_project` then refuses it).
@@ -888,7 +889,7 @@ mod tests {
     #[test]
     fn primary_files_and_names() {
         let registry = crate::app::plugins::registry();
-        let formats = Formats::of(&registry);
+        let formats = registry.file_formats().clone();
         let primary = |name| is_primary(name, &formats);
         assert!(primary("a/scene.PLY") && primary("sky.hdr") && primary("m.glb"));
         assert!(primary("m.gltf") && primary("m.obj"));
@@ -957,7 +958,7 @@ mod tests {
     fn mesh_formats_are_told_where_the_file_is() {
         let mut registry = gw_plugin_api::Registry::default();
         registry.register_mesh_format(WherePath);
-        let formats = Formats::of(&registry);
+        let formats = registry.file_formats().clone();
         let read = |path: Option<&std::path::Path>| {
             let empty = Arc::new(Vec::new());
             let content =
@@ -1004,7 +1005,7 @@ mod tests {
         let whole = path.display().to_string();
         let mut registry = gw_plugin_api::Registry::default();
         registry.register_mesh_format(Panics);
-        let mut loader = Loader::new(Formats::of(&registry));
+        let mut loader = Loader::new(registry.file_formats().clone());
         loader.load_path(&egui::Context::default(), path, LoadMode::Import);
         match wait(&mut loader) {
             FileResult::Loaded(Err(message)) => {
@@ -1037,7 +1038,7 @@ mod tests {
         let target = dir.join("scene.spz");
         std::fs::write(&target, b"good").unwrap();
         let ctx = egui::Context::default();
-        let mut loader = Loader::new(Formats::of(&gw_plugin_api::Registry::default()));
+        let mut loader = Loader::new(Formats::default());
 
         // A save that waits to be let go: listed meanwhile, not loading.
         let (go, wait_for_go) = std::sync::mpsc::channel::<bool>();

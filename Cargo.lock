@@ -2291,6 +2291,8 @@ dependencies = [
  "gw-core",
  "gw-io",
  "gw-op-decimate",
+ "gw-plugin-formats",
+ "gw-plugin-headless",
  "serde_json",
 ]
 
@@ -2383,6 +2385,7 @@ dependencies = [
  "egui-phosphor",
  "glam 0.34.3",
  "gw-core",
+ "gw-plugin-headless",
  "serde",
  "serde_json",
  "transform-gizmo-egui",
@@ -2459,8 +2462,17 @@ name = "gw-plugin-formats"
 version = "0.8.0"
 dependencies = [
  "gw-io",
- "gw-plugin-api",
- "gw-plugin-kit",
+ "gw-plugin-headless",
+]
+
+[[package]]
+name = "gw-plugin-headless"
+version = "0.8.0"
+dependencies = [
+ "glam 0.34.3",
+ "gw-core",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

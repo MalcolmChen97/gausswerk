@@ -4,8 +4,8 @@
 //! `.splat`, SOG, compressed PLY and `.ksplat` splats, glTF (with its splats),
 //! OBJ and PLY meshes and `.gwproj` projects are registered this way too.
 //! Environment maps aren't; the app reads those itself. Which format reads a
-//! given file is decided on these traits' methods alone, in the kit
-//! (`gw_plugin_kit::formats`).
+//! given file is decided on these traits' methods alone
+//! ([`crate::FileFormats`]).
 
 use std::path::Path;
 use std::sync::Arc;
@@ -46,6 +46,13 @@ pub trait SplatFormat: Send + Sync {
     /// File extensions, lower case, without the dot. Files are saved with
     /// the first.
     fn extensions(&self) -> &[&str];
+
+    /// The end of a file's name that says to write this format, where names
+    /// alone choose it (`gwcli`): its first extension, but for a format that
+    /// shares it with another, as compressed PLY (`compressed.ply`) does.
+    fn suffix(&self) -> &str {
+        self.extensions().first().copied().unwrap_or_default()
+    }
 
     /// Whether `data` (a whole file) is in this format by its content, for
     /// files whose extension doesn't say (or lies). Formats without a

@@ -26,13 +26,12 @@ use gw_plugin_api::gw_core::{
     Touch, Trs,
 };
 use gw_plugin_api::{
-    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, Job, JobError, JobOutcome,
-    JobOutput, Menu, MeshFormat, Message, Notice, Orientation, OverlayContext, PanelKind, Registry,
-    Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep, SharedOptions,
-    SplatFormat, StepKey, StrokeUse, Tool, ToolAction, ToolContext, TransformSettings,
-    TransformTarget, ViewInfo, ViewSettings, egui, icons,
+    Answer, Asker, Busy, CameraFocus, CameraMove, EditorContext, FileFormat, Job, JobError,
+    JobOutcome, JobOutput, Menu, MeshFormat, Message, Notice, Orientation, OverlayContext,
+    PanelKind, Registry, Request, RequestId, Role, ScenePainter, SelectionSettings, SelectionStep,
+    SharedOptions, SplatFormat, StepKey, StrokeUse, Tool, ToolAction, ToolContext,
+    TransformSettings, TransformTarget, ViewInfo, ViewSettings, egui, format_for, icons,
 };
-use gw_plugin_kit::formats::{FileFormats, Reader, format_for};
 use gw_plugin_wasm::{
     Action, CallError, Event, Image, Item, Limits, MAX_FILES, Number, Plot, PluginHost, Pointed,
     Right, Series, TextArea, Value, WasmPlugin, Widget, WidgetKind, check, wait_for_calls,

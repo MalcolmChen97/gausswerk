@@ -114,13 +114,13 @@ fn a_plugins_formats_say_which_files_are_theirs_by_content() {
     };
     let mut registry = Registry::default();
     registry.register(plugin);
-    let formats = FileFormats::of(&registry);
+    let formats = registry.file_formats();
     let reader = |name: &str, data: &[u8]| {
         let found = formats.reader_for(name, &Arc::new(data.to_vec()));
         found.map(|reader| match reader {
-            Reader::Splats(format) => format.name().to_owned(),
-            Reader::Mesh(format) => format.name().to_owned(),
-            Reader::Project(format) => format.name().to_owned(),
+            FileFormat::Splats(format) => format.name().to_owned(),
+            FileFormat::Mesh(format) => format.name().to_owned(),
+            FileFormat::Project(format) => format.name().to_owned(),
         })
     };
     let (points, stl) = (Some("Point list (.xyz)"), Some("STL (ASCII)"));

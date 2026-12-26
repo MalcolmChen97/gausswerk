@@ -39,17 +39,13 @@ fn crates_take_the_workspace_lints() {
 /// The crates without UI turn on `clippy::excessive_nesting` at their
 /// roots: the workspace leaves it off, as in UI code it flags egui's nested
 /// closures (the root `Cargo.toml` says so), and a new crate would
-/// otherwise go without it. A crate is UI if it links egui or the plugin
-/// API, which hands plugins egui's types.
+/// otherwise go without it.
 #[test]
 fn crates_without_ui_lint_nesting() {
-    let is_ui = |dep: &Dependency| {
-        dep.linked && (dep.name.contains("egui") || dep.name == "eframe")
-            || dep.name.starts_with("gw-plugin")
-    };
+    let crates: BTreeMap<_, _> = crates().into_iter().collect();
     let mut checked = 0;
-    for (name, dir) in crates() {
-        if dependencies(&dir.join("Cargo.toml")).iter().any(is_ui) {
+    for (name, dir) in &crates {
+        if links_egui(name, &crates) {
             continue;
         }
         let roots = ["src/lib.rs", "src/main.rs"].map(|r| dir.join(r));
@@ -64,6 +60,34 @@ fn crates_without_ui_lint_nesting() {
         }
     }
     assert!(checked >= 8, "only {checked} crate roots without UI found");
+}
+
+/// Whether the crate `name` links egui, itself or through another of ours.
+fn links_egui(name: &str, crates: &BTreeMap<String, PathBuf>) -> bool {
+    crates.get(name).is_some_and(|dir| {
+        dependencies(&dir.join("Cargo.toml"))
+            .iter()
+            .filter(|dep| dep.linked)
+            .any(|dep| {
+                dep.name.contains("egui") || dep.name == "eframe" || links_egui(&dep.name, crates)
+            })
+    })
+}
+
+/// `gwcli` runs where there's no window, so it, and what of the plugins it
+/// loads, keeps to the part of the plugin contract that needs none.
+#[test]
+fn gwcli_links_no_ui() {
+    let crates: BTreeMap<_, _> = crates().into_iter().collect();
+    assert!(links_egui("gw-plugin-api", &crates), "the check finds none");
+    for name in ["gw-cli", "gw-plugin-headless"] {
+        assert!(crates.contains_key(name), "no crate {name}");
+        assert!(
+            !links_egui(name, &crates),
+            "{name} links egui, by its dependencies: what it needs of the plugin API \
+             belongs in gw-plugin-headless"
+        );
+    }
 }
 
 /// Every module opens with what it's for, in a module doc (`//!`): the first
@@ -210,7 +234,7 @@ fn the_app_names_no_plugin_items() {
 const TEST_ONLY: &[&str] = &["gw-render", "gw-session"];
 
 /// The built-in plugins keep to the seams a third party's plugin has:
-/// each depends on the plugin API (and, for files, gw-io, and for
+/// each depends on the plugin API, or its headless part (and, for files, gw-io, and for
 /// algorithms others run too, crates in `crates/ops/`) but on no other
 /// crate of the app and no other plugin, and the app reaches them only
 /// through the registry, naming them nowhere: build.rs writes
@@ -223,7 +247,13 @@ const TEST_ONLY: &[&str] = &["gw-render", "gw-session"];
 #[test]
 fn builtin_plugins_keep_to_the_plugin_api() {
     let root = root();
-    let plugin = ["gw-plugin-api", "gw-plugin-kit", "gw-io", "gw-op-*"];
+    let plugin = [
+        "gw-plugin-api",
+        "gw-plugin-headless",
+        "gw-plugin-kit",
+        "gw-io",
+        "gw-op-*",
+    ];
     let op = ["gw-core", "gw-io", "gw-op-*"];
     let kit = ["gw-plugin-api", "gw-core", "gw-maths"];
     let session = ["gw-plugin-api", "gw-core"];
@@ -376,6 +406,7 @@ fn plugin_side() -> Vec<PathBuf> {
     let root = root();
     let mut dirs = vec![
         root.join("crates/gw-plugin-api"),
+        root.join("crates/gw-plugin-headless"),
         root.join("crates/gw-plugin-kit"),
     ];
     dirs.extend(

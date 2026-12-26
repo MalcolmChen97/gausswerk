@@ -174,7 +174,7 @@ impl GausswerkApp {
         self.registry
             .load_last_plugin_settings(&self.plugins.settings);
         self.loader
-            .set_formats(crate::loader::Formats::of(&self.registry));
+            .set_formats(self.registry.file_formats().clone());
         key
     }
 

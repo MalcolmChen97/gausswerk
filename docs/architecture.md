@@ -26,6 +26,7 @@ flowchart TD
     render["gw-render<br>draws with wgpu"]
     kit["gw-plugin-kit<br>helpers for plugins"]
     api["gw-plugin-api<br>what a plugin can do"]
+    headless["gw-plugin-headless<br>its part without a window"]
     io["gw-io<br>file formats"]
     ops["ops/*<br>shared algorithms"]
     threads["gw-threads<br>background work"]
@@ -33,12 +34,13 @@ flowchart TD
     maths["gw-maths<br>shared maths"]
 
     app --> plugins & wasm & session & render
-    cli --> io & ops
+    cli --> plugins
     plugins --> kit & io & ops
     wasm --> kit & threads
     kit --> api
     session --> api
-    api --> core
+    api --> headless
+    headless --> core
     render --> core
     io --> core
     ops --> core
@@ -50,6 +52,7 @@ flowchart TD
 | `gausswerk` | The app: its window, panels and viewport, on the desktop and the web. |
 | `plugins/*` | The built-in tools, panels, menu items and formats, a crate each. |
 | `gw-plugin-api` | The contract: the traits a plugin implements and what it can ask of the app. |
+| `gw-plugin-headless` | The part of the contract that needs no window, file formats, for `gwcli` too. |
 | `gw-plugin-kit` | Helpers on top of the API: widgets, surface pickers, gizmos, overlays. |
 | `gw-plugin-wasm` | Runs sandboxed plugins: WebAssembly components loaded at start-up. |
 | `gw-plugin-example` | A small plugin to start from (`cargo run -p gausswerk --example with_plugin`). |

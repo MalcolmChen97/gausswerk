@@ -61,7 +61,7 @@ impl GausswerkApp {
                 None => false,
             });
         self.loader
-            .set_formats(crate::loader::Formats::of(&self.registry));
+            .set_formats(self.registry.file_formats().clone());
         if !(was_active && self.tool.active.is_none()) {
             return None;
         }

@@ -4,14 +4,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use glam::Vec3;
-use gw_core::layer::{extract_world, flatten};
+use gw_core::layer::extract_world;
+use gw_core::mesh::MeshScene;
 use gw_core::{
     ColorAdjust, Document, Edit, History, Layer, LayerChange, LayerContent, Named, NewLayer,
     SplatState, Touch, Trs,
 };
-use gw_io::Format;
-use gw_io::project::{self, ProjectSave};
-use serde_json::Value;
+use gw_plugin_headless::{
+    FileFormat, FileFormats, HeadlessPlugin, SceneCamera, ViewSettings, mesh_file_document,
+    splats_to_write,
+};
 
 /// A file read into a document.
 pub(crate) struct Scene {
@@ -21,57 +23,82 @@ pub(crate) struct Scene {
     pub document: Document,
     /// Trained with anti-aliasing (Mip-Splatting): kept in formats that say so.
     pub antialiased: bool,
-    /// A project's app settings (camera, lighting, ...), passed on when the
-    /// output is a project too, as its environment map is with the document.
-    pub settings: Value,
+    /// A project's camera and view, passed on when the output is a project
+    /// too, as its lighting and environment map are with the document.
+    pub camera: Option<SceneCamera>,
+    pub view: Option<ViewSettings>,
 }
 
-/// Reads a splat file or project.
+/// The file formats of the plugins that need no window, for want of which
+/// `gwcli` can't load the others.
+fn formats() -> FileFormats {
+    let mut formats = FileFormats::default();
+    gw_plugin_formats::plugin().register(&mut formats);
+    formats
+}
+
+/// Reads a splat file or project, with the format the app would. Of a glTF,
+/// its splats: a layer for each, stood upright, and no meshes.
 pub(crate) fn read(path: &Path) -> Result<Scene, String> {
-    let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let in_file = |e: String| format!("{}: {e}", path.display());
+    let data = Arc::new(std::fs::read(path).map_err(|e| in_file(e.to_string()))?);
     let name = path.file_name().unwrap_or_default().to_string_lossy();
-    let in_file = |e: gw_io::IoError| format!("{}: {e}", path.display());
-    if project::is_project(&data) {
-        let project = project::read_project(&data).map_err(in_file)?;
-        for what in &project.left_out {
-            eprintln!("warning: {}: {what}", path.display());
-        }
-        // The app keeps its anti-aliasing switch in the view settings.
-        let antialiased = project.settings["view"]["mip_filter"].as_bool() == Some(true)
-            || project.document.splats().filter_3d.is_some();
-        return Ok(Scene {
-            path: path.to_owned(),
-            kind: "Gausswerk project".into(),
-            document: project.document,
-            antialiased,
-            settings: project.settings,
-        });
-    }
-    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
-    // A GLB's splats are read, as glTF splats.
-    let mesh_ext =
-        |e: &str| gw_io::MESH_EXTENSIONS.contains(&e) && e != Format::GltfSplats.extension();
-    if ext.is_some_and(|e| mesh_ext(&e))
-        || gw_io::ply::is_mesh_ply(&data) && !gw_io::ply::is_splat_ply(&data)
-    {
-        return Err(format!(
-            "{}: a mesh; gwcli reads splat files and projects",
-            path.display()
-        ));
-    }
-    let kind = Format::ALL
-        .into_iter()
-        .find(|f| f.sniff(&data))
-        .or_else(|| Format::from_name(&name))
-        .map_or("splats", |f| f.description());
-    let imported = gw_io::read_any(&name, &data).map_err(in_file)?;
-    Ok(Scene {
+    let beside = |file: &str| std::fs::read(path.with_file_name(file)).ok();
+    let formats = formats();
+    let scene = |kind: &str, document: Document| Scene {
         path: path.to_owned(),
-        kind: kind.into(),
-        document: Document::new(imported.cloud, stem(path)),
-        antialiased: imported.antialiased,
-        settings: Value::Null,
-    })
+        kind: kind.to_owned(),
+        document,
+        antialiased: false,
+        camera: None,
+        view: None,
+    };
+    match formats.reader_for(&name, &data) {
+        Some(FileFormat::Splats(format)) => {
+            let file = format.read_from(Some(path), Arc::clone(&data), &beside);
+            let file = file.map_err(in_file)?;
+            Ok(Scene {
+                antialiased: file.antialiased,
+                ..scene(format.name(), Document::new(file.cloud, stem(path)))
+            })
+        }
+        Some(FileFormat::Mesh(format)) => {
+            let file = format.read_from(Some(path), Arc::clone(&data), &beside);
+            let mut file = file.map_err(in_file)?;
+            if file.splats.is_empty() {
+                return Err(in_file(
+                    "a mesh; gwcli reads splat files and projects".into(),
+                ));
+            }
+            file.scene = MeshScene::default();
+            let up = gw_core::UpAxis::default();
+            let document = mesh_file_document(&stem(path), file, up).map_err(in_file)?;
+            Ok(scene(format.name(), document))
+        }
+        Some(FileFormat::Project(format)) => {
+            let read = format.read(&data, &beside).map_err(in_file)?;
+            for what in &read.left_out {
+                eprintln!("warning: {}: {what}", path.display());
+            }
+            let document = Arc::into_inner(read.document)
+                .ok_or_else(|| in_file("its format kept the scene".into()))?;
+            // The app keeps its anti-aliasing switch in the view settings.
+            let antialiased = read.view.as_ref().is_some_and(|v| v.mip_filter)
+                || document.splats().filter_3d.is_some();
+            Ok(Scene {
+                antialiased,
+                camera: read.camera,
+                view: read.view,
+                ..scene(format.name(), document)
+            })
+        }
+        None => {
+            let supported = formats.readable_extensions().join(", .");
+            Err(in_file(format!(
+                "unknown file type (supported: .{supported})"
+            )))
+        }
+    }
 }
 
 /// Reads `path` to process it. Nothing selects here, so a selection saved
@@ -161,48 +188,45 @@ pub(crate) fn write(scene: Scene, path: &Path) -> Result<String, String> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| in_file(e.to_string()))?;
     }
-    let doc = &scene.document;
-    if name
-        .to_ascii_lowercase()
-        .ends_with(&format!(".{}", project::EXTENSION))
-    {
-        let splats = doc.live_count();
-        let mut settings = scene.settings;
-        // A splat file says it's anti-aliased in itself, a project in the
-        // app's view settings (which fill in defaults for what's missing).
-        let objects = |v: &Value| v.is_null() || v.is_object();
-        if scene.antialiased && objects(&settings) && objects(&settings["view"]) {
-            settings["view"]["mip_filter"] = Value::Bool(true);
+    let formats = formats();
+    let format = match formats.writer_for(&name) {
+        Some(FileFormat::Splats(format)) => format,
+        Some(FileFormat::Project(format)) => {
+            let splats = scene.document.live_count();
+            let mut view = scene.view;
+            // A splat file says it's anti-aliased in itself, a project in the
+            // app's view settings.
+            if scene.antialiased {
+                view.get_or_insert_default().mip_filter = true;
+            }
+            let scene = gw_plugin_headless::Scene {
+                camera: scene.camera,
+                view,
+                ..gw_plugin_headless::Scene::new(scene.document)
+            };
+            gw_io::atomic::write_file(path, |out| format.write(&scene, out)).map_err(in_file)?;
+            return Ok(format!("{} splats", count(splats)));
         }
-        // `ProjectSave` shares the document (the app keeps showing it while
-        // saving); here it's simply handed over.
-        let save = ProjectSave {
-            document: Arc::new(scene.document),
-            settings,
-        };
-        gw_io::atomic::write_file(path, |out| save.write(out).map_err(|e| e.to_string()))
-            .map_err(in_file)?;
-        return Ok(format!("{} splats", count(splats)));
-    }
-    let format = Format::from_name(&name).ok_or_else(|| {
-        format!(
-            "{}: unknown output format (use .{} or .{})",
-            path.display(),
-            Format::ALL
-                .into_iter()
-                .filter(|f| f.can_write())
+        Some(FileFormat::Mesh(_)) | None => {
+            let splats = formats.splats.iter().filter(|f| f.can_write());
+            let projects = formats.projects.iter().filter(|f| f.can_write());
+            let mut endings: Vec<&str> = splats
                 .map(|f| f.suffix())
-                .collect::<Vec<_>>()
-                .join(", ."),
-            project::EXTENSION
-        )
-    })?;
-    let cloud = flatten(doc);
+                .chain(projects.flat_map(|f| f.extensions().iter().copied()))
+                .collect();
+            endings.sort_unstable();
+            endings.dedup();
+            return Err(in_file(format!(
+                "unknown output format (use .{})",
+                endings.join(", .")
+            )));
+        }
+    };
+    let doc = &scene.document;
+    let cloud = splats_to_write(&**format, doc);
     let antialiased = scene.antialiased || cloud.filter_3d.is_some();
-    gw_io::atomic::write_file(path, |out| {
-        gw_io::write(format, &cloud, antialiased, out).map_err(|e| e.to_string())
-    })
-    .map_err(in_file)?;
+    gw_io::atomic::write_file(path, |out| format.write(&cloud, antialiased, out))
+        .map_err(in_file)?;
     let meshes = doc
         .layers()
         .iter()
@@ -284,5 +308,35 @@ mod tests {
         assert_eq!(count(999), "999");
         assert_eq!(count(1000), "1,000");
         assert_eq!(count(1_234_567), "1,234,567");
+    }
+
+    /// glTF is Y-up, so a scene's splats are turned on their way into one and
+    /// back out of it.
+    #[test]
+    fn glb_splats_are_written_y_up_and_read_upright() {
+        let mut cloud = gw_core::SplatCloud::with_capacity(1, 0);
+        cloud.positions.push([1.0, 2.0, 3.0]);
+        cloud.scales.push([0.0; 3]);
+        cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+        cloud.opacities.push(0.0);
+        cloud.sh_dc.push([0.0; 3]);
+        let path = std::env::temp_dir().join(format!("gwcli-up-{}.glb", std::process::id()));
+        let scene = Scene {
+            path: path.clone(),
+            kind: String::new(),
+            document: Document::new(cloud, "scan"),
+            antialiased: false,
+            camera: None,
+            view: None,
+        };
+        let up = scene.document.up_axis();
+        write(scene, &path).unwrap();
+        let in_file = gw_io::read_any("a.glb", &std::fs::read(&path).unwrap()).unwrap();
+        let read = read(&path);
+        std::fs::remove_file(&path).unwrap();
+        let turned = up.to_y_up() * Vec3::new(1.0, 2.0, 3.0);
+        assert!(Vec3::from(in_file.cloud.positions[0]).abs_diff_eq(turned, 1e-5));
+        let (positions, _) = world_positions(&read.unwrap().document, 1);
+        assert!(Vec3::from(positions[0]).abs_diff_eq(Vec3::new(1.0, 2.0, 3.0), 1e-5));
     }
 }

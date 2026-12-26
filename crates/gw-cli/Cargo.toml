@@ -14,6 +14,8 @@ path = "src/main.rs"
 gw-core.workspace = true
 gw-io.workspace = true
 gw-op-decimate.workspace = true
+gw-plugin-formats = { path = "../plugins/formats" }
+gw-plugin-headless.workspace = true
 glam.workspace = true
 clap = { version = "4.6.7", features = ["derive"] }
 glob = "0.3.2"

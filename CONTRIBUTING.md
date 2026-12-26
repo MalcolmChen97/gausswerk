@@ -44,7 +44,7 @@ Then read what your change needs, and leave the rest:
 | You're changing | Read first | You can ignore |
 |---|---|---|
 | A tool, panel or menu item | `crates/gw-plugin-example`: `src/probe_tool.rs` (a tool), `src/notes_panel.rs` (a panel), `src/halve_menu_item.rs` (a menu item). Then `docs/ux-grammar.md`, and a built-in: `crates/plugins/select` (tools), `crates/plugins/crop` (a menu item and a section) | The app (`crates/gausswerk`), the renderer, sandboxed plugins |
-| A file format | `crates/gw-io/src/ksplat.rs` (a reader), `crates/gw-io/src/lib.rs` (the list `gwcli` reads too), `crates/plugins/formats` | Undo, the UI, the renderer |
+| A file format | `crates/gw-io/src/ksplat.rs` (a reader), `crates/gw-io/src/lib.rs` (the list), `crates/plugins/formats` (for `gwcli` too) | Undo, the UI, the renderer |
 | A kind of edit | "Editing the document" in `docs/plugins.md`: a `Batch` of those there may do. Then `crates/gw-core/src/edit.rs`. Sandboxed plugins get it too, or a reason why not (a test asks) | The app, the renderer |
 | How splats or meshes look | The module docs of `crates/gw-render/src/lib.rs` and `scene.rs`, and the top of `splat.wgsl` | Plugins of both kinds, but for the panel with its setting |
 | The window, its panels, shortcuts | `crates/gausswerk/src/app/frame.rs` (what a frame does, in order), `docs/ux-grammar.md` | The renderer, sandboxed plugins |

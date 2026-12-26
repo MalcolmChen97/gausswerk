@@ -5,29 +5,34 @@
 //! one mesh with vertex colors).
 //! Projects: `.gwproj`; glTF scenes, meshes and splats (written).
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 use std::sync::Arc;
 
 use glam::{Mat3, Mat4, Vec3};
 use gw_core::SplatCloud;
+use gw_core::lighting::LightingSettings;
 use gw_core::mesh::{FlatMesh, MeshFile, MeshScene};
 use gw_io::Format;
 use gw_io::project::{Project, ProjectSave};
-use gw_plugin_api::serde::{Deserialize, Serialize};
-use gw_plugin_api::{
-    LightingSettings, MeshFormat, ProjectFormat, Registry, Resolver, Scene, SceneCamera, SplatFile,
-    SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
+use gw_plugin_headless::serde::{Deserialize, Serialize};
+use gw_plugin_headless::{
+    FileFormats, HeadlessPlugin, MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera,
+    SplatFile, SplatFormat, ViewSettings, WriteSeek, glam, gw_core, serde_json,
 };
 
 /// The File Formats plugin.
 pub struct FormatsPlugin;
 
-/// The plugin, as the app registers it: its build script calls
-/// `plugin()` of each plugin crate whose feature is on.
-pub fn plugin() -> impl gw_plugin_api::Plugin {
+/// The plugin, as the app and `gwcli` register it: the app's build script
+/// calls `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl HeadlessPlugin {
     FormatsPlugin
 }
 
-impl gw_plugin_api::Plugin for FormatsPlugin {
+impl HeadlessPlugin for FormatsPlugin {
     fn id(&self) -> &str {
         "gausswerk.formats"
     }
@@ -36,8 +41,8 @@ impl gw_plugin_api::Plugin for FormatsPlugin {
         "File Formats"
     }
 
-    fn register(&self, registry: &mut gw_plugin_api::Registry) {
-        register(registry);
+    fn register(&self, formats: &mut FileFormats) {
+        register(formats);
     }
 }
 
@@ -54,6 +59,10 @@ impl SplatFormat for IoFormat {
 
     fn extensions(&self) -> &[&str] {
         &self.extension
+    }
+
+    fn suffix(&self) -> &str {
+        self.format.suffix()
     }
 
     fn sniff(&self, data: &[u8]) -> bool {
@@ -197,7 +206,7 @@ pub struct GwProject;
 /// opaque JSON). Fields added later need defaults, so older projects still
 /// open.
 #[derive(Serialize, Deserialize, Default)]
-#[serde(crate = "gw_plugin_api::serde", default)]
+#[serde(crate = "gw_plugin_headless::serde", default)]
 struct ProjectSettings {
     camera: Option<CameraSettings>,
     view: Option<ViewSettings>,
@@ -206,7 +215,7 @@ struct ProjectSettings {
 
 /// A [`SceneCamera`] as saved.
 #[derive(Serialize, Deserialize)]
-#[serde(crate = "gw_plugin_api::serde")]
+#[serde(crate = "gw_plugin_headless::serde")]
 struct CameraSettings {
     target: [f32; 3],
     yaw: f32,
@@ -351,19 +360,19 @@ impl ProjectFormat for GltfScene {
     }
 }
 
-pub(crate) fn register(registry: &mut Registry) {
+pub(crate) fn register(formats: &mut FileFormats) {
     for format in Format::ALL {
-        registry.register_format(IoFormat {
+        formats.register_format(IoFormat {
             format,
             extension: [format.extension()],
         });
     }
     // glTF first: it's offered first when saving.
-    registry.register_mesh_format(Gltf);
-    registry.register_mesh_format(PlyMesh);
-    registry.register_mesh_format(Obj);
-    registry.register_project_format(GwProject);
-    registry.register_project_format(GltfScene);
+    formats.register_mesh_format(Gltf);
+    formats.register_mesh_format(PlyMesh);
+    formats.register_mesh_format(Obj);
+    formats.register_project_format(GwProject);
+    formats.register_project_format(GltfScene);
 }
 
 #[cfg(test)]
@@ -372,14 +381,14 @@ mod tests {
 
     use gw_core::UpAxis;
     use gw_core::mesh::{Material, Mesh, Primitive};
-    use gw_plugin_kit::formats::{FileFormats, Reader};
+    use gw_plugin_headless::FileFormat;
 
     use super::*;
 
-    fn registry() -> Registry {
-        let mut registry = Registry::default();
-        register(&mut registry);
-        registry
+    fn formats() -> FileFormats {
+        let mut formats = FileFormats::default();
+        register(&mut formats);
+        formats
     }
 
     fn triangle() -> MeshScene {
@@ -392,28 +401,24 @@ mod tests {
         MeshScene::single(Mesh::new("tri", vec![primitive]))
     }
 
-    /// What `registry`'s formats read `data` (named `name`) as: a mesh's
+    /// What `formats` read `data` (named `name`) as: a mesh's
     /// triangle count, or `None` for splats.
-    fn read(registry: &Registry, name: &str, data: &[u8]) -> Option<usize> {
-        match FileFormats::of(registry).reader_for(name, &Arc::new(data.to_vec())) {
-            Some(Reader::Mesh(format)) => {
+    fn read(formats: &FileFormats, name: &str, data: &[u8]) -> Option<usize> {
+        match formats.reader_for(name, &Arc::new(data.to_vec())) {
+            Some(FileFormat::Mesh(format)) => {
                 let file = format.read(data, &gw_io::mesh::no_files).unwrap();
                 Some(file.scene.stats().triangles)
             }
-            Some(Reader::Splats(_)) => None,
-            Some(Reader::Project(_)) => panic!("{name}: read as a project"),
+            Some(FileFormat::Splats(_)) => None,
+            Some(FileFormat::Project(_)) => panic!("{name}: read as a project"),
             None => panic!("{name}: no reader"),
         }
     }
 
     #[test]
     fn meshes_written_are_read_back_and_ply_splats_stay_splats() {
-        let registry = registry();
-        let writers: Vec<_> = registry
-            .mesh_formats()
-            .iter()
-            .filter(|f| f.can_write())
-            .collect();
+        let formats = formats();
+        let writers: Vec<_> = formats.meshes.iter().filter(|f| f.can_write()).collect();
         assert_eq!(writers.len(), 2, "glTF and PLY");
         for format in writers {
             let mut bytes = Vec::new();
@@ -421,13 +426,13 @@ mod tests {
             // Under a misleading name too: by content.
             let ext = format.extensions()[0];
             assert_eq!(
-                read(&registry, &format!("t.{ext}"), &bytes),
+                read(&formats, &format!("t.{ext}"), &bytes),
                 Some(1),
                 "{}",
                 format.name()
             );
             assert_eq!(
-                read(&registry, "t.bin", &bytes),
+                read(&formats, "t.bin", &bytes),
                 Some(1),
                 "{}",
                 format.name()
@@ -441,9 +446,9 @@ mod tests {
         splats.sh_dc.push([0.0; 3]);
         let mut bytes = Vec::new();
         gw_io::write_splat_ply(&splats, &mut bytes).unwrap();
-        assert_eq!(read(&registry, "s.ply", &bytes), None);
+        assert_eq!(read(&formats, "s.ply", &bytes), None);
         let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
-        assert_eq!(read(&registry, "m.OBJ", obj), Some(1));
+        assert_eq!(read(&formats, "m.OBJ", obj), Some(1));
     }
 
     #[test]
@@ -475,8 +480,8 @@ mod tests {
         GwProject.write(&scene, &mut bytes).unwrap();
         let bytes = Arc::new(bytes.into_inner());
         // By content, whatever the name.
-        let formats = FileFormats::of(&registry());
-        let Some(Reader::Project(format)) = formats.reader_for("scene.zip", &bytes) else {
+        let formats = formats();
+        let Some(FileFormat::Project(format)) = formats.reader_for("scene.zip", &bytes) else {
             panic!("not read as a project");
         };
         let read = format.read(&bytes, &gw_io::mesh::no_files).unwrap();
@@ -516,8 +521,7 @@ mod tests {
 
     #[test]
     fn glb_splats_save_y_up_and_read_back_through_the_gltf_mesh_format() {
-        let registry = registry();
-        let formats = FileFormats::of(&registry);
+        let formats = formats();
         let splats = formats
             .splats
             .iter()
@@ -534,7 +538,7 @@ mod tests {
         let mut bytes = Vec::new();
         splats.write(&cloud, false, &mut bytes).unwrap();
         let bytes = Arc::new(bytes);
-        let Some(Reader::Mesh(format)) = formats.reader_for("s.glb", &bytes) else {
+        let Some(FileFormat::Mesh(format)) = formats.reader_for("s.glb", &bytes) else {
             panic!("not read as a glTF");
         };
         let file = format.read(&bytes, &gw_io::mesh::no_files).unwrap();

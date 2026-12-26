@@ -137,8 +137,8 @@ stl ./parts/tri.stl 0 0 3
     let path = dir.join("scene.gwlist");
     std::fs::write(&path, list).unwrap();
     // Found by its first bytes, whatever its name.
-    let formats = FileFormats::of(&registry);
-    let Some(Reader::Mesh(format)) =
+    let formats = registry.file_formats();
+    let Some(FileFormat::Mesh(format)) =
         formats.reader_for("scene.txt", &Arc::new(list.as_bytes().to_vec()))
     else {
         panic!("not read as a mesh");

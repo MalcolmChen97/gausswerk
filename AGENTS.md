@@ -42,6 +42,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-io` | Reading and writing files: PLY (custom parser, plain and compressed), `.splat`, `.spz`, SOG, `.ksplat` (read); glTF/OBJ meshes, glTF's splats; projects (`.gwproj`); COLMAP captures and their priors; pictures and MP4 video. Saves are atomic. |
 | `gw-render` | wgpu renderer: splat pipeline, GPU radix depth sort, mesh pipeline. |
 | `gw-plugin-api` | The plugin contract: `Plugin` trait + `Registry`, contexts and requests. Every feature registers here. |
+| `gw-plugin-headless` | The part of the contract that needs no window: file formats, and which reads or writes a file. **No GPU/UI deps.** `gw-plugin-api` re-exports it, and a plugin that adds formats alone (a `HeadlessPlugin`) is built on it, so `gwcli` can load it. |
 | `gw-plugin-kit` | Helpers for plugins on the API's public items: widgets, surface pickers, gizmo and overlay helpers. |
 | `plugins/*` | The built-in tools, panels, menu items and formats: a plugin crate each (`crates/plugins/crop` is `gw-plugin-crop`, feature `gw-plugin-crop`), on `gw-plugin-api` and `gw-plugin-kit` only (plus gw-io or `ops/*` crates). |
 | `ops/*` | Headless algorithms that more than their plugin runs, a crate each on `gw-core` alone: `gw-op-meshing` (splats to mesh), `gw-op-decimate` (also gwcli), `gw-op-collision` (the app's walk mode). |
@@ -50,7 +51,7 @@ When unsure about an API, read the source in `~/.cargo/registry/src/*/<crate>-<v
 | `gw-session` | The editing session: the open document, its undo history, whether it's saved, what happened to it, and the rules for what's selected and active and the context plugins get. **No window or GPU deps** (gw-core and the plugin API alone); the app holds one `Session` and draws around it, and plugins' tests run their code on one (`Session::run`). |
 | `gw-threads` | Background work (`spawn`) on threads or Web Workers, and the rayon pool it runs on. |
 | `gausswerk` | App shell, a library whose `Gausswerk` builder runs it with more plugins (native and wasm entries in `lib.rs`), and its program (`main.rs`). |
-| `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core`, `gw-io` and `ops/*`. Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
+| `gw-cli` | `gwcli`, the headless command line (info, convert, decimate, SH, transforms, batches) on `gw-core`, `gw-io`, `ops/*` and the headless plugins (the file formats). Not a default workspace member: add new crates to `members` and `default-members` in the root `Cargo.toml` (crates in `crates/plugins/` and `crates/ops/` are picked up by a glob). |
 
 ## Architecture rules
 

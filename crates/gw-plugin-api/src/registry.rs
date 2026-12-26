@@ -5,7 +5,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use crate::{
-    Asker, FrameHook, MenuItem, MeshFormat, Panel, Plugin, ProjectFormat, SplatFormat, Tool,
+    Asker, FileFormats, FrameHook, MenuItem, MeshFormat, Panel, Plugin, ProjectFormat, SplatFormat,
+    Tool,
 };
 
 /// Everything the plugins registered.
@@ -18,10 +19,7 @@ pub struct Registry {
     panels: Vec<Box<dyn Panel>>,
     menu_items: Vec<Box<dyn MenuItem>>,
     frame_hooks: Vec<Box<dyn FrameHook>>,
-    /// Shared with the threads that read and write files.
-    formats: Vec<Arc<dyn SplatFormat>>,
-    mesh_formats: Vec<Arc<dyn MeshFormat>>,
-    project_formats: Vec<Arc<dyn ProjectFormat>>,
+    files: FileFormats,
 }
 
 /// A plugin and what it registered, as index ranges into the registry's lists.
@@ -117,9 +115,9 @@ impl Registry {
             self.panels.len(),
             self.menu_items.len(),
             self.frame_hooks.len(),
-            self.formats.len(),
-            self.mesh_formats.len(),
-            self.project_formats.len(),
+            self.files.splats.len(),
+            self.files.meshes.len(),
+            self.files.projects.len(),
         );
         plugin.register(self);
         let key = PluginKey(self.next_key);
@@ -131,9 +129,9 @@ impl Registry {
             panels: start.1..self.panels.len(),
             menu_items: start.2..self.menu_items.len(),
             frame_hooks: start.3..self.frame_hooks.len(),
-            formats: start.4..self.formats.len(),
-            mesh_formats: start.5..self.mesh_formats.len(),
-            project_formats: start.6..self.project_formats.len(),
+            formats: start.4..self.files.splats.len(),
+            mesh_formats: start.5..self.files.meshes.len(),
+            project_formats: start.6..self.files.projects.len(),
         });
         key
     }
@@ -150,9 +148,9 @@ impl Registry {
         self.panels.drain(gone.panels.clone());
         self.menu_items.drain(gone.menu_items.clone());
         self.frame_hooks.drain(gone.frame_hooks.clone());
-        self.formats.drain(gone.formats.clone());
-        self.mesh_formats.drain(gone.mesh_formats.clone());
-        self.project_formats.drain(gone.project_formats.clone());
+        self.files.splats.drain(gone.formats.clone());
+        self.files.meshes.drain(gone.mesh_formats.clone());
+        self.files.projects.drain(gone.project_formats.clone());
         let down = |range: &mut Range<usize>, by: &Range<usize>| {
             if range.start >= by.end {
                 *range = range.start - by.len()..range.end - by.len();
@@ -175,36 +173,47 @@ impl Registry {
         })
     }
 
+    /// Every registered format, and which of them reads a file
+    /// ([`FileFormats::reader_for`]).
+    pub fn file_formats(&self) -> &FileFormats {
+        &self.files
+    }
+
+    /// For a [`crate::HeadlessPlugin`], which registers in these alone.
+    pub(crate) fn file_formats_mut(&mut self) -> &mut FileFormats {
+        &mut self.files
+    }
+
     /// Adds a splat file format.
     pub fn register_format(&mut self, format: impl SplatFormat + 'static) {
-        self.formats.push(Arc::new(format));
+        self.files.register_format(format);
     }
 
     /// The registered splat formats, in registration order (which also
     /// decides which reads a file that several recognize).
     pub fn formats(&self) -> &[Arc<dyn SplatFormat>] {
-        &self.formats
+        &self.files.splats
     }
 
     /// Adds a mesh file format.
     pub fn register_mesh_format(&mut self, format: impl MeshFormat + 'static) {
-        self.mesh_formats.push(Arc::new(format));
+        self.files.register_mesh_format(format);
     }
 
-    /// The registered mesh formats, in registration order; see the kit's
-    /// `formats::FileFormats::reader_for` for which reads a file.
+    /// The registered mesh formats, in registration order; see
+    /// [`FileFormats::reader_for`] for which reads a file.
     pub fn mesh_formats(&self) -> &[Arc<dyn MeshFormat>] {
-        &self.mesh_formats
+        &self.files.meshes
     }
 
     /// Adds a project (whole scene) file format.
     pub fn register_project_format(&mut self, format: impl ProjectFormat + 'static) {
-        self.project_formats.push(Arc::new(format));
+        self.files.register_project_format(format);
     }
 
     /// The registered project formats, in registration order.
     pub fn project_formats(&self) -> &[Arc<dyn ProjectFormat>] {
-        &self.project_formats
+        &self.files.projects
     }
 
     pub fn register_tool(&mut self, tool: impl Tool + 'static) {
@@ -237,16 +246,16 @@ impl Registry {
                 .iter()
                 .map(|m| m.about().name)
                 .collect(),
-            formats: self.formats[p.formats.clone()]
+            formats: self.files.splats[p.formats.clone()]
                 .iter()
                 .map(|f| f.name())
                 .chain(
-                    self.mesh_formats[p.mesh_formats.clone()]
+                    self.files.meshes[p.mesh_formats.clone()]
                         .iter()
                         .map(|f| f.name()),
                 )
                 .chain(
-                    self.project_formats[p.project_formats.clone()]
+                    self.files.projects[p.project_formats.clone()]
                         .iter()
                         .map(|f| f.name()),
                 )

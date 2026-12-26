@@ -235,7 +235,7 @@ impl GausswerkApp {
                 reason = "only the native app opens a file named on its command line"
             )
         )]
-        let mut loader = Loader::new(crate::loader::Formats::of(&registry));
+        let mut loader = Loader::new(registry.file_formats().clone());
         #[cfg(not(any(target_arch = "wasm32", test)))]
         let opening = std::env::args_os().nth(1);
         #[cfg(not(any(target_arch = "wasm32", test)))]

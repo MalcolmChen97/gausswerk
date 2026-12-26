@@ -8,6 +8,7 @@ repository.workspace = true
 
 [dependencies]
 gw-core.workspace = true
+gw-plugin-headless.workspace = true
 glam.workspace = true
 egui = { version = "0.36.2", default-features = false }
 egui-phosphor = { version = "0.14.0", default-features = false, features = ["regular"] }

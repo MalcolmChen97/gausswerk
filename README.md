@@ -117,7 +117,7 @@ flowchart TD
     core["gw-core<br>the document and its edits"]
 
     app --> plugins & wasm & render
-    cli --> io
+    cli --> plugins
     plugins --> api & io
     wasm --> api
     api --> core

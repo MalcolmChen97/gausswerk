@@ -6,17 +6,12 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
-# Like a third-party plugin, it builds against the plugin API only (which
-# re-exports gw-core, glam and egui), so it can't reach into the app or
-# other plugins.
+# On the part of the plugin contract that needs no window, so that gwcli can
+# load it too: no egui, so not gw-plugin-api.
 # gw-io reads and writes the files.
 [dependencies]
-gw-plugin-api.workspace = true
+gw-plugin-headless.workspace = true
 gw-io.workspace = true
-
-# The tests read files through the app's format dispatch.
-[dev-dependencies]
-gw-plugin-kit.workspace = true
 
 [lints]
 workspace = true

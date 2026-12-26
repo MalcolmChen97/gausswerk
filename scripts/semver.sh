@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Compares what plugins build against with the last release's: the plugin API
-# (gw-plugin-api, gw-plugin-kit), the app as a library (gausswerk), the session their tests
+# (gw-plugin-api, its part gw-plugin-headless, gw-plugin-kit), the app as a library (gausswerk), the session their tests
 # run on (gw-session) and the crates of ours the API re-exports (gw-core, gw-maths), each
 # checked itself as cargo-semver-checks (`cargo install cargo-semver-checks --locked`)
 # doesn't look into re-exports, and the versions of the others it re-exports (egui, glam,
@@ -20,7 +20,7 @@ trap 'rm -f "$report"' EXIT
 
 # A library newer than the release has nothing to compare with.
 packages=()
-for crate in gausswerk gw-plugin-api gw-plugin-kit gw-session gw-core gw-maths; do
+for crate in gausswerk gw-plugin-api gw-plugin-headless gw-plugin-kit gw-session gw-core gw-maths; do
   if git cat-file -e "$tag:crates/$crate/src/lib.rs" 2>/dev/null; then
     packages+=(--package "$crate")
   fi

@@ -257,6 +257,12 @@ only.
   isn't finished shows while it's asked for at each frame, and goes once a frame doesn't, rather
   than keeping the scene from being edited.
 - `gw_core::Preview`: what an edit would change in how the scene is drawn.
+- **Breaking: the kit's `formats` module is in the API**: `FileFormats::of(registry)` is
+  `registry.file_formats()`, `Reader` is `FileFormat`, and its lists are `Vec`s.
+- **`gw-plugin-headless`**, a crate with the part of the API that needs no window (the file
+  formats), which `gw-plugin-api` re-exports. A plugin that adds only formats can be a
+  `HeadlessPlugin` on it. `SplatFormat::suffix` is what names of files to write in it end in, where
+  `gwcli` goes by the name.
 - **Breaking: the kit's `format_for` and `FileFormats::reader_for` take the file as an
   `&Arc<Vec<u8>>`**: pass `&Arc::new(bytes)`. They ask formats with `sniff_shared`, whose
   default calls `sniff`.
@@ -492,6 +498,8 @@ only.
 
 ### Fixed
 
+- **`gwcli` turns glTF splats as the app does**: a `.glb` it writes is Y-up, as glTF is, and one it
+  reads is stood upright. A `--up` step that made up for it is to be left out.
 - `editing.merge-splats` fails, as the contract says, for a splat in two groups, and
   `set-layer-transform` for a scale too near zero to undo, rather than the edit failing once
   the call has returned.

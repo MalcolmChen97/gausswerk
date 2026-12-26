@@ -16,7 +16,6 @@
 mod active_layer;
 pub mod dropping;
 pub mod files;
-pub mod formats;
 pub mod gizmo;
 pub mod overlay;
 mod per_edit;

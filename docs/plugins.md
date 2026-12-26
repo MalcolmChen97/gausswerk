@@ -507,9 +507,18 @@ defaults call `sniff`, `read` and `write`: keep them, unless the format reads on
 after its caller stops waiting, as sandboxed plugins' formats do.
 
 A file is read by a project, mesh or splat format that recognizes its content, in that
-order, then by extension (the kit's `formats::FileFormats::reader_for`, which a plugin
-reading files itself can use too). So a mesh format that shares an extension with splats
+order, then by extension (`FileFormats::reader_for`, which a plugin reading files itself can
+use too, on the `registry.file_formats()` it's registered in). So a mesh format that shares an extension with splats
 (PLY) needs `sniff`, and a project format's `sniff` must be sure.
+
+`gwcli` writes the format a file's name ends in (`writer_for`). A splat format that shares its
+extension with another says what its files' names end in with `suffix`, as compressed PLY does
+(`compressed.ply`).
+
+A plugin that adds only formats can be a `HeadlessPlugin`: the same as a `Plugin`, but
+`register` gets the `FileFormats` alone, and its crate depends on `gw-plugin-headless`, which has
+no egui. The app registers it as any other. The built-in formats are one, which is how
+`gwcli` has them too.
 
 ## Editing the document
 
@@ -936,8 +945,6 @@ In `gw-plugin-kit`:
   pick one, rather than working on every layer).
 - `files::file_error`: the message for a file that didn't open, read or save: its name and
   why in the headline, its path and the system's error code in the details.
-- `formats`: which registered format reads a file (`FileFormats::of(registry)`,
-  `reader_for`), and the extensions they read.
 - `views`: where a refine's views look from: `cameras_around` a box, and
   `cameras_closer` in, outside a `Surface` (`of_mesh`, `of_points`), `close_distance`
   from them.

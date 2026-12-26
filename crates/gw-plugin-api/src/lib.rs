@@ -27,7 +27,6 @@ use gw_core::Document;
 mod bake;
 mod context;
 mod file;
-mod format;
 mod job;
 mod menu;
 pub mod overlay;
@@ -51,6 +50,12 @@ pub use gw_core;
 pub use gw_core::lighting::LightingSettings;
 pub use gw_core::progress::{Cancelled, Progress, Span};
 pub use gw_core::views::{ColorView, ShownView, ViewCamera, ViewImage, ViewOutput};
+/// The part of the contract that needs no window.
+pub use gw_plugin_headless::{
+    FileFormat, FileFormats, HeadlessPlugin, MeshFormat, ProjectFormat, Resolver, Scene,
+    SceneCamera, SplatFile, SplatFormat, ViewSettings, WriteSeek, format_for, mesh_file_document,
+    mesh_file_edit, mesh_layer, splats_to_write,
+};
 pub use serde;
 pub use serde_json;
 pub use transform_gizmo_egui;
@@ -61,9 +66,6 @@ pub use self::context::{
     ToolContext, ViewInfo,
 };
 pub use self::file::{FileSink, FileTarget};
-pub use self::format::{
-    MeshFormat, ProjectFormat, Resolver, Scene, SceneCamera, SplatFile, SplatFormat, WriteSeek,
-};
 pub use self::job::{
     FolderJob, FolderWork, HandBack, Job, JobError, JobHandle, JobOutcome, JobOutput, JobWork,
     RefinePart, RefineThen, Refined, SplatRefine, ViewJob, ViewRequest, ViewSink, ViewStream,
@@ -84,7 +86,7 @@ pub use self::settings::{
     CameraFocus, Orientation, SelectionSettings, TransformSettings, TransformTarget, modifier_mode,
 };
 pub use self::tool::{Role, SharedOptions, StrokeResult, Tool, ToolAbout, ToolKey};
-pub use self::view::{CameraMove, StandardView, ViewSettings};
+pub use self::view::{CameraMove, StandardView};
 
 /// Adds the icon font to `fonts`, as a fallback for proportional text.
 pub fn add_icons(fonts: &mut egui::FontDefinitions) {
@@ -107,6 +109,21 @@ pub trait Plugin {
 
     /// Adds the plugin's tools, panels, menu items and formats to `registry`.
     fn register(&self, registry: &mut Registry);
+}
+
+/// A headless plugin is a plugin whose formats are all it registers.
+impl<P: HeadlessPlugin> Plugin for P {
+    fn id(&self) -> &str {
+        HeadlessPlugin::id(self)
+    }
+
+    fn name(&self) -> &str {
+        HeadlessPlugin::name(self)
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        HeadlessPlugin::register(self, registry.file_formats_mut());
+    }
 }
 
 /// Work a plugin does every frame, outside its tools, panels and menu

@@ -792,7 +792,7 @@ fn register_wasm_example(app: &mut GausswerkApp, component: &std::path::Path) {
     let host = gw_plugin_wasm::PluginHost::new(Default::default()).expect("the host starts");
     app.registry
         .register(host.load(component).expect("it loads"));
-    app.loader = crate::loader::Loader::new(crate::loader::Formats::of(&app.registry));
+    app.loader = crate::loader::Loader::new(app.registry.file_formats().clone());
 }
 
 /// The example's Layers panel makes a crop volume the active object, with its

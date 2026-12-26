@@ -74,6 +74,11 @@ mod tools;
 mod transform;
 
 impl GausswerkApp {
+    /// A mesh layer of `scene`, as opening the file `name` makes.
+    pub(super) fn mesh_layer(&self, name: &str, scene: gw_core::mesh::MeshScene) -> Layer {
+        gw_plugin_api::mesh_layer(files::file_stem(name), scene, self.up_axis())
+    }
+
     /// Adds `layer`, a mesh layer made for a test, to the scene.
     pub(super) fn import_mesh_layer(&mut self, name: String, layer: Layer) {
         if !self.can_edit() {

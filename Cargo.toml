@@ -11,6 +11,7 @@ members = [
     "crates/gw-io",
     "crates/gw-maths",
     "crates/gw-plugin-api",
+    "crates/gw-plugin-headless",
     "crates/gw-plugin-kit",
     "crates/gw-plugin-example",
     "crates/gw-plugin-wasm",
@@ -29,6 +30,7 @@ default-members = [
     "crates/gw-io",
     "crates/gw-maths",
     "crates/gw-plugin-api",
+    "crates/gw-plugin-headless",
     "crates/gw-plugin-kit",
     "crates/gw-plugin-example",
     "crates/gw-plugin-wasm",
@@ -94,6 +96,7 @@ gw-io = { path = "crates/gw-io" }
 gw-maths = { path = "crates/gw-maths" }
 gw-render = { path = "crates/gw-render" }
 gw-plugin-api = { path = "crates/gw-plugin-api" }
+gw-plugin-headless = { path = "crates/gw-plugin-headless" }
 gw-plugin-kit = { path = "crates/gw-plugin-kit" }
 gw-plugin-wasm = { path = "crates/gw-plugin-wasm" }
 gw-session = { path = "crates/gw-session" }
