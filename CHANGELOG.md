@@ -66,6 +66,10 @@ only.
   asks for anyway, and hosts that can't send the isolation headers still get them from a
   service worker. Building it takes `crates/gausswerk/web.sh` rather than `trunk` alone.
 - Every tool, command and menu item has a tooltip saying what it does.
+- **Decimate can work on all layers**, under Advanced: on every shown layer's splats together,
+  rather than the active one's. Its settings are kept between sessions, and its
+  refine's show while Refine is on.
+- Edit menu commands that need a selection say so in their tooltip while there's none.
 - Edit → Crop comes last in the Edit menu, after Lock, rather than first.
 - A sandboxed plugin removed, or no longer allowed, in Help → Plugins stops at once rather
   than at the next start; allowed again, it starts from its file. An update of a running one

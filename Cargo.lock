@@ -2429,15 +2429,14 @@ name = "gw-plugin-decimate"
 version = "0.8.0"
 dependencies = [
  "gw-op-decimate",
- "gw-plugin-api",
- "gw-plugin-kit",
+ "gw-plugin-headless",
 ]
 
 [[package]]
 name = "gw-plugin-edit-menu"
 version = "0.8.0"
 dependencies = [
- "gw-plugin-api",
+ "gw-plugin-headless",
 ]
 
 [[package]]

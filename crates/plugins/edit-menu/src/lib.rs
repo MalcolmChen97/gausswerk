@@ -4,23 +4,27 @@
 //! selection, on the active layer's (`Splats::All` and `Unselected` are
 //! its).
 
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
+
 use gw_core::faces::FaceFlag;
 use gw_core::{Edit, Faces, SelectionMode, SplatState, Splats, StateChange};
-use gw_plugin_api::egui::{Key, KeyboardShortcut, Modifiers};
-use gw_plugin_api::{
-    BarButton, EditorContext, Menu, MenuAbout, MenuItem, Registry, gw_core, icons,
+use gw_plugin_headless::{
+    BarButton, Check, Command, CommandAbout, CommandInput, CommandPlace, HeadlessPlugin,
+    HeadlessRegistry, Menu, Message, ParamValues, Run, gw_core,
 };
 
 /// The Edit Menu plugin.
 pub struct EditMenuPlugin;
 
-/// The plugin, as the app registers it: its build script calls
-/// `plugin()` of each plugin crate whose feature is on.
-pub fn plugin() -> impl gw_plugin_api::Plugin {
+/// The plugin, as the app and `gwcli` register it: the app's build script
+/// calls `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl HeadlessPlugin {
     EditMenuPlugin
 }
 
-impl gw_plugin_api::Plugin for EditMenuPlugin {
+impl HeadlessPlugin for EditMenuPlugin {
     fn id(&self) -> &str {
         "gausswerk.edit-menu"
     }
@@ -29,87 +33,127 @@ impl gw_plugin_api::Plugin for EditMenuPlugin {
         "Edit Menu"
     }
 
-    fn register(&self, registry: &mut gw_plugin_api::Registry) {
-        register(registry);
+    fn register(&self, registry: &mut HeadlessRegistry) {
+        let groups = [
+            select_commands(),
+            delete_commands(),
+            hide_commands(),
+            lock_commands(),
+        ];
+        for command in groups.into_iter().flatten() {
+            registry.register_command(command);
+        }
     }
 }
 
-/// A menu item that runs one document edit.
+/// A command that makes one edit, without parameters.
 struct EditCommand {
     id: &'static str,
     name: &'static str,
-    group: &'static str,
-    /// Its place in the menu ([`MenuAbout::order`]).
-    order: i32,
-    shortcut: Option<KeyboardShortcut>,
-    /// More keys for it: see [`MenuAbout::alt_shortcuts`].
-    alt_shortcuts: &'static [KeyboardShortcut],
     description: &'static str,
-    disabled_hint: Option<&'static str>,
+    /// Its group in the menu.
+    group: &'static str,
+    /// Its place in the menu.
+    order: i32,
+    shortcuts: &'static [&'static str],
     /// Its button in the selection bar, if it has one.
     bar: Option<BarButton<'static>>,
-    /// Whether there's anything to act on (besides the document being
-    /// editable).
-    applies: fn(&EditorContext<'_>) -> bool,
-    /// The edit, and its name in the history.
+    /// Whether there's anything to act on; `why_not` says what's missing.
+    applies: fn(&CommandInput<'_>) -> bool,
+    why_not: &'static str,
+    /// The edit's name in the history, and the edit.
     edit: fn() -> (&'static str, Edit),
 }
 
-impl MenuItem for EditCommand {
-    fn about(&self) -> MenuAbout<'_> {
-        MenuAbout {
-            group: self.group,
+impl EditCommand {
+    /// A command that always applies, without keys or a button.
+    fn new(
+        (id, name): (&'static str, &'static str),
+        description: &'static str,
+        (group, order): (&'static str, i32),
+        edit: fn() -> (&'static str, Edit),
+    ) -> Self {
+        Self {
+            id,
+            name,
+            description,
+            group,
+            order,
+            shortcuts: &[],
+            bar: None,
+            applies: |_| true,
+            why_not: "",
+            edit,
+        }
+    }
+}
+
+impl Command for EditCommand {
+    fn about(&self) -> CommandAbout<'_> {
+        CommandAbout {
             order: self.order,
-            shortcut: self.shortcut,
-            alt_shortcuts: self.alt_shortcuts,
+            shortcuts: self.shortcuts,
             selection_bar: self.bar,
             description: self.description,
-            why_disabled: self.disabled_hint.unwrap_or_default(),
-            ..MenuAbout::new(self.id, self.name, Menu::Edit)
+            ..CommandAbout::new(
+                self.id,
+                self.name,
+                CommandPlace::Menu(Menu::Edit, self.group),
+            )
         }
     }
 
-    fn enabled(&self, ctx: &EditorContext<'_>) -> bool {
-        ctx.can_edit() && (self.applies)(ctx)
+    fn check(&self, input: &CommandInput<'_>, _values: &ParamValues) -> Check {
+        Check::unless((self.applies)(input), self.why_not)
     }
 
-    fn run(&mut self, ctx: &mut EditorContext<'_>) {
+    fn run(&self, _input: &CommandInput<'_>, _values: &ParamValues) -> Result<Run, Message> {
         let (name, edit) = (self.edit)();
-        ctx.edit(name, edit);
+        Ok(Run::edit(name, edit))
     }
 }
 
-fn always(_: &EditorContext<'_>) -> bool {
-    true
+/// What a command for the selection says without one.
+const NO_SELECTION: &str = "Select some splats or faces first.";
+
+fn has_selection(input: &CommandInput<'_>) -> bool {
+    input.counts().selected > 0 || input.face_counts().selected > 0
 }
 
-fn has_selection(ctx: &EditorContext<'_>) -> bool {
-    ctx.counts().selected > 0 || ctx.face_counts().selected > 0
+fn has_hidden(input: &CommandInput<'_>) -> bool {
+    let (splats, faces) = (input.counts().hidden, input.face_counts().hidden);
+    active_layer_has(
+        input,
+        splats,
+        faces,
+        SplatState::is_hidden,
+        FaceFlag::Hidden,
+    )
 }
 
-fn has_hidden(ctx: &EditorContext<'_>) -> bool {
-    let (splats, faces) = (ctx.counts().hidden, ctx.face_counts().hidden);
-    active_layer_has(ctx, splats, faces, SplatState::is_hidden, FaceFlag::Hidden)
-}
-
-fn has_locked(ctx: &EditorContext<'_>) -> bool {
-    let (splats, faces) = (ctx.counts().locked, ctx.face_counts().locked);
-    active_layer_has(ctx, splats, faces, SplatState::is_locked, FaceFlag::Locked)
+fn has_locked(input: &CommandInput<'_>) -> bool {
+    let (splats, faces) = (input.counts().locked, input.face_counts().locked);
+    active_layer_has(
+        input,
+        splats,
+        faces,
+        SplatState::is_locked,
+        FaceFlag::Locked,
+    )
 }
 
 /// Whether the active layer has splats (`splat_has`) or faces (`flag`)
-/// that are hidden or locked, given how many the whole document has. Asked
-/// only while a menu or the palette lists the item, or its key is pressed:
-/// the document's counts rule most cases out at once, and the look through
-/// the splats stops at the first one.
+/// that are hidden or locked, given how many the whole document has. The
+/// document's counts rule most cases out at once, and the look through the
+/// splats stops at the first one.
 fn active_layer_has(
-    ctx: &EditorContext<'_>,
+    input: &CommandInput<'_>,
     splats: usize,
     faces: usize,
     splat_has: fn(SplatState) -> bool,
     flag: FaceFlag,
 ) -> bool {
-    let doc = ctx.document();
+    let doc = input.document();
     let active = doc.active_layer();
     let splat = || {
         doc.states()
@@ -123,44 +167,6 @@ fn active_layer_has(
             .any(|(p, bits)| p.key.layer == active && bits.count() > 0)
     };
     (splats > 0 && splat()) || (faces > 0 && face())
-}
-
-fn shortcut(modifiers: Modifiers, key: Key) -> Option<KeyboardShortcut> {
-    Some(KeyboardShortcut::new(modifiers, key))
-}
-
-/// Registers the commands, a menu group at a time.
-pub(crate) fn register(registry: &mut Registry) {
-    register_select(registry);
-    register_delete(registry);
-    register_hide(registry);
-    register_lock(registry);
-}
-
-/// A menu item running `edit`, at `order` in menu group `group`,
-/// enabled where `applies`.
-fn edit(
-    (id, name): (&'static str, &'static str),
-    description: &'static str,
-    order: i32,
-    group: &'static str,
-    shortcut: Option<KeyboardShortcut>,
-    applies: fn(&EditorContext<'_>) -> bool,
-    edit: fn() -> (&'static str, Edit),
-) -> EditCommand {
-    EditCommand {
-        id,
-        name,
-        description,
-        order,
-        group,
-        shortcut,
-        alt_shortcuts: &[],
-        disabled_hint: None,
-        bar: None,
-        applies,
-        edit,
-    }
 }
 
 /// Selects `splats` and `faces`, combined with what's selected by `mode`.
@@ -189,184 +195,177 @@ fn bar(icon: &'static str, label: &'static str, order: i32) -> Option<BarButton<
     })
 }
 
-fn register_select(registry: &mut Registry) {
-    let select = "select";
-    registry.register_menu_item(edit(
-        ("select-all", "Select All"),
-        "Selects every splat and face of the active layer.",
-        100,
-        select,
-        shortcut(Modifiers::COMMAND, Key::A),
-        always,
-        || {
-            (
-                "Select All",
-                select_both(Splats::All, Faces::All, SelectionMode::Set),
+fn select_commands() -> Vec<EditCommand> {
+    vec![
+        EditCommand {
+            shortcuts: &["ctrl+a"],
+            ..EditCommand::new(
+                ("select-all", "Select All"),
+                "Selects every splat and face of the active layer.",
+                ("select", 100),
+                || {
+                    (
+                        "Select All",
+                        select_both(Splats::All, Faces::All, SelectionMode::Set),
+                    )
+                },
             )
         },
-    ));
-    registry.register_menu_item(EditCommand {
-        // Blender's, next to Alt+H and Alt+L. (Ctrl+D, Photoshop's, duplicates.)
-        alt_shortcuts: &[KeyboardShortcut {
-            modifiers: Modifiers::ALT,
-            logical_key: Key::A,
-        }],
-        bar: bar(icons::X, "", -1),
-        ..edit(
-            ("select-none", "Select None"),
-            "Deselects everything.",
-            110,
-            select,
-            shortcut(Modifiers::COMMAND | Modifiers::SHIFT, Key::A),
-            always,
-            || ("Select None", Edit::deselect_all()),
-        )
-    });
-    registry.register_menu_item(EditCommand {
-        bar: bar(icons::SELECTION_INVERSE, "", -2),
-        ..edit(
-            ("invert-selection", "Invert Selection"),
-            "Selects what isn't selected in the active layer, in place of what is.",
-            120,
-            select,
-            shortcut(Modifiers::COMMAND, Key::I),
-            always,
-            || {
-                let inverted =
-                    select_both(Splats::Unselected, Faces::Unselected, SelectionMode::Set);
-                ("Invert Selection", inverted)
-            },
-        )
-    });
+        // Alt+A is Blender's, next to Alt+H and Alt+L. (Ctrl+D, Photoshop's, duplicates.)
+        EditCommand {
+            shortcuts: &["ctrl+shift+a", "alt+a"],
+            bar: bar("x", "", -1),
+            ..EditCommand::new(
+                ("select-none", "Select None"),
+                "Deselects everything.",
+                ("select", 110),
+                || ("Select None", Edit::deselect_all()),
+            )
+        },
+        EditCommand {
+            shortcuts: &["ctrl+i"],
+            bar: bar("selection-inverse", "", -2),
+            ..EditCommand::new(
+                ("invert-selection", "Invert Selection"),
+                "Selects what isn't selected in the active layer, in place of what is.",
+                ("select", 120),
+                || {
+                    (
+                        "Invert Selection",
+                        select_both(Splats::Unselected, Faces::Unselected, SelectionMode::Set),
+                    )
+                },
+            )
+        },
+    ]
 }
 
-fn register_delete(registry: &mut Registry) {
-    let delete = "delete";
-    registry.register_menu_item(EditCommand {
-        // What a Mac's delete key sends.
-        alt_shortcuts: &[KeyboardShortcut {
-            modifiers: Modifiers::NONE,
-            logical_key: Key::Backspace,
-        }],
-        bar: bar(icons::TRASH, "Delete", -3),
-        ..edit(
-            ("delete-selected", "Delete Selected"),
-            "Deletes the selected splats and faces.",
-            200,
-            delete,
-            shortcut(Modifiers::NONE, Key::Delete),
-            has_selection,
-            || {
-                (
-                    "Delete",
-                    states_of(Splats::Selected, Faces::Selected, StateChange::Delete),
-                )
-            },
-        )
-    });
-    registry.register_menu_item(EditCommand {
-        disabled_hint: Some("Select some mesh faces first."),
-        ..edit(
-            ("split-off-selected-faces", "Split Off Selected Faces"),
-            "Moves the selected mesh faces to a new layer of their own.",
-            210,
-            delete,
-            None,
-            |ctx| ctx.face_counts().selected > 0,
-            || {
-                let faces = Faces::Selected;
-                ("Split Off Selected Faces", Edit::SplitOffFaces { faces })
-            },
-        )
-    });
+fn delete_commands() -> Vec<EditCommand> {
+    vec![
+        // Backspace is what a Mac's delete key sends.
+        EditCommand {
+            shortcuts: &["delete", "backspace"],
+            bar: bar("trash", "Delete", -3),
+            applies: has_selection,
+            why_not: NO_SELECTION,
+            ..EditCommand::new(
+                ("delete-selected", "Delete Selected"),
+                "Deletes the selected splats and faces.",
+                ("delete", 200),
+                || {
+                    (
+                        "Delete",
+                        states_of(Splats::Selected, Faces::Selected, StateChange::Delete),
+                    )
+                },
+            )
+        },
+        EditCommand {
+            applies: |input| input.face_counts().selected > 0,
+            why_not: "Select some mesh faces first.",
+            ..EditCommand::new(
+                ("split-off-selected-faces", "Split Off Selected Faces"),
+                "Moves the selected mesh faces to a new layer of their own.",
+                ("delete", 210),
+                || {
+                    (
+                        "Split Off Selected Faces",
+                        Edit::SplitOffFaces {
+                            faces: Faces::Selected,
+                        },
+                    )
+                },
+            )
+        },
+    ]
 }
 
-fn register_hide(registry: &mut Registry) {
-    let hide = "hide";
-    registry.register_menu_item(EditCommand {
-        bar: bar(icons::EYE_SLASH, "Hide", -5),
-        ..edit(
-            ("hide-selected", "Hide Selected"),
-            "Hides the selected splats and faces.",
-            300,
-            hide,
-            shortcut(Modifiers::NONE, Key::H),
-            has_selection,
-            || {
-                (
-                    "Hide",
-                    states_of(Splats::Selected, Faces::Selected, StateChange::Hide),
-                )
-            },
-        )
-    });
-    registry.register_menu_item(EditCommand {
-        ..edit(
-            ("hide-unselected", "Hide Unselected"),
-            "Hides the active layer's splats and faces that aren't selected.",
-            310,
-            hide,
-            shortcut(Modifiers::SHIFT, Key::H),
-            always,
-            || {
-                let hide = states_of(Splats::Unselected, Faces::Unselected, StateChange::Hide);
-                ("Hide Unselected", hide)
-            },
-        )
-    });
-    registry.register_menu_item(EditCommand {
-        disabled_hint: Some("Nothing in the active layer is hidden."),
-        ..edit(
-            ("unhide-all", "Unhide All"),
-            "Shows the active layer's hidden splats and faces again.",
-            320,
-            hide,
-            shortcut(Modifiers::ALT, Key::H),
-            has_hidden,
-            || {
-                (
-                    "Unhide All",
-                    states_of(Splats::All, Faces::All, StateChange::Unhide),
-                )
-            },
-        )
-    });
+fn hide_commands() -> Vec<EditCommand> {
+    vec![
+        EditCommand {
+            shortcuts: &["h"],
+            bar: bar("eye-slash", "Hide", -5),
+            applies: has_selection,
+            why_not: NO_SELECTION,
+            ..EditCommand::new(
+                ("hide-selected", "Hide Selected"),
+                "Hides the selected splats and faces.",
+                ("hide", 300),
+                || {
+                    (
+                        "Hide",
+                        states_of(Splats::Selected, Faces::Selected, StateChange::Hide),
+                    )
+                },
+            )
+        },
+        EditCommand {
+            shortcuts: &["shift+h"],
+            ..EditCommand::new(
+                ("hide-unselected", "Hide Unselected"),
+                "Hides the active layer's splats and faces that aren't selected.",
+                ("hide", 310),
+                || {
+                    (
+                        "Hide Unselected",
+                        states_of(Splats::Unselected, Faces::Unselected, StateChange::Hide),
+                    )
+                },
+            )
+        },
+        EditCommand {
+            shortcuts: &["alt+h"],
+            applies: has_hidden,
+            why_not: "Nothing in the active layer is hidden.",
+            ..EditCommand::new(
+                ("unhide-all", "Unhide All"),
+                "Shows the active layer's hidden splats and faces again.",
+                ("hide", 320),
+                || {
+                    (
+                        "Unhide All",
+                        states_of(Splats::All, Faces::All, StateChange::Unhide),
+                    )
+                },
+            )
+        },
+    ]
 }
 
-fn register_lock(registry: &mut Registry) {
-    let lock = "lock";
-    registry.register_menu_item(EditCommand {
-        bar: bar(icons::LOCK_SIMPLE, "Lock", -4),
-        ..edit(
-            ("lock-selected", "Lock Selected"),
-            "Locks the selected splats and faces, so that they can't be selected or changed.",
-            400,
-            lock,
-            shortcut(Modifiers::NONE, Key::L),
-            has_selection,
-            || {
-                (
-                    "Lock",
-                    states_of(Splats::Selected, Faces::Selected, StateChange::Lock),
-                )
-            },
-        )
-    });
-    registry.register_menu_item(EditCommand {
-        disabled_hint: Some("Nothing in the active layer is locked."),
-        ..edit(
-            ("unlock-all", "Unlock All"),
-            "Unlocks the active layer's locked splats and faces.",
-            410,
-            lock,
-            shortcut(Modifiers::ALT, Key::L),
-            has_locked,
-            || {
-                (
-                    "Unlock All",
-                    states_of(Splats::All, Faces::All, StateChange::Unlock),
-                )
-            },
-        )
-    });
+fn lock_commands() -> Vec<EditCommand> {
+    vec![
+        EditCommand {
+            shortcuts: &["l"],
+            bar: bar("lock-simple", "Lock", -4),
+            applies: has_selection,
+            why_not: NO_SELECTION,
+            ..EditCommand::new(
+                ("lock-selected", "Lock Selected"),
+                "Locks the selected splats and faces, so that they can't be selected or changed.",
+                ("lock", 400),
+                || {
+                    (
+                        "Lock",
+                        states_of(Splats::Selected, Faces::Selected, StateChange::Lock),
+                    )
+                },
+            )
+        },
+        EditCommand {
+            shortcuts: &["alt+l"],
+            applies: has_locked,
+            why_not: "Nothing in the active layer is locked.",
+            ..EditCommand::new(
+                ("unlock-all", "Unlock All"),
+                "Unlocks the active layer's locked splats and faces.",
+                ("lock", 410),
+                || {
+                    (
+                        "Unlock All",
+                        states_of(Splats::All, Faces::All, StateChange::Unlock),
+                    )
+                },
+            )
+        },
+    ]
 }

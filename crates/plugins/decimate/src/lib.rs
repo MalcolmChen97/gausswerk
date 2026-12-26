@@ -1,33 +1,38 @@
-//! The Decimate panel: fewer splats that look as close to the original as
-//! possible, by merging neighbouring ones (see `gw_op_decimate`), then
-//! training what's kept against views of the splats before merging
-//! ([`refine`], on the GPU, which the app runs: `SplatRefine`).
+//! Decimate: fewer splats that look as close to the original as possible,
+//! by merging neighbouring ones (see `gw_op_decimate`), then training
+//! what's kept against views of the splats before merging ([`refine`], on
+//! the GPU, which the app runs: `SplatRefine`).
+
+// Deep nesting, which the workspace leaves off for egui's closures: on in
+// the crates without UI (see the root Cargo.toml's `[workspace.lints]`).
+#![warn(clippy::excessive_nesting)]
 
 mod refine;
 
-use gw_core::Document;
-use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout};
-use gw_plugin_api::glam::Vec3;
-use gw_plugin_api::{
-    CommandAction, EditorContext, JobError, JobOutput, Panel, PanelAbout, PanelKind, Refined, Role,
-    SplatRefine, egui, gw_core,
+use gw_core::maths::format_count;
+use gw_core::progress::Progress;
+use gw_op_decimate::{Budget, DecimateSettings, DecimateSource, DecimateSplats, Layout, Originals};
+use gw_plugin_headless::glam::Vec3;
+use gw_plugin_headless::serde::{Deserialize, Serialize};
+use gw_plugin_headless::views::RefineSettings;
+use gw_plugin_headless::{
+    BarButton, Check, Command, CommandAbout, CommandInput, CommandPlace, HeadlessPlugin,
+    HeadlessRegistry, JobError, JobOutput, Message, Param, ParamChoice, ParamKind, ParamRange,
+    ParamValues, Refined, Role, Run, SplatRefine, When, from_values, gw_core, to_values,
 };
-use gw_plugin_kit::views::RefineSettings;
-use gw_plugin_kit::widgets::{self, PanelJob, choice, format_count, on_off, value_line};
-use gw_plugin_kit::{PerEdit, active_splat_layer};
 
 use self::refine::LayerInfo;
 
 /// The Decimate plugin.
 pub struct DecimatePlugin;
 
-/// The plugin, as the app registers it: its build script calls
-/// `plugin()` of each plugin crate whose feature is on.
-pub fn plugin() -> impl gw_plugin_api::Plugin {
+/// The plugin, as the app and `gwcli` register it: the app's build script
+/// calls `plugin()` of each plugin crate whose feature is on.
+pub fn plugin() -> impl HeadlessPlugin {
     DecimatePlugin
 }
 
-impl gw_plugin_api::Plugin for DecimatePlugin {
+impl HeadlessPlugin for DecimatePlugin {
     fn id(&self) -> &str {
         "gausswerk.decimate"
     }
@@ -36,139 +41,322 @@ impl gw_plugin_api::Plugin for DecimatePlugin {
         "Decimate"
     }
 
-    fn register(&self, registry: &mut gw_plugin_api::Registry) {
-        registry.register_panel(DecimatePanel::default());
+    fn register(&self, registry: &mut HeadlessRegistry) {
+        registry.register_command(Decimate);
     }
 }
 
-pub struct DecimatePanel {
-    /// `settings.budget` is set from the fields below when decimating.
-    settings: DecimateSettings,
-    /// Budget as a splat count rather than a percentage.
-    by_count: bool,
+/// The values of Decimate's parameters ([`PARAMS`] says what each is).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_headless::serde")]
+struct Settings {
+    keep: Keep,
     percent: f32,
     count: usize,
-    /// Train the splats kept against views of those decimated.
+    color_detail: f32,
     refine: bool,
-    refine_settings: RefineSettings,
-    /// The number of visible, unlocked splats in a layer: counting takes a
-    /// pass over all splats, too slow to repeat every frame on large scenes.
-    visible: PerEdit<usize, usize>,
-    /// How many splats decimating would take, as of the last frame drawn,
-    /// for [`Panel::action`] (which can't count them itself).
-    available: usize,
-    job: PanelJob,
+    all_layers: bool,
+    refine_steps: usize,
+    view_size: u32,
 }
 
-impl Default for DecimatePanel {
+/// What the budget is given as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(crate = "gw_plugin_headless::serde", rename_all = "lowercase")]
+enum Keep {
+    Percent,
+    Count,
+}
+
+impl Default for Settings {
     fn default() -> Self {
+        let refine = RefineSettings::default();
         Self {
-            settings: DecimateSettings::default(),
-            by_count: false,
+            keep: Keep::Percent,
             percent: 50.0,
             count: 1_000_000,
+            color_detail: DecimateSettings::default().color_detail,
             refine: true,
-            available: 0,
-            refine_settings: RefineSettings::default(),
-            visible: PerEdit::default(),
-            job: PanelJob::default(),
+            all_layers: false,
+            refine_steps: refine.steps,
+            view_size: refine.view_size,
         }
     }
 }
 
-impl DecimatePanel {
+impl Settings {
     fn budget(&self) -> Budget {
-        if self.by_count {
-            Budget::Count(self.count)
-        } else {
-            Budget::Share(self.percent / 100.0)
+        match self.keep {
+            Keep::Percent => Budget::Share(self.percent / 100.0),
+            Keep::Count => Budget::Count(self.count),
+        }
+    }
+}
+
+const PARAMS: &[Param<'_>] = &[
+    Param::new(
+        "keep",
+        "Keep",
+        ParamKind::Choice(&[
+            ParamChoice {
+                id: "percent",
+                name: "Percent",
+                hint: "A share of the splats decimated.",
+            },
+            ParamChoice {
+                id: "count",
+                name: "Count",
+                hint: "At most this many splats.",
+            },
+        ]),
+    ),
+    Param {
+        hint: "The share of the splats to keep.",
+        when: Some(When::Is("keep", "percent")),
+        ..Param::new(
+            "percent",
+            "Share",
+            ParamKind::Number(ParamRange {
+                logarithmic: true,
+                unit: " %",
+                ..ParamRange::new(0.1, 100.0)
+            }),
+        )
+    },
+    Param {
+        hint: "The number of splats to end up with.",
+        when: Some(When::Is("keep", "count")),
+        ..Param::new(
+            "count",
+            "Count",
+            ParamKind::Count(ParamRange::new(1.0, 1e9)),
+        )
+    },
+    Param {
+        hint: "How much color differences hold back merging: higher keeps color edges and \
+               texture sharper, 0 merges by shape alone.",
+        ..Param::new(
+            "color_detail",
+            "Color detail",
+            ParamKind::Number(ParamRange::new(0.0, 4.0)),
+        )
+    },
+    Param {
+        hint: "After merging, trains the splats kept against views of the splats before \
+               merging, on the GPU, so that drawn together they look like those: colors \
+               (merged ones are averages), opacities and shapes settle where splats overlap, \
+               and edges sharpen. The views are from all around, closer in, and from the \
+               cameras of an attached capture that still see the splats. The settings are \
+               under Advanced.",
+        ..Param::new("refine", "Refine", ParamKind::Switch)
+    },
+    Param {
+        hint: "With nothing selected, works on the splats of every shown layer together, \
+               rather than on the active layer's. Splats only merge within their layer.",
+        advanced: true,
+        ..Param::new("all_layers", "All layers", ParamKind::Switch)
+    },
+    Param {
+        hint: "Steps of training per layer, each against a fresh view: half from all around \
+               and above, half from closer in, and the capture's cameras besides. A few are \
+               held out to measure the result.",
+        advanced: true,
+        when: Some(When::On("refine")),
+        ..Param::new(
+            "refine_steps",
+            "Refine steps",
+            ParamKind::Count(ParamRange {
+                logarithmic: true,
+                ..ParamRange::new(50.0, 5000.0)
+            }),
+        )
+    },
+    Param {
+        hint: "The views' largest size across: they're made about two pixels a splat, up to \
+               this. Smaller trains faster, but splats smaller than a pixel train poorly and \
+               can turn see-through.",
+        advanced: true,
+        when: Some(When::On("refine")),
+        ..Param::new(
+            "view_size",
+            "View size",
+            ParamKind::Count(ParamRange {
+                unit: " px",
+                ..ParamRange::new(128.0, 4096.0)
+            }),
+        )
+    },
+];
+
+/// The command.
+struct Decimate;
+
+impl Command for Decimate {
+    fn about(&self) -> CommandAbout<'_> {
+        CommandAbout {
+            icon: "arrows-in",
+            description: "Reduces the number of splats while keeping the look.",
+            details: "Merges neighbouring splats until the budget is met, starting with the \
+                      merges that change the look least. Merged-away splats are deleted \
+                      (undo brings them back). Works on the selected splats, otherwise on \
+                      the active layer.",
+            help: "Merges neighbouring splats down to the count or percentage you choose, \
+                  while keeping the look. Refine then trains the splats that are left to \
+                  look like the original.",
+            keywords: &[
+                "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
+            ],
+            order: 10,
+            // Suggested for selected splats, which it then decimates alone.
+            selection_bar: Some(BarButton::new("arrows-in")),
+            ..CommandAbout::new("decimate", "Decimate", CommandPlace::Panel(Role::CleanUp))
         }
     }
 
-    /// The splats a decimation would take: the selection, or the visible,
-    /// unlocked ones of `layer` (none without one).
-    fn available(&mut self, doc: &Document, selected: usize, layer: Option<usize>) -> usize {
-        if selected > 0 {
-            return selected;
-        }
-        let Some(layer) = layer else {
-            return 0;
+    fn params(&self) -> &[Param<'_>] {
+        PARAMS
+    }
+
+    fn defaults(&self) -> ParamValues {
+        to_values(&Settings::default())
+    }
+
+    fn check(&self, input: &CommandInput<'_>, values: &ParamValues) -> Check {
+        let settings: Settings = match from_values(values) {
+            Ok(settings) => settings,
+            Err(why) => return Check::unless(false, &why),
         };
-        *self.visible.get(doc, layer, || {
-            doc.count_where(|i| doc.is_selectable(i) && usize::from(doc.layer_of()[i]) == layer)
-        })
+        let doc = input.document();
+        let selected = input.counts().selected;
+        let (taken, what) = if selected > 0 {
+            (selected, format!("{} selected", format_count(selected)))
+        } else if settings.all_layers {
+            let count = doc.count_where(|i| doc.is_selectable(i));
+            (count, format!("All layers: {}", format_count(count)))
+        } else if let Some(layer) = input.active_splat_layer() {
+            let in_layer = |i: usize| usize::from(doc.layer_of()[i]) == layer;
+            let count = doc.count_where(|i| doc.is_selectable(i) && in_layer(i));
+            let name = &doc.layers()[layer].name;
+            (count, format!("“{name}”: {}", format_count(count)))
+        } else {
+            return Check::unless(false, "Pick a splat layer, or select splats.");
+        };
+        let target = format_count(settings.budget().target(taken));
+        Check {
+            outcome: format!("{what} splats → {target}"),
+            ..Check::unless(taken > 1, "There's nothing to merge.")
+        }
+    }
+
+    fn without_gpu(&self, values: &ParamValues) -> Option<&str> {
+        let refines = from_values::<Settings>(values).is_ok_and(|s| s.refine);
+        refines.then_some("refine=false")
     }
 
     /// Gathers the splats here (that needs the document) and merges them in
-    /// a background job, then has the app refine them if that's on.
-    fn decimate(&mut self, ctx: &mut EditorContext<'_>) {
-        let doc = ctx.document();
-        let source = match active_splat_layer(ctx) {
-            Some(layer) => DecimateSource::gather_in(doc, layer),
-            // Without a splat layer, only the selection (see `action`).
-            None if ctx.target().selected > 0 => DecimateSource::gather(doc),
-            None => None,
+    /// the background, then has the app refine them if that's on.
+    fn run(&self, input: &CommandInput<'_>, values: &ParamValues) -> Result<Run, Message> {
+        let settings: Settings = from_values(values)?;
+        let doc = input.document();
+        let source = match input.active_splat_layer() {
+            Some(layer) if !settings.all_layers => DecimateSource::gather_in(doc, layer),
+            // Without a layer to work on, only the selection.
+            None if !settings.all_layers && input.counts().selected == 0 => None,
+            _ => DecimateSource::gather(doc),
         };
-        let Some(source) = source else {
-            return;
+        let source = source.ok_or("There are no splats to decimate.")?;
+        let refining = settings
+            .refine
+            .then(|| Refining::new(input, &source, &settings));
+        let merge = DecimateSettings {
+            budget: settings.budget(),
+            color_detail: settings.color_detail,
         };
-        let settings = DecimateSettings {
-            budget: self.budget(),
-            ..self.settings
-        };
-        let refining = self.refine.then(|| {
-            let world_up = ctx.camera().up_frame * Vec3::Y;
-            let layers = (0..doc.layers().len())
-                .map(|layer| LayerInfo {
-                    layer,
-                    up: doc
-                        .layer_matrix(layer)
-                        .inverse()
-                        .transform_vector3(world_up)
-                        .normalize_or(Vec3::Y),
-                    capture: doc.layers()[layer].capture.clone(),
-                })
-                .collect::<Vec<_>>();
-            (source.originals(doc), layers, self.refine_settings)
-        });
-        let handle = ctx.run_job("Decimate", move |progress| {
-            let merging = match refining {
-                Some(_) => progress.span(0.0, 0.45),
-                None => progress.span(0.0, 1.0),
-            };
-            let command = source.decimate_in(&settings, merging)?;
-            if command.kept() == command.decimated() {
-                return Ok(JobOutput {
-                    message: "Nothing to merge: already within the budget.".into(),
-                    ..Default::default()
-                });
-            }
-            let Some((originals, infos, refine)) = refining else {
-                let message = merged_message(&command, None);
-                return Ok(JobOutput {
-                    message,
-                    ..JobOutput::edit("Decimate", command.edit())
-                });
-            };
-            let layout = originals.layout();
-            let layers = command.refine_layers(&source, &originals);
-            // Only the parts' copies are needed from here on.
-            drop((source, originals));
-            let indices: Vec<Vec<u32>> = layers.iter().map(|l| l.indices.clone()).collect();
-            let parts = layers
-                .into_iter()
-                .map(|l| {
-                    let info = infos.iter().find(|i| i.layer == l.layer);
-                    refine::part(l, info, refine)
-                })
-                .collect();
-            Ok(JobOutput::refine(SplatRefine::new(
-                parts,
-                move |refined, _| refined_output(command, &indices, refined, layout),
-            )))
-        });
-        self.job.start(handle);
+        Ok(Run::job(move |progress| {
+            decimate(source, &merge, refining, progress)
+        }))
     }
+}
+
+/// What a refine needs of the document.
+struct Refining {
+    originals: Originals,
+    layers: Vec<LayerInfo>,
+    settings: RefineSettings,
+}
+
+impl Refining {
+    fn new(input: &CommandInput<'_>, source: &DecimateSource, settings: &Settings) -> Self {
+        let doc = input.document();
+        let world_up = doc.up_axis().direction();
+        let layers = (0..doc.layers().len())
+            .map(|layer| LayerInfo {
+                layer,
+                up: doc
+                    .layer_matrix(layer)
+                    .inverse()
+                    .transform_vector3(world_up)
+                    .normalize_or(Vec3::Y),
+                capture: doc.layers()[layer].capture.clone(),
+            })
+            .collect();
+        Self {
+            originals: source.originals(doc),
+            layers,
+            settings: RefineSettings {
+                steps: settings.refine_steps,
+                view_size: settings.view_size,
+            },
+        }
+    }
+}
+
+/// The job: merges `source`'s splats, then asks for the refine if there's one.
+fn decimate(
+    source: DecimateSource,
+    settings: &DecimateSettings,
+    refining: Option<Refining>,
+    progress: &Progress,
+) -> Result<JobOutput, JobError> {
+    let merging = match refining {
+        Some(_) => progress.span(0.0, 0.45),
+        None => progress.span(0.0, 1.0),
+    };
+    let merged = source.decimate_in(settings, merging)?;
+    if merged.kept() == merged.decimated() {
+        return Ok(JobOutput {
+            message: "Nothing to merge: already within the budget.".into(),
+            ..Default::default()
+        });
+    }
+    let Some(refining) = refining else {
+        let message = merged_message(&merged, None);
+        return Ok(JobOutput {
+            message,
+            ..JobOutput::edit("Decimate", merged.edit())
+        });
+    };
+    let Refining {
+        originals,
+        layers: infos,
+        settings,
+    } = refining;
+    let layout = originals.layout();
+    let layers = merged.refine_layers(&source, &originals);
+    // Only the parts' copies are needed from here on.
+    drop((source, originals));
+    let indices: Vec<Vec<u32>> = layers.iter().map(|l| l.indices.clone()).collect();
+    let parts = layers
+        .into_iter()
+        .map(|l| {
+            let info = infos.iter().find(|i| i.layer == l.layer);
+            refine::part(l, info, settings)
+        })
+        .collect();
+    Ok(JobOutput::refine(SplatRefine::new(
+        parts,
+        move |refined, _| refined_output(merged, &indices, refined, layout),
+    )))
 }
 
 /// The edit a refine's `refined` splats make of `command`'s, each part's
@@ -222,203 +410,53 @@ fn merged_message(command: &DecimateSplats, refined: Option<[f64; 2]>) -> String
     )
 }
 
-impl Panel for DecimatePanel {
-    fn about(&self) -> PanelAbout<'_> {
-        PanelAbout {
-            kind: PanelKind::Command(Role::CleanUp),
-            icon: gw_plugin_api::icons::ARROWS_IN,
-            description: "Reduces the number of splats while keeping the look.",
-            help: "Merges neighbouring splats down to the count or percentage you choose, \
-                  while keeping the look. Refine then trains the splats that are left to \
-                  look like the original.",
-            keywords: &[
-                "reduce", "simplify", "fewer", "compress", "lod", "count", "smaller",
-            ],
-            order: 10,
-            ..PanelAbout::new("decimate", "Decimate")
+#[cfg(test)]
+mod tests {
+    use gw_core::{Document, SplatCloud};
+    use gw_plugin_headless::{command_problems, command_values, values_from_text};
+
+    use super::*;
+
+    /// A layer of `n` splats in a row, close enough to merge.
+    fn row(n: usize) -> SplatCloud {
+        let mut cloud = SplatCloud::with_capacity(n, 0);
+        for k in 0..n {
+            cloud.positions.push([k as f32 * 0.01, 0.0, 0.0]);
+            cloud.scales.push([0.05f32.ln(); 3]);
+            cloud.rotations.push([1.0, 0.0, 0.0, 0.0]);
+            cloud.opacities.push(2.0);
+            cloud.sh_dc.push([0.0; 3]);
         }
+        cloud
     }
 
-    /// Suggested for selected splats, which it then decimates alone.
-    fn selection_bar(&self, ctx: &EditorContext<'_>) -> Option<gw_plugin_api::BarButton<'_>> {
-        (ctx.target().selected > 0).then(|| gw_plugin_api::BarButton {
-            order: 0,
-            ..gw_plugin_api::BarButton::new(self.about().icon)
-        })
+    fn values(text: &str) -> ParamValues {
+        let given = values_from_text(PARAMS, text).expect(text);
+        command_values(&Decimate, &given).expect(text)
     }
 
-    fn action(&self, ctx: &EditorContext<'_>) -> Option<CommandAction> {
-        let selected = ctx.target().selected;
-        let layer = active_splat_layer(ctx);
-        let why_not = ctx
-            .why_no_job()
-            .or(self
-                .job
-                .is_running()
-                .then(|| "Decimating. Wait for it to finish.".into()))
-            .or((selected == 0 && layer.is_none())
-                .then(|| "Pick a splat layer, or select splats.".into()))
-            .or((self.available <= 1).then(|| "There's nothing to merge.".into()));
-        let (available, target) = (self.available, self.budget().target(self.available));
-        let outcome = match layer {
-            _ if selected > 0 => format!(
-                "{} selected splats → {}",
-                format_count(available),
-                format_count(target)
-            ),
-            Some(layer) => format!(
-                "“{}”: {} splats → {}",
-                ctx.document().layers()[layer].name,
-                format_count(available),
-                format_count(target)
-            ),
-            None => String::new(),
+    #[test]
+    fn its_parameters_and_defaults_agree() {
+        assert_eq!(command_problems(&Decimate), Vec::<String>::new());
+        assert_eq!(from_values(&values("")), Ok(Settings::default()));
+    }
+
+    #[test]
+    fn it_merges_to_the_budget_without_the_gpu() {
+        let doc = Document::new(row(100), "row");
+        let input = CommandInput::new(&doc);
+        let values = values("percent=25 refine=false");
+        assert_eq!(
+            Decimate.check(&input, &values).outcome,
+            "“row”: 100 splats → 25"
+        );
+        assert_eq!(Decimate.without_gpu(&values), None);
+        assert!(Decimate.without_gpu(&Decimate.defaults()).is_some());
+        let Ok(Run::Job(work)) = Decimate.run(&input, &values) else {
+            panic!("no job");
         };
-        Some(CommandAction {
-            hint: "Merges neighbouring splats until the budget is met, starting with the \
-                   merges that change the look least. Merged-away splats are deleted \
-                   (undo brings them back). Works on the selected splats, otherwise on \
-                   the active layer."
-                .into(),
-            why_not,
-            outcome,
-            ..CommandAction::new("Decimate")
-        })
-    }
-
-    fn run_action(&mut self, ctx: &mut EditorContext<'_>) {
-        self.decimate(ctx);
-    }
-
-    fn ui(&mut self, ui: &mut egui::Ui, ctx: &mut EditorContext<'_>) {
-        let selected = ctx.target().selected;
-        let available = self.available(ctx.document(), selected, active_splat_layer(ctx));
-        self.available = available;
-        // What it would make is the result line (`CommandAction::outcome`),
-        // what it made the panel's header.
-        self.job.poll();
-        self.settings_ui(ui, available);
-    }
-}
-
-impl DecimatePanel {
-    fn settings_ui(&mut self, ui: &mut egui::Ui, available: usize) {
-        let d = Self::default();
-        value_line(
-            ui,
-            "Keep",
-            (&mut self.by_count, &d.by_count),
-            "Percent",
-            |ui, v| {
-                choice(ui, |ui| {
-                    ui.selectable_value(v, false, "Percent")
-                        .on_hover_text("A share of the splats decimated.")
-                        | ui.selectable_value(v, true, "Count")
-                            .on_hover_text("At most this many splats.")
-                })
-            },
-        );
-        if self.by_count {
-            // Read before `DragValue` borrows `count` mutably.
-            let speed = (self.count as f64 * 0.005).max(1.0);
-            // The field holds the count to the splats there are: its
-            // default too, or a reset would never land on it.
-            let default = d.count.min(available.max(1));
-            value_line(
-                ui,
-                "Count",
-                (&mut self.count, &default),
-                &format_count(default),
-                |ui, v| {
-                    ui.add(
-                        egui::DragValue::new(v)
-                            .speed(speed)
-                            .range(1..=available.max(1)),
-                    )
-                    .on_hover_text("The number of splats to end up with.")
-                },
-            );
-        } else {
-            value_line(
-                ui,
-                "Share",
-                (&mut self.percent, &d.percent),
-                &format!("{} %", d.percent),
-                |ui, v| {
-                    ui.add(
-                        egui::Slider::new(v, 0.1..=100.0)
-                            .logarithmic(true)
-                            .suffix(" %")
-                            .max_decimals(1),
-                    )
-                    .on_hover_text("The share of the splats to keep.")
-                },
-            );
-        }
-        let color = d.settings.color_detail;
-        value_line(
-            ui,
-            "Color detail",
-            (&mut self.settings.color_detail, &color),
-            &color.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 0.0..=4.0)).on_hover_text(
-                    "How much color differences hold back merging: higher keeps \
-                     color edges and texture sharper, 0 merges by shape alone.",
-                )
-            },
-        );
-        value_line(
-            ui,
-            "Refine",
-            (&mut self.refine, &d.refine),
-            on_off(d.refine),
-            |ui, v| {
-                ui.checkbox(v, "").on_hover_text(
-                    "After merging, trains the splats kept against views of the splats \
-                     before merging, on the GPU, so that drawn together they look like \
-                     those: colors (merged ones are averages), opacities and shapes \
-                     settle where splats overlap, and edges sharpen. The views are from \
-                     all around, closer in, and from the cameras of an attached capture \
-                     that still see the splats. The settings are under Advanced.",
-                )
-            },
-        );
-        widgets::advanced(ui, "decimate advanced", |ui| {
-            self.advanced_ui(ui, &d.refine_settings);
-        });
-    }
-
-    fn advanced_ui(&mut self, ui: &mut egui::Ui, d: &RefineSettings) {
-        let settings = &mut self.refine_settings;
-        value_line(
-            ui,
-            "Refine steps",
-            (&mut settings.steps, &d.steps),
-            &d.steps.to_string(),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 50..=5000).logarithmic(true))
-                    .on_hover_text(
-                        "Steps of training per layer, each against a fresh view: half \
-                         from all around and above, half from closer in, and the \
-                         capture's cameras besides. A few are held out to measure the \
-                         result.",
-                    )
-            },
-        );
-        value_line(
-            ui,
-            "View size",
-            (&mut settings.view_size, &d.view_size),
-            &format!("{} px", d.view_size),
-            |ui, v| {
-                ui.add(egui::Slider::new(v, 128..=4096).suffix(" px"))
-                    .on_hover_text(
-                        "The views' largest size across: they're made about two pixels \
-                         a splat, up to this. Smaller trains faster, but splats smaller \
-                         than a pixel train poorly and can turn see-through.",
-                    )
-            },
-        );
+        let output = work(&Progress::default()).expect("not cancelled");
+        assert!(output.edit.is_some() && output.refine.is_none());
+        assert!(output.message.starts_with("Merged 100 splats into 25"));
     }
 }
