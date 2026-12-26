@@ -298,7 +298,7 @@ fn bad_menus_and_branches_are_turned_away() {
         menu(0),
         button("b"),
         submenu(),
-        button("c"),
+        item("c"),
         end(),
         end(),
     ];
@@ -314,7 +314,12 @@ fn bad_menus_and_branches_are_turned_away() {
         "two menus of widget \"a\"",
     );
     bad(
-        &[item("a"), menu(0), item("b"), end()],
+        &[
+            item("a"),
+            menu(0),
+            widget("b", WidgetKind::Color((0.0, 0.0, 0.0))),
+            end(),
+        ],
         "can't be in a menu",
     );
     bad(

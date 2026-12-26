@@ -3,10 +3,12 @@
 //! shows the note (`sections.row`), with the dot of a section changed from
 //! its default, and Reset takes the note away (`sections.reset`). The note
 //! is shown in the scene, pinned where its handle is dragged
-//! (`sections.handle-moved`).
+//! (`sections.handle-moved`), unless the switch on the section's row
+//! (`section-row.add-switch`) is off. A link leads to the layers (`ui.link`).
 
 use std::cell::Cell;
 
+use gausswerk_plugin::app_control::show_panel;
 use gausswerk_plugin::editing::set_plugin_data;
 use gausswerk_plugin::prelude::*;
 
@@ -18,6 +20,13 @@ const KEY: &str = "note";
 /// Where the note is pinned in the scene, in the layer's plugin data, as
 /// "x y z": at the origin until its handle is dragged.
 const AT_KEY: &str = "note-at";
+
+/// Kept in the layer's plugin data while the note isn't shown in the scene.
+const HIDDEN_KEY: &str = "note-hidden";
+
+/// The row's switch, and the view's link.
+const SHOWN: &str = "shown";
+const LAYERS: &str = "layers";
 
 /// The longest summary shown, in characters.
 const SHORT: usize = 24;
@@ -50,6 +59,12 @@ fn note(doc: &Document) -> Option<String> {
         .filter(|note| !note.is_empty())
 }
 
+/// Whether the active layer's note is shown in the scene.
+fn shown(doc: &Document) -> bool {
+    doc.plugin_data(HIDDEN_KEY, Some(doc.active_layer()))
+        .is_none()
+}
+
 /// Where the active layer's note is pinned.
 fn pinned(doc: &Document) -> Point {
     let at = doc.plugin_data(AT_KEY, Some(doc.active_layer()));
@@ -62,7 +77,7 @@ fn pinned(doc: &Document) -> Point {
 
 /// The note at its pin, with the pin's handle.
 pub fn overlay(camera: &Camera, painter: &Painter, doc: &Document) -> Result<(), String> {
-    let Some(note) = note(doc) else {
+    let Some(note) = note(doc).filter(|_| shown(doc)) else {
         return Ok(());
     };
     let at = DRAGGED.get().unwrap_or_else(|| pinned(doc));
@@ -101,11 +116,27 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     if note(doc).is_none() {
         ui.note("A note shows at a pin in the viewport, which any tool can drag.");
     }
+    ui.link(LAYERS, "All layers");
     Ok(())
 }
 
-/// Keeps the note once the user leaves the field: one undoable edit.
+/// Keeps the note once the user leaves the field, one undoable edit, as is a
+/// click of the row's switch.
 pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
+    match event.id().as_str() {
+        LAYERS => return show_panel("layers"),
+        SHOWN => {
+            let on = event.on().unwrap_or(true);
+            let hidden = (!on).then_some("yes");
+            let name = if on {
+                "Show Layer Note"
+            } else {
+                "Hide Layer Note"
+            };
+            return set_plugin_data(HIDDEN_KEY, Some(doc.active_layer()), hidden, name);
+        }
+        _ => {}
+    }
     let (Some(text), true) = (event.text(), event.done()) else {
         return Ok(());
     };
@@ -130,6 +161,12 @@ pub fn row(row: &SectionRow, doc: &Document) -> Result<(), String> {
     row.set_summary(&format!("{short}{more}"));
     row.set_edited(true);
     row.set_resettable(true);
+    let on = shown(doc);
+    let switch = row.add_switch(SHOWN, names::icon::MAP_PIN, "Show in the scene", on)?;
+    switch.set_hint("Draws the note at its pin in the viewport.");
+    if !on {
+        switch.set_reset("on")?;
+    }
     Ok(())
 }
 

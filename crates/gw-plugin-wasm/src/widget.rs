@@ -79,13 +79,18 @@ pub(crate) struct Building {
     action: Option<CommandAction>,
 }
 
-/// What a section's row says while it's closed (`sections.row`).
+/// What a section's row says while it's closed, and its switches (`sections.row`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Row {
     pub summary: Option<String>,
     pub edited: bool,
     pub resettable: bool,
+    /// The last first, as they're drawn from the row's right end leftwards.
+    pub switches: Vec<Widget>,
 }
+
+/// The most switches a row takes: more would leave no room for its title.
+const MAX_SWITCHES: usize = 5;
 
 /// The longest summary a row shows, in characters.
 const MAX_SUMMARY: usize = 200;
@@ -102,14 +107,19 @@ const MAX_ACTION_TEXT: usize = 300;
 pub struct LentAction;
 
 impl Building {
-    /// Lends a row to `sections.row`, empty.
+    /// Lends a row to `sections.row`, empty. Its switches are built as a view's
+    /// widgets are.
     pub(crate) fn lend_row(&mut self) {
         self.row = Some(Row::default());
+        self.begin();
     }
 
-    /// Takes the row lent, as the call left it.
-    pub(crate) fn take_row(&mut self) -> Row {
-        self.row.take().unwrap_or_default()
+    /// Takes the row lent, as the call left it, or why it can't be shown.
+    pub(crate) fn take_row(&mut self) -> Result<Row, String> {
+        let mut row = self.row.take().unwrap_or_default();
+        row.switches = self.end()?;
+        row.switches.reverse();
+        Ok(row)
     }
 
     fn lent_row(&mut self) -> engine::Result<&mut Row> {
@@ -243,6 +253,11 @@ impl HostUi for State {
         Ok(())
     }
 
+    fn warning(&mut self, _: Resource<LentUi>, text: String) -> engine::Result<()> {
+        self.ui.add(String::new(), text, WidgetKind::Warning)?;
+        Ok(())
+    }
+
     fn separator(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
         self.ui
             .add(String::new(), String::new(), WidgetKind::Separator)?;
@@ -256,6 +271,15 @@ impl HostUi for State {
         label: String,
     ) -> engine::Result<Resource<WidgetHandle>> {
         self.ui.add(id, label, WidgetKind::Button(None))
+    }
+
+    fn link(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        self.ui.add(id, label, WidgetKind::Link)
     }
 
     fn checkbox(
@@ -445,6 +469,11 @@ impl HostUi for State {
         Ok(())
     }
 
+    fn begin_labeled_row(&mut self, _: Resource<LentUi>, label: String) -> engine::Result<()> {
+        self.ui.add(String::new(), label, WidgetKind::LabeledRow)?;
+        Ok(())
+    }
+
     fn begin_at_end(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
         self.ui
             .add(String::new(), String::new(), WidgetKind::AtEnd)?;
@@ -471,6 +500,24 @@ impl HostUi for State {
     fn begin_indented(&mut self, _: Resource<LentUi>) -> engine::Result<()> {
         self.ui
             .add(String::new(), String::new(), WidgetKind::Indented)?;
+        Ok(())
+    }
+
+    fn begin_together(
+        &mut self,
+        _: Resource<LentUi>,
+        enabled: bool,
+        why_not: String,
+    ) -> engine::Result<()> {
+        let group = self
+            .ui
+            .add(String::new(), String::new(), WidgetKind::Group)?;
+        if let Some(group) = self.ui.widget(&group)?
+            && !enabled
+        {
+            group.enabled = false;
+            group.hint = Some(why_not).filter(|why| !why.is_empty());
+        }
         Ok(())
     }
 
@@ -632,7 +679,64 @@ impl HostSectionRow for State {
         Ok(())
     }
 
+    fn add_switch(
+        &mut self,
+        _: Resource<LentRow>,
+        id: String,
+        icon: String,
+        label: String,
+        on: bool,
+    ) -> HostResult<Resource<WidgetHandle>> {
+        self.ui.lent_row()?;
+        if self.ui.widgets.len() >= MAX_SWITCHES {
+            return Ok(Err(format!("more than {MAX_SWITCHES} switches on a row")));
+        }
+        let glyph = match setters::glyph(&icon) {
+            Ok(glyph) => glyph,
+            Err(e) => return Ok(Err(e)),
+        };
+        let switch = Checkbox {
+            on,
+            look: CheckboxLook::Toggle(glyph),
+        };
+        Ok(Ok(self.ui.add(id, label, WidgetKind::Checkbox(switch))?))
+    }
+
     fn drop(&mut self, _: Resource<LentRow>) -> engine::Result<()> {
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instance::new_state;
+
+    #[test]
+    fn a_row_takes_a_few_switches_with_icons_there_are() {
+        let mut state = new_state("trees.wasm", "you.trees", Default::default(), false);
+        let add = |state: &mut State, id: &str, icon: &str| {
+            let row = Resource::new_borrow(0);
+            state.add_switch(row, id.into(), icon.into(), id.to_uppercase(), true)
+        };
+        assert!(add(&mut state, "a", "eye").is_err(), "no row is lent");
+
+        state.ui.lend_row();
+        assert!(add(&mut state, "a", "no-such-icon").unwrap().is_err());
+        for id in ["a", "b", "c", "d", "e"] {
+            assert!(add(&mut state, id, "eye").unwrap().is_ok(), "{id}");
+        }
+        assert!(add(&mut state, "f", "eye").unwrap().is_err());
+        // Drawn from the right end.
+        let row = state.ui.take_row().unwrap();
+        let ids: Vec<_> = row.switches.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, ["e", "d", "c", "b", "a"]);
+
+        // Each call starts anew, and two of a name can't be told apart.
+        state.ui.lend_row();
+        for _ in 0..2 {
+            assert!(add(&mut state, "a", "eye").unwrap().is_ok());
+        }
+        assert!(state.ui.take_row().is_err());
     }
 }

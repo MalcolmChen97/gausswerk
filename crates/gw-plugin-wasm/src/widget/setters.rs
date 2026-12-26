@@ -137,7 +137,7 @@ fn setting_decimals(
 }
 
 /// The glyph of the icon `name`, or why there's none.
-fn glyph(name: &str) -> Result<&'static str, String> {
+pub(super) fn glyph(name: &str) -> Result<&'static str, String> {
     icon_named(name).ok_or_else(|| format!("no icon {name:?}"))
 }
 

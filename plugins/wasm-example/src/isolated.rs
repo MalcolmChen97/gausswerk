@@ -89,7 +89,7 @@ pub fn view(ui: &Ui) -> Result<(), String> {
         plot(ui, &bars)?;
     }
     if state.finding.is_none() && !state.found.is_empty() {
-        ui.begin_row();
+        ui.begin_labeled_row("Found");
         ui.button("select-found", "Select Them").set_hint(
             "Selects them alone. Shift adds them to the selection, Ctrl takes them out, both keep \
              those already selected.",

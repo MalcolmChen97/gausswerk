@@ -32,7 +32,7 @@ impl Instance {
                 doc,
             ));
             let row = store.data_mut().ui.take_row();
-            Ok(rowed?.map(|()| row).map_err(CallError::Plugin))
+            Ok(rowed?.and(row).map_err(CallError::Plugin))
         })
     }
 

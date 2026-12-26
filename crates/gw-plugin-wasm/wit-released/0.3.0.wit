@@ -791,8 +791,14 @@ interface widgets {
         // `text` small and dim: a sentence or two on what's around it, such as
         // what a value that isn't set means.
         note: func(text: string);
+        // `text` small, in the color of warnings, after a warning sign: what's
+        // likely to go wrong with things as they are.
+        warning: func(text: string);
         separator: func();
         button: func(id: string, label: string) -> widget;
+        // Text that leads elsewhere when it's clicked, as to another panel
+        // (`app-control.show-panel`) or object: named for where it goes.
+        link: func(id: string, label: string) -> widget;
         checkbox: func(id: string, label: string, on: bool) -> widget;
         // A number on a track from `min` to `max`.
         slider: func(id: string, label: string, value: f64, min: f64, max: f64) -> widget;
@@ -832,6 +838,9 @@ interface widgets {
         begin-row: func();
         // As `begin-row`, going on below with what doesn't fit.
         begin-wrapped-row: func();
+        // As `begin-row`, after `label` in the column the lines share, as a
+        // value's: a few buttons of one kind, or a value with a button.
+        begin-labeled-row: func(label: string);
         // In a row, the widgets up to the matching `end` at its right end: the
         // first one last, and the others before it.
         begin-at-end: func();
@@ -841,6 +850,10 @@ interface widgets {
         // The widgets up to the matching `end` indented, for the options of what's
         // on the line before them, such as a checkbox that they depend on.
         begin-indented: func();
+        // The widgets up to the matching `end` greyed out, their labels too, unless
+        // `enabled`; `why-not` is then their tooltip ("Turn on Show first."). They're
+        // laid out as they'd be without it.
+        begin-together: func(enabled: bool, why-not: string);
         // A line of a list or a tree that can be picked: `label` at its left,
         // highlighted while `picked`. As wide as the panel; in a row, as
         // what's left of it, so what's beside it (an eye) goes before it.
@@ -860,7 +873,7 @@ interface widgets {
         // The widgets up to the matching `end` are the menu a right click on
         // `of` opens, an item or a button of this view; a button's opens at a
         // click too, which then sends no event. It holds buttons, checkboxes,
-        // texts and separators, and a `begin-collapsing` in it is a
+        // items, texts and separators, and a `begin-collapsing` in it is a
         // submenu. A click in it closes it.
         begin-menu: func(of: borrow<widget>);
         // Closes the last of the groups open, which the `begin-` functions open.
@@ -1072,8 +1085,8 @@ interface widgets {
         mode: func() -> selection-mode;
     }
 
-    // What a section's row says while it's closed, lent to `sections.row`;
-    // nothing at first.
+    // What a section's row says while it's closed, and the switches on it, lent to
+    // `sections.row`; nothing at first.
     resource section-row {
         // A short reading after its title, as the built-in sections' rows
         // have ("2.5 units a meter").
@@ -1082,6 +1095,15 @@ interface widgets {
         set-edited: func(edited: bool);
         // Offers to reset it (`sections.reset`).
         set-resettable: func(resettable: bool);
+        // Adds a small switch at the row's right end, after those added before
+        // it, shown while the section is open too: for what's turned on and off
+        // at a glance, never for a choice between two modes. It's `icon` (as
+        // `tool.set-icon`), pressed while `on`; its tooltip is `label`, then
+        // what `widget.set-hint` says, and `widget.set-reset` marks one that isn't
+        // at its default with a dot. A click is an event to `panels.update`, as a
+        // checkbox's is (`event.on`). Fails for an icon there's none of, and for
+        // more than 5 in a row.
+        add-switch: func(id: string, icon: string, label: string, on: bool) -> result<widget, string>;
     }
 
     // A command's main action, lent to `commands.action`: a button at the

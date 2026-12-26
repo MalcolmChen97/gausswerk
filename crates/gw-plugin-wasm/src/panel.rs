@@ -82,7 +82,7 @@ pub(crate) struct WasmPanel {
     /// drops a panel's colors while it's closed, so they're set again when
     /// it opens.
     colors: Option<ShaderColors>,
-    /// What its row says while it's closed, as `row` last said.
+    /// What its row says while it's closed, and its switches, as `row` last said.
     row: Row,
     /// `row`, asked for again when the document or the plugin changes.
     asking_row: Asking<Key, Result<Row, CallError>>,
@@ -282,6 +282,17 @@ impl Panel for WasmPanel {
             edited: self.row.edited,
             resettable: self.row.resettable,
         }
+    }
+
+    fn row_ui(&mut self, ui: &mut egui::Ui, _ctx: &mut EditorContext<'_>) {
+        if self.row.switches.is_empty() || self.instance.broken().is_some() {
+            return;
+        }
+        // The app greys them out while edits can't be made.
+        let mut events = Vec::new();
+        ui.spacing_mut().item_spacing.x = 2.0;
+        draw(ui, &mut self.row.switches, &self.images, &mut events);
+        self.tell(events);
     }
 
     fn reset(&mut self, _ctx: &mut EditorContext<'_>) {

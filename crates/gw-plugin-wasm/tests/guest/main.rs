@@ -360,6 +360,10 @@ impl App {
         let busy = self.busy.clone();
         with_busy_context(&self.doc, busy, &mut self.actions, |mut ctx| {
             ctx.set_asker(Some(Asker::Panel(0)));
+            // A section's own row is the app's, with what the section adds to it.
+            if matches!(panel.about().kind, PanelKind::Section(_)) {
+                ui.horizontal(|ui| panel.row_ui(ui, &mut ctx));
+            }
             panel.ui(ui, &mut ctx)
         });
         // Every panel's overlay, open or not, as the viewport does.

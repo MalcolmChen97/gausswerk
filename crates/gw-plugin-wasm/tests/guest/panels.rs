@@ -822,6 +822,60 @@ fn a_section_says_what_its_row_shows_and_resets() {
     assert_eq!(note_row(harness.state_mut()), (None, false, false));
 }
 
+/// A switch on a section's row is a value of the document's, heard as a checkbox
+/// is; and a link in the section leads to another panel.
+#[test]
+fn a_section_has_a_switch_on_its_row_and_a_link() {
+    let Some(plugin) = load(limits()) else {
+        return;
+    };
+    let mut harness = harness(App::new(plugin, "Layer Note"));
+    harness.run();
+    const SWITCH: &str = "Show in the scene";
+    // There's nothing to show without a note.
+    assert!(harness.query_by_label(SWITCH).is_none());
+    let app = harness.state_mut();
+    let layer = app.doc.active_layer();
+    let note = Edit::SetPluginData {
+        key: "gausswerk.example/note".into(),
+        layer: Some(layer),
+        value: Some("North bank".into()),
+    };
+    make(Named::new("Layer Note", note, &app.doc), &mut app.doc);
+    harness.run();
+
+    let hidden = |app: &App| {
+        let data = &app.doc.layers()[layer].plugin_data;
+        data.contains_key("gausswerk.example/note-hidden")
+    };
+    for (does, hides) in [("Hide Layer Note", true), ("Show Layer Note", false)] {
+        let on = harness.get_by_label(SWITCH).accesskit_node().toggled();
+        assert_eq!(on == Some(egui::accesskit::Toggled::True), hides, "{does}");
+        harness.get_by_label(SWITCH).click();
+        harness.run();
+        let edits = harness.state().actions.iter().filter_map(|a| match a {
+            ToolAction::Edit(named) => Some(named.name.as_str()),
+            _ => None,
+        });
+        assert_eq!(edits.collect::<Vec<_>>(), [does]);
+        harness.state_mut().apply_edits();
+        harness.run();
+        assert_eq!(hidden(harness.state()), hides);
+    }
+
+    harness.get_by_label(SWITCH).hover();
+    harness.run_steps(30);
+    harness.get_by_label("Draws the note at its pin in the viewport.");
+
+    harness.state_mut().actions.clear();
+    harness.get_by_label("All layers").click();
+    harness.run();
+    let [ToolAction::ShowPanel(id)] = &harness.state().actions[..] else {
+        panic!("{} actions", harness.state().actions.len());
+    };
+    assert_eq!(id, "gausswerk.example/layers");
+}
+
 /// The Layer Note's overlay and handles over a viewport of their own, as
 /// the app draws them while a layer is the active object: the state of an
 /// egui_kittest harness.

@@ -131,6 +131,10 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
         ui.button("recount", "Count");
     }
     ui.end();
+    let all = |c: &Count| c.below > 0 && c.below == c.selectable;
+    if fresh && filter.count.as_ref().is_some_and(all) {
+        ui.warning("Every splat is less opaque than this.");
+    }
     let modes = MODES.map(|(name, ..)| name.to_owned());
     let mode = ui.choice("mode", "Selection", &modes, filter.mode);
     mode.set_option_hints(&MODES.map(|(_, does, _)| does.to_owned()))?;
@@ -141,11 +145,9 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     let show = ui.checkbox("preview", "Show", filter.preview);
     show.set_hint("Draws the splats below in the color, while the slider moves.");
     ui.begin_indented();
-    let color = ui.color("color", "Color", filter.color);
-    color.set_enabled(filter.preview);
-    if !filter.preview {
-        color.set_hint("What Show draws them in: turn it on first.");
-    }
+    ui.begin_together(filter.preview, "What Show draws them in: turn it on first.");
+    ui.color("color", "Color", filter.color);
+    ui.end();
     ui.end();
     ui.end();
     // From the last count, kept until the next one: greyed out while it's

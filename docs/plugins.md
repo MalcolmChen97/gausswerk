@@ -1197,7 +1197,7 @@ ones, or a layer's.
   column, a choice's options side by side where they fit, and at the line's end, for a value
   the plugin says isn't at its default (`set-reset`), a ↺, whose click is an event of its own
   (`event.reset`). A widget the plugin greys out itself (`set-enabled`) still shows its hint, which can say
-  why. While edits can't be made the app greys them all out, saying why. And `update` hears
+  why; `begin-together` greys out several with their labels. While edits can't be made the app greys them all out, saying why. And `update` hears
   the user's `event`s (the Elm architecture), with the keys held (`event.shift`, ...) and the
   selection mode they pick (`event.mode`: Isolated Splats' Select Them adds with Shift). An image or a plot can hear the
   pointer (`set-hears-pointer`), whose events say where it is and was pressed (`event.at`,
@@ -1257,7 +1257,10 @@ ones, or a layer's.
   object's sections rather than as a page of its own. What its row says while it's closed
   comes from the `sections` export: `row` sets a summary, the dot of a section changed
   from its default and whether it offers Reset on the row it's lent, asked again whenever
-  the document or the plugin changes; `reset` is called when the user resets it. Handles
+  the document or the plugin changes; `reset` is called when the user resets it. A switch
+  on the row (`section-row.add-switch`, whether the note is drawn) turns something on and
+  off at a glance, heard by `panels.update` as a checkbox is, and `ui.link` leads to another
+  panel. Handles
   its overlay draws (`painter.scene-handle`, the note's pin) can be dragged with any tool
   while the section applies to the active object: `handle-moved` hears the press, each
   move and the let-go, where the plugin makes its one undoable edit.
