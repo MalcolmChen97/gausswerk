@@ -1,6 +1,7 @@
 //! Drawing a plot: a sandboxed plugin's series as lines over axes that fit
 //! them.
 
+use glam::Vec3;
 use gw_plugin_api::egui::{self, Align2, Pos2, Rect, Vec2};
 
 use super::draw::send_pointer;
@@ -198,7 +199,7 @@ fn draw_nearest(
 }
 
 fn rgb((r, g, b): Rgb) -> egui::Color32 {
-    crate::viewport::color32((r, g, b, 1.0))
+    crate::widgets::to_color32(Vec3::new(r, g, b))
 }
 
 /// A number short enough for a plot's axis: three decimals at most, and

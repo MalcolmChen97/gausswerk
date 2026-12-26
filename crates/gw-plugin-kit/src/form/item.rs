@@ -3,10 +3,10 @@
 
 use gw_plugin_api::egui::collapsing_header::CollapsingState;
 use gw_plugin_api::egui::{self, Vec2};
-pub use gw_plugin_kit::dropping::DropPlace as Place;
-use gw_plugin_kit::dropping::UNDROPPABLE_OPACITY;
 
 use super::Widget;
+pub use crate::dropping::DropPlace as Place;
+use crate::dropping::UNDROPPABLE_OPACITY;
 
 /// A line of a list or a tree.
 #[derive(Clone, Debug, Default, PartialEq)]

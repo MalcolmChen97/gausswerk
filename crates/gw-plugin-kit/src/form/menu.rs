@@ -7,7 +7,7 @@ use super::{Event, Value, Widget, WidgetKind};
 
 /// `widgets` (a [`check`](super::check)ed view) with each menu in it given to
 /// the widget it's of.
-pub(super) fn attach(widgets: Vec<Widget>) -> Vec<Widget> {
+pub fn attach(widgets: Vec<Widget>) -> Vec<Widget> {
     let mut shown: Vec<Widget> = Vec::with_capacity(widgets.len());
     // Where each widget is in `shown`.
     let mut places = Vec::with_capacity(widgets.len());

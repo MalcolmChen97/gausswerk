@@ -1,10 +1,9 @@
-//! A sandboxed plugin's widgets, as data: built through the `ui` a view
-//! is lent ([`Building`]), checked ([`check`]) and drawn ([`draw()`]) for
-//! panels and tools' options alike.
+//! A sandboxed plugin's widgets: built through the `ui` a view is lent
+//! ([`Building`]), as the data the kit checks and draws ([`gw_plugin_kit::form`]).
 
 use std::sync::Arc;
 
-use gw_plugin_api::{CommandAction, egui};
+use gw_plugin_api::CommandAction;
 
 use crate::bindings::gausswerk::plugin::widgets::{
     Host, HostCommandAction, HostPicture, HostSectionRow, HostUi,
@@ -12,249 +11,13 @@ use crate::bindings::gausswerk::plugin::widgets::{
 use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
-mod checks;
-mod draw;
 mod event;
-mod item;
-mod menu;
-mod plot;
 mod setters;
 
-pub use self::checks::check;
-pub(crate) use self::draw::{Images, draw};
-pub use self::item::{Dropped, Item, Place};
-
-/// sRGB-encoded red, green and blue, 0 to 1.
-pub type Rgb = (f32, f32, f32);
-
-/// One widget a view drew, as the host keeps it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Widget {
-    /// Names it in events; empty for widgets that send none.
-    pub id: String,
-    pub label: String,
-    pub hint: Option<String>,
-    pub enabled: bool,
-    /// Its default as text, while it isn't at it: offers to reset it.
-    pub reset: Option<String>,
-    /// What a right click on it opens: empty for most.
-    pub menu: Vec<Widget>,
-    pub kind: WidgetKind,
-}
-
-/// What a widget is, with what it shows.
-#[derive(Clone, Debug, PartialEq)]
-pub enum WidgetKind {
-    Heading,
-    Text,
-    Note,
-    Separator,
-    /// With its icon's glyph, if it has one.
-    Button(Option<&'static str>),
-    Item(Item),
-    Checkbox(Checkbox),
-    Slider(Slider),
-    Number(Number),
-    TextInput(TextInput),
-    TextArea(TextArea),
-    Choice(Choice),
-    Color(Rgb),
-    Image(Image),
-    Plot(Plot),
-    Progress(f32),
-    Row,
-    /// Under the line before it, whose options it holds.
-    Indented,
-    /// Open at first.
-    Collapsing(bool),
-    /// Open at first.
-    Branch(bool),
-    /// The menu of the widget at this index of the view. Only while the view
-    /// is built: it becomes that widget's [`Widget::menu`].
-    Menu(usize),
-    End,
-}
-
-impl WidgetKind {
-    /// How many groups more are open after it: one closed for an `End`.
-    fn opens(&self) -> isize {
-        match self {
-            Self::Row | Self::Indented | Self::Collapsing(_) | Self::Branch(_) | Self::Menu(_) => 1,
-            Self::End => -1,
-            _ => 0,
-        }
-    }
-
-    /// Whether it takes a line in a panel: its label, then a value the user
-    /// changes.
-    pub(crate) fn has_line(&self) -> bool {
-        matches!(
-            self,
-            Self::Checkbox(_)
-                | Self::Slider(_)
-                | Self::Number(_)
-                | Self::TextInput(_)
-                | Self::Choice(_)
-                | Self::Color(_)
-        )
-    }
-
-    /// Whether it has a value, which can be reset.
-    pub(crate) fn has_value(&self) -> bool {
-        self.has_line() || matches!(self, Self::TextArea(_))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Checkbox {
-    pub on: bool,
-    /// Shown as one of these glyphs instead: while it's on, and off.
-    pub icons: Option<(&'static str, &'static str)>,
-}
-
-/// Text typed in, on one line.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct TextInput {
-    pub text: String,
-    /// Has the keyboard as it appears.
-    pub focused: bool,
-    /// As wide as what's left of its row.
-    pub full_width: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Slider {
-    pub value: f64,
-    pub min: f64,
-    pub max: f64,
-    pub logarithmic: bool,
-    pub step: Option<f64>,
-    pub decimals: Option<u32>,
-    pub suffix: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Number {
-    pub value: f64,
-    pub min: Option<f64>,
-    pub max: Option<f64>,
-    pub speed: f64,
-    pub step: Option<f64>,
-    pub decimals: Option<u32>,
-    pub suffix: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct TextArea {
-    pub text: String,
-    pub rows: u32,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
-    pub options: Vec<String>,
-    pub selected: u32,
-    /// The options' tooltips, one each (empty for none), or none at all.
-    pub hints: Vec<String>,
-    /// What the options are drawn as, one each, or none at all for their texts.
-    pub icons: Vec<&'static str>,
-}
-
-/// A picture the plugin made (`make-picture`), shown at `size` points.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Image {
-    pub width: u32,
-    pub height: u32,
-    pub pixels: Arc<[u8]>,
-    /// Which of the plugin's pictures it is: the same one has the same
-    /// pixels, so its texture is kept.
-    pub picture: u64,
-    pub size: (f32, f32),
-    /// As wide as the panel, whatever `size` says.
-    pub full_width: bool,
-    /// Sends what the pointer does on it ([`Value::Pointed`]).
-    pub hears_pointer: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Series {
-    pub name: String,
-    pub color: Rgb,
-    pub points: Vec<(f64, f64)>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Plot {
-    pub series: Vec<Series>,
-    pub x_label: String,
-    pub y_label: String,
-    pub height: f32,
-    /// As an [`Image`]'s.
-    pub hears_pointer: bool,
-}
-
-/// What the user did to a widget, sent to the plugin as an `event`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Event {
-    pub id: String,
-    pub value: Value,
-    /// The user let go or left the field.
-    pub done: bool,
-    /// The keys held meanwhile.
-    pub held: egui::Modifiers,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum Value {
-    Clicked,
-    /// Its ↺ was clicked.
-    Reset,
-    Toggled(bool),
-    Number(f64),
-    Text(String),
-    /// The field was left with Escape, with this in it.
-    Cancelled(String),
-    Picked(u32),
-    Color(Rgb),
-    Pointed(Pointed),
-    /// An item was clicked for the second time of a double click.
-    DoubleClicked,
-    /// An item was dragged onto another.
-    Dropped(Dropped),
-}
-
-/// What the pointer did on an image or a plot that hears it. Places are
-/// fractions of an image's size from its top left, or values on a plot's axes.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pointed {
-    pub at: (f64, f64),
-    pub pressed_at: (f64, f64),
-    /// How many clicks its let-go made: 0 for a drag, or while it's held, 2
-    /// for a double click.
-    pub clicks: u32,
-}
-
-/// More widgets than this is a mistake (or a plugin trying to slow the app
-/// down): the panel shows an error instead. A line of a tree with a menu
-/// takes a dozen.
-pub const MAX_WIDGETS: usize = 5000;
-
-/// The most pixels a picture may have a side.
-pub const MAX_IMAGE_SIDE: u32 = 1024;
-
-/// The most bytes of pixels a view's images may have together: what it
-/// can put on the GPU.
-pub(crate) const MAX_IMAGE_BYTES: usize = 16 << 20;
+pub use gw_plugin_kit::form::*;
 
 /// The most bytes of pixels the pictures a plugin keeps may have together.
 const MAX_PICTURE_BYTES: usize = 64 << 20;
-
-/// The most points a view's plots may have together, since they're drawn
-/// every frame.
-pub const MAX_PLOT_POINTS: usize = 100_000;
-
-/// A plot's height until set, in points.
-const PLOT_HEIGHT: f32 = 160.0;
 
 /// The host's side of a `ui` handle: plugins only get borrowed ones, lent
 /// to `view` and `options`, which name the widgets being built
@@ -376,7 +139,7 @@ impl Building {
             return Err(format!("more than {MAX_WIDGETS} widgets"));
         }
         check(&widgets)?;
-        Ok(menu::attach(widgets))
+        Ok(attach(widgets))
     }
 
     /// Lends `event` to the call about to run (none: takes it back).

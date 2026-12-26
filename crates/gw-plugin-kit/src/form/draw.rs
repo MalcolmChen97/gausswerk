@@ -4,20 +4,20 @@
 use std::collections::{HashMap, HashSet};
 
 use gw_plugin_api::egui::{self, Pos2, Vec2};
-use gw_plugin_kit::widgets::{self, line_with_reset, reset_button};
 
 #[cfg(doc)]
 use super::check;
 use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
 use super::{Checkbox, Choice, Event, Number, Pointed, Value, Widget, WidgetKind, menu};
+use crate::widgets::{self, line_with_reset, reset_button};
 
 /// The textures of a view's images, by picture, kept while they're shown:
 /// a plugin draws its view again after every event (while a slider is
 /// dragged, too), and uploading its pictures to the GPU each time would be
 /// wasted. A picture's pixels never change, so its number names them.
 #[derive(Default)]
-pub(crate) struct Images {
+pub struct Images {
     textures: HashMap<u64, egui::TextureHandle>,
 }
 
@@ -26,7 +26,7 @@ impl Images {
     /// and drops the textures of those no longer shown. `owner` (a panel's
     /// title, a tool's name) names the textures, which shows in egui's
     /// texture list.
-    pub(crate) fn update(&mut self, ctx: &egui::Context, owner: &str, widgets: &[Widget]) {
+    pub fn update(&mut self, ctx: &egui::Context, owner: &str, widgets: &[Widget]) {
         let mut shown = HashSet::new();
         for widget in widgets {
             let WidgetKind::Image(image) = &widget.kind else {
@@ -72,12 +72,7 @@ struct View<'a> {
 /// `images`, and adds what the user did to `events`.
 /// Values are changed in place as the user edits them, so a slider follows
 /// the mouse before the plugin answers.
-pub(crate) fn draw(
-    ui: &mut egui::Ui,
-    widgets: &mut [Widget],
-    images: &Images,
-    events: &mut Vec<Event>,
-) {
+pub fn draw(ui: &mut egui::Ui, widgets: &mut [Widget], images: &Images, events: &mut Vec<Event>) {
     let id = ui.id();
     draw_part(ui, widgets, &View { images, id }, events);
 }
@@ -138,7 +133,7 @@ fn scope_of(parent: egui::Id, id: &str, enabled: bool) -> egui::UiBuilder {
 
 /// Draws a widget that [has a line](WidgetKind::has_line) and returns its
 /// response, for the tooltip. In a panel, it's laid out as the built-in ones'
-/// lines are (`gw_plugin_kit::widgets::value_line`); in a row or an options
+/// lines are (`crate::widgets::value_line`); in a row or an options
 /// bar, its label follows it.
 fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) -> egui::Response {
     let Widget {
