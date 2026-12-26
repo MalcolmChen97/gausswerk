@@ -1158,6 +1158,9 @@ ones, or a layer's.
   of the others one after the other: it hears the newest once it's done, and always the last.
   Working out the splats at each move is the GPU's to do: a filter in a `replace-preview`,
   and in a `replace-step` once it's let go.
+  A place, a size or a turn is `ui.xyz`, X, Y and Z on one line (Crop to Box, in
+  `crop_box.rs`), whose `event.xyz` has all three; what's set of a number (`set-range`,
+  `set-suffix`, ...) is set of each.
   Lists and trees are made of lines that can be picked (`ui.item`), under branches that fold
   (`begin-branch`), as in the example's Layers panel (`layers.rs`): an item is clicked and
   double-clicked, dragged onto those that take its kind (`set-drag`, `take-beside`, `take-onto`,

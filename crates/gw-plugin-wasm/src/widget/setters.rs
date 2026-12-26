@@ -4,8 +4,8 @@
 use gw_plugin_api::names::icon_named;
 
 use super::{
-    CheckboxLook, Decimals, Histogram, Item, Rgb, Series, TextArea, TextInput, WidgetHandle,
-    WidgetKind,
+    CheckboxLook, Decimals, Histogram, Item, Number, Rgb, Series, Slider, TextArea, TextInput,
+    WidgetHandle, WidgetKind,
 };
 use crate::bindings::gausswerk::plugin::widgets::HostWidget;
 use crate::engine::{self, HostResult, Resource};
@@ -88,33 +88,52 @@ fn setting_look(
     })
 }
 
-/// Has the slider or number `handle` names shown with `decimals`, or says why
-/// not.
+/// What a setter of `T` sets of a slider, and of a number.
+type OfNumbers<T> = (fn(&mut Slider) -> &mut T, fn(&mut Number) -> &mut T);
+
+/// Sets what `of` says of the slider, the number or the three of an `xyz` that
+/// `handle` names to `value`, or says why not.
+fn setting_numbers<T: Clone>(
+    state: &mut State,
+    handle: &Resource<WidgetHandle>,
+    setter: &str,
+    (of_slider, of_number): OfNumbers<T>,
+    value: Result<T, String>,
+) -> HostResult {
+    setting(state, handle, setter, |kind| {
+        let fields: Vec<&mut T> = match kind {
+            WidgetKind::Slider(slider) => vec![of_slider(slider)],
+            kind => kind.numbers().iter_mut().map(of_number).collect(),
+        };
+        // `then` runs its closure for true, and is `None` for false.
+        (!fields.is_empty()).then(|| {
+            let value = value?;
+            for field in fields {
+                *field = value.clone();
+            }
+            Ok(())
+        })
+    })
+}
+
+/// Has the numbers `handle` names shown with `decimals`, or says why not.
 fn setting_decimals(
     state: &mut State,
     handle: &Resource<WidgetHandle>,
     setter: &str,
     decimals: Decimals,
 ) -> HostResult {
-    setting(state, handle, setter, |kind| {
-        let field = match kind {
-            WidgetKind::Number(n) => &mut n.decimals,
-            WidgetKind::Slider(s) => &mut s.decimals,
-            _ => return None,
-        };
-        Some(match decimals {
-            Decimals::Fixed(n) | Decimals::AtMost(n) if n > 15 => {
-                Err(format!("{n} decimals (at most 15)"))
-            }
-            Decimals::Significant(n) if !(1..=15).contains(&n) => {
-                Err(format!("{n} digits (1 to 15 expected)"))
-            }
-            decimals => {
-                *field = Some(decimals);
-                Ok(())
-            }
-        })
-    })
+    let decimals = match decimals {
+        Decimals::Fixed(n) | Decimals::AtMost(n) if n > 15 => {
+            Err(format!("{n} decimals (at most 15)"))
+        }
+        Decimals::Significant(n) if !(1..=15).contains(&n) => {
+            Err(format!("{n} digits (1 to 15 expected)"))
+        }
+        decimals => Ok(Some(decimals)),
+    };
+    let of: OfNumbers<_> = (|s| &mut s.decimals, |n| &mut n.decimals);
+    setting_numbers(state, handle, setter, of, decimals)
 }
 
 /// The glyph of the icon `name`, or why there's none.
@@ -216,31 +235,32 @@ impl HostWidget for State {
         min: Option<f64>,
         max: Option<f64>,
     ) -> HostResult {
-        setting(self, &widget, "set-range", |kind| match kind {
-            WidgetKind::Number(n) => {
-                (n.min, n.max) = (min, max);
-                Some(Ok(()))
+        setting(self, &widget, "set-range", |kind| {
+            let numbers = kind.numbers();
+            for number in &mut *numbers {
+                (number.min, number.max) = (min, max);
             }
-            _ => None,
+            (!numbers.is_empty()).then_some(Ok(()))
         })
     }
 
     fn set_speed(&mut self, widget: Resource<WidgetHandle>, speed: f64) -> HostResult {
-        setting(self, &widget, "set-speed", |kind| match kind {
-            WidgetKind::Number(n) => Some(positive("speed", speed).map(|s| n.speed = s)),
-            _ => None,
+        setting(self, &widget, "set-speed", |kind| {
+            let numbers = kind.numbers();
+            (!numbers.is_empty()).then(|| {
+                let speed = positive("speed", speed)?;
+                for number in numbers {
+                    number.speed = speed;
+                }
+                Ok(())
+            })
         })
     }
 
     fn set_step(&mut self, widget: Resource<WidgetHandle>, step: f64) -> HostResult {
-        setting(self, &widget, "set-step", |kind| {
-            let field = match kind {
-                WidgetKind::Number(n) => &mut n.step,
-                WidgetKind::Slider(s) => &mut s.step,
-                _ => return None,
-            };
-            Some(positive("step", step).map(|s| *field = Some(s)))
-        })
+        let of: OfNumbers<_> = (|s| &mut s.step, |n| &mut n.step);
+        let step = positive("step", step).map(Some);
+        setting_numbers(self, &widget, "set-step", of, step)
     }
 
     fn set_decimals(&mut self, widget: Resource<WidgetHandle>, decimals: u32) -> HostResult {
@@ -257,13 +277,17 @@ impl HostWidget for State {
     }
 
     fn set_suffix(&mut self, widget: Resource<WidgetHandle>, suffix: String) -> HostResult {
-        setting(self, &widget, "set-suffix", |kind| {
-            match kind {
-                WidgetKind::Number(n) => n.suffix = suffix,
-                WidgetKind::Slider(s) => s.suffix = suffix,
-                _ => return None,
+        let of: OfNumbers<_> = (|s| &mut s.suffix, |n| &mut n.suffix);
+        setting_numbers(self, &widget, "set-suffix", of, Ok(suffix))
+    }
+
+    fn set_headed(&mut self, widget: Resource<WidgetHandle>) -> HostResult {
+        setting(self, &widget, "set-headed", |kind| match kind {
+            WidgetKind::Xyz(xyz) => {
+                xyz.headed = true;
+                Some(Ok(()))
             }
-            Some(Ok(()))
+            _ => None,
         })
     }
 

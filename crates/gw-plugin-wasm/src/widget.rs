@@ -312,6 +312,17 @@ impl HostUi for State {
         self.ui.add(id, label, WidgetKind::Number(number))
     }
 
+    fn xyz(
+        &mut self,
+        _: Resource<LentUi>,
+        id: String,
+        label: String,
+        value: (f32, f32, f32),
+    ) -> engine::Result<Resource<WidgetHandle>> {
+        let xyz = Xyz::new(value.into());
+        self.ui.add(id, label, WidgetKind::Xyz(Box::new(xyz)))
+    }
+
     fn text_input(
         &mut self,
         _: Resource<LentUi>,

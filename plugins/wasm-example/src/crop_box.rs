@@ -1,6 +1,6 @@
 //! Crop to Box: a command whose result is previewed until it's applied. A
-//! click places a box on the surface and a gizmo moves, turns and sizes it;
-//! each step shows the active layer cropped to it (`open-preview`) without
+//! click places a box on the surface, and a gizmo moves, turns and sizes it, or
+//! the tool's options do by numbers (`ui.xyz`); each step shows the active layer cropped to it (`open-preview`) without
 //! changing the document, and the main action makes the crop, one undo step.
 //! The same function asks for the edit both times. The volumes the layer's
 //! crop has already (`layer.crop`) are kept, the box added after them
@@ -21,6 +21,9 @@ pub const ID: &str = "crop-box";
 
 /// A new box's half size, as a part of its distance from the camera.
 const SIZE: f32 = 0.1;
+
+/// The smallest a side is made: a crop's box has an inside.
+const MIN_SIZE: f64 = 0.001;
 
 struct CropBox {
     /// The layer it crops, and where it is in the scene: the cube from -1 to
@@ -70,17 +73,21 @@ pub fn picked(pick: &SurfacePick, doc: &Document) -> Result<(), String> {
         rotation: (1.0, 0.0, 0.0, 0.0),
         scale: (half, half, half),
     };
-    let gizmo = show_gizmo(transform)?;
+    show_handles(transform)?;
+    let mut tool = BOX.lock().unwrap();
+    tool.placed = Some((layer, transform));
+    tool.preview(doc)
+}
+
+fn show_handles(placed: GizmoTransform) -> Result<(), String> {
+    let gizmo = show_gizmo(placed)?;
     gizmo.set_handles(&[
         names::gizmo_handle::TRANSLATE.into(),
         names::gizmo_handle::ROTATE.into(),
         names::gizmo_handle::SCALE.into(),
     ])?;
     // Along the box's own axes, as the crop is.
-    gizmo.set_orientation(names::orientation::LOCAL)?;
-    let mut tool = BOX.lock().unwrap();
-    tool.placed = Some((layer, transform));
-    tool.preview(doc)
+    gizmo.set_orientation(names::orientation::LOCAL)
 }
 
 pub fn gizmo_moved(drag: &GizmoDrag, doc: &Document) -> Result<(), String> {
@@ -91,14 +98,34 @@ pub fn gizmo_moved(drag: &GizmoDrag, doc: &Document) -> Result<(), String> {
     tool.preview(doc)
 }
 
-pub fn options(ui: &Ui) {
-    let cut = BOX.lock().unwrap().cut;
-    ui.checkbox("cut", "Cut away the inside", cut);
+pub fn options(ui: &Ui) -> Result<(), String> {
+    let tool = BOX.lock().unwrap();
+    ui.checkbox("cut", "Cut away the inside", tool.cut);
+    if let Some((_, placed)) = &tool.placed {
+        ui.xyz("position", "Position", placed.translation);
+        // The gizmo's scale is of half the box.
+        let size = 2.0 * Vec3::from(placed.scale);
+        let size = ui.xyz("size", "Size", size.into());
+        size.set_range(Some(MIN_SIZE), None)?;
+    }
+    Ok(())
 }
 
 pub fn set_option(event: &Event, doc: &Document) -> Result<(), String> {
     let mut tool = BOX.lock().unwrap();
-    tool.cut = event.on().ok_or("not a toggle")?;
+    if let Some(cut) = event.on() {
+        tool.cut = cut;
+        return tool.preview(doc);
+    }
+    let xyz = event.xyz().ok_or("neither a toggle nor X, Y and Z")?;
+    let Some((_, placed)) = &mut tool.placed else {
+        return Ok(());
+    };
+    match event.id().as_str() {
+        "position" => placed.translation = xyz,
+        _ => placed.scale = (0.5 * Vec3::from(xyz)).into(),
+    }
+    show_handles(*placed)?;
     tool.preview(doc)
 }
 

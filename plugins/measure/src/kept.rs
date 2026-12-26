@@ -196,8 +196,6 @@ fn readout(m: &Kept, units: Option<f32>, up: Vec3) -> Vec<Row> {
     }
 }
 
-const AXES: [&str; 3] = ["X", "Y", "Z"];
-
 /// What the active measurement measures, then its points, as X, Y and Z.
 pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     let Some(k) = active(doc) else {
@@ -218,18 +216,15 @@ pub fn view(ui: &Ui, doc: &Document) -> Result<(), String> {
     }
     ui.separator();
     for (i, (name, p)) in point_names(&shown).iter().zip(shown.points()).enumerate() {
-        ui.begin_row();
-        ui.text(name);
-        for (axis, value) in AXES.iter().zip(p.to_array()) {
-            let field = ui.number(&format!("{i} {axis}"), axis, f64::from(value));
-            field.set_speed(0.01)?;
+        let point = ui.xyz(&i.to_string(), name, p.into());
+        if i == 0 {
+            point.set_headed()?;
         }
-        ui.end();
     }
     Ok(())
 }
 
-/// A point's X, Y or Z, edited: shown as edited until the field is let go,
+/// A point, edited: shown as edited until the field is let go,
 /// then kept, one undoable edit.
 pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let Some(k) = active(doc) else {
@@ -238,15 +233,13 @@ pub fn update(event: &Event, doc: &Document) -> Result<(), String> {
     let Some(kept) = doc.measurements().get(k).and_then(Kept::from_wit) else {
         return Ok(());
     };
-    let id = event.id();
-    let (i, axis) = id.split_once(' ').ok_or("not a point's field")?;
-    let i: usize = i.parse().map_err(|_| "not a point's field")?;
-    let axis = AXES.iter().position(|a| *a == axis).ok_or("not an axis")?;
-    let value = event.number().ok_or("not a number")? as f32;
+    let i: usize = event.id().parse().map_err(|_| "not a point")?;
+    let p = vec3(event.xyz().ok_or("not a point")?);
     SECTION.with_borrow_mut(|section| {
         let shown = section.shown(k, kept.clone());
-        let mut p = *shown.points().get(i).ok_or("no such point")?;
-        p[axis] = value;
+        if i >= shown.points().len() {
+            return Err("no such point".into());
+        }
         let edited = shown.with_point(i, p);
         if !event.done() {
             section.editing = Some((k, edited));

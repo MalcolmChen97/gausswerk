@@ -12,6 +12,7 @@ use super::histogram::draw_histogram;
 use super::item::{Did, Dropped, draw_branch, draw_item};
 use super::plot::draw_plot;
 use super::seen::{Seen, View};
+use super::xyz::{draw_xyz, draw_xyz_line};
 use super::{
     Checkbox, CheckboxLook, Choice, Decimals, Event, Number, Pointed, Value, Widget, WidgetKind,
     WidgetMenu, footer, menu,
@@ -220,20 +221,30 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
     let own_label = column.is_empty() || matches!(kind, WidgetKind::Slider(_));
     let to = reset.as_deref().filter(|_| *enabled);
     let name = format!("Reset {label}");
-    let in_row = ui.layout().is_horizontal();
+    let (ui_id, in_row) = (ui.id(), ui.layout().is_horizontal());
     let held = ui.input(|i| i.modifiers);
+    let mut send = |value, done| {
+        events.push(Event {
+            id: id.clone(),
+            value,
+            done,
+            held,
+        });
+    };
+    if let WidgetKind::Xyz(xyz) = kind
+        && !in_row
+    {
+        let scope = |axis| scope_of(ui_id, &format!("{id}/{axis}"), *enabled);
+        let (response, was_reset) = draw_xyz_line(ui, (label, to), xyz, scope, &mut send);
+        if was_reset {
+            send(Value::Reset, true);
+        }
+        return response;
+    }
     // The lines share `ui`, by whose id their columns line up: only the value is in a
     // scope of its own.
-    let scope = scope_of(ui.id(), id, *enabled);
+    let scope = scope_of(ui_id, id, *enabled);
     let value = |ui: &mut egui::Ui| {
-        let mut send = |value, done| {
-            events.push(Event {
-                id: id.clone(),
-                value,
-                done,
-                held,
-            });
-        };
         if flows {
             return draw_value(ui, label, kind, in_row, &mut send);
         }
@@ -261,12 +272,7 @@ fn draw_line(ui: &mut egui::Ui, widget: &mut Widget, events: &mut Vec<Event>) ->
         (response, to.is_some() && !off_default)
     };
     if was_reset {
-        events.push(Event {
-            id: id.clone(),
-            value: Value::Reset,
-            done: true,
-            held,
-        });
+        send(Value::Reset, true);
     }
     response
 }
@@ -316,6 +322,7 @@ fn draw_value(
             response
         }
         WidgetKind::Number(number) => draw_number(ui, number, send),
+        WidgetKind::Xyz(xyz) => draw_xyz(ui, label, xyz, send),
         WidgetKind::TextInput(input) => {
             let mut field = egui::TextEdit::singleline(&mut input.text);
             if !in_row || input.full_width {
@@ -468,6 +475,7 @@ fn draw_other(
         WidgetKind::Checkbox(_)
         | WidgetKind::Slider(_)
         | WidgetKind::Number(_)
+        | WidgetKind::Xyz(_)
         | WidgetKind::TextInput(_)
         | WidgetKind::Choice(_)
         | WidgetKind::Color(_) => return None,
@@ -679,7 +687,7 @@ fn significant(value: f64, digits: u32) -> String {
 }
 
 /// A number dragged or typed in.
-fn draw_number(
+pub(super) fn draw_number(
     ui: &mut egui::Ui,
     number: &mut Number,
     send: &mut impl FnMut(Value, bool),

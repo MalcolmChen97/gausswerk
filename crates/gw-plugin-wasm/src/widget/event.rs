@@ -78,6 +78,13 @@ impl HostEvent for State {
         })
     }
 
+    fn xyz(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<(f32, f32, f32)>> {
+        Ok(match self.ui.lent_event()?.value {
+            Value::Xyz(xyz) => Some(xyz.into()),
+            _ => None,
+        })
+    }
+
     fn text(&mut self, _: Resource<LentEvent>) -> engine::Result<Option<String>> {
         Ok(match &self.ui.lent_event()?.value {
             Value::Text(text) | Value::Cancelled(text) => Some(text.clone()),

@@ -105,20 +105,45 @@ fn measure_and_set_length_scale_the_scene() {
     assert_eq!(doc(&harness).layers()[0].transform, gw_core::Trs::IDENTITY);
 }
 
+/// Measures between two points of the grid, half a unit apart along X, and keeps
+/// it; returns where the second is on the screen.
+fn keep_distance(harness: &mut Harness<'_, GausswerkApp>) -> Pos2 {
+    key(harness, Key::U, Modifiers::NONE);
+    let [a, b] = [-0.25, 0.25].map(|x| screen_pos(harness, glam::Vec3::new(x, 0.0, 0.0)));
+    click_and_pick(harness, a, Modifiers::NONE);
+    click_and_pick(harness, b, Modifiers::NONE);
+    scroll_into_view(harness, |h| h.get_by_label("Keep"));
+    harness.get_by_label("Keep").click();
+    settle_plugins(harness);
+    b
+}
+
+/// A kept measurement's point is moved by its numbers too, as one edit.
+#[test]
+fn a_kept_measurements_points_are_numbers_to_edit() {
+    let mut harness = or_skip!(harness());
+    keep_distance(&mut harness);
+    let kept = doc(&harness).measurements().to_vec();
+    scroll_into_view(&mut harness, |h| h.get_by_label("Point 1 Y"));
+    let field = harness.get_by_label("Point 1 Y").rect().center();
+    drag(&mut harness, field, field + egui::vec2(60.0, 0.0));
+    settle_plugins(&mut harness);
+    let was = kept[0].points();
+    let now = doc(&harness).measurements()[0].points();
+    assert!(now[0].y > was[0].y + 0.2, "{now:?}");
+    assert_eq!(now[..], [was[0].with_y(now[0].y), was[1]]);
+    key(&mut harness, Key::Z, Modifiers::COMMAND);
+    harness.step();
+    assert_eq!(doc(&harness).measurements(), kept);
+}
+
 /// Keep makes the tool's measurement an object: listed, active, with its
 /// section; its points drag along the surface, and it's deleted from its
 /// menu.
 #[test]
 fn a_kept_measurement_is_an_object_with_handles() {
     let mut harness = or_skip!(harness());
-    key(&mut harness, Key::U, Modifiers::NONE);
-    let a = screen_pos(&harness, glam::Vec3::new(-0.25, 0.0, 0.0));
-    let b = screen_pos(&harness, glam::Vec3::new(0.25, 0.0, 0.0));
-    click_and_pick(&mut harness, a, Modifiers::NONE);
-    click_and_pick(&mut harness, b, Modifiers::NONE);
-    scroll_into_view(&mut harness, |h| h.get_by_label("Keep"));
-    harness.get_by_label("Keep").click();
-    settle_plugins(&mut harness);
+    let b = keep_distance(&mut harness);
     let kept = doc(&harness).measurements().to_vec();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].name, "Distance 1");

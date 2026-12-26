@@ -666,6 +666,14 @@ impl Line {
         line
     }
 
+    /// The button that resets the value `label` names to `default`, at the
+    /// line's end; returns whether it was clicked.
+    fn reset(&mut self, ui: &mut Ui, label: &str, default: &str) -> bool {
+        let name = format!("Reset {label}");
+        self.cell(ui, self.end, |ui| reset_button(ui, &name, default))
+            .clicked()
+    }
+
     /// Takes the line's room from `ui`.
     fn finish(self, ui: &mut Ui) {
         let rect =
@@ -776,6 +784,8 @@ pub fn reset_button(ui: &mut Ui, name: &str, default_text: &str) -> Response {
 /// label goes above the fields ([`xyz_line`]).
 const MIN_XYZ_FIELD: f32 = 44.0;
 
+const AXES: [&str; 3] = ["X", "Y", "Z"];
+
 /// The columns of a line of X, Y and Z fields laid out now in `ui` (with a
 /// reset button's column if `reset`), and whether their label goes on a
 /// line above them, the line being too narrow for them beside it.
@@ -794,7 +804,7 @@ pub fn xyz_header(ui: &mut Ui, reset: bool) {
     if stacked {
         line = Line::new(ui, false, reset);
     }
-    for (axis, rect) in ["X", "Y", "Z"].into_iter().zip(xyz_columns(ui, line.value)) {
+    for (axis, rect) in AXES.into_iter().zip(xyz_columns(ui, line.value)) {
         line.cell(ui, rect, |ui| {
             ui.centered_and_justified(|ui| ui.label(RichText::new(axis).weak()));
         });
@@ -830,50 +840,94 @@ pub fn xyz_line(
     suffix: &str,
 ) -> XyzEdit {
     let mut edit = XyzEdit::default();
-    let (stacked, mut line) = xyz_layout(ui, default.is_some());
-    if stacked {
-        line.label = line.label.with_max_x(line.end.right());
-        line.label(ui, label);
-        line.finish(ui);
-        line = Line::new(ui, false, default.is_some());
-    } else {
-        line.label(ui, label);
-    }
-    let fields = xyz_columns(ui, line.value);
-    let values = [&mut v.x, &mut v.y, &mut v.z];
-    for (axis, (value, rect)) in values.into_iter().zip(fields).enumerate() {
-        let field = egui::DragValue::new(value)
+    let (mut line, _) = xyz_fields(ui, label, default.is_some(), |ui, axis| {
+        let field = egui::DragValue::new(&mut v[axis])
             .speed(speed)
             .suffix(suffix)
-            .max_decimals(4);
-        let r = line.cell(ui, rect, |ui| {
-            let r = ui.add_sized(rect.size(), field);
-            axis_stripe(ui, &r, axis);
-            r
-        });
+            .max_decimals(XYZ_DECIMALS);
+        let r = ui.add(field);
         edit.changed |= r.changed();
         edit.editing |= r.dragged() || r.has_focus();
-    }
+        r
+    });
     if let Some(default) = default
         && *v != default
+        && line.reset(ui, label, &xyz_text(default.to_array(), suffix))
     {
-        let shown = format!(
-            "{}{suffix}, {}{suffix}, {}{suffix}",
-            default.x, default.y, default.z
-        );
-        let name = format!("Reset {label}");
-        let end = line.end;
-        if line
-            .cell(ui, end, |ui| reset_button(ui, &name, &shown))
-            .clicked()
-        {
-            *v = default;
-            edit.changed = true;
-            edit.reset = true;
-        }
+        *v = default;
+        edit.changed = true;
+        edit.reset = true;
     }
     line.finish(ui);
     edit
+}
+
+/// The most decimals an [`xyz_line`]'s fields have.
+pub(crate) const XYZ_DECIMALS: usize = 4;
+
+/// Three values as an [`xyz_line`]'s ↺ says them, each with its `suffix`.
+pub(crate) fn xyz_text(values: [f32; 3], suffix: &str) -> String {
+    values.map(|v| format!("{v}{suffix}")).join(", ")
+}
+
+/// An [`xyz_line`] of the fields `add` adds, one for each axis (0 for X), with
+/// a reset button while there's a `reset`, the default as text. Returns the
+/// fields' responses as one, and whether the button was clicked.
+pub(crate) fn xyz_line_of(
+    ui: &mut Ui,
+    (label, reset): (&str, Option<&str>),
+    add: impl FnMut(&mut Ui, usize) -> Response,
+) -> (Response, bool) {
+    let (mut line, fields) = xyz_fields(ui, label, true, add);
+    let was_reset = reset.is_some_and(|default| line.reset(ui, label, default));
+    line.finish(ui);
+    (fields, was_reset)
+}
+
+/// Starts a line of X, Y and Z: its `label`, on a line above where the line is
+/// too narrow for both, and the columns (`reset`: a reset button's too).
+fn xyz_start(ui: &mut Ui, label: &str, reset: bool) -> Line {
+    let (stacked, mut line) = xyz_layout(ui, reset);
+    if !stacked {
+        line.label(ui, label);
+        return line;
+    }
+    line.label = line.label.with_max_x(line.end.right());
+    line.label(ui, label);
+    line.finish(ui);
+    Line::new(ui, false, reset)
+}
+
+/// An [`xyz_line`] up to its reset button, and its fields' responses as one.
+/// Each field fills its column, is marked with its axis's color and named
+/// "`label` X" and so on, for assistive technology and tests.
+fn xyz_fields(
+    ui: &mut Ui,
+    label: &str,
+    reset: bool,
+    mut add: impl FnMut(&mut Ui, usize) -> Response,
+) -> (Line, Response) {
+    let mut line = xyz_start(ui, label, reset);
+    let columns = xyz_columns(ui, line.value);
+    let [x, y, z] = std::array::from_fn(|axis| {
+        let rect = columns[axis];
+        line.cell(ui, rect, |ui| {
+            let fill = egui::Layout::centered_and_justified(ui.layout().main_dir());
+            let field = ui.allocate_ui_with_layout(rect.size(), fill, |ui| add(ui, axis));
+            mark_axis(ui, &field.inner, label, axis);
+            field.inner
+        })
+    });
+    (line, x | y | z)
+}
+
+/// Marks `field`, of what `label` names, as its X, Y or Z: with the axis's
+/// color, and for assistive technology.
+pub(crate) fn mark_axis(ui: &Ui, field: &Response, label: &str, axis: usize) {
+    axis_stripe(ui, field, axis);
+    let name = format!("{label} {}", AXES[axis]);
+    ui.ctx()
+        .accesskit_node_builder(field.id, |node| node.set_label(name));
 }
 
 /// A line of X, Y and Z buttons under `label`, laid out as an
@@ -882,18 +936,10 @@ pub fn xyz_line(
 /// its `hints` entry on hover. Each is named "`label` X" and so on, for
 /// assistive technology and tests. Returns the axis clicked (0 for X).
 pub fn xyz_buttons(ui: &mut Ui, label: &str, reset: bool, hints: [&str; 3]) -> Option<usize> {
-    let (stacked, mut line) = xyz_layout(ui, reset);
-    if stacked {
-        line.label = line.label.with_max_x(line.end.right());
-        line.label(ui, label);
-        line.finish(ui);
-        line = Line::new(ui, false, reset);
-    } else {
-        line.label(ui, label);
-    }
+    let mut line = xyz_start(ui, label, reset);
     let mut clicked = None;
     for (axis, rect) in xyz_columns(ui, line.value).into_iter().enumerate() {
-        let name = ["X", "Y", "Z"][axis];
+        let name = AXES[axis];
         let r = line.cell(ui, rect, |ui| {
             let r = ui.add_sized(rect.size(), egui::Button::new(name));
             axis_stripe(ui, &r, axis);

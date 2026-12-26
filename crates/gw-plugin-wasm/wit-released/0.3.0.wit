@@ -777,7 +777,7 @@ interface about {
 // label in a column the lines share, then the value, as wide as the rest. In a
 // row (`ui.begin-row`) and in a tool's options bar its label follows it.
 interface widgets {
-    use types.{rgb, selection-mode};
+    use types.{rgb, selection-mode, vector};
 
     resource ui {
         // `text` in large type.
@@ -799,6 +799,11 @@ interface widgets {
         // A number dragged sideways or typed in, without a slider's track:
         // for values with no natural range (a distance, a count).
         number: func(id: string, label: string, value: f64) -> widget;
+        // Three numbers on one line, X, Y and Z, each marked with its axis's color: a
+        // point, sizes along the axes, angles about them (`event.xyz`). A
+        // number's setters below set all three; at first each changes by 0.01
+        // per point dragged, and is shown with up to 4 decimals.
+        xyz: func(id: string, label: string, value: vector) -> widget;
         // Text typed in, on one line (see `widget.set-rows`).
         text-input: func(id: string, label: string, value: string) -> widget;
         // One of `options`, the `picked`th: side by side where a panel has
@@ -882,7 +887,8 @@ interface widgets {
         // Offers to reset it, for a value that isn't at its default: a ↺ at the
         // end of its line, whose tooltip says the default, `to` ("Reset to
         // 0.5"). A click sends an event of its own (`event.reset`). For what
-        // has a value: a checkbox, slider, number, text input, choice or color.
+        // has a value: a checkbox, slider, number, X, Y and Z, text input, choice or
+        // color.
         set-reset: func(to: string) -> result<_, string>;
         // The tooltips of a choice's options, one for each in their order; empty
         // for none.
@@ -911,6 +917,9 @@ interface widgets {
         set-digits: func(digits: u32) -> result<_, string>;
         // Shown after a slider's or number's value, e.g. " m" or "%".
         set-suffix: func(suffix: string) -> result<_, string>;
+        // Writes X, Y and Z over the fields of an `ui.xyz` in a panel: for the first
+        // of several under each other.
+        set-headed: func() -> result<_, string>;
         // A slider whose track is logarithmic, for a range over several
         // orders of magnitude.
         set-logarithmic: func(on: bool) -> result<_, string>;
@@ -1038,6 +1047,8 @@ interface widgets {
         on: func() -> option<bool>;
         // A slider's or number's value now.
         number: func() -> option<f64>;
+        // The three values of an `ui.xyz` now, of which the user changed one.
+        xyz: func() -> option<vector>;
         // A text input's text now.
         text: func() -> option<string>;
         // A text input was left with Escape: `text` isn't what the user wants,

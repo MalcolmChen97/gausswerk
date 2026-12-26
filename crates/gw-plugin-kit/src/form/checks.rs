@@ -126,6 +126,19 @@ fn check_number(id: &str, number: &Number) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the steps and decimals of what `name` names are ones it can have.
+fn check_steps(name: &str, step: Option<f64>, decimals: Option<Decimals>) -> Result<(), String> {
+    if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
+        return Err(format!("{name}: step not above 0"));
+    }
+    let (Decimals::Fixed(digits) | Decimals::AtMost(digits) | Decimals::Significant(digits)) =
+        decimals.unwrap_or(Decimals::Fixed(0));
+    if digits > 15 {
+        return Err(format!("{name}: more than 15 decimals"));
+    }
+    Ok(())
+}
+
 /// Whether `widgets` can be drawn: groups closed, numbers
 /// finite and in range, ids of widgets with state unique, images not too
 /// large in all, plots not too long, menus of what can have one.
@@ -136,17 +149,6 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
     let (mut image_bytes, mut points, mut bars) = (0usize, 0usize, 0usize);
     let mut pictures = HashSet::new();
     let mut menus = Menus::default();
-    let steps = |id: &str, step: Option<f64>, decimals: Option<Decimals>| {
-        if step.is_some_and(|s| !(s.is_finite() && s > 0.0)) {
-            return Err(format!("{id}: step not above 0"));
-        }
-        let (Decimals::Fixed(digits) | Decimals::AtMost(digits) | Decimals::Significant(digits)) =
-            decimals.unwrap_or(Decimals::Fixed(0));
-        if digits > 15 {
-            return Err(format!("{id}: more than 15 decimals"));
-        }
-        Ok(())
-    };
     for (i, widget) in widgets.iter().enumerate() {
         menus.read(widgets, i)?;
         let id = &widget.id;
@@ -193,7 +195,7 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
                 if !finite(&[s.value, s.min, s.max]) || s.min > s.max {
                     return Err(format!("slider {id}: bad range"));
                 }
-                steps(&format!("slider {id}"), s.step, s.decimals)?;
+                check_steps(&format!("slider {id}"), s.step, s.decimals)?;
                 true
             }
             WidgetKind::Choice(c) => {
@@ -210,7 +212,14 @@ pub fn check(widgets: &[Widget]) -> Result<(), String> {
             }
             WidgetKind::Number(n) => {
                 check_number(id, n)?;
-                steps(&format!("number {id}"), n.step, n.decimals)?;
+                check_steps(&format!("number {id}"), n.step, n.decimals)?;
+                true
+            }
+            WidgetKind::Xyz(xyz) => {
+                for field in &xyz.fields {
+                    check_number(id, field)?;
+                    check_steps(&format!("xyz {id}"), field.step, field.decimals)?;
+                }
                 true
             }
             WidgetKind::TextArea(t) => {

@@ -3,7 +3,7 @@
 
 use gw_plugin_api::{ActiveObject, icons};
 use gw_plugin_kit::form::{self, Fold, Form};
-use gw_plugin_kit::widgets::value_line;
+use gw_plugin_kit::widgets::{value_line, xyz_header, xyz_line};
 
 use super::*;
 
@@ -92,6 +92,94 @@ fn a_form_answers_in_the_frame_egui_does() {
         shares.len() > 5,
         "the slider followed the pointer: {frames:?}"
     );
+}
+
+/// X, Y and Z written as data are where `xyz_line` has them, and take the same
+/// drags and typed numbers in the same frames, down to the ↺.
+#[test]
+fn an_xyz_answers_in_the_frame_egui_does() {
+    const DEFAULT: Vec3 = Vec3::new(1.0, 2.0, 3.0);
+    fn with_egui(ui: &mut egui::Ui, v: &mut Vec3) {
+        xyz_header(ui, true);
+        xyz_line(ui, "Position", (v, Some(DEFAULT)), 0.01, " m");
+    }
+    fn with_form(ui: &mut egui::Ui, v: &mut Vec3) {
+        form::show(ui, |form| {
+            let line = form.xyz("Position", (&mut *v, DEFAULT));
+            line.unit(" m").headed();
+        });
+    }
+    // Beside its label, and narrow enough to have it above.
+    for width in [300.0, 190.0] {
+        let build = |panel: fn(&mut egui::Ui, &mut Vec3)| {
+            let builder = Harness::builder().with_size(egui::vec2(width, 200.0));
+            builder.build_ui_state(panel, DEFAULT)
+        };
+        let mut panels = [build(with_egui), build(with_form)];
+        for panel in &mut panels {
+            panel.run_steps(3);
+        }
+        let input = |panels: &mut [Harness<'_, Vec3>; 2], event: Event| {
+            let [a, b] = panels.each_mut().map(|panel| {
+                panel.event(event.clone());
+                panel.step();
+                *panel.state()
+            });
+            assert_eq!(a, b, "after {event:?}");
+            a
+        };
+        let at = |panels: &[Harness<'_, Vec3>; 2], label: &str| {
+            let [a, b] = panels
+                .each_ref()
+                .map(|panel| panel.get_by_label(label).rect());
+            assert_eq!(a, b, "{label}, {width} wide");
+            a.center()
+        };
+        let press = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        for axis in ["X", "Y", "Z"] {
+            at(&panels, &format!("Position {axis}"));
+        }
+
+        let y = at(&panels, "Position Y");
+        input(&mut panels, Event::PointerMoved(y));
+        input(&mut panels, press(y, true));
+        for k in 1..=5 {
+            let to = y + egui::vec2(12.0 * k as f32, 0.0);
+            input(&mut panels, Event::PointerMoved(to));
+        }
+        let dragged = input(&mut panels, press(y + egui::vec2(60.0, 0.0), false));
+        assert!(
+            dragged.y > 2.3 && dragged.with_y(2.0) == DEFAULT,
+            "{dragged}"
+        );
+
+        // A click has it typed in.
+        let z = at(&panels, "Position Z");
+        input(&mut panels, Event::PointerMoved(z));
+        input(&mut panels, press(z, true));
+        input(&mut panels, press(z, false));
+        input(&mut panels, Event::Text("7.5".into()));
+        let enter = |pressed| Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        input(&mut panels, enter(true));
+        let typed = input(&mut panels, enter(false));
+        assert_eq!(typed, dragged.with_z(7.5));
+
+        let reset = at(&panels, "Reset Position");
+        input(&mut panels, Event::PointerMoved(reset));
+        input(&mut panels, press(reset, true));
+        assert_eq!(input(&mut panels, press(reset, false)), DEFAULT);
+    }
 }
 
 /// The same clicks fold and unfold a tree, open a line's menu and pick from it

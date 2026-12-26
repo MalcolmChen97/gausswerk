@@ -4,17 +4,18 @@
 use std::ops::RangeInclusive;
 
 use gw_core::SelectionMode;
+use gw_plugin_api::egui;
 use gw_plugin_api::egui::emath::Numeric;
-use gw_plugin_api::egui::{self};
+use gw_plugin_api::glam::Vec3;
 
 use super::footer::draw_over_footer;
 use super::menu::show_open;
 use super::seen::{Opened, Seen, View};
 use super::{
     Branch, Checkbox, CheckboxLook, Choice, Decimals, Event, Fold, Histogram, Images, Item, Number,
-    Place, Slider, TextInput, Value, Widget, WidgetKind, WidgetMenu, attach, check,
+    Place, Slider, TextInput, Value, Widget, WidgetKind, WidgetMenu, Xyz, attach, check,
 };
-use crate::widgets::{format_count, mode_look, on_off};
+use crate::widgets::{format_count, mode_look, on_off, xyz_text};
 
 /// Shows the panel `contents` writes. In a frame in which the user did
 /// something, `contents` runs a second time, with what they did, after the
@@ -348,6 +349,19 @@ impl Form {
         )
     }
 
+    /// X, Y and Z on one line: a place in the scene, sizes along the axes, angles
+    /// about them.
+    pub fn xyz<'v>(&mut self, label: &str, value: impl Into<Field<'v, Vec3>>) -> Entry<'_> {
+        let read = |value: &Value| match value {
+            Value::Xyz(values) => Some(Vec3::from(*values)),
+            _ => None,
+        };
+        let text = |value: &Vec3| xyz_text(value.to_array(), "");
+        self.valued((label, "xyz"), value.into(), read, text, |value| {
+            WidgetKind::Xyz(Box::new(Xyz::new(value.to_array())))
+        })
+    }
+
     /// One of `options`, each with its text and tooltip (empty for none).
     pub fn choice<'v, 'o, T: Clone + PartialEq + 'v>(
         &mut self,
@@ -671,12 +685,17 @@ impl Entry<'_> {
 
     /// Written after a number, and after its default in the ↺'s tooltip.
     pub fn unit(mut self, unit: &str) -> Self {
-        if let WidgetKind::Slider(Slider { suffix, .. })
-        | WidgetKind::Number(Number { suffix, .. }) = self.kind()
-        {
-            unit.clone_into(suffix);
+        if let WidgetKind::Slider(slider) = self.kind() {
+            unit.clone_into(&mut slider.suffix);
         }
+        for number in self.kind().numbers() {
+            unit.clone_into(&mut number.suffix);
+        }
+        let three = matches!(self.kind(), WidgetKind::Xyz(_));
         if let Some(reset) = &mut self.widget().reset {
+            if three {
+                *reset = reset.replace(", ", &format!("{unit}, "));
+            }
             reset.push_str(unit);
         }
         self
@@ -684,10 +703,11 @@ impl Entry<'_> {
 
     /// How many decimals a number has.
     pub fn decimals(mut self, shown: Decimals) -> Self {
-        if let WidgetKind::Slider(Slider { decimals, .. })
-        | WidgetKind::Number(Number { decimals, .. }) = self.kind()
-        {
-            *decimals = Some(shown);
+        if let WidgetKind::Slider(slider) = self.kind() {
+            slider.decimals = Some(shown);
+        }
+        for number in self.kind().numbers() {
+            number.decimals = Some(shown);
         }
         self
     }
@@ -702,7 +722,7 @@ impl Entry<'_> {
 
     /// A number's limits.
     pub fn limits(mut self, range: RangeInclusive<f64>) -> Self {
-        if let WidgetKind::Number(number) = self.kind() {
+        for number in self.kind().numbers() {
             (number.min, number.max) = (Some(*range.start()), Some(*range.end()));
         }
         self
@@ -710,8 +730,17 @@ impl Entry<'_> {
 
     /// How much a number changes per point dragged.
     pub fn speed(mut self, speed: f64) -> Self {
-        if let WidgetKind::Number(number) = self.kind() {
+        for number in self.kind().numbers() {
             number.speed = speed;
+        }
+        self
+    }
+
+    /// An X, Y and Z with those over its fields: the first of several under each
+    /// other.
+    pub fn headed(mut self) -> Self {
+        if let WidgetKind::Xyz(xyz) = self.kind() {
+            xyz.headed = true;
         }
         self
     }
@@ -789,6 +818,24 @@ mod tests {
         let mut refine = false;
         assert!(form.checkbox("Refine", (&mut refine, true)).changed());
         assert!(refine);
+    }
+
+    #[test]
+    fn an_xyz_is_three_numbers() {
+        let mut form = answered(vec![event("Turn", Value::Xyz([0.0, 45.0, 0.0]), false)]);
+        let mut turn = Vec3::ZERO;
+        let entry = form.xyz("Turn", (&mut turn, Vec3::new(0.0, 90.0, 0.0)));
+        let entry = entry.unit("°").speed(0.5).limits(-180.0..=180.0);
+        assert!(entry.changed() && entry.dragging());
+        assert_eq!(turn, Vec3::new(0.0, 45.0, 0.0));
+        assert_eq!(form.widgets[0].reset.as_deref(), Some("0°, 90°, 0°"));
+        for number in form.widgets[0].kind.numbers() {
+            assert_eq!((number.speed, number.min), (0.5, Some(-180.0)));
+        }
+        assert_eq!(check(&form.widgets), Ok(()));
+        let mut nowhere = Vec3::NAN;
+        form.xyz("Nowhere", &mut nowhere);
+        assert!(check(&form.widgets).is_err());
     }
 
     #[test]

@@ -463,7 +463,8 @@ only.
   be a button that stays pressed (`set-pressed`) or have its label in the lines' column
   (`set-label-first`), a choice's list can have headings (`set-option-headings`), a number
   as many digits as it needs (`set-digits`, `set-max-decimals`), an empty text field a
-  placeholder (`set-placeholder`), and `set-dim` takes a text too.
+  placeholder (`set-placeholder`), and `set-dim` takes a text too. `ui.xyz` is X, Y and Z on
+  one line (`event.xyz`), with those over the first of several (`set-headed`).
 - **A drag in a sandboxed panel keeps up with the pointer** however slow the plugin: a move it
   hasn't heard yet gives way to a newer one, rather than each being worked through after the
   pointer stopped. The last always comes.

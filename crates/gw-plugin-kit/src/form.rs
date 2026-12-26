@@ -16,6 +16,7 @@ mod menu;
 mod plot;
 mod record;
 mod seen;
+mod xyz;
 
 pub use self::checks::check;
 pub use self::draw::{Images, draw, draw_panel};
@@ -91,6 +92,8 @@ pub enum WidgetKind {
     Checkbox(Checkbox),
     Slider(Slider),
     Number(Number),
+    /// Boxed: much larger than the others.
+    Xyz(Box<Xyz>),
     TextInput(TextInput),
     TextArea(TextArea),
     Choice(Choice),
@@ -144,10 +147,21 @@ impl WidgetKind {
             Self::Checkbox(_)
                 | Self::Slider(_)
                 | Self::Number(_)
+                | Self::Xyz(_)
                 | Self::TextInput(_)
                 | Self::Choice(_)
                 | Self::Color(_)
         )
+    }
+
+    /// The numbers it's made of, to drag or type in: a number's one, an X, Y
+    /// and Z's three, and no other's.
+    pub fn numbers(&mut self) -> &mut [Number] {
+        match self {
+            Self::Number(number) => std::slice::from_mut(number),
+            Self::Xyz(xyz) => &mut xyz.fields,
+            _ => &mut [],
+        }
     }
 
     /// Whether it has a value, which can be reset.
@@ -219,6 +233,15 @@ pub struct Number {
     pub step: Option<f64>,
     pub decimals: Option<Decimals>,
     pub suffix: String,
+}
+
+/// Three numbers on one line, X, Y and Z: a point, sizes along the axes, angles
+/// about them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Xyz {
+    pub fields: [Number; 3],
+    /// With X, Y and Z over the fields: the first of several under each other.
+    pub headed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -315,6 +338,8 @@ pub enum Value {
     Reset,
     Toggled(bool),
     Number(f64),
+    /// All three of an [`Xyz`]'s, of which the user changed one.
+    Xyz([f32; 3]),
     Text(String),
     /// The field was left with Escape, with this in it.
     Cancelled(String),

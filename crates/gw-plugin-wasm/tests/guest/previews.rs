@@ -147,6 +147,43 @@ fn a_command_shows_its_result_until_its_applied_as_one_edit() {
     assert_eq!(tool_frame(&mut harness), (vec![], vec![]));
 }
 
+/// The box placed by numbers, X, Y and Z on one line: its field dragged, the
+/// gizmo and the preview follow, and the others stay as they were.
+#[test]
+fn a_box_is_moved_and_sized_by_numbers() {
+    let Some(mut harness) = cropping() else {
+        return;
+    };
+    // Its options, drawn anew now that there's a box.
+    step_answered(&mut harness);
+    let shown = |harness: &mut Harness<'_, ToolApp>| {
+        let (shown, made) = tool_frame(harness);
+        assert_eq!(made, []);
+        the_crop(&shown).volumes[1].volume
+    };
+    let mut drag = |field: &str, by: f32| {
+        let at = harness.get_by_label(field).rect().center();
+        harness.drag_at(at);
+        step_answered(&mut harness);
+        let to = at + egui::vec2(by, 0.0);
+        harness.hover_at(to);
+        step_answered(&mut harness);
+        harness.drop_at(to);
+        step_answered(&mut harness);
+        step_answered(&mut harness);
+        (shown(&mut harness), gizmo_bounds(&harness))
+    };
+    let (before, gizmo) = drag("Position X", 0.0);
+    let (moved, gizmo_after) = drag("Position X", 60.0);
+    let by = moved.translation - before.translation;
+    assert!(by.x > 0.2 && by.y.abs() < 1e-5 && by.z.abs() < 1e-5, "{by}");
+    assert_ne!(gizmo, gizmo_after);
+    // As far down as it goes, which is short of nothing.
+    let (sized, _) = drag("Size Y", -2000.0);
+    assert!((sized.scale.y - 0.0005).abs() < 1e-6, "{}", sized.scale);
+    assert_eq!(sized.scale.x, moved.scale.x);
+}
+
 #[test]
 fn a_tools_preview_goes_when_cancelled_or_left_or_when_it_no_longer_fits() {
     let gone = |harness: &mut Harness<'_, ToolApp>| {

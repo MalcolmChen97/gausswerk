@@ -304,8 +304,7 @@ pub(crate) fn options(tool: String, ui: &Ui) -> Result<(), String> {
         return box_select::options(ui);
     }
     if tool == crop_box::ID {
-        crop_box::options(ui);
-        return Ok(());
+        return crop_box::options(ui);
     }
     if tool != "erase" {
         return Ok(());

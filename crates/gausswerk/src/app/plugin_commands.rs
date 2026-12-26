@@ -8,6 +8,7 @@ use std::cell::RefCell;
 use std::sync::Arc;
 
 use eframe::egui;
+use gw_plugin_api::glam::Vec3;
 use gw_plugin_api::names::{icon_named, shortcut_named};
 use gw_plugin_api::{
     BarButton, Check, Command, CommandAction, CommandInput, CommandPlace, EditorContext, JobHandle,
@@ -350,21 +351,18 @@ fn write_value(form: &mut Form, param: &Param<'_>, value: &mut Value, default: &
         }
         ParamKind::Color => {
             let mut rgb = three(value);
-            form.color(name, (&mut rgb, three(default)))
-                .hint(param.hint);
-            set(value, json!(rgb));
+            let line = form.color(name, (&mut rgb, three(default)));
+            // Not `set`: a value read as `f32`s isn't the one it was read from.
+            if line.hint(param.hint).changed() {
+                *value = json!(rgb);
+            }
         }
         ParamKind::Point => {
-            let mut point = three(value);
-            form.row(|form| {
-                form.text(name).hint(param.hint);
-                form.scope(name, |form| {
-                    for (axis, v) in ["X", "Y", "Z"].into_iter().zip(&mut point) {
-                        form.number(axis, v).speed(0.01);
-                    }
-                });
-            });
-            set(value, json!(point));
+            let mut point = Vec3::from(three(value));
+            let line = form.xyz(name, (&mut point, three(default).into()));
+            if line.hint(param.hint).changed() {
+                *value = json!(point.to_array());
+            }
         }
         // Commands with a panel of their own alone have these
         // (`command_problems`).
