@@ -139,7 +139,7 @@ impl Plugin for Example {
             "filter" => opacity_filter::view(ui, doc),
             "isolated" => isolated::view(ui),
             "brightness" => brightness::view(ui),
-            "range" => range::view(ui),
+            "range" => range::view(ui, doc),
             "layers" => layers::view(ui, doc),
             notes::ID => notes::view(ui, doc),
             name if cfg!(feature = "misbehave") && MISBEHAVING.contains(&name) => {
@@ -154,7 +154,7 @@ impl Plugin for Example {
             "filter" => opacity_filter::update(event, doc),
             "isolated" => isolated::update(event),
             "brightness" => brightness::update(event),
-            "range" => range::update(event),
+            "range" => range::update(event, doc),
             "layers" => layers::update(event, doc),
             notes::ID => notes::update(event, doc),
             "widgets" if cfg!(feature = "misbehave") => misbehave::update(event),
@@ -349,7 +349,7 @@ impl Plugin for Example {
 
     fn answered(id: u64, doc: &Document) -> Result<(), String> {
         (isolated::answered(id))
-            .or_else(|| range::answered(id))
+            .or_else(|| range::answered(id, doc))
             .or_else(|| box_select::answered(id))
             .or_else(|| point_files::answered(id))
             .or_else(|| seen_points::answered(id))

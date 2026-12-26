@@ -7,7 +7,7 @@ use gw_plugin_api::{CommandAction, RunState};
 
 use super::{CallError, Instance, NO_PANELS, On, Owner, Running, lending, painting};
 use crate::allowing;
-use crate::answer::{Caller, Pending};
+use crate::answer::{Caller, Pending, pending};
 use crate::engine::Resource;
 use crate::viewport::{Camera, HandleDrag, Mark};
 use crate::widget::{Event, Row, Widget};
@@ -147,9 +147,15 @@ impl Instance {
     }
 
     /// Tells panel `panel`, `from`, what the user did, and sends the answer
-    /// to the frame hook.
-    pub(crate) fn ask_update(&self, from: &Caller, panel: &str, event: &Event) {
-        self.update(panel, event, self.answers.deliver(from, false));
+    /// to the frame hook. What it returns says when the call has run.
+    pub(crate) fn ask_update(&self, from: &Caller, panel: &str, event: &Event) -> Pending<()> {
+        let answer = self.answers.deliver(from, false);
+        let (ran, running) = pending();
+        self.update(panel, event, move |reply| {
+            answer(reply);
+            ran(());
+        });
+        running
     }
 
     /// Asks for panel `panel`'s widgets, or why they can't be shown.

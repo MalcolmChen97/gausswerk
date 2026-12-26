@@ -12,9 +12,12 @@ use crate::engine::{self, HostResult, Resource, format_err};
 use crate::host::State;
 
 mod event;
+mod hearing;
 mod setters;
 
 pub use gw_plugin_kit::form::*;
+
+pub(crate) use self::hearing::Hearing;
 
 /// More widgets than this in a view is a mistake (or a plugin trying to slow
 /// the app down): the panel shows an error instead. A line of a tree with a menu
@@ -74,26 +77,6 @@ pub(crate) struct Building {
     row: Option<Row>,
     /// The action lent to `commands.action`, as the call has set it so far.
     action: Option<CommandAction>,
-}
-
-/// What a view's plugin heard last, to leave out what it knows.
-#[derive(Default)]
-pub(crate) struct Heard(Option<Event>);
-
-impl Heard {
-    /// Keeps the `events` that say something new. A histogram sends its range in
-    /// every frame it's held, moved or not: as each event has the plugin asked for
-    /// its view again, which draws another frame, that would go on for as long
-    /// as it's held.
-    pub(crate) fn news(&mut self, events: &mut Vec<Event>) {
-        events.retain(|event| {
-            let known = !event.done && self.0.as_ref() == Some(event);
-            if !known {
-                self.0 = Some(event.clone());
-            }
-            !known
-        });
-    }
 }
 
 /// What a section's row says while it's closed (`sections.row`).

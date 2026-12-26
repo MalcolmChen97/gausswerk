@@ -19,10 +19,10 @@ use gw_plugin_api::{
 use gw_plugin_kit::SurfacePicker;
 use gw_plugin_kit::overlay::{HANDLE_REACH, across_screen, to_screen};
 
-use crate::answer::{Asking, Caller};
+use crate::answer::{Asking, Caller, Pending};
 use crate::registry::{Keywords, PanelSpec};
 use crate::viewport::{HandleDrag, Mark, camera_of, draw_marks, point};
-use crate::widget::{Heard, Images, Row, Widget, draw, draw_panel};
+use crate::widget::{Event, Hearing, Images, Row, Widget, draw, draw_panel};
 use crate::{CallError, Instance, Owner, host};
 
 /// The most a panel's or tool's saved settings may take, in bytes; larger
@@ -69,8 +69,10 @@ pub(crate) struct WasmPanel {
     asking_view: Asking<Key, Result<Vec<Widget>, CallError>>,
     /// The view's images on the GPU.
     images: Images,
-    /// What the user did last, as `update` was told.
-    heard: Heard,
+    /// What of the user's doing `update` is told, and when.
+    hearing: Hearing,
+    /// The last `update`, until it has run.
+    updating: Option<Pending<()>>,
     /// What the last `overlay` drew, checked: empty if it couldn't be
     /// drawn.
     overlay: Vec<Mark>,
@@ -117,7 +119,8 @@ impl WasmPanel {
             view: Ok(Vec::new()),
             asking_view: Asking::default(),
             images: Images::default(),
-            heard: Heard::default(),
+            hearing: Hearing::default(),
+            updating: None,
             overlay: Vec::new(),
             asking_overlay: Asking::default(),
             colors: None,
@@ -204,6 +207,31 @@ impl WasmPanel {
         }
     }
 
+    /// Tells the plugin what's to be told now of `events` and of a move held
+    /// back ([`Hearing::next`]), if anything: whether there was. The edits it
+    /// asks for are made by its frame hook, later in the frame.
+    fn tell(&mut self, events: Vec<Event>) -> bool {
+        self.updating.take_if(|update| update.try_take().is_some());
+        let events = self.hearing.next(events, self.updating.is_some());
+        for event in &events {
+            self.update(event);
+        }
+        !events.is_empty()
+    }
+
+    /// Tells the plugin of the move held back, if any: before a call that goes
+    /// by it.
+    fn tell_held(&mut self) {
+        if let Some(event) = self.hearing.held() {
+            self.update(&event);
+        }
+    }
+
+    fn update(&mut self, event: &Event) {
+        let updating = (self.instance).ask_update(&self.caller(), &self.id, event);
+        self.updating = Some(updating);
+    }
+
     /// Asks for the view again if it's out of date (kept until the
     /// document or the plugin changes, so an idle panel costs no calls),
     /// and takes the answer once it has come.
@@ -257,6 +285,7 @@ impl Panel for WasmPanel {
     }
 
     fn reset(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.tell_held();
         self.instance.ask_reset(&self.caller(), &self.id);
     }
 
@@ -295,14 +324,8 @@ impl Panel for WasmPanel {
                 ui.colored_label(ui.visuals().error_fg_color, message.as_str());
             }
         }
-        self.heard.news(&mut events);
-        if events.is_empty() {
+        if !self.tell(events) {
             return;
-        }
-        // Their edits are made by the plugin's frame hook, later in the
-        // frame.
-        for event in &events {
-            self.instance.ask_update(&self.caller(), &self.id, event);
         }
         // Asked for now rather than next frame, after the events.
         self.refresh(ui, ctx.document());
@@ -334,6 +357,7 @@ impl Panel for WasmPanel {
     }
 
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.tell_held();
         self.instance.ask_run(&self.caller(), &self.id);
     }
 
@@ -348,6 +372,8 @@ impl Panel for WasmPanel {
         if self.instance.broken().is_some() {
             return;
         }
+        // A move held back goes on even if the panel was closed since.
+        self.tell(Vec::new());
         let key = (self.key(ctx.document()), ctx.selection_color());
         let ppp = ctx.painter().ctx().pixels_per_point();
         let camera = camera_of(ctx.view(), ctx.rect(), ppp, ctx.selection_color());

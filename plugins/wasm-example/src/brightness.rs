@@ -6,8 +6,8 @@
 //!
 //! Its sliders add to the selection, made again as they move but one undo
 //! step (`replace-step`): "Brighter than" by a filter, previewed until it's
-//! let go (`replace-preview`), and "Darkest", among the splats measured, at
-//! every move. They share a key, so each replaces the other's, until Keep
+//! let go (`replace-preview`), and "Darkest", among the active layer's splats
+//! measured (a selection lies in that layer), at every move. They share a key, so each replaces the other's, until Keep
 //! starts another.
 //!
 //! "Auto Level" previews what the GPU's answer is for: `answered` shows the
@@ -45,7 +45,7 @@ struct Brightness {
     /// The layer Auto Level previews, and the brightness it shows it with.
     level: Option<(u32, f32)>,
     shown: String,
-    /// The splats measured, the darkest first.
+    /// The active layer's splats measured, the darkest first.
     measured: Vec<u32>,
     /// The sliders' values: a brightness, and a percentage.
     above: f64,
@@ -162,9 +162,12 @@ pub fn answered(id: u64, doc: &Document) -> Result<(), String> {
     } else if state.measuring == Some(id) {
         state.measuring = None;
         // NaN for the splats that can't be selected.
-        let mut values: Vec<(u32, f32)> = (0..)
-            .zip(read_values(id)?)
-            .filter(|(_, v)| !v.is_nan())
+        let layer = doc.active_layer();
+        let layers = doc.layer_of(0, doc.splat_count());
+        let mut values: Vec<(u32, f32)> = ((0..).zip(read_values(id)?))
+            .zip(layers)
+            .filter(|((_, v), of)| !v.is_nan() && *of == layer)
+            .map(|(measured, _)| measured)
             .collect();
         values.sort_by(|(_, a), (_, b)| a.total_cmp(b));
         state.shown = match values.as_slice() {

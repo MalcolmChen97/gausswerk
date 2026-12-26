@@ -460,6 +460,9 @@ only.
   (`set-label-first`), a choice's list can have headings (`set-option-headings`), a number
   as many digits as it needs (`set-digits`, `set-max-decimals`), an empty text field a
   placeholder (`set-placeholder`), and `set-dim` takes a text too.
+- **A drag in a sandboxed panel keeps up with the pointer** however slow the plugin: a move it
+  hasn't heard yet gives way to a newer one, rather than each being worked through after the
+  pointer stopped. The last always comes.
 - `ui.begin-branch` takes how it's folded, of which `unfold` opens one the user folded, and
   `widget.set-reveal` scrolls to an item: a tree can bring an object made active elsewhere
   into view.

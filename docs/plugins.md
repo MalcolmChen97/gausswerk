@@ -1153,7 +1153,10 @@ ones, or a layer's.
   `set-full-width` makes as wide as the panel can be a widget of the plugin's own.
   To pick a range, `ui.histogram` is made for it (Select by Range, in `range.rs`): the app moves the
   range under the pointer, and the plugin hears where it went (`event.range`), so it doesn't
-  lag however long the plugin takes.
+  lag however long the plugin takes. A plugin still at work on one event of a drag isn't told
+  of the others one after the other: it hears the newest once it's done, and always the last.
+  Working out the splats at each move is the GPU's to do: a filter in a `replace-preview`,
+  and in a `replace-step` once it's let go.
   Lists and trees are made of lines that can be picked (`ui.item`), under branches that fold
   (`begin-branch`), as in the example's Layers panel (`layers.rs`): an item is clicked and
   double-clicked, dragged onto those that take its kind (`set-drag`, `take-beside`, `take-onto`,
@@ -1172,7 +1175,8 @@ ones, or a layer's.
   Panels can also draw over the viewport (`overlay`, with the `camera` and a `painter`:
   lines and markers in the scene, paths, circles and text on the screen), keep settings,
   and ask the GPU (`brightness.rs`): `requests.ask-hits` (a filter's hits, unselected) and
-  `ask-values` (a number per splat), from `update` or `answered`, return an id, and the
+  `ask-values` (a number per splat, of every layer's: a selection lies in the active one, so
+  tell them apart with `document.layer-of`), from `update` or `answered`, return an id, and the
   answer comes to the plugin's `answered` with it, read there with `requests.hits` and
   `values` (in the SDK, `Plugin::answered`, `read_hits` and `read_values`). Menu items and
   tools ask the same way (Box Select 3D's C counts what's in its box): an answer comes

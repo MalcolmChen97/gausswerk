@@ -1006,7 +1006,10 @@ interface widgets {
         id: func() -> string;
         // False while the user is still at it (dragging, typing), true once
         // they let go or leave the field: preview on every event, make an
-        // undoable edit when done.
+        // undoable edit when done. While the plugin is still at work on the last
+        // event, a newer one that isn't done takes the place of one it hasn't
+        // heard, so a drag gives as many as it keeps up with; the last always
+        // comes.
         done: func() -> bool;
         // A button or an item was clicked; or an image or a plot that hears the
         // pointer, pressed and let go without a drag (then with `done`).
@@ -2114,16 +2117,18 @@ interface editing {
 interface selecting {
     use types.{selection-mode, splat-set, face-set, shader};
 
-    // Combines `splats` with the selection as `mode` says: `all` with `set`
-    // selects everything there is to select, `subtract` nothing, and
+    // Combines `splats` with the selection as `mode` says. The selection lies in
+    // the active layer: splats of others among `splats` are left out, and
+    // `document.layer-of` tells them apart. `all` with `set`
+    // selects everything there is to select in it, `subtract` nothing, and
     // `unselected` with `set` inverts the selection. Fails for a layer that
     // isn't there or was removed.
     select: func(splats: splat-set, mode: selection-mode, label: string) -> result<_, string>;
     // `select` for faces of meshes: those of the active layer among `faces`.
     // Splats and faces are selected apart: neither changes the other's.
     select-faces: func(faces: face-set, mode: selection-mode, label: string) -> result<_, string>;
-    // Combines the splats `filter` keeps (`fn keep(i: u32) -> bool`) with
-    // the selection: GPU work, done after the call's edits, as an undo step
+    // Combines the splats of the active layer that `filter` keeps
+    // (`fn keep(i: u32) -> bool`) with the selection: GPU work, done after the call's edits, as an undo step
     // of its own, as the `editing.replace-step` it's asked for in, or shown
     // rather than made in an `editing.open-preview` or `replace-preview`. A filter that doesn't compile keeps none.
     select-by-filter: func(filter: borrow<shader>, mode: selection-mode, label: string) -> result<_, string>;
@@ -2557,12 +2562,13 @@ interface requests {
         details: func() -> option<string>;
     }
 
-    // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`),
-    // without selecting them. Returns the request's id. A filter that
+    // Asks for the splats `filter` keeps (`fn keep(i: u32) -> bool`), in every
+    // layer, without selecting them. Returns the request's id. A filter that
     // doesn't compile keeps none. Fails for more than 16 requests in one
     // call.
     ask-hits: func(filter: borrow<shader>) -> result<u64, string>;
-    // Asks for a number per splat, `fn value(i: u32) -> f32` in `shader`.
+    // Asks for a number per splat, of every layer's, `fn value(i: u32) -> f32`
+    // in `shader`.
     // Returns the request's id.
     ask-values: func(shader: borrow<shader>) -> result<u64, string>;
     // During `answered` for request `id`, from `ask-hits`: the splats

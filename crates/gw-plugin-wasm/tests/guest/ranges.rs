@@ -1,12 +1,20 @@
 //! A histogram in a panel, on the example's Select by Range: its range dragged,
 //! typed in and gone round, and what the panel makes of it.
 
+use gw_plugin_api::gw_core::{Layer, SelectionShape};
+
 use super::*;
 
 /// The example's Select by Range panel with `values` measured, once `measure`
 /// was chosen.
 fn measured(measure: &str, values: Vec<f32>) -> Option<Harness<'static, App>> {
-    let app = App::new(load(limits())?, "Select by Range");
+    measured_in(document(), measure, values)
+}
+
+/// [`measured`], of the splats of `doc`.
+fn measured_in(doc: Document, measure: &str, values: Vec<f32>) -> Option<Harness<'static, App>> {
+    let mut app = App::new(load(limits())?, "Select by Range");
+    app.doc = doc;
     let mut harness = harness(app);
     harness.run();
     assert!(harness.query_by_label("Invert").is_some());
@@ -33,34 +41,66 @@ fn measured(measure: &str, values: Vec<f32>) -> Option<Harness<'static, App>> {
     Some(harness)
 }
 
-/// Drags on the histogram `name` between two places on it, and returns the
-/// selections asked for: their key and the splats selected.
-fn drag(harness: &mut Harness<'_, App>, name: &str, from: f32, to: f32) -> Vec<(StepKey, u32)> {
+/// Drags on the histogram `name` between two places on it: how many splats the
+/// panel says the range holds then. Every move shows them, and the let-go
+/// selects them, as one result.
+fn drag(harness: &mut Harness<'_, App>, name: &str, from: f32, to: f32) -> u32 {
     let rect = harness.get_by_label(name).rect();
     let at = |t: f32| rect.left_top() + egui::vec2(t, 0.5) * rect.size();
+    harness.state_mut().actions.clear();
     harness.drag_at(at(from));
     harness.step();
     harness.hover_at(at((from + to) / 2.0));
     harness.run();
     harness.hover_at(at(to));
     harness.run();
+    let shown = selections(harness);
+    assert!(!shown.is_empty() && shown.iter().all(|step| !step.finish));
     harness.drop_at(at(to));
     harness.run();
-    selections(harness)
+    let steps = selections(harness);
+    let (made, before) = steps.split_last().expect("selected");
+    assert!(made.finish && before.iter().all(|step| !step.finish));
+    let mut keys = shown.iter().chain(before).map(|step| step.amend);
+    assert!(made.amend.is_some() && keys.all(|key| key == made.amend));
+    held(harness)
 }
 
-fn selections(harness: &mut Harness<'_, App>) -> Vec<(StepKey, u32)> {
-    let App { actions, doc, .. } = harness.state_mut();
-    let replaced = std::mem::take(actions).into_iter().filter_map(|a| match a {
-        ToolAction::ReplaceEdit { key, named } => {
-            let mut history = make(named, doc);
-            let selected = doc.selected_count() as u32;
-            history.undo(doc);
-            Some((key, selected))
-        }
+fn selections(harness: &mut Harness<'_, App>) -> Vec<SelectionStep> {
+    let actions = std::mem::take(&mut harness.state_mut().actions);
+    let steps = actions.into_iter().filter_map(|a| match a {
+        ToolAction::Select(step) => Some(step),
         _ => None,
     });
-    replaced.collect()
+    steps.collect()
+}
+
+/// The range the filter of `step` keeps, and whether what's outside it.
+fn kept(step: &SelectionStep) -> (f32, f32, bool) {
+    match &step.shape {
+        SelectionShape::Shader(filter) => {
+            let [start, end, inverted, _] = filter.params[1];
+            (start, end, inverted > 0.5)
+        }
+        other => panic!("a filter, not {other:?}"),
+    }
+}
+
+/// How many splats the footer says the range holds.
+fn held(harness: &Harness<'_, App>) -> u32 {
+    let mut said = harness.get_all_by(|node| {
+        let label = node.label().or(node.value()).unwrap_or_default();
+        // Not a bar's hint, which says at what value.
+        label.ends_with(" splats") && !label.contains(':')
+    });
+    // Its widget, and the text in it.
+    let label = said.next().and_then(|node| {
+        let node = node.accesskit_node();
+        node.label().or(node.value())
+    });
+    let label = label.expect("how many splats");
+    let count = label.trim_end_matches(" splats").replace(',', "");
+    count.parse().expect("a count")
 }
 
 #[test]
@@ -71,25 +111,56 @@ fn a_range_is_dragged_on_a_histogram() {
         return;
     };
     harness.get_by_label("150,000 splats");
-    harness.get_by_label("of 150,000 measured");
+    harness.get_by_label("of 150,000 in the layer");
 
     let near = |n: u32, part: f32| (n as f32 / SPLATS as f32 - part).abs() < 0.02;
-    let made = drag(&mut harness, "Brightness", 0.25, 0.5);
-    assert!(made.len() > 1, "at every move: {made:?}");
-    let (key, last) = *made.last().unwrap();
-    assert!(made.iter().all(|(k, _)| *k == key), "one undo step");
-    assert!(near(last, 0.25), "{last}");
-
+    let n = drag(&mut harness, "Brightness", 0.25, 0.5);
+    assert!(near(n, 0.25), "{n}");
     // Its end alone, then past the edge.
-    let (_, last) = *drag(&mut harness, "Brightness", 0.5, 0.75).last().unwrap();
-    assert!(near(last, 0.5), "{last}");
-    let (_, last) = *drag(&mut harness, "Brightness", 0.75, 1.2).last().unwrap();
-    assert!(near(last, 0.75), "{last}");
+    let n = drag(&mut harness, "Brightness", 0.5, 0.75);
+    assert!(near(n, 0.5), "{n}");
+    let n = drag(&mut harness, "Brightness", 0.75, 1.2);
+    assert!(near(n, 0.75), "{n}");
 
     harness.get_by_label("Invert").click();
     harness.run();
-    let (_, last) = *selections(&mut harness).last().unwrap();
-    assert!(near(last, 0.25), "{last}");
+    let n = held(&harness);
+    assert!(near(n, 0.25), "{n}");
+    let steps = selections(&mut harness);
+    let [made] = &steps[..] else {
+        panic!("one selection, not {steps:?}");
+    };
+    let (start, end, inverted) = kept(made);
+    assert!(made.finish && inverted);
+    assert!(
+        (start - 0.25).abs() < 0.02 && end == f32::MAX,
+        "{start} to {end}"
+    );
+}
+
+/// A selection lies in the active layer, and so do the splats the panel shows.
+#[test]
+fn a_range_is_of_the_active_layers_splats() {
+    let mut doc = document();
+    let one = document().splats().subset(&[1]);
+    doc.add_layer(Layer::new("b"), one, SplatState::default(), 1);
+    // The other layer's splat brighter than most.
+    let mut values: Vec<f32> = (0..SPLATS).map(|i| i as f32 / SPLATS as f32).collect();
+    values.push(0.9);
+    let Some(mut harness) = measured_in(doc, "Brightness", values) else {
+        return;
+    };
+    harness.get_by_label("of 150,000 in the layer");
+    let before = drag(&mut harness, "Brightness", 0.5, 1.2);
+    harness.state_mut().doc.set_active_layer(1);
+    harness.run();
+    // All of it: the range was the other's.
+    harness.get_by_label("of 1 in the layer");
+    assert_eq!(held(&harness), 1);
+    assert_eq!(drag(&mut harness, "Brightness", 0.2, 0.5), 0);
+    harness.state_mut().doc.set_active_layer(0);
+    harness.run();
+    assert!(before < 80_000 && held(&harness) == 150_000);
 }
 
 #[test]
@@ -100,11 +171,9 @@ fn a_range_of_what_goes_round_may_start_after_its_end() {
     };
     harness.get_by_label("4 splats");
     // Up to yellow, then its start is dragged past its end to blue.
-    let (_, last) = *drag(&mut harness, "Hue", 0.1, 0.25).last().unwrap();
-    assert_eq!(last, 1);
-    let (_, last) = *drag(&mut harness, "Hue", 0.1, 0.6).last().unwrap();
-    assert_eq!(last, 3, "blue, red and yellow");
-    harness.get_by_label("3 splats");
+    assert_eq!(drag(&mut harness, "Hue", 0.1, 0.25), 1);
+    let round = drag(&mut harness, "Hue", 0.1, 0.6);
+    assert_eq!(round, 3, "blue, red and yellow");
 }
 
 #[test]
@@ -123,8 +192,8 @@ fn a_size_shows_as_many_digits_as_it_needs() {
     assert_eq!(number(&harness, 0), "0.00101");
     assert_eq!(number(&harness, 1), "0.00199");
     harness.get_by_label("1,000 splats");
-    let (_, last) = *drag(&mut harness, "Size", 0.5, 0.9).last().unwrap();
-    assert!((390..420).contains(&last), "{last}");
+    let n = drag(&mut harness, "Size", 0.5, 0.9);
+    assert!((390..420).contains(&n), "{n}");
 }
 
 /// What a setter can't take is turned away, and the plugin hears why.

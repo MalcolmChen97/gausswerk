@@ -503,6 +503,58 @@ fn a_sandboxed_panels_sliders_replace_their_selection_in_the_app() {
     assert_eq!(names(&harness).len(), 5);
 }
 
+/// The example's Select by Range in a scene of two layers: what it shows and
+/// selects are the active layer's splats, whatever its histogram was measured of,
+/// and as many as it says, with frames drawn while the plugin still works.
+#[cfg(feature = "wasm-plugins")]
+#[test]
+fn a_sandboxed_panels_range_selects_in_the_active_layer() {
+    let Some(component) = wasm_example() else {
+        return;
+    };
+    // Brighter from the first splat to the last, in both layers.
+    let mut cloud = grid_cloud();
+    let total = cloud.len();
+    for (i, dc) in cloud.sh_dc.iter_mut().enumerate() {
+        *dc = [(i as f32 / total as f32 - 0.5) * 3.0; 3];
+    }
+    let mut harness = or_skip!(harness_with(cloud));
+    register_wasm_example(harness.state_mut(), component);
+    // As bright as its copy: counting both would show as twice as many.
+    let copy = Edit::DuplicateLayer { layer: 0 };
+    harness.state_mut().edit("Duplicate", copy);
+    harness.state_mut().set_active_layer(0);
+    harness.state_mut().show_panel("gausswerk.example/range");
+    step_answered(&mut harness, 2);
+    harness.get_by_role(egui::accesskit::Role::ComboBox).click();
+    step_answered(&mut harness, 3);
+    harness.get_by_label("Brightness").click();
+    step_answered(&mut harness, 12);
+    harness.get_by_label("of 10,000 in the layer");
+
+    let steps = harness.state().session.history().done_names().count();
+    for (from, to) in [(0.4, 0.6), (0.6, 0.8)] {
+        let rect = harness.get_by_label("Brightness").rect();
+        let at = |t: f32| pos2(rect.left() + t * rect.width(), rect.center().y);
+        // Without waiting for the plugin between the moves.
+        drag(&mut harness, at(from), at(to));
+        step_answered(&mut harness, 6);
+        settle(&mut harness);
+        step_answered(&mut harness, 2);
+        let doc = doc(&harness);
+        let selected = doc.selected_count();
+        assert!((1..total / 2).contains(&selected), "{selected}");
+        let mut layers = (doc.layer_of().iter().zip(doc.states())).filter(|(_, s)| s.is_selected());
+        assert!(layers.all(|(layer, _)| *layer == 0));
+        let said = format!("{},{:03} splats", selected / 1000, selected % 1000);
+        let shown =
+            harness.get_all_by(|node| node.label().or(node.value()).unwrap_or_default() == said);
+        assert!(shown.count() > 0, "the panel doesn't say {said}");
+        let now = harness.state().session.history().done_names().count();
+        assert_eq!(now, steps + 1, "one undo step");
+    }
+}
+
 /// A sandboxed panel's filter previewed while its slider is dragged
 /// (`editing.replace-preview`): shown on the selection without the last
 /// result, which it replaces once the slider is let go.

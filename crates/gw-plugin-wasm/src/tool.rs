@@ -28,12 +28,13 @@ use crate::host::{self, State};
 use crate::panel::kept_settings;
 use crate::registry::{Command, ToolLook, ToolSpec};
 use crate::viewport::{Camera, InputEvent, Mark, camera_of, draw_marks};
-use crate::widget::{Heard, Images, draw};
+use crate::widget::{Hearing, Images};
 use crate::{CallError, Instance, Owner, Widget, engine};
 
 mod command;
 mod control;
 pub(crate) mod keys;
+mod options;
 mod stroke;
 
 use self::command::MainAction;
@@ -286,8 +287,8 @@ pub(crate) struct WasmTool {
     gizmo: Option<Shown>,
     /// The options' images on the GPU.
     images: Images,
-    /// What the user did last to the options, as `set-option` was told.
-    heard: Heard,
+    /// What of the user's doing to the options `set-option` is told, and when.
+    hearing: Hearing,
 }
 
 impl WasmTool {
@@ -325,7 +326,7 @@ impl WasmTool {
             next_pick: None,
             gizmo: None,
             images: Images::default(),
-            heard: Heard::default(),
+            hearing: Hearing::default(),
         }
     }
 
@@ -506,6 +507,7 @@ impl WasmTool {
     /// Sends command `command` the tool takes, with the document as the
     /// frame leaves it; its answer is done with the others.
     fn send_command(&mut self, command: Command) {
+        self.send_held_option();
         let dragged = self.gizmo_dragged();
         let answer = (self.instance).ask_command(&self.spec, command, self.camera.clone(), dragged);
         self.answers.push_back(answer);
@@ -709,30 +711,7 @@ impl Tool for WasmTool {
         {
             self.send_command(Command::Apply);
         }
-        let changes = (self.instance.changes.get(), host::revision(ctx.document()));
-        let ask = || self.instance.ask_options(&self.spec.id);
-        self.asking_options.ask_for(changes, ask);
-        if let Some(answer) = self.asking_options.answer() {
-            self.options = answer.map_err(|e| e.to_string());
-            match &mut self.options {
-                Ok(widgets) => self.images.update(ui.ctx(), &self.spec.name, widgets),
-                Err(_) => self.images = Images::default(),
-            }
-        }
-        let mut events = Vec::new();
-        match &mut self.options {
-            Ok(widgets) => draw(ui, widgets, &self.images, &mut events),
-            Err(message) => {
-                ui.colored_label(ui.visuals().error_fg_color, message.as_str());
-            }
-        }
-        self.heard.news(&mut events);
-        for event in events {
-            let dragged = self.gizmo_dragged();
-            let answer =
-                (self.instance).ask_set_option(&self.spec.id, event, self.camera.clone(), dragged);
-            self.answers.push_back(answer);
-        }
+        self.show_options(ui, ctx);
     }
 
     fn action(&self, _ctx: &EditorContext<'_>) -> Option<CommandAction> {
@@ -741,6 +720,7 @@ impl Tool for WasmTool {
     }
 
     fn run_action(&mut self, _ctx: &mut EditorContext<'_>) {
+        self.send_held_option();
         self.instance.ask_run(&self.caller(), &self.spec.id);
     }
 
@@ -958,6 +938,7 @@ impl Tool for WasmTool {
         self.pick = None;
         self.picked = None;
         self.next_pick = None;
+        self.send_held_option();
         // The plugin's answers still to come are made by its frame hook:
         // their edits only, as the rest is the active tool's.
         let from = self.caller();
