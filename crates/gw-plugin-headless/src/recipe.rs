@@ -2,10 +2,12 @@
 
 use std::sync::Arc;
 
+use gw_core::progress::Progress;
+use gw_core::{Document, History, Named};
 use serde::{Deserialize, Serialize};
 
 use crate::param::ParamValues;
-use crate::{Command, Commands, command_values};
+use crate::{Command, CommandInput, Commands, JobError, JobOutput, Message, Run, command_values};
 
 /// The version of the format this reads and writes.
 const VERSION: u32 = 1;
@@ -38,6 +40,52 @@ pub struct RecipeStep {
 pub struct ReadyStep {
     pub command: Arc<dyn Command>,
     pub values: ParamValues,
+}
+
+/// What came of a step run without the app ([`ReadyStep::run_on`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StepDone {
+    /// It ran: what it says it did, which may be nothing, and what it left
+    /// out if anything.
+    Ran {
+        message: String,
+        warning: Option<Message>,
+    },
+    /// It couldn't run on the document as it is, for this reason
+    /// ([`crate::Check::why_not`]).
+    Skipped(String),
+}
+
+impl ReadyStep {
+    /// Runs it on `doc` here and now, as the app would but without a GPU
+    /// or an undo step.
+    pub fn run_on(&self, doc: &mut Document, progress: &Progress) -> Result<StepDone, Message> {
+        let input = CommandInput::new(doc);
+        if let Some(why_not) = self.command.check(&input, &self.values).why_not {
+            return Ok(StepDone::Skipped(why_not));
+        }
+        let output = match self.command.run(&input, &self.values)? {
+            Run::Edit(name, edit) => JobOutput::edit(name, *edit),
+            Run::Job(work) => work(progress).map_err(|e| match e {
+                JobError::Failed(why) => why,
+                JobError::Cancelled => "It was cancelled.".into(),
+            })?,
+        };
+        if output.refine.is_some() {
+            return Err("It needs the GPU, which isn't there.".into());
+        }
+        if let Some((name, edit)) = output.edit {
+            let named = Named::new(name, edit, doc);
+            // What the history keeps for undo goes with it.
+            History::default()
+                .apply(doc, named)
+                .map_err(|e| Message::new(e.to_string()))?;
+        }
+        Ok(StepDone::Ran {
+            message: output.message,
+            warning: output.warning,
+        })
+    }
 }
 
 impl Recipe {
@@ -91,8 +139,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        CommandAbout, CommandInput, CommandPlace, Message, Param, ParamKind, ParamRange, Run,
-        command_problems, to_values,
+        CommandAbout, CommandPlace, Param, ParamKind, ParamRange, command_problems, to_values,
     };
 
     #[derive(Serialize)]

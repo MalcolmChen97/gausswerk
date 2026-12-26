@@ -28,6 +28,8 @@ pub(crate) enum LoadMode {
     Import,
     /// Use as the environment map (lighting and background).
     Environment,
+    /// Run as a recipe on the scene.
+    Recipe,
 }
 
 /// What a loaded file holds.
@@ -40,6 +42,8 @@ pub(crate) enum Content {
     /// A mesh file's meshes, and any splats it places among them.
     Mesh(MeshFile),
     Environment(HdrImage),
+    /// A recipe's text.
+    Recipe(String),
     /// A whole scene, from a project format.
     Project {
         scene: Box<Scene>,
@@ -67,7 +71,7 @@ impl Loaded {
         let mut lines = match &mut self.content {
             Content::Mesh(file) => std::mem::take(&mut file.left_out),
             Content::Project { scene, .. } => std::mem::take(&mut scene.left_out),
-            Content::Splats { .. } | Content::Environment(_) => return None,
+            Content::Splats { .. } | Content::Environment(_) | Content::Recipe(_) => return None,
         };
         let name = &self.name;
         match lines.len() {
@@ -254,7 +258,11 @@ fn parse(
     resolve: gw_io::Resolver,
     formats: &Formats,
 ) -> FileResult {
-    let content = if mode == LoadMode::Environment || gw_io::is_environment(&name) {
+    let content = if mode == LoadMode::Recipe {
+        String::from_utf8(bytes.to_vec())
+            .map(Content::Recipe)
+            .map_err(|_| "it isn't text".into())
+    } else if mode == LoadMode::Environment || gw_io::is_environment(&name) {
         gw_io::read_environment(&name, bytes)
             .map(Content::Environment)
             .map_err(|e| e.to_string().into())
@@ -298,7 +306,9 @@ fn parse_batch(
     };
     files
         .iter()
-        .filter(|(name, _)| is_primary(name, formats) || mode == LoadMode::Environment)
+        .filter(|(name, _)| {
+            is_primary(name, formats) || matches!(mode, LoadMode::Environment | LoadMode::Recipe)
+        })
         .map(|(name, bytes)| parse(name.clone(), None, bytes, mode, &resolve, formats))
         .collect()
 }
@@ -441,7 +451,8 @@ impl Loader {
                 exts.extend(PANORAMA_EXTENSIONS);
                 ("Environment maps", exts)
             }
-            _ => (
+            LoadMode::Recipe => ("Recipes", vec!["json"]),
+            LoadMode::Open | LoadMode::Import => (
                 "Scenes, splats and meshes",
                 self.formats.readable_extensions(),
             ),
@@ -464,7 +475,7 @@ impl Loader {
     pub(crate) fn open_dialog(&mut self, ctx: &egui::Context, mode: LoadMode) {
         let (label, mut extensions) = self.filter(mode);
         // Files that the chosen ones refer to can be picked along with them.
-        if mode != LoadMode::Environment {
+        if matches!(mode, LoadMode::Open | LoadMode::Import) {
             extensions.extend(["mtl", "bin", "png", "jpg", "jpeg"]);
         }
         // Made before `pending` changes: `extensions` borrows `self`.

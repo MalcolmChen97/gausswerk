@@ -34,6 +34,7 @@ mod project;
 mod properties;
 mod rail;
 mod readbacks;
+mod recipes;
 #[cfg(feature = "wasm-plugins")]
 mod sandboxed;
 mod scene;
@@ -77,6 +78,8 @@ pub(crate) struct GausswerkApp {
     loader: Loader,
     /// The background job (filling holes, baking a mesh), if one runs.
     jobs: jobs::Jobs,
+    /// The recipe running, if one is.
+    recipe: Option<recipes::Running>,
     /// The document open, its history, and what happened to it since the
     /// plugins were last told ([`Self::deliver_events`]).
     session: Session,
@@ -256,6 +259,7 @@ impl GausswerkApp {
             render_state,
             loader,
             jobs: jobs::Jobs::default(),
+            recipe: None,
             session: Session::default(),
             camera: OrbitCamera::default(),
             walk: Walk::default(),

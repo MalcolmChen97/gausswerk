@@ -109,6 +109,7 @@ impl GausswerkApp {
         // edit that was never shown.
         let job_end = self.poll_job(ctx);
         self.answer_ended_jobs();
+        self.advance_recipe(ctx);
         #[cfg(target_arch = "wasm32")]
         self.answer_picks();
         self.sync_gpu();

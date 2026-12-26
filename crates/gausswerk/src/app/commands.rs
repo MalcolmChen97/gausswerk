@@ -24,6 +24,7 @@ pub(super) enum AppCommand {
     Close,
     Import,
     EnvironmentMap,
+    RunRecipe,
     SaveProject,
     SaveProjectAs,
     /// Indices into the registry's splat, mesh and project formats.
@@ -48,11 +49,12 @@ pub(super) enum AppCommand {
 
 impl AppCommand {
     /// The File menu's before the saves in each format.
-    const BEFORE_SAVES: [Self; 6] = [
+    const BEFORE_SAVES: [Self; 7] = [
         Self::Open,
         Self::Close,
         Self::Import,
         Self::EnvironmentMap,
+        Self::RunRecipe,
         Self::SaveProject,
         Self::SaveProjectAs,
     ];
@@ -251,6 +253,16 @@ impl GausswerkApp {
                     "Lights meshes with an HDRI (.hdr, .exr).",
                     "File",
                     icons::GLOBE_HEMISPHERE_WEST,
+                )
+            },
+            C::RunRecipe => Listing {
+                keywords: &["batch", "script", "automate", "macro", "json"],
+                why_not: self.why_no_recipe(),
+                ..Listing::new(
+                    "Run Recipe…",
+                    "Runs the commands in a recipe file (.json) on the scene, one after another.",
+                    "File",
+                    icons::LIST_CHECKS,
                 )
             },
             C::SaveProject => Listing {
@@ -514,6 +526,7 @@ impl GausswerkApp {
             C::Close => self.close_scene(),
             C::Import => self.loader.open_dialog(ctx, LoadMode::Import),
             C::EnvironmentMap => self.loader.open_dialog(ctx, LoadMode::Environment),
+            C::RunRecipe => self.loader.open_dialog(ctx, LoadMode::Recipe),
             C::SaveProject => {
                 self.save_project(ctx, false);
             }

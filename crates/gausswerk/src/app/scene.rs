@@ -44,7 +44,7 @@ impl GausswerkApp {
     /// layer or an environment map).
     fn replaces_scene(&self, loaded: &Loaded) -> bool {
         match loaded.content {
-            Content::Environment(_) => false,
+            Content::Environment(_) | Content::Recipe(_) => false,
             Content::Project { .. } => true,
             Content::Splats { .. } | Content::Mesh(_) => {
                 loaded.mode != LoadMode::Import || self.session.document().is_none()
@@ -54,6 +54,10 @@ impl GausswerkApp {
 
     /// Opens or imports a loaded file.
     pub(super) fn apply_loaded(&mut self, mut loaded: Loaded) {
+        if let Content::Recipe(text) = &loaded.content {
+            self.start_recipe(&loaded.name, text);
+            return;
+        }
         let warning = loaded.take_left_out();
         let import = loaded.mode == LoadMode::Import && self.session.document().is_some();
         if !import
@@ -85,6 +89,8 @@ impl GausswerkApp {
                 self.load_mesh_file(loaded.name, file, import);
             }
             Content::Environment(image) => self.load_environment(image, loaded.path),
+            // Started above.
+            Content::Recipe(_) => {}
             // Projects always replace the scene.
             Content::Project { scene, native } => {
                 let path = loaded.path.filter(|_| native);

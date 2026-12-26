@@ -10,7 +10,7 @@ use glam::{EulerRot, Quat, Vec3};
 use gw_core::progress::Progress;
 use gw_core::scene_setup::SceneMove;
 use gw_core::{Document, Edit, History, Named, UpAxis};
-use gw_plugin_headless::{CommandInput, JobError, JobOutput, ReadyStep, Recipe, Run};
+use gw_plugin_headless::{ReadyStep, Recipe, StepDone};
 
 use crate::{plugins, scene};
 
@@ -202,42 +202,22 @@ fn move_scene(doc: &mut Document, scene_move: SceneMove) {
     apply(doc, "Move Scene", Edit::MoveScene { scene_move });
 }
 
-/// Runs a command on `doc` as the app would, or says why it was left out.
+/// Runs a command on `doc`, or says why it was left out.
 fn run_command(doc: &mut Document, step: &ReadyStep, quiet: bool) -> Result<String, String> {
     let label = step.command.about().name.to_owned();
-    let failed = |e: String| format!("{label}: {e}");
-    let input = CommandInput::new(doc);
-    if let Some(why_not) = step.command.check(&input, &step.values).why_not {
-        return Ok(format!("{label} skipped: {why_not}"));
-    }
-    let run = step
-        .command
-        .run(&input, &step.values)
-        .map_err(|e| failed(e.to_string()))?;
-    let output = match run {
-        Run::Edit(name, edit) => JobOutput::edit(name, *edit),
-        Run::Job(work) => match with_progress(&label, quiet, work) {
-            Ok(output) => output,
-            Err(JobError::Failed(e)) => return Err(failed(e.to_string())),
-            Err(JobError::Cancelled) => return Err(failed("cancelled".into())),
-        },
-    };
-    if output.refine.is_some() {
-        return Err(failed("it needs the GPU, which gwcli can't use".into()));
-    }
-    if let Some((name, edit)) = output.edit {
-        let named = Named::new(name, edit, doc);
-        History::default()
-            .apply(doc, named)
-            .map_err(|e| failed(e.to_string()))?;
-    }
-    let message = match output.message {
-        message if message.is_empty() => label,
-        message => format!("{label}: {message}"),
-    };
-    Ok(match output.warning {
-        Some(warning) => format!("{message} ({warning})"),
-        None => message,
+    let done = with_progress(&label, quiet, |progress| step.run_on(doc, progress));
+    Ok(match done.map_err(|e| format!("{label}: {e}"))? {
+        StepDone::Skipped(why_not) => format!("{label} skipped: {why_not}"),
+        StepDone::Ran { message, warning } => {
+            let message = match message {
+                message if message.is_empty() => label,
+                message => format!("{label}: {message}"),
+            };
+            match warning {
+                Some(warning) => format!("{message} ({warning})"),
+                None => message,
+            }
+        }
     })
 }
 

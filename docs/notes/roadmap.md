@@ -238,7 +238,7 @@ the blending of the fragments in front, at low ones taking in the triangles.
   crop by box/sphere.
 - Formats through the plugin registry (plugins' formats too), once it can be built without
   egui.
-- Recipe files that replay a list of steps, and recording one from the app's history.
+- Recording a recipe from the app's history.
 - Mesh inputs and mesh outputs (glTF/PLY) for projects with mesh layers.
 
 ## Web

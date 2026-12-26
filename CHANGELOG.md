@@ -72,6 +72,8 @@ only.
   `--color-detail`: `--decimate 1M` is
   `--command "decimate keep=count count=1M refine=false"`, with `all_layers=true` to decimate
   more than the active layer.
+- **Run Recipe…** in the File menu runs a recipe file, the one `gwcli run --recipe` takes, on the
+  open scene: a list of commands with their settings, each an undo step.
 - **Decimate can work on all layers**, under Advanced: on every shown layer's splats together,
   rather than the active one's. Its settings are kept between sessions, and its
   refine's show while Refine is on.

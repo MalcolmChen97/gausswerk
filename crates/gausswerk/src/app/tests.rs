@@ -66,6 +66,7 @@ mod meshes;
 mod output;
 mod picked_files;
 mod rails;
+mod recipes;
 mod sections;
 mod selection;
 mod shell;

@@ -257,6 +257,7 @@ impl GausswerkApp {
             AppCommand::Close,
             AppCommand::Import,
             AppCommand::EnvironmentMap,
+            AppCommand::RunRecipe,
         ] {
             self.command_entry(ui, command);
         }

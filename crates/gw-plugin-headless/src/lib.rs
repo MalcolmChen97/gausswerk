@@ -50,7 +50,7 @@ pub use self::param::{
     to_values, values_from_text,
 };
 pub use self::place::{BarButton, Menu, Role};
-pub use self::recipe::{ReadyStep, Recipe, RecipeStep};
+pub use self::recipe::{ReadyStep, Recipe, RecipeStep, StepDone};
 pub use self::registry::HeadlessRegistry;
 pub use self::view::ViewSettings;
 

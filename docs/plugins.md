@@ -491,7 +491,10 @@ parameter.
 A `Recipe` is a file of commands to run one after another:
 `{"recipe": 1, "steps": [{"command": "gausswerk.decimate/decimate", "with": {"percent": 25}}]}`.
 All of it is checked before the first step runs, so a misspelled parameter or a value out of
-its range changes nothing.
+its range changes nothing. The app runs one from File → Run Recipe, each command an undo step, and
+`gwcli run --recipe` runs the same file. A command that can't run on the scene (`check`'s
+`why_not`) is left out, and the user told. A plugin's test can run a step without either:
+`ReadyStep::run_on` a document, for a `StepDone`.
 
 ### Frame hooks
 

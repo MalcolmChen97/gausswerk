@@ -57,9 +57,10 @@ pub use gw_plugin_headless::{
     FileFormats, HandBack, HeadlessPlugin, HeadlessRegistry, JobError, JobOutput, JobWork, Menu,
     MeshFormat, Message, Param, ParamChoice, ParamKind, ParamRange, ParamValues, ProjectFormat,
     ReadyStep, Recipe, RecipeStep, RefinePart, RefineRequest, RefineThen, Refined, Resolver, Role,
-    Run, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine, ViewSettings, When, WriteSeek,
-    command_problems, command_values, format_for, from_values, has_effect, mesh_file_document,
-    mesh_file_edit, mesh_layer, saved_values, splats_to_write, to_values, values_from_text, views,
+    Run, Scene, SceneCamera, SplatFile, SplatFormat, SplatRefine, StepDone, ViewSettings, When,
+    WriteSeek, command_problems, command_values, format_for, from_values, has_effect,
+    mesh_file_document, mesh_file_edit, mesh_layer, saved_values, splats_to_write, to_values,
+    values_from_text, views,
 };
 pub use serde;
 pub use serde_json;
